@@ -748,6 +748,7 @@ theorem step_le_lt(a: Integer, b: Integer) {
             have b <= a by { close(); }
             have a + 1 + b <= b + a by {
                 apply(integer::add_le(a + 1, b, b, a));
+                close();
             }
             have not (a + 1 + b <= b + a) by close();
             close();
@@ -827,10 +828,12 @@ theorem le_difference(a:Integer,b:Integer,value:Integer) {
  ensures value<=0 by {
   have a + -b <= b + -b by {
    apply(click::integer::add_le(a,b,-b,-b));
+   close();
   }
   have value == a + -b by { rewrite(value,a-b); close(); }
   have 0 == b + -b by close();
   apply(click::integer::le_substitute(a + -b,b + -b,value,0));
+  close();
  }
 }
 ```
@@ -848,10 +851,12 @@ theorem difference_le(a:Integer,b:Integer,value:Integer) {
  ensures a<=b by {
   have value + b <= 0 + b by {
    apply(click::integer::add_le(value,0,b,b));
+   close();
   }
   have a == value + b by { rewrite(value,a-b); close(); }
   have b == 0 + b by close();
   apply(click::integer::le_substitute(value+b,0+b,a,b));
+  close();
  }
 }
 ```
@@ -967,6 +972,7 @@ theorem uint32_add_to_integer(left: uint32, right: uint32) {
         have 0 <= to_integer(right) by close();
         have 0 + 0 <= (to_integer(left) + to_integer(right)) by {
             apply(integer::add_le(0, to_integer(left), 0, to_integer(right)));
+            close();
         }
         have 0 <= (to_integer(left) + to_integer(right)) by close();
         close();
@@ -989,11 +995,13 @@ theorem uint32_subtract_to_integer(left: uint32, right: uint32) {
         have to_integer(left) <= 4294967295 by close();
         have to_integer(right) + -to_integer(right) <= (to_integer(left) + -to_integer(right)) by {
             apply(integer::add_le(to_integer(right), to_integer(left), -to_integer(right), -to_integer(right)));
+            close();
         }
         have 0 == to_integer(right) + -to_integer(right) by close();
         have (to_integer(left) - to_integer(right)) == (to_integer(left) + -to_integer(right)) by close();
         have 0 <= (to_integer(left) - to_integer(right)) by {
             apply(integer::le_substitute(to_integer(right) + -to_integer(right), (to_integer(left) + -to_integer(right)), 0, (to_integer(left) - to_integer(right))));
+            close();
         }
         have -to_integer(right) <= 0 by {
             apply(integer::negate_order(0, to_integer(right)));
@@ -1001,10 +1009,12 @@ theorem uint32_subtract_to_integer(left: uint32, right: uint32) {
         }
         have (to_integer(left) + -to_integer(right)) <= 4294967295 + 0 by {
             apply(integer::add_le(to_integer(left), 4294967295, -to_integer(right), 0));
+            close();
         }
         have to_integer(4294967295u64) == 4294967295 + 0 by close();
         have (to_integer(left) - to_integer(right)) <= 4294967295 by {
             apply(integer::le_substitute((to_integer(left) + -to_integer(right)), 4294967295 + 0, (to_integer(left) - to_integer(right)), 4294967295));
+            close();
         }
         close();
     }
@@ -1053,6 +1063,7 @@ theorem uint32_multiply_to_integer(left: uint32, right: uint32) {
         have 0 <= to_integer(right) by close();
         have 0 * to_integer(right) <= (to_integer(left) * to_integer(right)) by {
             apply(integer::multiply_order_nonnegative(0, to_integer(left), to_integer(right)));
+            close();
         }
         have 0 <= (to_integer(left) * to_integer(right)) by close();
         if right == 0u32 {
@@ -1063,6 +1074,7 @@ theorem uint32_multiply_to_integer(left: uint32, right: uint32) {
             }
             have (to_integer(left) * to_integer(right)) <= 4294967295 by {
                 apply(integer::le_substitute(0, 4294967295, (to_integer(left) * to_integer(right)), 4294967295));
+                close();
             }
             close();
         } else {
@@ -1075,6 +1087,7 @@ theorem uint32_multiply_to_integer(left: uint32, right: uint32) {
             }
             have to_integer(4294967295u32 / right) == truncating_quotient(4294967295, to_integer(right)) by {
                 apply(integer::uint32_divide_to_integer(4294967295u32, right));
+                close();
             }
             have to_integer(left) <= truncating_quotient(4294967295, to_integer(right)) by {
                 rewrite(truncating_quotient(4294967295, to_integer(right)), to_integer(4294967295u32 / right));
@@ -1082,22 +1095,28 @@ theorem uint32_multiply_to_integer(left: uint32, right: uint32) {
             }
             have 4294967295 == (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + truncating_remainder(4294967295, to_integer(right)) by {
                 apply(integer::truncation_identity(4294967295, to_integer(right)));
+                close();
             }
             have 0 <= truncating_remainder(4294967295, to_integer(right)) by {
                 apply(integer::nonnegative_dividend_remainder(4294967295, to_integer(right)));
+                close();
             }
             have (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + 0 <= (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + truncating_remainder(4294967295, to_integer(right)) by {
                 apply(integer::add_le((truncating_quotient(4294967295, to_integer(right)) * to_integer(right)), (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)), 0, truncating_remainder(4294967295, to_integer(right))));
+                close();
             }
             have (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) == (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + 0 by close();
             have (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) <= 4294967295 by {
                 apply(integer::le_substitute((truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + 0, (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + truncating_remainder(4294967295, to_integer(right)), (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)), 4294967295));
+                close();
             }
             have (to_integer(left) * to_integer(right)) <= (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) by {
                 apply(integer::multiply_order_nonnegative(to_integer(left), truncating_quotient(4294967295, to_integer(right)), to_integer(right)));
+                close();
             }
             have (to_integer(left) * to_integer(right)) <= 4294967295 by {
                 apply(integer::le_transitive((to_integer(left) * to_integer(right)), (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)), 4294967295));
+                close();
             }
             close();
         }
@@ -1153,6 +1172,7 @@ theorem uint64_add_to_integer(left: uint64, right: uint64) {
         have 0 <= to_integer(right) by close();
         have 0 + 0 <= (to_integer(left) + to_integer(right)) by {
             apply(integer::add_le(0, to_integer(left), 0, to_integer(right)));
+            close();
         }
         have 0 <= (to_integer(left) + to_integer(right)) by close();
         close();
@@ -1176,13 +1196,16 @@ theorem int32_increment_lower_bound(value: int32, lower: int32, upper: int32) {
         have to_integer(value) <= to_integer(value) + 1 by close();
         have -2147483648 <= to_integer(value) + 1 by {
             apply(integer::le_transitive(-2147483648, to_integer(value), to_integer(value) + 1));
+            close();
         }
         have to_integer(value) + 1 <= to_integer(upper) by {
             apply(integer::lt_step_le(to_integer(value), to_integer(upper)));
+            close();
         }
         have to_integer(upper) <= 2147483647 by close();
         have to_integer(value) + 1 <= 2147483647 by {
             apply(integer::le_transitive(to_integer(value) + 1, to_integer(upper), 2147483647));
+            close();
         }
         have defined(value + 1) by close();
         apply(integer::int32_add_to_integer(value, 1));
@@ -1274,9 +1297,11 @@ theorem int32_increment_below_max_is_defined(value: int32) {
         have to_integer(value) <= to_integer(value) + 1 by close();
         have -2147483648 <= to_integer(value) + 1 by {
             apply(integer::le_transitive(-2147483648, to_integer(value), to_integer(value) + 1));
+            close();
         }
         have to_integer(value) + 1 <= 2147483647 by {
             apply(integer::lt_step_le(to_integer(value), 2147483647));
+            close();
         }
         close();
     }
@@ -1329,6 +1354,7 @@ theorem uint64_multiply_to_integer(left: uint64, right: uint64) {
         have 0 <= to_integer(right) by close();
         have 0 * to_integer(right) <= (to_integer(left) * to_integer(right)) by {
             apply(integer::multiply_order_nonnegative(0, to_integer(left), to_integer(right)));
+            close();
         }
         have 0 <= (to_integer(left) * to_integer(right)) by close();
         close();
@@ -1386,11 +1412,13 @@ theorem uint64_subtract_to_integer(left: uint64, right: uint64) {
         have to_integer(left) <= 18446744073709551615 by close();
         have to_integer(right) + -to_integer(right) <= (to_integer(left) + -to_integer(right)) by {
             apply(integer::add_le(to_integer(right), to_integer(left), -to_integer(right), -to_integer(right)));
+            close();
         }
         have 0 == to_integer(right) + -to_integer(right) by close();
         have (to_integer(left) - to_integer(right)) == (to_integer(left) + -to_integer(right)) by close();
         have 0 <= (to_integer(left) - to_integer(right)) by {
             apply(integer::le_substitute(to_integer(right) + -to_integer(right), (to_integer(left) + -to_integer(right)), 0, (to_integer(left) - to_integer(right))));
+            close();
         }
         have -to_integer(right) <= 0 by {
             apply(integer::negate_order(0, to_integer(right)));
@@ -1398,10 +1426,12 @@ theorem uint64_subtract_to_integer(left: uint64, right: uint64) {
         }
         have (to_integer(left) + -to_integer(right)) <= 18446744073709551615 + 0 by {
             apply(integer::add_le(to_integer(left), 18446744073709551615, -to_integer(right), 0));
+            close();
         }
         have to_integer(18446744073709551615u64) == 18446744073709551615 + 0 by close();
         have (to_integer(left) - to_integer(right)) <= 18446744073709551615 by {
             apply(integer::le_substitute((to_integer(left) + -to_integer(right)), 18446744073709551615 + 0, (to_integer(left) - to_integer(right)), 18446744073709551615));
+            close();
         }
         close();
     }
@@ -2275,27 +2305,35 @@ theorem positive_divisor_quotient_lower(n: Integer, d: Integer, bound: Integer) 
                 close();
             }
             apply(integer::step_le_lt(0, d));
+            close();
         }
         have n == (truncating_quotient(n, d) * d) + truncating_remainder(n, d) by {
             apply(integer::truncation_identity(n, d));
+            close();
         }
         have n + -(truncating_remainder(n, d)) == (truncating_quotient(n, d) * d) by {
             apply(integer::sum_difference(n, (truncating_quotient(n, d) * d), truncating_remainder(n, d)));
+            close();
         }
         have -(truncating_quotient(n, d) * d) == -n + truncating_remainder(n, d) by {
             apply(integer::sum_difference(n, (truncating_quotient(n, d) * d), truncating_remainder(n, d)));
+            close();
         }
         have n == truncating_remainder(n, d) + (truncating_quotient(n, d) * d) by {
             apply(integer::sum_commute(n, (truncating_quotient(n, d) * d), truncating_remainder(n, d)));
+            close();
         }
         have truncating_remainder(n, d) <= (d - 1) by {
             apply(integer::positive_divisor_remainder_upper(n, d));
+            close();
         }
         have -(d - 1) <= -(truncating_remainder(n, d)) by {
             apply(integer::negate_order(truncating_remainder(n, d), (d - 1)));
+            close();
         }
         have (bound * d) + -(d - 1) <= n + -(truncating_remainder(n, d)) by {
             apply(integer::add_le((bound * d), n, -(d - 1), -(truncating_remainder(n, d))));
+            close();
         }
         have (bound * d) - (d - 1) <= (truncating_quotient(n, d) * d) by {
             have (bound * d) - (d - 1) == (bound * d) + -(d - 1) by {
@@ -2305,15 +2343,19 @@ theorem positive_divisor_quotient_lower(n: Integer, d: Integer, bound: Integer) 
                 close();
             }
             apply(integer::le_substitute((bound * d) + -(d - 1), n + -(truncating_remainder(n, d)), (bound * d) - (d - 1), (truncating_quotient(n, d) * d)));
+            close();
         }
         have -(truncating_quotient(n, d) * d) <= -((bound * d) - (d - 1)) by {
             apply(integer::negate_order((bound * d) - (d - 1), (truncating_quotient(n, d) * d)));
+            close();
         }
         have -(truncating_quotient(n, d)) * d == -(truncating_quotient(n, d) * d) by {
             apply(integer::negate_multiply(truncating_quotient(n, d), d));
+            close();
         }
         have -bound * d == -(bound * d) by {
             apply(integer::negate_multiply(bound, d));
+            close();
         }
         have -(truncating_quotient(n, d)) * d <= -bound * d + (d - 1) by {
             have -(truncating_quotient(n, d)) * d == -(truncating_quotient(n, d) * d) by {
@@ -2325,21 +2367,25 @@ theorem positive_divisor_quotient_lower(n: Integer, d: Integer, bound: Integer) 
                 close();
             }
             apply(integer::le_substitute(-(truncating_quotient(n, d) * d), -((bound * d) - (d - 1)), -(truncating_quotient(n, d)) * d, -bound * d + (d - 1)));
+            close();
         }
         have 0 < d by {
             have 0 + 1 <= d by {
                 close();
             }
             apply(integer::step_le_lt(0, d));
+            close();
         }
         have (d - 1) < d by {
             close();
         }
         have -(truncating_quotient(n, d)) <= -bound by {
             apply(integer::round_down_le(-(truncating_quotient(n, d)), -bound, d, (d - 1)));
+            close();
         }
         have -(-bound) <= -(-(truncating_quotient(n, d))) by {
             apply(integer::negate_order(-(truncating_quotient(n, d)), -bound));
+            close();
         }
         have bound == -(-bound) by {
             close();
@@ -2348,6 +2394,7 @@ theorem positive_divisor_quotient_lower(n: Integer, d: Integer, bound: Integer) 
             close();
         }
         apply(integer::le_substitute(-(-bound), -(-(truncating_quotient(n, d))), bound, truncating_quotient(n, d)));
+        close();
     }
 }
 ```
@@ -2366,25 +2413,32 @@ theorem positive_divisor_quotient_upper(n: Integer, d: Integer, bound: Integer) 
                 close();
             }
             apply(integer::step_le_lt(0, d));
+            close();
         }
         have n == (truncating_quotient(n, d) * d) + truncating_remainder(n, d) by {
             apply(integer::truncation_identity(n, d));
+            close();
         }
         have n + -(truncating_remainder(n, d)) == (truncating_quotient(n, d) * d) by {
             apply(integer::sum_difference(n, (truncating_quotient(n, d) * d), truncating_remainder(n, d)));
+            close();
         }
         have -(truncating_quotient(n, d) * d) == -n + truncating_remainder(n, d) by {
             apply(integer::sum_difference(n, (truncating_quotient(n, d) * d), truncating_remainder(n, d)));
+            close();
         }
         have n == truncating_remainder(n, d) + (truncating_quotient(n, d) * d) by {
             apply(integer::sum_commute(n, (truncating_quotient(n, d) * d), truncating_remainder(n, d)));
+            close();
         }
         have 1 - d <= truncating_remainder(n, d) by {
             apply(integer::positive_divisor_remainder_lower(n, d));
+            close();
         }
         have -(truncating_remainder(n, d)) <= (d - 1) by {
             have -(truncating_remainder(n, d)) <= -(1 - d) by {
                 apply(integer::negate_order(1 - d, truncating_remainder(n, d)));
+                close();
             }
             have -(truncating_remainder(n, d)) == -(truncating_remainder(n, d)) by {
                 close();
@@ -2393,9 +2447,11 @@ theorem positive_divisor_quotient_upper(n: Integer, d: Integer, bound: Integer) 
                 close();
             }
             apply(integer::le_substitute(-(truncating_remainder(n, d)), -(1 - d), -(truncating_remainder(n, d)), (d - 1)));
+            close();
         }
         have n + -(truncating_remainder(n, d)) <= (bound * d) + (d - 1) by {
             apply(integer::add_le(n, (bound * d), -(truncating_remainder(n, d)), (d - 1)));
+            close();
         }
         have (truncating_quotient(n, d) * d) <= (bound * d) + (d - 1) by {
             have (truncating_quotient(n, d) * d) == n + -(truncating_remainder(n, d)) by {
@@ -2405,17 +2461,20 @@ theorem positive_divisor_quotient_upper(n: Integer, d: Integer, bound: Integer) 
                 close();
             }
             apply(integer::le_substitute(n + -(truncating_remainder(n, d)), (bound * d) + (d - 1), (truncating_quotient(n, d) * d), (bound * d) + (d - 1)));
+            close();
         }
         have 0 < d by {
             have 0 + 1 <= d by {
                 close();
             }
             apply(integer::step_le_lt(0, d));
+            close();
         }
         have (d - 1) < d by {
             close();
         }
         apply(integer::round_down_le(truncating_quotient(n, d), bound, d, (d - 1)));
+        close();
     }
 }
 ```
@@ -2576,6 +2635,7 @@ theorem multiply_order_nonpositive(a: Integer, b: Integer, factor: Integer) {
         have 0 <= -factor by {
             have factor + -factor <= 0 + -factor by {
                 apply(integer::add_le(factor, 0, -factor, -factor));
+                close();
             }
             have 0 == factor + -factor by { close(); }
             have -factor == 0 + -factor by { close(); }
@@ -2585,12 +2645,14 @@ theorem multiply_order_nonpositive(a: Integer, b: Integer, factor: Integer) {
         }
         have a * -factor <= b * -factor by {
             apply(integer::multiply_order_nonnegative(a, b, -factor));
+            close();
         }
         have -(b * -factor) <= -(a * -factor) by {
             apply(integer::negate_order(a * -factor, b * -factor));
+            close();
         }
-        have b * -factor == -(b * factor) by { apply(integer::multiply_negate(b, factor)); }
-        have a * -factor == -(a * factor) by { apply(integer::multiply_negate(a, factor)); }
+        have b * -factor == -(b * factor) by { apply(integer::multiply_negate(b, factor)); close(); }
+        have a * -factor == -(a * factor) by { apply(integer::multiply_negate(a, factor)); close(); }
         have b * factor == -(-(b * factor)) by { close(); }
         have a * factor == -(-(a * factor)) by { close(); }
         rewrite(b * factor, -(-(b * factor)));
@@ -2626,6 +2688,7 @@ theorem negate_order(a: Integer, b: Integer) {
     ensures -b <= -a by {
         have a + (-a + -b) <= b + (-a + -b) by {
             apply(integer::add_le(a, b, -a + -b, -a + -b));
+            close();
         }
         have -b == a + (-a + -b) by { close(); }
         have -a == b + (-a + -b) by { close(); }
@@ -2645,9 +2708,11 @@ theorem le_transitive(a: Integer, b: Integer, c: Integer) {
     ensures a <= c by {
         have a + b <= b + c by {
             apply(integer::add_le(a, b, b, c));
+            close();
         }
         have (a + b) + -b <= (b + c) + -b by {
             apply(integer::add_le(a + b, b + c, -b, -b));
+            close();
         }
         have a == (a + b) + -b by { close(); }
         have c == (b + c) + -b by { close(); }
@@ -2671,72 +2736,89 @@ theorem product_lower_bound(x: Integer, y: Integer, lo_x: Integer, hi_x: Integer
     requires bound <= hi_x * lo_y;
     requires bound <= hi_x * hi_y;
     ensures bound <= x * y by {
-        have x * y == y * x by { apply(integer::multiply_commutative(x, y)); }
+        have x * y == y * x by { apply(integer::multiply_commutative(x, y)); close(); }
         if 0 <= x {
             have lo_y * x <= y * x by {
                 apply(integer::multiply_order_nonnegative(lo_y, y, x));
+                close();
             }
             if 0 <= lo_y {
                 have lo_x * lo_y <= x * lo_y by {
                     apply(integer::multiply_order_nonnegative(lo_x, x, lo_y));
+                    close();
                 }
-                have x * lo_y == lo_y * x by { apply(integer::multiply_commutative(x, lo_y)); }
+                have x * lo_y == lo_y * x by { apply(integer::multiply_commutative(x, lo_y)); close(); }
                 have bound <= lo_y * x by {
                     rewrite(lo_y * x, x * lo_y);
                     apply(integer::le_transitive(bound, lo_x * lo_y, x * lo_y));
+                    close();
                 }
                 rewrite(x * y, y * x);
                 apply(integer::le_transitive(bound, lo_y * x, y * x));
+                close();
             } else {
                 have lo_y < 0 by { close(); }
                 have lo_y <= 0 by {
                     apply(integer::lt_le(lo_y, 0));
+                    close();
                 }
                 have hi_x * lo_y <= x * lo_y by {
                     apply(integer::multiply_order_nonpositive(x, hi_x, lo_y));
+                    close();
                 }
-                have x * lo_y == lo_y * x by { apply(integer::multiply_commutative(x, lo_y)); }
+                have x * lo_y == lo_y * x by { apply(integer::multiply_commutative(x, lo_y)); close(); }
                 have bound <= lo_y * x by {
                     rewrite(lo_y * x, x * lo_y);
                     apply(integer::le_transitive(bound, hi_x * lo_y, x * lo_y));
+                    close();
                 }
                 rewrite(x * y, y * x);
                 apply(integer::le_transitive(bound, lo_y * x, y * x));
+                close();
             }
         } else {
             have x < 0 by { close(); }
                 have x <= 0 by {
                     apply(integer::lt_le(x, 0));
+                    close();
                 }
             have hi_y * x <= y * x by {
                 apply(integer::multiply_order_nonpositive(y, hi_y, x));
+                close();
             }
             if 0 <= hi_y {
                 have lo_x * hi_y <= x * hi_y by {
                     apply(integer::multiply_order_nonnegative(lo_x, x, hi_y));
+                    close();
                 }
-                have x * hi_y == hi_y * x by { apply(integer::multiply_commutative(x, hi_y)); }
+                have x * hi_y == hi_y * x by { apply(integer::multiply_commutative(x, hi_y)); close(); }
                 have bound <= hi_y * x by {
                     rewrite(hi_y * x, x * hi_y);
                     apply(integer::le_transitive(bound, lo_x * hi_y, x * hi_y));
+                    close();
                 }
                 rewrite(x * y, y * x);
                 apply(integer::le_transitive(bound, hi_y * x, y * x));
+                close();
             } else {
                 have hi_y < 0 by { close(); }
                 have hi_y <= 0 by {
                     apply(integer::lt_le(hi_y, 0));
+                    close();
                 }
                 have hi_x * hi_y <= x * hi_y by {
                     apply(integer::multiply_order_nonpositive(x, hi_x, hi_y));
+                    close();
                 }
-                have x * hi_y == hi_y * x by { apply(integer::multiply_commutative(x, hi_y)); }
+                have x * hi_y == hi_y * x by { apply(integer::multiply_commutative(x, hi_y)); close(); }
                 have bound <= hi_y * x by {
                     rewrite(hi_y * x, x * hi_y);
                     apply(integer::le_transitive(bound, hi_x * hi_y, x * hi_y));
+                    close();
                 }
                 rewrite(x * y, y * x);
                 apply(integer::le_transitive(bound, hi_y * x, y * x));
+                close();
             }
         }
     }
@@ -2756,72 +2838,89 @@ theorem product_upper_bound(x: Integer, y: Integer, lo_x: Integer, hi_x: Integer
     requires hi_x * lo_y <= bound;
     requires hi_x * hi_y <= bound;
     ensures x * y <= bound by {
-        have x * y == y * x by { apply(integer::multiply_commutative(x, y)); }
+        have x * y == y * x by { apply(integer::multiply_commutative(x, y)); close(); }
         if 0 <= x {
             have y * x <= hi_y * x by {
                 apply(integer::multiply_order_nonnegative(y, hi_y, x));
+                close();
             }
             if 0 <= hi_y {
                 have x * hi_y <= hi_x * hi_y by {
                     apply(integer::multiply_order_nonnegative(x, hi_x, hi_y));
+                    close();
                 }
-                have x * hi_y == hi_y * x by { apply(integer::multiply_commutative(x, hi_y)); }
+                have x * hi_y == hi_y * x by { apply(integer::multiply_commutative(x, hi_y)); close(); }
                 have hi_y * x <= bound by {
                     rewrite(hi_y * x, x * hi_y);
                     apply(integer::le_transitive(x * hi_y, hi_x * hi_y, bound));
+                    close();
                 }
                 rewrite(x * y, y * x);
                 apply(integer::le_transitive(y * x, hi_y * x, bound));
+                close();
             } else {
                 have hi_y < 0 by { close(); }
                 have hi_y <= 0 by {
                     apply(integer::lt_le(hi_y, 0));
+                    close();
                 }
                 have x * hi_y <= lo_x * hi_y by {
                     apply(integer::multiply_order_nonpositive(lo_x, x, hi_y));
+                    close();
                 }
-                have x * hi_y == hi_y * x by { apply(integer::multiply_commutative(x, hi_y)); }
+                have x * hi_y == hi_y * x by { apply(integer::multiply_commutative(x, hi_y)); close(); }
                 have hi_y * x <= bound by {
                     rewrite(hi_y * x, x * hi_y);
                     apply(integer::le_transitive(x * hi_y, lo_x * hi_y, bound));
+                    close();
                 }
                 rewrite(x * y, y * x);
                 apply(integer::le_transitive(y * x, hi_y * x, bound));
+                close();
             }
         } else {
             have x < 0 by { close(); }
                 have x <= 0 by {
                     apply(integer::lt_le(x, 0));
+                    close();
                 }
             have y * x <= lo_y * x by {
                 apply(integer::multiply_order_nonpositive(lo_y, y, x));
+                close();
             }
             if 0 <= lo_y {
                 have x * lo_y <= hi_x * lo_y by {
                     apply(integer::multiply_order_nonnegative(x, hi_x, lo_y));
+                    close();
                 }
-                have x * lo_y == lo_y * x by { apply(integer::multiply_commutative(x, lo_y)); }
+                have x * lo_y == lo_y * x by { apply(integer::multiply_commutative(x, lo_y)); close(); }
                 have lo_y * x <= bound by {
                     rewrite(lo_y * x, x * lo_y);
                     apply(integer::le_transitive(x * lo_y, hi_x * lo_y, bound));
+                    close();
                 }
                 rewrite(x * y, y * x);
                 apply(integer::le_transitive(y * x, lo_y * x, bound));
+                close();
             } else {
                 have lo_y < 0 by { close(); }
                 have lo_y <= 0 by {
                     apply(integer::lt_le(lo_y, 0));
+                    close();
                 }
                 have x * lo_y <= lo_x * lo_y by {
                     apply(integer::multiply_order_nonpositive(lo_x, x, lo_y));
+                    close();
                 }
-                have x * lo_y == lo_y * x by { apply(integer::multiply_commutative(x, lo_y)); }
+                have x * lo_y == lo_y * x by { apply(integer::multiply_commutative(x, lo_y)); close(); }
                 have lo_y * x <= bound by {
                     rewrite(lo_y * x, x * lo_y);
                     apply(integer::le_transitive(x * lo_y, lo_x * lo_y, bound));
+                    close();
                 }
                 rewrite(x * y, y * x);
                 apply(integer::le_transitive(y * x, lo_y * x, bound));
+                close();
             }
         }
     }
@@ -2854,6 +2953,7 @@ theorem add_right_order(a: Integer, b: Integer, c: Integer) {
     requires a <= b;
     ensures a + c <= b + c by {
         apply(integer::add_le(a, b, c, c));
+        close();
     }
 }
 ```
@@ -2899,12 +2999,15 @@ theorem int32_less_equal_less_than_transitive(first: int32, middle: int32, last:
     ensures first < last by {
         have (to_integer(first) + 1) <= (to_integer(middle) + 1) by {
             apply(integer::add_right_order(to_integer(first), to_integer(middle), 1));
+            close();
         }
         have (to_integer(middle) + 1) <= to_integer(last) by {
             apply(integer::lt_step_le(to_integer(middle), to_integer(last)));
+            close();
         }
         have (to_integer(first) + 1) <= to_integer(last) by {
             apply(integer::le_transitive(to_integer(first) + 1, to_integer(middle) + 1, to_integer(last)));
+            close();
         }
         apply(integer::step_le_lt(to_integer(first), to_integer(last)));
         close();
@@ -2988,6 +3091,7 @@ theorem subtract_right_order(a: Integer, b: Integer, c: Integer) {
     ensures a - c <= b - c by {
         have a + -c <= b + -c by {
             apply(integer::add_right_order(a, b, -c));
+            close();
         }
         have a - c == a + -c by {
             close();
@@ -2996,6 +3100,7 @@ theorem subtract_right_order(a: Integer, b: Integer, c: Integer) {
             close();
         }
         apply(integer::le_substitute(a + -c, b + -c, a - c, b - c));
+        close();
     }
 }
 ```
@@ -3027,9 +3132,11 @@ theorem subtract_left_order(a: Integer, b: Integer, c: Integer) {
     ensures c - b <= c - a by {
         have -b <= -a by {
             apply(integer::negate_order(a, b));
+            close();
         }
         have -b + c <= -a + c by {
             apply(integer::add_right_order(-b, -a, c));
+            close();
         }
         have c - b == -b + c by {
             close();
@@ -3038,6 +3145,7 @@ theorem subtract_left_order(a: Integer, b: Integer, c: Integer) {
             close();
         }
         apply(integer::le_substitute(-b + c, -a + c, c - b, c - a));
+        close();
     }
 }
 ```
@@ -3339,12 +3447,15 @@ theorem negate_multiply(a: Integer, b: Integer) {
     ensures -a * b == -(a * b) by {
         have b * -a == -(b * a) by {
             apply(integer::multiply_negate(b, a));
+            close();
         }
         have -a * b == b * -a by {
             apply(integer::multiply_commutative(-a, b));
+            close();
         }
         have a * b == b * a by {
             apply(integer::multiply_commutative(a, b));
+            close();
         }
         rewrite(-a * b, b * -a);
         rewrite(a * b, b * a);
@@ -3388,6 +3499,7 @@ theorem sum_difference(a: Integer, b: Integer, c: Integer) {
     ensures a + -c == b by {
         have a + -c == (b + c) + -c by {
             apply(integer::equal_add(a, b + c, -c, -c));
+            close();
         }
         have b == (b + c) + -c by {
             close();
@@ -3399,6 +3511,7 @@ theorem sum_difference(a: Integer, b: Integer, c: Integer) {
         have a + -c == b by {
             have a + -c == (b + c) + -c by {
                 apply(integer::equal_add(a, b + c, -c, -c));
+                close();
             }
             have b == (b + c) + -c by {
                 close();
@@ -3408,6 +3521,7 @@ theorem sum_difference(a: Integer, b: Integer, c: Integer) {
         }
         have -(a + -c) == -b by {
             apply(integer::equal_negate(a + -c, b));
+            close();
         }
         have -a + c == -(a + -c) by {
             close();
@@ -3429,21 +3543,27 @@ theorem positive_divisor_quotient_upper_rounded(n: Integer, d: Integer, bound: I
     ensures truncating_quotient(n, d) <= bound by {
         have n == (truncating_quotient(n, d) * d) + truncating_remainder(n, d) by {
             apply(integer::truncation_identity(n, d));
+            close();
         }
         have n + -(truncating_remainder(n, d)) == (truncating_quotient(n, d) * d) by {
             apply(integer::sum_difference(n, (truncating_quotient(n, d) * d), truncating_remainder(n, d)));
+            close();
         }
         have -(truncating_quotient(n, d) * d) == -n + truncating_remainder(n, d) by {
             apply(integer::sum_difference(n, (truncating_quotient(n, d) * d), truncating_remainder(n, d)));
+            close();
         }
         have n == truncating_remainder(n, d) + (truncating_quotient(n, d) * d) by {
             apply(integer::sum_commute(n, (truncating_quotient(n, d) * d), truncating_remainder(n, d)));
+            close();
         }
         have 0 <= truncating_remainder(n, d) by {
             apply(integer::nonnegative_dividend_remainder(n, d));
+            close();
         }
         have 0 + (truncating_quotient(n, d) * d) <= truncating_remainder(n, d) + (truncating_quotient(n, d) * d) by {
             apply(integer::add_le(0, truncating_remainder(n, d), (truncating_quotient(n, d) * d), (truncating_quotient(n, d) * d)));
+            close();
         }
         have (truncating_quotient(n, d) * d) <= n by {
             have (truncating_quotient(n, d) * d) == 0 + (truncating_quotient(n, d) * d) by {
@@ -3453,20 +3573,24 @@ theorem positive_divisor_quotient_upper_rounded(n: Integer, d: Integer, bound: I
                 close();
             }
             apply(integer::le_substitute(0 + (truncating_quotient(n, d) * d), truncating_remainder(n, d) + (truncating_quotient(n, d) * d), (truncating_quotient(n, d) * d), n));
+            close();
         }
         have (truncating_quotient(n, d) * d) <= (bound * d) + (d - 1) by {
             apply(integer::le_transitive((truncating_quotient(n, d) * d), n, (bound * d) + (d - 1)));
+            close();
         }
         have 0 < d by {
             have 0 + 1 <= d by {
                 close();
             }
             apply(integer::step_le_lt(0, d));
+            close();
         }
         have (d - 1) < d by {
             close();
         }
         apply(integer::round_down_le(truncating_quotient(n, d), bound, d, (d - 1)));
+        close();
     }
 }
 ```
@@ -3482,21 +3606,27 @@ theorem positive_divisor_quotient_lower_rounded(n: Integer, d: Integer, bound: I
     ensures bound <= truncating_quotient(n, d) by {
         have n == (truncating_quotient(n, d) * d) + truncating_remainder(n, d) by {
             apply(integer::truncation_identity(n, d));
+            close();
         }
         have n + -(truncating_remainder(n, d)) == (truncating_quotient(n, d) * d) by {
             apply(integer::sum_difference(n, (truncating_quotient(n, d) * d), truncating_remainder(n, d)));
+            close();
         }
         have -(truncating_quotient(n, d) * d) == -n + truncating_remainder(n, d) by {
             apply(integer::sum_difference(n, (truncating_quotient(n, d) * d), truncating_remainder(n, d)));
+            close();
         }
         have n == truncating_remainder(n, d) + (truncating_quotient(n, d) * d) by {
             apply(integer::sum_commute(n, (truncating_quotient(n, d) * d), truncating_remainder(n, d)));
+            close();
         }
         have truncating_remainder(n, d) <= 0 by {
             apply(integer::nonpositive_dividend_remainder(n, d));
+            close();
         }
         have truncating_remainder(n, d) + (truncating_quotient(n, d) * d) <= 0 + (truncating_quotient(n, d) * d) by {
             apply(integer::add_le(truncating_remainder(n, d), 0, (truncating_quotient(n, d) * d), (truncating_quotient(n, d) * d)));
+            close();
         }
         have n <= (truncating_quotient(n, d) * d) by {
             have n == truncating_remainder(n, d) + (truncating_quotient(n, d) * d) by {
@@ -3506,18 +3636,23 @@ theorem positive_divisor_quotient_lower_rounded(n: Integer, d: Integer, bound: I
                 close();
             }
             apply(integer::le_substitute(truncating_remainder(n, d) + (truncating_quotient(n, d) * d), 0 + (truncating_quotient(n, d) * d), n, (truncating_quotient(n, d) * d)));
+            close();
         }
         have (bound * d) - (d - 1) <= (truncating_quotient(n, d) * d) by {
             apply(integer::le_transitive((bound * d) - (d - 1), n, (truncating_quotient(n, d) * d)));
+            close();
         }
         have -(truncating_quotient(n, d) * d) <= -((bound * d) - (d - 1)) by {
             apply(integer::negate_order((bound * d) - (d - 1), (truncating_quotient(n, d) * d)));
+            close();
         }
         have -(truncating_quotient(n, d)) * d == -(truncating_quotient(n, d) * d) by {
             apply(integer::negate_multiply(truncating_quotient(n, d), d));
+            close();
         }
         have -bound * d == -(bound * d) by {
             apply(integer::negate_multiply(bound, d));
+            close();
         }
         have -(truncating_quotient(n, d)) * d <= -bound * d + (d - 1) by {
             have -(truncating_quotient(n, d)) * d == -(truncating_quotient(n, d) * d) by {
@@ -3529,21 +3664,25 @@ theorem positive_divisor_quotient_lower_rounded(n: Integer, d: Integer, bound: I
                 close();
             }
             apply(integer::le_substitute(-(truncating_quotient(n, d) * d), -((bound * d) - (d - 1)), -(truncating_quotient(n, d)) * d, -bound * d + (d - 1)));
+            close();
         }
         have 0 < d by {
             have 0 + 1 <= d by {
                 close();
             }
             apply(integer::step_le_lt(0, d));
+            close();
         }
         have (d - 1) < d by {
             close();
         }
         have -(truncating_quotient(n, d)) <= -bound by {
             apply(integer::round_down_le(-(truncating_quotient(n, d)), -bound, d, (d - 1)));
+            close();
         }
         have -(-bound) <= -(-(truncating_quotient(n, d))) by {
             apply(integer::negate_order(-(truncating_quotient(n, d)), -bound));
+            close();
         }
         have bound == -(-bound) by {
             close();
@@ -3552,6 +3691,7 @@ theorem positive_divisor_quotient_lower_rounded(n: Integer, d: Integer, bound: I
             close();
         }
         apply(integer::le_substitute(-(-bound), -(-(truncating_quotient(n, d))), bound, truncating_quotient(n, d)));
+        close();
     }
 }
 ```
@@ -3569,21 +3709,27 @@ theorem nonnegative_dividend_remainder_upper(n: Integer, d: Integer) {
                 close();
             }
             apply(integer::step_le_lt(0, d));
+            close();
         }
         have 0 <= d by {
             apply(integer::lt_le(0, d));
+            close();
         }
         have n == (truncating_quotient(n, d) * d) + truncating_remainder(n, d) by {
             apply(integer::truncation_identity(n, d));
+            close();
         }
         have n + -(truncating_remainder(n, d)) == (truncating_quotient(n, d) * d) by {
             apply(integer::sum_difference(n, (truncating_quotient(n, d) * d), truncating_remainder(n, d)));
+            close();
         }
         have -(truncating_quotient(n, d) * d) == -n + truncating_remainder(n, d) by {
             apply(integer::sum_difference(n, (truncating_quotient(n, d) * d), truncating_remainder(n, d)));
+            close();
         }
         have n == truncating_remainder(n, d) + (truncating_quotient(n, d) * d) by {
             apply(integer::sum_commute(n, (truncating_quotient(n, d) * d), truncating_remainder(n, d)));
+            close();
         }
         have 0 * d == 0 by {
             close();
@@ -3594,9 +3740,11 @@ theorem nonnegative_dividend_remainder_upper(n: Integer, d: Integer) {
         }
         have 0 <= truncating_quotient(n, d) by {
             apply(integer::positive_divisor_quotient_lower(n, d, 0));
+            close();
         }
         have 0 * d <= (truncating_quotient(n, d) * d) by {
             apply(integer::multiply_order_nonnegative(0, truncating_quotient(n, d), d));
+            close();
         }
         have 0 <= (truncating_quotient(n, d) * d) by {
             rewrite(0, 0 * d);
@@ -3604,6 +3752,7 @@ theorem nonnegative_dividend_remainder_upper(n: Integer, d: Integer) {
         }
         have 0 + truncating_remainder(n, d) <= (truncating_quotient(n, d) * d) + truncating_remainder(n, d) by {
             apply(integer::add_le(0, (truncating_quotient(n, d) * d), truncating_remainder(n, d), truncating_remainder(n, d)));
+            close();
         }
         have truncating_remainder(n, d) == 0 + truncating_remainder(n, d) by {
             close();
@@ -3612,6 +3761,7 @@ theorem nonnegative_dividend_remainder_upper(n: Integer, d: Integer) {
             close();
         }
         apply(integer::le_substitute(0 + truncating_remainder(n, d), (truncating_quotient(n, d) * d) + truncating_remainder(n, d), truncating_remainder(n, d), n));
+        close();
     }
 }
 ```
@@ -3629,21 +3779,27 @@ theorem nonpositive_dividend_remainder_lower(n: Integer, d: Integer) {
                 close();
             }
             apply(integer::step_le_lt(0, d));
+            close();
         }
         have 0 <= d by {
             apply(integer::lt_le(0, d));
+            close();
         }
         have n == (truncating_quotient(n, d) * d) + truncating_remainder(n, d) by {
             apply(integer::truncation_identity(n, d));
+            close();
         }
         have n + -(truncating_remainder(n, d)) == (truncating_quotient(n, d) * d) by {
             apply(integer::sum_difference(n, (truncating_quotient(n, d) * d), truncating_remainder(n, d)));
+            close();
         }
         have -(truncating_quotient(n, d) * d) == -n + truncating_remainder(n, d) by {
             apply(integer::sum_difference(n, (truncating_quotient(n, d) * d), truncating_remainder(n, d)));
+            close();
         }
         have n == truncating_remainder(n, d) + (truncating_quotient(n, d) * d) by {
             apply(integer::sum_commute(n, (truncating_quotient(n, d) * d), truncating_remainder(n, d)));
+            close();
         }
         have 0 * d == 0 by {
             close();
@@ -3654,9 +3810,11 @@ theorem nonpositive_dividend_remainder_lower(n: Integer, d: Integer) {
         }
         have truncating_quotient(n, d) <= 0 by {
             apply(integer::positive_divisor_quotient_upper(n, d, 0));
+            close();
         }
         have (truncating_quotient(n, d) * d) <= 0 * d by {
             apply(integer::multiply_order_nonnegative(truncating_quotient(n, d), 0, d));
+            close();
         }
         have (truncating_quotient(n, d) * d) <= 0 by {
             rewrite(0, 0 * d);
@@ -3664,6 +3822,7 @@ theorem nonpositive_dividend_remainder_lower(n: Integer, d: Integer) {
         }
         have (truncating_quotient(n, d) * d) + truncating_remainder(n, d) <= 0 + truncating_remainder(n, d) by {
             apply(integer::add_le((truncating_quotient(n, d) * d), 0, truncating_remainder(n, d), truncating_remainder(n, d)));
+            close();
         }
         have n == (truncating_quotient(n, d) * d) + truncating_remainder(n, d) by {
             close();
@@ -3672,6 +3831,7 @@ theorem nonpositive_dividend_remainder_lower(n: Integer, d: Integer) {
             close();
         }
         apply(integer::le_substitute((truncating_quotient(n, d) * d) + truncating_remainder(n, d), 0 + truncating_remainder(n, d), n, truncating_remainder(n, d)));
+        close();
     }
 }
 ```
@@ -3690,12 +3850,15 @@ theorem quotient_upper_interval_nonnegative(n: Integer, d: Integer, numerator_bo
         have bound * endpoint <= bound * d by {
             have endpoint * bound <= d * bound by {
                 apply(integer::multiply_order_nonnegative(endpoint, d, bound));
+                close();
             }
             have bound * endpoint == endpoint * bound by {
                 apply(integer::multiply_commutative(bound, endpoint));
+                close();
             }
             have bound * d == d * bound by {
                 apply(integer::multiply_commutative(bound, d));
+                close();
             }
             have bound * endpoint == endpoint * bound by {
                 rewrite(bound * endpoint, endpoint * bound);
@@ -3706,18 +3869,23 @@ theorem quotient_upper_interval_nonnegative(n: Integer, d: Integer, numerator_bo
                 close();
             }
             apply(integer::le_substitute(endpoint * bound, d * bound, bound * endpoint, bound * d));
+            close();
         }
         have endpoint - 1 <= d - 1 by {
             apply(integer::subtract_right_order(endpoint, d, 1));
+            close();
         }
         have bound * endpoint + (endpoint - 1) <= bound * d + (d - 1) by {
             apply(integer::add_le(bound * endpoint, bound * d, endpoint - 1, d - 1));
+            close();
         }
         have numerator_bound <= bound * d + (d - 1) by {
             apply(integer::le_transitive(numerator_bound, bound * endpoint + (endpoint - 1), bound * d + (d - 1)));
+            close();
         }
         have n <= bound * d + (d - 1) by {
             apply(integer::le_transitive(n, numerator_bound, bound * d + (d - 1)));
+            close();
         }
         if n <= 0 {
             have 0 * d == 0 by {
@@ -3729,16 +3897,20 @@ theorem quotient_upper_interval_nonnegative(n: Integer, d: Integer, numerator_bo
             }
             have truncating_quotient(n, d) <= 0 by {
                 apply(integer::positive_divisor_quotient_upper(n, d, 0));
+                close();
             }
             apply(integer::le_transitive(truncating_quotient(n, d), 0, bound));
+            close();
         } else {
             have 0 < n by {
                 close();
             }
             have 0 <= n by {
                 apply(integer::lt_le(0, n));
+                close();
             }
             apply(integer::positive_divisor_quotient_upper_rounded(n, d, bound));
+            close();
         }
     }
 }
@@ -3758,12 +3930,15 @@ theorem quotient_lower_interval_nonpositive(n: Integer, d: Integer, numerator_bo
         have bound * d <= bound * endpoint by {
             have d * bound <= endpoint * bound by {
                 apply(integer::multiply_order_nonpositive(endpoint, d, bound));
+                close();
             }
             have bound * d == d * bound by {
                 apply(integer::multiply_commutative(bound, d));
+                close();
             }
             have bound * endpoint == endpoint * bound by {
                 apply(integer::multiply_commutative(bound, endpoint));
+                close();
             }
             have bound * d == d * bound by {
                 rewrite(bound * d, d * bound);
@@ -3774,15 +3949,19 @@ theorem quotient_lower_interval_nonpositive(n: Integer, d: Integer, numerator_bo
                 close();
             }
             apply(integer::le_substitute(d * bound, endpoint * bound, bound * d, bound * endpoint));
+            close();
         }
         have endpoint - 1 <= d - 1 by {
             apply(integer::subtract_right_order(endpoint, d, 1));
+            close();
         }
         have -(d - 1) <= -(endpoint - 1) by {
             apply(integer::negate_order(endpoint - 1, d - 1));
+            close();
         }
         have bound * d + -(d - 1) <= bound * endpoint + -(endpoint - 1) by {
             apply(integer::add_le(bound * d, bound * endpoint, -(d - 1), -(endpoint - 1)));
+            close();
         }
         have bound * d - (d - 1) <= bound * endpoint - (endpoint - 1) by {
             have bound * d - (d - 1) == bound * d + -(d - 1) by {
@@ -3792,12 +3971,15 @@ theorem quotient_lower_interval_nonpositive(n: Integer, d: Integer, numerator_bo
                 close();
             }
             apply(integer::le_substitute(bound * d + -(d - 1), bound * endpoint + -(endpoint - 1), bound * d - (d - 1), bound * endpoint - (endpoint - 1)));
+            close();
         }
         have bound * d - (d - 1) <= numerator_bound by {
             apply(integer::le_transitive(bound * d - (d - 1), bound * endpoint - (endpoint - 1), numerator_bound));
+            close();
         }
         have bound * d - (d - 1) <= n by {
             apply(integer::le_transitive(bound * d - (d - 1), numerator_bound, n));
+            close();
         }
         if 0 <= n {
             have 0 * d == 0 by {
@@ -3809,16 +3991,20 @@ theorem quotient_lower_interval_nonpositive(n: Integer, d: Integer, numerator_bo
             }
             have 0 <= truncating_quotient(n, d) by {
                 apply(integer::positive_divisor_quotient_lower(n, d, 0));
+                close();
             }
             apply(integer::le_transitive(bound, 0, truncating_quotient(n, d)));
+            close();
         } else {
             have n < 0 by {
                 close();
             }
             have n <= 0 by {
                 apply(integer::lt_le(n, 0));
+                close();
             }
             apply(integer::positive_divisor_quotient_lower_rounded(n, d, bound));
+            close();
         }
     }
 }
@@ -3838,12 +4024,15 @@ theorem quotient_upper_interval_negative(n: Integer, d: Integer, numerator_bound
         have bound * endpoint <= bound * d by {
             have endpoint * bound <= d * bound by {
                 apply(integer::multiply_order_nonpositive(d, endpoint, bound));
+                close();
             }
             have bound * endpoint == endpoint * bound by {
                 apply(integer::multiply_commutative(bound, endpoint));
+                close();
             }
             have bound * d == d * bound by {
                 apply(integer::multiply_commutative(bound, d));
+                close();
             }
             have bound * endpoint == endpoint * bound by {
                 rewrite(bound * endpoint, endpoint * bound);
@@ -3854,14 +4043,18 @@ theorem quotient_upper_interval_negative(n: Integer, d: Integer, numerator_bound
                 close();
             }
             apply(integer::le_substitute(endpoint * bound, d * bound, bound * endpoint, bound * d));
+            close();
         }
         have n <= bound * endpoint by {
             apply(integer::le_transitive(n, numerator_bound, bound * endpoint));
+            close();
         }
         have n <= bound * d by {
             apply(integer::le_transitive(n, bound * endpoint, bound * d));
+            close();
         }
         apply(integer::positive_divisor_quotient_upper(n, d, bound));
+        close();
     }
 }
 ```
@@ -3880,12 +4073,15 @@ theorem quotient_lower_interval_positive(n: Integer, d: Integer, numerator_bound
         have bound * d <= bound * endpoint by {
             have d * bound <= endpoint * bound by {
                 apply(integer::multiply_order_nonnegative(d, endpoint, bound));
+                close();
             }
             have bound * d == d * bound by {
                 apply(integer::multiply_commutative(bound, d));
+                close();
             }
             have bound * endpoint == endpoint * bound by {
                 apply(integer::multiply_commutative(bound, endpoint));
+                close();
             }
             have bound * d == d * bound by {
                 rewrite(bound * d, d * bound);
@@ -3896,14 +4092,18 @@ theorem quotient_lower_interval_positive(n: Integer, d: Integer, numerator_bound
                 close();
             }
             apply(integer::le_substitute(d * bound, endpoint * bound, bound * d, bound * endpoint));
+            close();
         }
         have bound * d <= numerator_bound by {
             apply(integer::le_transitive(bound * d, bound * endpoint, numerator_bound));
+            close();
         }
         have bound * d <= n by {
             apply(integer::le_transitive(bound * d, numerator_bound, n));
+            close();
         }
         apply(integer::positive_divisor_quotient_lower(n, d, bound));
+        close();
     }
 }
 ```
@@ -3921,22 +4121,28 @@ theorem remainder_lower_from_dividend(n: Integer, d: Integer, numerator_bound: I
         if n <= 0 {
             have n <= truncating_remainder(n, d) by {
                 apply(integer::nonpositive_dividend_remainder_lower(n, d));
+                close();
             }
             have bound <= n by {
                 apply(integer::le_transitive(bound, numerator_bound, n));
+                close();
             }
             apply(integer::le_transitive(bound, n, truncating_remainder(n, d)));
+            close();
         } else {
             have 0 < n by {
                 close();
             }
             have 0 <= n by {
                 apply(integer::lt_le(0, n));
+                close();
             }
             have 0 <= truncating_remainder(n, d) by {
                 apply(integer::nonnegative_dividend_remainder(n, d));
+                close();
             }
             apply(integer::le_transitive(bound, 0, truncating_remainder(n, d)));
+            close();
         }
     }
 }
@@ -3956,17 +4162,22 @@ theorem remainder_lower_from_divisor(n: Integer, d: Integer, endpoint: Integer, 
                 close();
             }
             apply(integer::step_le_lt(0, d));
+            close();
         }
         have 1 - d <= truncating_remainder(n, d) by {
             apply(integer::positive_divisor_remainder_lower(n, d));
+            close();
         }
         have 1 - endpoint <= 1 - d by {
             apply(integer::subtract_left_order(d, endpoint, 1));
+            close();
         }
         have bound <= 1 - d by {
             apply(integer::le_transitive(bound, 1 - endpoint, 1 - d));
+            close();
         }
         apply(integer::le_transitive(bound, 1 - d, truncating_remainder(n, d)));
+        close();
     }
 }
 ```
@@ -3984,22 +4195,28 @@ theorem remainder_upper_from_dividend(n: Integer, d: Integer, numerator_bound: I
         if 0 <= n {
             have truncating_remainder(n, d) <= n by {
                 apply(integer::nonnegative_dividend_remainder_upper(n, d));
+                close();
             }
             have n <= bound by {
                 apply(integer::le_transitive(n, numerator_bound, bound));
+                close();
             }
             apply(integer::le_transitive(truncating_remainder(n, d), n, bound));
+            close();
         } else {
             have n < 0 by {
                 close();
             }
             have n <= 0 by {
                 apply(integer::lt_le(n, 0));
+                close();
             }
             have truncating_remainder(n, d) <= 0 by {
                 apply(integer::nonpositive_dividend_remainder(n, d));
+                close();
             }
             apply(integer::le_transitive(truncating_remainder(n, d), 0, bound));
+            close();
         }
     }
 }
@@ -4019,17 +4236,22 @@ theorem remainder_upper_from_divisor(n: Integer, d: Integer, endpoint: Integer, 
                 close();
             }
             apply(integer::step_le_lt(0, d));
+            close();
         }
         have truncating_remainder(n, d) <= d - 1 by {
             apply(integer::positive_divisor_remainder_upper(n, d));
+            close();
         }
         have d - 1 <= endpoint - 1 by {
             apply(integer::subtract_right_order(d, endpoint, 1));
+            close();
         }
         have truncating_remainder(n, d) <= endpoint - 1 by {
             apply(integer::le_transitive(truncating_remainder(n, d), d - 1, endpoint - 1));
+            close();
         }
         apply(integer::le_transitive(truncating_remainder(n, d), endpoint - 1, bound));
+        close();
     }
 }
 ```
@@ -4062,15 +4284,19 @@ theorem small_remainder_interval(n: Integer, d: Integer, lo_n: Integer, hi_n: In
         }
         have 0 <= truncating_quotient(n, d) by {
             apply(integer::quotient_lower_interval_nonpositive(n, d, lo_n, endpoint, 0));
+            close();
         }
         have truncating_quotient(n, d) <= 0 by {
             apply(integer::quotient_upper_interval_nonnegative(n, d, hi_n, endpoint, 0));
+            close();
         }
         have truncating_quotient(n, d) == 0 by {
             apply(integer::le_antisymmetric(truncating_quotient(n, d), 0));
+            close();
         }
         have n == (truncating_quotient(n, d) * d) + truncating_remainder(n, d) by {
             apply(integer::truncation_identity(n, d));
+            close();
         }
         have truncating_remainder(n, d) == (truncating_quotient(n, d) * d) + truncating_remainder(n, d) by {
             rewrite(truncating_quotient(n, d), 0);
@@ -4080,6 +4306,7 @@ theorem small_remainder_interval(n: Integer, d: Integer, lo_n: Integer, hi_n: In
             close();
         }
         apply(integer::equal_substitute((truncating_quotient(n, d) * d) + truncating_remainder(n, d), n, truncating_remainder(n, d), n));
+        close();
     }
 }
 ```
@@ -4094,7 +4321,9 @@ theorem nonzero_from_one(d: Integer) {
         if d == 0 {
             have one <= 0 by {
                 apply(integer::le_substitute(one, d, one, 0));
+                close();
             }
+            have not (one <= 0) by close();
             close();
         } else { close(); }
     }
@@ -4111,7 +4340,9 @@ theorem nonzero_from_negative_one(d: Integer) {
         if d == 0 {
             have zero <= -1 by {
                 apply(integer::le_substitute(d, -1, zero, -1));
+                close();
             }
+            have not (zero <= -1) by close();
             close();
         } else { close(); }
     }
@@ -4151,34 +4382,40 @@ theorem scaled_product_bounds(value: Integer, amount: Integer, size: Integer, lo
     ensures lower * size <= value * amount by {
         have lower * amount <= value * amount by {
             apply(integer::multiply_order_nonnegative(lower, value, amount));
+            close();
         }
         have size * lower <= amount * lower by {
             apply(integer::multiply_order_nonpositive(amount, size, lower));
+            close();
         }
-        have lower * size == size * lower by { apply(integer::multiply_commutative(lower, size)); }
-        have lower * amount == amount * lower by { apply(integer::multiply_commutative(lower, amount)); }
+        have lower * size == size * lower by { apply(integer::multiply_commutative(lower, size)); close(); }
+        have lower * amount == amount * lower by { apply(integer::multiply_commutative(lower, amount)); close(); }
         have lower * size <= lower * amount by {
             rewrite(lower * size, size * lower);
             rewrite(lower * amount, amount * lower);
             close();
         }
         apply(integer::le_transitive(lower * size, lower * amount, value * amount));
+        close();
     }
     ensures value * amount <= upper * size by {
         have value * amount <= upper * amount by {
             apply(integer::multiply_order_nonnegative(value, upper, amount));
+            close();
         }
         have amount * upper <= size * upper by {
             apply(integer::multiply_order_nonnegative(amount, size, upper));
+            close();
         }
-        have upper * amount == amount * upper by { apply(integer::multiply_commutative(upper, amount)); }
-        have upper * size == size * upper by { apply(integer::multiply_commutative(upper, size)); }
+        have upper * amount == amount * upper by { apply(integer::multiply_commutative(upper, amount)); close(); }
+        have upper * size == size * upper by { apply(integer::multiply_commutative(upper, size)); close(); }
         have upper * amount <= upper * size by {
             rewrite(upper * amount, amount * upper);
             rewrite(upper * size, size * upper);
             close();
         }
         apply(integer::le_transitive(value * amount, upper * amount, upper * size));
+        close();
     }
 }
 ```
@@ -8853,9 +9090,11 @@ theorem lt_le(a: Integer, b: Integer) {
     ensures a <= b by {
         have a + 1 <= b by {
             apply(integer::lt_step_le(a, b));
+            close();
         }
         have a <= a + 1 by { close(); }
         apply(integer::le_transitive(a, a + 1, b));
+        close();
     }
 }
 ```
@@ -8921,24 +9160,31 @@ theorem nonnegative_quotient_from_remainder(n: Integer, d: Integer, q: Integer, 
     ensures truncating_quotient(n, d) == q by {
         have q * d + 0 <= q * d + r by {
             apply(integer::add_le(q * d, q * d, 0, r));
+            close();
         }
         have q * d == q * d + 0 by close();
         have q * d <= n by {
             apply(integer::le_substitute(q * d + 0, q * d + r, q * d, n));
+            close();
         }
         have q <= truncating_quotient(n, d) by {
             apply(integer::positive_divisor_quotient_lower(n, d, q));
+            close();
         }
         have q * d + r <= q * d + (d - 1) by {
             apply(integer::add_le(q * d, q * d, r, d - 1));
+            close();
         }
         have n <= q * d + (d - 1) by {
             apply(integer::le_substitute(q * d + r, q * d + (d - 1), n, q * d + (d - 1)));
+            close();
         }
         have truncating_quotient(n, d) <= q by {
             apply(integer::positive_divisor_quotient_upper_rounded(n, d, q));
+            close();
         }
         apply(integer::le_antisymmetric(truncating_quotient(n, d), q));
+        close();
     }
 }
 ```
@@ -9013,35 +9259,43 @@ theorem nonnegative_quotient_shift(x: Integer, d: Integer, k: Integer) {
     requires 0 <= x;
     requires 0 <= k;
     ensures truncating_quotient(x + d * k, d) == truncating_quotient(x, d) + k by {
-        have 0 <= d by { apply(integer::le_transitive(0, 1, d)); }
+        have 0 <= d by { apply(integer::le_transitive(0, 1, d)); close(); }
         have 0 * d <= k * d by {
             apply(integer::multiply_order_nonnegative(0, k, d));
+            close();
         }
         have 0 * d == 0 by close();
-        have d * k == k * d by { apply(integer::multiply_commutative(d, k)); }
+        have d * k == k * d by { apply(integer::multiply_commutative(d, k)); close(); }
         have 0 <= d * k by {
             apply(integer::le_substitute(0 * d, k * d, 0, d * k));
+            close();
         }
         have 0 + 0 <= x + d * k by {
             apply(integer::add_le(0, x, 0, d * k));
+            close();
         }
         have 0 + 0 == 0 by close();
         have 0 <= x + d * k by close();
         have x == truncating_quotient(x, d) * d + truncating_remainder(x, d) by {
             apply(integer::truncation_identity(x, d));
+            close();
         }
         have 0 <= truncating_remainder(x, d) by {
             apply(integer::nonnegative_dividend_remainder(x, d));
+            close();
         }
-        have 0 < d by { apply(integer::step_le_lt(0, d)); }
+        have 0 < d by { apply(integer::step_le_lt(0, d)); close(); }
         have truncating_remainder(x, d) <= d - 1 by {
             apply(integer::positive_divisor_remainder_upper(x, d));
+            close();
         }
         have x + d * k == (truncating_quotient(x, d) * d + truncating_remainder(x, d)) + d * k by {
             apply(integer::equal_add(x, truncating_quotient(x, d) * d + truncating_remainder(x, d), d * k, d * k));
+            close();
         }
         have (truncating_quotient(x, d) + k) * d == truncating_quotient(x, d) * d + k * d by {
             apply(integer::multiply_add(truncating_quotient(x, d), k, d));
+            close();
         }
         have (truncating_quotient(x, d) * d + truncating_remainder(x, d)) + d * k == (truncating_quotient(x, d) + k) * d + truncating_remainder(x, d) by {
             rewrite((truncating_quotient(x, d) + k) * d, truncating_quotient(x, d) * d + k * d);
@@ -9050,6 +9304,7 @@ theorem nonnegative_quotient_shift(x: Integer, d: Integer, k: Integer) {
         }
         have x + d * k == (truncating_quotient(x, d) + k) * d + truncating_remainder(x, d) by close();
         apply(integer::nonnegative_quotient_from_remainder(x + d * k, d, truncating_quotient(x, d) + k, truncating_remainder(x, d)));
+        close();
     }
 }
 ```
