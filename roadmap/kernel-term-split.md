@@ -917,6 +917,34 @@ Surface certificates, proof search, and memory transport read stored
 comparison operands and preserve the written relation, truth, and read point.
 [PR 4896](https://github.com/clicklang/click/pull/4896)
 
+Step 13's Surface cast normalizer preserves the source format, destination,
+and generic or legacy spelling. The Integer cast-identity rule reads the
+written Integer directly. [PR 4934](https://github.com/clicklang/click/pull/4934)
+
+Integer conversion lowering and its range obligations retain the same Integer
+operand. Boolean conversion lowering, index raising, and diagnostic readers
+preserve the written cast. [PR 4943](https://github.com/clicklang/click/pull/4943)
+
+C modular and result conversions and Boolean range certification now carry
+the producing cast. Exact lookup reads its Boolean or Integer operand.
+[PR 4953](https://github.com/clicklang/click/pull/4953)
+
+For Step 14, specification evaluation builds the machine conditional over
+its stored guard and both written arms. Normalization selects a decided arm
+and memoizes both arms of an undecided choice. Raising, diagnostics, index
+certification and source-rewrite replay read those operands directly.
+
+Machine consumers can retain an exact result through
+`StoredMachineTerm::from_root` and `into_value`.
+[PR 4944](https://github.com/clicklang/click/pull/4944)
+
+Steps 13 and 14 still depend on the native machine export boundary.
+`ExecutionValue::into_native` requires a `PureFunctionArgument::Value` from
+`KernelTermExport::argument`. Its machine arm calls `KernelTermExport::machine`
+to return a native `ProgramValue`. That output contract requires the exporter to
+rebuild `Cast`, `IntegerToMachine`, `BoolCast`, and `If` as
+`OldMachineTerm` variants. The last arm recursively exports both branches.
+The Boolean side of a typed cast or conditional already has a stored guard.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
