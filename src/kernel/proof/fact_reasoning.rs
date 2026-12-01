@@ -111,11 +111,15 @@ fn normalizes_context_free_reduced(goal: &Proposition) -> bool {
         }
     } else if let Proposition::ConditionIs(condition, expected) = goal
         && condition.producer_view().comparison().is_some()
-        && let Some(condition) = condition.try_old_form()
-        && let Some(value) =
-            computation::known_int32_match_comparison_value(condition).or_else(|| {
-                computation::machine_affine_equality(condition, crate::kernel::eval::canonical_term)
-            })
+        && let Some(value) = computation::known_int32_match_comparison_value(
+            condition.producer_view(),
+        )
+        .or_else(|| {
+            computation::machine_affine_equality(
+                condition.try_old_form()?,
+                crate::kernel::eval::canonical_term,
+            )
+        })
     {
         return value == *expected;
     }
@@ -2609,6 +2613,64 @@ mod tests {
     }
 
     #[test]
+    fn scalar_read_bridge_selects_only_positive_word32_equalities_without_export() {
+        use super::*;
+        let _session = VerificationSession::enter();
+        let left = OldMachineTerm::Variable(Variable(1005260));
+        let right = OldMachineTerm::Variable(Variable(1005261));
+        for (format, relation, truth, accepts) in [
+            (
+                MachineIntegerType::UInt32,
+                CompareRelation::Equal,
+                true,
+                true,
+            ),
+            (
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                true,
+                true,
+            ),
+            (
+                MachineIntegerType::Int64,
+                CompareRelation::Equal,
+                true,
+                false,
+            ),
+            (
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                false,
+                false,
+            ),
+            (
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                true,
+                false,
+            ),
+        ] {
+            let condition = StoredConditionTerm::from_written_machine_comparison(
+                format,
+                relation,
+                [&right, &left],
+            );
+            let fact = Proposition::condition_is(condition.clone(), truth);
+            assert_eq!(
+                OldMachineTerm::equality_sides(&fact),
+                accepts.then(|| (right.clone(), left.clone()))
+            );
+            assert!(
+                condition
+                    .root()
+                    .unwrap()
+                    .cached_condition_output()
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
     fn retained_atomic_comparison_matching_needs_no_operand_imports() {
         use super::*;
         let _session = VerificationSession::enter();
@@ -3592,29 +3654,27 @@ impl ScalarReadBridgeSide for OldMachineTerm {
     }
 
     fn equality_sides(proposition: &Proposition) -> Option<(Self, Self)> {
-        let Some((
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            },
-            true,
-        )) = proposition.old_condition()
+        let Proposition::ConditionIs(condition, true) = proposition else {
+            return None;
+        };
+        let (
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+            CompareRelation::Equal,
+            [left, right],
+        ) = condition.written_comparison_operands()?
         else {
             return None;
         };
-        Some((left.as_ref().clone(), right.as_ref().clone()))
+        Some((left.clone(), right.clone()))
     }
 
     fn equality(left: Self, right: Self) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(left),
-                right: Box::new(right),
-            },
+            StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [&left, &right],
+            ),
             true,
         )
     }
@@ -3836,16 +3896,15 @@ fn load_variable_bridge(
                     exceeds_budget,
                 )
         }
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::Equal,
-                    left: _,
-                    right: _,
-                },
-                _,
-            )) = condition_source_0.old_condition() =>
+        Proposition::ConditionIs(condition, true)
+            if matches!(
+                condition.producer_view().comparison(),
+                Some((
+                    MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                    CompareRelation::Equal,
+                    _,
+                ))
+            ) =>
         {
             bridged_by_load_variable_edges::<OldMachineTerm>(premise, facts, exceeds_budget)
                 || bridged_with_origins::<OldMachineTerm>(
@@ -3977,6 +4036,16 @@ fn separations_equal_modulo_proven_states(
     else {
         return false;
     };
+    let endpoint = |bits: &OldMachineTerm| {
+        StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [
+                &expand_load_variables_shallow(bits),
+                &OldMachineTerm::constant(0),
+            ],
+        )
+    };
     let ranges_equal = |left: &MemoryRange, right: &MemoryRange| {
         // The state transport below proves signed 32-bit equalities only.
         left == right
@@ -3994,33 +4063,13 @@ fn separations_equal_modulo_proven_states(
                         Box::new(AddressOffset::constant(0)),
                     ),
                 )
-                && assumptions.conditions_equal_modulo_proven_states(
-                    &OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::Equal,
-                        left: Box::new(expand_load_variables_shallow(left.start())),
-                        right: Box::new(OldMachineTerm::constant(0)),
-                    },
-                    &OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::Equal,
-                        left: Box::new(expand_load_variables_shallow(right.start())),
-                        right: Box::new(OldMachineTerm::constant(0)),
-                    },
+                && assumptions.stored_conditions_equal_modulo_proven_states(
+                    &endpoint(left.start()),
+                    &endpoint(right.start()),
                 )
-                && assumptions.conditions_equal_modulo_proven_states(
-                    &OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::Equal,
-                        left: Box::new(expand_load_variables_shallow(left.end())),
-                        right: Box::new(OldMachineTerm::constant(0)),
-                    },
-                    &OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::Equal,
-                        left: Box::new(expand_load_variables_shallow(right.end())),
-                        right: Box::new(OldMachineTerm::constant(0)),
-                    },
+                && assumptions.stored_conditions_equal_modulo_proven_states(
+                    &endpoint(left.end()),
+                    &endpoint(right.end()),
                 ))
     };
     ranges_equal(left_a, right_a) && ranges_equal(left_b, right_b)

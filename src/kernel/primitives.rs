@@ -4000,8 +4000,8 @@ impl ExceptionalSignature {
         self == Self::None
     }
 
-    pub(crate) fn permits(self, value: &ProgramValue) -> bool {
-        self.payload_type() == Some(value.program_type())
+    pub(crate) fn permits(self, payload_type: ProgramType) -> bool {
+        self.payload_type() == Some(payload_type)
     }
 
     pub(crate) fn payload_type(self) -> Option<ProgramType> {

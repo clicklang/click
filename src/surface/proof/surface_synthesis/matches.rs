@@ -69,6 +69,8 @@ fn shared_declaration_variable(term: &KernelTerm) -> Option<(BindingCarrier, Var
                 | ProgramType::UInt32
                 | ProgramType::Int64
                 | ProgramType::UInt64
+                | ProgramType::Int128
+                | ProgramType::UInt128
                 | ProgramType::Float32
                 | ProgramType::Float64,
             ) => BindingCarrier::Program,
@@ -338,6 +340,12 @@ mod tests {
             (
                 AlgebraicValueType::Program(ProgramType::UInt64),
                 PureFunctionArgument::Value(ProgramValue::UInt64(OldMachineTerm::Variable(
+                    variable,
+                ))),
+            ),
+            (
+                AlgebraicValueType::Program(ProgramType::UInt128),
+                PureFunctionArgument::Value(ProgramValue::UInt128(OldMachineTerm::Variable(
                     variable,
                 ))),
             ),
