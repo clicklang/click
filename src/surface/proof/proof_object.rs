@@ -1687,7 +1687,7 @@ impl DiagnosticSourceValue {
             let (point, address, kind) = word.written_read_point()?;
             return Some(Self::Read(OldMachineTerm::read_named(
                 point.clone(),
-                address.clone(),
+                address,
                 kind,
             )));
         }

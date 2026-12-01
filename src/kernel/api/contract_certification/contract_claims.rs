@@ -722,7 +722,7 @@ pub(crate) fn matching_recomputed_call_havoc_views(
             return false;
         };
         // Storing a read back is a no-op only for the same cell and read kind.
-        load_pointer == pointer
+        &load_pointer == pointer
             && LoadKind::of_type(format.program_type()) == Some(kind)
             && intern_memory_ref(point.memory()).arena_id() == base.arena_id()
     }
@@ -1096,11 +1096,7 @@ fn materialized_load_is_unchanged(
             return false;
         }
         let load = if let Some((point, address, kind)) = operand.written_read_point() {
-            Some(OldMachineTerm::read_named(
-                point.clone(),
-                address.clone(),
-                kind,
-            ))
+            Some(OldMachineTerm::read_named(point.clone(), address, kind))
         } else {
             operand
                 .variable()
