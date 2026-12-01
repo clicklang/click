@@ -1008,9 +1008,18 @@ impl StoredConditionTerm {
     ) -> [KernelTerm; 2] {
         operands.map(|operand| match operand {
             MachineOperandView::Shared(root) => root.clone(),
-            MachineOperandView::Old(
-                written @ (OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_)),
-            ) => KernelTermImport::for_exact_field_inputs().machine(format, written),
+            MachineOperandView::Old(OldMachineTerm::Variable(variable)) => {
+                KernelTerm::variable(KernelType::Program(format.program_type()), *variable)
+            }
+            MachineOperandView::Old(OldMachineTerm::Constant {
+                format: written,
+                bits,
+            }) => KernelTerm::intern(
+                KernelType::Program(format.program_type()),
+                KernelTermNode::MachineLiteral(KernelMachineLiteral::from_term_bits(
+                    *written, *bits,
+                )),
+            ),
             MachineOperandView::Old(written) => {
                 KernelTerm::written_machine_operand(format, written)
             }
