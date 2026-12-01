@@ -4912,9 +4912,9 @@ pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> boo
                 pending.push(Node::Term(right, depth + 1));
                 pending.push(Node::Term(left, depth + 1));
             }
-            Node::Condition(condition, depth) => match condition.old_form() {
-                OldConditionTerm::Float32(float_condition)
-                | OldConditionTerm::Float64(float_condition) => match float_condition {
+            Node::Condition(condition, depth) => match condition.try_old_form() {
+                Some(OldConditionTerm::Float32(float_condition))
+                | Some(OldConditionTerm::Float64(float_condition)) => match float_condition {
                     FloatCondition::Comparison { left, right, .. } => {
                         pending.push(Node::Term(right, depth + 1));
                         pending.push(Node::Term(left, depth + 1));
@@ -4923,7 +4923,7 @@ pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> boo
                         pending.push(Node::Term(value, depth + 1));
                     }
                 },
-                OldConditionTerm::AddressOffsetEqual(left, right) => {
+                Some(OldConditionTerm::AddressOffsetEqual(left, right)) => {
                     pending.push(Node::Offset(right, depth + 1));
                     pending.push(Node::Offset(left, depth + 1));
                 }
@@ -9235,6 +9235,25 @@ mod common_boolean_read_tests {
         // is checked separately by the load transport rule.
         assert_eq!(actual, vec![new]);
     }
+}
+
+#[test]
+fn atomic_canonicalization_skips_the_recursive_key_for_a_stored_integer_guard() {
+    use crate::kernel::{IntegerComparisonOperator, IntegerTerm};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let condition = IntegerComparisonOperator::LessThan.written(
+        IntegerTerm::var(Variable(989_794)).into(),
+        IntegerTerm::constant_i64(0).into(),
+    );
+    let term = OldMachineTerm::If {
+        condition,
+        then_term: Box::new(OldMachineTerm::constant(1)),
+        else_term: Box::new(OldMachineTerm::constant(0)),
+    };
+    assert!(!term_is_shallow_structural_cache_key(&term));
+    assert_eq!(canonicalize_atomic_loads(&term), term);
+    assert_eq!(crate::kernel::canonical_term(&term), term);
 }
 
 #[test]
