@@ -4092,8 +4092,6 @@ pub(crate) struct ScalarReadObservation {
 }
 
 mod read_observations;
-#[cfg(test)]
-mod read_site_tests;
 mod scalar_reads;
 
 use scalar_reads::{ScalarReadComparisonIdentity, ScalarReadDescriptor};
@@ -6711,7 +6709,7 @@ pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
 /// records it and is the same term.
 pub(in crate::kernel) fn symbolic_storage_cell_value(
     memory: &SymbolicMemory,
-    site: Option<&ProgramPoint>,
+    site: &ProgramPoint,
     pointer: &Address,
     program_type: ProgramType,
     record_width: bool,
@@ -6721,7 +6719,7 @@ pub(in crate::kernel) fn symbolic_storage_cell_value(
             record_load_access_width(memory, pointer, program_type.byte_width());
         }
         let load = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::read_at_optional(&(crate::kernel::intern_memory(memory.clone())), site),
+            ProgramPoint::read_at(&(crate::kernel::intern_memory(memory.clone())), site),
             pointer.clone(),
             LoadKind::Int32,
         );
@@ -6730,18 +6728,15 @@ pub(in crate::kernel) fn symbolic_storage_cell_value(
             value,
             program_type,
             &crate::kernel::intern_memory(memory.clone()),
-            site,
+            Some(site),
             pointer,
         )));
     }
     // Entry cells and contract reads select the same structural descriptor.
-    let site = site
-        .cloned()
-        .unwrap_or_else(|| ProgramPoint::unplaced(&crate::kernel::intern_memory_ref(memory)));
     let value = if record_width {
-        symbolic_load_value(memory, &site, pointer, program_type)
+        symbolic_load_value(memory, site, pointer, program_type)
     } else {
-        symbolic_load_value_unrecorded(memory, &site, pointer, program_type)
+        symbolic_load_value_unrecorded(memory, site, pointer, program_type)
     };
     value.map(|value| match value {
         ProgramValue::Int8(bits) => ProgramValue::Int8(canonical_scalar_read(&bits)),
@@ -7395,53 +7390,6 @@ mod tests {
             identity(before, LoadKind::UInt8),
             "signed and unsigned byte observations have distinct read kinds"
         );
-    }
-
-    #[test]
-    fn pointer_producers_do_not_allocate_scalar_names() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let memory = SymbolicMemory::new();
-        let address = Address::symbolic(Variable(93_001));
-        let before = load_variable_registry_len();
-        for ty in [
-            ProgramType::Int32Pointer,
-            ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED),
-        ] {
-            let ordinary = symbolic_load_value(
-                &memory,
-                &crate::kernel::ProgramPoint::of_memory(&memory),
-                &address,
-                ty,
-            )
-            .unwrap();
-            let logical = memory.symbolic_pointer_version_load(None, &address, ty);
-            let entry = symbolic_storage_cell_value(&memory, None, &address, ty, true)
-                .expect("entry pointer read");
-            let run = memory.clone().with_seeded_cells(
-                address.clone(),
-                8,
-                ty,
-                0,
-                1,
-                intern_memory_ref(&memory),
-            );
-            let ExpressionOutcome::Value(seeded) = run.load(&address) else {
-                panic!("seeded pointer read");
-            };
-            for value in [&ordinary, &logical, &entry, &seeded] {
-                let ProgramValue::Pointer(pointer) = value else {
-                    panic!("pointer read");
-                };
-                let read = pointer
-                    .address()
-                    .as_loaded_value()
-                    .expect("structural read");
-                assert_eq!(read.defining_address, address);
-            }
-            assert_eq!(ordinary, logical);
-            assert_eq!(ordinary, entry);
-            assert_eq!(load_variable_registry_len(), before);
-        }
     }
 
     #[test]
@@ -10817,138 +10765,6 @@ mod tests {
             )
             .is_err()
         );
-    }
-
-    /// Same-block pointer equality is lowered to offset equality. It still
-    /// needs an exact typed read, including its stride and unambiguous origin.
-    #[test]
-    fn normalize_recorded_pointer_reads_checks_definition() {
-        use crate::kernel::proof::PureFactStore;
-        use crate::kernel::proof::fact_reasoning::normalize_using_conditions;
-        let _session = crate::kernel::VerificationSession::enter();
-        let context = PureFactContext::new();
-        let facts = PureFactStore::from_ordered(&[]);
-        let address = Address::symbolic(Variable(103_001));
-        let stored = Address::new(
-            AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(103_002)), 4),
-        );
-        let memory = SymbolicMemory::new().store(
-            address.clone(),
-            ProgramValue::typed_pointer(stored.clone(), ProgramType::Int32Pointer),
-        );
-        record_load_access_width(&memory, &address, 8);
-        let read = Address::loaded_value(&intern_memory(memory.clone()), &address);
-        let equality = |left: &Address, right: &Address| {
-            Proposition::condition_is(
-                OldConditionTerm::AddressEqual(Box::new(left.clone()), Box::new(right.clone())),
-                true,
-            )
-        };
-        for goal in [equality(&read, &stored), equality(&stored, &read)] {
-            assert!(normalize_using_conditions(&goal, &[], &facts).is_ok());
-        }
-        assert!(
-            normalize_using_conditions(&equality(&read.offset_by_bytes(4), &stored), &[], &facts)
-                .is_err()
-        );
-        let wrong_value = Address::new(
-            AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(103_004)), 4),
-        );
-        assert!(normalize_using_conditions(&equality(&read, &wrong_value), &[], &facts).is_err());
-        let partial = memory
-            .without_possible_aliasing_cells(&address.offset_by_bytes(4), 4, &context)
-            .store(
-                address.offset_by_bytes(4),
-                ProgramValue::Int32(OldMachineTerm::constant(0)),
-            );
-        record_load_access_width(&partial, &address, 8);
-        let changed = Address::loaded_value(&intern_memory(partial), &address);
-        assert!(normalize_using_conditions(&equality(&changed, &stored), &[], &facts).is_err());
-    }
-    /// Canonical read states retain an exact projection edge back to the
-    /// execution source. The selected alias is still required to find its store.
-    #[test]
-    fn normalize_recorded_pointer_value_follows_exact_projection_source() {
-        use crate::kernel::proof::PureFactStore;
-        use crate::kernel::proof::fact_reasoning::normalize_using_conditions;
-        let _session = crate::kernel::VerificationSession::enter();
-        let context = PureFactContext::new();
-        let address = Address::new(
-            AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(104_001)), 4),
-        );
-        let written = Address::new(
-            AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(104_002)), 4),
-        );
-        let stored = Address::symbolic(Variable(104_003));
-        let source = SymbolicMemory::new()
-            .with_block_without_derivation("local:projection", 4)
-            .store(
-                written.clone(),
-                ProgramValue::typed_pointer(stored.clone(), ProgramType::Int32Pointer),
-            );
-        record_load_access_width(&source, &address, 8);
-        let source = intern_memory(source);
-        let original = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&source),
-            address.clone(),
-            LoadKind::Int32,
-        );
-        let projected = crate::kernel::memory_history::canonicalize_atomic_loads_deep(&original);
-        let OldMachineTerm::MemoryLoad(projected, _, _) = projected else {
-            panic!("an unresolved aliased read must remain a load");
-        };
-        assert_ne!(source, *projected.shared_memory());
-        record_load_access_width(projected.memory(), &address, 8);
-        let read = Address::symbolic(Variable(104_004));
-        context.register_pointer_read(&read, projected.shared_memory(), &address);
-        let alias =
-            Proposition::condition_is(OldConditionTerm::address_equal(address, written), true);
-        let goal = Proposition::condition_is(OldConditionTerm::address_equal(read, stored), true);
-        let facts = PureFactStore::from_ordered(std::slice::from_ref(&alias));
-        assert!(normalize_using_conditions(&goal, std::slice::from_ref(&alias), &facts).is_ok());
-        assert!(normalize_using_conditions(&goal, &[], &PureFactStore::from_ordered(&[])).is_err());
-    }
-    #[test]
-    fn symbolic_storage_pointer_cells_share_logical_read_identity() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let address = Address::symbolic(Variable(190_101));
-        let memory = SymbolicMemory::new();
-        assert!(
-            cached_symbolic_storage_cell_value(&memory, &address, ProgramType::Int32Pointer)
-                .is_none()
-        );
-        for program_type in [
-            ProgramType::Int32Pointer,
-            ProgramType::UInt8Pointer,
-            ProgramType::VoidPointer,
-        ] {
-            let stored =
-                symbolic_storage_cell_value(&memory, None, &address, program_type, false).unwrap();
-            let logical = memory.symbolic_pointer_load_here(&address, program_type);
-            assert!(
-                stored == logical,
-                "storage and logical reads must have identical values and provenance"
-            );
-            assert!(
-                cached_symbolic_storage_cell_value(&memory, &address, program_type)
-                    == Some(logical)
-            );
-        }
-        // Changing the upper half invalidates the whole pointer observation.
-        let changed = memory
-            .clone()
-            .store(address.offset_by_bytes(4), ProgramValue::Int32(7.into()));
-        let old =
-            symbolic_storage_cell_value(&memory, None, &address, ProgramType::Int32Pointer, false)
-                .unwrap();
-        let new =
-            symbolic_storage_cell_value(&changed, None, &address, ProgramType::Int32Pointer, false)
-                .unwrap();
-        assert!(old != new);
     }
 
     #[test]

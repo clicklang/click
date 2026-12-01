@@ -1219,42 +1219,55 @@ pub(super) fn aggregate_copy_source_holds_nothing(
 /// of silently keeping the destination's old value. The raw
 /// `copy_aggregate_fields` is deliberately module-private; new call sites in
 /// other modules must use this checked form.
+///
+/// `site` is the point the copy reads at: the point the atomic region that
+/// makes the copy began at, before any of its staged steps.
 pub(in crate::kernel) fn copy_aggregate_fields_checked_at(
     state: &ExecutionState,
+    site: &ProgramPoint,
     source: &Address,
     destination: &Address,
     layout: &AggregateLayout,
 ) -> Result<SymbolicMemory, UndefinedBehavior> {
     // Caller storage predates this function's locals. Earlier field stores
     // into the local destination leave the caller's array bytes intact.
-    let source_state = (source.base == AddressBase::ExternalArgument
+    let naming = (source.base == AddressBase::ExternalArgument
         && destination.base.is_local_block())
-    .then_some(state);
+    .then_some(site);
     copy_aggregate_fields_checked_from(
         state.memory().clone(),
+        site,
         source,
         destination,
         layout,
-        source_state,
+        naming,
     )
 }
 
 #[cfg(test)]
 pub(in crate::kernel) fn copy_aggregate_fields_checked(
-    memory: SymbolicMemory,
+    site: &ProgramPoint,
     source: &Address,
     destination: &Address,
     layout: &AggregateLayout,
 ) -> Result<SymbolicMemory, UndefinedBehavior> {
-    copy_aggregate_fields_checked_from(memory, source, destination, layout, None)
+    copy_aggregate_fields_checked_from(
+        site.memory().clone(),
+        site,
+        source,
+        destination,
+        layout,
+        None,
+    )
 }
 
 fn copy_aggregate_fields_checked_from(
     memory: SymbolicMemory,
+    site: &ProgramPoint,
     source: &Address,
     destination: &Address,
     layout: &AggregateLayout,
-    source_state: Option<&ExecutionState>,
+    naming: Option<&ProgramPoint>,
 ) -> Result<SymbolicMemory, UndefinedBehavior> {
     if let Some(bytes) = layout.bit_field_bytes.as_deref() {
         return memory.copy_local_bit_field_record(
@@ -1270,10 +1283,11 @@ fn copy_aggregate_fields_checked_from(
     }
     Ok(copy_aggregate_fields_from(
         memory,
+        site,
         source,
         destination,
         layout,
-        source_state,
+        naming,
     ))
 }
 
@@ -1281,30 +1295,32 @@ fn copy_aggregate_fields_checked_from(
 // `copy_aggregate_fields_checked` so the uninitialized-source read is always
 // reported. Actual call arguments are checked before binding; entry proof
 // images use the raw form because their incoming aggregate values are evaluated.
+/// `site` is the point the copy reads `memory` at.
 pub(super) fn copy_aggregate_fields(
     memory: SymbolicMemory,
+    site: &ProgramPoint,
     source: &Address,
     destination: &Address,
     layout: &AggregateLayout,
 ) -> SymbolicMemory {
-    copy_aggregate_fields_from(memory, source, destination, layout, None)
+    copy_aggregate_fields_from(memory, site, source, destination, layout, None)
 }
 
+/// [`copy_aggregate_fields`], with `naming`, when present, the point whose
+/// versions may name the source cells the copy reads.
 pub(super) fn copy_aggregate_fields_from(
     mut memory: SymbolicMemory,
+    site: &ProgramPoint,
     source: &Address,
     destination: &Address,
     layout: &AggregateLayout,
-    source_state: Option<&ExecutionState>,
+    naming: Option<&ProgramPoint>,
 ) -> SymbolicMemory {
-    let source_point = std::cell::OnceCell::new();
-    let captured_point =
-        || source_state.map(|state| source_point.get_or_init(|| state.program_point()));
     for field in layout.fields() {
         if let ProgramType::UInt32Array(count) = field.program_type() {
             let source_field = source.offset_by_layout(field.offset());
             let target_field = destination.offset_by_layout(field.offset());
-            let point = captured_point();
+            let point = naming;
             if let Ok(copied) = memory.clone().write_scalar_array_region_at(
                 &target_field,
                 ProgramType::UInt32,
@@ -1453,7 +1469,7 @@ pub(super) fn copy_aggregate_fields_from(
                     | ProgramType::Float32
                     | ProgramType::Float64 => {
                         let kind = LoadKind::of_type(element_type)?;
-                        let read = captured_point()
+                        let read = naming
                             .and_then(|point| {
                                 crate::kernel::eval::point_named_cell_load(
                                     point,
@@ -1463,9 +1479,9 @@ pub(super) fn copy_aggregate_fields_from(
                             })
                             .unwrap_or_else(|| {
                                 crate::kernel::canonical_form_of_load_at(
-                                    &ProgramPoint::read_at_optional(
+                                    &ProgramPoint::read_at(
                                         &crate::kernel::intern_memory(memory.clone()),
-                                        captured_point(),
+                                        site,
                                     ),
                                     source_field,
                                     kind,
@@ -1480,7 +1496,7 @@ pub(super) fn copy_aggregate_fields_from(
                     | ProgramType::UInt8PointerPointer => {
                         // Keep the caller's entry version or the complete
                         // typed store that supplies this pointer.
-                        captured_point()
+                        naming
                             .and_then(|point| {
                                 crate::kernel::eval::point_named_pointer_cell_read(
                                     point,
@@ -1493,14 +1509,14 @@ pub(super) fn copy_aggregate_fields_from(
                                 // The copy reads the source at its point.
                                 crate::kernel::eval::symbolic_storage_cell_value(
                                     &memory,
-                                    captured_point(),
+                                    site,
                                     &source_field,
                                     element_type,
                                     true,
                                 )
                             })
                     }
-                    ProgramType::Parameter(parameter) => captured_point()
+                    ProgramType::Parameter(parameter) => naming
                         .and_then(|point| point.ordinary_typed_version(&source_field, element_type))
                         .map(|version| {
                             crate::kernel::AlgebraicTermNode::parameter_load_at(
@@ -1512,9 +1528,9 @@ pub(super) fn copy_aggregate_fields_from(
                         .or_else(|| {
                             crate::kernel::eval::symbolic_load_value_unrecorded(
                                 &memory,
-                                &ProgramPoint::read_at_optional(
+                                &ProgramPoint::read_at(
                                     &crate::kernel::intern_memory(memory.clone()),
-                                    captured_point(),
+                                    site,
                                 ),
                                 &source_field,
                                 element_type,
@@ -1540,7 +1556,8 @@ pub(super) fn copy_aggregate_fields_from(
                     &memory,
                     &source_field,
                     field.program_type(),
-                    captured_point,
+                    site,
+                    naming,
                 )
                 .map(|value| {
                     (
@@ -1556,11 +1573,12 @@ pub(super) fn copy_aggregate_fields_from(
     memory
 }
 
-fn copy_retained_aggregate_union_member<'a>(
+fn copy_retained_aggregate_union_member(
     memory: &SymbolicMemory,
     source_field: &Address,
     element_type: ProgramType,
-    captured_point: impl Fn() -> Option<&'a ProgramPoint>,
+    site: &ProgramPoint,
+    naming: Option<&ProgramPoint>,
 ) -> Option<ExecutionValue> {
     if let Some(value) = memory.known_retained_union_value(source_field, element_type) {
         return Some(value);
@@ -1581,8 +1599,7 @@ fn copy_retained_aggregate_union_member<'a>(
         return None;
     }
     if element_type.is_object_pointer() {
-        let point = captured_point();
-        return point
+        return naming
             .and_then(|point| {
                 crate::kernel::eval::point_named_pointer_cell_read(
                     point,
@@ -1594,7 +1611,7 @@ fn copy_retained_aggregate_union_member<'a>(
             .or_else(|| {
                 crate::kernel::eval::symbolic_storage_cell_value(
                     memory,
-                    point,
+                    site,
                     source_field,
                     element_type,
                     true,
@@ -1604,17 +1621,14 @@ fn copy_retained_aggregate_union_member<'a>(
     }
     let kind = LoadKind::of_type(element_type)?;
     let load = matches!(element_type, ProgramType::Int32 | ProgramType::UInt8)
-        .then(&captured_point)
+        .then_some(naming)
         .flatten()
         .and_then(|point| {
             crate::kernel::eval::point_named_cell_load(point, source_field, element_type)
         })
         .unwrap_or_else(|| {
             crate::kernel::canonical_form_of_load_at(
-                &ProgramPoint::read_at_optional(
-                    &crate::kernel::intern_memory(memory.clone()),
-                    captured_point(),
-                ),
+                &ProgramPoint::read_at(&crate::kernel::intern_memory(memory.clone()), site),
                 source_field.clone(),
                 kind,
             )

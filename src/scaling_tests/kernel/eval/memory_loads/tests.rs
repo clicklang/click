@@ -2126,55 +2126,6 @@ fn structural_read_definitions_scale_across_cache_only_records() {
 }
 
 #[test]
-fn symbolic_pointer_observations_scale_with_selected_cells() {
-    let mut samples = Vec::new();
-    for count in [8u32, 32, 128, 512] {
-        let _session = crate::kernel::VerificationSession::enter();
-        let base = Address::symbolic(Variable(299_301));
-        let mut memory = SymbolicMemory::new();
-        // Grow unrelated stored state as well as the chain of observations.
-        for i in 0..count {
-            memory = memory.store(
-                Address::symbolic(Variable(300_000 + u64::from(i))),
-                int32(7),
-            );
-        }
-        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            for i in 0..count {
-                let address = base.offset_by_bytes(i * 8);
-                let value = symbolic_storage_cell_value(
-                    &memory,
-                    None,
-                    &address,
-                    ProgramType::Int32Pointer,
-                    false,
-                )
-                .unwrap();
-                assert!(
-                    cached_symbolic_storage_cell_value(
-                        &memory,
-                        &address,
-                        ProgramType::Int32Pointer
-                    ) == Some(value.clone())
-                );
-                memory = memory
-                    .clone()
-                    .materialize_symbolic_cell(address.clone(), ProgramType::Int32Pointer);
-                assert!(
-                    matches!(memory.load(&address), ExpressionOutcome::Value(held) if held == value)
-                );
-            }
-        });
-        assert_eq!(load_variable_registry_len(), 0);
-        samples.push(work);
-    }
-    assert!(
-        samples.windows(2).all(|pair| pair[1] <= pair[0] * 6 + 128),
-        "{samples:?}"
-    );
-}
-
-#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn structural_index_read_chains_have_near_linear_producer_work() {

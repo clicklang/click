@@ -1519,7 +1519,7 @@ fn copying_unknown_pointer_field_preserves_its_value_after_source_retirement() {
     state.set_memory(state.memory.clone().with_initialized_object(&source, 16));
     let expected = crate::kernel::eval::symbolic_storage_cell_value(
         &state.memory,
-        None,
+        &state.program_point(),
         &source,
         ProgramType::Int32Pointer,
         true,
@@ -1621,21 +1621,27 @@ fn copying_unknown_uint32_pointer_field_keeps_its_value_and_initialization_check
         .with_block(source.base.clone(), 16)
         .with_block(target.base.clone(), 16)
         .with_initialized_object(&source, 16);
+    let site = crate::kernel::ProgramPoint::starting_at(&memory);
     let expected = crate::kernel::eval::symbolic_storage_cell_value(
         &memory,
-        None,
+        &site,
         &source,
         ProgramType::UInt32Pointer,
         true,
     )
     .unwrap();
-    let copied = copy_aggregate_fields_checked(memory, &source, &target, &layout)
+    let copied = copy_aggregate_fields_checked(&site, &source, &target, &layout)
         .unwrap()
         .without_local_block(&source.base);
     assert_eq!(copied.known_value(&target), Some(expected));
     let uninitialized = SymbolicMemory::new().with_uninitialized_block(source.base.clone(), 16);
     assert!(matches!(
-        copy_aggregate_fields_checked(uninitialized, &source, &target, &layout),
+        copy_aggregate_fields_checked(
+            &crate::kernel::ProgramPoint::starting_at(&uninitialized),
+            &source,
+            &target,
+            &layout
+        ),
         Err(UndefinedBehavior::UninitializedRead),
     ));
 }
