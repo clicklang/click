@@ -106,6 +106,13 @@ impl Elaborator<'_> {
                     }
                 }
                 SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
+                    SyntaxProposition::PredicateCall { name, arguments },
+                )) => {
+                    if let Some(predicate) = self.predicate_call(name, arguments, typing) {
+                        *node = predicate;
+                    }
+                }
+                SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
                     SyntaxProposition::Separate { left, right },
                 )) => {
                     if let Some(left) = self.surface_resource(left, typing)
@@ -557,6 +564,31 @@ impl AnnotationLowerer<'_> {
                     lowered.push(SpecProposition::OperationDefined(
                         self.lower_surface_native(operand, &checked_environment)?,
                     ));
+                }
+                // As the Syntax lowering reads the built-in predicates.
+                SurfaceProposition::MutexHeld { mutex } => {
+                    lowered.push(SpecProposition::MutexHeld(Box::new(
+                        self.lower_surface_native(mutex, environment)?,
+                    )))
+                }
+                SurfaceProposition::LittleEndian => lowered.push(SpecProposition::Predicate {
+                    resource_state_dependent: false,
+                    name: crate::kernel::LITTLE_ENDIAN_PREDICATE_NAME.into(),
+                    arguments: vec![],
+                }),
+                SurfaceProposition::SameAllocation { left, right } => {
+                    lowered.push(SpecProposition::Predicate {
+                        resource_state_dependent: false,
+                        name: crate::kernel::SAME_ALLOCATION_PREDICATE_NAME.to_string(),
+                        arguments: vec![
+                            crate::kernel::SpecPredicateArgument::Value(
+                                self.lower_surface_native(left, environment)?,
+                            ),
+                            crate::kernel::SpecPredicateArgument::Value(
+                                self.lower_surface_native(right, environment)?,
+                            ),
+                        ],
+                    })
                 }
                 // As the Syntax lowering reads resource propositions.
                 SurfaceProposition::Separate { left, right } => {
@@ -2714,6 +2746,46 @@ impl Elaborator<'_> {
             .instantiate_click_function_for_call(definition, arguments, typing)
             .ok()?;
         (definition.return_type() == &ClickType::Integer).then_some(definition)
+    }
+
+    /// The Surface form of the predicate call `name(arguments)`, as
+    /// lowering reads it: a `Prop` function's specialized body, elaborated
+    /// as a proposition value, or `held`, `little_endian` or
+    /// `same_allocation` over native operands. `None` for a termination
+    /// atom, a contract or user predicate, and a call lowering refuses,
+    /// which stay `Untyped`.
+    fn predicate_call(
+        &self,
+        name: &str,
+        arguments: &[SyntaxTerm],
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<SurfaceProposition<'static>> {
+        if let Some(definition) = self
+            .definitions
+            .functions
+            .get(name)
+            .filter(|definition| definition.return_type() == &ClickType::Proposition)
+        {
+            let definition = self
+                .instantiate_click_function_for_call(definition, arguments, typing)
+                .ok()?;
+            let body = lambdas::specialize_call(&definition, arguments).ok()??;
+            return self.elaborate_proposition_value(&body, typing);
+        }
+        if crate::kernel::TerminationAtomKind::from_spelling(name).is_some() {
+            return None;
+        }
+        match (name, arguments) {
+            ("held", [mutex]) => Some(SurfaceProposition::MutexHeld {
+                mutex: self.native_operand(mutex, typing)?,
+            }),
+            ("little_endian", []) => Some(SurfaceProposition::LittleEndian),
+            ("same_allocation", [left, right]) => Some(SurfaceProposition::SameAllocation {
+                left: self.native_operand(left, typing)?,
+                right: self.native_operand(right, typing)?,
+            }),
+            _ => None,
+        }
     }
 
     /// A resource subject as lowering reads it, its C operands native

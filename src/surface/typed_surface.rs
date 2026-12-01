@@ -534,6 +534,17 @@ pub(crate) enum SurfaceProposition<'s> {
         class: crate::kernel::effective_type::CAccessClass,
         pointer: SurfaceTerm,
     },
+    /// `held(mutex)` of a native mutex pointer.
+    MutexHeld {
+        mutex: SurfaceTerm,
+    },
+    /// `little_endian()`.
+    LittleEndian,
+    /// `same_allocation(left, right)` of two native pointers.
+    SameAllocation {
+        left: SurfaceTerm,
+        right: SurfaceTerm,
+    },
     /// `separate(left, right)` of two resources.
     Separate {
         left: SurfaceResource,
@@ -716,6 +727,15 @@ impl<'s> SurfaceProposition<'s> {
                 }
                 Frame::Visit(SurfaceProposition::IsA { class, pointer }) => {
                     built.push(SurfaceProposition::IsA { class, pointer });
+                }
+                Frame::Visit(SurfaceProposition::MutexHeld { mutex }) => {
+                    built.push(SurfaceProposition::MutexHeld { mutex });
+                }
+                Frame::Visit(SurfaceProposition::LittleEndian) => {
+                    built.push(SurfaceProposition::LittleEndian);
+                }
+                Frame::Visit(SurfaceProposition::SameAllocation { left, right }) => {
+                    built.push(SurfaceProposition::SameAllocation { left, right });
                 }
                 Frame::Visit(SurfaceProposition::Separate { left, right }) => {
                     built.push(SurfaceProposition::Separate { left, right });
@@ -939,6 +959,22 @@ impl<'s> SurfaceProposition<'s> {
                     {
                         return false;
                     }
+                }
+                (
+                    SurfaceProposition::MutexHeld { mutex },
+                    SurfaceProposition::MutexHeld {
+                        mutex: context_mutex,
+                    },
+                ) => terms.push((mutex, context_mutex)),
+                (
+                    SurfaceProposition::SameAllocation { left, right },
+                    SurfaceProposition::SameAllocation {
+                        left: context_left,
+                        right: context_right,
+                    },
+                ) => {
+                    terms.push((left, context_left));
+                    terms.push((right, context_right));
                 }
                 (
                     SurfaceProposition::ResourceViewable { resource },
