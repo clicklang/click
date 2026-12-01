@@ -1726,7 +1726,11 @@ fn collect_spec_bound_identities(
                 if let Some((format, word)) = value.value().written_machine() {
                     collect_machine_integer_variables(&word.retain(format), variables);
                 } else {
-                    collect_program_value_bound_identities(value.old_form(), variables, integer_seen);
+                    collect_program_value_bound_identities(
+                        value.old_form(),
+                        variables,
+                        integer_seen,
+                    );
                 }
             }
             N::Expression(SpecExpression::ProgramExpression(expression)) => {
