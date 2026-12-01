@@ -1193,7 +1193,8 @@ impl<'a> MachineOperandView<'a> {
                     Some(CarrierWidth::of_machine_type(*destination))
                 }
                 KernelTermNode::MachineLiteral(_) => crate::kernel::root_width(&self.literal()?),
-                KernelTermNode::Variable(_)
+                KernelTermNode::MachineWordCall { .. }
+                | KernelTermNode::Variable(_)
                 | KernelTermNode::FloatConvert { .. }
                 | KernelTermNode::MachineIf { .. }
                 | KernelTermNode::Fold(_)

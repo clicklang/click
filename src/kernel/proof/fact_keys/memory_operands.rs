@@ -126,6 +126,12 @@ pub(super) fn written(term: &OldMachineTerm) -> MemoryErasedBitvectorKey {
     {
         return operand(crate::kernel::MachineOperandView::Shared(&root));
     }
+    if matches!(term, OldMachineTerm::PureFunctionApplication { .. })
+        && let Some(root) = crate::kernel::KernelTermImport::default()
+            .machine_arithmetic(MachineIntegerType::Int32, term)
+    {
+        return operand(crate::kernel::MachineOperandView::Shared(&root));
+    }
     let node = match term {
         OldMachineTerm::IntegerAddress(pointer, _) => {
             Node::Address(Box::new(memory_erased_address_key(pointer)))
@@ -252,7 +258,8 @@ pub(super) fn operand(view: crate::kernel::MachineOperandView<'_>) -> MemoryEras
             ))
         } else if matches!(
             root.node(),
-            crate::kernel::KernelTermNode::Fold(_)
+            crate::kernel::KernelTermNode::MachineWordCall { .. }
+                | crate::kernel::KernelTermNode::Fold(_)
                 | crate::kernel::KernelTermNode::Match(_)
                 | crate::kernel::KernelTermNode::FloatConvert { .. }
         ) {
