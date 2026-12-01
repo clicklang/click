@@ -2355,6 +2355,31 @@ impl Elaborator<'_> {
                 value: Box::new(self.native_surface_term(term, typing)),
             };
         }
+        // A program's constructor of a `spec enum` is that constructor
+        // applied to its fields, each the program value it names, as
+        // lowering reads it.
+        if let SyntaxTerm::ProgramExpression(ProgramExpression::EnumConstruct {
+            enum_type,
+            variant,
+            fields,
+        }) = &term
+            && let Some(algebraic_type) = AlgebraicTypeApplication::of_enum_interface_type(
+                InterfaceType::Parameter(*enum_type),
+            )
+        {
+            return self.algebraic_surface_term(
+                SyntaxTerm::AlgebraicConstructor {
+                    algebraic_type,
+                    variant: variant.clone(),
+                    arguments: fields
+                        .iter()
+                        .cloned()
+                        .map(SyntaxTerm::ProgramExpression)
+                        .collect(),
+                },
+                typing,
+            );
+        }
         // A resource field the parser typed as algebraic.
         if let SyntaxTerm::ResourceField(access) = &term
             && matches!(access.click_type, Some(ClickType::Algebraic(_)))
