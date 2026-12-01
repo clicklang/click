@@ -62,59 +62,61 @@ pub(in crate::kernel::spec) fn cast_narrowing(
     value: &SpecValue,
     target: ProgramType,
 ) -> Option<KernelTerm> {
-    let SpecValue::Shared(root) = value else {
-        return None;
-    };
-    let source = MachineIntegerType::from_program_type(value.program_type())?;
+    let (source, operand) = value.machine()?;
     let destination = MachineIntegerType::from_program_type(target)?;
-    if source.format().bits() <= destination.format().bits()
-        || source.format().bits() > 64
-        || !root.is_shared_machine_operand()
-    {
+    if source.format().bits() <= destination.format().bits() || source.format().bits() > 64 {
         return None;
     }
-    Some(cast_root(root, source, destination))
+    cast_operand(operand, source, destination)
 }
 
-/// Widening changes only the selected value's format. Native inputs and
-/// operands outside the retained machine fragment keep their existing path.
+/// Widen at the source operand's written signedness.
 pub(in crate::kernel::spec) fn cast_widening(
     value: &SpecValue,
     target: ProgramType,
 ) -> Option<KernelTerm> {
-    let SpecValue::Shared(root) = value else {
-        return None;
-    };
-    let source = MachineIntegerType::from_program_type(value.program_type())?;
+    let (source, operand) = value.machine()?;
     let destination = MachineIntegerType::from_program_type(target)?;
-    if source.format().bits() >= destination.format().bits()
-        || destination.format().bits() > 64
-        || !root.is_shared_machine_operand()
-    {
+    if source.format().bits() >= destination.format().bits() || destination.format().bits() > 64 {
         return None;
     }
-    Some(cast_root(root, source, destination))
+    cast_operand(operand, source, destination)
 }
 
-/// Same-width signedness conversions of an already shared operand. Other
-/// conversions and native inputs keep their existing compatibility boundary.
+/// Same-width signedness conversions preserve the written sign-cast pair.
 pub(in crate::kernel::spec) fn cast_signedness(
     value: &SpecValue,
     target: ProgramType,
 ) -> Option<KernelTerm> {
-    let SpecValue::Shared(root) = value else {
-        return None;
-    };
-    let source = MachineIntegerType::from_program_type(value.program_type())?;
+    let (source, operand) = value.machine()?;
     let destination = MachineIntegerType::from_program_type(target)?;
     if source == destination
         || source.format().bits() != destination.format().bits()
         || source.format().bits() > 64
-        || !root.is_shared_machine_operand()
     {
         return None;
     }
-    Some(cast_root(root, source, destination))
+    cast_operand(operand, source, destination)
+}
+
+/// Import ordinary machine operands once, preserving any registered read's
+/// written variable. Opaque inputs continue through the language conversion.
+fn cast_operand(
+    operand: MachineOperandView<'_>,
+    source: MachineIntegerType,
+    destination: MachineIntegerType,
+) -> Option<KernelTerm> {
+    let imported;
+    let root = match operand {
+        MachineOperandView::Shared(root) => root,
+        MachineOperandView::Old(word) => {
+            imported =
+                KernelTermImport::for_exact_field_inputs().machine_arithmetic(source, word)?;
+            &imported
+        }
+    };
+    root.is_shared_machine_operand()
+        .then(|| cast_root(root, source, destination))
 }
 
 fn cast_root(
