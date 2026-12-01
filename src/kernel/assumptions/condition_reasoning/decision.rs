@@ -1460,6 +1460,23 @@ impl PureFactContext {
                 Some(value)
             });
         }
+        if let Some((format, relation, operands)) = view.comparison() {
+            let written = operands.map(MachineOperandView::written_predicate_operand);
+            let operands = written.each_ref().map(|operand| operand.as_ref());
+            return self
+                .exact_machine_comparison_value(view, format, relation, operands)
+                .or_else(|| {
+                    let value = [true, false].into_iter().find(|&value| {
+                        self.equality_graph
+                            .knows_written_machine_comparison(format, relation, operands, value)
+                    })?;
+                    record_implicit_consulted_premises(
+                        self,
+                        &Proposition::condition_is(equivalent.clone(), value),
+                    );
+                    Some(value)
+                });
+        }
         if let Some(written) = equivalent.try_old_form() {
             return self.known_condition_value(written);
         }
@@ -1494,6 +1511,14 @@ impl PureFactContext {
         {
             self.equality_graph
                 .knows_integer_comparison(op, operands.each_ref(), value)
+        } else if let Some((format, relation, operands)) = field.producer_view().comparison() {
+            let written = operands.map(MachineOperandView::written_predicate_operand);
+            self.equality_graph.knows_written_machine_comparison(
+                format,
+                relation,
+                written.each_ref().map(|operand| operand.as_ref()),
+                value,
+            )
         } else if let Some(condition) = field.try_old_form() {
             self.equality_graph.knows_condition(condition, value)
         } else {
@@ -1573,10 +1598,9 @@ impl PureFactContext {
         &self,
         condition: &StoredConditionTerm,
     ) -> Option<bool> {
+        let view = condition.producer_view();
         if let Some((operator, operands)) =
-            crate::kernel::machine_integer::comparison::written_integer_comparison(
-                condition.producer_view(),
-            )
+            crate::kernel::machine_integer::comparison::written_integer_comparison(view)
         {
             return self.exact_stored_condition_value(condition).or_else(|| {
                 [true, false].into_iter().find(|truth| {
@@ -1592,9 +1616,18 @@ impl PureFactContext {
                 })
             });
         }
-        if let Some((format, op, operands)) = condition.producer_view().overflow() {
+        if let Some((format, op, operands)) = view.overflow() {
             let direct = self.condition_facts.stored_value(condition);
             return self.exact_overflow_reading(format, op, operands, direct, Some(condition));
+        }
+        if let Some((format, relation, operands)) = view.comparison() {
+            let written = operands.map(MachineOperandView::written_predicate_operand);
+            return self.exact_machine_comparison_value(
+                view,
+                format,
+                relation,
+                written.each_ref().map(|operand| operand.as_ref()),
+            );
         }
         match condition.try_old_form() {
             Some(written) => self.exact_condition_value(written),
@@ -1629,6 +1662,16 @@ impl PureFactContext {
         if let Some(pair) = WrittenPointerEquality::from_condition(condition) {
             return self.exact_written_pointer_equality_value(pair);
         }
+        let view = BooleanOperandView::Native(condition);
+        if let OldConditionTerm::Compare {
+            format,
+            relation,
+            left,
+            right,
+        } = condition
+        {
+            return self.exact_machine_comparison_value(view, *format, *relation, [left, right]);
+        }
         if let OldConditionTerm::Overflows {
             format,
             op,
@@ -1646,7 +1689,7 @@ impl PureFactContext {
                 }
             }
         }
-        let value = self.exact_condition_value_unrecorded(condition);
+        let value = self.condition_facts.get(condition).copied();
         if let Some(value) = value
             && implicit_consulted_premises_capturing()
         {
@@ -1656,6 +1699,44 @@ impl PureFactContext {
             );
         }
         value
+    }
+
+    /// Direct and alternate written hits cite the queried spelling. An
+    /// observation lookup cites the original proposition from the index.
+    fn exact_machine_comparison_value(
+        &self,
+        view: BooleanOperandView<'_>,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        [left, right]: [&OldMachineTerm; 2],
+    ) -> Option<bool> {
+        let value = match self
+            .condition_facts
+            .written_comparison_fact(format, relation, left, right)
+        {
+            Some((_, value)) => value,
+            None => {
+                for truth in [true, false] {
+                    if let Some(source) = self.observation_comparisons.written_machine_source(
+                        format,
+                        relation,
+                        [left, right],
+                        truth,
+                    ) {
+                        record_implicit_consulted_premises(self, source);
+                        return Some(truth);
+                    }
+                }
+                self.exact_word_comparison_alternate(format, relation, [left, right])?
+            }
+        };
+        if implicit_consulted_premises_capturing() {
+            record_implicit_consulted_premises(
+                self,
+                &Proposition::condition_is(view.stored_field(), value),
+            );
+        }
+        Some(value)
     }
 
     pub(in crate::kernel) fn exact_address_equality_value(
@@ -1797,56 +1878,49 @@ impl PureFactContext {
         Some(value)
     }
 
-    fn exact_condition_value_unrecorded(&self, condition: &OldConditionTerm) -> Option<bool> {
-        self.condition_facts
-            .get(condition)
-            .copied()
-            .or_else(|| match condition {
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::Equal,
-                    left,
-                    right,
-                } => self
-                    .condition_facts
-                    .signed_word_comparison_fact(CompareRelation::Equal, right, left)
-                    .map(|(_, value)| value),
-                OldConditionTerm::Compare {
-                    format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
-                    relation,
-                    left,
-                    right,
-                } => {
-                    let spelled = |relation, left: &OldMachineTerm, right: &OldMachineTerm| {
-                        if *format == MachineIntegerType::Int32 {
-                            self.condition_facts
-                                .signed_word_comparison_fact(relation, left, right)
-                        } else {
-                            self.condition_facts
-                                .written_comparison_fact(*format, relation, left, right)
-                        }
-                        .map(|(_, value)| value)
-                    };
-                    let (mirrored, converse) = match relation {
-                        CompareRelation::LessThan => {
-                            (CompareRelation::GreaterThan, CompareRelation::GreaterEqual)
-                        }
-                        CompareRelation::LessEqual => {
-                            (CompareRelation::GreaterEqual, CompareRelation::GreaterThan)
-                        }
-                        CompareRelation::GreaterThan => {
-                            (CompareRelation::LessThan, CompareRelation::LessEqual)
-                        }
-                        CompareRelation::GreaterEqual => {
-                            (CompareRelation::LessEqual, CompareRelation::LessThan)
-                        }
-                        CompareRelation::Equal => return None,
-                    };
-                    spelled(mirrored, right, left)
-                        .or_else(|| spelled(converse, left, right).map(|value| !value))
-                }
-                _ => None,
-            })
+    fn exact_word_comparison_alternate(
+        &self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        [left, right]: [&OldMachineTerm; 2],
+    ) -> Option<bool> {
+        if !matches!(
+            format,
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32
+        ) {
+            return None;
+        }
+        if relation == CompareRelation::Equal {
+            return self
+                .condition_facts
+                .signed_word_comparison_fact(CompareRelation::Equal, right, left)
+                .map(|(_, value)| value);
+        }
+        let spelled = |relation, left: &OldMachineTerm, right: &OldMachineTerm| {
+            if format == MachineIntegerType::Int32 {
+                self.condition_facts
+                    .signed_word_comparison_fact(relation, left, right)
+            } else {
+                self.condition_facts
+                    .written_comparison_fact(format, relation, left, right)
+            }
+            .map(|(_, value)| value)
+        };
+        let (mirrored, converse) = match relation {
+            CompareRelation::LessThan => {
+                (CompareRelation::GreaterThan, CompareRelation::GreaterEqual)
+            }
+            CompareRelation::LessEqual => {
+                (CompareRelation::GreaterEqual, CompareRelation::GreaterThan)
+            }
+            CompareRelation::GreaterThan => (CompareRelation::LessThan, CompareRelation::LessEqual),
+            CompareRelation::GreaterEqual => {
+                (CompareRelation::LessEqual, CompareRelation::LessThan)
+            }
+            CompareRelation::Equal => unreachable!("equality handled above"),
+        };
+        spelled(mirrored, right, left)
+            .or_else(|| spelled(converse, left, right).map(|value| !value))
     }
 
     #[cfg(test)]
@@ -2998,6 +3072,59 @@ fn overflow_decision_reads_the_selected_store_without_exporting_the_guard() {
         };
         assert_eq!(context.decide(&old), Some(expected));
     }
+}
+
+#[test]
+fn exact_stored_word_comparison_prefers_the_written_fact_to_its_mirror() {
+    use crate::kernel::{KernelTerm, KernelTermImport, VerificationSession};
+    let _session = VerificationSession::enter();
+    let word = OldMachineTerm::Variable(Variable(991123));
+    let literal = OldMachineTerm::uint32_constant(u32::MAX);
+    let signed_literal = OldMachineTerm::constant(u32::MAX);
+    let format = MachineIntegerType::UInt32;
+    let mut import = KernelTermImport::for_exact_field_inputs();
+    let root = KernelTerm::boolean_comparison_raw(
+        format,
+        CompareRelation::Equal,
+        [&word, &literal].map(|value| import.machine(format, value)),
+    );
+    let query = StoredConditionTerm::from_root(root.clone()).unwrap();
+    let mirror = StoredConditionTerm::int32_equal(signed_literal, word);
+    let mut facts = PureFactContext::new();
+    facts.condition_facts = facts.condition_facts.with_inserted(mirror, true);
+    assert_eq!(facts.exact_written_condition_value(&query), Some(true));
+    facts.condition_facts = facts.condition_facts.with_inserted(query.clone(), false);
+    assert_eq!(facts.exact_written_condition_value(&query), Some(false));
+    assert!(root.cached_condition_output().is_none());
+}
+
+#[test]
+fn stored_narrow_comparison_reads_distinct_constant_classes() {
+    use crate::kernel::{KernelTerm, KernelTermImport, VerificationSession};
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::UInt8;
+    let [a, b] = [Variable(991124), Variable(991125)].map(OldMachineTerm::Variable);
+    let equality = |word, bits| {
+        StoredConditionTerm::machine_compare(
+            format,
+            CompareRelation::Equal,
+            word,
+            OldMachineTerm::narrow_constant(format, bits),
+        )
+    };
+    let facts = PureFactContext::new()
+        .assume_condition_field(equality(a.clone(), 1), true)
+        .assume_condition_field(equality(b.clone(), 2), true);
+    let mut import = KernelTermImport::for_exact_field_inputs();
+    let root = KernelTerm::boolean_comparison_raw(
+        format,
+        CompareRelation::Equal,
+        [&a, &b].map(|word| import.machine(format, word)),
+    );
+    let query = StoredConditionTerm::from_root(root.clone()).unwrap();
+    assert_eq!(facts.exact_written_condition_value(&query), None);
+    assert_eq!(facts.known_stored_condition_value(&query), Some(false));
+    assert!(root.cached_condition_output().is_none());
 }
 
 #[test]

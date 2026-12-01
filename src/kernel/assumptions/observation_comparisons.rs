@@ -626,6 +626,26 @@ impl ObservationComparisons {
         })
     }
 
+    pub(super) fn written_machine_source(
+        &self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [&OldMachineTerm; 2],
+        truth: bool,
+    ) -> Option<&Proposition> {
+        use crate::kernel::machine_integer::comparison::{
+            ComparisonOperand, machine_comparison_view,
+        };
+        self.lookup_source(|| {
+            Some(key(&machine_comparison_view(
+                format,
+                relation,
+                operands.map(ComparisonOperand::Written),
+                truth,
+            )))
+        })
+    }
+
     pub(super) fn integer_source(
         &self,
         op: crate::kernel::IntegerComparisonOperator,
