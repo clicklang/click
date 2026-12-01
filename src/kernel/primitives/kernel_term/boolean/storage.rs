@@ -218,7 +218,11 @@ impl KernelTerm {
         BooleanOperandView::Shared(self).is_bool_value_form()
             || matches!(
                 self.node(),
-                KernelTermNode::IntegerCompare { .. } | KernelTermNode::BoolOverflow { .. }
+                KernelTermNode::IntegerCompare { .. }
+                    | KernelTermNode::BoolOverflow { .. }
+                    | KernelTermNode::FloatCompare { .. }
+                    | KernelTermNode::FloatClassify { .. }
+                    | KernelTermNode::AlgebraicEqual { .. }
             )
     }
 

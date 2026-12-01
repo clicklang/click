@@ -991,7 +991,7 @@ mod tests {
                     },
                 };
                 let equality =
-                    OldConditionTerm::AlgebraicEqual(Box::new(operand), Box::new(branch.clone()));
+                    crate::kernel::StoredConditionTerm::algebraic_equal(&operand, &branch);
                 let nested = StoredConditionTerm::boolean_equal_raw(
                     equality,
                     StoredConditionTerm::constant(false),

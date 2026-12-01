@@ -174,7 +174,7 @@ fn algebraic_read_comparison_forms_scale_with_selected_observations() {
                     },
                 };
                 Proposition::condition_is(
-                    OldConditionTerm::AlgebraicEqual(Box::new(read), Box::new(stored(index))),
+                    crate::kernel::StoredConditionTerm::algebraic_equal(&read, &stored(index)),
                     true,
                 )
             })
@@ -184,10 +184,7 @@ fn algebraic_read_comparison_forms_scale_with_selected_observations() {
                 assert_eq!(
                     comparison_form(goal),
                     Some(Proposition::condition_is(
-                        OldConditionTerm::AlgebraicEqual(
-                            Box::new(stored(index)),
-                            Box::new(stored(index))
-                        ),
+                        crate::kernel::StoredConditionTerm::algebraic_equal(&stored(index), &stored(index)),
                         true,
                     ))
                 );

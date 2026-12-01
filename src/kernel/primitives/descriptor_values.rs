@@ -594,13 +594,6 @@ fn has_exact_condition_import(value: &OldConditionTerm) -> bool {
         crate::kernel::binary_bitvector_condition!(left, right) => {
             has_exact_guard_operand_import(left) && has_exact_guard_operand_import(right)
         }
-        OldConditionTerm::Float32(predicate) | OldConditionTerm::Float64(predicate) => {
-            predicate.has_only_literals_and_variables()
-        }
-        _ => {
-            let view = BooleanOperandView::Native(value);
-            view.is_integer_comparison() || view.call_name().is_some()
-        }
     }
 }
 
@@ -623,9 +616,6 @@ fn written_predicate_root(
 impl From<OldConditionTerm> for StoredConditionTerm {
     fn from(value: OldConditionTerm) -> Self {
         let root = match &value {
-            OldConditionTerm::AlgebraicEqual(..) => {
-                KernelTermImport::for_exact_field_inputs().condition(&value)
-            }
             OldConditionTerm::PointerEqual(left, right) => {
                 KernelTerm::pointer_equal_raw([left.shared().clone(), right.shared().clone()])
             }
@@ -730,31 +720,6 @@ impl StoredConditionTerm {
                 None
             }
         })
-    }
-}
-
-impl StoredConditionTerm {
-    pub(in crate::kernel) fn cited_algebraic_value(
-        facts: &std::collections::HashMap<OldConditionTerm, bool>,
-        [a, b]: [&AlgebraicTerm; 2],
-    ) -> Option<bool> {
-        let key = ConditionIdentity::AlgebraicEqual(a, b);
-        facts.get(&key as &dyn BorrowedConditionKey).copied()
-    }
-}
-
-impl BooleanOperandView<'_> {
-    /// Exact lookup of a selected float predicate in a legacy premise index.
-    pub(in crate::kernel) fn cited_float_value(
-        self,
-        facts: &std::collections::HashMap<OldConditionTerm, bool>,
-    ) -> Option<bool> {
-        match self {
-            Self::Native(written) => facts.get(written).copied(),
-            Self::Shared(root) => root.with_float_condition_identity(|identity| {
-                facts.get(&identity as &dyn BorrowedConditionKey).copied()
-            }),
-        }
     }
 }
 
@@ -1581,7 +1546,11 @@ impl StoredConditionTerm {
                 }
                 if matches!(
                     root.node(),
-                    KernelTermNode::BoolLiteral(_) | KernelTermNode::BoolOverflow { .. }
+                    KernelTermNode::BoolLiteral(_)
+                        | KernelTermNode::BoolOverflow { .. }
+                        | KernelTermNode::FloatCompare { .. }
+                        | KernelTermNode::FloatClassify { .. }
+                        | KernelTermNode::AlgebraicEqual { .. }
                 ) {
                     return None;
                 }
@@ -1783,12 +1752,10 @@ impl StoredConditionTerm {
                 root.with_float_condition_identity(read)
             }
             KernelTermNode::AlgebraicEqual { arguments } => {
-                let [left, right] = arguments.each_ref().map(|child| {
-                    child
-                        .algebraic_native_term()
-                        .expect("written algebraic operand")
-                });
-                read(ConditionIdentity::AlgebraicEqual(left, right))
+                let [left, right] = arguments
+                    .each_ref()
+                    .map(crate::kernel::execution_value::storage_keys::algebraic_for_root);
+                read(ConditionIdentity::AlgebraicEqual(&left, &right))
             }
             KernelTermNode::IntegerCompare { .. } => {
                 let (operator, [left, right]) =

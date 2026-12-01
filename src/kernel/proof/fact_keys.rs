@@ -551,7 +551,7 @@ fn memory_erased_boolean_operand_key(
             Box::new(right.clone()),
         );
     }
-    let predicate = written_float_condition(condition)
+    let predicate = condition
         .float_predicate()
         .expect("Integer comparisons and Boolean value expressions use exact keys");
     let (format, key) = match predicate {
@@ -581,20 +581,6 @@ fn memory_erased_boolean_operand_key(
     match format {
         crate::kernel::KernelFloatType::Float32 => MemoryErasedConditionKey::Float32(key),
         crate::kernel::KernelFloatType::Float64 => MemoryErasedConditionKey::Float64(key),
-    }
-}
-
-pub(super) fn written_float_condition(
-    condition: crate::kernel::BooleanOperandView<'_>,
-) -> crate::kernel::BooleanOperandView<'_> {
-    // A native producer can retain its exact floating-point syntax on the root.
-    match condition {
-        crate::kernel::BooleanOperandView::Shared(root)
-            if let Some(native) = root.cached_condition_output() =>
-        {
-            crate::kernel::BooleanOperandView::Native(native)
-        }
-        other => other,
     }
 }
 
@@ -633,15 +619,6 @@ fn memory_erased_condition_key(condition: &OldConditionTerm) -> MemoryErasedCond
             memory_erased_pointer_key(right),
         ),
 
-        OldConditionTerm::AlgebraicEqual(left, right) => {
-            MemoryErasedConditionKey::AlgebraicEqual(left.clone(), right.clone())
-        }
-        OldConditionTerm::Float32(float_condition) => {
-            MemoryErasedConditionKey::Float32(memory_erased_float_condition_key(float_condition))
-        }
-        OldConditionTerm::Float64(float_condition) => {
-            MemoryErasedConditionKey::Float64(memory_erased_float_condition_key(float_condition))
-        }
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             MemoryErasedConditionKey::AddressOffsetEqual(
                 memory_erased_address_offset_key(left),
@@ -5577,18 +5554,17 @@ mod float_condition_tests {
                 },
             ] {
                 let source = match format {
-                    MachineIntegerType::UInt32 => OldConditionTerm::Float32(predicate),
-                    _ => OldConditionTerm::Float64(predicate),
+                    MachineIntegerType::UInt32 => {
+                        crate::kernel::KernelFloatType::Float32.written_predicate(&predicate)
+                    }
+                    _ => crate::kernel::KernelFloatType::Float64.written_predicate(&predicate),
                 };
-                let root = crate::kernel::KernelTermImport::default().condition(&source);
-                let expected = memory_erased_condition_key(&source);
-                assert_eq!(
-                    memory_erased_boolean_operand_key(crate::kernel::BooleanOperandView::Native(
-                        &source
-                    )),
-                    expected
-                );
-                assert_stored_proposition_keys(&root, &expected);
+                let key = memory_erased_float_condition_key(&predicate);
+                let expected = match format {
+                    MachineIntegerType::UInt32 => MemoryErasedConditionKey::Float32(key),
+                    _ => MemoryErasedConditionKey::Float64(key),
+                };
+                assert_stored_proposition_keys(source.root().unwrap(), &expected);
             }
         }
     }
@@ -5688,20 +5664,26 @@ mod algebraic_condition_tests {
         let left = KernelMatch::test_scrutinee(vec![]);
         let mut right = left.clone();
         right.node = AlgebraicTermNode::Variable(Variable(998653));
-        let forward =
-            OldConditionTerm::AlgebraicEqual(Box::new(left.clone()), Box::new(right.clone()));
-        let reversed = OldConditionTerm::AlgebraicEqual(Box::new(right), Box::new(left));
-        let stored = [&forward, &reversed].map(|source| {
-            let root = KernelTermImport::default().condition(source);
-            let term = StoredConditionTerm::from_root(root.clone()).unwrap();
-            let mut written_hash = DefaultHasher::new();
-            let mut stored_hash = DefaultHasher::new();
-            source.hash(&mut written_hash);
-            term.hash(&mut stored_hash);
-            assert_eq!(written_hash.finish(), stored_hash.finish());
-            assert_stored_proposition_keys(&root, &memory_erased_condition_key(source));
-            term
-        });
+        let forward = crate::kernel::StoredConditionTerm::algebraic_equal(&left, &right);
+        let reversed = crate::kernel::StoredConditionTerm::algebraic_equal(&right, &left);
+        let stored =
+            [(&forward, &left, &right), (&reversed, &right, &left)].map(|(source, a, b)| {
+                let root = source.kernel_operand();
+                let term = StoredConditionTerm::from_root(root.clone()).unwrap();
+                let mut written_hash = DefaultHasher::new();
+                let mut stored_hash = DefaultHasher::new();
+                source.hash(&mut written_hash);
+                term.hash(&mut stored_hash);
+                assert_eq!(written_hash.finish(), stored_hash.finish());
+                assert_stored_proposition_keys(
+                    &root,
+                    &MemoryErasedConditionKey::AlgebraicEqual(
+                        Box::new(a.clone()),
+                        Box::new(b.clone()),
+                    ),
+                );
+                term
+            });
         assert_ne!(forward, reversed);
         assert_eq!(stored[0].cmp(&stored[1]), forward.cmp(&reversed));
         assert!(

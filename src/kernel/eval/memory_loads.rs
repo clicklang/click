@@ -4983,10 +4983,9 @@ fn keeps_written_condition(view: BooleanOperandView<'_>) -> bool {
                 | KernelTermNode::PointerEqual(_) => true,
                 _ => false,
             },
-            BooleanOperandView::Native(condition) => matches!(
-                condition,
-                OldConditionTerm::AlgebraicEqual(..) | OldConditionTerm::PointerEqual(..)
-            ),
+            BooleanOperandView::Native(condition) => {
+                matches!(condition, OldConditionTerm::PointerEqual(..))
+            }
         }
 }
 
@@ -5641,9 +5640,6 @@ fn predicate_mentions_a_memory_load(condition: &OldConditionTerm) -> bool {
                 .any(term_mentions_a_memory_load)
         }
 
-        // Until memory canonicalization traverses ADTs, conservatively disable
-        // the memory-free fast path for this logical condition.
-        OldConditionTerm::AlgebraicEqual(_, _) => true,
         crate::kernel::binary_bitvector_condition!(left, right) => {
             term_mentions_a_memory_load(left) || term_mentions_a_memory_load(right)
         }
@@ -5654,7 +5650,6 @@ fn predicate_mentions_a_memory_load(condition: &OldConditionTerm) -> bool {
             offset_mentions_a_memory_load(&left.offset)
                 || offset_mentions_a_memory_load(&right.offset)
         }
-        _ => unreachable!("float predicates are inspected through their operands"),
     }
 }
 
@@ -5847,6 +5842,19 @@ pub(crate) mod load_variable_fact_census {
                 if condition.producer_view().overflow().is_some() =>
             {
                 "condition: overflow".to_string()
+            }
+            Proposition::ConditionIs(condition, _)
+                if let Some(predicate) = condition.operand_view().float_predicate() =>
+            {
+                format!(
+                    "condition: {:?}",
+                    predicate.operands().next().expect("float operand").format()
+                )
+            }
+            Proposition::ConditionIs(condition, _)
+                if condition.operand_view().algebraic_equality().is_some() =>
+            {
+                "condition: AlgebraicEqual".into()
             }
             Proposition::ConditionIs(condition, _) => match condition.old_form() {
                 OldConditionTerm::Compare { .. } => "condition: native comparison".to_string(),
@@ -11539,8 +11547,10 @@ mod structural_read_connective_tests {
                 assert!(source.cached_condition_output().is_none());
                 assert!(canonical.cached_condition_output().is_none());
 
-                let written = KernelTermExport::condition(&source).unwrap();
-                let view = BooleanOperandView::Native(&written);
+                let written = StoredConditionTerm::from_root(source.clone())
+                    .unwrap()
+                    .export_float_predicate();
+                let view = written.operand_view();
                 assert_eq!(guard_mentions_a_memory_load(view), mentions_load);
                 assert_eq!(canonical_condition(view).root(), Some(&canonical));
             }

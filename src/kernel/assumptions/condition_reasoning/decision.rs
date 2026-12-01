@@ -535,7 +535,7 @@ impl PureFactContext {
         if let Some([a, b]) = view.written_algebraic_equality() {
             return self.decide_algebraic_equality(a, b);
         }
-        let predicate = view.written_float_predicate()?;
+        let predicate = view.float_predicate()?;
         if let FloatCondition::Comparison {
             operator,
             left,
@@ -621,9 +621,6 @@ impl PureFactContext {
             return Some(value);
         }
         match condition {
-            OldConditionTerm::AlgebraicEqual(left, right) => {
-                self.decide_algebraic_equality(left, right)
-            }
             _ => {
                 if let Some(value) = self.known_condition_value(condition) {
                     return Some(value);
@@ -2602,16 +2599,7 @@ impl PureFactContext {
         if let Some(read) = self.shared_word_checking_form(condition.into()) {
             return read;
         }
-        if let Some(predicate) = BooleanOperandView::Native(condition).float_predicate() {
-            return predicate.map_evaluated(|term| self.simplify_bitvector_under_assumptions(term));
-        }
         match condition {
-            OldConditionTerm::AlgebraicEqual(left, right) => {
-                if let Some(value) = self.decide_algebraic_equality(left, right) {
-                    return StoredConditionTerm::constant(value);
-                }
-                StoredConditionTerm::from_native_input(condition.clone())
-            }
             OldConditionTerm::AddressOffsetEqual(left, right) => {
                 OldConditionTerm::address_offset_equal(
                     left.as_ref().clone(),

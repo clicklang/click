@@ -132,10 +132,7 @@ fn float_comparison_lowering_preserves_symbolic_operator_polarity() {
                 left: Box::new(left.clone()),
                 right: Box::new(right.clone()),
             };
-            let condition = match format {
-                KernelFloatType::Float32 => OldConditionTerm::Float32(condition),
-                KernelFloatType::Float64 => OldConditionTerm::Float64(condition),
-            };
+            let condition = format.written_predicate(&condition);
             assert_eq!(
                 program_value_comparison_proposition(
                     &format.value(left.clone()),

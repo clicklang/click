@@ -2778,14 +2778,7 @@ impl OldConditionTerm {
             )),
             Self::AddressOffsetEqual(left, right) => (left == right).then_some(true),
             Self::AddressEqual(left, right) => (left == right).then_some(true),
-            _ => None,
         }
-    }
-
-    pub(crate) fn literal_float_comparison_value(&self) -> Option<bool> {
-        let (format, operator, [left, right]) =
-            BooleanOperandView::Native(self).float_comparison()?;
-        Some(format.compare_bits(left.literal_bits()?, right.literal_bits()?, operator))
     }
 }
 
@@ -5257,11 +5250,16 @@ pub(crate) fn proposition_holds_without_facts(proposition: &Proposition) -> bool
             if operand.overflow().is_some() {
                 return false;
             }
-            condition.try_old_form().and_then(|native| {
-                native
-                    .reflexive_value()
-                    .or_else(|| native.literal_float_comparison_value())
-            }) == Some(*value)
+            if let Some((format, op, [left, right])) = operand.float_comparison() {
+                return left
+                    .literal_bits()
+                    .zip(right.literal_bits())
+                    .is_some_and(|(a, b)| format.compare_bits(a, b, op) == *value);
+            }
+            condition
+                .try_old_form()
+                .and_then(OldConditionTerm::reflexive_value)
+                == Some(*value)
         }
         _ => false,
     }

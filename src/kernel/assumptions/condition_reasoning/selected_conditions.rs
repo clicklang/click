@@ -658,9 +658,6 @@ impl SelectedFacts<'_> {
             return self.decide(condition);
         }
         match condition {
-            OldConditionTerm::AlgebraicEqual(left, right) => {
-                self.decide_algebraic_equality(left, right)
-            }
             OldConditionTerm::AddressEqual(left, right) if left == right => Some(true),
             OldConditionTerm::AddressEqual(left, right)
                 if self.pointers_known_equal(left, right) =>

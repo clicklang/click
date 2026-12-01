@@ -274,7 +274,9 @@ pub(in crate::surface) fn normalize_condition_without_assumptions(
                     return Some(value);
                 }
             }
-            KernelTermNode::BoolIf { .. } | KernelTermNode::BoolEqual { .. } => {
+            KernelTermNode::BoolIf { .. }
+            | KernelTermNode::BoolEqual { .. }
+            | KernelTermNode::AlgebraicEqual { .. } => {
                 return crate::kernel::SelectedFacts::from_propositions(&[])
                     .decide_selected_field(condition);
             }
@@ -301,7 +303,7 @@ pub(in crate::surface) fn normalize_condition_without_assumptions(
         .or_else(|| normalize_machine_comparison(format, relation, operands));
     }
     match condition.try_old_form()? {
-        written @ (OldConditionTerm::PointerEqual(..) | OldConditionTerm::AlgebraicEqual(..)) => {
+        written @ OldConditionTerm::PointerEqual(..) => {
             crate::kernel::SelectedFacts::from_propositions(&[]).decide_selected_condition(written)
         }
         _ => None,
@@ -699,8 +701,8 @@ mod tests {
     #[test]
     fn normalize_undecided_scalar_conditions_without_export() {
         use crate::kernel::{
-            ComparisonOperator, FloatClassification, FloatCondition, KernelTerm, KernelTermImport,
-            KernelType, OverflowOperation,
+            ComparisonOperator, FloatClassification, FloatCondition, KernelTerm, KernelType,
+            OverflowOperation,
         };
         let word = || Box::new(OldMachineTerm::Variable(Variable(982813)));
         let format = MachineIntegerType::Int32;
@@ -712,18 +714,22 @@ mod tests {
             [variable.clone(), variable],
         );
         for root in [
-            OldConditionTerm::Float32(FloatCondition::Comparison {
-                operator: ComparisonOperator::Equal,
-                left: word(),
-                right: word(),
-            }),
-            OldConditionTerm::Float64(FloatCondition::Classification {
-                classification: FloatClassification::Nan,
-                value: word(),
-            }),
+            crate::kernel::KernelFloatType::Float32.written_predicate(
+                &FloatCondition::Comparison {
+                    operator: ComparisonOperator::Equal,
+                    left: word(),
+                    right: word(),
+                },
+            ),
+            crate::kernel::KernelFloatType::Float64.written_predicate(
+                &FloatCondition::Classification {
+                    classification: FloatClassification::Nan,
+                    value: word(),
+                },
+            ),
         ]
         .iter()
-        .map(|condition| KernelTermImport::default().condition(condition))
+        .map(StoredConditionTerm::kernel_operand)
         .chain([
             overflow,
             StoredConditionTerm::variable(Variable(982814)).kernel_operand(),

@@ -884,6 +884,67 @@ impl Printer<'_> {
             let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
             return self.overflow(format, operation, &left, &right, polarity, depth);
         }
+        if let Some([left, right]) = view.written_algebraic_equality() {
+            let left = self.algebraic(left, depth)?;
+            let right = self.algebraic(right, depth)?;
+            return Some(atom(format!(
+                "{} {} {}",
+                operand(left, SHIFT),
+                if polarity { "==" } else { "!=" },
+                operand(right, SHIFT)
+            )));
+        }
+
+        if let Some(float) = view.float_predicate() {
+            if !self.source_mode() {
+                return None;
+            }
+            let single =
+                float.operands().next()?.format() == crate::kernel::KernelFloatType::Float32;
+            return match float {
+                crate::kernel::FloatCondition::Comparison {
+                    operator,
+                    left,
+                    right,
+                } => {
+                    use crate::kernel::ComparisonOperator as C;
+                    let symbol = match operator {
+                        C::Equal => "==",
+                        C::NotEqual => "!=",
+                        C::LessThan => "<",
+                        C::LessEqual => "<=",
+                        C::GreaterThan => ">",
+                        C::GreaterEqual => ">=",
+                    };
+                    let left = self.float_operand(left.written_operand()?, single, depth)?;
+                    let right = self.float_operand(right.written_operand()?, single, depth)?;
+                    // A float comparison with a NaN operand is false
+                    // either way, so its negation keeps the `not`.
+                    Some(negate(
+                        format!(
+                            "{} {symbol} {}",
+                            operand(left, SHIFT),
+                            operand(right, SHIFT)
+                        ),
+                        polarity,
+                    ))
+                }
+                crate::kernel::FloatCondition::Classification {
+                    classification,
+                    value,
+                } => {
+                    let value = self.float_operand(value.written_operand()?, single, depth)?;
+                    Some(negate(
+                        format!(
+                            "is{}({})",
+                            format!("{classification:?}").to_ascii_lowercase(),
+                            value.text
+                        ),
+                        polarity,
+                    ))
+                }
+            };
+        }
         let written = view.native();
         let condition = written.as_ref();
         match condition {
@@ -978,66 +1039,6 @@ impl Printer<'_> {
                     "{left} {} {right}",
                     if polarity { "==" } else { "!=" }
                 )));
-            }
-            OldConditionTerm::AlgebraicEqual(left, right) => {
-                let left = self.algebraic(left, depth)?;
-                let right = self.algebraic(right, depth)?;
-                return Some(atom(format!(
-                    "{} {} {}",
-                    operand(left, SHIFT),
-                    if polarity { "==" } else { "!=" },
-                    operand(right, SHIFT)
-                )));
-            }
-
-            OldConditionTerm::Float32(float) | OldConditionTerm::Float64(float) => {
-                if !self.source_mode() {
-                    return None;
-                }
-                let single = matches!(condition, OldConditionTerm::Float32(_));
-                return match float {
-                    crate::kernel::FloatCondition::Comparison {
-                        operator,
-                        left,
-                        right,
-                    } => {
-                        use crate::kernel::ComparisonOperator as C;
-                        let symbol = match operator {
-                            C::Equal => "==",
-                            C::NotEqual => "!=",
-                            C::LessThan => "<",
-                            C::LessEqual => "<=",
-                            C::GreaterThan => ">",
-                            C::GreaterEqual => ">=",
-                        };
-                        let left = self.float_operand(left, single, depth)?;
-                        let right = self.float_operand(right, single, depth)?;
-                        // A float comparison with a NaN operand is false
-                        // either way, so its negation keeps the `not`.
-                        Some(negate(
-                            format!(
-                                "{} {symbol} {}",
-                                operand(left, SHIFT),
-                                operand(right, SHIFT)
-                            ),
-                            polarity,
-                        ))
-                    }
-                    crate::kernel::FloatCondition::Classification {
-                        classification,
-                        value,
-                    } => {
-                        let value = self.float_operand(value, single, depth)?;
-                        Some(negate(
-                            format!(
-                                "is{}({})",
-                                format!("{classification:?}").to_ascii_lowercase(),
-                                value.text
-                            ),
-                            polarity,
-                        ))
-                    }
-                };
             }
             _ => None,
         }
@@ -3519,25 +3520,29 @@ mod tests {
             (1.5, "d >= float64_from_bits(0x3ff8000000000000u64)"),
         ] {
             let fact = Proposition::condition_is(
-                OldConditionTerm::Float64(crate::kernel::FloatCondition::Comparison {
-                    operator: crate::kernel::ComparisonOperator::GreaterEqual,
-                    left: Box::new(OldMachineTerm::Variable(Variable(7))),
-                    right: Box::new(OldMachineTerm::uint64_constant(value.to_bits())),
-                }),
+                crate::kernel::KernelFloatType::Float64.written_predicate(
+                    &crate::kernel::FloatCondition::Comparison {
+                        operator: crate::kernel::ComparisonOperator::GreaterEqual,
+                        left: Box::new(OldMachineTerm::Variable(Variable(7))),
+                        right: Box::new(OldMachineTerm::uint64_constant(value.to_bits())),
+                    },
+                ),
                 true,
             );
             assert_eq!(source(&fact, &mut labels), expected);
         }
         let fact = Proposition::condition_is(
-            OldConditionTerm::Float32(crate::kernel::FloatCondition::Comparison {
-                operator: crate::kernel::ComparisonOperator::LessThan,
-                left: Box::new(OldMachineTerm::Float32Binary {
-                    operator: crate::kernel::FloatBinaryOperator::Add,
-                    left: Box::new(OldMachineTerm::Variable(Variable(8))),
-                    right: Box::new(OldMachineTerm::constant(1.5_f32.to_bits())),
-                }),
-                right: Box::new(OldMachineTerm::constant(2.0_f32.to_bits())),
-            }),
+            crate::kernel::KernelFloatType::Float32.written_predicate(
+                &crate::kernel::FloatCondition::Comparison {
+                    operator: crate::kernel::ComparisonOperator::LessThan,
+                    left: Box::new(OldMachineTerm::Float32Binary {
+                        operator: crate::kernel::FloatBinaryOperator::Add,
+                        left: Box::new(OldMachineTerm::Variable(Variable(8))),
+                        right: Box::new(OldMachineTerm::constant(1.5_f32.to_bits())),
+                    }),
+                    right: Box::new(OldMachineTerm::constant(2.0_f32.to_bits())),
+                },
+            ),
             true,
         );
         assert_eq!(

@@ -2320,7 +2320,6 @@ impl TermClasses {
             return Self::machine_comparison_kind(*format, *relation);
         }
         Some(match condition {
-            C::AlgebraicEqual(..) => ConditionKind::AlgebraicEq,
             C::AddressEqual(..) => ConditionKind::AddressEq,
             C::PointerEqual(..) => ConditionKind::PointerEq,
             C::AddressOffsetEqual(..) => ConditionKind::OffsetEq,

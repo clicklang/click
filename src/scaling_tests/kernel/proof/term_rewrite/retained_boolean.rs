@@ -45,7 +45,7 @@ fn retained_boolean_connective_rewriting_keeps_growing_dags_shared() {
 }
 
 #[test]
-fn stored_float_rewrite_probes_only_the_selected_native_key() {
+fn stored_float_rewrite_probes_only_the_selected_predicate() {
     let _session = VerificationSession::enter();
     let format = KernelFloatType::Float64;
     let classify = |id| {
@@ -62,14 +62,15 @@ fn stored_float_rewrite_probes_only_the_selected_native_key() {
         let mut facts: HashMap<_, _> = (0..size)
             .map(|i| {
                 (
-                    KernelTermExport::condition(&classify(996000 + i)).unwrap(),
+                    StoredConditionTerm::from_root(classify(996000 + i)).unwrap(),
                     true,
                 )
             })
             .collect();
-        facts.insert(KernelTermExport::condition(&root).unwrap(), false);
+        facts.insert(field.clone(), false);
+        let native = HashMap::new();
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            TermRewrite::for_conditions(&facts).rewrite_written_field(&field)
+            TermRewrite::for_decided_guards(&native, &facts).rewrite_written_field(&field)
         });
         assert_eq!(result.producer_view().constant(), Some(false));
         assert!(root.cached_condition_output().is_none());

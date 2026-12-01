@@ -5,9 +5,7 @@ use presentation::FactPresentation;
 mod selected_atoms;
 pub(in crate::kernel) use selected_atoms::clear_selected_atom_cache;
 
-use super::fact_keys::{
-    FiniteFloatKey, IntegerConditionAlphaKey, integer_condition_alpha_key, written_float_condition,
-};
+use super::fact_keys::{FiniteFloatKey, IntegerConditionAlphaKey, integer_condition_alpha_key};
 use super::fact_reasoning::*;
 use super::{
     MemoryErasedPropositionKey, PersistentSequence, QuantifiedEquivalenceKey,
@@ -2131,8 +2129,7 @@ impl PureFactStore {
             }
         }
         if let Proposition::ConditionIs(condition, _) = proposition
-            && let Some((_, _, operands)) =
-                written_float_condition(condition.operand_view()).float_comparison()
+            && let Some((_, _, operands)) = condition.operand_view().float_comparison()
         {
             for operand in operands {
                 if let Some(candidate) = self.matching_indexed_finite_classification(operand) {
@@ -2751,7 +2748,7 @@ fn index_finite_classification_fact(
         return index;
     };
     let Some((_, FloatClassification::Finite, operand)) =
-        written_float_condition(condition.operand_view()).float_classification()
+        condition.operand_view().float_classification()
     else {
         return index;
     };
@@ -3011,7 +3008,7 @@ fn collect_condition_bitvector_atoms(
             for operand in operands {
                 collect_bitvector_atoms(&operand.written_predicate_operand(), atoms);
             }
-        } else if let Some(predicate) = leaf.written_float_predicate() {
+        } else if let Some(predicate) = leaf.float_predicate() {
             for operand in predicate.operands() {
                 collect_bitvector_atoms(operand.written_operand().expect("float operand"), atoms);
             }
@@ -3054,28 +3051,11 @@ fn collect_written_predicate_atoms(
             }
         }
 
-        OldConditionTerm::AlgebraicEqual(left, right) => {
-            left.for_each_machine_operand(|view| match view {
-                MachineOperandView::Old(term) => collect_bitvector_atoms(term, atoms),
-                MachineOperandView::Shared(_) => {
-                    selected_atoms::collect(&view.retain(MachineIntegerType::Int32), atoms)
-                }
-            });
-            right.for_each_machine_operand(|view| match view {
-                MachineOperandView::Old(term) => collect_bitvector_atoms(term, atoms),
-                MachineOperandView::Shared(_) => {
-                    selected_atoms::collect(&view.retain(MachineIntegerType::Int32), atoms)
-                }
-            });
-        }
         crate::kernel::binary_bitvector_condition!(left, right) => {
             collect_bitvector_atoms(left, atoms);
             collect_bitvector_atoms(right, atoms);
         }
 
-        OldConditionTerm::Float32(float_condition) | OldConditionTerm::Float64(float_condition) => {
-            float_condition.for_each_bitvector_term(|term| collect_bitvector_atoms(term, atoms));
-        }
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             collect_pointer_offset_bitvector_atoms(left, atoms);
             collect_pointer_offset_bitvector_atoms(right, atoms);

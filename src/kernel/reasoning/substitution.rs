@@ -4020,7 +4020,10 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
                     }
                 }
             }
-            KernelTermNode::IntegerCompare { .. } => {
+            KernelTermNode::IntegerCompare { .. }
+            | KernelTermNode::FloatCompare { .. }
+            | KernelTermNode::FloatClassify { .. }
+            | KernelTermNode::AlgebraicEqual { .. } => {
                 collect_condition_view_bound_variables(BooleanOperandView::Shared(root), variables);
             }
             _ if root.ty() == &crate::kernel::KernelType::Bool => {
@@ -4309,19 +4312,11 @@ fn collect_predicate_bound_variables(
             }
         }
 
-        OldConditionTerm::AlgebraicEqual(left, right) => {
-            left.for_each_machine_operand(|view| collect_machine_bound_variables(view, variables));
-            right.for_each_machine_operand(|view| collect_machine_bound_variables(view, variables));
-        }
         crate::kernel::binary_bitvector_condition!(left, right) => {
             collect_bitvector_bound_variables(left, variables);
             collect_bitvector_bound_variables(right, variables);
         }
 
-        OldConditionTerm::Float32(float_condition) | OldConditionTerm::Float64(float_condition) => {
-            float_condition
-                .for_each_bitvector_term(|term| collect_bitvector_bound_variables(term, variables));
-        }
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             collect_pointer_offset_bound_variables(left, variables);
             collect_pointer_offset_bound_variables(right, variables);
@@ -6159,10 +6154,16 @@ mod machine_integer_substitution_tests {
                 BitvectorSubstitution::new(variable, replacement).stored_condition(condition)
             };
             for warm in [false, true] {
-                if warm {
-                    compare.old_form();
-                    classify.old_form();
-                }
+                let round_trip = |field: &StoredConditionTerm| {
+                    if warm {
+                        crate::kernel::KernelTermExport::stored_condition(field.root().unwrap())
+                            .unwrap()
+                    } else {
+                        field.clone()
+                    }
+                };
+                let compare = round_trip(&compare);
+                let classify = round_trip(&classify);
                 let symbolic = replace(&compare, &other);
                 let (actual_format, op, [left, right]) =
                     symbolic.operand_view().float_comparison().unwrap();
@@ -6181,10 +6182,7 @@ mod machine_integer_substitution_tests {
                     replace(&classify, &negative_zero).operand_view().constant(),
                     Some(false)
                 );
-                assert_eq!(
-                    compare.root().unwrap().cached_condition_output().is_some(),
-                    warm
-                );
+                assert!(compare.root().unwrap().cached_condition_output().is_none());
             }
         }
     }
@@ -6460,7 +6458,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition(
             if let Some(rewritten) = substitute_bitvector_in_integer_comparison(view, from, to) {
                 return Ok(rewritten.kernel_operand());
             }
-            if let Some(predicate) = view.written_float_predicate() {
+            if let Some(predicate) = view.float_predicate() {
                 return Ok(predicate.map_evaluated(|term| substitute_bitvector_variable(term, from, to)).kernel_operand());
             }
             if let Some([left, right]) = view.written_algebraic_equality() {
@@ -6481,6 +6479,16 @@ pub(in crate::kernel) fn substitute_pointer_variable_in_common_condition(
     from: Variable,
     to: &Address,
 ) -> Option<KernelTerm> {
+    let view = BooleanOperandView::Shared(condition);
+    if let Some([a, b]) = view.written_algebraic_equality() {
+        let [a, b] =
+            [a, b].map(|value| substitute_pointer_variable_in_algebraic_term(value, from, to));
+        return Some(StoredConditionTerm::algebraic_equal(&a, &b).kernel_operand());
+    }
+    if view.float_predicate().is_some() {
+        // Pointer substitution does not rewrite scalar carriers.
+        return Some(condition.clone());
+    }
     if matches!(
         condition.node(),
         crate::kernel::KernelTermNode::IntegerCompare { .. }
@@ -6589,14 +6597,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
     ) {
         return rewritten;
     }
-    if let Some(predicate) = BooleanOperandView::Native(condition).float_predicate() {
-        return predicate.map_evaluated(|term| substitute_bitvector_variable(term, from, to));
-    }
     match condition {
-        OldConditionTerm::AlgebraicEqual(left, right) => StoredConditionTerm::algebraic_equal(
-            &substitute_bitvector_variable_in_algebraic_term(left, from, to),
-            &substitute_bitvector_variable_in_algebraic_term(right, from, to),
-        ),
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int64,
             relation: CompareRelation::Equal,
@@ -7793,18 +7794,7 @@ fn substitute_pointer_variable_in_condition(
         }
         return substitution.written_pointer_equality(pair);
     }
-    match condition {
-        OldConditionTerm::AlgebraicEqual(left, right) => OldConditionTerm::AlgebraicEqual(
-            Box::new(substitute_pointer_variable_in_algebraic_term(
-                left, from, to,
-            )),
-            Box::new(substitute_pointer_variable_in_algebraic_term(
-                right, from, to,
-            )),
-        ),
-        condition => condition.clone(),
-    }
-    .into()
+    condition.clone().into()
 }
 
 fn substitute_pointer_variable_in_program_value(

@@ -111,7 +111,7 @@ pub(crate) fn collect_boolean_variables(
     let mut seen = SeenTerms::default();
     match mode {
         FoldVariableRead::IntegerFree => {
-            collect_condition_integer_variables(condition, variables, &mut seen)
+            checked_collection_checkpoint();
         }
         FoldVariableRead::ExpressionFree => {
             collect_condition_bitvector_variables(condition, variables)
@@ -1132,8 +1132,8 @@ mod tests {
             algebraic_type: native.algebraic_type.clone(),
             node: AlgebraicTermNode::Variable(Variable(999615)),
         };
-        let condition = OldConditionTerm::AlgebraicEqual(Box::new(native.clone()), Box::new(other));
-        let guard = KernelTermImport::default().condition(&condition);
+        let condition = crate::kernel::StoredConditionTerm::algebraic_equal(&native, &other);
+        let guard = condition.kernel_operand();
         let root = KernelTermImport::default().algebraic(&native);
         let argument = PureFunctionArgument::Algebraic(native.clone());
         for mode in [
@@ -1150,12 +1150,12 @@ mod tests {
                 .copied()
                 .collect::<BTreeSet<_>>();
             assert_eq!(actual, expected, "{mode:?}");
-            let mut expected = BTreeSet::new();
             let mut actual = BTreeSet::new();
-            collect_boolean_variables(
-                crate::kernel::BooleanOperandView::Native(&condition),
+            collect_argument(
+                &PureFunctionArgument::Algebraic(other.clone()),
                 mode,
                 &mut expected,
+                &mut SeenTerms::default(),
             );
             collect_boolean_variables(
                 crate::kernel::BooleanOperandView::Shared(&guard),

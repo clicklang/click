@@ -2,6 +2,8 @@
 //! Plans expand into ordinary library applications and normalization.
 
 use super::*;
+#[cfg(test)]
+use crate::kernel::FloatCondition;
 use crate::kernel::MachineBinaryOp;
 #[cfg(test)]
 use crate::kernel::binary_node;
@@ -12,7 +14,7 @@ use crate::kernel::proof::arithmetic_special::{
     is_float_bound, signed_constant_bound_on_view, signed_definedness_query,
 };
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::kernel::{FloatClassification, FloatCondition, OldConditionTerm, Proposition};
+use crate::kernel::{FloatClassification, OldConditionTerm, Proposition};
 use crate::kernel::{OffsetTree as _, OffsetView};
 use crate::kernel::{
     bits32_constant, constant_i64, constant_u32, constant_u64, int64_constant, uint64_constant,
@@ -592,48 +594,27 @@ fn float_finite_premise(goal: &Proposition, premises: &[Proposition]) -> Option<
     let Proposition::ConditionIs(condition, _) = goal else {
         return None;
     };
-    let (width, expression) = match condition.try_old_form()? {
-        OldConditionTerm::Float32(FloatCondition::Comparison { left, right, .. })
-            if bounded_term_equal(left, right) =>
-        {
-            (32, left.as_ref())
-        }
-        OldConditionTerm::Float64(FloatCondition::Comparison { left, right, .. })
-            if bounded_term_equal(left, right) =>
-        {
-            (64, left.as_ref())
-        }
-        _ => return None,
-    };
-    premises.iter().position(|p| {
-        if !charge_proposition(p) {
+    let (format, _, [left, right]) = condition.operand_view().float_comparison()?;
+    let expression = left.written_operand()?;
+    if !bounded_term_equal(expression, right.written_operand()?) {
+        return None;
+    }
+    premises.iter().position(|premise| {
+        if !charge_proposition(premise) {
             return false;
         }
-        match (width, p) {
-            (32, condition_source @ Proposition::ConditionIs(_, true))
-                if let Some((
-                    OldConditionTerm::Float32(FloatCondition::Classification {
-                        classification: FloatClassification::Finite,
-                        value,
-                    }),
-                    _,
-                )) = condition_source.old_condition() =>
-            {
-                bounded_term_equal(value, expression)
-            }
-            (64, condition_source @ Proposition::ConditionIs(_, true))
-                if let Some((
-                    OldConditionTerm::Float64(FloatCondition::Classification {
-                        classification: FloatClassification::Finite,
-                        value,
-                    }),
-                    _,
-                )) = condition_source.old_condition() =>
-            {
-                bounded_term_equal(value, expression)
-            }
-            _ => false,
-        }
+        let Proposition::ConditionIs(field, true) = premise else {
+            return false;
+        };
+        let Some((ty, FloatClassification::Finite, operand)) =
+            field.operand_view().float_classification()
+        else {
+            return false;
+        };
+        ty == format
+            && operand
+                .written_operand()
+                .is_some_and(|value| bounded_term_equal(value, expression))
     })
 }
 
@@ -659,6 +640,11 @@ fn charge_proposition(proposition: &Proposition) -> bool {
         }
         return true;
     }
+    if let Some(float) = condition.operand_view().float_predicate() {
+        return float
+            .operands()
+            .all(|operand| operand.written_operand().is_some_and(bounded_term_work));
+    }
     let Some(written) = condition.try_old_form() else {
         return true;
     };
@@ -669,12 +655,6 @@ fn charge_proposition(proposition: &Proposition) -> bool {
         OldConditionTerm::AddressEqual(left, right) => {
             bounded_pointer_work(left) && bounded_pointer_work(right)
         }
-        OldConditionTerm::Float32(float) | OldConditionTerm::Float64(float) => match float {
-            FloatCondition::Comparison { left, right, .. } => {
-                bounded_term_work(left) && bounded_term_work(right)
-            }
-            FloatCondition::Classification { value, .. } => bounded_term_work(value),
-        },
         _ => true,
     }
 }
@@ -1025,18 +1005,22 @@ mod tests {
             );
         }
         let goal = Proposition::condition_is(
-            OldConditionTerm::Float32(FloatCondition::Comparison {
-                operator: KernelComparisonOperator::Equal,
-                left: Box::new(term.clone()),
-                right: Box::new(term.clone()),
-            }),
+            crate::kernel::KernelFloatType::Float32.written_predicate(
+                &FloatCondition::Comparison {
+                    operator: KernelComparisonOperator::Equal,
+                    left: Box::new(term.clone()),
+                    right: Box::new(term.clone()),
+                },
+            ),
             true,
         );
         let finite = Proposition::condition_is(
-            OldConditionTerm::Float32(FloatCondition::Classification {
-                classification: FloatClassification::Finite,
-                value: Box::new(term),
-            }),
+            crate::kernel::KernelFloatType::Float32.written_predicate(
+                &FloatCondition::Classification {
+                    classification: FloatClassification::Finite,
+                    value: Box::new(term),
+                },
+            ),
             true,
         );
         assert!(plan_special_arithmetic(&goal, &[finite]).is_none());
@@ -1046,11 +1030,13 @@ mod tests {
     fn finite_candidate_scan_charges_unrelated_premises() {
         let value = OldMachineTerm::Variable(Variable(2));
         let goal = Proposition::condition_is(
-            OldConditionTerm::Float32(FloatCondition::Comparison {
-                operator: KernelComparisonOperator::Equal,
-                left: Box::new(value.clone()),
-                right: Box::new(value.clone()),
-            }),
+            crate::kernel::KernelFloatType::Float32.written_predicate(
+                &FloatCondition::Comparison {
+                    operator: KernelComparisonOperator::Equal,
+                    left: Box::new(value.clone()),
+                    right: Box::new(value.clone()),
+                },
+            ),
             true,
         );
         let mut premises = (0..64)
@@ -1067,10 +1053,12 @@ mod tests {
             })
             .collect::<Vec<_>>();
         premises.push(Proposition::condition_is(
-            OldConditionTerm::Float32(FloatCondition::Classification {
-                classification: FloatClassification::Finite,
-                value: Box::new(value),
-            }),
+            crate::kernel::KernelFloatType::Float32.written_predicate(
+                &FloatCondition::Classification {
+                    classification: FloatClassification::Finite,
+                    value: Box::new(value),
+                },
+            ),
             true,
         ));
         let plan = plan_special_arithmetic(&goal, &premises).expect("finite plan");

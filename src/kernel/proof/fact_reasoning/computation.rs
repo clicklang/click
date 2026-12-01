@@ -2126,11 +2126,13 @@ mod tests {
     fn computation_does_not_use_float_reflexivity() {
         let nan = OldMachineTerm::constant(0x7fc00000);
         let goal = Proposition::condition_is(
-            OldConditionTerm::Float32(FloatCondition::Comparison {
-                operator: ComparisonOperator::Equal,
-                left: Box::new(nan.clone()),
-                right: Box::new(nan),
-            }),
+            crate::kernel::KernelFloatType::Float32.written_predicate(
+                &FloatCondition::Comparison {
+                    operator: ComparisonOperator::Equal,
+                    left: Box::new(nan.clone()),
+                    right: Box::new(nan),
+                },
+            ),
             true,
         );
         assert!(!computes_leaf(&goal));

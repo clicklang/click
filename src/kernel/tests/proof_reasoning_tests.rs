@@ -435,10 +435,12 @@ fn algebraic_conditions_decide_from_condition_facts_and_keep_checked_polarity() 
         algebraic_type: ty.clone(),
         node: AlgebraicTermNode::Variable(Variable(89_101)),
     };
-    let condition =
-        OldConditionTerm::AlgebraicEqual(Box::new(left.clone()), Box::new(right.clone()));
+    let condition = crate::kernel::StoredConditionTerm::algebraic_equal(&left, &right);
     let equality = Proposition::Equal(Term::Algebraic(left.into()), Term::Algebraic(right.into()));
-    assert_eq!(PureFactContext::new().decide(&condition), None);
+    assert_eq!(
+        PureFactContext::new().decide_boolean_operand(condition.operand_view()),
+        None
+    );
     for expected in [true, false] {
         let premise = if expected {
             equality.clone()
@@ -451,11 +453,14 @@ fn algebraic_conditions_decide_from_condition_facts_and_keep_checked_polarity() 
         // the raw equality also decides its condition spelling. A raw
         // disequality remains an explicit proposition, not a negative graph
         // edge; its polarity conversion is checked below.
-        assert_eq!(facts.decide(&condition), expected.then_some(true));
+        assert_eq!(
+            facts.decide_boolean_operand(condition.operand_view()),
+            expected.then_some(true)
+        );
         assert_eq!(
             PureFactContext::new()
                 .assume_proposition(condition_fact.clone())
-                .decide(&condition),
+                .decide_boolean_operand(condition.operand_view()),
             Some(expected)
         );
         assert!(
@@ -475,66 +480,73 @@ fn algebraic_conditions_decide_from_condition_facts_and_keep_checked_polarity() 
             )
         );
     }
-    let distinct = OldConditionTerm::AlgebraicEqual(
-        Box::new(maybe_constructor(&ty, "None", vec![])),
-        Box::new(maybe_constructor(
+    let distinct = crate::kernel::StoredConditionTerm::algebraic_equal(
+        &maybe_constructor(&ty, "None", vec![]),
+        &maybe_constructor(
             &ty,
             "Some",
             vec![ProgramValue::Int32(OldMachineTerm::constant(0))],
-        )),
+        ),
     );
     // Constructors of different variants differ: `decide` reads the
     // distinctness that makes their equation inconsistent (see
     // `distinct_algebraic_constructors_make_the_context_inconsistent`).
-    assert_eq!(PureFactContext::new().decide(&distinct), Some(false));
+    assert_eq!(
+        PureFactContext::new().decide_boolean_operand(distinct.operand_view()),
+        Some(false)
+    );
 }
 
 #[test]
 fn algebraic_condition_substitution_visits_scalar_fields() {
     let ty = maybe_int32_type();
     let variable = Variable(89_102);
-    let condition = OldConditionTerm::AlgebraicEqual(
-        Box::new(maybe_constructor(
+    let condition = crate::kernel::StoredConditionTerm::algebraic_equal(
+        &maybe_constructor(
             &ty,
             "Some",
             vec![ProgramValue::Int32(OldMachineTerm::Variable(variable))],
-        )),
-        Box::new(maybe_constructor(
+        ),
+        &maybe_constructor(
             &ty,
             "Some",
             vec![ProgramValue::Int32(OldMachineTerm::constant(0))],
-        )),
+        ),
     );
     let mut variables = BTreeSet::new();
-    collect_condition_bitvector_variables(&condition, &mut variables);
+    crate::kernel::reasoning::variable_collection::collect_boolean_bitvector_variables(
+        condition.operand_view(),
+        &mut variables,
+    );
     assert_eq!(variables, BTreeSet::from([variable]));
-    let rewritten = substitute_bitvector_variable_in_condition(
-        &condition,
+    let Proposition::ConditionIs(rewritten, true) = substitute_bitvector_variable_in_proposition(
+        &Proposition::condition_is(condition.clone(), true),
         variable,
         &OldMachineTerm::constant(0),
-    );
-    // Substitution reaches the scalar field inside the constructor, so the
-    // rewritten condition is syntactically the all-constant one. `decide`
-    // answers an algebraic equality only from an indexed condition fact, so
-    // the rewrite itself is what this test observes.
-    let substituted = OldConditionTerm::AlgebraicEqual(
-        Box::new(maybe_constructor(
+    ) else {
+        panic!("expected the substituted equality");
+    };
+    let substituted = crate::kernel::StoredConditionTerm::algebraic_equal(
+        &maybe_constructor(
             &ty,
             "Some",
             vec![ProgramValue::Int32(OldMachineTerm::constant(0))],
-        )),
-        Box::new(maybe_constructor(
+        ),
+        &maybe_constructor(
             &ty,
             "Some",
             vec![ProgramValue::Int32(OldMachineTerm::constant(0))],
-        )),
+        ),
     );
-    assert_eq!(rewritten.old_form(), &substituted);
+    assert_eq!(rewritten, substituted);
     let mut rewritten_variables = BTreeSet::new();
-    collect_condition_bitvector_variables(rewritten.old_form(), &mut rewritten_variables);
+    crate::kernel::reasoning::variable_collection::collect_boolean_bitvector_variables(
+        rewritten.operand_view(),
+        &mut rewritten_variables,
+    );
     assert!(rewritten_variables.is_empty());
     let value = OldMachineTerm::If {
-        condition: crate::kernel::StoredConditionTerm::from_native_input(condition),
+        condition,
         then_term: Box::new(OldMachineTerm::constant(1)),
         else_term: Box::new(OldMachineTerm::constant(0)),
     };
@@ -8097,16 +8109,23 @@ fn model_fact_restriction_keeps_only_selected_graph_support() {
         Term::Algebraic(a.clone().into()),
         Term::Algebraic(b.clone().into()),
     );
-    let condition = OldConditionTerm::AlgebraicEqual(Box::new(a), Box::new(b));
+    let condition = crate::kernel::StoredConditionTerm::algebraic_equal(&a, &b);
     let both = PureFactContext::new()
         .assume_proposition(equality.clone())
-        .assume_condition(condition.clone(), true);
-    let proposition_only = both.restricted_to_facts(&[], std::slice::from_ref(&equality));
-    assert_eq!(proposition_only.decide(&condition), Some(true));
-    assert!(!both.restricted_to_facts(&[], &[]).contains_known(&equality));
+        .assume_proposition(Proposition::condition_is(condition.clone(), true));
+    let proposition_only = both.restricted_to_stored_facts(&[], std::slice::from_ref(&equality));
+    assert_eq!(
+        proposition_only.decide_boolean_operand(condition.operand_view()),
+        Some(true)
+    );
+    assert!(
+        !both
+            .restricted_to_stored_facts(&[], &[])
+            .contains_known(&equality)
+    );
     // The selected condition can be new to the base context; restriction
     // still files its model edge.
-    let selected = PureFactContext::new().restricted_to_facts(&[(condition, true)], &[]);
+    let selected = PureFactContext::new().restricted_to_stored_facts(&[(condition, true)], &[]);
     assert!(selected.contains_known(&equality));
 }
 

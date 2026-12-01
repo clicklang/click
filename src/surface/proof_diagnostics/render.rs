@@ -2331,12 +2331,17 @@ impl Renderer<'_> {
             );
             return;
         }
+        if let Some([a, b]) = view.written_algebraic_equality() {
+            self.algebraic(a);
+            self.push(" = ");
+            self.algebraic(b);
+            return;
+        }
+        if view.float_predicate().is_some() {
+            self.push("condition(<bounded operation>)");
+            return;
+        }
         match view.native().as_ref() {
-            OldConditionTerm::AlgebraicEqual(a, b) => {
-                self.algebraic(a);
-                self.push(" = ");
-                self.algebraic(b);
-            }
             OldConditionTerm::AddressOffsetEqual(a, b) => {
                 self.offset(a, 0);
                 self.push(" = ");

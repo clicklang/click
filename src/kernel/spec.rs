@@ -3015,7 +3015,7 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
                     integer_carrier_in_bitvector(&operand.written_predicate_operand(), variable)
                 });
             }
-            if let Some(predicate) = leaf.written_float_predicate() {
+            if let Some(predicate) = leaf.float_predicate() {
                 return predicate.operands().any(|operand| {
                     integer_carrier_in_bitvector(
                         operand.written_operand().expect("float operand"),
@@ -3052,18 +3052,7 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
                 integer_carrier_in_bitvector(left, variable)
                     || integer_carrier_in_bitvector(right, variable)
             }
-            OldConditionTerm::Float32(float_condition)
-            | OldConditionTerm::Float64(float_condition) => {
-                let mut found = false;
-                float_condition.for_each_bitvector_term(|term| {
-                    found |= integer_carrier_in_bitvector(term, variable);
-                });
-                found
-            }
-            OldConditionTerm::AlgebraicEqual(left, right) => {
-                integer_carrier_in_algebraic(left, variable)
-                    || integer_carrier_in_algebraic(right, variable)
-            }
+
             OldConditionTerm::AddressOffsetEqual(left, right) => {
                 integer_carrier_in_pointer_offset(left, variable)
                     || integer_carrier_in_pointer_offset(right, variable)
@@ -11029,15 +11018,11 @@ impl SingleCondition {
         }
     }
 
-    pub(super) fn try_written(&self) -> Option<std::borrow::Cow<'_, OldConditionTerm>> {
-        use std::borrow::Cow;
-        Some(match self {
-            Self::Stored(condition) => Cow::Borrowed(condition.try_old_form()?),
-            Self::AlgebraicEqual(left, right) => Cow::Owned(OldConditionTerm::AlgebraicEqual(
-                Box::new(left.old_form().clone()),
-                Box::new(right.old_form().clone()),
-            )),
-        })
+    pub(super) fn try_written(&self) -> Option<&OldConditionTerm> {
+        match self {
+            Self::Stored(condition) => condition.try_old_form(),
+            Self::AlgebraicEqual(..) => None,
+        }
     }
 }
 

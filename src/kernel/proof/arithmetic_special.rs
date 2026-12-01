@@ -4327,7 +4327,7 @@ fn float_finiteness_operand(goal: &Proposition) -> Option<FloatOperandView<'_>> 
     let crate::kernel::FloatCondition::Classification {
         classification: FloatClassification::Finite,
         value: operand,
-    } = condition.operand_view().written_float_predicate()?
+    } = condition.operand_view().float_predicate()?
     else {
         return None;
     };
@@ -4946,7 +4946,7 @@ fn finite_float_comparison(
         operator,
         left,
         right,
-    } = condition.operand_view().written_float_predicate()?
+    } = condition.operand_view().float_predicate()?
     else {
         return None;
     };
@@ -5014,7 +5014,7 @@ mod tests {
                 let goal = Proposition::condition_is(field.clone(), truth);
                 for exported in [false, true] {
                     if exported {
-                        field.old_form();
+                        field.export_float_predicate();
                     }
                     let Proposition::ConditionIs(required, true) =
                         finite_float_reflexivity_premise(&goal).unwrap()
@@ -5031,10 +5031,7 @@ mod tests {
                         &Proposition::condition_is(field.clone(), !truth),
                         std::slice::from_ref(&cited)
                     ));
-                    assert_eq!(
-                        field.root().unwrap().cached_condition_output().is_some(),
-                        exported
-                    );
+                    assert!(field.root().unwrap().cached_condition_output().is_none());
                 }
             }
             // An identical application remains outside this certificate's scalar fragment.

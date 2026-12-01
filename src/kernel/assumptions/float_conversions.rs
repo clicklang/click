@@ -243,6 +243,18 @@ pub(super) fn collect_load_keys(root: &KernelTerm, keys: &mut BTreeSet<(AddressB
                     collect_bitvector_memory_load_keys(&operand.written_predicate_operand(), keys);
                 }
             }
+            KernelTermNode::AlgebraicEqual { .. } => {
+                for side in BooleanOperandView::Shared(root)
+                    .written_algebraic_equality()
+                    .expect("algebraic equality operands")
+                {
+                    side.for_each_machine_operand(|view| {
+                        visit_machine_operand_scoped_leaves(view, |term| {
+                            collect_scoped_leaf_memory_load_keys(term, keys)
+                        })
+                    });
+                }
+            }
             _ if root.ty() == &KernelType::Bool => {
                 // Use the field's written operands, even if it has a cached
                 // standalone output from a different producer.
