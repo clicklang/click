@@ -725,6 +725,11 @@ outer operation and operand order. The native exporter remains a
 compatibility boundary.
 [PR 4852](https://github.com/clicklang/click/pull/4852)
 
+Fact admission and context-index rebuilds now keep overflow predicates
+stored. Width and contradiction checks preserve exact operand order, and
+the checked signed-add index retains its commutative candidate key.
+[PR 4853](https://github.com/clicklang/click/pull/4853)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
