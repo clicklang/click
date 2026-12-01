@@ -873,16 +873,16 @@ fn write_join_interface(output: &mut String, assertions: &[ProofAssertion], inde
 }
 
 fn write_tactics(output: &mut String, tactics: &[ProofTactic], indent: usize) {
-    for tactic in tactics {
-        write_tactic(output, tactic, indent);
+    for (index, tactic) in tactics.iter().enumerate() {
+        write_tactic(output, tactic, indent, index + 1 < tactics.len());
     }
 }
 
-fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize) {
+fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, followed: bool) {
     let prefix = "    ".repeat(indent);
     match tactic {
         // A synthetic tactic was never written; it prints as what it wraps.
-        ProofTactic::Synthetic(inner) => write_tactic(output, inner, indent),
+        ProofTactic::Synthetic(inner) => write_tactic(output, inner, indent, followed),
         ProofTactic::Mark(name) => line(output, &prefix, &format!("mark {name};")),
         ProofTactic::Sorry => line(output, &prefix, "sorry();"),
         ProofTactic::Step
@@ -897,7 +897,7 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize) {
                 ProofTactic::FoldResource(_) | ProofTactic::UserTactic(_)
             ) {
                 let mut written = String::new();
-                write_tactic(&mut written, step, 0);
+                write_tactic(&mut written, step, 0, false);
                 let written = written.trim_end();
                 // The standalone fold's own suffix is a line comment. Put
                 // the proof opener before it, so the comment cannot swallow
@@ -1109,9 +1109,7 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize) {
                     &format!("{prefix}    "),
                     &format!("{pattern} => {{"),
                 );
-                for tactic in &arm.tactics {
-                    write_tactic(output, tactic, indent + 2);
-                }
+                write_tactics(output, &arm.tactics, indent + 2);
                 line(output, &format!("{prefix}    "), "}");
             }
             line(output, &prefix, "}");
@@ -1153,7 +1151,21 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize) {
         ProofTactic::If(proof_if) => {
             output.push_str(&prefix);
             output.push_str("if ");
-            output.push_str(&source_click_proposition(&proof_if.condition));
+            {
+                // A flattened C branch with a continuation replays by exact
+                // guard spelling. Keep the typed loads the C check raises.
+                let _places = (followed
+                    && proof_if.ensuring.is_none()
+                    && matches!(
+                        super::proof::surface_program_point_selector(&proof_if.condition),
+                        Some(ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                            region: CodeRegionRef::Region(_),
+                            kind: ProgramPointKind::Entry,
+                        }))
+                    ))
+                .then(super::diagnostics::ParameterPlaceScope::without_places);
+                output.push_str(&source_click_proposition(&proof_if.condition));
+            }
             if let Some(assertions) = &proof_if.ensuring {
                 output.push_str(" ensuring {\n");
                 write_join_interface(output, assertions, indent + 1);
@@ -1488,7 +1500,7 @@ fn step_head_spelling(step: &ProofTactic) -> String {
         // A `fold` prints as it does alone, without its `;`.
         ProofTactic::FoldResource(_) => {
             let mut written = String::new();
-            write_tactic(&mut written, step, 0);
+            write_tactic(&mut written, step, 0, false);
             written.trim_end().trim_end_matches(';').to_string()
         }
         _ => unreachable!("a step proof wraps a `step` or `fold` form"),
