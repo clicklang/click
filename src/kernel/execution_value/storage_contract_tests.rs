@@ -514,6 +514,65 @@ fn deep_algebraic_storage_keys_use_a_small_stack() {
 }
 
 #[test]
+fn complete_word_keys_keep_numeric_carriers_provenance_and_tags() {
+    use std::collections::{BTreeMap, HashMap};
+    let _session = VerificationSession::enter();
+    let address = Address::symbolic(Variable(998755));
+    let pointer = Pointer::new(address, ProgramType::Int32Pointer);
+    let word = OldMachineTerm::uint64_constant(17);
+    let mut values = vec![ProgramValue::Void];
+    for numeric in [
+        ProgramValue::Int64(word.clone()),
+        ProgramValue::UInt64(word),
+    ] {
+        for kind in [
+            PointerIntegerKind::Exact,
+            PointerIntegerKind::Tagged,
+            PointerIntegerKind::Word { changed_bits: 0 },
+            PointerIntegerKind::Word { changed_bits: 8 },
+        ] {
+            for pointer in [
+                pointer.clone(),
+                pointer.clone().with_type(ProgramType::VoidPointer),
+                pointer
+                    .clone()
+                    .with_provenance(Address::symbolic(Variable(998756))),
+            ] {
+                values.push(ProgramValue::PointerInteger(PointerIntegerValue {
+                    numeric: Box::new(numeric.clone()),
+                    pointer: Box::new(pointer),
+                    kind: kind.clone(),
+                }));
+            }
+        }
+    }
+    let native: Vec<_> = values.iter().map(ProgramStorageKey::native).collect();
+    let retained: Vec<_> = values
+        .iter()
+        .map(|value| {
+            let root =
+                KernelTermImport::default().argument(&PureFunctionArgument::Value(value.clone()));
+            ProgramStorageKey::shared(&root)
+        })
+        .collect();
+    for (insert, probe) in [(&native, &retained), (&retained, &native)] {
+        let ordered: BTreeMap<_, _> = insert.iter().zip(&values).collect();
+        let hashed: HashMap<_, _> = insert.iter().zip(&values).collect();
+        for (i, key) in probe.iter().enumerate() {
+            assert_eq!(ordered.get(key), Some(&&values[i]));
+            assert_eq!(hashed.get(key), Some(&&values[i]));
+            for (j, other) in insert.iter().enumerate() {
+                assert_eq!(key.cmp(other), values[i].cmp(&values[j]));
+            }
+            assert_eq!(
+                hash(&StoredMemoryValue::from(values[i].clone())),
+                hash(&values[i])
+            );
+        }
+    }
+}
+
+#[test]
 fn pointer_storage_keys_preserve_the_complete_native_identity_tuple() {
     let _session = VerificationSession::enter();
     let pointer = Pointer::new(
