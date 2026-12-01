@@ -2218,7 +2218,6 @@ impl TermClasses {
         &mut self,
         condition: &C,
     ) -> Option<u64> {
-        use ConditionKind::*;
         if let Some(pair) = WrittenPointerEquality::from_condition(condition) {
             return Some(self.pointer_equation_node(pair));
         }
@@ -2228,12 +2227,46 @@ impl TermClasses {
                 [left, right].map(crate::kernel::MachineOperandView::Old),
             );
         }
-        let C::AlgebraicEqual(a, b) = condition else {
-            return None;
-        };
-        let (left, right) = self.algebraic_nodes(a, b)?;
-        Some(self.intern_node(Node::Condition(AlgebraicEq, left, right)))
+        self.algebraic_condition_node(
+            crate::kernel::BooleanOperandView::Native(condition).written_algebraic_equality()?,
+        )
     }
+
+    fn algebraic_condition_node(
+        &mut self,
+        [a, b]: [&crate::kernel::AlgebraicTerm; 2],
+    ) -> Option<u64> {
+        let (left, right) = self.algebraic_nodes(a, b)?;
+        Some(self.intern_node(Node::Condition(ConditionKind::AlgebraicEq, left, right)))
+    }
+
+    pub(in crate::kernel::equality_graph) fn may_know_algebraic_disequality(&self) -> bool {
+        self.may_know_kind(ConditionKind::AlgebraicEq, false)
+    }
+
+    pub(in crate::kernel::equality_graph) fn knows_algebraic_disequality(
+        &mut self,
+        operands: [&crate::kernel::AlgebraicTerm; 2],
+    ) -> bool {
+        self.algebraic_condition_node(operands)
+            .is_some_and(|node| self.knows_condition_node(node, false, None))
+    }
+
+    pub(in crate::kernel::equality_graph) fn admit_algebraic_disequality(
+        &mut self,
+        operands: [&crate::kernel::AlgebraicTerm; 2],
+    ) -> bool {
+        let Some(node) = self.algebraic_condition_node(operands) else {
+            return false;
+        };
+        self.condition_kinds = self
+            .condition_kinds
+            .with_value((ConditionKind::AlgebraicEq, false));
+        self.register_pending_loads();
+        self.retain_condition_truth(node, 2);
+        true
+    }
+
     fn machine_predicate_node(
         &mut self,
         operator: crate::kernel::BitvectorComparisonOp,
@@ -2415,6 +2448,12 @@ impl TermClasses {
                     .map(|value| crate::kernel::MachineOperandView::Old(value))
             });
             return self.machine_predicate_node(operator, operands);
+        }
+        if let Some(operands) = operand.written_algebraic_equality() {
+            return self.algebraic_condition_node(operands);
+        }
+        if operand.float_predicate().is_some() {
+            return None;
         }
         self.condition_node(operand.written_predicate_field()?.as_ref())
     }

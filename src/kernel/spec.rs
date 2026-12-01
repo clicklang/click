@@ -11,7 +11,7 @@ mod quantifier_polarity;
 pub(in crate::kernel) mod required_constructions;
 mod shared_machine;
 pub(in crate::kernel) use shared_machine::{
-    bitwise_tag_equation, execution_narrow_binary, execution_rust_shift,
+    bitwise_tag_equation, execution_machine_cast, execution_narrow_binary, execution_rust_shift,
 };
 mod operation_defined;
 pub(in crate::kernel) mod walk;
@@ -3014,6 +3014,19 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
                 return operands.into_iter().any(|operand| {
                     integer_carrier_in_bitvector(&operand.written_predicate_operand(), variable)
                 });
+            }
+            if let Some(predicate) = leaf.written_float_predicate() {
+                return predicate.operands().any(|operand| {
+                    integer_carrier_in_bitvector(
+                        operand.written_operand().expect("float operand"),
+                        variable,
+                    )
+                });
+            }
+            if let Some(sides) = leaf.written_algebraic_equality() {
+                return sides
+                    .into_iter()
+                    .any(|side| integer_carrier_in_algebraic(side, variable));
             }
             // An opaque call argument can carry the variable.
             leaf.call_name().is_some()
@@ -10993,16 +11006,14 @@ pub(super) enum SingleCondition {
 }
 
 impl SingleCondition {
-    fn into_stored(self) -> StoredConditionTerm {
+    pub(super) fn into_stored(self) -> StoredConditionTerm {
         match self {
             Self::Stored(condition) => condition,
             Self::AlgebraicEqual(left, right) => {
-                let operand = |value: StoredAlgebraicTerm| {
-                    value.root().cloned().unwrap_or_else(|| {
-                        KernelTermImport::for_exact_field_inputs().algebraic(value.old_form())
-                    })
-                };
-                let root = KernelTerm::algebraic_equal_raw([operand(left), operand(right)]);
+                let root = KernelTerm::algebraic_equal_raw([
+                    left.kernel_operand(),
+                    right.kernel_operand(),
+                ]);
                 StoredConditionTerm::from_root(root).expect("algebraic equality")
             }
         }
@@ -11014,6 +11025,19 @@ impl SingleCondition {
         };
         let operand = field.producer_view();
         operand.is_bool_value_form().then_some(operand)
+    }
+
+    pub(super) fn algebraic_operands(&self) -> Option<[StoredAlgebraicTerm; 2]> {
+        match self {
+            Self::AlgebraicEqual(a, b) => Some([a.clone(), b.clone()]),
+            Self::Stored(field) => {
+                let [a, b] = field.operand_view().algebraic_equality()?;
+                Some([
+                    StoredAlgebraicTerm::from_root(a)?,
+                    StoredAlgebraicTerm::from_root(b)?,
+                ])
+            }
+        }
     }
 
     pub(super) fn try_written(&self) -> Option<std::borrow::Cow<'_, OldConditionTerm>> {

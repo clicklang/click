@@ -2767,74 +2767,6 @@ impl OldConditionTerm {
             BooleanOperandView::Native(self).float_comparison()?;
         Some(format.compare_bits(left.literal_bits()?, right.literal_bits()?, operator))
     }
-
-    pub(crate) fn float32_compare(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-        operator: ComparisonOperator,
-    ) -> StoredConditionTerm {
-        match (left.float32_as_const(), right.float32_as_const()) {
-            (Some(left), Some(right)) => StoredConditionTerm::constant(
-                KernelFloatType::Float32.compare_bits(u64::from(left), u64::from(right), operator),
-            ),
-            _ => Self::Float32(FloatCondition::Comparison {
-                operator,
-                left: Box::new(left),
-                right: Box::new(right),
-            })
-            .into(),
-        }
-    }
-
-    pub(crate) fn float64_compare(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-        operator: ComparisonOperator,
-    ) -> StoredConditionTerm {
-        match (left.float64_as_const(), right.float64_as_const()) {
-            (Some(left), Some(right)) => StoredConditionTerm::constant(
-                KernelFloatType::Float64.compare_bits(left, right, operator),
-            ),
-            _ => Self::Float64(FloatCondition::Comparison {
-                operator,
-                left: Box::new(left),
-                right: Box::new(right),
-            })
-            .into(),
-        }
-    }
-
-    pub(crate) fn float32_classification(
-        value: OldMachineTerm,
-        classification: FloatClassification,
-    ) -> StoredConditionTerm {
-        match value.float32_as_const() {
-            Some(value) => StoredConditionTerm::constant(
-                KernelFloatType::Float32.classify_bits(u64::from(value), classification),
-            ),
-            None => Self::Float32(FloatCondition::Classification {
-                classification,
-                value: Box::new(value),
-            })
-            .into(),
-        }
-    }
-
-    pub(crate) fn float64_classification(
-        value: OldMachineTerm,
-        classification: FloatClassification,
-    ) -> StoredConditionTerm {
-        match value.float64_as_const() {
-            Some(value) => StoredConditionTerm::constant(
-                KernelFloatType::Float64.classify_bits(value, classification),
-            ),
-            None => Self::Float64(FloatCondition::Classification {
-                classification,
-                value: Box::new(value),
-            })
-            .into(),
-        }
-    }
 }
 
 impl CompareRelation {
@@ -5469,6 +5401,11 @@ pub(crate) fn mirrored_equality(proposition: &Proposition) -> Option<Proposition
     let Proposition::ConditionIs(condition, value) = proposition else {
         return None;
     };
+    if let Some([left, right]) = condition.operand_view().algebraic_equality() {
+        let mirrored =
+            StoredConditionTerm::from_root(KernelTerm::algebraic_equal_raw([right, left]))?;
+        return Some(Proposition::condition_is(mirrored, *value));
+    }
     if let Some(mirrored) = condition.mirrored_shared_equality() {
         return Some(Proposition::condition_is(mirrored, *value));
     }
@@ -5500,9 +5437,6 @@ pub(crate) fn mirrored_equality(proposition: &Proposition) -> Option<Proposition
         return None;
     }
     let mirrored = match condition.old_form() {
-        OldConditionTerm::AlgebraicEqual(left, right) => {
-            OldConditionTerm::AlgebraicEqual(right.clone(), left.clone())
-        }
         OldConditionTerm::Compare {
             format:
                 format @ (MachineIntegerType::Int32

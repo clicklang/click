@@ -1871,24 +1871,22 @@ fn spec_pointer_equality_lowers_to_a_pure_fact() {
 #[test]
 fn finite_float_context_proves_reflexive_comparisons() {
     let value = OldMachineTerm::Variable(Variable(22_102));
-    let finite =
-        OldConditionTerm::float64_classification(value.clone(), FloatClassification::Finite);
+    let finite = crate::kernel::KernelFloatType::Float64
+        .classification(value.clone(), FloatClassification::Finite);
     let assumptions = PureFactContext::new().assume_condition_field(finite, true);
 
     assert_eq!(
         assumptions.decide_boolean_operand(
-            OldConditionTerm::float64_compare(
-                value.clone(),
-                value.clone(),
-                ComparisonOperator::Equal,
-            )
-            .producer_view()
+            crate::kernel::KernelFloatType::Float64
+                .comparison(value.clone(), value.clone(), ComparisonOperator::Equal,)
+                .producer_view()
         ),
         Some(true)
     );
     assert_eq!(
         assumptions.decide_boolean_operand(
-            OldConditionTerm::float64_compare(value.clone(), value, ComparisonOperator::NotEqual,)
+            crate::kernel::KernelFloatType::Float64
+                .comparison(value.clone(), value, ComparisonOperator::NotEqual,)
                 .producer_view()
         ),
         Some(false)
@@ -1906,8 +1904,8 @@ fn finite_structural_float_read_proves_reflexive_comparison() {
         crate::kernel::LoadKind::Float64,
         8,
     );
-    let finite =
-        OldConditionTerm::float64_classification(value.clone(), FloatClassification::Finite);
+    let finite = crate::kernel::KernelFloatType::Float64
+        .classification(value.clone(), FloatClassification::Finite);
     let assumptions = PureFactContext::new().assume_condition_field(finite.clone(), true);
     assert_eq!(
         assumptions.decide_boolean_operand(finite.producer_view()),
@@ -1916,7 +1914,8 @@ fn finite_structural_float_read_proves_reflexive_comparison() {
     );
     assert_eq!(
         assumptions.decide_boolean_operand(
-            OldConditionTerm::float64_compare(value.clone(), value, ComparisonOperator::Equal,)
+            crate::kernel::KernelFloatType::Float64
+                .comparison(value.clone(), value, ComparisonOperator::Equal,)
                 .producer_view()
         ),
         Some(true)

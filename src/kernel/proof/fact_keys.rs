@@ -1558,6 +1558,18 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
                             fold_keys::integer_operand_key(operand, bindings, next_binder)?,
                         )
                     }
+                    V::Shared(root) if matches!(root.node(), N::BoolCast { .. }) => {
+                        alpha_work_checkpoint(bindings, 1)?;
+                        let (destination, guard) = view.boolean_conversion()?;
+                        AlphaBitvectorKey::BoolCast(
+                            destination,
+                            Box::new(alpha_condition_view_key::<ALLOW_LOADS>(
+                                guard.producer_view(),
+                                bindings,
+                                next_binder,
+                            )?),
+                        )
+                    }
                     V::Shared(root) if let N::ThreadHandle(id) = root.node() => {
                         AlphaBitvectorKey::ThreadHandle(*id)
                     }
@@ -3212,6 +3224,26 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
             next_binder,
         );
     }
+    if let Some([left, right]) = operand.written_algebraic_equality() {
+        alpha_work_checkpoint(bindings, 1)?;
+        return Some(AlphaConditionKey::AlgebraicEqual(
+            Box::new(alpha_algebraic_key_with_bindings::<ALLOW_LOADS>(
+                left,
+                bindings,
+                next_binder,
+            )?),
+            Box::new(alpha_algebraic_key_with_bindings::<ALLOW_LOADS>(
+                right,
+                bindings,
+                next_binder,
+            )?),
+        ));
+    }
+    if operand.float_predicate().is_some() {
+        // Quantified matching has no float predicate rule.
+        alpha_work_checkpoint(bindings, 1)?;
+        return None;
+    }
     let field;
     let condition = match operand {
         BooleanOperandView::Shared(root) => {
@@ -3251,18 +3283,6 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
         OldConditionTerm::AddressEqual(left, right) => AlphaConditionKey::AddressEqual(
             alpha_pointer_key_with_bindings::<ALLOW_LOADS>(left, bindings, next_binder)?,
             alpha_pointer_key_with_bindings::<ALLOW_LOADS>(right, bindings, next_binder)?,
-        ),
-        OldConditionTerm::AlgebraicEqual(left, right) => AlphaConditionKey::AlgebraicEqual(
-            Box::new(alpha_algebraic_key_with_bindings::<ALLOW_LOADS>(
-                left,
-                bindings,
-                next_binder,
-            )?),
-            Box::new(alpha_algebraic_key_with_bindings::<ALLOW_LOADS>(
-                right,
-                bindings,
-                next_binder,
-            )?),
         ),
         _ => return None,
     })

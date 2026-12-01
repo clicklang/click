@@ -2667,6 +2667,12 @@ impl KernelTermExport {
         if let Some(value) = term.boolean_value() {
             return Ok(PureFunctionArgument::Value(value));
         }
+        if let KernelTermNode::MachineLiteral(literal) = term.node()
+            && let KernelType::Program(ty) = term.ty()
+            && let Some(carrier) = MachineIntegerType::from_program_type(*ty)
+        {
+            return Ok(PureFunctionArgument::Value(literal.value_at(carrier)));
+        }
         // A typed variable is already a complete native leaf descriptor.
         // Reading it does not invoke an expression-tree exporter.
         if let KernelTermNode::Variable(variable) = term.node() {

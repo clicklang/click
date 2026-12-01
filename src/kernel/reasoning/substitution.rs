@@ -4308,6 +4308,10 @@ fn collect_condition_view_bound_variables(
             }
         }
         ConditionInput::PointerEquality(root) => collect_shared_bound_variables(root, variables),
+        ConditionInput::FloatOperand(value) => collect_bitvector_bound_variables(value, variables),
+        ConditionInput::AlgebraicOperand(value) => value.for_each_machine_operand(|operand| {
+            collect_machine_bound_variables(operand, variables)
+        }),
         ConditionInput::Predicate(predicate) => {
             collect_predicate_bound_variables(predicate, variables)
         }
@@ -6157,6 +6161,61 @@ mod machine_integer_substitution_tests {
     }
 
     #[test]
+    fn float_predicate_substitution_preserves_written_evidence_and_folds_unordered_values() {
+        use crate::kernel::{FloatClassification, KernelFloatType, VerificationSession};
+        let _session = VerificationSession::enter();
+        let variable = Variable(999706);
+        for (format, nan, negative_zero) in [
+            (
+                KernelFloatType::Float32,
+                OldMachineTerm::uint32_constant(0xffc01234),
+                OldMachineTerm::uint32_constant(0x80000000),
+            ),
+            (
+                KernelFloatType::Float64,
+                OldMachineTerm::uint64_constant(0xfff8000000001234),
+                OldMachineTerm::uint64_constant(0x8000000000000000),
+            ),
+        ] {
+            let x = OldMachineTerm::Variable(variable);
+            let compare = format.comparison(nan.clone(), x.clone(), ComparisonOperator::LessThan);
+            let classify = format.classification(x, FloatClassification::Nan);
+            let other = OldMachineTerm::Variable(Variable(999707));
+            let replace = |condition: &StoredConditionTerm, replacement: &OldMachineTerm| {
+                BitvectorSubstitution::new(variable, replacement).stored_condition(condition)
+            };
+            for warm in [false, true] {
+                if warm {
+                    compare.old_form();
+                    classify.old_form();
+                }
+                let symbolic = replace(&compare, &other);
+                let (actual_format, op, [left, right]) =
+                    symbolic.operand_view().float_comparison().unwrap();
+                assert_eq!((actual_format, op), (format, ComparisonOperator::LessThan));
+                assert_eq!(left.written_operand(), Some(&nan));
+                assert_eq!(right.written_operand(), Some(&other));
+                assert_eq!(
+                    replace(&compare, &negative_zero).operand_view().constant(),
+                    Some(false)
+                );
+                assert_eq!(
+                    replace(&classify, &nan).operand_view().constant(),
+                    Some(true)
+                );
+                assert_eq!(
+                    replace(&classify, &negative_zero).operand_view().constant(),
+                    Some(false)
+                );
+                assert_eq!(
+                    compare.root().unwrap().cached_condition_output().is_some(),
+                    warm
+                );
+            }
+        }
+    }
+
+    #[test]
     fn narrow_order_substitution_retains_literal_comparisons_in_both_carriers() {
         use crate::kernel::{CompareRelation as R, MachineIntegerType as T};
         for format in [T::Int8, T::UInt8, T::Int16, T::UInt16] {
@@ -6427,6 +6486,15 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition(
             if let Some(rewritten) = substitute_bitvector_in_integer_comparison(view, from, to) {
                 return Ok(rewritten.kernel_operand());
             }
+            if let Some(predicate) = view.written_float_predicate() {
+                return Ok(predicate.map_evaluated(|term| substitute_bitvector_variable(term, from, to)).kernel_operand());
+            }
+            if let Some([left, right]) = view.written_algebraic_equality() {
+                return Ok(StoredConditionTerm::algebraic_equal(
+                    &substitute_bitvector_variable_in_algebraic_term(left, from, to),
+                    &substitute_bitvector_variable_in_algebraic_term(right, from, to),
+                ).kernel_operand());
+            }
             let native = view.native();
             Ok(substitute_bitvector_variable_in_condition(&native, from, to).kernel_operand())
         })
@@ -6547,16 +6615,14 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
     ) {
         return rewritten;
     }
+    if let Some(predicate) = BooleanOperandView::Native(condition).float_predicate() {
+        return predicate.map_evaluated(|term| substitute_bitvector_variable(term, from, to));
+    }
     match condition {
-        OldConditionTerm::AlgebraicEqual(left, right) => OldConditionTerm::AlgebraicEqual(
-            Box::new(substitute_bitvector_variable_in_algebraic_term(
-                left, from, to,
-            )),
-            Box::new(substitute_bitvector_variable_in_algebraic_term(
-                right, from, to,
-            )),
-        )
-        .into(),
+        OldConditionTerm::AlgebraicEqual(left, right) => StoredConditionTerm::algebraic_equal(
+            &substitute_bitvector_variable_in_algebraic_term(left, from, to),
+            &substitute_bitvector_variable_in_algebraic_term(right, from, to),
+        ),
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int64,
             relation: CompareRelation::Equal,
@@ -6569,38 +6635,6 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
                 &substitute_bitvector_variable(left, from, to),
                 &substitute_bitvector_variable(right, from, to),
             ],
-        ),
-        OldConditionTerm::Float32(FloatCondition::Comparison {
-            operator,
-            left,
-            right,
-        }) => OldConditionTerm::float32_compare(
-            substitute_bitvector_variable(left, from, to),
-            substitute_bitvector_variable(right, from, to),
-            *operator,
-        ),
-        OldConditionTerm::Float32(FloatCondition::Classification {
-            classification,
-            value,
-        }) => OldConditionTerm::float32_classification(
-            substitute_bitvector_variable(value, from, to),
-            *classification,
-        ),
-        OldConditionTerm::Float64(FloatCondition::Comparison {
-            operator,
-            left,
-            right,
-        }) => OldConditionTerm::float64_compare(
-            substitute_bitvector_variable(left, from, to),
-            substitute_bitvector_variable(right, from, to),
-            *operator,
-        ),
-        OldConditionTerm::Float64(FloatCondition::Classification {
-            classification,
-            value,
-        }) => OldConditionTerm::float64_classification(
-            substitute_bitvector_variable(value, from, to),
-            *classification,
         ),
         OldConditionTerm::Compare {
             format,

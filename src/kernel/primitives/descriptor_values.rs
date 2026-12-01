@@ -338,6 +338,12 @@ impl From<AlgebraicTerm> for StoredAlgebraicTerm {
     }
 }
 impl StoredAlgebraicTerm {
+    pub(in crate::kernel) fn kernel_operand(&self) -> KernelTerm {
+        self.root().cloned().unwrap_or_else(|| {
+            KernelTermImport::for_exact_field_inputs().algebraic(self.old_form())
+        })
+    }
+
     pub(crate) fn from_root(root: KernelTerm) -> Option<Self> {
         matches!(root.ty(), KernelType::Algebraic(_)).then(|| Self(StoredAlgebraic::Shared(root)))
     }
@@ -734,6 +740,16 @@ impl StoredConditionTerm {
                 None
             }
         })
+    }
+}
+
+impl StoredConditionTerm {
+    pub(in crate::kernel) fn cited_algebraic_value(
+        facts: &std::collections::HashMap<OldConditionTerm, bool>,
+        [a, b]: [&AlgebraicTerm; 2],
+    ) -> Option<bool> {
+        let key = ConditionIdentity::AlgebraicEqual(a, b);
+        facts.get(&key as &dyn BorrowedConditionKey).copied()
     }
 }
 
@@ -1521,15 +1537,7 @@ impl StoredConditionTerm {
     pub(in crate::kernel) fn written_algebraic_sides(
         &self,
     ) -> Option<(&AlgebraicTerm, &AlgebraicTerm)> {
-        if let Some([a, b]) = self.producer_view().written_algebraic_equality() {
-            return Some((a, b));
-        }
-        if !matches!(self.root()?.node(), KernelTermNode::AlgebraicEqual { .. }) {
-            return None;
-        }
-        let OldConditionTerm::AlgebraicEqual(a, b) = self.old_form() else {
-            return None;
-        };
+        let [a, b] = self.producer_view().written_algebraic_equality()?;
         Some((a, b))
     }
 

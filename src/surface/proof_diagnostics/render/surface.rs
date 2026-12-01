@@ -3519,7 +3519,7 @@ mod tests {
             "f + float32_from_bits(0x3fc00000) < float32_from_bits(0x40000000)"
         );
         let widened = Proposition::condition_is(
-            OldConditionTerm::float64_compare(
+            crate::kernel::KernelFloatType::Float64.comparison(
                 OldMachineTerm::PureFunctionApplication {
                     name: "c_float32_to_float64".into(),
                     arguments: vec![OldMachineTerm::Float32Binary {

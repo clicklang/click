@@ -1520,7 +1520,7 @@ impl PureFactContext {
             _ => return false,
         };
         let [left, right] = view.operands.each_ref().map(|v| v.operand_view());
-        let written_constant = |v: V<'_>| v.literal().and_then(|v| v.as_const());
+        let written_constant = |v: V<'_>| v.written_word32();
         let order = |left, right, strict| {
             condition_for_operand_views(
                 MachineIntegerType::Int32,

@@ -3,14 +3,7 @@ use super::*;
 use crate::kernel::{MachineUnaryOp, machine_operand_syntax_cmp};
 
 fn constant(format: MachineIntegerType, bits: u64) -> KernelTerm {
-    let value = if format.format().bits() == 32 {
-        OldMachineTerm::constant(bits as u32).in_format32(format)
-    } else if format.format().is_signed() {
-        OldMachineTerm::int64_constant(bits as i64)
-    } else {
-        OldMachineTerm::uint64_constant(bits)
-    };
-    KernelTerm::retained_native_machine_operand(format, &value)
+    KernelTerm::machine_word(format, u128::from(bits))
 }
 fn bits(value: &KernelTerm) -> Option<u64> {
     let KernelType::Program(ty) = value.ty() else {
@@ -19,7 +12,7 @@ fn bits(value: &KernelTerm) -> Option<u64> {
     let format = MachineIntegerType::from_program_type(*ty)?;
     let view = MachineOperandView::Shared(value);
     if format.format().bits() == 32 {
-        view.literal()?.constant32().map(u64::from)
+        view.written_word32().map(u64::from)
     } else if format.format().is_signed() {
         view.int64_constant().map(|n| n as u64)
     } else {
@@ -205,7 +198,7 @@ fn xor32(format: MachineIntegerType, left: KernelTerm, right: KernelTerm) -> Ker
     let mut folded = 0;
     while let Some(value) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);
-        if let Some(n) = value.literal().and_then(|value| value.constant32()) {
+        if let Some(n) = value.written_word32() {
             folded ^= u64::from(n);
         } else if let Some((found, MachineBinaryOp::BitwiseXor, [a, b])) = value.binary()
             && found == format

@@ -503,6 +503,14 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
         .or_else(|| integer_affine_comparison(operator, [left, right]))
         .or_else(|| integer_operation_bound_comparison(operator, [left, right]));
     }
+    let view = condition.operand_view();
+    if let Some([left, right]) = view.written_algebraic_equality() {
+        return algebraic_equality(left, right);
+    }
+    if view.float_predicate().is_some() {
+        // This rule has no float reflexivity case: a NaN is unequal to itself.
+        return None;
+    }
     if let Some(answer) = known_int32_match_comparison_value(condition.producer_view()) {
         return Some(answer);
     }
@@ -635,9 +643,6 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
         OldConditionTerm::AddressEqual(left, right) if left == right => Some(true),
         OldConditionTerm::PointerEqual(left, right) if left == right => Some(true),
         OldConditionTerm::AddressOffsetEqual(left, right) if left == right => Some(true),
-        OldConditionTerm::AlgebraicEqual(left, right) => algebraic_equality(left, right),
-        // Float comparisons deliberately have no reflexivity rule: NaNs
-        // compare unequal even when both operands have the same identity.
         _ => None,
     }
 }
