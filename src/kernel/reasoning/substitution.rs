@@ -209,11 +209,7 @@ impl<'a> BitvectorSubstitution<'a> {
         let arguments: Vec<_> = application
             .arguments()
             .iter()
-            .map(|argument| {
-                substitute_bitvector_variable_in_pure_function_argument(
-                    argument, self.from, self.to,
-                )
-            })
+            .map(|argument| walk_pure_function_argument(argument, self))
             .collect();
         // Numeric equality can identify distinct written arguments. Reuse the
         // producer only when the replacement could not affect a slot.
