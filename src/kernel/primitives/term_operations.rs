@@ -13,6 +13,7 @@ use crate::kernel::{
 enum Word64Equality {
     Constant(bool),
     Null(Box<Address>),
+    Alignment(StoredConditionTerm),
     Words(Box<OldMachineTerm>, Box<OldMachineTerm>),
 }
 
@@ -30,18 +31,18 @@ fn written_alignment(masked: MachineOperandView<'_>) -> Option<(&Address, u64)> 
     })
 }
 
-fn word64_alignment<'a>(
-    left: &'a OldMachineTerm,
-    right: &'a OldMachineTerm,
-) -> Option<(&'a Address, u64)> {
-    let masked = if right.bitvector64_as_const() == Some(0) {
+fn word64_alignment([left, right]: [MachineOperandView<'_>; 2]) -> Option<(&Address, u64)> {
+    let zero = |word: MachineOperandView<'_>| {
+        word.uint64_constant() == Some(0) || word.int64_constant() == Some(0)
+    };
+    let masked = if zero(right) {
         left
-    } else if left.bitvector64_as_const() == Some(0) {
+    } else if zero(left) {
         right
     } else {
         return None;
     };
-    written_alignment(MachineOperandView::Old(masked))
+    written_alignment(masked)
 }
 
 fn distinct_word64_equality(left: OldMachineTerm, right: OldMachineTerm) -> Word64Equality {
@@ -54,28 +55,15 @@ fn distinct_word64_equality(left: OldMachineTerm, right: OldMachineTerm) -> Word
     if let (Some(a), Some(b)) = (left.bitvector64_as_const(), right.bitvector64_as_const()) {
         return Word64Equality::Constant(a == b);
     }
-    let words = match word64_alignment(&left, &right) {
-        Some((address, alignment)) => alignment_words(address, alignment),
-        None => [left, right],
-    };
-    let [left, right] = words.map(Box::new);
-    Word64Equality::Words(left, right)
-}
-
-// Alignment names the low address bits independently of the object's class.
-fn alignment_words(pointer: &Address, alignment: u64) -> [OldMachineTerm; 2] {
-    [
-        OldMachineTerm::Binary {
-            format: MachineIntegerType::UInt64,
-            op: MachineBinaryOp::BitwiseAnd,
-            left: Box::new(OldMachineTerm::IntegerAddress(
-                Box::new(pointer.clone()),
-                AddressObjectClass::NONE,
-            )),
-            right: Box::new(OldMachineTerm::uint64_constant(alignment - 1)),
-        },
-        OldMachineTerm::uint64_constant(0),
-    ]
+    if let Some((address, alignment)) =
+        word64_alignment([&left, &right].map(MachineOperandView::Old))
+    {
+        let root = KernelTerm::word64_pointer_alignment(address, alignment);
+        return Word64Equality::Alignment(
+            StoredConditionTerm::from_root(root).expect("alignment is Boolean"),
+        );
+    }
+    Word64Equality::Words(Box::new(left), Box::new(right))
 }
 
 impl IntegerTerm {
@@ -117,12 +105,12 @@ impl StoredConditionTerm {
         if let Some(sides) = self.integer_alignment_sides() {
             return IntegerTerm::pointer_alignment(sides);
         }
-        let (MachineIntegerType::Int64, CompareRelation::Equal, _) =
+        let (MachineIntegerType::Int64, CompareRelation::Equal, operands) =
             self.producer_view().comparison()?
         else {
             return None;
         };
-        self.written_numeric_comparison()?.as_pointer_alignment()
+        word64_alignment(operands)
     }
 
     /// Construct the comparison at its written machine format, including each width's reductions.
@@ -155,12 +143,7 @@ impl StoredConditionTerm {
         {
             return Self::constant(value);
         }
-        Self::from_native_input(OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation,
-            left: Box::new(left),
-            right: Box::new(right),
-        })
+        Self::written_word_comparison(MachineIntegerType::Int64, relation, &left, &right)
     }
 
     pub(crate) fn int64_signed_less_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
@@ -208,7 +191,7 @@ impl StoredConditionTerm {
         }
         // The mask and closed-expression rules above have run. Keep any
         // remaining comparison in its written direction and equality format.
-        Self::written_word32_comparison(format, relation, &left, &right)
+        Self::written_word_comparison(format, relation, &left, &right)
     }
 
     pub(in crate::kernel) fn signed_less_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
@@ -354,6 +337,7 @@ impl StoredConditionTerm {
                 Word64Equality::Null(address) => {
                     return Self::address_equal(&address, &Address::null());
                 }
+                Word64Equality::Alignment(condition) => return condition,
                 Word64Equality::Words(left, right) => [*left, *right],
             }
         };
@@ -3237,14 +3221,13 @@ impl StoredConditionTerm {
             Word64Equality::Null(address) => {
                 OldConditionTerm::address_equal(*address, Address::null())
             }
-            Word64Equality::Words(left, right) => {
-                Self::from_native_input(OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int64,
-                    relation: CompareRelation::Equal,
-                    left,
-                    right,
-                })
-            }
+            Word64Equality::Alignment(condition) => condition,
+            Word64Equality::Words(left, right) => Self::written_word_comparison(
+                MachineIntegerType::Int64,
+                CompareRelation::Equal,
+                &left,
+                &right,
+            ),
         }
     }
 
@@ -3269,12 +3252,7 @@ impl StoredConditionTerm {
         if let Some(truth) = relation.unsigned_word64_endpoint(a, b) {
             return Self::constant(truth);
         }
-        Self::from_native_input(OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation,
-            left: Box::new(left),
-            right: Box::new(right),
-        })
+        Self::written_word_comparison(MachineIntegerType::UInt64, relation, &left, &right)
     }
 
     pub(crate) fn uint64_less_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
@@ -3390,7 +3368,7 @@ impl OldConditionTerm {
             right,
         } = self
         {
-            return word64_alignment(left, right);
+            return word64_alignment([left.as_ref(), right.as_ref()].map(MachineOperandView::Old));
         }
         None
     }
