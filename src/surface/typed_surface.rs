@@ -350,6 +350,13 @@ pub(crate) enum SurfaceLetValue {
 pub(crate) enum SurfaceArgument {
     /// An argument at an Integer parameter.
     Integer(SurfaceTerm),
+    /// An argument at an algebraic parameter.
+    Algebraic(SurfaceTerm),
+    /// A native argument at a C-valued parameter that is no array
+    /// reference, which lowering converts to the parameter's type.
+    Native(SurfaceTerm),
+    /// The C null pointer constant at a pointer-typed parameter.
+    NullPointer,
     /// An argument at a parameter of another type, which lowering reads at
     /// that type.
     Untyped(SyntaxTerm),
@@ -1199,9 +1206,12 @@ where
             for (argument, context_argument) in arguments.iter().zip(context_arguments) {
                 match (argument, context_argument) {
                     (_, SurfaceArgument::Untyped(_)) => {}
-                    (SurfaceArgument::Integer(argument), SurfaceArgument::Integer(context)) => {
+                    (SurfaceArgument::Integer(argument), SurfaceArgument::Integer(context))
+                    | (SurfaceArgument::Algebraic(argument), SurfaceArgument::Algebraic(context))
+                    | (SurfaceArgument::Native(argument), SurfaceArgument::Native(context)) => {
                         pair(argument, context)
                     }
+                    (SurfaceArgument::NullPointer, SurfaceArgument::NullPointer) => {}
                     _ => return false,
                 }
             }

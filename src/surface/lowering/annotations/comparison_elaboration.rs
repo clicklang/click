@@ -2299,6 +2299,31 @@ impl Elaborator<'_> {
                 ClickType::Integer => crate::surface::SurfaceArgument::Integer(
                     self.integer_surface_term(argument, typing),
                 ),
+                ClickType::Algebraic(_) => crate::surface::SurfaceArgument::Algebraic(
+                    self.algebraic_surface_term(argument, typing),
+                ),
+                ClickType::Program(interface_type)
+                | ClickType::CObjectPointer { interface_type, .. }
+                    if crate::surface::lowering::argument_is_null_pointer_constant(
+                        &argument,
+                        *interface_type,
+                    ) =>
+                {
+                    crate::surface::SurfaceArgument::NullPointer
+                }
+                // An array reference stays as written: lowering reads it
+                // through its array.
+                ClickType::Program(_) | ClickType::CObjectPointer { .. }
+                    if crate::surface::parameter_is_click_array_ref(parameter) =>
+                {
+                    crate::surface::SurfaceArgument::Untyped(argument)
+                }
+                ClickType::Program(_) | ClickType::CObjectPointer { .. } => {
+                    match self.native_operand(&argument, typing) {
+                        Some(term) => crate::surface::SurfaceArgument::Native(term),
+                        None => crate::surface::SurfaceArgument::Untyped(argument),
+                    }
+                }
                 _ => crate::surface::SurfaceArgument::Untyped(argument),
             })
             .collect()
