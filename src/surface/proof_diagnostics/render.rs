@@ -851,6 +851,33 @@ impl MemoryStateLabels {
             || self.integer_names.values().any(|source| source == name)
     }
 
+    /// Choose a name outside the existing binders and named free variables.
+    fn push_binder(
+        &self,
+        scope: &mut Vec<(Variable, String)>,
+        variable: Variable,
+        written: Option<&str>,
+    ) -> String {
+        let available = |name: &str| {
+            !scope.iter().any(|(_, bound)| bound == name) && !self.names_a_variable(name)
+        };
+        let name = match written.filter(|name| available(name)) {
+            Some(name) => name.to_owned(),
+            None => (scope.len()..)
+                .map(|index| {
+                    if index == 0 {
+                        "k".into()
+                    } else {
+                        format!("k{index}")
+                    }
+                })
+                .find(|name| available(name))
+                .expect("finite binder scope"),
+        };
+        scope.push((variable, name.clone()));
+        name
+    }
+
     fn source_name_for(&self, variable: Variable) -> Option<&str> {
         self.source_names
             .get(&variable)
@@ -2600,9 +2627,13 @@ impl Renderer<'_> {
             self.bitvector_operand(end);
             self.push(", init=");
             self.bitvector_operand(initial);
-            self.push(", acc=acc, item=item, body=");
-            self.bound_names.push((accumulator, "acc".into()));
-            self.bound_names.push((item, "item".into()));
+            let accumulator =
+                self.labels
+                    .push_binder(&mut self.bound_names, accumulator, Some("acc"));
+            let item = self
+                .labels
+                .push_binder(&mut self.bound_names, item, Some("item"));
+            self.fmt(format_args!(", acc={accumulator}, item={item}, body="));
             self.bitvector_operand(body);
             self.bound_names.pop();
             self.bound_names.pop();

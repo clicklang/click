@@ -396,35 +396,11 @@ impl Printer<'_> {
     /// free variable already spells it; then a fresh name as [`Self::binder`]
     /// chooses one, so the printed proposition never captures.
     fn written_binder(&mut self, variable: Variable, written: Option<&str>) -> String {
-        match written {
-            Some(name)
-                if !self.bound.iter().any(|(_, bound)| bound == name)
-                    && !self.labels.names_a_variable(name) =>
-            {
-                self.bound.push((variable, name.to_owned()));
-                name.to_owned()
-            }
-            _ => self.binder(variable),
-        }
+        self.labels.push_binder(&mut self.bound, variable, written)
     }
 
     fn binder(&mut self, variable: Variable) -> String {
-        let mut index = self.bound.len();
-        let name = loop {
-            let name = if index == 0 {
-                "k".to_string()
-            } else {
-                format!("k{index}")
-            };
-            if !self.bound.iter().any(|(_, bound)| *bound == name)
-                && !self.labels.names_a_variable(&name)
-            {
-                break name;
-            }
-            index += 1;
-        };
-        self.bound.push((variable, name.clone()));
-        name
+        self.written_binder(variable, None)
     }
 
     /// A match arm's pattern, `Up(u)`, binding each field the arm's body
@@ -1560,13 +1536,13 @@ impl Printer<'_> {
             let start = self.bitvector_operand(start, None, depth)?;
             let end = self.bitvector_operand(end, None, depth)?;
             let initial = self.bitvector_operand(initial, hint, depth)?;
-            self.bound.push((accumulator, "acc".into()));
-            self.bound.push((item, "k".into()));
+            let accumulator = self.written_binder(accumulator, Some("acc"));
+            let item = self.written_binder(item, Some("k"));
             let body = self.bitvector_operand(body, hint, depth);
             self.bound.pop();
             self.bound.pop();
             return Some(atom(format!(
-                "({}..{}).fold({}, |acc, k| {{ {} }})",
+                "({}..{}).fold({}, |{accumulator}, {item}| {{ {} }})",
                 operand(start, ADD),
                 operand(end, ADD),
                 initial.text,
