@@ -543,6 +543,21 @@ impl BitvectorComparisonOp {
         }
     }
 
+    /// Preserve the written operands and operator without folding.
+    pub(crate) fn build_written(
+        self,
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
+    ) -> StoredConditionTerm {
+        match self {
+            Self::Compare(format, relation) => {
+                StoredConditionTerm::written_machine_comparison(format, relation, operands)
+            }
+            Self::Overflows(format, operation) => {
+                StoredConditionTerm::written_overflow(format, operation, operands)
+            }
+        }
+    }
+
     /// Applies the comparison through its smart constructor.
     pub(crate) fn build(
         self,
@@ -818,22 +833,8 @@ mod tests {
     fn every_comparison_splits_back_from_its_bare_node() {
         for op in comparison_ops() {
             let [left, right] = [variable(1), variable(2)];
-            let field = match op {
-                BitvectorComparisonOp::Compare(format, relation) => {
-                    StoredConditionTerm::written_machine_comparison(
-                        format,
-                        relation,
-                        [&left, &right].map(crate::kernel::MachineOperandView::Old),
-                    )
-                }
-                BitvectorComparisonOp::Overflows(format, operation) => {
-                    StoredConditionTerm::written_overflow(
-                        format,
-                        operation,
-                        [&left, &right].map(crate::kernel::MachineOperandView::Old),
-                    )
-                }
-            };
+            let field =
+                op.build_written([&left, &right].map(crate::kernel::MachineOperandView::Old));
             let (operator, operands) = field.producer_view().machine_predicate().unwrap();
             assert_eq!(operator, op, "{op:?}");
             assert_eq!(operator.format(), op.format());

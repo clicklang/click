@@ -5684,22 +5684,9 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
             AtomicCanonicalizationTask::RebuildConditionBinary(op) => {
                 let right = results.pop().expect("visited right condition operand");
                 let left = results.pop().expect("visited left condition operand");
-                use crate::kernel::{MachineOperandView, StoredConditionTerm};
-                let rebuilt = match op {
-                    BitvectorComparisonOp::Overflows(format, operation) => {
-                        StoredConditionTerm::written_overflow(
-                            format,
-                            operation,
-                            [&left, &right].map(MachineOperandView::Old),
-                        )
-                    }
-                    BitvectorComparisonOp::Compare(format, relation) => {
-                        StoredConditionTerm::from_native_input(
-                            OldConditionTerm::raw_machine_comparison(format, relation, left, right),
-                        )
-                    }
-                };
-                condition_results.push(rebuilt);
+                condition_results.push(
+                    op.build_written([&left, &right].map(crate::kernel::MachineOperandView::Old)),
+                );
             }
             AtomicCanonicalizationTask::RebuildFloatCondition {
                 is_float64,
