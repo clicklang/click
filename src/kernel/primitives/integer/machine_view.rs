@@ -420,6 +420,15 @@ pub(super) fn shared_value_reading(
     })
 }
 
+/// A written scalar leaf. Its literal format belongs to the spelling, even
+/// when a parent observes it at a different machine type.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(crate) enum WrittenMachineLeaf {
+    Literal(MachineIntegerType, u128),
+    Variable(Variable),
+    ThreadHandle(ThreadHandleId),
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum MachineOperandView<'a> {
     Shared(&'a KernelTerm),
@@ -513,17 +522,31 @@ pub(crate) struct MachineMatchArmView<'a> {
 }
 
 impl<'a> MachineOperandView<'a> {
-    /// Identity of an opaque pthread word, independent of its observation format.
-    pub(crate) fn thread_handle(self) -> Option<ThreadHandleId> {
+    pub(crate) fn written_leaf(self) -> Option<WrittenMachineLeaf> {
+        use WrittenMachineLeaf as Leaf;
         let written = match self {
             Self::Shared(root) => match root.node() {
-                KernelTermNode::ThreadHandle(id) => return Some(*id),
+                KernelTermNode::ThreadHandle(id) => return Some(Leaf::ThreadHandle(*id)),
+                KernelTermNode::Variable(var) => return Some(Leaf::Variable(*var)),
+                KernelTermNode::MachineLiteral(literal) => {
+                    let (format, bits) = literal.written_bits();
+                    return Some(Leaf::Literal(format, bits));
+                }
                 _ => root.retained_machine_input()?,
             },
             Self::Old(written) => written,
         };
-        match written {
-            OldMachineTerm::ThreadHandle(id) => Some(*id),
+        Some(match written {
+            OldMachineTerm::ThreadHandle(id) => Leaf::ThreadHandle(*id),
+            OldMachineTerm::Variable(var) => Leaf::Variable(*var),
+            OldMachineTerm::Constant { format, bits } => Leaf::Literal(*format, *bits),
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn thread_handle(self) -> Option<ThreadHandleId> {
+        match self.written_leaf()? {
+            WrittenMachineLeaf::ThreadHandle(id) => Some(id),
             _ => None,
         }
     }

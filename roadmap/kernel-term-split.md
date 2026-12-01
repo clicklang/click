@@ -120,7 +120,9 @@ source lines in 34 files. These interfaces still require old syntax:
 
 Step 11a moves pending create storage and direct join lookup to the produced
 root. Use `MachineOperandView::thread_handle() -> Option<ThreadHandleId>`
-to read an opaque identity and `SharedMachineIntegerTerm::operand_view()`
+to read an opaque identity. `MachineOperandView::written_leaf()` supplies
+the literal's written format and low bits, the variable, or the thread ID
+for current and recorded local lookup. Use `SharedMachineIntegerTerm::operand_view()`
 to borrow an observed word. A join through an alias still consults the
 path's equality graph. The old output and store interfaces remain open.
 
