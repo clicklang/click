@@ -408,10 +408,15 @@ mod tests {
                 let SyntaxTerm::AlgebraicMatch { arms, .. } = raised else {
                     panic!("written match")
                 };
-                let SyntaxTerm::AlgebraicMatch { arms: expected, .. } = &result else {
-                    panic!("written match")
+                let [arm] = arms.as_slice() else {
+                    panic!("one written arm")
                 };
-                assert_eq!(&arms, expected);
+                assert_eq!(arm.type_name, "MatchScope");
+                assert_eq!(arm.variant, "Arm");
+                let [payload] = arm.bindings.as_slice() else {
+                    panic!("one payload")
+                };
+                assert_eq!(arm.body, payload.reference());
             }
             let SyntaxTerm::AlgebraicMatch { scrutinee, arms } = result else {
                 panic!()
