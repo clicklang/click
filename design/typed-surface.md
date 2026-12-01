@@ -397,6 +397,10 @@ A lambda application, and a `let` of a lambda or a `Prop` value, is reduced
 first in every position, as lowering reduced it (`lambdas::reduce_head`),
 and its reduction elaborated there; one whose reduction fails stays
 `Untyped`, so lowering refuses it as before.
+A floating-point classification of a native operand elaborates to
+`SurfaceProposition::FloatClassification`, and `is_a<class>(p)` of a native
+pointer to `SurfaceProposition::IsA`; lowering builds the classification and
+the type-evidence predicate as before.
 A native application lowering inlines, because it passes a callback or
 returns a proposition, and is no slice operation, elaborates to
 `SurfaceTerm::Specialized`, its body a native term.

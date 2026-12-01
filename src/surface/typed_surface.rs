@@ -445,6 +445,18 @@ pub(crate) enum SurfaceProposition<'s> {
     Defined {
         operand: SurfaceTerm,
     },
+    /// A floating-point classification of a native operand, such as
+    /// `isnan(x)`.
+    FloatClassification {
+        operand: SurfaceTerm,
+        classification: crate::kernel::FloatClassification,
+    },
+    /// `is_a<class>(pointer)` of a native pointer: the type evidence a
+    /// typed call's domain records.
+    IsA {
+        class: crate::kernel::effective_type::CAccessClass,
+        pointer: SurfaceTerm,
+    },
     /// A range form over `item`, which ranges over `item_type`, the type
     /// elaboration gives the range from its endpoints, with the body
     /// elaborated where `item` has that type. `syntax` is the range as
@@ -592,6 +604,18 @@ impl<'s> SurfaceProposition<'s> {
                 }
                 Frame::Visit(SurfaceProposition::Defined { operand }) => {
                     built.push(SurfaceProposition::Defined { operand });
+                }
+                Frame::Visit(SurfaceProposition::FloatClassification {
+                    operand,
+                    classification,
+                }) => {
+                    built.push(SurfaceProposition::FloatClassification {
+                        operand,
+                        classification,
+                    });
+                }
+                Frame::Visit(SurfaceProposition::IsA { class, pointer }) => {
+                    built.push(SurfaceProposition::IsA { class, pointer });
                 }
                 Frame::BuildNot => {
                     let body = built.pop().expect("owned negation body");
@@ -749,6 +773,31 @@ impl<'s> SurfaceProposition<'s> {
                         ..
                     },
                 ) if selector == context_selector => pending.push((body, context_body)),
+                (
+                    SurfaceProposition::Defined { operand },
+                    SurfaceProposition::Defined {
+                        operand: context_operand,
+                    },
+                ) => terms.push((operand, context_operand)),
+                (
+                    SurfaceProposition::FloatClassification {
+                        operand,
+                        classification,
+                    },
+                    SurfaceProposition::FloatClassification {
+                        operand: context_operand,
+                        classification: context_classification,
+                    },
+                ) if classification == context_classification => {
+                    terms.push((operand, context_operand));
+                }
+                (
+                    SurfaceProposition::IsA { class, pointer },
+                    SurfaceProposition::IsA {
+                        class: context_class,
+                        pointer: context_pointer,
+                    },
+                ) if class == context_class => terms.push((pointer, context_pointer)),
                 (
                     SurfaceProposition::Let { name, value, body },
                     SurfaceProposition::Let {

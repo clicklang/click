@@ -76,6 +76,45 @@ impl Elaborator<'_> {
                         *node = SurfaceProposition::Defined { operand };
                     }
                 }
+                SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
+                    SyntaxProposition::FloatClassification {
+                        expression,
+                        classification,
+                    },
+                )) => {
+                    if let Some(operand) = self.native_operand(expression, typing) {
+                        *node = SurfaceProposition::FloatClassification {
+                            operand,
+                            classification: match classification {
+                                syntax::CFloatClassification::Finite => {
+                                    crate::kernel::FloatClassification::Finite
+                                }
+                                syntax::CFloatClassification::Infinite => {
+                                    crate::kernel::FloatClassification::Infinite
+                                }
+                                syntax::CFloatClassification::Zero => {
+                                    crate::kernel::FloatClassification::Zero
+                                }
+                                syntax::CFloatClassification::Subnormal => {
+                                    crate::kernel::FloatClassification::Subnormal
+                                }
+                                syntax::CFloatClassification::Nan => {
+                                    crate::kernel::FloatClassification::Nan
+                                }
+                            },
+                        };
+                    }
+                }
+                SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
+                    SyntaxProposition::IsA { class, pointer },
+                )) => {
+                    if let Some(pointer) = self.native_operand(pointer, typing) {
+                        *node = SurfaceProposition::IsA {
+                            class: class.clone(),
+                            pointer,
+                        };
+                    }
+                }
                 _ => {}
             }
         }
@@ -497,6 +536,25 @@ impl AnnotationLowerer<'_> {
                     lowered.push(SpecProposition::OperationDefined(
                         self.lower_surface_native(operand, &checked_environment)?,
                     ));
+                }
+                // As the Syntax lowering classifies a float.
+                SurfaceProposition::FloatClassification {
+                    operand,
+                    classification,
+                } => lowered.push(SpecProposition::FloatClassification {
+                    expression: self.lower_surface_native(operand, environment)?,
+                    classification: *classification,
+                }),
+                // As the Syntax lowering states the type evidence about the
+                // pointer, as a typed call's domain records it.
+                SurfaceProposition::IsA { class, pointer } => {
+                    lowered.push(SpecProposition::Predicate {
+                        name: crate::kernel::object_type_predicate_name(class),
+                        arguments: vec![crate::kernel::SpecPredicateArgument::Value(
+                            self.lower_surface_native(pointer, environment)?,
+                        )],
+                        resource_state_dependent: false,
+                    })
                 }
                 // The body is lowered in the context of the state it is read
                 // at, as elaborated there.
