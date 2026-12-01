@@ -2660,7 +2660,9 @@ impl<'a> TermRewrite<'a> {
                 .stored_field()
             }
         } else {
-            let rewritten = self.condition(condition.old_form());
+            let rewritten = self
+                .rewrite_stored_overflow(condition.producer_view())
+                .unwrap_or_else(|| self.condition(condition.old_form()));
             if preserve {
                 rewritten
             } else {
@@ -7738,8 +7740,10 @@ impl<'a> TermRewrite<'a> {
                 then_term,
                 else_term,
             } => {
+                let view = condition.producer_view();
                 let preserve = self.integer_exact.is_some()
-                    || (!condition.producer_view().is_bool_value_form()
+                    || (!view.is_bool_value_form()
+                        && view.overflow().is_none()
                         && condition
                             .try_old_form()
                             .is_some_and(|guard| self.preserves_machine_conditional(guard)));

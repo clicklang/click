@@ -3797,6 +3797,11 @@ fn collect_condition_view_bound_variables(
                 collect_integer_bound_variables(operand, variables);
             }
         }
+        ConditionInput::MachineOperands(operands) => {
+            for operand in operands {
+                collect_bitvector_bound_variables(&operand.written_predicate_operand(), variables);
+            }
+        }
         ConditionInput::Predicate(predicate) => {
             collect_predicate_bound_variables(predicate, variables)
         }

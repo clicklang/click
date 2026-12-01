@@ -3617,29 +3617,22 @@ fn read_over_write_pointer_pair(
 /// exact read, the selected point's index can supply that store directly.
 fn read_over_write_boolean(condition: BooleanOperandView<'_>) -> Option<KernelTerm> {
     let [guard, yes, no] = condition.conditional()?;
-    if yes.constant() != Some(false)
-        || no.constant() != Some(true)
-        || !matches!(
-            guard.comparison(),
-            Some((MachineIntegerType::UInt8, CompareRelation::Equal, _))
-        )
-    {
+    if yes.constant() != Some(false) || no.constant() != Some(true) {
         return None;
     }
-    let written = guard.written_predicate_field()?;
-    let OldConditionTerm::Compare {
-        format: MachineIntegerType::UInt8,
-        relation: CompareRelation::Equal,
-        left,
-        right,
-    } = written.as_ref()
-    else {
+    let (MachineIntegerType::UInt8, CompareRelation::Equal, operands) = guard.comparison()? else {
         return None;
     };
-    if right.bool_constant_value() != Some(false) {
+    let [left, right] = operands.map(|operand| match operand {
+        MachineOperandView::Shared(root) => root
+            .written_machine_input()
+            .map_or(operand, MachineOperandView::Old),
+        MachineOperandView::Old(_) => operand,
+    });
+    if right.literal()?.bool_constant_value() != Some(false) {
         return None;
     }
-    let OldMachineTerm::MemoryLoad(point, pointer, LoadKind::UInt8) = left.as_ref() else {
+    let (point, pointer, LoadKind::UInt8) = left.read_point()? else {
         return None;
     };
     let version;
@@ -7302,6 +7295,48 @@ mod tests {
         let resolved = comparison_form(fact.proposition()).unwrap();
         assert_eq!(resolved.literal_condition(), Some((true, true)));
         assert!(!call.has_cached_native_argument());
+    }
+
+    #[test]
+    fn exact_boolean_read_uses_the_selected_typed_store() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::new("local:exact-boolean".into(), AddressOffset::constant(0));
+        let first = KernelTerm::checked_call(KernelType::Bool, "first_guard".into(), vec![]);
+        let second = KernelTerm::checked_call(KernelType::Bool, "second_guard".into(), vec![]);
+        let entry = ExecutionState::new().begin_function_entry_memory();
+        let first_memory = entry
+            .memory()
+            .clone()
+            .store_retained(cell.clone(), first.clone().into());
+        let origin = entry.clone().with_memory(first_memory);
+        let later_memory = origin
+            .memory()
+            .clone()
+            .store_retained(cell.clone(), second.clone().into());
+        let later = origin.clone().with_memory(later_memory);
+        for (state, expected) in [(&origin, first), (&later, second)] {
+            let read = StoredConditionTerm::boolean_cell_read(
+                state.program_point().for_exact_read(),
+                cell.clone(),
+            );
+            assert_eq!(
+                read_over_write_boolean(read.producer_view()),
+                Some(expected)
+            );
+        }
+        let byte_memory = entry.memory().clone().store(
+            cell.clone(),
+            ProgramValue::UInt8(OldMachineTerm::narrow_constant(
+                MachineIntegerType::UInt8,
+                0,
+            )),
+        );
+        let byte = entry
+            .with_memory(byte_memory)
+            .program_point()
+            .for_exact_read();
+        let read = StoredConditionTerm::boolean_cell_read(byte, cell);
+        assert!(read_over_write_boolean(read.producer_view()).is_none());
     }
 
     #[test]

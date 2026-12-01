@@ -3836,6 +3836,7 @@ pub(in crate::kernel) fn collect_proposition_capture_variables(
 pub(super) enum ConditionInput<'a> {
     Variable(Variable),
     IntegerOperands([&'a SharedIntegerTerm; 2]),
+    MachineOperands([MachineOperandView<'a>; 2]),
     Predicate(&'a OldConditionTerm),
     Argument(&'a PureFunctionArgument),
 }
@@ -3871,6 +3872,10 @@ pub(super) fn visit_checked_condition_inputs(
                 crate::kernel::machine_integer::comparison::integer_comparison_field(root)
         {
             visit(ConditionInput::IntegerOperands(operands.each_ref()));
+        } else if let (BooleanOperandView::Shared(_), Some((_, _, operands))) =
+            (leaf, leaf.overflow())
+        {
+            visit(ConditionInput::MachineOperands(operands));
         } else {
             let written = leaf
                 .written_predicate_field()
@@ -3898,6 +3903,14 @@ fn collect_condition_capture_variables(
         ConditionInput::IntegerOperands(operands) => {
             collect_integer_comparison_capture_variables(operands, variables, integer_seen)
         }
+        ConditionInput::MachineOperands(operands) => {
+            let written = operands.map(MachineOperandView::written_predicate_operand);
+            collect_machine_predicate_capture_variables(
+                written.each_ref().map(|operand| operand.as_ref()),
+                variables,
+                integer_seen,
+            );
+        }
         ConditionInput::Predicate(value) => {
             collect_predicate_capture_variables(value, variables, integer_seen)
         }
@@ -3917,6 +3930,19 @@ fn collect_integer_comparison_capture_variables(
         return;
     }
     collect_shared_integer_bitvector_capture_variables(right, variables, integer_seen);
+}
+
+fn collect_machine_predicate_capture_variables(
+    operands: [&OldMachineTerm; 2],
+    variables: &mut BTreeSet<Variable>,
+    integer_seen: &mut SeenTerms,
+) {
+    for operand in operands {
+        collect_bitvector_capture_variables_seen(operand, variables, integer_seen);
+        if crate::instrumentation::checked_collection_exhausted() {
+            return;
+        }
+    }
 }
 
 fn collect_predicate_capture_variables(
@@ -3942,11 +3968,7 @@ fn collect_predicate_capture_variables(
             collect_capture_variables_in_algebraic_term(right, variables, integer_seen);
         }
         crate::kernel::binary_bitvector_condition!(left, right) => {
-            collect_bitvector_capture_variables_seen(left, variables, integer_seen);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_bitvector_capture_variables_seen(right, variables, integer_seen);
+            collect_machine_predicate_capture_variables([left, right], variables, integer_seen)
         }
         OldConditionTerm::Float32(float_condition) | OldConditionTerm::Float64(float_condition) => {
             float_condition.for_each_bitvector_term(|term| {
@@ -5018,6 +5040,13 @@ fn collect_condition_scope_summary(
             ConditionInput::IntegerOperands(operands) => {
                 collect_integer_comparison_scope_summary(operands, summaries)
             }
+            ConditionInput::MachineOperands(operands) => {
+                let written = operands.map(MachineOperandView::written_predicate_operand);
+                collect_machine_predicate_scope_summary(
+                    written.each_ref().map(|operand| operand.as_ref()),
+                    summaries,
+                )
+            }
             ConditionInput::Predicate(value) => collect_predicate_scope_summary(value, summaries),
             ConditionInput::Argument(value) => collect_scope_summary_in_argument(value, summaries),
         });
@@ -5038,6 +5067,18 @@ fn collect_integer_comparison_scope_summary(
         return IntegerScopeSummary::default();
     }
     summary.merge(collect_integer_scope_summary_shared(right, summaries));
+    summary
+}
+
+fn collect_machine_predicate_scope_summary(
+    [left, right]: [&OldMachineTerm; 2],
+    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+) -> IntegerScopeSummary {
+    let mut summary = collect_bitvector_scope_summary(left, summaries);
+    if crate::instrumentation::checked_collection_exhausted() {
+        return IntegerScopeSummary::default();
+    }
+    summary.merge(collect_bitvector_scope_summary(right, summaries));
     summary
 }
 
@@ -5066,12 +5107,7 @@ fn collect_predicate_scope_summary(
             summary
         }
         crate::kernel::binary_bitvector_condition!(left, right) => {
-            let mut summary = collect_bitvector_scope_summary(left, summaries);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return IntegerScopeSummary::default();
-            }
-            summary.merge(collect_bitvector_scope_summary(right, summaries));
-            summary
+            collect_machine_predicate_scope_summary([left, right], summaries)
         }
         OldConditionTerm::Float32(condition) | OldConditionTerm::Float64(condition) => {
             let mut summary = IntegerScopeSummary::default();
@@ -5694,6 +5730,15 @@ fn collect_condition_binder_variables(
             bitvector_variables,
             integer_seen,
         ),
+        ConditionInput::MachineOperands(operands) => {
+            let written = operands.map(MachineOperandView::written_predicate_operand);
+            collect_machine_predicate_binder_variables(
+                written.each_ref().map(|operand| operand.as_ref()),
+                integer_variables,
+                bitvector_variables,
+                integer_seen,
+            );
+        }
         ConditionInput::Predicate(value) => collect_predicate_binder_variables(
             value,
             integer_variables,
@@ -5730,6 +5775,25 @@ fn collect_integer_comparison_binder_variables(
         bitvector_variables,
         integer_seen,
     );
+}
+
+fn collect_machine_predicate_binder_variables(
+    operands: [&OldMachineTerm; 2],
+    integer_variables: &mut BTreeSet<Variable>,
+    bitvector_variables: &mut BTreeSet<Variable>,
+    integer_seen: &mut SeenTerms,
+) {
+    for operand in operands {
+        collect_bitvector_binder_variables_seen(
+            operand,
+            integer_variables,
+            bitvector_variables,
+            integer_seen,
+        );
+        if crate::instrumentation::checked_collection_exhausted() {
+            return;
+        }
+    }
 }
 
 fn collect_predicate_binder_variables(
@@ -5776,17 +5840,8 @@ fn collect_predicate_binder_variables(
             );
         }
         crate::kernel::binary_bitvector_condition!(left, right) => {
-            collect_bitvector_binder_variables_seen(
-                left,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_bitvector_binder_variables_seen(
-                right,
+            collect_machine_predicate_binder_variables(
+                [left, right],
                 integer_variables,
                 bitvector_variables,
                 integer_seen,
@@ -7476,6 +7531,31 @@ mod shared_machine_collector_tests;
 #[cfg(test)]
 mod shared_read_walker_tests {
     use super::*;
+
+    #[test]
+    fn checked_walk_visits_stored_overflow_operands_in_written_order() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let operands = [Variable(994125), Variable(994126)].map(|variable| {
+            KernelTerm::variable(KernelType::Program(format.program_type()), variable)
+        });
+        let condition = StoredConditionTerm::written_overflow(
+            format,
+            crate::kernel::OverflowOperation::Subtract,
+            operands.each_ref().map(MachineOperandView::Shared),
+        );
+        let mut visited = Vec::new();
+        assert!(visit_checked_condition_inputs(
+            condition.operand_view(),
+            |input| {
+                let ConditionInput::MachineOperands(sides) = input else {
+                    panic!("expected two stored overflow operands");
+                };
+                visited.extend(sides.map(|side| *side.variable().unwrap()));
+            }
+        ));
+        assert_eq!(visited, [Variable(994125), Variable(994126)]);
+    }
 
     #[test]
     fn scope_walk_visits_retained_integer_comparison_operands_in_written_order() {

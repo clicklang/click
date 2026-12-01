@@ -740,6 +740,11 @@ signed-add matching can commute the operands and cite the original premise.
 Exact memory resolution preserves the written order and truth value.
 [PR 4857](https://github.com/clicklang/click/pull/4857)
 
+Cited rewriting now retains the stored overflow predicate and written
+operand order. It derives guard truth from the supplied premises and
+substitutes the exact selected read.
+[PR 4858](https://github.com/clicklang/click/pull/4858)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

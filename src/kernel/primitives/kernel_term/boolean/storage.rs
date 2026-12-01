@@ -97,7 +97,9 @@ impl KernelTerm {
         if self.ty() == &KernelType::Bool
             && matches!(
                 self.node(),
-                KernelTermNode::Variable(_) | KernelTermNode::BoolLiteral(_)
+                KernelTermNode::Variable(_)
+                    | KernelTermNode::BoolLiteral(_)
+                    | KernelTermNode::BoolOverflow { .. }
             )
         {
             return StoredConditionTerm::from_root(self.clone());
