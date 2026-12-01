@@ -16,8 +16,10 @@ fn separation_names_loaded_pointer_fields_at_their_declared_type() {
         let parameters = [function.parameters()[0].clone()];
         let base = Address::symbolic(Variable(997101));
         let memory = SymbolicMemory::new();
-        let loaded =
-            Address::canonical_loaded_value(&crate::kernel::intern_memory_ref(&memory), &base);
+        let loaded = Address::canonical_loaded_value(
+            &crate::kernel::ProgramPoint::starting_at(&memory),
+            &base,
+        );
         let other = Address::symbolic(Variable(997102));
         let arguments = [ProgramExpression::Value(ProgramValue::pointer(
             base.clone(),

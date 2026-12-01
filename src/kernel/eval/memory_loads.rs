@@ -6918,13 +6918,14 @@ mod tests {
             cell.clone().offset_by_bytes(4),
             ProgramValue::UInt32(0u32.into()),
         );
-        let canonical_read =
-            |memory: &SharedMemory, cell: &Address| Address::canonical_read(memory, None, cell);
+        let canonical_read = |at: &ProgramPoint, cell: &Address| {
+            Address::canonical_read(at.shared_memory(), Some(at), cell)
+        };
         for read in [
-            &canonical_read as &dyn Fn(&SharedMemory, &Address) -> Address,
+            &canonical_read as &dyn Fn(&ProgramPoint, &Address) -> Address,
             &Address::canonical_loaded_value,
         ] {
-            let read = |memory: &SymbolicMemory| read(&intern_memory_ref(memory), &cell);
+            let read = |memory: &SymbolicMemory| read(&ProgramPoint::starting_at(memory), &cell);
             assert_eq!(
                 read(&before),
                 read(&observed),

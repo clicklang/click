@@ -4400,9 +4400,10 @@ impl Address {
         )
     }
 
-    /// The pointer read of `address` in `memory`, named at the canonical
-    /// read of that cell, as a direct lowering of the same place names it.
-    pub(crate) fn canonical_loaded_value(memory: &SharedMemory, address: &Address) -> Self {
+    /// The pointer read of `address` at `at`, named at the canonical read of
+    /// that cell, as a direct lowering of the same place names it.
+    pub(crate) fn canonical_loaded_value(at: &ProgramPoint, address: &Address) -> Self {
+        let memory = at.shared_memory();
         // A cell holding a complete stored pointer reads as that pointer.
         if let Some(ProgramValue::Pointer(stored)) = memory.memory().known_value(address) {
             return stored.address().clone();
@@ -4412,12 +4413,10 @@ impl Address {
             address,
             crate::kernel::C_POINTER_BYTE_WIDTH,
         );
-        // Its one caller holds a state, not a point: a read built here
-        // records no site.
-        let read = crate::kernel::legacy_pointer_word_read(memory, None, address);
+        let read = crate::kernel::legacy_pointer_word_read(memory, Some(at), address);
         match canonical_pointer_read(&read) {
             Some(named) => named_pointer_read(named),
-            None => Self::loaded_value(memory, address),
+            None => Self::loaded_value_at(at, address),
         }
     }
 

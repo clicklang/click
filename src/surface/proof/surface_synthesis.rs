@@ -8123,7 +8123,8 @@ fn pointer_read_address_in_state(pointer: &Address, state: &ExecutionState) -> O
             // A retained read always names its exact defining state,
             // including a post-store read whose canonical value is now known.
             (memory == read.defining_memory
-                || Address::canonical_loaded_value(&memory, &read.defining_address) == *pointer)
+                || Address::canonical_loaded_value(&state.program_point(), &read.defining_address)
+                    == *pointer)
                 .then_some(read.defining_address)
         }
         _ => None,

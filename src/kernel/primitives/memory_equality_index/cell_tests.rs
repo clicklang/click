@@ -1228,7 +1228,7 @@ fn remove_suppliers_with_late_read_definition(register_query: bool) {
     let _session = crate::kernel::VerificationSession::enter();
     let name = |memory: &SharedMemory, address: &Address| {
         crate::kernel::memory_history::canonical_value_load_memory(memory, address, 8);
-        Address::canonical_loaded_value(memory, address)
+        Address::canonical_loaded_value(&ProgramPoint::starting_at(memory.memory()), address)
     };
     let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
     let unrelated = Address::new(AddressBase::Heap(989_800), AddressOffset::constant(0));
