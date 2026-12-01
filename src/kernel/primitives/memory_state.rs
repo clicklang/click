@@ -676,15 +676,14 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         "beq(",
                         arguments.clone().map(HavocIdentityTask::SharedCondition),
                     );
-                } else if let Some((format, operation, operands)) = view.overflow() {
-                    use crate::kernel::{KernelTermExport, MachineOperandView};
-                    let [left, right] = operands.map(|operand| match operand {
-                        MachineOperandView::Old(term) => term.clone(),
-                        MachineOperandView::Shared(root) => {
-                            KernelTermExport::condition_machine_operand(root)
-                                .expect("written overflow operand")
-                        }
-                    });
+                } else if let Some((format, operation, operands)) = root
+                    .cached_condition_output()
+                    .map(BooleanOperandView::Native)
+                    .unwrap_or(view)
+                    .overflow()
+                {
+                    let [left, right] =
+                        operands.map(|operand| operand.written_predicate_operand().into_owned());
                     push_havoc_comparison(
                         &mut identity,
                         &mut tasks,
