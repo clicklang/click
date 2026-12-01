@@ -21,6 +21,10 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExecutionValuePath>> {
     match expression {
+        ProgramExpression::FloatNegate(operand) => {
+            budget.consume_expression_step()?;
+            return float_negate_paths(state, operand, assumptions, budget);
+        }
         ProgramExpression::EnumConstruct {
             enum_type,
             variant,
@@ -380,16 +384,13 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
                 continue;
             }
             if matches!(expression, ProgramExpression::Negate(_))
-                && matches!(
-                    right_value.program_type(),
-                    ProgramType::Float32 | ProgramType::Float64
-                )
+                && let Some(operand) = right_value.float()
             {
-                paths.extend(
-                    apply_program_float_negate(right_value.into_native(), facts, obligations)
-                        .into_iter()
-                        .map(Into::into),
-                );
+                paths.push(ExecutionValuePath {
+                    outcome: ExpressionOutcome::Value(operand.evaluated_negate().into()),
+                    facts,
+                    obligations,
+                });
                 continue;
             }
             let Binary::Machine(op) = operation else {
@@ -640,11 +641,40 @@ fn refuse_freed_pointer(
     }
 }
 
+pub(super) fn float_negate_paths(
+    state: &ExecutionState,
+    operand: &ProgramExpression,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<ExecutionValuePath>> {
+    let mut paths = evaluate_expression_value_paths(state, operand, assumptions, budget)?;
+    for path in &mut paths {
+        if let ExpressionOutcome::Value(value) = &path.outcome {
+            path.outcome = value
+                .float()
+                .map(|operand| ExpressionOutcome::Value(operand.evaluated_negate().into()))
+                .unwrap_or(ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch));
+        }
+    }
+    budget.check_path_width(paths.len())?;
+    Ok(paths)
+}
+
 fn retained_binary(
     op: Op,
     left: &ExecutionValue,
     right: &ExecutionValue,
 ) -> Option<ExecutionValue> {
+    if let (Some(left), Some(right)) = (left.float(), right.float()) {
+        let operator = match op {
+            Op::Add => FloatBinaryOperator::Add,
+            Op::Subtract => FloatBinaryOperator::Subtract,
+            Op::Multiply => FloatBinaryOperator::Multiply,
+            Op::Divide => FloatBinaryOperator::Divide,
+            _ => return None,
+        };
+        return left.evaluated_binary(operator, right).map(Into::into);
+    }
     if !matches!(
         op,
         Op::Add | Op::Subtract | Op::Multiply | Op::BitwiseAnd | Op::BitwiseOr | Op::BitwiseXor
@@ -1042,6 +1072,55 @@ mod tests {
         )
         .unwrap()
     }
+    #[test]
+    fn retained_float_arithmetic_keeps_written_children_through_both_negations() {
+        use crate::kernel::{FloatOperandView, KernelFloatType, KernelTermExport, KernelTermNode};
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let variable =
+                |v| ProgramExpression::Value(format.value(OldMachineTerm::Variable(Variable(v))));
+            for negate in [ProgramExpression::FloatNegate, ProgramExpression::Negate] {
+                let expression = negate(Box::new(ProgramExpression::Subtract(
+                    Box::new(variable(10993901)),
+                    Box::new(variable(10993902)),
+                )));
+                let exports = KernelTermExport::float_export_count();
+                let paths = evaluate(&expression);
+                let [
+                    ExpressionPath {
+                        outcome: ExpressionOutcome::Value(ExecutionValue::Shared(root)),
+                        ..
+                    },
+                ] = paths.as_slice()
+                else {
+                    panic!("expected one retained float result");
+                };
+                let KernelTermNode::FloatNegate { operand } = root.node() else {
+                    panic!("expected negation");
+                };
+                let KernelTermNode::FloatBinary {
+                    operator,
+                    arguments,
+                } = operand.node()
+                else {
+                    panic!("expected subtraction");
+                };
+                assert_eq!(*operator, FloatBinaryOperator::Subtract);
+                assert_eq!(
+                    arguments
+                        .each_ref()
+                        .map(|arg| FloatOperandView::from_shared(arg).unwrap().variable()),
+                    [Some(Variable(10993901)), Some(Variable(10993902))]
+                );
+                assert_eq!(
+                    FloatOperandView::from_shared(root).unwrap().format(),
+                    format
+                );
+                assert_eq!(KernelTermExport::float_export_count(), exports);
+            }
+        }
+    }
+
     #[test]
     fn retained_execution_unsigned_operators_match_native_roots() {
         for format in [MachineIntegerType::UInt32, MachineIntegerType::UInt64] {

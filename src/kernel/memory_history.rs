@@ -6543,7 +6543,7 @@ fn transport_float_predicate(
     let mut import = KernelTermImport::for_exact_field_inputs();
     predicate.try_rewrite(|operand| {
         if operand.literal().is_some() || operand.is_call() {
-            return Some(operand.predicate_operand());
+            return Some(operand.retained_operand());
         }
         let mapped =
             transport_framed_atomic_bitvector(operand.written_operand()?, after, assumptions)?;

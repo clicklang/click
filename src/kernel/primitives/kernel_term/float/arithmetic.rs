@@ -32,7 +32,60 @@ impl KernelTerm {
     }
 }
 
+impl KernelFloatType {
+    fn arithmetic_literal(self, bits: u64) -> KernelTerm {
+        let carrier = match self {
+            Self::Float32 => MachineIntegerType::Int32,
+            Self::Float64 => MachineIntegerType::UInt64,
+        };
+        KernelTerm::intern(
+            KernelType::Program(self.program_type()),
+            KernelTermNode::FloatLiteral {
+                carrier,
+                bits: u128::from(bits),
+            },
+        )
+    }
+
+    fn sign_bit(self) -> u64 {
+        match self {
+            Self::Float32 => 1 << 31,
+            Self::Float64 => 1 << 63,
+        }
+    }
+}
+
 impl<'a> FloatOperandView<'a> {
+    pub(in crate::kernel) fn evaluated_negate(self) -> KernelTerm {
+        let format = self.format();
+        if let Some(bits) = self.constant_bits() {
+            return format.arithmetic_literal(bits ^ format.sign_bit());
+        }
+        KernelTerm::float_negate(format, self.retained_operand()).expect("float operand width")
+    }
+
+    pub(in crate::kernel) fn evaluated_binary(
+        self,
+        operator: FloatBinaryOperator,
+        right: Self,
+    ) -> Option<KernelTerm> {
+        let format = self.format();
+        if right.format() != format {
+            return None;
+        }
+        if let Some((left, right)) = self.constant_bits().zip(right.constant_bits()) {
+            return Some(
+                format.arithmetic_literal(float_binary_bits_at(format, left, right, operator)),
+            );
+        }
+        KernelTerm::float_binary(
+            format,
+            operator,
+            [self.retained_operand(), right.retained_operand()],
+        )
+        .ok()
+    }
+
     /// The native conversion producer's literal reading, without exporting a
     /// shared arithmetic prefix. Numeric operations reuse the same bit helpers.
     pub(crate) fn constant_bits(self) -> Option<u64> {
@@ -119,10 +172,7 @@ impl<'a> FloatOperandView<'a> {
                     }
                 }
                 Task::Negate(root, operand) => {
-                    let sign = match FloatOperandView::Shared(root).format() {
-                        KernelFloatType::Float32 => 0x8000_0000,
-                        KernelFloatType::Float64 => 0x8000_0000_0000_0000,
-                    };
+                    let sign = FloatOperandView::Shared(root).format().sign_bit();
                     values.insert(root.id(), values[&operand.id()].map(|bits| bits ^ sign));
                 }
                 Task::BinaryLeft(root, operator, arguments) => {

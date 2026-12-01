@@ -4973,7 +4973,7 @@ pub(super) fn finite_float_reflexivity_premise(result: &Proposition) -> Option<P
             true,
         ));
     }
-    finite_float_requirement(format, operand.predicate_operand())
+    finite_float_requirement(format, operand.retained_operand())
 }
 
 #[cfg(test)]

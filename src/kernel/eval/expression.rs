@@ -1426,7 +1426,10 @@ pub(super) fn evaluate_native_expression_paths(
             evaluate_program_negate_paths(state, expression, assumptions, budget)?
         }
         ProgramExpression::FloatNegate(expression) => {
-            evaluate_program_float_negate_paths(state, expression, assumptions, budget)?
+            super::retained_expression::float_negate_paths(state, expression, assumptions, budget)?
+                .into_iter()
+                .map(ExpressionPath::into_native)
+                .collect()
         }
         ProgramExpression::EnumConstruct {
             enum_type,
@@ -2413,44 +2416,6 @@ fn evaluate_program_float_classification_paths(
                 obligations: path.obligations,
             }),
         }
-    }
-    budget.check_path_width(paths.len())?;
-    Ok(paths)
-}
-
-fn evaluate_program_float_negate_paths(
-    state: &ExecutionState,
-    expression: &ProgramExpression,
-    assumptions: &PureFactContext,
-    budget: &mut ExecutionBudget,
-) -> ExecutionResult<Vec<ExpressionPath>> {
-    let mut paths = Vec::new();
-    for path in evaluate_program_expression_paths(state, expression, assumptions, budget)? {
-        let ExpressionPath {
-            outcome,
-            facts,
-            obligations,
-        } = path;
-        let outcome = match outcome {
-            ExpressionOutcome::Value(ProgramValue::Float32(value)) => ExpressionOutcome::Value(
-                ProgramValue::Float32(OldMachineTerm::float32_negate(value)),
-            ),
-            ExpressionOutcome::Value(ProgramValue::Float64(value)) => ExpressionOutcome::Value(
-                ProgramValue::Float64(OldMachineTerm::float64_negate(value)),
-            ),
-            ExpressionOutcome::Value(_) => {
-                ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
-            }
-            ExpressionOutcome::UndefinedBehavior(error) => {
-                ExpressionOutcome::UndefinedBehavior(error)
-            }
-            ExpressionOutcome::RuntimeError(error) => ExpressionOutcome::RuntimeError(error),
-        };
-        paths.push(ExpressionPath {
-            outcome,
-            facts,
-            obligations,
-        });
     }
     budget.check_path_width(paths.len())?;
     Ok(paths)

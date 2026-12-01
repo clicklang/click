@@ -53,6 +53,15 @@ pub(crate) enum FloatOperandView<'a> {
     Shared(&'a KernelTerm),
 }
 impl<'a> FloatOperandView<'a> {
+    pub(in crate::kernel) fn retained_operand(self) -> KernelTerm {
+        match self {
+            Self::Native(format, term) => {
+                KernelTermImport::for_exact_field_inputs().float(format, term)
+            }
+            Self::Shared(root) => root.clone(),
+        }
+    }
+
     pub(crate) fn from_value(value: &'a ProgramValue) -> Option<Self> {
         match value {
             ProgramValue::Float32(term) => Some(Self::Native(KernelFloatType::Float32, term)),

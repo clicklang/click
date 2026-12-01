@@ -6931,7 +6931,7 @@ impl<'a> TermRewrite<'a> {
                 return None;
             }
             Some(if !operand_changed && &mapped == written {
-                operand.predicate_operand()
+                operand.retained_operand()
             } else {
                 import.float(operand.format(), &mapped)
             })
