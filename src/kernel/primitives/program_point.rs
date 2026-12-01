@@ -15,10 +15,11 @@ use crate::kernel::MachineIntegerType;
 use crate::persistent::{PersistentMap, PersistentSet};
 
 use super::cell_version_intervals::CellVersionIntervals;
+#[cfg(test)]
+use super::intern_memory;
 use super::{
     Address, AddressBase, AddressOffset, LoadKind, MemoryDerivation, MemoryRange, OldMachineTerm,
-    ProgramType, ProgramValue, SharedMemory, StoredMemoryValue, SymbolicMemory, intern_memory,
-    intern_memory_ref,
+    ProgramType, ProgramValue, SharedMemory, StoredMemoryValue, SymbolicMemory, intern_memory_ref,
 };
 use crate::kernel::{OffsetTree, OffsetView};
 
@@ -1891,8 +1892,10 @@ impl ProgramPoint {
         }
     }
 
-    /// The point a `SymbolicMemory` value stands at, interning it first. Callers
-    /// that already hold an interned state use [`ProgramPoint::at`].
+    /// A memory-only point for a bare `SymbolicMemory` value. Only tests
+    /// still build one; they move to real points or are deleted, and then
+    /// this goes.
+    #[cfg(test)]
     pub(crate) fn of_memory(memory: &SymbolicMemory) -> Self {
         Self::unplaced(&intern_memory(memory.clone()))
     }

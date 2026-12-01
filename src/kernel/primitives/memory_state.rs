@@ -3839,6 +3839,15 @@ fn external_argument_offset_derives_from(base: &Address, pointer: &Address) -> b
     contains_base_offset(&pointer.offset, &base.offset)
 }
 
+/// The points an array copy reads its source at: `site`, where the copy
+/// runs, and `naming`, when present, a point whose versions may name the
+/// source cells.
+#[derive(Clone, Copy)]
+pub(in crate::kernel) struct ArrayCopyRead<'a> {
+    pub(in crate::kernel) naming: Option<&'a ProgramPoint>,
+    pub(in crate::kernel) site: &'a ProgramPoint,
+}
+
 impl SymbolicMemory {
     pub fn new() -> Self {
         Self::default()
@@ -6455,6 +6464,11 @@ impl SymbolicMemory {
         fresh: bool,
         assumptions: &PureFactContext,
     ) -> Result<Self, RuntimeError> {
+        let site = ProgramPoint::starting_at(&self);
+        let copy_read = copy.then_some(ArrayCopyRead {
+            naming: None,
+            site: &site,
+        });
         self.write_scalar_array_region_at(
             base,
             element_type,
@@ -6463,7 +6477,7 @@ impl SymbolicMemory {
             copy,
             fresh,
             assumptions,
-            None,
+            copy_read,
         )
     }
 
@@ -6477,7 +6491,7 @@ impl SymbolicMemory {
         copy: bool,
         fresh: bool,
         assumptions: &PureFactContext,
-        copy_source: Option<&ProgramPoint>,
+        copy_read: Option<ArrayCopyRead<'_>>,
     ) -> Result<Self, RuntimeError> {
         let bytes = count
             .checked_mul(element_type.byte_width())
@@ -6497,7 +6511,7 @@ impl SymbolicMemory {
                 copy,
                 fresh,
                 assumptions,
-                copy_source,
+                copy_read,
             );
         }
         let valid_region = |pointer: &Address| {
@@ -6661,7 +6675,7 @@ impl SymbolicMemory {
                     copy,
                     fresh,
                     assumptions,
-                    copy_source,
+                    copy_read,
                 );
             }
         } else {
@@ -6722,6 +6736,11 @@ impl SymbolicMemory {
         fresh: bool,
         assumptions: &PureFactContext,
     ) -> Result<Self, RuntimeError> {
+        let site = ProgramPoint::starting_at(&self);
+        let copy_read = copy.then_some(ArrayCopyRead {
+            naming: None,
+            site: &site,
+        });
         self.write_scalar_array_state_at(
             base,
             element,
@@ -6730,7 +6749,7 @@ impl SymbolicMemory {
             copy,
             fresh,
             assumptions,
-            None,
+            copy_read,
         )
     }
 
@@ -6744,7 +6763,7 @@ impl SymbolicMemory {
         copy: bool,
         fresh: bool,
         assumptions: &PureFactContext,
-        copy_source: Option<&ProgramPoint>,
+        copy_read: Option<ArrayCopyRead<'_>>,
     ) -> Result<Self, RuntimeError> {
         let bytes = count
             .checked_mul(element.byte_width())
@@ -6908,10 +6927,14 @@ impl SymbolicMemory {
                 ));
             }
             if represented != IndexIntervals::full(count) {
-                let source = copy_source
+                let read = copy_read.expect("an array copy names the point it reads at");
+                let source = read
+                    .naming
                     .filter(|point| point.has_certified_read_view())
                     .cloned()
-                    .unwrap_or_else(|| ProgramPoint::of_memory(&self));
+                    .unwrap_or_else(|| {
+                        ProgramPoint::read_at(&super::intern_memory_ref(&self), read.site)
+                    });
                 captured_runs.push(CellRun::new_at(
                     base.clone(),
                     element.byte_width(),
