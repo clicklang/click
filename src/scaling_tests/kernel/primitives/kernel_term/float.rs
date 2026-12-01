@@ -126,14 +126,8 @@ fn float_arithmetic_machine_boundaries_reuse_the_typed_operands() {
                     KernelTermExport::float(&root).unwrap()
                 });
             assert_eq!(exported, format.value(native));
-            assert!(
-                import_work <= 4,
-                "size={size}, work={import_work}"
-            );
-            assert!(
-                export_work <= 4,
-                "size={size}, work={export_work}"
-            );
+            assert!(import_work <= 4, "size={size}, work={import_work}");
+            assert!(export_work <= 4, "size={size}, work={export_work}");
             assert!(root.0.machine_leaf.0.get().is_none());
         }
     }
@@ -143,11 +137,14 @@ fn float_arithmetic_machine_boundaries_reuse_the_typed_operands() {
 fn evaluated_float_arithmetic_reuses_symbolic_prefixes() {
     for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut root = KernelTermImport::default().float(format, &OldMachineTerm::Variable(Variable(999958)));
+        let mut root =
+            KernelTermImport::default().float(format, &OldMachineTerm::Variable(Variable(999958)));
         for _ in 0..256 {
             let (next, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let operand = FloatOperandView::Shared(&root);
-                let sum = operand.evaluated_binary(FloatBinaryOperator::Subtract, operand).unwrap();
+                let sum = operand
+                    .evaluated_binary(FloatBinaryOperator::Subtract, operand)
+                    .unwrap();
                 FloatOperandView::Shared(&sum).evaluated_negate()
             });
             assert!(work <= 20, "{format:?}: {work}");
