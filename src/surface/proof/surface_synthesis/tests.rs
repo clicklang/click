@@ -7454,6 +7454,25 @@ fn shared_boolean_raising_preserves_overflow_and_algebraic_spelling() {
         }
     }
     let unsigned = OldMachineTerm::uint32_constant(7);
+    let mixed_bool = crate::kernel::StoredConditionTerm::written_overflow(
+        MachineIntegerType::Int32,
+        OverflowOperation::Add,
+        [&unsigned, &OldMachineTerm::Variable(variable)]
+            .map(crate::kernel::MachineOperandView::Old),
+    );
+    let raised_bool = synthesize_surface_bool(
+        mixed_bool.producer_view(),
+        ParameterBinding::default(),
+        &ExecutionState::new(),
+        &names,
+    );
+    assert!(
+        mixed_bool
+            .root()
+            .unwrap()
+            .cached_condition_output()
+            .is_none()
+    );
     let mixed = Proposition::condition_is(
         OldConditionTerm::Overflows {
             format: MachineIntegerType::Int32,
@@ -7465,10 +7484,20 @@ fn shared_boolean_raising_preserves_overflow_and_algebraic_spelling() {
     );
     let expected =
         SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt32(unsigned)));
-    assert!(matches!(
-        synthesize_surface_atomic_proposition(&mixed, ParameterBinding::default(), &ExecutionState::new(), &names),
-        Some(SyntaxProposition::Defined { expression: SyntaxTerm::Add(left, _) }) if *left == expected
-    ));
+    let defined = synthesize_surface_atomic_proposition(
+        &mixed,
+        ParameterBinding::default(),
+        &ExecutionState::new(),
+        &names,
+    )
+    .expect("written definedness");
+    assert!(
+        matches!(&defined, SyntaxProposition::Defined { expression: SyntaxTerm::Add(left, _) } if **left == expected)
+    );
+    assert_eq!(
+        raised_bool,
+        Some(proposition_bool_value(SyntaxProposition::Not(Box::new(defined))).unwrap())
+    );
     let mut constructor =
         KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
     constructor.node = AlgebraicTermNode::Constructor {

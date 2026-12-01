@@ -2281,6 +2281,14 @@ fn memory_blind_condition_fingerprint(view: BooleanOperandView<'_>) -> u64 {
             } else if let Some(value) = leaf.constant() {
                 3u8.hash(&mut hasher);
                 value.hash(&mut hasher);
+            } else if let Some((operator, operands)) = leaf.machine_predicate() {
+                // The shape distinguishes comparisons from overflow guards.
+                // The exact format and operator are checked after lookup.
+                4u8.hash(&mut hasher);
+                operator.is_overflow().hash(&mut hasher);
+                for operand in operands {
+                    hash_memory_blind_bitvector(&operand.written_predicate_operand(), &mut hasher);
+                }
             } else {
                 0u8.hash(&mut hasher);
                 hash_memory_blind_predicate(&leaf.native(), &mut hasher);
@@ -15555,6 +15563,42 @@ mod pointer_index_walk_tests {
         memory_blind_condition_fingerprint(BooleanOperandView::Shared(&repeated));
         assert!(shared.cached_condition_output().is_none());
         assert!(call.cached_condition_output().is_none());
+    }
+
+    #[test]
+    fn memory_blind_machine_guard_fingerprints_keep_kind_and_written_order() {
+        let _session = VerificationSession::enter();
+        let operands = [1007212, 1007213].map(|id| OldMachineTerm::Variable(Variable(id)));
+        let [left, right] = operands.each_ref().map(MachineOperandView::Old);
+        let add = StoredConditionTerm::written_overflow(
+            MachineIntegerType::Int32,
+            OverflowOperation::Add,
+            [left, right],
+        );
+        let subtract = StoredConditionTerm::written_overflow(
+            MachineIntegerType::Int64,
+            OverflowOperation::Subtract,
+            [left, right],
+        );
+        let reversed = StoredConditionTerm::written_overflow(
+            MachineIntegerType::Int32,
+            OverflowOperation::Add,
+            [right, left],
+        );
+        let comparison = StoredConditionTerm::written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [left, right],
+        );
+        let fingerprint = |condition: &StoredConditionTerm| {
+            memory_blind_condition_fingerprint(condition.producer_view())
+        };
+        assert_eq!(fingerprint(&add), fingerprint(&subtract));
+        assert_ne!(fingerprint(&add), fingerprint(&reversed));
+        assert_ne!(fingerprint(&add), fingerprint(&comparison));
+        for field in [add, subtract, reversed, comparison] {
+            assert!(field.root().unwrap().cached_condition_output().is_none());
+        }
     }
 
     #[test]

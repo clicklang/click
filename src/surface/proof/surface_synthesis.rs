@@ -2588,6 +2588,16 @@ fn synthesize_surface_bool(
             bound_variables,
         );
     }
+    if let Some((format, operation, operands)) = view.written_overflow() {
+        return synthesize_written_overflow_bool(
+            format,
+            operation,
+            operands,
+            parameter_binding,
+            state,
+            bound_variables,
+        );
+    }
     let written = view.native();
     let condition = written.as_ref();
     match condition {
@@ -4300,6 +4310,29 @@ fn synthesize_overflow_proposition(
 }
 
 // Keep the temporary proposition out of unrelated recursive term frames.
+#[inline(never)]
+fn synthesize_written_overflow_bool(
+    format: MachineIntegerType,
+    operation: OverflowOperation,
+    operands: [crate::kernel::MachineOperandView<'_>; 2],
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    use crate::kernel::MachineOperandView;
+    let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+    proposition_bool_value(synthesize_overflow_proposition(
+        format,
+        operation,
+        [left.as_ref(), right.as_ref()].map(MachineOperandView::Old),
+        true,
+        parameter_binding,
+        state,
+        bound_variables,
+    )?)
+    .ok()
+}
+
 #[inline(never)]
 fn raise_shared_overflow(
     format: MachineIntegerType,
