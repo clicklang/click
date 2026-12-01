@@ -161,7 +161,6 @@ const BASELINE: &[(&str, Form, usize)] = &[
         Form::UnplacedPoint,
         1,
     ),
-    ("src/kernel/assumptions.rs", Form::UnplacedPoint, 1),
     ("src/kernel/eval/memory_loads.rs", Form::UnplacedPoint, 7),
     ("src/kernel/memory_history.rs", Form::UnplacedPoint, 2),
     ("src/kernel/primitives/load.rs", Form::UnplacedPoint, 1),
@@ -182,11 +181,6 @@ const BASELINE: &[(&str, Form, usize)] = &[
     ),
     (
         "src/kernel/proof/equality_rewrite.rs",
-        Form::UnplacedPoint,
-        1,
-    ),
-    (
-        "src/surface/proof/fixed_state_proofs/path_condition.rs",
         Form::UnplacedPoint,
         1,
     ),

@@ -4520,13 +4520,7 @@ impl PureFactContext {
         }
         // The exact proposition was admitted above. The retained producer
         // binding supplies the read descriptor independently of its spelling.
-        self.file_typed_pointer_read(
-            *variable,
-            memory.shared_memory(),
-            Some(memory),
-            address,
-            value,
-        );
+        self.file_typed_pointer_read(*variable, memory, address, value);
         self
     }
 
@@ -4547,7 +4541,7 @@ impl PureFactContext {
             return None;
         }
         let ((_, address), (retained, source)) = definitions.iter().next()?;
-        (retained == value).then(|| Address::loaded_value(source, address))
+        (retained == value).then(|| Address::loaded_value_at(source, address))
     }
 
     /// Publish a typed read's definition and locally checked source equality.
@@ -4692,14 +4686,17 @@ impl PureFactContext {
         }
     }
 
+    /// File `variable` as the typed pointer read of `address` at `point`,
+    /// the point the read was made at.
     fn file_typed_pointer_read(
         &mut self,
         variable: Variable,
-        memory: &SharedMemory,
-        site: Option<&ProgramPoint>,
+        point: &ProgramPoint,
         address: &Address,
         value: &Address,
     ) {
+        let memory = point.shared_memory();
+        let site = Some(point);
         let key = (memory.arena_id(), address.clone());
         let definitions = self
             .equality_graph
@@ -4711,7 +4708,7 @@ impl PureFactContext {
         if definitions.contains_key(&key) {
             return;
         }
-        let definitions = definitions.with_inserted(key.clone(), (value.clone(), memory.clone()));
+        let definitions = definitions.with_inserted(key.clone(), (value.clone(), point.clone()));
         self.equality_graph.admitted.typed_pointer_read_definitions = self
             .equality_graph
             .admitted
@@ -5214,13 +5211,9 @@ impl PureFactContext {
             };
             if let Some(definitions) = prior_typed_reads.get(variable) {
                 let name = OldMachineTerm::Variable(*variable);
-                for ((_, address), (pointer_value, memory)) in definitions.iter() {
+                for ((_, address), (pointer_value, point)) in definitions.iter() {
                     crate::instrumentation::record_deterministic_work(1);
-                    let read = OldMachineTerm::read_named(
-                        ProgramPoint::unplaced(memory),
-                        address.clone(),
-                        kind,
-                    );
+                    let read = OldMachineTerm::read_named(point.clone(), address.clone(), kind);
                     if self
                         .condition_facts
                         .written_comparison_fact(
@@ -5231,15 +5224,9 @@ impl PureFactContext {
                         )
                         .is_some_and(|(_, value)| value)
                     {
-                        // The filed definition keeps its memory, not the
-                        // point it was read at.
-                        self.file_typed_pointer_read(
-                            *variable,
-                            memory,
-                            None,
-                            address,
-                            pointer_value,
-                        );
+                        // The filed definition keeps the point it was read
+                        // at.
+                        self.file_typed_pointer_read(*variable, point, address, pointer_value);
                     }
                 }
             }
