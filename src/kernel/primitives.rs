@@ -1446,7 +1446,7 @@ pub enum OldConditionTerm {
     /// words. Equality reads no sign, so an equality is filed at the signed
     /// format of its width, except that an equality of `uint32` values is
     /// filed at `uint32` for presentation; it is the same fact as at `int32`
-    /// (rule K6, [`OldConditionTerm::fact_format`]). A narrow value's word is its canonical extension,
+    /// (rule K6, [`CompareRelation::fact_format`]). A narrow value's word is its canonical extension,
     /// which the `int32` order compares exactly, so a narrow comparison is
     /// filed at `int32` (`design/machine-integers.md`, "One condition
     /// family").
@@ -1641,87 +1641,35 @@ fn comparison_identity<'a>(
 ) -> (MachineIntegerType, ComparisonSide<'a>, ComparisonSide<'a>) {
     #[cfg(test)]
     COMPARISON_IDENTITY_VISITS.with(|visits| visits.set(visits.get() + 1));
-    let format = OldConditionTerm::fact_format(format, relation);
-    let bits = format.format().bits();
-    let (left, right) = if relation == CompareRelation::Equal && bits == 32 {
-        (left.sign_cast32_bits(), right.sign_cast32_bits())
-    } else {
-        (left, right)
-    };
-    // A 32-bit equality's constant side, of either spelling, as its bits.
-    let side = |term: &'a OldMachineTerm| match term.constant32() {
-        Some(bits) if relation == CompareRelation::Equal && format == MachineIntegerType::Int32 => {
-            ComparisonSide::Value(i128::from(bits as i32))
+    use crate::kernel::machine_integer::comparison::{FactOperand, fact_operand_identity_with};
+    let (format, sides) = fact_operand_identity_with(
+        format,
+        relation,
+        [left, right].map(MachineOperandView::Old),
+        |term| term.literal().and_then(|literal| literal.constant32()),
+    );
+    let [left, right] = sides.map(|side| match side {
+        FactOperand::Term(MachineOperandView::Old(term)) => ComparisonSide::Term(term),
+        FactOperand::Value(value) => ComparisonSide::Value(value),
+        FactOperand::Term(MachineOperandView::Shared(_)) => {
+            unreachable!("native comparison operands have native children")
         }
-        _ => ComparisonSide::Term(term),
-    };
-    if bits < 32 {
-        let side = |term: &'a OldMachineTerm| match term {
-            native_constant!(constant_format, bits) if *constant_format == format => {
-                MachineIntegerConstant::from_term_bits(format.format(), *bits)
-                    .to_i128()
-                    .map_or(ComparisonSide::Term(term), ComparisonSide::Value)
-            }
-            _ => ComparisonSide::Term(term),
-        };
-        return (format, side(left), side(right));
-    }
-    if format == MachineIntegerType::Int32 {
-        let source = left
-            .narrow_widening32_operand()
-            .or_else(|| right.narrow_widening32_operand())
-            .map(|(source, _)| source);
-        if let Some(source) = source {
-            let (low, high) = {
-                let narrow = source.format();
-                let bits = narrow.bits();
-                if narrow.is_signed() {
-                    (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)
-                } else {
-                    (0, (1i128 << bits) - 1)
-                }
-            };
-            let side = |term: &'a OldMachineTerm| match term {
-                bits32_constant!(value) if relation == CompareRelation::Equal => {
-                    let value = i128::from(constant_u32(*value) as i32);
-                    (low <= value && value <= high).then_some(ComparisonSide::Value(value))
-                }
-                int32_constant!(value) => {
-                    let value = i128::from(constant_u32(*value) as i32);
-                    (low <= value && value <= high).then_some(ComparisonSide::Value(value))
-                }
-                term => match term.narrow_widening32_operand() {
-                    Some((operand_source, operand)) if operand_source == source => {
-                        Some(ComparisonSide::Term(operand))
-                    }
-                    _ => None,
-                },
-            };
-            if let (Some(left), Some(right)) = (side(left), side(right)) {
-                return (source, left, right);
-            }
-        }
-    }
-    (format, side(left), side(right))
+    });
+    (format, left, right)
 }
 
-impl OldConditionTerm {
-    /// The format a comparison is identified at as a fact: a 32-bit
-    /// equality at `int32` whichever signedness it is written at (rule K6,
-    /// a lookup-level equivalence; [`comparison_identity`] also reads its
-    /// sides through σ); every other comparison at its own format. The
-    /// term keeps the format it is written at.
-    pub(crate) fn fact_format(
-        format: MachineIntegerType,
-        relation: CompareRelation,
-    ) -> MachineIntegerType {
-        if relation == CompareRelation::Equal && format == MachineIntegerType::UInt32 {
+impl CompareRelation {
+    /// A 32-bit equality compares the word bits at either signedness.
+    pub(crate) fn fact_format(self, format: MachineIntegerType) -> MachineIntegerType {
+        if self == Self::Equal && format == MachineIntegerType::UInt32 {
             MachineIntegerType::Int32
         } else {
             format
         }
     }
+}
 
+impl OldConditionTerm {
     fn identity(&self) -> ConditionIdentity<'_> {
         use ConditionIdentity as I;
         match self {

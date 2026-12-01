@@ -4,6 +4,7 @@
 //! have the same truth.
 
 mod fact_identity;
+pub(in crate::kernel) use fact_identity::fact_operand_identity_with;
 pub(crate) use fact_identity::{FactOperand, fact_operand_identity};
 
 use super::{Relation, identity, range, representation};

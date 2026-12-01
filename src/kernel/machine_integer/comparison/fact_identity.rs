@@ -3,7 +3,7 @@
 //! stored terms and the comparison's written direction remain unchanged.
 use crate::kernel::{
     CompareRelation, MachineCastSpelling as Encoding, MachineIntegerType,
-    MachineOperandView as View, OldConditionTerm,
+    MachineOperandView as View,
 };
 use crate::kernel::{constant_u32, int32_constant, uint32_constant};
 
@@ -15,9 +15,20 @@ pub(crate) enum FactOperand<'a> {
 pub(crate) fn fact_operand_identity<'a>(
     format: MachineIntegerType,
     relation: CompareRelation,
-    [mut left, mut right]: [View<'a>; 2],
+    operands: [View<'a>; 2],
 ) -> (MachineIntegerType, [FactOperand<'a>; 2]) {
-    let format = OldConditionTerm::fact_format(format, relation);
+    fact_operand_identity_with(format, relation, operands, View::word32_constant)
+}
+
+/// Written keys read only literal words. Proof matching also folds closed
+/// word expressions. The two readers share cast, signedness and widening rules.
+pub(in crate::kernel) fn fact_operand_identity_with<'a>(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    [mut left, mut right]: [View<'a>; 2],
+    word32: impl Fn(View<'a>) -> Option<u32>,
+) -> (MachineIntegerType, [FactOperand<'a>; 2]) {
+    let format = relation.fact_format(format);
     if relation == CompareRelation::Equal && format.format().bits() == 32 {
         let peel = |term: View<'a>| match term.cast() {
             Some((Encoding::Generic, source, destination, operand))
@@ -85,7 +96,7 @@ pub(crate) fn fact_operand_identity<'a>(
         // converting or exporting the surrounding operand.
         if relation == CompareRelation::Equal
             && format.format().bits() == 32
-            && let Some(bits) = term.word32_constant()
+            && let Some(bits) = word32(term)
         {
             FactOperand::Value(i128::from(bits as i32))
         } else {
@@ -93,4 +104,38 @@ pub(crate) fn fact_operand_identity<'a>(
         }
     };
     (format, [side(left), side(right)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kernel::primitives::ComparisonSide;
+    use crate::kernel::{MachineBinaryOp, OldConditionTerm, OldMachineTerm, Variable};
+
+    #[test]
+    fn written_equality_keeps_closed_arithmetic_while_fact_matching_reads_its_bits() {
+        let operand = OldMachineTerm::Binary {
+            format: MachineIntegerType::Int32,
+            op: MachineBinaryOp::Add,
+            left: Box::new(OldMachineTerm::constant(2)),
+            right: Box::new(OldMachineTerm::constant(3)),
+        };
+        let variable = OldMachineTerm::Variable(Variable(994713));
+        let condition = OldConditionTerm::Compare {
+            format: MachineIntegerType::UInt32,
+            relation: CompareRelation::Equal,
+            left: Box::new(operand.clone()),
+            right: Box::new(variable.clone()),
+        };
+        let (format, _, left, _) = condition.comparison_fact().unwrap();
+        assert_eq!(format, MachineIntegerType::Int32);
+        assert_eq!(left, ComparisonSide::Term(&operand));
+        let (format, [left, _]) = fact_operand_identity(
+            MachineIntegerType::UInt32,
+            CompareRelation::Equal,
+            [&operand, &variable].map(View::Old),
+        );
+        assert_eq!(format, MachineIntegerType::Int32);
+        assert!(matches!(left, FactOperand::Value(5)));
+    }
 }
