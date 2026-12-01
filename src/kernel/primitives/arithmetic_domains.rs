@@ -212,7 +212,7 @@ impl Proposition {
     }
 }
 
-impl OldConditionTerm {
+impl StoredConditionTerm {
     /// A total representability comparison. The enclosing shift domain checks
     /// the original count; masking here makes the bound itself well-defined
     /// even when that original count is invalid.
