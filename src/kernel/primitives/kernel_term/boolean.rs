@@ -55,6 +55,16 @@ impl std::fmt::Debug for BooleanOperandView<'_> {
                 .field("operands", &operands)
                 .finish();
         }
+        if let Some((format, op, operands)) = self.written_overflow() {
+            let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+            return f
+                .debug_struct("Overflows")
+                .field("format", &format)
+                .field("op", &op)
+                .field("left", left.as_ref())
+                .field("right", right.as_ref())
+                .finish();
+        }
         self.native().fmt(f)
     }
 }
@@ -627,6 +637,22 @@ impl<'a> BooleanOperandView<'a> {
             )),
             _ => None,
         }
+    }
+
+    /// Use the producer's spelling when an exact written output already exists.
+    pub(crate) fn written_overflow(
+        self,
+    ) -> Option<(
+        MachineIntegerType,
+        OverflowOperation,
+        [MachineOperandView<'a>; 2],
+    )> {
+        if let Self::Shared(root) = self
+            && let Some(written) = root.cached_condition_output()
+        {
+            return Self::Native(written).overflow();
+        }
+        self.overflow()
     }
 
     pub(crate) fn comparison(

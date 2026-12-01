@@ -760,6 +760,11 @@ Owned Boolean arguments retain their overflow roots, and checked variable
 walks share their operand reader for overflow and comparison.
 [PR 4861](https://github.com/clicklang/click/pull/4861)
 
+Overflow decisions now read the exact written operands directly. The
+decision memo shares one key across input representations and the final
+read-over-write retry uses the selected memory state.
+[PR 4863](https://github.com/clicklang/click/pull/4863)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

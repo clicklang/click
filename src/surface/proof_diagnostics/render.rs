@@ -15,7 +15,7 @@ use crate::kernel::{
     OldMachineTerm, ProgramValue, Proposition, PureFunctionArgument, Resource, Sort,
     SpecCaptureRefusal, SymbolicMemory, Term, Variable,
 };
-use crate::kernel::{BooleanOperandView, MachineCastSpelling};
+use crate::kernel::{BooleanOperandView, MachineCastSpelling, MachineOperandView};
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{OffsetTree as _, OffsetView};
 use crate::kernel::{
@@ -2279,19 +2279,20 @@ impl Renderer<'_> {
             self.push(")");
             return;
         }
-        let written = view.native();
-        let c = written.as_ref();
         // Definedness of a partial machine operation is the condition a
         // capture or evaluation refusal most often names, so print the
         // operation instead of a placeholder.
+        if let Some((format, operation, operands)) = view.written_overflow() {
+            let [a, b] = operands.map(MachineOperandView::written_predicate_operand);
+            self.overflow_condition_bv(&a, &b, format.name(), operation.program_symbol());
+            return;
+        }
+        let written = view.native();
+        let c = written.as_ref();
         if let Some((operator, a, b)) = c.as_bitvector_comparison() {
             let symbol = operator.program_symbol();
-            if operator.is_overflow() {
-                self.overflow_condition_bv(a, b, operator.operand_type(), symbol);
-            } else {
-                let symbol = if symbol == "==" { "=" } else { symbol };
-                self.binary_condition_bv(a, b, &format!("{} {symbol}", operator.operand_type()));
-            }
+            let symbol = if symbol == "==" { "=" } else { symbol };
+            self.binary_condition_bv(a, b, &format!("{} {symbol}", operator.operand_type()));
             return;
         }
         match c {
@@ -3214,6 +3215,39 @@ mod tests {
 
     fn render_proposition(proposition: &Proposition) -> String {
         render_proposition_labeled(proposition, &mut MemoryStateLabels::ambient())
+    }
+
+    #[test]
+    fn stored_overflow_renders_in_bounded_diagnostics_and_boolean_words() {
+        use crate::kernel::{KernelTerm, OverflowOperation, StoredConditionTerm};
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let root = KernelTerm::boolean_overflow_raw(
+            format,
+            OverflowOperation::Add,
+            [KernelTerm::int32_literal(7), KernelTerm::int32_literal(2)],
+        );
+        let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
+        let old = OldConditionTerm::Overflows {
+            format,
+            op: OverflowOperation::Add,
+            left: Box::new(OldMachineTerm::constant(7)),
+            right: Box::new(OldMachineTerm::constant(2)),
+        };
+        assert_eq!(format!("{stored:#?}"), format!("{old:#?}"));
+        let proposition = Proposition::condition_is(stored.clone(), false);
+        let shown =
+            render_internal_proposition_labeled(&proposition, &mut MemoryStateLabels::ambient());
+        assert!(shown.contains("int32 overflow(7 + 2)"), "{shown}");
+        let word = OldMachineTerm::BoolCast {
+            to: MachineIntegerType::UInt8,
+            value: stored,
+        };
+        assert_eq!(
+            crate::surface::diagnostics::describe_bitvector(&word),
+            "overflow(7 + 2)"
+        );
+        assert!(root.cached_condition_output().is_none());
     }
 
     #[test]

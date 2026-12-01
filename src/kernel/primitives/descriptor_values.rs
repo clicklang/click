@@ -2248,6 +2248,59 @@ mod protocol_value_tests {
     }
 
     #[test]
+    fn nested_overflow_keys_follow_the_written_format_operation_and_operands() {
+        use crate::kernel::execution_value::storage_keys::ConditionStorageKey;
+        let _session = crate::kernel::VerificationSession::enter();
+        let [a, b] = [Variable(10994010), Variable(10994011)].map(OldMachineTerm::Variable);
+        let fields = [
+            (MachineIntegerType::Int32, OverflowOperation::Add, &a, &b),
+            (MachineIntegerType::Int32, OverflowOperation::Add, &b, &a),
+            (
+                MachineIntegerType::Int32,
+                OverflowOperation::Subtract,
+                &a,
+                &b,
+            ),
+            (MachineIntegerType::Int64, OverflowOperation::Add, &a, &b),
+        ]
+        .map(|(format, op, left, right)| OldConditionTerm::Overflows {
+            format,
+            op,
+            left: Box::new(left.clone()),
+            right: Box::new(right.clone()),
+        });
+        let mut import = KernelTermImport::for_exact_field_inputs();
+        let guards = fields.each_ref().map(|field| import.condition(field));
+        let nested = guards.each_ref().map(|guard| {
+            KernelTerm::boolean_if_raw([
+                guard.clone(),
+                KernelTerm::boolean_literal(true),
+                KernelTerm::boolean_literal(false),
+            ])
+        });
+        for (i, field) in fields.iter().enumerate() {
+            let key = guards[i].condition_storage_key();
+            let expected = ConditionStorageKey::native(field);
+            assert_eq!(key, expected);
+            assert_eq!(hash(&key), hash(&expected));
+            for (j, other) in fields.iter().enumerate() {
+                assert_eq!(
+                    BooleanOperandView::Shared(&nested[i])
+                        .cmp_written(BooleanOperandView::Shared(&nested[j])),
+                    field.cmp(other),
+                );
+                assert_eq!(
+                    nested[i]
+                        .condition_storage_key()
+                        .cmp(&nested[j].condition_storage_key()),
+                    field.cmp(other),
+                );
+            }
+            assert!(guards[i].cached_condition_output().is_none());
+        }
+    }
+
+    #[test]
     fn nested_boolean_comparison_keeps_the_overflow_operands() {
         let _session = crate::kernel::VerificationSession::enter();
         let value = OldMachineTerm::Variable(Variable(10994006));
