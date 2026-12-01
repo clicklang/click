@@ -2198,28 +2198,29 @@ impl EqualityGraph {
         &self,
         term: impl Into<MachineOperandView<'a>>,
     ) -> Option<(i64, i64)> {
-        let view = term.into();
-        let selected;
-        let view = match view {
-            MachineOperandView::Old(term) => {
-                selected = exact_read_comparison_input(term);
-                MachineOperandView::Old(&selected)
-            }
-            other => other,
-        };
-        let mut state = self.state.lock().expect("equality graph");
-        let node = match view {
-            MachineOperandView::Old(term) if !state.has_scalar_inputs => {
-                match state.terms.existing_scalar_interval_node(term) {
-                    Some(existing) => existing?,
-                    None => state.terms.int32_class(term),
+        with_graph_machine_operands([term.into()], |[view]| {
+            let selected;
+            let view = match view {
+                MachineOperandView::Old(term) => {
+                    selected = exact_read_comparison_input(term);
+                    MachineOperandView::Old(&selected)
                 }
-            }
-            MachineOperandView::Old(term) => state.terms.int32_class(term),
-            MachineOperandView::Shared(root) => state.terms.shared_int32_class(root),
-        };
-        state.close(Vec::new());
-        state.terms.signed_int32_interval(node)
+                other => other,
+            };
+            let mut state = self.state.lock().expect("equality graph");
+            let node = match view {
+                MachineOperandView::Old(term) if !state.has_scalar_inputs => {
+                    match state.terms.existing_scalar_interval_node(term) {
+                        Some(existing) => existing?,
+                        None => state.terms.int32_class(term),
+                    }
+                }
+                MachineOperandView::Old(term) => state.terms.int32_class(term),
+                MachineOperandView::Shared(root) => state.terms.shared_int32_class(root),
+            };
+            state.close(Vec::new());
+            state.terms.signed_int32_interval(node)
+        })
     }
 
     pub(in crate::kernel) fn add_int32_equality_views(
@@ -2596,16 +2597,18 @@ impl EqualityGraph {
         operands: [MachineOperandView<'_>; 2],
         value: bool,
     ) -> bool {
-        let mut state = self.state.lock().expect("equality graph");
-        if !state.terms.may_know_machine_order(format, relation, value) {
-            return false;
-        }
-        self.register_expression_operands(&mut state, operands, [], []);
-        let known = state
-            .terms
-            .knows_machine_comparison(format, relation, operands, value);
-        state.close(Vec::new());
-        known
+        with_graph_machine_operands(operands, |operands| {
+            let mut state = self.state.lock().expect("equality graph");
+            if !state.terms.may_know_machine_order(format, relation, value) {
+                return false;
+            }
+            self.register_expression_operands(&mut state, operands, [], []);
+            let known = state
+                .terms
+                .knows_machine_comparison(format, relation, operands, value);
+            state.close(Vec::new());
+            known
+        })
     }
 
     pub(in crate::kernel) fn knows_condition(
@@ -3511,7 +3514,7 @@ impl EqualityGraph {
         &self,
         term: crate::kernel::MachineOperandView<'_>,
     ) -> Option<(u64, crate::kernel::assumptions::SignedConstantResolution)> {
-        match term {
+        with_graph_machine_operands([term], |[term]| match term {
             crate::kernel::MachineOperandView::Old(term) => {
                 self.written_scalar_constant_class(term)
             }
@@ -3524,7 +3527,7 @@ impl EqualityGraph {
                     state.terms.scalar_constant_of_class(node),
                 ))
             }
-        }
+        })
     }
 
     /// The constant an atom's class is known to equal, read without
