@@ -6837,20 +6837,21 @@ impl<'a> TermRewrite<'a> {
                 let (op, left, right) = v
                     .as_bitvector_comparison()
                     .expect("every other condition has its own arm");
-                if let BitvectorComparisonOp::Overflows(format, operation) = op {
-                    let left = self.bits(left);
-                    let right = self.bits(right);
-                    return self.finish_condition(StoredConditionTerm::written_overflow(
-                        format,
-                        operation,
-                        [&left, &right].map(MachineOperandView::Old),
-                    ));
+                let (left, right) = (self.bits(left), self.bits(right));
+                match op {
+                    BitvectorComparisonOp::Overflows(format, operation) => {
+                        return self.finish_condition(StoredConditionTerm::written_overflow(
+                            format,
+                            operation,
+                            [&left, &right].map(MachineOperandView::Old),
+                        ));
+                    }
+                    BitvectorComparisonOp::Compare(format, relation) => {
+                        super::equality_rewrite::rebuild_machine_comparison(
+                            format, relation, left, right,
+                        )
+                    }
                 }
-                super::equality_rewrite::rebuild_machine_comparison(
-                    op,
-                    self.bits(left),
-                    self.bits(right),
-                )
             }
         };
         self.finish_condition(StoredConditionTerm::from_native_input(result))

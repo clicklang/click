@@ -5013,11 +5013,28 @@ fn canonical_address(address: &Address) -> Address {
     address.with_offset(canonical_offset_term(&address.offset))
 }
 
+pub(crate) fn canonical_overflow_condition(
+    view: BooleanOperandView<'_>,
+) -> Option<StoredConditionTerm> {
+    let (format, operation, operands) = view.overflow()?;
+    let operands = operands.map(|operand| canonical_term(&operand.written_predicate_operand()));
+    Some(StoredConditionTerm::written_overflow(
+        format,
+        operation,
+        operands
+            .each_ref()
+            .map(crate::kernel::MachineOperandView::Old),
+    ))
+}
+
 /// The canonical form for a condition: every operand takes its
 /// [`canonical_term`] form, so terms that are equal by definition compare
 /// identically. The comparison direction of the canonical model for
 /// whole facts.
 pub(crate) fn canonical_condition(condition: &OldConditionTerm) -> OldConditionTerm {
+    if let Some(overflow) = canonical_overflow_condition(BooleanOperandView::Native(condition)) {
+        return overflow.producer_view().native().into_owned();
+    }
     match condition {
         _ if keeps_written_condition(BooleanOperandView::Native(condition)) => condition.clone(),
         OldConditionTerm::Float32(float_condition) => {
@@ -5038,7 +5055,15 @@ pub(crate) fn canonical_condition(condition: &OldConditionTerm) -> OldConditionT
             let (op, left, right) = condition
                 .as_bitvector_comparison()
                 .expect("every other condition has its own arm");
-            op.build_raw(canonical_term(left), canonical_term(right))
+            let BitvectorComparisonOp::Compare(format, relation) = op else {
+                unreachable!("overflow is canonicalized above");
+            };
+            OldConditionTerm::raw_machine_comparison(
+                format,
+                relation,
+                canonical_term(left),
+                canonical_term(right),
+            )
         }
     }
 }
@@ -5053,23 +5078,8 @@ pub(crate) fn canonical_condition_fact(fact: &Proposition) -> Proposition {
         return fact.clone();
     }
     use crate::kernel::{PointerEquality, StoredConditionTerm};
-    if let Some((format, operation, operands)) = condition.producer_view().overflow() {
-        use crate::kernel::{KernelTermExport, MachineOperandView};
-        let operands = operands.map(|operand| match operand {
-            MachineOperandView::Old(value) => canonical_term(value),
-            MachineOperandView::Shared(root) => canonical_term(
-                &KernelTermExport::condition_machine_operand(root)
-                    .expect("written overflow operand"),
-            ),
-        });
-        return Proposition::condition_is(
-            StoredConditionTerm::written_overflow(
-                format,
-                operation,
-                operands.each_ref().map(MachineOperandView::Old),
-            ),
-            *value,
-        );
+    if let Some(canonical) = canonical_overflow_condition(condition.producer_view()) {
+        return Proposition::condition_is(canonical, *value);
     }
     // Canonicalize the written displacements, keeping the producer's block
     // payload and the raw equality even when both operands become identical.
@@ -5404,7 +5414,11 @@ fn select_scalar_reads_impl(
                             [&left, &right].map(crate::kernel::MachineOperandView::Old),
                         )
                     }
-                    _ => StoredConditionTerm::from_native_input(op.build_raw(left, right)),
+                    BitvectorComparisonOp::Compare(format, relation) => {
+                        StoredConditionTerm::from_native_input(
+                            OldConditionTerm::raw_machine_comparison(format, relation, left, right),
+                        )
+                    }
                 };
                 condition_results.push(condition);
             }

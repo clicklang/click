@@ -558,24 +558,21 @@ impl BitvectorComparisonOp {
             }
         }
     }
+}
 
-    /// Applies the comparison as the bare node, without folding or
-    /// normalization.
-    pub(crate) fn build_raw(self, left: OldMachineTerm, right: OldMachineTerm) -> OldConditionTerm {
-        let (left, right) = (Box::new(left), Box::new(right));
-        match self {
-            Self::Compare(format, relation) => OldConditionTerm::Compare {
-                format,
-                relation,
-                left,
-                right,
-            },
-            Self::Overflows(format, op) => OldConditionTerm::Overflows {
-                format,
-                op,
-                left,
-                right,
-            },
+impl OldConditionTerm {
+    /// Retain the direction and operands of a comparison without folding.
+    pub(crate) fn raw_machine_comparison(
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+    ) -> Self {
+        Self::Compare {
+            format,
+            relation,
+            left: Box::new(left),
+            right: Box::new(right),
         }
     }
 }
@@ -820,12 +817,36 @@ mod tests {
     #[test]
     fn every_comparison_splits_back_from_its_bare_node() {
         for op in comparison_ops() {
-            let node = op.build_raw(variable(1), variable(2));
-            assert_eq!(
-                node.as_bitvector_comparison(),
-                Some((op, &variable(1), &variable(2))),
-                "{op:?}"
-            );
+            let [left, right] = [variable(1), variable(2)];
+            let field = match op {
+                BitvectorComparisonOp::Compare(format, relation) => {
+                    OldConditionTerm::raw_machine_comparison(
+                        format,
+                        relation,
+                        left.clone(),
+                        right.clone(),
+                    )
+                    .into()
+                }
+                BitvectorComparisonOp::Overflows(format, operation) => {
+                    StoredConditionTerm::written_overflow(
+                        format,
+                        operation,
+                        [&left, &right].map(crate::kernel::MachineOperandView::Old),
+                    )
+                }
+            };
+            let (operator, operands) = field.producer_view().machine_predicate().unwrap();
+            assert_eq!(operator, op, "{op:?}");
+            for (written, operand) in [left, right].iter().zip(operands) {
+                assert!(
+                    crate::kernel::machine_operand_syntax_cmp(
+                        crate::kernel::MachineOperandView::Old(written),
+                        operand,
+                    )
+                    .is_eq()
+                );
+            }
         }
         assert_eq!(comparison_ops().len(), 24);
         assert!(

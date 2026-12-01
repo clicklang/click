@@ -7343,9 +7343,17 @@ impl PureFactContext {
         // A load in the question may be spelled as the load itself where
         // the facts name it by its load variable: its canonical form, equal
         // by definition, is asked too.
-        let canonical = || {
+        let decide_canonical = |graph: &crate::kernel::difference_graph::DifferenceGraph| {
+            let written = BooleanOperandView::Native(condition);
+            if let Some(canonical) = crate::kernel::eval::canonical_overflow_condition(written) {
+                return (!canonical.producer_view().syntax_equal(written))
+                    .then(|| graph.decide_stored(&canonical))
+                    .flatten();
+            }
             let canonical = crate::kernel::eval::canonical_condition(condition);
-            (&canonical != condition).then_some(canonical)
+            (&canonical != condition)
+                .then(|| graph.decide(&canonical))
+                .flatten()
         };
         // A pointer comparison the graph leaves open may still be decided
         // unequal by the keyed null-ness and separation indexes
@@ -7369,7 +7377,7 @@ impl PureFactContext {
         if extra.is_empty() {
             return graph
                 .decide(condition)
-                .or_else(|| canonical().and_then(|canonical| graph.decide(&canonical)))
+                .or_else(|| decide_canonical(graph))
                 .or_else(pointer_disequality)
                 .or_else(|| aliased_operands(graph, condition));
         }
@@ -7379,7 +7387,7 @@ impl PureFactContext {
         }
         graph
             .decide(condition)
-            .or_else(|| canonical().and_then(|canonical| graph.decide(&canonical)))
+            .or_else(|| decide_canonical(&graph))
             .or_else(pointer_disequality)
             .or_else(|| aliased_operands(&graph, condition))
     }
