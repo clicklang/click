@@ -4,7 +4,9 @@
 
 use super::*;
 use crate::kernel::VerificationSession;
-use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::{
+    CompareRelation, ExecutionValue, KernelTerm, MachineBinaryOp, MachineIntegerType,
+};
 
 fn enter_fold_read_test() -> VerificationSession {
     clear_fold_read_summaries();
@@ -214,6 +216,20 @@ fn each_unsupported_read_pattern_declines_the_whole_definition() {
             "a nested fold",
             fold(name("lo"), name("hi"), zero(), unmarked_body()),
             FoldReadDecline::UnsupportedConstruct("a nested fold".into()),
+        ),
+        (
+            "a computed constant in an endpoint",
+            fold(
+                name("lo"),
+                SpecExpression::value(ExecutionValue::Shared(KernelTerm::machine_binary_shared(
+                    MachineIntegerType::Int32,
+                    MachineBinaryOp::Add,
+                    [KernelTerm::int32_literal(0), KernelTerm::int32_literal(1)],
+                ))),
+                zero(),
+                counted(read_at(item()), int(1), int(0)),
+            ),
+            FoldReadDecline::UnsupportedEndpoint,
         ),
         (
             "a read in an endpoint",

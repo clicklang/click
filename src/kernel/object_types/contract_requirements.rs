@@ -311,7 +311,7 @@ fn zero(value: &SpecExpression) -> bool {
                 .written_machine()
                 .is_some_and(|(format, word)| match format {
                     MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
-                        word.word32_constant() == Some(0)
+                        word.written_word32_literal() == Some(0)
                     }
                     MachineIntegerType::UInt64 => {
                         matches!(word.literal(), Some(uint64_constant!(0)))

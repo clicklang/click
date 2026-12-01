@@ -1077,6 +1077,15 @@ impl<'a> MachineOperandView<'a> {
         }
     }
 
+    /// The bits of a written 32-bit literal, without evaluating a compound operand.
+    pub(crate) fn written_word32_literal(self) -> Option<u32> {
+        let written = self.written_input_view().literal()?;
+        let crate::kernel::bits32_constant!(bits) = written else {
+            return None;
+        };
+        Some(constant_u32(bits))
+    }
+
     pub(crate) fn word32_constant(self) -> Option<u32> {
         match self {
             Self::Old(value) => value.as_const(),
