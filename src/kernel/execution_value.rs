@@ -564,12 +564,15 @@ impl std::hash::Hash for StoredMemoryValue {
             return std::hash::Hash::hash(&storage_keys::ScalarAtom::Read(load, kind), state);
         }
         // Historical memory IDs include the complete C pointer word's raw hash.
-        let complete_word = match self.value() {
-            ExecutionValue::Native(value) => Some(value),
-            ExecutionValue::Shared(root) => match root.written_argument() {
-                Some(PureFunctionArgument::Value(value)) => Some(value),
-                _ => None,
-            },
+        let complete_word = match &self.0.value {
+            StoredProgramPayload::Value(ExecutionValue::Native(value)) => Some(value),
+            StoredProgramPayload::Value(ExecutionValue::Shared(root)) => {
+                match root.written_argument() {
+                    Some(PureFunctionArgument::Value(value)) => Some(value),
+                    _ => None,
+                }
+            }
+            StoredProgramPayload::Machine { .. } => None,
         };
         if let Some(value @ ProgramValue::PointerInteger(_)) = complete_word {
             return std::hash::Hash::hash(value, state);

@@ -181,6 +181,39 @@ fn selecting_a_shared_read_key_leaves_the_exact_read_output_cold() {
 }
 
 #[test]
+fn hashing_an_integer_address_keeps_each_cells_declaration_cold() {
+    use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+    for classes in [
+        [CScalarClass::Char, CScalarClass::Int],
+        [CScalarClass::Int, CScalarClass::Char],
+    ] {
+        let _session = VerificationSession::enter();
+        let address = Address::symbolic(Variable(998897));
+        let cells = classes.map(|class| {
+            StoredMemoryValue::from(ProgramValue::UInt64(OldMachineTerm::IntegerAddress(
+                Box::new(address.clone()),
+                AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
+            )))
+        });
+        assert_eq!(cells[0], cells[1]);
+        assert_eq!(hash(&cells[0]), hash(&cells[1]));
+        for (cell, class) in cells.iter().zip(classes) {
+            let StoredProgramPayload::Machine { output, .. } = &cell.0.value else {
+                panic!("stored address")
+            };
+            assert!(output.get().is_none());
+            let ProgramValue::UInt64(OldMachineTerm::IntegerAddress(selected, declaration)) =
+                cell.native()
+            else {
+                panic!("written address")
+            };
+            assert_eq!(selected.as_ref(), &address);
+            assert_eq!(declaration.class(), Some(CAccessClass::Scalar(class)));
+        }
+    }
+}
+
+#[test]
 fn stored_reads_keep_the_selected_point_when_their_keys_agree() {
     for exact_first in [false, true] {
         let _session = VerificationSession::enter();
