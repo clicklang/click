@@ -770,6 +770,10 @@ and operands. Overflow diagnostics use those operands and retain the
 established notation.
 [PR 4864](https://github.com/clicklang/click/pull/4864)
 
+Exact machine comparison facts and condition matches now read written
+operands, preserving the selected premise and narrow comparison rules.
+[PR 4865](https://github.com/clicklang/click/pull/4865)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
