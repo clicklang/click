@@ -1180,7 +1180,7 @@ pub(super) fn project_initial_composite_resource_cores(
             parameter_binding,
             &state,
             &state,
-            &ProgramValue::Int32(OldMachineTerm::constant(0)),
+            FixedStateResult::Native(&ProgramValue::Int32(OldMachineTerm::constant(0))),
             &assumptions,
             spec_definitions,
         )
@@ -1416,7 +1416,7 @@ pub(super) fn project_initial_resource_facts(
         parameter_binding,
         state,
         state,
-        &result,
+        FixedStateResult::Native(&result),
         &mut facts,
         spec_definitions,
     )
@@ -1447,7 +1447,7 @@ pub(super) fn project_outcome_resource_facts(
         parameter_binding,
         pre_state,
         state,
-        &value.native(),
+        FixedStateResult::Retained(value),
         &mut facts,
         spec_definitions,
     )
@@ -1478,7 +1478,7 @@ fn project_folded_resource_observable_facts_with_store(
     parameter_binding: ParameterBinding<'_>,
     pre_state: &ExecutionState,
     state: &ExecutionState,
-    result: &ProgramValue,
+    result: FixedStateResult<'_>,
     propositions: &mut ProofResourcePureFacts,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<(), String> {
@@ -1669,7 +1669,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
                 parameter_binding,
                 &state,
                 &state,
-                &ProgramValue::Int32(OldMachineTerm::constant(0)),
+                FixedStateResult::Native(&ProgramValue::Int32(OldMachineTerm::constant(0))),
                 available_pure_facts.assumptions(),
                 &count_witness,
                 spec_definitions,
@@ -1707,7 +1707,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
             parameter_binding,
             &state,
             &state,
-            &ProgramValue::Int32(OldMachineTerm::constant(0)),
+            FixedStateResult::Native(&ProgramValue::Int32(OldMachineTerm::constant(0))),
             available_pure_facts.assumptions(),
             &nonnegative_witness,
             spec_definitions,
@@ -1747,7 +1747,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
             parameter_binding,
             &state,
             &state,
-            &ProgramValue::Int32(OldMachineTerm::constant(0)),
+            FixedStateResult::Native(&ProgramValue::Int32(OldMachineTerm::constant(0))),
             available_pure_facts.assumptions(),
             &count_nonnegative_witness,
             spec_definitions,
@@ -1850,7 +1850,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
         parameter_binding,
         &state,
         &state,
-        &ProgramValue::Int32(OldMachineTerm::constant(0)),
+        FixedStateResult::Native(&ProgramValue::Int32(OldMachineTerm::constant(0))),
         available_pure_facts,
         spec_definitions,
         CompositeObservation::Explicit(&surface_substitutions),
@@ -1980,7 +1980,7 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
         parameter_binding,
         pre_state,
         fact_state,
-        &ProgramValue::Int32(OldMachineTerm::constant(0)),
+        FixedStateResult::Native(&ProgramValue::Int32(OldMachineTerm::constant(0))),
         available_pure_facts.assumptions(),
         spec_definitions,
     )?
@@ -2176,7 +2176,7 @@ pub(super) fn record_initial_composite_surface_facts(
             parameter_binding,
             state,
             state,
-            &ProgramValue::Int32(OldMachineTerm::constant(0)),
+            FixedStateResult::Native(&ProgramValue::Int32(OldMachineTerm::constant(0))),
             &assumptions,
             spec_definitions,
         )?
@@ -2192,7 +2192,7 @@ pub(super) fn record_initial_composite_surface_facts(
                 parameter_binding,
                 state,
                 state,
-                &ProgramValue::Int32(OldMachineTerm::constant(0)),
+                FixedStateResult::Native(&ProgramValue::Int32(OldMachineTerm::constant(0))),
                 available_pure_facts,
                 &surface,
                 spec_definitions,
@@ -2215,7 +2215,7 @@ fn project_held_resource_observable_facts(
     parameter_binding: ParameterBinding<'_>,
     pre_state: &ExecutionState,
     state: &ExecutionState,
-    result: &ProgramValue,
+    result: FixedStateResult<'_>,
     available_pure_facts: &mut ProofResourcePureFacts,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<SymbolicMemory, String> {
@@ -2282,7 +2282,7 @@ fn try_select_composite_resource_body(
     parameter_binding: ParameterBinding<'_>,
     pre_state: &ExecutionState,
     state: &ExecutionState,
-    result: &ProgramValue,
+    result: FixedStateResult<'_>,
     assumptions: &PureFactContext,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<Option<bool>, String> {
@@ -2367,7 +2367,7 @@ fn composite_resource_body_is_active_with_assumptions(
     parameter_binding: ParameterBinding<'_>,
     pre_state: &ExecutionState,
     state: &ExecutionState,
-    result: &ProgramValue,
+    result: FixedStateResult<'_>,
     assumptions: &PureFactContext,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<bool, String> {
@@ -2406,7 +2406,7 @@ fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
     parameter_binding: ParameterBinding<'_>,
     pre_state: &ExecutionState,
     state: &ExecutionState,
-    result: &ProgramValue,
+    result: FixedStateResult<'_>,
     available_pure_facts: &mut F,
     spec_definitions: SpecDefinitions<'_>,
     observation: CompositeObservation<'_>,
@@ -2537,7 +2537,7 @@ fn append_composite_definition_observable_facts<F: ResourcePureFacts>(
     parameter_binding: ParameterBinding<'_>,
     pre_state: &ExecutionState,
     fact_state: &ExecutionState,
-    result: &ProgramValue,
+    result: FixedStateResult<'_>,
     propositions: &mut F,
     spec_definitions: SpecDefinitions<'_>,
     lower_declared_source_facts: bool,
@@ -2700,7 +2700,7 @@ fn append_composite_resource_declared_facts<F: ResourcePureFacts>(
     parameter_binding: ParameterBinding<'_>,
     pre_state: &ExecutionState,
     fact_state: &ExecutionState,
-    result: &ProgramValue,
+    result: FixedStateResult<'_>,
     propositions: &mut F,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<(), String> {
@@ -3255,7 +3255,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         parameter_binding,
         &state,
         &state,
-        &ProgramValue::Int32(OldMachineTerm::constant(0)),
+        FixedStateResult::Native(&ProgramValue::Int32(OldMachineTerm::constant(0))),
         available_pure_facts.assumptions(),
         spec_definitions,
     )
@@ -3692,7 +3692,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
             parameter_binding,
             &fact_state,
             &fact_state,
-            &ProgramValue::Int32(OldMachineTerm::constant(0)),
+            FixedStateResult::Native(&ProgramValue::Int32(OldMachineTerm::constant(0))),
             available_pure_facts.assumptions(),
             &fact,
             spec_definitions,
@@ -3995,10 +3995,10 @@ fn fold_composite_resources_on_outcome_with_facts(
                         pure_facts.assumptions(),
                         ContractEnvironment::new(&values, &array_refs)
                             .with_parameters(parameter_binding),
-                        FixedStateFrame::new(
+                        FixedStateFrame::from_result(
                             pre_state,
                             &guard_state,
-                            Some(&guard_result.native()),
+                            Some(FixedStateResult::Retained(&guard_result)),
                             &retained_states,
                         ),
                         spec_definitions,
@@ -4018,7 +4018,7 @@ fn fold_composite_resources_on_outcome_with_facts(
             resource,
             parameter_binding,
             &guard_state,
-            Some(&guard_result.native()),
+            Some(FixedStateResult::Retained(&guard_result)),
             pure_facts.assumptions(),
             resource_environment,
             spec_definitions,
@@ -4030,7 +4030,7 @@ fn fold_composite_resources_on_outcome_with_facts(
             parameter_binding,
             pre_state,
             &guard_state,
-            &guard_result.native(),
+            FixedStateResult::Retained(&guard_result),
             pure_facts.assumptions(),
             spec_definitions,
         )
@@ -4296,7 +4296,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                     parameter_binding,
                     pre_state,
                     state,
-                    &value.native(),
+                    FixedStateResult::Retained(value),
                     pure_facts.assumptions(),
                     &fact,
                     spec_definitions,
@@ -5046,7 +5046,7 @@ pub(super) fn fold_composite_resource_on_outcome_for_proof(
                 parameter_binding,
                 pre_state,
                 state,
-                &value.native(),
+                FixedStateResult::Retained(value),
                 &mut facts,
                 spec_definitions,
             )
@@ -5253,7 +5253,7 @@ fn extend_substitutions_with_witnesses(
     resource: &ResourceClause,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
     assumptions: &PureFactContext,
     resource_environment: &ResourceEnvironment,
     spec_definitions: SpecDefinitions<'_>,
@@ -5273,7 +5273,7 @@ fn extend_substitutions_with_witnesses(
         resource,
         parameter_binding,
         state,
-        result.map(FixedStateResult::Native),
+        result,
         assumptions,
     )?;
     let owned_definitions;
@@ -6277,6 +6277,48 @@ mod wide_range_reader_tests {
             false,
         );
         assert_eq!(result.diagnostic_identity(), memory.diagnostic_identity());
+    }
+}
+
+#[cfg(test)]
+mod outcome_projection_tests {
+    use super::*;
+    use crate::kernel::{
+        ExecutionValue, KernelTerm, KernelTermExport, KernelType, MachineBinaryOp, Variable,
+    };
+
+    #[test]
+    fn projecting_return_resources_keeps_an_unobserved_result_cold() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let root = KernelTerm::machine_binary_shared(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            [Variable(996951), Variable(996952)]
+                .map(|v| KernelTerm::variable(KernelType::Program(ProgramType::Int32), v)),
+        );
+        let state = ExecutionState::new();
+        let outcome = FunctionOutcome::Return {
+            value: ExecutionValue::Shared(root.clone()).into(),
+            state: Box::new(state.clone()),
+        };
+        let exports = KernelTermExport::machine_export_count();
+        let facts = project_outcome_resource_facts(
+            &ResourceEnvironment::new(&[]),
+            ParameterBinding::default(),
+            &state,
+            &outcome,
+            PureFactStore::default(),
+            SpecDefinitions::new(
+                &PredicateEnvironment::new(&[]),
+                &ClickFunctionEnvironment::new(&[]),
+            ),
+            "project_return",
+            0,
+        )
+        .unwrap();
+        assert_eq!(facts.len(), 0);
+        assert!(!root.has_cached_native_argument());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
 

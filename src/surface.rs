@@ -8124,10 +8124,24 @@ impl<'a> FixedStateFrame<'a> {
         result: Option<&'a ProgramValue>,
         recorded_states: &'a RecordedStates,
     ) -> Self {
+        Self::from_result(
+            pre_state,
+            state,
+            result.map(FixedStateResult::Native),
+            recorded_states,
+        )
+    }
+
+    pub(in crate::surface) fn from_result(
+        pre_state: &'a ExecutionState,
+        state: &'a ExecutionState,
+        result: Option<FixedStateResult<'a>>,
+        recorded_states: &'a RecordedStates,
+    ) -> Self {
         Self {
             pre_state,
             state,
-            result: result.map(FixedStateResult::Native),
+            result,
             recorded_states,
         }
     }
