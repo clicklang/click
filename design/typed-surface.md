@@ -463,7 +463,11 @@ at its field type (`lower_algebraic_program_field`, shared with the Syntax
 lowering). A call of a function returning an algebraic value, not one
 lowering specializes, elaborates to `SurfaceTerm::AlgebraicApply` at the
 definition instantiated for its arguments, its arguments typed as an
-Integer application's are. Every other algebraic term stays `Untyped`.
+Integer application's are. A program value of an enum type, which lowering
+reads as the algebraic value it holds before reading any other form,
+elaborates to `SurfaceTerm::EnumValue`, the value a native operand; the
+decision lowering made from typing is elaboration's. Every other algebraic
+term stays `Untyped`.
 A value claimed as a proposition elaborates as lowering reads it
 (`elaborate_proposition_value`): a lambda application is its reduction, a
 written `true` or `false` is `SurfaceProposition::Truth`, a call of a
