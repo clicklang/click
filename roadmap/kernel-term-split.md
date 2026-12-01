@@ -983,6 +983,14 @@ a stored word works for resource substitution through `StoredMachineTerm::from_r
 The native evaluator and rewrite signatures still require the boxed output.
 [PR 4933](https://github.com/clicklang/click/pull/4933)
 
+After the Step 11 handoff, disabling only the machine exporter's fold arm
+still breaks `pure_short_int32_range_folds_keep_structure.md`.
+`retained_integer_comparison` calls `stored_machine_spelling`, which asks
+`NativeComparisonView::boxed_condition` for the canonical native comparison.
+Its `ComparisonOperand::boxed_value` exports the observed fold, including one
+beneath arithmetic. Replacing that comparison must preserve its written
+format, polarity and smart-constructor reductions.
+
 ## Validation for closure
 
 The `selected_both_sides` claim in [the bound-guards fixture][bound-guards]

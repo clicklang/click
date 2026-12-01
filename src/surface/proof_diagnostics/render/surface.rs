@@ -1556,6 +1556,23 @@ impl Printer<'_> {
         }
         let depth = depth + 1;
         let view = Renderer::written_machine_view(view);
+        if let Some((accumulator, item, [start, end, initial, body])) = view.fold() {
+            let start = self.bitvector_operand(start, None, depth)?;
+            let end = self.bitvector_operand(end, None, depth)?;
+            let initial = self.bitvector_operand(initial, hint, depth)?;
+            self.bound.push((accumulator, "acc".into()));
+            self.bound.push((item, "k".into()));
+            let body = self.bitvector_operand(body, hint, depth);
+            self.bound.pop();
+            self.bound.pop();
+            return Some(atom(format!(
+                "({}..{}).fold({}, |acc, k| {{ {} }})",
+                operand(start, ADD),
+                operand(end, ADD),
+                initial.text,
+                body?.text,
+            )));
+        }
         if let Some((spelling, from, to, child)) = view.cast() {
             use MachineCastSpelling as C;
             if !self.source_mode() && spelling != C::UInt32From64 {
@@ -1799,29 +1816,8 @@ impl Printer<'_> {
                     0,
                 ))
             }
-            B::RangeFold {
-                start,
-                end,
-                initial,
-                accumulator,
-                item,
-                body,
-            } => {
-                let start = self.bitvector(start, None, depth)?;
-                let end = self.bitvector(end, None, depth)?;
-                let initial = self.bitvector(initial, hint, depth)?;
-                self.bound.push((*accumulator, "acc".into()));
-                self.bound.push((*item, "k".into()));
-                let body = self.bitvector(body, hint, depth);
-                self.bound.pop();
-                self.bound.pop();
-                Some(atom(format!(
-                    "({}..{}).fold({}, |acc, k| {{ {} }})",
-                    operand(start, ADD),
-                    operand(end, ADD),
-                    initial.text,
-                    body?.text
-                )))
+            B::RangeFold { .. } => {
+                self.bitvector_operand(MachineOperandView::Old(value), hint, depth)
             }
             B::PureFunctionApplication { name, arguments }
                 if name == "c_float32_to_float64" && arguments.len() == 1 =>
@@ -3229,7 +3225,13 @@ impl Printer<'_> {
             _ if !self.source_mode() => None,
             IntegerTerm::Machine(value) => {
                 let hint = Hint::of_machine(value.ty());
-                let value = self.operand_as(value.value(), hint, depth)?;
+                let value = if let Some(root) = value.shared_operand()
+                    && matches!(root.node(), crate::kernel::KernelTermNode::Fold(_))
+                {
+                    self.bitvector_operand(MachineOperandView::Shared(root), hint, depth)?
+                } else {
+                    self.operand_as(value.value(), hint, depth)?
+                };
                 Some(atom(format!("to_integer({})", value.text)))
             }
             IntegerTerm::TruncatingQuotient(a, b) | IntegerTerm::TruncatingRemainder(a, b) => {
