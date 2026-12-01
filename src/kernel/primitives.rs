@@ -1517,6 +1517,7 @@ enum ConditionIdentity<'a> {
 #[derive(Debug)]
 pub(crate) enum AtomicConditionKey {
     Written(OldConditionTerm),
+    MachinePredicate(BitvectorComparisonOp, Box<[OldMachineTerm; 2]>),
     IntegerComparison(IntegerComparisonOperator, [SharedIntegerTerm; 2]),
     Constant(bool),
     Variable(Variable),
@@ -1527,6 +1528,20 @@ impl AtomicConditionKey {
     fn identity(&self) -> ConditionIdentity<'_> {
         match self {
             Self::Written(term) => term.identity(),
+            Self::MachinePredicate(operator, operands) => {
+                let [left, right] = operands.as_ref();
+                match *operator {
+                    BitvectorComparisonOp::Compare(format, relation) => {
+                        ConditionIdentity::comparison(format, relation, left, right)
+                    }
+                    BitvectorComparisonOp::Overflows(format, op) => ConditionIdentity::Overflows {
+                        format,
+                        op,
+                        left,
+                        right,
+                    },
+                }
+            }
             Self::IntegerComparison(operator, [left, right]) => {
                 ConditionIdentity::integer_comparison(*operator, left, right)
             }

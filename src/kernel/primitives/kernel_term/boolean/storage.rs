@@ -1,6 +1,18 @@
 //! Selected native storage identity for retained Boolean value carriers.
 use super::*;
 
+impl AtomicConditionKey {
+    pub(in crate::kernel) fn machine_predicate(view: BooleanOperandView<'_>) -> Option<Self> {
+        let (operator, operands) = view.machine_predicate()?;
+        let operands = operands.map(|operand| match operand {
+            MachineOperandView::Old(term) => term.clone(),
+            MachineOperandView::Shared(root) => KernelTermExport::condition_machine_operand(root)
+                .expect("written predicate operand"),
+        });
+        Some(Self::MachinePredicate(operator, Box::new(operands)))
+    }
+}
+
 impl<'a> BooleanOperandView<'a> {
     /// Compare the written syntax of Boolean operands in field order. A
     /// nested shared atom uses its exported spelling, even when its producer
@@ -70,7 +82,7 @@ impl<'a> BooleanOperandView<'a> {
 
     fn written_atom<'b>(
         self,
-        leaves: &'b mut std::collections::HashMap<u64, OldConditionTerm>,
+        leaves: &'b mut std::collections::HashMap<u64, AtomicConditionKey>,
     ) -> ConditionIdentity<'b>
     where
         'a: 'b,
@@ -83,7 +95,11 @@ impl<'a> BooleanOperandView<'a> {
                 _ => leaves
                     .entry(root.id())
                     .or_insert_with(|| {
-                        KernelTermExport::condition(root).expect("written Boolean leaf")
+                        AtomicConditionKey::machine_predicate(self).unwrap_or_else(|| {
+                            AtomicConditionKey::Written(
+                                KernelTermExport::condition(root).expect("written Boolean leaf"),
+                            )
+                        })
                     })
                     .identity(),
             },

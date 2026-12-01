@@ -174,6 +174,15 @@ impl ConditionStorageKey {
                     operator, operands,
                 )))
             }
+            KernelTermNode::BoolCompare { .. } | KernelTermNode::BoolOverflow { .. } => {
+                let view = root
+                    .cached_condition_output()
+                    .map(BooleanOperandView::Native)
+                    .unwrap_or(BooleanOperandView::Shared(root));
+                Self::new(ConditionShape::Atom(
+                    AtomicConditionKey::machine_predicate(view).expect("machine predicate key"),
+                ))
+            }
             _ => Self::native(&BooleanOperandView::Shared(root).native()),
         }
     }
@@ -191,9 +200,11 @@ impl ConditionStorageKey {
     }
 
     pub(in crate::kernel) fn native(term: &OldConditionTerm) -> Self {
-        let key = match BooleanOperandView::Native(term).call_identity() {
+        let view = BooleanOperandView::Native(term);
+        let key = match view.call_identity() {
             Some(identity) => AtomicConditionKey::Call(identity),
-            None => AtomicConditionKey::Written(term.clone()),
+            None => AtomicConditionKey::machine_predicate(view)
+                .unwrap_or_else(|| AtomicConditionKey::Written(term.clone())),
         };
         Self::new(ConditionShape::Atom(key))
     }
