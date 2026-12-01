@@ -485,7 +485,7 @@ fn framed_resource_transition_refines(
         &concrete_output,
         &contract_ensures,
         &[],
-        contract_post.memory(),
+        &contract_post.program_point(),
         assumptions,
     ) {
         return Err(Incompatible(
