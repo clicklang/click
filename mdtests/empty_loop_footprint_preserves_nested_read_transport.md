@@ -24,16 +24,20 @@ theorem selected_array_cell(whole: Resource, kept: Resource, p: int32*, len: int
         have ((i + 1) as int32) <= len by { close() using { 0 <= i; i < len; }; }
         have contains(memory(p[0..len]), memory(p[i..i + 1])) by {
             apply(separation::contains_subrange(p, 0, len, i, i + 1));
+            close();
         }
         have separate(kept, memory(p[i..i + 1])) by {
             apply(separation::separate_restrict(whole, memory(p[0..len]), kept, memory(p[i..i + 1])));
+            close();
         }
-        have contains(kept, kept) by { apply(click::separation::contains_refl(kept)); }
+        have contains(kept, kept) by { apply(click::separation::contains_refl(kept)); close(); }
         have contains(memory(p[i..i + 1]), memory(p[i])) by {
             have i < ((i + 1) as int32) by close() using { i <= 2147483646; };
             apply(separation::contains_element(p, i, i + 1, i));
+            close();
         }
         apply(separation::separate_restrict(kept, memory(p[i..i + 1]), kept, memory(p[i])));
+        close();
     }
 }
 
@@ -92,6 +96,7 @@ void fill(struct arena *arena, int32 start, int32 end) {
             have separate(memory(arena->occupied), memory(arena->occupied[i])) by {
                 apply(selected_array_cell(memory(*arena), memory(arena->occupied),
                     arena->occupied, arena->capacity, i));
+                close();
             }
             step();
             have separate(loop(0).statement(0).footprint, memory(arena->occupied)) by {
@@ -133,6 +138,7 @@ void fill(struct arena *arena, int32 start, int32 end) {
                         have at(opened, i) != k by { close() using { at(opened, i) < k; }; }
                         have at(opened, separate(memory(arena->occupied[i]), memory(arena->occupied[k]))) by {
                             apply(separation::separate_elements(at(opened, arena->occupied), at(opened, i), k));
+                            close();
                         }
                         have arena->occupied == at(opened, arena->occupied) by { close(); }
                         // Select the preserved cell as one complete int32 observation.
@@ -140,6 +146,7 @@ void fill(struct arena *arena, int32 start, int32 end) {
                         apply(separation::contains_refl(at(opened, memory(arena->occupied[i]))));
                         have separate(at(opened, memory(arena->occupied[i])), at(opened, memory((&arena->occupied[k])[0..1]))) by {
                             apply(separation::separate_restrict(at(opened, memory(arena->occupied[i])), at(opened, memory(arena->occupied[k])), at(opened, memory(arena->occupied[i])), at(opened, memory((&arena->occupied[k])[0..1]))));
+                            close();
                         }
                         have separate(loop(0).statement(0).footprint, at(opened, memory((&arena->occupied[k])[0..1]))) by {
                             close();
