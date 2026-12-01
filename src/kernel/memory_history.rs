@@ -2105,21 +2105,14 @@ impl AtomicMemoryLoadEqualityEvidence {
         // walk's own input, taken from the load registry on both the
         // construction and the checking side, not something the goal's
         // carrier decides.
+        let Proposition::ConditionIs(condition, true) = proposition else {
+            return false;
+        };
         let Some((
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            }
-            | OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            },
-            true,
-        )) = proposition.old_condition()
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64,
+            CompareRelation::Equal,
+            operands,
+        )) = condition.producer_view().comparison()
         else {
             return false;
         };
@@ -2141,6 +2134,8 @@ impl AtomicMemoryLoadEqualityEvidence {
             right: right_evidence,
             reason,
         } = equality;
+        let [left, right] =
+            operands.map(crate::kernel::MachineOperandView::written_predicate_operand);
         let (
             OldMachineTerm::MemoryLoad(left_memory, left_pointer, left_kind),
             OldMachineTerm::MemoryLoad(right_memory, right_pointer, right_kind),
