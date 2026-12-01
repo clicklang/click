@@ -197,7 +197,7 @@ fn naming_a_load_after_a_call_is_flat_in_its_address_read_depth() {
         let read = |address: &Address| {
             let ProgramValue::Pointer(value) = canonicalized_symbolic_load_value_with_identity(
                 &base,
-                ReadContext::default(),
+                ReadContext::at(&ProgramPoint::of_memory(&base)),
                 address,
                 ProgramType::Int32Pointer,
                 &mut Vec::new().into(),
@@ -286,7 +286,7 @@ fn pointer_read_observations_check_frames_scope_and_scaling() {
     let read = |memory: &SymbolicMemory, address: &Address, purpose| {
         let ProgramValue::Pointer(value) = canonicalized_symbolic_load_value_with_identity(
             memory,
-            ReadContext::default(),
+            ReadContext::at(&ProgramPoint::of_memory(memory)),
             address,
             ProgramType::Int32Pointer,
             &mut Vec::new().into(),
