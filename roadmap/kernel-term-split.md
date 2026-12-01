@@ -928,8 +928,9 @@ a written bitvector result for a symbolic match.
 Step 17 uses the shared Boolean call-argument interface for mixed-sort call
 assembly. A pure word call can retain its ordered operands when their own
 formats are known. A bare word without a signature has no argument format to
-recover. A mixed application owns its name and exact slots. Its borrowed
-machine output is materialized on first request. For Step 18, the count arm of `substitute_bitvector_variable` in
+recover. A mixed machine result takes individually typed call slots. An
+imported `SharedPureApplication` must supply its exact written machine
+output in constant time, including the first borrow. For Step 18, the count arm of `substitute_bitvector_variable` in
 `reasoning/substitution.rs` passes `SharedPureApplication::native_call()` to
 the word rewriter, then `OldMachineTerm::pure_application_count_of_call`
 requires a `ClickFunctionApplication` result. Moving this round trip to the
