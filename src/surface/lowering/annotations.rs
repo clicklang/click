@@ -10492,33 +10492,8 @@ impl AnnotationLowerer<'_> {
         name: &str,
         environment: &SpecElaborationContext,
     ) -> Option<ProgramType> {
-        if name == "result" && environment.contract_result_in_scope {
-            return self.result_type.pointee_type().or_else(|| {
-                match environment.contract_result.as_deref() {
-                    Some(SpecExpression::Value(ProgramValue::Pointer(pointer))) => {
-                        pointer.program_type().pointee_type()
-                    }
-                    _ => None,
-                }
-            });
-        }
-        self.declared_pointer_element_type(name)
-            .or_else(|| self.entry_state.global_array_element_type(name))
-            // A global pointer, such as `uint8 *current`, steps by its
-            // declared pointee.
-            .or_else(|| {
-                self.entry_state
-                    .global_object_type(name)
-                    .and_then(ProgramType::pointee_type)
-            })
-            .or_else(|| {
-                environment.values.get(name).and_then(|value| match value {
-                    SpecExpression::Value(ProgramValue::Pointer(pointer)) => {
-                        pointer.program_type().pointee_type()
-                    }
-                    _ => None,
-                })
-            })
+        self.elaborator()
+            .name_pointee_element_type(name, &TypingEnvironment::of(environment))
     }
 
     fn contract_array_element_type(
@@ -10540,96 +10515,8 @@ impl AnnotationLowerer<'_> {
         expression: &SyntaxTerm,
         environment: &SpecElaborationContext,
     ) -> Option<ProgramType> {
-        match expression {
-            SyntaxTerm::Let {
-                value,
-                body,
-                name,
-                click_type,
-            } if contract_expression_names_binder(body, name) => click_type
-                .as_ref()
-                .and_then(ClickType::interface_type)
-                .and_then(|ty| ty.to_kernel_type().pointee_type())
-                .or_else(|| self.contract_array_element_type_opt(value, environment)),
-            // A call's result steps by its recorded pointer's pointee:
-            // `statement(0).call(make, 0).result[1]` for a `uint8 *` result
-            // reads the byte at offset 1.
-            SyntaxTerm::RegionResult(region) => {
-                match self
-                    .retained_states?
-                    .region_result_value_at(region, environment.call_result_point.as_ref())
-                    .ok()?
-                {
-                    ProgramValue::Pointer(pointer) => pointer.program_type().pointee_type(),
-                    _ => None,
-                }
-            }
-            SyntaxTerm::ProgramBinding(name) => self
-                .declared_pointer_element_type(name)
-                .or_else(|| self.entry_state.global_array_element_type(name))
-                // A global pointer, such as `uint8 *current`, steps by its
-                // declared pointee.
-                .or_else(|| {
-                    self.entry_state
-                        .global_object_type(name)
-                        .and_then(ProgramType::pointee_type)
-                })
-                .or_else(|| {
-                    environment.values.get(name).and_then(|value| match value {
-                        SpecExpression::Value(ProgramValue::Pointer(pointer)) => {
-                            pointer.program_type().pointee_type()
-                        }
-                        _ => None,
-                    })
-                }),
-            SyntaxTerm::MemoryLoad { value_type, .. } => value_type.pointee_type(),
-            SyntaxTerm::CUnary { operand, lowered } => match lowered {
-                ProgramExpression::Cast { target_type, .. } => target_type.pointee_type(),
-                ProgramExpression::PointerOffsetBytes { .. } => {
-                    self.contract_array_element_type_opt(operand, environment)
-                }
-                _ => self.program_expression_array_element_type(
-                    lowered,
-                    &TypingEnvironment::of(environment),
-                ),
-            },
-            SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) => environment
-                .array_refs
-                .get(name)
-                .map(|array_ref| array_ref.element_type)
-                .or_else(|| {
-                    self.array_ref_element_type_for_name_in_environment_opt(name, environment)
-                }),
-            // A held resource's arguments are substituted as C values. A
-            // pointer value carries its own pointee type, which is the
-            // element an index steps by; `uint8*` must not read as `int32*`.
-            SyntaxTerm::ProgramExpression(lowered)
-            | SyntaxTerm::QualifiedC { lowered, .. }
-            | SyntaxTerm::Field { lowered, .. } => self.program_expression_array_element_type(
-                lowered,
-                &TypingEnvironment::of(environment),
-            ),
-            SyntaxTerm::At { expression, .. }
-            | SyntaxTerm::Old(expression)
-            | SyntaxTerm::Exact(expression) => {
-                self.contract_array_element_type_opt(expression, environment)
-            }
-            SyntaxTerm::Add(left, right) => self
-                .contract_array_element_type_opt(left, environment)
-                .or_else(|| self.contract_array_element_type_opt(right, environment)),
-            SyntaxTerm::Subtract(left, _) => {
-                self.contract_array_element_type_opt(left, environment)
-            }
-            // `pp[0]` for an `int32 **` `pp` is an `int32 *`, which steps by
-            // `int32`.
-            SyntaxTerm::Index(base, _) => self
-                .contract_array_element_type_opt(base, environment)?
-                .pointee_type(),
-            _ => None,
-        }
+        self.elaborator()
+            .pointee_element_type(expression, &TypingEnvironment::of(environment))
     }
 
     fn call_pointer_element_width(

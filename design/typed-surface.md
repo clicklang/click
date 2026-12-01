@@ -388,8 +388,11 @@ name read at that state, while the index is read in the current one, and
 elements (`SurfaceArray::Step`), its offset typed where the array is read.
 A native operand's `*p`, which the front end resolved as a load of a known
 type, elaborates to `SurfaceTerm::Dereference`: the pointer a native operand, read
-at that type in the current state. A load the front end left untyped stays
-`Untyped`, so lowering finds its pointee type as before.
+at that type in the current state. A load the front end left untyped
+elaborates to the same form at its pointer's pointee type, which elaboration
+chooses (`pointee_element_type`) and lowering also asks for `p[i]`. Where no
+pointee type is known, or the access is refused, it stays `Untyped`, and
+lowering refuses it or reads it at the placeholder as before.
 An Integer operand's `to_integer(e)` elaborates to `SurfaceTerm::ToInteger`:
 an Integer `e` is its own value, and a native one (`native_operand`) the
 machine integer it reads, as lowering decided from typing. An algebraic `e`,

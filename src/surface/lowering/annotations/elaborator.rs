@@ -685,6 +685,120 @@ impl Elaborator<'_> {
     /// Refuses `*q` and `q[i]` when `q` is a `Pointer` or a `void *`, and
     /// `q + k` and `q - k` when `q` is a `Pointer`: it has no pointee type to
     /// read at or step by. A `void *` steps by one byte, as in C.
+    /// The type `*expression` reads at, and the element `expression[i]`
+    /// steps by: a `let`'s stated pointee or its value's, a call result's
+    /// recorded pointee, a cast's target pointee, a name's bound array or
+    /// pointer, the contract result's pointee, a declared pointer or a
+    /// global's element or pointee, or a resolved C expression's. `None`
+    /// where none of these is known.
+    pub(super) fn pointee_element_type(
+        &self,
+        expression: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<ProgramType> {
+        match expression {
+            SyntaxTerm::Let {
+                value,
+                body,
+                name,
+                click_type,
+            } if contract_expression_names_binder(body, name) => click_type
+                .as_ref()
+                .and_then(ClickType::interface_type)
+                .and_then(|ty| ty.to_kernel_type().pointee_type())
+                .or_else(|| self.pointee_element_type(value, typing)),
+            // A call's result steps by its recorded pointer's pointee:
+            // `statement(0).call(make, 0).result[1]` for a `uint8 *` result
+            // reads the byte at offset 1.
+            SyntaxTerm::RegionResult(region) => {
+                match self
+                    .retained_states?
+                    .region_result_value_at(region, typing.call_result_point())
+                    .ok()?
+                {
+                    ProgramValue::Pointer(pointer) => pointer.program_type().pointee_type(),
+                    _ => None,
+                }
+            }
+            SyntaxTerm::ProgramBinding(name) => self.named_pointee_element_type(name, typing),
+            SyntaxTerm::MemoryLoad { value_type, .. } => value_type.pointee_type(),
+            SyntaxTerm::CUnary { operand, lowered } => match lowered {
+                ProgramExpression::Cast { target_type, .. } => target_type.pointee_type(),
+                ProgramExpression::PointerOffsetBytes { .. } => {
+                    self.pointee_element_type(operand, typing)
+                }
+                _ => self
+                    .declarations
+                    .program_expression_array_element_type(lowered, typing),
+            },
+            SyntaxTerm::Binding(name)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) => typing
+                .bound_array_element_type(name)
+                .or_else(|| self.name_pointee_element_type(name, typing)),
+            // A held resource's arguments are substituted as C values. A
+            // pointer value carries its own pointee type, which is the
+            // element an index steps by; `uint8*` must not read as `int32*`.
+            SyntaxTerm::ProgramExpression(lowered)
+            | SyntaxTerm::QualifiedC { lowered, .. }
+            | SyntaxTerm::Field { lowered, .. } => self
+                .declarations
+                .program_expression_array_element_type(lowered, typing),
+            SyntaxTerm::At { expression, .. }
+            | SyntaxTerm::Old(expression)
+            | SyntaxTerm::Exact(expression) => self.pointee_element_type(expression, typing),
+            SyntaxTerm::Add(left, right) => self
+                .pointee_element_type(left, typing)
+                .or_else(|| self.pointee_element_type(right, typing)),
+            SyntaxTerm::Subtract(left, _) => self.pointee_element_type(left, typing),
+            // `pp[0]` for an `int32 **` `pp` is an `int32 *`, which steps by
+            // `int32`.
+            SyntaxTerm::Index(base, _) => self.pointee_element_type(base, typing)?.pointee_type(),
+            _ => None,
+        }
+    }
+
+    /// The pointee or element of the name `name`: within a contract, the
+    /// result's pointee; any other name's as `named_pointee_element_type`
+    /// finds it.
+    pub(super) fn name_pointee_element_type(
+        &self,
+        name: &str,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<ProgramType> {
+        if name == "result" && typing.contract_result_in_scope() {
+            return self
+                .declarations
+                .result_type
+                .pointee_type()
+                .or_else(|| typing.contract_result_pointee_type());
+        }
+        self.named_pointee_element_type(name, typing)
+    }
+
+    /// The pointee or element of the C name `name`: its declared pointer's,
+    /// a global array's element, a global pointer's pointee, or the pointee
+    /// of the pointer it is bound to.
+    fn named_pointee_element_type(
+        &self,
+        name: &str,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<ProgramType> {
+        let binding = crate::kernel::BindingName::from(name.to_string());
+        self.declarations
+            .declared_pointer_element_type(name.to_string())
+            .or_else(|| self.declarations.global_array_element_type(&binding))
+            // A global pointer, such as `uint8 *current`, steps by its
+            // declared pointee.
+            .or_else(|| {
+                self.declarations
+                    .global_object_type(&binding)
+                    .and_then(ProgramType::pointee_type)
+            })
+            .or_else(|| typing.bound_pointer_pointee_type(name))
+    }
+
     pub(super) fn refuse_untyped_pointer_access(
         &self,
         expression: &SyntaxTerm,

@@ -1689,6 +1689,21 @@ impl Elaborator<'_> {
                 value_type: *value_type,
             };
         }
+        // A load the front end left untyped reads at its pointer's pointee
+        // type, where elaboration knows it and the access is not refused.
+        if let SyntaxTerm::CUnary {
+            operand,
+            lowered: ProgramExpression::Load(_),
+        } = &term
+            && self.refuse_untyped_pointer_access(&term, typing).is_ok()
+            && let Some(value_type) = self.pointee_element_type(operand, typing)
+            && let Some(pointer) = self.native_operand(operand, typing)
+        {
+            return SurfaceTerm::Dereference {
+                pointer: Box::new(pointer),
+                value_type,
+            };
+        }
         // A C expression the front end resolved is read as it resolved it,
         // once lowering would not refuse it as an untyped pointer access.
         if let Some(expression) = self.resolved_program_expression(&term, typing) {
