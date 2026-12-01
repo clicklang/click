@@ -303,36 +303,6 @@ pub(super) fn is_simple_int32_match(value: &OldMachineTerm) -> bool {
     })
 }
 
-fn program_value_variable(value: &ProgramValue) -> Option<Variable> {
-    match value {
-        ProgramValue::PointerInteger(record) => program_value_variable(&record.numeric),
-        ProgramValue::Int8(OldMachineTerm::Variable(variable)) => Some(*variable),
-        // A `Bool` binder (Stage 5), carried as its cast.
-        ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. }) => {
-            value.operand_view().variable().copied()
-        }
-        ProgramValue::Bool(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int16(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt8(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt16(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int32(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt32(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int64(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt64(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int128(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt128(OldMachineTerm::Variable(variable))
-        | ProgramValue::Float32(OldMachineTerm::Variable(variable))
-        | ProgramValue::Float64(OldMachineTerm::Variable(variable)) => Some(*variable),
-        ProgramValue::Pointer(pointer) => match &pointer.base {
-            AddressBase::Symbolic(variable) | AddressBase::FunctionSymbolic(variable) => {
-                Some(*variable)
-            }
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
 fn typed_program_replacement(value: &ProgramValue) -> Option<TypedProgramValueReplacement> {
     match value {
         ProgramValue::PointerInteger(record) => typed_program_replacement(&record.numeric),
@@ -360,19 +330,7 @@ fn typed_program_replacement(value: &ProgramValue) -> Option<TypedProgramValueRe
 }
 
 pub(super) fn binding_variable(value: &AlgebraicValue) -> Option<(BindingCarrier, Variable)> {
-    match value {
-        AlgebraicValue::Program(value) => {
-            program_value_variable(value).map(|variable| (BindingCarrier::Program, variable))
-        }
-        AlgebraicValue::Integer(IntegerTerm::Variable(variable)) => {
-            Some((BindingCarrier::Integer, *variable))
-        }
-        AlgebraicValue::Algebraic(AlgebraicTerm {
-            node: AlgebraicTermNode::Variable(variable),
-            ..
-        }) => Some((BindingCarrier::Algebraic, *variable)),
-        _ => None,
-    }
+    typed_declaration_variable(value)
 }
 
 /// Read an already typed declaration without a constructor field to replace.
@@ -531,62 +489,92 @@ fn program_value_declaration_variable(value: &ProgramValue) -> Option<Variable> 
     }
 }
 
+fn replace_program_declaration_variable(value: &mut ProgramValue, variable: Variable) {
+    match value {
+        ProgramValue::PointerInteger(record) => {
+            replace_program_declaration_variable(&mut record.numeric, variable);
+        }
+        ProgramValue::Int8(term) if matches!(term, OldMachineTerm::Variable(_)) => {
+            *term = OldMachineTerm::Variable(variable);
+        }
+        ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. }) => {
+            if value.operand_view().variable().is_some() {
+                *value = StoredConditionTerm::variable(variable);
+            } else if let Some([guard, _, _]) = value.producer_view().conditional()
+                && let Some((format, relation, [_, zero])) = guard.comparison()
+                && let Some(zero) = zero.literal()
+            {
+                // A C bool declaration can spell its variable as w != 0.
+                // Keep the comparison format and the cast destination.
+                *value = StoredConditionTerm::machine_compare(
+                    format,
+                    relation,
+                    OldMachineTerm::Variable(variable),
+                    zero,
+                )
+                .negated();
+            }
+        }
+        ProgramValue::Bool(term)
+        | ProgramValue::Int16(term)
+        | ProgramValue::UInt8(term)
+        | ProgramValue::UInt16(term)
+        | ProgramValue::Int32(term)
+        | ProgramValue::UInt32(term)
+        | ProgramValue::Int64(term)
+        | ProgramValue::UInt64(term)
+        | ProgramValue::Int128(term)
+        | ProgramValue::UInt128(term)
+        | ProgramValue::Float32(term)
+        | ProgramValue::Float64(term)
+            if matches!(term, OldMachineTerm::Variable(_)) =>
+        {
+            *term = OldMachineTerm::Variable(variable);
+        }
+        ProgramValue::Pointer(pointer)
+            if matches!(
+                &pointer.base,
+                AddressBase::Symbolic(_) | AddressBase::FunctionSymbolic(_)
+            ) =>
+        {
+            // Rename the binder's block wherever the value names it: in
+            // its address and in its bounds' start.
+            let old = pointer.base.clone();
+            let new = match old {
+                AddressBase::FunctionSymbolic(_) => AddressBase::FunctionSymbolic(variable),
+                _ => AddressBase::Symbolic(variable),
+            };
+            // A pointer binder names a block; an element count is not
+            // an address and keeps its own binders.
+            *pointer = pointer.map_pointers(
+                |address| {
+                    let mut renamed = address.clone();
+                    if renamed.base == old {
+                        renamed.set_base(new.clone());
+                    }
+                    renamed
+                },
+                OldMachineTerm::clone,
+            );
+        }
+        _ => {}
+    }
+}
+
 fn replace_binding_variable(
     value: &mut AlgebraicValue,
     carrier: BindingCarrier,
     variable: Variable,
 ) {
     match (carrier, value) {
-        (BindingCarrier::Program, AlgebraicValue::Program(value)) => match value {
-            ProgramValue::Int8(term) if matches!(term, OldMachineTerm::Variable(_)) => {
-                *term = OldMachineTerm::Variable(variable);
-            }
-            ProgramValue::Bool(term)
-            | ProgramValue::Int16(term)
-            | ProgramValue::UInt8(term)
-            | ProgramValue::UInt16(term)
-            | ProgramValue::Int32(term)
-            | ProgramValue::UInt32(term)
-            | ProgramValue::Int64(term)
-            | ProgramValue::UInt64(term)
-            | ProgramValue::Int128(term)
-            | ProgramValue::UInt128(term)
-            | ProgramValue::Float32(term)
-            | ProgramValue::Float64(term)
-                if matches!(term, OldMachineTerm::Variable(_)) =>
-            {
-                *term = OldMachineTerm::Variable(variable);
-            }
-            ProgramValue::Pointer(pointer)
-                if matches!(
-                    &pointer.base,
-                    AddressBase::Symbolic(_) | AddressBase::FunctionSymbolic(_)
-                ) =>
-            {
-                // Rename the binder's block wherever the value names it: in
-                // its address and in its bounds' start.
-                let old = pointer.base.clone();
-                let new = match old {
-                    AddressBase::FunctionSymbolic(_) => AddressBase::FunctionSymbolic(variable),
-                    _ => AddressBase::Symbolic(variable),
-                };
-                // A pointer binder names a block; an element count is not
-                // an address and keeps its own binders.
-                *pointer = pointer.map_pointers(
-                    |address| {
-                        let mut renamed = address.clone();
-                        if renamed.base == old {
-                            renamed.set_base(new.clone());
-                        }
-                        renamed
-                    },
-                    OldMachineTerm::clone,
-                );
-            }
-            _ => {}
-        },
+        (BindingCarrier::Program, AlgebraicValue::Program(value)) => {
+            replace_program_declaration_variable(value, variable);
+        }
         (BindingCarrier::Integer, AlgebraicValue::Integer(term)) => {
             *term = IntegerTerm::Variable(variable);
+        }
+        (BindingCarrier::Algebraic, AlgebraicValue::Program(ProgramValue::Parameter(term))) => {
+            term.node = AlgebraicTermNode::Variable(variable);
         }
         (BindingCarrier::Algebraic, AlgebraicValue::Algebraic(term)) => {
             if matches!(&term.node, AlgebraicTermNode::Variable(_)) {
@@ -10837,6 +10825,47 @@ mod tests {
             body.as_ref(),
             IntegerTerm::Variable(variable) if *variable == capture_accumulator
         ));
+    }
+
+    #[test]
+    fn freshening_preserves_wrapped_bool_and_type_parameter_declarations() {
+        let _session = VerificationSession::enter();
+        let declarations = |variable| {
+            let word = OldMachineTerm::Variable(variable);
+            let format = MachineIntegerType::Int32;
+            let parameter = TypeParameterName::intern("MatchPayload");
+            let c_bool = StoredConditionTerm::machine_compare(
+                format,
+                CompareRelation::Equal,
+                word,
+                OldMachineTerm::constant(0),
+            )
+            .negated();
+            [
+                AlgebraicValue::Program(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
+                    MachineIntegerType::UInt8,
+                    StoredConditionTerm::variable(variable),
+                ))),
+                AlgebraicValue::Program(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
+                    MachineIntegerType::UInt8,
+                    c_bool,
+                ))),
+                AlgebraicValue::Program(ProgramValue::Parameter(Box::new(AlgebraicTerm {
+                    algebraic_type: parameter.algebraic_type(),
+                    node: AlgebraicTermNode::Variable(variable),
+                }))),
+            ]
+        };
+        let original = Variable(990321);
+        let fresh = Variable(990322);
+        for (mut declaration, expected) in
+            declarations(original).into_iter().zip(declarations(fresh))
+        {
+            let (carrier, bound) = binding_variable(&declaration).expect("typed declaration");
+            assert_eq!(bound, original);
+            replace_binding_variable(&mut declaration, carrier, fresh);
+            assert_eq!(declaration, expected);
+        }
     }
 
     #[test]
