@@ -2676,11 +2676,11 @@ mod mandatory_integer_obligation_tests {
             &assumptions,
             &Proposition::condition_is(signed.clone(), true),
         ));
+        assert!(signed.root().unwrap().cached_condition_output().is_none());
         assert!(!bare_condition_is_decided(
             &assumptions,
             &Proposition::condition_is(signed.clone(), false),
         ));
-        assert!(signed.root().unwrap().cached_condition_output().is_none());
     }
 
     fn call_source(interface: &str, ordinal: usize) -> std::sync::Arc<CallRequirementSource> {
