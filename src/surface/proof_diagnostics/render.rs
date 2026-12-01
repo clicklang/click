@@ -2065,10 +2065,7 @@ impl Renderer<'_> {
         }
         match term {
             Term::Condition(c) => self.condition_operand(c.producer_view()),
-            Term::Bitvector32(v) if v.operand_view().cast().is_some() => {
-                self.bitvector_operand(v.operand_view())
-            }
-            Term::Bitvector32(v) => self.bitvector(v.old_form()),
+            Term::Bitvector32(v) => self.bitvector_operand(v.operand_view()),
             Term::Integer(i) => self.integer(i.old_form()),
             Term::PointerOffset(o) => self.offset(o.old_form(), 0),
             Term::ProgramValue(v) => self.cvalue(v.old_form()),
@@ -2380,7 +2377,8 @@ impl Renderer<'_> {
         self.push(")");
     }
     fn comparison_bitvector(&mut self, value: MachineOperandView<'_>, signed: bool) {
-        if signed && let Some(literal) = value.literal()
+        if signed
+            && let Some(literal) = value.literal()
             && let Some(bits) = literal.constant32()
         {
             self.fmt(format_args!("{}", bits as i32));
