@@ -3371,6 +3371,43 @@ mod materialized_function_load_tests {
     }
 
     #[test]
+    fn materialized_scalar_read_uses_its_selected_point_and_kind_without_export() {
+        use crate::kernel::{ExecutionValue, KernelTermExport, VerificationSession};
+
+        let _session = VerificationSession::enter();
+        let address = Address::new("retained-cell".into(), AddressOffset::constant(0));
+        let memory = SymbolicMemory::new().with_block("retained-cell", 4);
+        let point = ProgramPoint::at(&crate::kernel::intern_memory(memory.clone()));
+        let read = |kind| {
+            KernelTerm::scalar_read_descriptor(MachineIntegerType::Int32, &point, &address, kind)
+                .unwrap()
+        };
+        let selected = read(LoadKind::Int32);
+        let narrow = read(LoadKind::UInt8);
+        let changed = memory
+            .clone()
+            .store(address.clone(), crate::kernel::int32(73));
+        let facts = PureFactContext::new();
+        let exports = KernelTermExport::machine_export_count();
+        let value = ExecutionValue::Shared(selected.clone());
+        assert!(materialized_load_is_unchanged(
+            &value, &memory, &address, &facts
+        ));
+        assert!(!materialized_load_is_unchanged(
+            &value, &changed, &address, &facts
+        ));
+        assert!(!materialized_load_is_unchanged(
+            &ExecutionValue::Shared(narrow.clone()),
+            &memory,
+            &address,
+            &facts
+        ));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!selected.has_cached_machine_leaf());
+        assert!(!narrow.has_cached_machine_leaf());
+    }
+
+    #[test]
     fn canonical_function_pointer_cache_preserves_memory() {
         let address = Address::new("callback-cache".into(), AddressOffset::constant(0));
         let memory = SymbolicMemory::new().with_block("callback-cache", 16);
