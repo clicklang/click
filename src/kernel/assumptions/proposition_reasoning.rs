@@ -3812,155 +3812,35 @@ impl PureFactContext {
             bound: Variable,
             candidates: &mut BTreeSet<OldMachineTerm>,
         ) {
-            match (pattern, target) {
-                (
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessThan,
-                        left: pattern_left,
-                        right: pattern_right,
-                    },
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessThan,
-                        left: target_left,
-                        right: target_right,
-                    },
-                )
-                | (
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessEqual,
-                        left: pattern_left,
-                        right: pattern_right,
-                    },
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessEqual,
-                        left: target_left,
-                        right: target_right,
-                    },
-                )
-                | (
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterThan,
-                        left: pattern_left,
-                        right: pattern_right,
-                    },
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterThan,
-                        left: target_left,
-                        right: target_right,
-                    },
-                )
-                | (
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterEqual,
-                        left: pattern_left,
-                        right: pattern_right,
-                    },
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterEqual,
-                        left: target_left,
-                        right: target_right,
-                    },
-                )
-                | (
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Add,
-                        left: pattern_left,
-                        right: pattern_right,
-                    },
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Add,
-                        left: target_left,
-                        right: target_right,
-                    },
-                )
-                | (
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Subtract,
-                        left: pattern_left,
-                        right: pattern_right,
-                    },
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Subtract,
-                        left: target_left,
-                        right: target_right,
-                    },
-                )
-                | (
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Multiply,
-                        left: pattern_left,
-                        right: pattern_right,
-                    },
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Multiply,
-                        left: target_left,
-                        right: target_right,
-                    },
-                )
-                | (
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Divide,
-                        left: pattern_left,
-                        right: pattern_right,
-                    },
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Divide,
-                        left: target_left,
-                        right: target_right,
-                    },
-                )
-                | (
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::ShiftLeft,
-                        left: pattern_left,
-                        right: pattern_right,
-                    },
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::ShiftLeft,
-                        left: target_left,
-                        right: target_right,
-                    },
-                ) => {
-                    collect_term_candidates(pattern_left, target_left, bound, candidates);
-                    collect_term_candidates(pattern_right, target_right, bound, candidates);
+            use crate::kernel::primitives::BitvectorComparisonOp as Op;
+            if let (
+                Some((operator, pattern_left, pattern_right)),
+                Some((target_operator, target_left, target_right)),
+            ) = (
+                pattern.as_bitvector_comparison(),
+                target.as_bitvector_comparison(),
+            ) {
+                if operator != target_operator {
+                    return;
                 }
-                (
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                        relation: CompareRelation::Equal,
-                        left: pattern_left,
-                        right: pattern_right,
-                    },
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                        relation: CompareRelation::Equal,
-                        left: target_left,
-                        right: target_right,
-                    },
-                ) => {
-                    collect_term_candidates(pattern_left, target_left, bound, candidates);
-                    collect_term_candidates(pattern_right, target_right, bound, candidates);
+                let symmetric = match operator {
+                    Op::Compare(
+                        MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                        CompareRelation::Equal,
+                    ) => true,
+                    Op::Compare(MachineIntegerType::Int32, _)
+                    | Op::Overflows(MachineIntegerType::Int32, _) => false,
+                    _ => return,
+                };
+                collect_term_candidates(pattern_left, target_left, bound, candidates);
+                collect_term_candidates(pattern_right, target_right, bound, candidates);
+                if symmetric {
                     collect_term_candidates(pattern_left, target_right, bound, candidates);
                     collect_term_candidates(pattern_right, target_left, bound, candidates);
                 }
+                return;
+            }
+            match (pattern, target) {
                 (
                     OldConditionTerm::AddressOffsetEqual(pattern_left, pattern_right),
                     OldConditionTerm::AddressOffsetEqual(target_left, target_right),
