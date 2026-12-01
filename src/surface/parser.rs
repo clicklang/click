@@ -11692,6 +11692,7 @@ impl Parser {
             }));
         }
         if name == "cases" {
+            let ensuring = self.parse_optional_join_interface(true)?;
             // One arm per disjunct, each naming the disjunct it assumes:
             // `cases { A => { ... } B => { ... } }`. The arms' disjunction,
             // grouped left to right, must be an available fact.
@@ -11711,7 +11712,9 @@ impl Parser {
                 return Err(self.error("`cases` needs one arm for each disjunct, at least two"));
             }
             self.skip_redundant_semicolon();
-            return Ok(ProofTactic::Cases(ProofCases::new(arms)));
+            return Ok(ProofTactic::Cases(
+                ProofCases::new(arms).with_ensuring(ensuring),
+            ));
         }
         if name == "match" {
             let scrutinee = self.parse_contract_expression()?;

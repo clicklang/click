@@ -290,22 +290,57 @@ impl<'a> ProofScope<'a> {
         advance: impl FnOnce(Proof<'a>) -> Driven<Proof<'a>>,
     ) -> Driven<Self> {
         let prepared = self.body.prepare_execution_match(ensuring, source_index)?;
+        self.advance_execution_join(
+            prepared,
+            |step| matches!(step, ProofStep::Match { .. }),
+            advance,
+        )
+    }
+
+    pub(in crate::surface::proof) fn try_execution_cases_join(
+        &self,
+        advance: impl FnOnce(Proof<'a>) -> Driven<Proof<'a>>,
+    ) -> Driven<Self> {
+        self.advance_execution_join(
+            self.body.clone(),
+            |step| {
+                matches!(
+                    step,
+                    ProofStep::Cases {
+                        ensuring: Some(_),
+                        ..
+                    }
+                )
+            },
+            advance,
+        )
+    }
+
+    fn advance_execution_join(
+        &self,
+        prepared: Proof<'a>,
+        is_join: impl FnOnce(&ProofStep) -> bool,
+        advance: impl FnOnce(Proof<'a>) -> Driven<Proof<'a>>,
+    ) -> Driven<Self> {
         let marker = prepared.checkpoint();
         let body = match advance(prepared)? {
             Ok(body) => body,
             Err(decline) => return Ok(Err(decline)),
         };
-        if !body
-            .node
-            .parent
-            .as_ref()
-            .is_some_and(|parent| Arc::ptr_eq(parent, &marker.node))
-            || !matches!(body.node.step.as_deref(), Some(ProofStep::Match { .. }))
+        let follows_marker = |parent: &Arc<ProofNode>| {
+            Arc::ptr_eq(parent, &marker.node)
+                // A disjunction split can first prove coverage with one `have`.
+                || (matches!(body.node.step.as_deref(), Some(ProofStep::Cases { .. }))
+                    && matches!(parent.step.as_deref(), Some(ProofStep::Have { .. }))
+                    && parent.parent.as_ref().is_some_and(|node| Arc::ptr_eq(node, &marker.node)))
+        };
+        if !body.node.parent.as_ref().is_some_and(follows_marker)
+            || !body.node.step.as_deref().is_some_and(is_join)
             || !Arc::ptr_eq(&body.context, &marker.context)
             || body.focused_branch_id() != marker.node.focused_branch
         {
             return Err(self.root.step_error(
-                "model match did not produce one direct checked successor of this scope body",
+                "execution join did not produce one direct checked successor of this scope body",
             ));
         }
         let mut next = self.clone();

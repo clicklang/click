@@ -3012,7 +3012,7 @@ recurses into smart descendants, and profiling reports them.
 
 ### Explicit cases
 
-**Form:** `cases { A => { ... } B => { ... } }`
+**Form:** `cases [ensuring { ... }] { A => { ... } B => { ... } }`
 
 **Specialized.** Write one arm per alternative, with at least two arms. Click
 checks that their disjunction holds before assuming any arm. The disjunction
@@ -3023,8 +3023,15 @@ obligation solver tries to prove it. For example, `x == 0 or x == y` and
 a proposition you choose, since `P or not P` always holds.
 
 Each arm assumes its own disjunct. When proving a focused proposition,
-every arm proves it. At an execution frontier, `cases` joins like a proof `if`.
-If tactics follow it, the arms must rejoin with the facts every arm proved
+every arm proves it. In an execution proof an explicit join uses
+`cases ensuring { fact ...; owns ...; views ...; } { ... }`. The arms can
+execute different steps, then must reach a common program point and
+establish the interface. The continuation runs once. An empty interface
+`ensuring {}` requests a join without exporting assertions. After function
+exit, a join can prove facts over the shared returned state, as with
+`if ... ensuring`.
+
+If tactics follow a bare `cases`, the arms must rejoin with the facts every arm proved
 (`mdtests/cases_arms_rejoin_with_the_facts_every_arm_proved.md`,
 `mdtests/cases_arms_that_do_not_rejoin_are_refused.md`); an arm that reaches
 function exit finishes its own path
@@ -3048,7 +3055,7 @@ An unproved exhaustiveness obligation or unfinished arm fails. Expansion
 retains any proof of the disjunction as a preceding `have` and expands each
 arm. Profiling reports the descendant tactics.
 
-**Checked examples:** [`cases_proves_equivalent_alternatives.md`](https://github.com/clicklang/click/blob/master/mdtests/cases_proves_equivalent_alternatives.md), [`logical_tactics.rs`](https://github.com/clicklang/click/blob/master/src/surface/tests/tactic_tests/logical_tactics.rs), [`cases_in_have_before_and_after_execute.md`](https://github.com/clicklang/click/blob/master/mdtests/cases_in_have_before_and_after_execute.md), [`cases_at_a_frontier_finishes_each_arm.md`](https://github.com/clicklang/click/blob/master/mdtests/cases_at_a_frontier_finishes_each_arm.md), [`cases_arms_rejoin_with_the_facts_every_arm_proved.md`](https://github.com/clicklang/click/blob/master/mdtests/cases_arms_rejoin_with_the_facts_every_arm_proved.md), [`cases_at_a_frontier_requires_its_disjunction.md`](https://github.com/clicklang/click/blob/master/mdtests/cases_at_a_frontier_requires_its_disjunction.md), [`cases_after_execution_splits_each_outcome_path.md`](https://github.com/clicklang/click/blob/master/mdtests/cases_after_execution_splits_each_outcome_path.md), [`cases_after_execution_requires_its_disjunction.md`](https://github.com/clicklang/click/blob/master/mdtests/cases_after_execution_requires_its_disjunction.md)
+**Checked examples:** [`cases_ensuring_joins_execution_arms.md`](https://github.com/clicklang/click/blob/master/mdtests/cases_ensuring_joins_execution_arms.md), [`cases_proves_equivalent_alternatives.md`](https://github.com/clicklang/click/blob/master/mdtests/cases_proves_equivalent_alternatives.md), [`logical_tactics.rs`](https://github.com/clicklang/click/blob/master/src/surface/tests/tactic_tests/logical_tactics.rs), [`cases_in_have_before_and_after_execute.md`](https://github.com/clicklang/click/blob/master/mdtests/cases_in_have_before_and_after_execute.md), [`cases_at_a_frontier_finishes_each_arm.md`](https://github.com/clicklang/click/blob/master/mdtests/cases_at_a_frontier_finishes_each_arm.md), [`cases_arms_rejoin_with_the_facts_every_arm_proved.md`](https://github.com/clicklang/click/blob/master/mdtests/cases_arms_rejoin_with_the_facts_every_arm_proved.md), [`cases_at_a_frontier_requires_its_disjunction.md`](https://github.com/clicklang/click/blob/master/mdtests/cases_at_a_frontier_requires_its_disjunction.md), [`cases_after_execution_splits_each_outcome_path.md`](https://github.com/clicklang/click/blob/master/mdtests/cases_after_execution_splits_each_outcome_path.md), [`cases_after_execution_requires_its_disjunction.md`](https://github.com/clicklang/click/blob/master/mdtests/cases_after_execution_requires_its_disjunction.md)
 
 ### Scoped resource opening
 

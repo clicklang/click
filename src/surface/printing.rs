@@ -1182,7 +1182,13 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize) {
         }
         ProofTactic::Both(_) => line(output, &prefix, UNRAISED_CONJUNCT),
         ProofTactic::Cases(proof_cases) => {
-            line(output, &prefix, "cases {");
+            if let Some(assertions) = &proof_cases.ensuring {
+                line(output, &prefix, "cases ensuring {");
+                write_join_interface(output, assertions, indent + 1);
+                line(output, &prefix, "} {");
+            } else {
+                line(output, &prefix, "cases {");
+            }
             let arm_prefix = "    ".repeat(indent + 1);
             for arm in proof_cases.arms() {
                 line(

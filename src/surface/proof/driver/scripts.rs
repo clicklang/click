@@ -938,6 +938,11 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     return finish(proof, unfinished);
                 }
                 ProofTactic::Cases(proof_cases) => {
+                    if proof_cases.ensuring.is_some() {
+                        return Err(proof.step_error(
+                            "`cases ensuring` requires an execution proof; use a bare `cases` to prove a proposition",
+                        ));
+                    }
                     // Each arm runs its own tactics and then the rest of the
                     // script, at the source sites of its own block.
                     let arm_names = if proof_cases.arms().len() == 2 {

@@ -8735,6 +8735,7 @@ fn selected_disjunction_solve_retains_checked_cases_and_scales() {
                 disjunction: retained,
                 left_proof,
                 right_proof,
+                ..
             }] if retained == &disjunction
                 && matches!(
                     left_proof.steps(),
