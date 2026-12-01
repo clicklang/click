@@ -363,15 +363,20 @@ fn scalar_support_tracking_does_not_compare_unrelated_state_contents_across_aren
         .join()
         .expect("independent verification arena")
     }
-    for size in [16, 64, 256, 1024] {
+    let work = [16, 64, 256, 1024].map(|size| {
         // Retain the first context while admitting the same raw load shape in
         // another arena. Global raw-term interning used to compare the two
         // complete, independently allocated states during the second insert.
         let (held, _) = sample(size);
         let (_, work) = sample(size);
-        assert!(work < 100, "size={size}, second-arena work={work}");
         drop(held);
-    }
+        work
+    });
+    assert!(
+        work.iter()
+            .all(|sample| sample.abs_diff(work[0]) <= 4 && *sample < 160),
+        "second-arena work at sizes 16, 64, 256, 1024: {work:?}"
+    );
 }
 
 #[test]

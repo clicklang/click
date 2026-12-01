@@ -1241,14 +1241,11 @@ impl LoadAddressCongruenceEvidence {
         assumptions: &PureFactContext,
     ) -> bool {
         let Some((
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            },
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+            CompareRelation::Equal,
+            [left, right],
             true,
-        )) = proposition.old_condition()
+        )) = proposition.written_machine_comparison()
         else {
             return false;
         };

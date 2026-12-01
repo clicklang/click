@@ -2189,38 +2189,38 @@ pub(in crate::kernel) fn signed_uint32_term(term: OldMachineTerm) -> OldMachineT
 /// remains unsigned here. Admission and decision construct its signed reading
 /// through `signed_uint32_reading`, preserving an explicit conversion for a
 /// native unsigned value. The recognizer is a constant-size match on the
-/// condition's own shape.
+/// condition's own shape. For uint64 the corresponding signed range
+/// holds on the low word because the bound lies below its sign bit.
 pub(in crate::kernel) fn unsigned_upper_bound_below_sign_bit(
-    condition: &OldConditionTerm,
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [&OldMachineTerm; 2],
     value: bool,
 ) -> Option<(&OldMachineTerm, u32, bool)> {
-    let (left, right, strict) = held_order_at(MachineIntegerType::UInt32, condition, value)?;
-    if left.as_const().is_some() {
+    use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
+    if !matches!(
+        format,
+        MachineIntegerType::UInt32 | MachineIntegerType::UInt64
+    ) {
         return None;
     }
-    let bound = right.as_const()?;
-    let bound = if strict { bound.checked_sub(1)? } else { bound };
-    (bound <= i32::MAX as u32).then_some((left, bound, strict))
-}
-
-/// The operand, inclusive bound, and source strictness of a sixty-four-bit
-/// unsigned upper bound `x <=u c` (or `x <u c + 1`) held with `value`, in
-/// either orientation or polarity, whose bound `c` lies below `2^31`.
-///
-/// Such a bound pins `x` below the sign bit of its low word: `x` is exactly
-/// its truncation `(uint32)x`, which as a signed word lies in `0..=c`. A
-/// context that assumes the bound files that range on the truncation beside
-/// it (`PureFactContext::assume_condition`), the sixty-four-bit counterpart
-/// of [`unsigned_upper_bound_below_sign_bit`]. Constant-size match.
-pub(in crate::kernel) fn uint64_upper_bound_below_sign_bit(
-    condition: &OldConditionTerm,
-    value: bool,
-) -> Option<(&OldMachineTerm, u32, bool)> {
-    let (left, right, strict) = held_order_at(MachineIntegerType::UInt64, condition, value)?;
-    if left.uint64_as_const().is_some() {
-        return None;
-    }
-    let bound = right.uint64_as_const()?;
+    let (relation, [left, right]) = directed_machine_comparison(relation, operands, value);
+    let strict = match relation {
+        Relation::Less => true,
+        Relation::LessEqual => false,
+        _ => return None,
+    };
+    let bound = if format == MachineIntegerType::UInt32 {
+        if left.as_const().is_some() {
+            return None;
+        }
+        u64::from(right.as_const()?)
+    } else {
+        if left.uint64_as_const().is_some() {
+            return None;
+        }
+        right.uint64_as_const()?
+    };
     let bound = if strict { bound.checked_sub(1)? } else { bound };
     (bound <= i32::MAX as u64).then_some((left, bound as u32, strict))
 }

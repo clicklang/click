@@ -644,9 +644,32 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
 }
 
 fn reduce_known_int32_match_operands(
-    condition: &OldConditionTerm,
-) -> Option<(CompareRelation, [Cow<'_, OldMachineTerm>; 2])> {
+    operands: [&OldMachineTerm; 2],
+) -> Option<[Cow<'_, OldMachineTerm>; 2]> {
     use crate::kernel::proof::term_rewrite::TermRewrite;
+    let operands = operands.map(|operand| {
+        TermRewrite::reduce_known_int32_match(operand)
+            .map_or_else(|| Cow::Borrowed(operand), Cow::Owned)
+    });
+    operands
+        .iter()
+        .any(|operand| matches!(operand, Cow::Owned(_)))
+        .then_some(operands)
+}
+
+pub(in crate::kernel) fn reduce_known_int32_match_comparison(
+    relation: CompareRelation,
+    operands: [&OldMachineTerm; 2],
+) -> Option<StoredConditionTerm> {
+    let [left, right] = reduce_known_int32_match_operands(operands)?;
+    Some(StoredConditionTerm::from_written_machine_comparison(
+        MachineIntegerType::Int32,
+        relation,
+        [&left, &right],
+    ))
+}
+
+pub(super) fn known_int32_match_comparison_value(condition: &OldConditionTerm) -> Option<bool> {
     let OldConditionTerm::Compare {
         format: MachineIntegerType::Int32,
         relation,
@@ -656,30 +679,7 @@ fn reduce_known_int32_match_operands(
     else {
         return None;
     };
-    let operands = [left.as_ref(), right.as_ref()].map(|operand| {
-        TermRewrite::reduce_known_int32_match(operand)
-            .map_or_else(|| Cow::Borrowed(operand), Cow::Owned)
-    });
-    operands
-        .iter()
-        .any(|operand| matches!(operand, Cow::Owned(_)))
-        .then_some((*relation, operands))
-}
-
-pub(in crate::kernel) fn reduce_known_int32_match_comparison(
-    condition: &OldConditionTerm,
-) -> Option<OldConditionTerm> {
-    let (relation, [left, right]) = reduce_known_int32_match_operands(condition)?;
-    Some(OldConditionTerm::Compare {
-        format: MachineIntegerType::Int32,
-        relation,
-        left: Box::new(left.into_owned()),
-        right: Box::new(right.into_owned()),
-    })
-}
-
-pub(super) fn known_int32_match_comparison_value(condition: &OldConditionTerm) -> Option<bool> {
-    let (relation, [left, right]) = reduce_known_int32_match_operands(condition)?;
+    let [left, right] = reduce_known_int32_match_operands([left, right])?;
     let ordering = if left == right {
         std::cmp::Ordering::Equal
     } else {
