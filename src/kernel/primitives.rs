@@ -1124,6 +1124,7 @@ impl Ord for AddressObjectClass {
 }
 
 #[derive(Clone, Eq, PartialEq, Hash, Ord, PartialOrd)]
+#[repr(isize)]
 pub enum OldMachineTerm {
     /// A constant of `format`, its two's-complement bits in the low
     /// `format` bits of `bits` (`bits <= format`'s mask; every builder masks
@@ -1253,10 +1254,12 @@ pub enum OldMachineTerm {
     /// [`OldMachineTerm::bool_cast`], which folds a constant. It follows
     /// the preexisting variants, so the derived order of the terms before it is
     /// unchanged.
+    /// Its discriminant also keeps the following atomic memory keys aligned
+    /// with their existing cold hashes after retirement of the four float trees.
     BoolCast {
         to: MachineIntegerType,
         value: StoredConditionTerm,
-    },
+    } = 17,
     /// A typed leaf crossing an interface which still carries old machine syntax.
     SharedLeaf(SharedMachineLeaf),
     /// The element count, a `UInt64`, of the slice a slice-valued pure
