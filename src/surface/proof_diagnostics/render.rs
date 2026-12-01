@@ -3710,16 +3710,25 @@ mod tests {
         use crate::kernel::{KernelTermImport, SharedMachineIntegerTerm, VerificationSession};
         let _session = VerificationSession::enter();
         let (acc, item) = (Variable(30101), Variable(30102));
+        let (inner_acc, inner_item) = (Variable(30103), Variable(30104));
+        let inner = OldMachineTerm::RangeFold {
+            start: Box::new(OldMachineTerm::Variable(item)),
+            end: Box::new(OldMachineTerm::constant(6)),
+            initial: Box::new(OldMachineTerm::Variable(acc)),
+            accumulator: inner_acc,
+            item: inner_item,
+            body: Box::new(OldMachineTerm::add(
+                OldMachineTerm::Variable(acc),
+                OldMachineTerm::Variable(inner_item),
+            )),
+        };
         let fold = OldMachineTerm::RangeFold {
             start: Box::new(OldMachineTerm::constant(1)),
             end: Box::new(OldMachineTerm::constant(4)),
             initial: Box::new(OldMachineTerm::constant(9)),
             accumulator: acc,
             item,
-            body: Box::new(OldMachineTerm::add(
-                OldMachineTerm::Variable(acc),
-                OldMachineTerm::Variable(item),
-            )),
+            body: Box::new(inner),
         };
         let format = MachineIntegerType::Int32;
         let root = KernelTermImport::default().machine(format, &fold);
@@ -3727,7 +3736,8 @@ mod tests {
         let term = IntegerTerm::Machine(word.clone());
         let source = render_integer_term(&term);
         assert!(source.contains("(1..4).fold(9, |acc, k|"), "{source}");
-        assert!(source.contains("acc + k"), "{source}");
+        assert!(source.contains("(k..6).fold(acc, |k2, k3|"), "{source}");
+        assert!(source.contains("acc + k3"), "{source}");
         assert!(!word.has_boxed_operand());
         let diagnostic = render_proposition(&Proposition::Equal(
             Term::Integer(term.into()),
