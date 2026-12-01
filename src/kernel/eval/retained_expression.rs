@@ -25,6 +25,22 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
             budget.consume_expression_step()?;
             return float_negate_paths(state, operand, assumptions, budget);
         }
+        ProgramExpression::SliceLength(slice) => {
+            budget.consume_expression_step()?;
+            let mut paths = evaluate_expression_value_paths(state, slice, assumptions, budget)?;
+            for path in &mut paths {
+                if let ExpressionOutcome::Value(value) = &path.outcome {
+                    path.outcome = match value.slice_length() {
+                        Some(count) => ExpressionOutcome::Value(count),
+                        None => ExpressionOutcome::RuntimeError(RuntimeError::SliceTypeMismatch {
+                            operation: "`.len()`",
+                        }),
+                    };
+                }
+            }
+            budget.check_path_width(paths.len())?;
+            return Ok(paths);
+        }
         ProgramExpression::Value(value @ (crate::kernel::integer_c_value!(word)))
             if MachineOperandView::from(word).written_leaf().is_some()
                 && super::expression::valid_expression_carrier(value) =>

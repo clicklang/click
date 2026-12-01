@@ -8007,21 +8007,32 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 },
             )?
         }
-        SpecExpression::SliceLength(slice) => evaluate_spec_scalar_unary_paths_in(
-            SpecScope { state, ..scope },
-            slice,
-            assumptions,
-            budget,
-            |value, facts, obligations| {
-                vec![ExpressionPath {
-                    outcome: slice_component(value, |slice| {
-                        ProgramValue::UInt64(slice.len().expect("a wide pointer").clone())
-                    }),
-                    facts,
-                    obligations,
-                }]
-            },
-        )?,
+        SpecExpression::SliceLength(slice) => {
+            let mut results = Vec::new();
+            for path in evaluate_spec_expression_paths_with_algebraic_bindings_in(
+                scope,
+                slice,
+                assumptions,
+                budget,
+            )? {
+                let outcome = match path.value.slice_length() {
+                    Some(value) if budget.machine_result_production_disabled => {
+                        ExpressionOutcome::Value(value.into_native().into())
+                    }
+                    Some(value) => ExpressionOutcome::Value(value),
+                    None => ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
+                };
+                results.extend(spec_execution_value_paths_in(
+                    [ExpressionPath {
+                        outcome,
+                        facts: path.facts,
+                        obligations: path.obligations,
+                    }],
+                    budget,
+                ));
+            }
+            results
+        }
         SpecExpression::SliceData(slice) => evaluate_spec_scalar_unary_paths_in(
             SpecScope { state, ..scope },
             slice,
@@ -8721,7 +8732,7 @@ pub(crate) fn pure_slice_application_value(
         ),
         element.thin_pointer_type(),
     )
-    .with_element_count(OldMachineTerm::pure_application_count(application.clone()))
+    .with_application_count(application)
     .with_type(result_type)
 }
 

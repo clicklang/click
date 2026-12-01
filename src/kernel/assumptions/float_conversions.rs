@@ -92,6 +92,7 @@ pub(super) fn fingerprint(root: FloatOperandView<'_>, policy: OperandFingerprint
                         root.node(),
                         KernelTermNode::ImportedScalar(_)
                             | KernelTermNode::MachineObservationInput { .. }
+                            | KernelTermNode::ApplicationCount(_)
                             | KernelTermNode::WrittenMachine(_)
                     ) {
                     operand_fingerprint(MachineOperandView::Old(legacy_numeric(root)), policy)
@@ -281,6 +282,7 @@ pub(super) fn collect_load_keys(root: &KernelTerm, keys: &mut BTreeSet<(AddressB
             | KernelTermNode::IntegerToMachine { .. } => {}
             KernelTermNode::ImportedScalar(_)
             | KernelTermNode::MachineObservationInput { .. }
+            | KernelTermNode::ApplicationCount(_)
             | KernelTermNode::WrittenMachine(_) => {
                 let native = legacy_numeric(root);
                 collect_bitvector_memory_load_keys(native, keys);

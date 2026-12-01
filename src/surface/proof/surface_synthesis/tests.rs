@@ -10831,8 +10831,8 @@ fn a_slice_application_and_its_count_raise_from_the_application() {
             ProgramValue::Int32(OldMachineTerm::constant(3)),
         )],
     );
-    let count = synthesize_surface_bitvector(
-        &OldMachineTerm::pure_application_count(application.clone()),
+    let count = raise_kernel_term(
+        &crate::kernel::KernelTerm::application_count(&application),
         ParameterBinding::default(),
         &ExecutionState::new(),
         &BTreeMap::new(),
@@ -10841,20 +10841,37 @@ fn a_slice_application_and_its_count_raise_from_the_application() {
         panic!("a slice application's count raises as a call: {count:?}");
     };
     assert_eq!(name, crate::surface::RUST_SLICE_LEN);
-    let [SyntaxTerm::Call { name: slice, .. }] = arguments.as_slice() else {
+    let [
+        SyntaxTerm::Call {
+            name: slice,
+            arguments: values,
+        },
+    ] = arguments.as_slice()
+    else {
         panic!("`len` reads the application: {arguments:?}");
     };
     assert_eq!(slice, "bytes_of");
+    assert_eq!(
+        values.as_slice(),
+        &[SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+            ProgramValue::Int32(OldMachineTerm::constant(3)),
+        ))]
+    );
     let value = crate::kernel::pure_slice_application_value(
         &application,
         crate::kernel::SliceElement::UInt8,
         ProgramType::SlicePointer(crate::kernel::SliceElement::UInt8),
     );
+    let exports = crate::kernel::KernelTermExport::machine_export_count();
     let raised = slices::raise_slice(
         &value,
         ParameterBinding::default(),
         &ExecutionState::new(),
         &BTreeMap::new(),
+    );
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        exports
     );
     assert!(
         matches!(&raised, Some(SyntaxTerm::Call { name, .. }) if name == "bytes_of"),
