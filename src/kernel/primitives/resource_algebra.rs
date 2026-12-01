@@ -10991,9 +10991,9 @@ mod zero_quantity_graph_tests {
         let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
         let source = required(sum(load(&before, a.clone())));
         let later = required(sum(load(&after, b.clone())));
-        let address_premise = OldConditionTerm::equal(a, b.clone());
+        let address_premise = StoredConditionTerm::int32_equal(a, b.clone());
         let zero_premise =
-            OldConditionTerm::equal(sum(load(&before, b)), OldMachineTerm::constant(0));
+            StoredConditionTerm::int32_equal(sum(load(&before, b)), OldMachineTerm::constant(0));
         let parent = PureFactContext::new();
         let address_only = parent
             .clone()
@@ -14652,7 +14652,7 @@ fn bitvector_terms_proven_equal(
 ) -> bool {
     left == right
         || assumptions.decide_boolean_operand(
-            OldConditionTerm::equal(left.clone(), right.clone()).producer_view(),
+            StoredConditionTerm::int32_equal(left.clone(), right.clone()).producer_view(),
         ) == Some(true)
 }
 
@@ -14772,8 +14772,10 @@ mod support_removal_tests {
         let base = Address::symbolic(Variable(90_012));
         let left = MemoryRange::new(base.clone(), OldMachineTerm::constant(0), endpoint(a));
         let right = MemoryRange::new(base.clone(), endpoint(b), OldMachineTerm::constant(16));
-        let premise =
-            OldConditionTerm::equal(OldMachineTerm::Variable(a), OldMachineTerm::Variable(b));
+        let premise = StoredConditionTerm::int32_equal(
+            OldMachineTerm::Variable(a),
+            OldMachineTerm::Variable(b),
+        );
         let parent = PureFactContext::new();
         let branch = parent.clone().assume_condition_field(premise.clone(), true);
         let _scope = branch.enter_id_scope();
@@ -15278,7 +15280,7 @@ mod shared_wide_bound_tests {
             true,
         );
         let truncated = empty.clone().assume_condition_field(
-            OldConditionTerm::unsigned_less_equal(
+            StoredConditionTerm::unsigned_less_equal(
                 low,
                 OldMachineTerm::constant(i32::MAX as u32 - 1),
             ),

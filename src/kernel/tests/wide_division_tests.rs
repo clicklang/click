@@ -564,9 +564,10 @@ fn promoted_division_expression(ty: MachineIntegerType, remainder: bool) -> Prog
 fn native_divisor_equal(ty: MachineIntegerType, constant: i64) -> StoredConditionTerm {
     let divisor = OldMachineTerm::Variable(RIGHT);
     match ty {
-        MachineIntegerType::Int32 => {
-            OldConditionTerm::equal(divisor, OldMachineTerm::constant(constant as i32 as u32))
-        }
+        MachineIntegerType::Int32 => StoredConditionTerm::int32_equal(
+            divisor,
+            OldMachineTerm::constant(constant as i32 as u32),
+        ),
         MachineIntegerType::Int64 => {
             OldConditionTerm::int64_equal(divisor, OldMachineTerm::int64_constant(constant))
         }

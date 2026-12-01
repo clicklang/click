@@ -21,7 +21,7 @@ fn checked_attachment_is_flat_beside_unrelated_equality_history() {
             let mut facts = initial.clone();
             for i in 0..size {
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(Variable(868_000 + i)),
                         OldMachineTerm::Variable(Variable(868_001 + i)),
                     ),
@@ -314,7 +314,7 @@ fn first_memory_occurrence_on_a_sibling_uses_closed_equality_state() {
         for i in 0..size {
             for (context, prefix) in [(&mut parent, 865_000), (&mut sibling, 866_000)] {
                 *context = context.clone().assume_condition_field(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(Variable(prefix + i)),
                         OldMachineTerm::Variable(Variable(prefix + i + 1)),
                     ),
@@ -642,7 +642,7 @@ fn interval_selection_is_indexed_beside_same_class_non_suppliers() {
     let alias = Address::symbolic(Variable(895_031));
     let facts = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::Variable(Variable(895_032)),
                 OldMachineTerm::Variable(Variable(895_033)),
             ),

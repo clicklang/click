@@ -54,10 +54,12 @@ fn numerical_batch_quantity(
                 .map(|value| value as u32)
         })
         .or_else(|| {
-            (assumptions.exact_written_condition_value(&crate::kernel::OldConditionTerm::equal(
-                quantity.clone(),
-                OldMachineTerm::constant(held),
-            )) == Some(true))
+            (assumptions.exact_written_condition_value(
+                &crate::kernel::StoredConditionTerm::int32_equal(
+                    quantity.clone(),
+                    OldMachineTerm::constant(held),
+                ),
+            ) == Some(true))
             .then_some(held)
         })
 }
@@ -2248,7 +2250,7 @@ impl CreationEvents {
                     .ok_or(CreationRefusal::UnknownTotal)?;
                 let delta = i64::from(import.owned_members) - i64::from(import.entry_owned_members);
                 let zero_entry = assumptions.exact_written_condition_value(
-                    &crate::kernel::OldConditionTerm::equal(
+                    &crate::kernel::StoredConditionTerm::int32_equal(
                         entry.clone(),
                         OldMachineTerm::constant(0),
                     ),

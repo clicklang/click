@@ -35,7 +35,7 @@ pub(crate) fn prove_separation_elements(
             if wide {
                 OldConditionTerm::int64_equal(i.clone(), j.clone())
             } else {
-                OldConditionTerm::equal(i.clone(), j.clone())
+                StoredConditionTerm::int32_equal(i.clone(), j.clone())
             },
             false,
         )),
@@ -79,7 +79,7 @@ pub(crate) fn prove_separation_distinct_elements(
             if wide {
                 OldConditionTerm::int64_equal(i.clone(), j.clone())
             } else {
-                OldConditionTerm::equal(i.clone(), j.clone())
+                StoredConditionTerm::int32_equal(i.clone(), j.clone())
             },
             false,
         )),

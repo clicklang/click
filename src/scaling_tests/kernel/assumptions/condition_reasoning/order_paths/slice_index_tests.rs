@@ -487,7 +487,7 @@ fn signed_order_rules_keep_growing_shared_prefixes() {
                 );
                 let operand = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(Variable(996720 + index)),
                         7.into(),
                     ),
@@ -534,11 +534,11 @@ fn unsigned_order_views_preserve_native_answers_and_polarity() {
     let sum = OldMachineTerm::add_at(MachineIntegerType::UInt32, x.clone(), 1.into());
     let facts = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::unsigned_greater_than(y.clone(), sum.clone()),
+            StoredConditionTerm::unsigned_greater_than(y.clone(), sum.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::unsigned_greater_than(x.clone(), y.clone()),
+            StoredConditionTerm::unsigned_greater_than(x.clone(), y.clone()),
             false,
         );
     let values = [x, sum, y, 0.into(), OldMachineTerm::constant(u32::MAX)];

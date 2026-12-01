@@ -2242,7 +2242,7 @@ fn verified_loop_rule_prerequisites_are_not_reproved_from_ambient_facts() {
 }
 
 fn loop_rule_guard(value: u32) -> crate::kernel::StoredConditionTerm {
-    OldConditionTerm::equal(
+    StoredConditionTerm::int32_equal(
         OldMachineTerm::Variable(Variable(900_000)),
         OldMachineTerm::constant(value),
     )

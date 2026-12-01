@@ -372,7 +372,7 @@ fn null_pointer_zero_offsets_use_scalar_evidence_and_preserve_refusals() {
                 if wide {
                     OldConditionTerm::int64_equal(a, b)
                 } else {
-                    OldConditionTerm::equal(a, b)
+                    StoredConditionTerm::int32_equal(a, b)
                 },
                 true,
             )
@@ -432,7 +432,7 @@ fn a_registered_zero_index_permits_null_pointer_formation() {
     let load =
         crate::kernel::eval::load_variable_for_exact_cell(&memory, &address, LoadKind::Int32, 4);
     let facts = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::equal(OldMachineTerm::Variable(load), 0u32.into()),
+        StoredConditionTerm::int32_equal(OldMachineTerm::Variable(load), 0u32.into()),
         true,
     );
     let result = pointer_offset_by_elements_paths(

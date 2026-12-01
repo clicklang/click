@@ -345,7 +345,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         for condition in [
             crate::kernel::StoredConditionTerm::variable(Variable(998203)),
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::Variable(Variable(998204)),
                 OldMachineTerm::constant(0),
             ),

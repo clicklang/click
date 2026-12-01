@@ -75,7 +75,7 @@ fn scaled_int32_literals_join_folded_constants_without_overflow() {
 
 #[test]
 fn scaled_int32_restriction_removes_only_unsupported_consequences() {
-    let equality = OldConditionTerm::equal(scalar(1), scalar(2));
+    let equality = StoredConditionTerm::int32_equal(scalar(1), scalar(2));
     let explicit = OldConditionTerm::address_offset_equal(scaled(2, 4), offset(10));
     let context = PureFactContext::new()
         .assume_condition_field(equality.clone(), true)

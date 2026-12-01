@@ -378,7 +378,7 @@ fn unsigned_division_domain_generation_ignores_ambient_facts() {
             let _session = crate::kernel::VerificationSession::enter();
             let assumptions = (0..count).fold(PureFactContext::new(), |facts, index| {
                 facts.assume_condition_field(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(Variable(993_000 + index)),
                         OldMachineTerm::constant(index as u32),
                     ),
@@ -443,7 +443,7 @@ fn unsigned_division_checks_only_an_indexed_operand_guard() {
         let prefix = (0..count)
             .map(|index| {
                 ExecutionPureFact::new(Proposition::condition_is(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(Variable(993_000 + index)),
                         OldMachineTerm::constant(0),
                     ),
@@ -451,7 +451,7 @@ fn unsigned_division_checks_only_an_indexed_operand_guard() {
                 ))
             })
             .collect::<ExecutionFacts>();
-        let guard = OldConditionTerm::equal(
+        let guard = StoredConditionTerm::int32_equal(
             OldMachineTerm::Variable(divisor),
             OldMachineTerm::constant(0),
         );
@@ -507,7 +507,7 @@ fn signed_addition_does_not_walk_the_operands_equality_class() {
             );
             for index in 0..count {
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         root.clone(),
                         OldMachineTerm::Variable(Variable(994_100 + index)),
                     ),

@@ -262,7 +262,7 @@ fn scalar_conflicts_follow_model_congruence() {
     };
     let value = |v, n| {
         Proposition::condition_is(
-            OldConditionTerm::equal(getter(v), OldMachineTerm::constant(n)),
+            StoredConditionTerm::int32_equal(getter(v), OldMachineTerm::constant(n)),
             true,
         )
     };
@@ -334,7 +334,7 @@ fn scalar_read_conflicts_require_the_same_state() {
     };
     let value = |term, n| {
         Proposition::condition_is(
-            OldConditionTerm::equal(term, OldMachineTerm::constant(n)),
+            StoredConditionTerm::int32_equal(term, OldMachineTerm::constant(n)),
             true,
         )
     };
@@ -430,7 +430,7 @@ fn constructor_classes_join_fields_and_refute_distinct_variants() {
     let first = eq(&model, &constructor(&ty, "Node", vec![scalar(92)]));
     let second = eq(&constructor(&ty, "Node", vec![scalar(93)]), &alias);
     let fields = Proposition::condition_is(
-        OldConditionTerm::equal(
+        StoredConditionTerm::int32_equal(
             OldMachineTerm::Variable(Variable(92)),
             OldMachineTerm::Variable(Variable(93)),
         ),

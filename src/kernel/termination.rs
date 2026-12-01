@@ -2662,7 +2662,7 @@ pub(super) fn ranking_decrease_proposition(
             // so a measure that wraps is still ranked soundly: a back edge
             // whose wrapped value grows simply fails this member.
             (RankingMeasureValue::Unsigned32(post), RankingMeasureValue::Unsigned32(pre)) => {
-                OldConditionTerm::unsigned_less_than(post.clone(), pre.clone())
+                StoredConditionTerm::unsigned_less_than(post.clone(), pre.clone())
             }
             (RankingMeasureValue::Unsigned64(post), RankingMeasureValue::Unsigned64(pre)) => {
                 OldConditionTerm::uint64_less_than(post.clone(), pre.clone())
@@ -2696,7 +2696,7 @@ pub(super) fn ranking_tie_proposition(
         match (post, pre) {
             (RankingMeasureValue::Machine(post), RankingMeasureValue::Machine(pre))
             | (RankingMeasureValue::Unsigned32(post), RankingMeasureValue::Unsigned32(pre)) => {
-                OldConditionTerm::equal(post.clone(), pre.clone())
+                StoredConditionTerm::int32_equal(post.clone(), pre.clone())
             }
             (RankingMeasureValue::Unsigned64(post), RankingMeasureValue::Unsigned64(pre)) => {
                 OldConditionTerm::uint64_equal(post.clone(), pre.clone())
@@ -3295,11 +3295,13 @@ fn ranking_measure_condition_term(
             (Int32, Relation::GreaterEqual) => {
                 StoredConditionTerm::signed_greater_equal(left, right)
             }
-            (UInt32, Relation::Less) => OldConditionTerm::unsigned_less_than(left, right),
-            (UInt32, Relation::LessEqual) => OldConditionTerm::unsigned_less_equal(left, right),
-            (UInt32, Relation::Greater) => OldConditionTerm::unsigned_less_than(right, left),
-            (UInt32, Relation::GreaterEqual) => OldConditionTerm::unsigned_less_equal(right, left),
-            (Int32 | UInt32, Relation::Equal) => OldConditionTerm::equal(left, right),
+            (UInt32, Relation::Less) => StoredConditionTerm::unsigned_less_than(left, right),
+            (UInt32, Relation::LessEqual) => StoredConditionTerm::unsigned_less_equal(left, right),
+            (UInt32, Relation::Greater) => StoredConditionTerm::unsigned_less_than(right, left),
+            (UInt32, Relation::GreaterEqual) => {
+                StoredConditionTerm::unsigned_less_equal(right, left)
+            }
+            (Int32 | UInt32, Relation::Equal) => StoredConditionTerm::int32_equal(left, right),
             (UInt64, Relation::Less) => OldConditionTerm::uint64_less_than(left, right),
             (UInt64, Relation::LessEqual) => OldConditionTerm::uint64_less_equal(left, right),
             (UInt64, Relation::Greater) => OldConditionTerm::uint64_less_than(right, left),
@@ -3349,7 +3351,7 @@ fn ranking_measure_condition_term(
                 if matches!(value.machine_type, UInt64 | Int64) {
                     OldConditionTerm::uint64_equal(value.term, OldMachineTerm::uint64_constant(0))
                 } else {
-                    OldConditionTerm::equal(value.term, OldMachineTerm::constant(0))
+                    StoredConditionTerm::int32_equal(value.term, OldMachineTerm::constant(0))
                 },
                 false,
             ))
@@ -5503,7 +5505,7 @@ mod ranking_member_tests {
         );
         let pivot_second = Proposition::And(
             Box::new(Proposition::condition_is(
-                OldConditionTerm::equal(post_outer, outer),
+                StoredConditionTerm::int32_equal(post_outer, outer),
                 true,
             )),
             Box::new(Proposition::condition_is(
@@ -5754,7 +5756,7 @@ mod ranking_member_tests {
         );
         let pivot_second = Proposition::And(
             Box::new(Proposition::condition_is(
-                OldConditionTerm::equal(post_outer, outer),
+                StoredConditionTerm::int32_equal(post_outer, outer),
                 true,
             )),
             Box::new(Proposition::condition_is(
@@ -5866,7 +5868,7 @@ mod ranking_member_tests {
             vec![
                 Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
                 Proposition::condition_is(
-                    OldConditionTerm::unsigned_less_than(
+                    StoredConditionTerm::unsigned_less_than(
                         canonical_ranking_term(&OldMachineTerm::subtract(
                             OldMachineTerm::constant(3),
                             value.clone(),
@@ -5991,7 +5993,7 @@ mod ranking_member_tests {
         assert_eq!(
             obligations[1].proposition(),
             &Proposition::condition_is(
-                OldConditionTerm::unsigned_less_than(value.clone(), value),
+                StoredConditionTerm::unsigned_less_than(value.clone(), value),
                 true
             )
         );

@@ -9,7 +9,10 @@ fn native_observation_queries_use_the_selected_fact_index() {
         let mut context = PureFactContext::new().assume_condition_field(native, truth);
         for index in 0..size {
             context = context.assume_condition_field(
-                OldConditionTerm::equal(word(890_000 + index), OldMachineTerm::constant(7)),
+                StoredConditionTerm::int32_equal(
+                    word(890_000 + index),
+                    OldMachineTerm::constant(7),
+                ),
                 true,
             );
         }
@@ -316,10 +319,14 @@ fn observation_alias_source_lookup_does_not_scan_supports() {
                     true,
                 );
             }
-            let hit =
-                OldConditionTerm::unsigned_less_equal(word(991900), OldMachineTerm::constant(100));
-            let miss =
-                OldConditionTerm::unsigned_less_equal(word(991900), OldMachineTerm::constant(101));
+            let hit = StoredConditionTerm::unsigned_less_equal(
+                word(991900),
+                OldMachineTerm::constant(100),
+            );
+            let miss = StoredConditionTerm::unsigned_less_equal(
+                word(991900),
+                OldMachineTerm::constant(101),
+            );
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 assert!(index.source(hit.producer_view(), true).is_some());
                 assert!(index.source(miss.producer_view(), true).is_none());

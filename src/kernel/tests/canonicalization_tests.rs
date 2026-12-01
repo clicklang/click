@@ -534,7 +534,7 @@ fn canonical_term_is_independent_of_contextual_equalities() {
 
     let equals = |value| {
         Proposition::condition_is(
-            OldConditionTerm::equal(term.clone(), OldMachineTerm::constant(value)),
+            StoredConditionTerm::int32_equal(term.clone(), OldMachineTerm::constant(value)),
             true,
         )
     };
@@ -837,14 +837,17 @@ fn load_variables_are_congruent_through_ground_index_equalities() {
     );
 
     let with_index_fact = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::equal(index, OldMachineTerm::constant(0)),
+        StoredConditionTerm::int32_equal(index, OldMachineTerm::constant(0)),
         true,
     );
     assert!(
         !with_index_fact.int32_values_known_equal(&indexed_load_variable, &first_load_variable)
     );
     let goal = Proposition::condition_is(
-        OldConditionTerm::equal(indexed_load_variable.clone(), first_load_variable.clone()),
+        StoredConditionTerm::int32_equal(
+            indexed_load_variable.clone(),
+            first_load_variable.clone(),
+        ),
         true,
     );
     let derivation =
@@ -854,7 +857,7 @@ fn load_variables_are_congruent_through_ground_index_equalities() {
     assert!(!derivation.check(&without_index_fact));
     // A different constant index selects a different cell.
     let other = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::equal(
+        StoredConditionTerm::int32_equal(
             OldMachineTerm::Variable(Variable(7)),
             OldMachineTerm::constant(1),
         ),
@@ -878,7 +881,7 @@ fn load_variables_are_congruent_through_ground_index_equalities() {
         crate::kernel::LoadKind::Int32,
     ));
     let other_epoch_goal = Proposition::condition_is(
-        OldConditionTerm::equal(indexed_load_variable.clone(), other_epoch_load),
+        StoredConditionTerm::int32_equal(indexed_load_variable.clone(), other_epoch_load),
         true,
     );
     assert!(
@@ -898,7 +901,7 @@ fn load_variables_are_congruent_through_ground_index_equalities() {
         crate::kernel::LoadKind::Int32,
     ));
     let other_block_goal = Proposition::condition_is(
-        OldConditionTerm::equal(indexed_load_variable, other_block_load),
+        StoredConditionTerm::int32_equal(indexed_load_variable, other_block_load),
         true,
     );
     assert!(

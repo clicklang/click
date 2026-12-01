@@ -1287,7 +1287,10 @@ fn cell_value_is_exactly_load(value: &ProgramValue, load: &OldMachineTerm) -> bo
         | ProgramValue::Float64(term) => term == load,
         ProgramValue::Bool(term) => {
             term == &OldMachineTerm::if_then_else_stored(
-                crate::kernel::OldConditionTerm::equal(load.clone(), OldMachineTerm::constant(0)),
+                crate::kernel::StoredConditionTerm::int32_equal(
+                    load.clone(),
+                    OldMachineTerm::constant(0),
+                ),
                 OldMachineTerm::constant(0),
                 OldMachineTerm::constant(1),
             )

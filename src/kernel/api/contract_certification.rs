@@ -3594,7 +3594,7 @@ mod shared_contract_operand_tests {
         };
         let left = offset(a.clone());
         let right = offset(b.clone());
-        let equation = OldConditionTerm::equal(
+        let equation = StoredConditionTerm::int32_equal(
             OldMachineTerm::Variable(Variable(1017152)),
             OldMachineTerm::Variable(Variable(1017153)),
         );
@@ -3714,7 +3714,8 @@ mod prepared_entry_cases_tests {
             .expect("flag = 0, y = 1 satisfies the precondition");
         let entry = open_entry(flag.clone(), OldMachineTerm::Variable(Variable(101)))
             .expect("a symbolic conditional is a single entry requirement");
-        let flag_is_zero = OldConditionTerm::equal(flag.clone(), OldMachineTerm::constant(0));
+        let flag_is_zero =
+            StoredConditionTerm::int32_equal(flag.clone(), OldMachineTerm::constant(0));
         assert!(!entry.states(&Proposition::condition_is(flag_is_zero.clone(), false)));
         assert!(!entry.states(&Proposition::condition_is(flag_is_zero, true)));
         assert!(entry.facts().iter().any(|fact| {

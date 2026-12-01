@@ -9864,7 +9864,7 @@ impl AllocationSize {
         right: OldMachineTerm,
     ) -> crate::kernel::StoredConditionTerm {
         match self.kind {
-            AllocationSizeKind::Int32 => OldConditionTerm::unsigned_less_equal(left, right),
+            AllocationSizeKind::Int32 => StoredConditionTerm::unsigned_less_equal(left, right),
             AllocationSizeKind::UInt64 => OldConditionTerm::uint64_less_equal(left, right),
         }
     }

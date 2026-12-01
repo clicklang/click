@@ -110,7 +110,7 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                                     Box::new(Proposition::condition_is(upper, true)),
                                 )),
                                 Box::new(Proposition::condition_is(
-                                    OldConditionTerm::equal(cell, 0u32.into()),
+                                    StoredConditionTerm::int32_equal(cell, 0u32.into()),
                                     true,
                                 )),
                             ),

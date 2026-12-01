@@ -134,7 +134,8 @@ fn uint64_truncation_certificates_require_full_width_bounds() {
     assert!(normalize_using_conditions(&goal, &[guard, too_wide], &facts).is_err());
 
     let full_equal = Proposition::condition_is(OldConditionTerm::int64_equal(i.clone(), n), true);
-    let low_equal = Proposition::condition_is(OldConditionTerm::equal(low_i.clone(), low_n), true);
+    let low_equal =
+        Proposition::condition_is(StoredConditionTerm::int32_equal(low_i.clone(), low_n), true);
     let facts =
         crate::kernel::proof::PureFactStore::from_ordered(std::slice::from_ref(&full_equal));
     normalize_using_conditions(&low_equal, &[full_equal], &facts).unwrap();

@@ -27,7 +27,7 @@ fn growing_prefixes(unresolved: bool, cancel: bool) {
                     KernelTerm::machine_binary_shared(ty, Op::Add, [root, zero.clone()])
                 };
                 context = context.assume_condition_field(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(Variable(982010 + n as u64)),
                         OldMachineTerm::constant(n as u32),
                     ),

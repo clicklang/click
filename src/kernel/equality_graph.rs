@@ -4335,8 +4335,10 @@ mod tests {
         ));
         // Separation alone is not an implicit request to reconstruct a frame.
         // An explicit preservation proof supplies the read equality itself.
-        let supplied = separated
-            .assume_condition_field(OldConditionTerm::equal(load(&left), load(&right)), true);
+        let supplied = separated.assume_condition_field(
+            StoredConditionTerm::int32_equal(load(&left), load(&right)),
+            true,
+        );
         assert!(crate::kernel::reasoning::memory_resolution::bitvector_terms_proven_equal_for_memory_resolution(
             &load(&left), &load(&right), &supplied,
         ));

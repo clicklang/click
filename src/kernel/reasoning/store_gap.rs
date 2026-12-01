@@ -350,7 +350,7 @@ mod tests {
         vec![
             PureFactContext::new(),
             PureFactContext::new().assume_condition_field(
-                OldConditionTerm::equal(index.clone(), OldMachineTerm::constant(2)),
+                StoredConditionTerm::int32_equal(index.clone(), OldMachineTerm::constant(2)),
                 true,
             ),
             PureFactContext::new()
@@ -366,7 +366,7 @@ mod tests {
                     true,
                 ),
             PureFactContext::new().assume_condition_field(
-                OldConditionTerm::equal(variable(900), OldMachineTerm::constant(1)),
+                StoredConditionTerm::int32_equal(variable(900), OldMachineTerm::constant(1)),
                 true,
             ),
         ]

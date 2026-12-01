@@ -115,7 +115,9 @@ impl PureFactContext {
             } if right.as_ref() == &OldMachineTerm::constant((-1i32) as u32) => {
                 let int_min = OldMachineTerm::constant(i32::MIN as u32);
                 let left = left.as_ref().clone();
-                self.decide_boolean_operand(OldConditionTerm::equal(left, int_min).producer_view())
+                self.decide_boolean_operand(
+                    StoredConditionTerm::int32_equal(left, int_min).producer_view(),
+                )
             }
             OldConditionTerm::Overflows {
                 format: MachineIntegerType::Int32,
@@ -126,7 +128,7 @@ impl PureFactContext {
                 let minus_one = OldMachineTerm::constant((-1i32) as u32);
                 let right = right.as_ref().clone();
                 self.decide_boolean_operand(
-                    OldConditionTerm::equal(right, minus_one).producer_view(),
+                    StoredConditionTerm::int32_equal(right, minus_one).producer_view(),
                 )
             }
             OldConditionTerm::Overflows {
@@ -179,14 +181,14 @@ impl PureFactContext {
                     return Some(true);
                 }
                 let dividend_excluded = self.has_condition_fact(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         left.as_ref().clone(),
                         OldMachineTerm::constant(i32::MIN as u32),
                     ),
                     false,
                 );
                 let divisor_excluded = self.has_condition_fact(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         right.as_ref().clone(),
                         OldMachineTerm::constant((-1i32) as u32),
                     ),
@@ -627,11 +629,17 @@ impl PureFactContext {
         right: &OldMachineTerm,
     ) -> bool {
         let dividend_differs = Proposition::condition_is(
-            OldConditionTerm::equal(left.clone(), OldMachineTerm::constant(i32::MIN as u32)),
+            StoredConditionTerm::int32_equal(
+                left.clone(),
+                OldMachineTerm::constant(i32::MIN as u32),
+            ),
             false,
         );
         let divisor_differs = Proposition::condition_is(
-            OldConditionTerm::equal(right.clone(), OldMachineTerm::constant((-1i32) as u32)),
+            StoredConditionTerm::int32_equal(
+                right.clone(),
+                OldMachineTerm::constant((-1i32) as u32),
+            ),
             false,
         );
         crate::instrumentation::record_deterministic_work(2);
@@ -1137,7 +1145,7 @@ impl PureFactContext {
             crate::instrumentation::record_deterministic_work(1);
             self.has_condition_fact(
                 match term {
-                    MachineOperandView::Old(term) => OldConditionTerm::equal(
+                    MachineOperandView::Old(term) => StoredConditionTerm::int32_equal(
                         term.clone(),
                         OldMachineTerm::constant(value as i32 as u32),
                     ),
@@ -1387,7 +1395,7 @@ mod tests {
         let operand = SharedMachineIntegerTerm::from_shared(ty, root).unwrap();
         let wrapped = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::equal(x, OldMachineTerm::constant(i32::MAX as u32)),
+                StoredConditionTerm::int32_equal(x, OldMachineTerm::constant(i32::MAX as u32)),
                 true,
             )
             .assume_condition_field(
@@ -1419,8 +1427,10 @@ mod tests {
             None
         );
         // `y != 0` alone leaves `INT_MIN / -1` open.
-        let nonzero = PureFactContext::new()
-            .assume_condition_field(OldConditionTerm::equal(y.clone(), constant(0)), false);
+        let nonzero = PureFactContext::new().assume_condition_field(
+            StoredConditionTerm::int32_equal(y.clone(), constant(0)),
+            false,
+        );
         assert_eq!(nonzero.decide_boolean_operand(divide.producer_view()), None);
         // A divisor range without `-1`, on either side of it.
         let positive = nonzero.clone().assume_condition_field(
@@ -1449,15 +1459,16 @@ mod tests {
             Some(false)
         );
         // A disequality on either operand's one overflowing value.
-        let not_minus_one = nonzero
-            .clone()
-            .assume_condition_field(OldConditionTerm::equal(y.clone(), constant(-1)), false);
+        let not_minus_one = nonzero.clone().assume_condition_field(
+            StoredConditionTerm::int32_equal(y.clone(), constant(-1)),
+            false,
+        );
         assert_eq!(
             not_minus_one.decide_boolean_operand(divide.producer_view()),
             Some(false)
         );
         let not_int_min = nonzero.clone().assume_condition_field(
-            OldConditionTerm::equal(x.clone(), constant(i32::MIN)),
+            StoredConditionTerm::int32_equal(x.clone(), constant(i32::MIN)),
             false,
         );
         assert_eq!(
@@ -1466,11 +1477,13 @@ mod tests {
         );
         // The exact exclusion as one disjunction, in either arm order.
         let dividend_differs = Proposition::condition_is(
-            OldConditionTerm::equal(x.clone(), constant(i32::MIN)),
+            StoredConditionTerm::int32_equal(x.clone(), constant(i32::MIN)),
             false,
         );
-        let divisor_differs =
-            Proposition::condition_is(OldConditionTerm::equal(y.clone(), constant(-1)), false);
+        let divisor_differs = Proposition::condition_is(
+            StoredConditionTerm::int32_equal(y.clone(), constant(-1)),
+            false,
+        );
         let either = nonzero.clone().assume_proposition(Proposition::Or(
             Box::new(dividend_differs.clone()),
             Box::new(divisor_differs.clone()),
@@ -1493,16 +1506,21 @@ mod tests {
             true,
         );
         assert_eq!(wide.decide_boolean_operand(divide.producer_view()), None);
-        let other_value =
-            nonzero.assume_condition_field(OldConditionTerm::equal(x.clone(), constant(7)), false);
+        let other_value = nonzero.assume_condition_field(
+            StoredConditionTerm::int32_equal(x.clone(), constant(7)),
+            false,
+        );
         assert_eq!(
             other_value.decide_boolean_operand(divide.producer_view()),
             None
         );
         // The overflowing pair itself is never decided defined.
         let exceptional = PureFactContext::new()
-            .assume_condition_field(OldConditionTerm::equal(x.clone(), constant(i32::MIN)), true)
-            .assume_condition_field(OldConditionTerm::equal(y, constant(-1)), true);
+            .assume_condition_field(
+                StoredConditionTerm::int32_equal(x.clone(), constant(i32::MIN)),
+                true,
+            )
+            .assume_condition_field(StoredConditionTerm::int32_equal(y, constant(-1)), true);
         assert_ne!(
             exceptional.decide_boolean_operand(divide.producer_view()),
             Some(false)
@@ -1520,7 +1538,7 @@ mod tests {
             None
         );
         let excluded = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::equal(x.clone(), constant(i32::MIN)),
+            StoredConditionTerm::int32_equal(x.clone(), constant(i32::MIN)),
             false,
         );
         assert_eq!(
@@ -1536,8 +1554,10 @@ mod tests {
             Some(false)
         );
         // Excluding another value leaves `INT_MIN` open.
-        let other_value = PureFactContext::new()
-            .assume_condition_field(OldConditionTerm::equal(x.clone(), constant(0)), false);
+        let other_value = PureFactContext::new().assume_condition_field(
+            StoredConditionTerm::int32_equal(x.clone(), constant(0)),
+            false,
+        );
         assert_eq!(
             other_value.decide_boolean_operand(negate.producer_view()),
             None
@@ -1573,18 +1593,22 @@ mod tests {
             );
         let branch = parent
             .clone()
-            .assume_condition_field(OldConditionTerm::equal(x.clone(), y.clone()), true);
+            .assume_condition_field(StoredConditionTerm::int32_equal(x.clone(), y.clone()), true);
         assert_eq!(branch.signed_interval(&x), Some((0, 10)));
         assert_eq!(branch.signed_interval(&y), Some((0, 10)));
         assert_eq!(parent.signed_interval(&x), Some((0, i64::from(i32::MAX))));
         assert_eq!(parent.signed_interval(&y), Some((i64::from(i32::MIN), 10)));
-        let impossible =
-            branch.assume_condition_field(OldConditionTerm::equal(x.clone(), y.clone()), false);
+        let impossible = branch.assume_condition_field(
+            StoredConditionTerm::int32_equal(x.clone(), y.clone()),
+            false,
+        );
         assert!(impossible.is_inconsistent());
         assert_eq!(impossible.signed_interval(&x), Some((0, 10)));
         assert_eq!(impossible.signed_interval(&y), Some((0, 10)));
-        let sibling =
-            parent.assume_condition_field(OldConditionTerm::equal(x.clone(), y.clone()), false);
+        let sibling = parent.assume_condition_field(
+            StoredConditionTerm::int32_equal(x.clone(), y.clone()),
+            false,
+        );
         assert!(!sibling.is_inconsistent());
         assert_eq!(sibling.signed_interval(&x), Some((0, i64::from(i32::MAX))));
         assert_eq!(sibling.signed_interval(&y), Some((i64::from(i32::MIN), 10)));
@@ -1623,7 +1647,10 @@ mod tests {
         ] {
             let facts = PureFactContext::new()
                 .assume_condition_field(condition, value)
-                .assume_condition_field(OldConditionTerm::equal(x.clone(), y.clone()), true);
+                .assume_condition_field(
+                    StoredConditionTerm::int32_equal(x.clone(), y.clone()),
+                    true,
+                );
             assert_eq!(facts.signed_interval(&y), Some(expected));
         }
         let wide = PureFactContext::new()
@@ -1937,7 +1964,7 @@ mod tests {
 
     fn indicator(variable: u64) -> OldMachineTerm {
         OldMachineTerm::If {
-            condition: OldConditionTerm::equal(
+            condition: StoredConditionTerm::int32_equal(
                 OldMachineTerm::Variable(Variable(variable)),
                 OldMachineTerm::constant(0),
             ),
@@ -2027,7 +2054,7 @@ mod tests {
                 true,
             );
         let conditional = OldMachineTerm::If {
-            condition: OldConditionTerm::equal(x.clone(), OldMachineTerm::constant(5)),
+            condition: StoredConditionTerm::int32_equal(x.clone(), OldMachineTerm::constant(5)),
             then_term: Box::new(x),
             else_term: Box::new(OldMachineTerm::constant(4)),
         };
@@ -2605,14 +2632,14 @@ mod shared_widened_query_tests {
         let cases = [
             vec![],
             vec![
-                OldConditionTerm::unsigned_less_equal(a.clone(), 100u32.into()),
-                OldConditionTerm::unsigned_less_equal(b.clone(), 50u32.into()),
+                StoredConditionTerm::unsigned_less_equal(a.clone(), 100u32.into()),
+                StoredConditionTerm::unsigned_less_equal(b.clone(), 50u32.into()),
             ],
             vec![
                 StoredConditionTerm::signed_greater_equal(a.clone(), 0u32.into()),
                 StoredConditionTerm::signed_less_equal(a.clone(), 100u32.into()),
             ],
-            vec![OldConditionTerm::unsigned_greater_equal(
+            vec![StoredConditionTerm::unsigned_greater_equal(
                 a.clone(),
                 (u32::MAX - 100).into(),
             )],

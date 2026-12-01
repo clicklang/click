@@ -71,8 +71,14 @@ fn separation_candidates_preserve_derived_aliases_and_loaded_bases() {
     );
     assert!(separated(&holds(both_orders)));
     let pinned = PureFactContext::new()
-        .assume_condition_field(OldConditionTerm::equal(a.clone(), 7u32.into()), true)
-        .assume_condition_field(OldConditionTerm::equal(alias.clone(), 7u32.into()), true);
+        .assume_condition_field(
+            StoredConditionTerm::int32_equal(a.clone(), 7u32.into()),
+            true,
+        )
+        .assume_condition_field(
+            StoredConditionTerm::int32_equal(alias.clone(), 7u32.into()),
+            true,
+        );
     assert!(separated(&holds(pinned)));
     let transitive = PureFactContext::new()
         .assume_condition_field(
@@ -3722,7 +3728,10 @@ fn resource_separation_transports_across_equal_memory_ranges() {
             OldConditionTerm::address_equal(original_data, equal_data),
             true,
         )
-        .assume_condition_field(OldConditionTerm::equal(original_length, equal_length), true);
+        .assume_condition_field(
+            StoredConditionTerm::int32_equal(original_length, equal_length),
+            true,
+        );
 
     assert!(crate::kernel::search::ProofSearch::proves(
         &(assumptions),
@@ -6611,7 +6620,7 @@ fn wide_range_observer_transport_rejects_changed_cells_and_low_word_equalities()
     assert!(!facts.uint64_values_equal_for_range_resolution(&observer, &changed));
     let other = OldMachineTerm::Variable(Variable(983_202));
     let narrow = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::equal(observer.clone(), other.clone()),
+        StoredConditionTerm::int32_equal(observer.clone(), other.clone()),
         true,
     );
     assert!(!narrow.uint64_values_equal_for_range_resolution(&observer, &other));

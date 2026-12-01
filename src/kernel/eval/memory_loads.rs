@@ -928,7 +928,7 @@ fn retain_indexed_scalar_cell_value(
         path.facts.push(ExecutionPureFact {
             logical_read_equation: true,
             ..ExecutionPureFact::certified(Proposition::condition_is(
-                OldConditionTerm::equal(read, stored),
+                StoredConditionTerm::int32_equal(read, stored),
                 true,
             ))
         });
@@ -8353,7 +8353,7 @@ mod tests {
             AddressOffset::scale_int32(index.clone(), 4),
         ));
         let assumptions = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::equal(index, OldMachineTerm::constant(1)),
+            StoredConditionTerm::int32_equal(index, OldMachineTerm::constant(1)),
             true,
         );
         let memory = SymbolicMemory::new()
@@ -8444,11 +8444,13 @@ mod tests {
         let ancestor = intern_memory_ref(&ancestor_memory);
         let current = ancestor_memory.store(written.clone(), int32(2));
         let distinct = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::equal(read_index.clone(), written_index.clone()),
+            StoredConditionTerm::int32_equal(read_index.clone(), written_index.clone()),
             false,
         );
-        let aliasing = PureFactContext::new()
-            .assume_condition_field(OldConditionTerm::equal(read_index, written_index), true);
+        let aliasing = PureFactContext::new().assume_condition_field(
+            StoredConditionTerm::int32_equal(read_index, written_index),
+            true,
+        );
         let mut cache = MemoryLoadAliasCache::default();
 
         let distinct_paths = evaluate_memory_load_paths_with_alias_cache(
@@ -8639,7 +8641,7 @@ mod tests {
         ] {
             let other = load_variable_for_term(&raw(pointer, kind)).unwrap().0;
             let changed = Proposition::condition_is(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(variable),
                     OldMachineTerm::Variable(other),
                 ),
@@ -8659,7 +8661,7 @@ mod tests {
         // Keeping the old handle still names the old descriptor. Replacing
         // it with an equal-content descriptor from this new arena does not.
         let replacement = Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::Variable(variable),
                 crate::kernel::OldMachineTerm::read_named(
                     ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
@@ -8734,7 +8736,7 @@ mod tests {
         // Exercise the raw descriptor form too: a proposition carried into a
         // new epoch must not carry producer authority.
         let fact = ExecutionPureFact::certified(Proposition::condition_is(
-            OldConditionTerm::equal(OldMachineTerm::Variable(variable), first_load),
+            StoredConditionTerm::int32_equal(OldMachineTerm::Variable(variable), first_load),
             true,
         ))
         .with_generated_load_binding(produced.generated_load_binding().unwrap().clone())
@@ -8985,7 +8987,7 @@ mod tests {
         let context = PureFactContext::new()
             .allow_symbolic_contract_loads()
             .assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(95_011)),
                     OldMachineTerm::constant(3),
                 ),
@@ -11197,8 +11199,9 @@ fn arithmetic_comparison_normalizes_selected_read_addresses_without_changing_ter
     };
     let original = read(memory.clone(), written.clone());
     let simple = read(memory.clone(), index.clone());
-    let equality =
-        |left, right| Proposition::condition_is(OldConditionTerm::equal(left, right), true);
+    let equality = |left, right| {
+        Proposition::condition_is(StoredConditionTerm::int32_equal(left, right), true)
+    };
     let fact = equality(original.clone(), simple.clone());
     let comparison =
         arithmetic_comparison_form(&fact).expect("the addresses have an arithmetic identity");
@@ -11496,7 +11499,7 @@ fn symbolic_copied_run_reads_keep_the_original_source_address_and_point() {
                         OldMachineTerm::uint64_constant(0),
                     )
                 } else {
-                    OldConditionTerm::equal(index.clone(), OldMachineTerm::constant(0))
+                    StoredConditionTerm::int32_equal(index.clone(), OldMachineTerm::constant(0))
                 },
                 true,
             );
@@ -11634,7 +11637,7 @@ mod float_memory_handoff_tests {
             let pointer =
                 base.with_offset(AddressOffset::scale_int32(index.clone(), i64::from(bytes)));
             let assumptions = PureFactContext::new().assume_condition_field(
-                OldConditionTerm::equal(index, OldMachineTerm::constant(0)),
+                StoredConditionTerm::int32_equal(index, OldMachineTerm::constant(0)),
                 true,
             );
             let expected = format.value(crate::kernel::OldMachineTerm::read_named(

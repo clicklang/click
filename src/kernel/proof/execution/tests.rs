@@ -724,7 +724,7 @@ fn return_proof_publication_shares_candidate_fact_and_effect_objects() {
         let facts: ExecutionFacts = (0..size)
             .map(|index| {
                 ExecutionPureFact::new(Proposition::condition_is(
-                    crate::kernel::OldConditionTerm::equal(
+                    crate::kernel::StoredConditionTerm::int32_equal(
                         crate::kernel::OldMachineTerm::Variable(crate::kernel::Variable(index)),
                         crate::kernel::OldMachineTerm::constant(0),
                     ),
@@ -734,7 +734,7 @@ fn return_proof_publication_shares_candidate_fact_and_effect_objects() {
             .collect();
         let state = ExecutionState::new();
         let effects: ExecutionFacts = [ExecutionPureFact::certified(Proposition::condition_is(
-            crate::kernel::OldConditionTerm::equal(
+            crate::kernel::StoredConditionTerm::int32_equal(
                 crate::kernel::OldMachineTerm::Variable(crate::kernel::Variable(1_000_000)),
                 crate::kernel::OldMachineTerm::constant(0),
             ),
@@ -820,7 +820,7 @@ fn returned_proposition_event(
 #[test]
 fn return_proposition_rejects_sibling_assumptions_and_other_memory() {
     let fact = Proposition::condition_is(
-        crate::kernel::OldConditionTerm::equal(
+        crate::kernel::StoredConditionTerm::int32_equal(
             OldMachineTerm::Variable(Variable(42)),
             OldMachineTerm::constant(0),
         ),
@@ -932,7 +932,7 @@ fn return_proposition_accepts_materialized_reads_without_widening_or_value_facts
     };
     let valid = read(memory.clone(), pointer.clone(), OldMachineTerm::constant(4));
     let bad_value = Proposition::condition_is(
-        crate::kernel::OldConditionTerm::equal(
+        crate::kernel::StoredConditionTerm::int32_equal(
             OldMachineTerm::Variable(Variable(43)),
             OldMachineTerm::constant(7),
         ),
@@ -1122,7 +1122,7 @@ fn return_argument_facts_do_not_project_mutable_memory_invariants() {
         .with_resource_context(ResourceContext::new().unchecked_with_fact(held));
     let empty = PureFactStore::default();
     let false_fact = Proposition::condition_is(
-        crate::kernel::OldConditionTerm::equal(9.into(), 7.into()),
+        crate::kernel::StoredConditionTerm::int32_equal(9.into(), 7.into()),
         true,
     );
     let roots = empty.with_fact(false_fact.clone());
@@ -1519,7 +1519,7 @@ fn return_instance_guard_and_body_cannot_use_sibling_assumptions() {
     )
     .unwrap();
     let word = OldMachineTerm::Variable(Variable(42));
-    let guard = OldConditionTerm::equal(word.clone(), OldMachineTerm::constant(0));
+    let guard = StoredConditionTerm::int32_equal(word.clone(), OldMachineTerm::constant(0));
     let condition = SpecProposition::Comparison {
         left: SpecExpression::Value(ProgramValue::Int32(word)),
         operator: ComparisonOperator::Equal,

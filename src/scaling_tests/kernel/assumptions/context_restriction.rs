@@ -427,7 +427,7 @@ fn numeric_comparison_view_queries_do_not_scan_supports() {
         let mut context = PureFactContext::new();
         let view = Proposition::Or(
             Box::new(Proposition::condition_is(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(880000)),
                     OldMachineTerm::constant(i32::MIN as u32),
                 ),

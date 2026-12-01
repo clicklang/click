@@ -3066,7 +3066,7 @@ mod tests {
         let next = binary_node!(Int32, Add, Box::new(i.clone()), Box::new(constant(1)));
         let bound = |limit: i32| {
             proposition(
-                OldConditionTerm::unsigned_less_equal(next.clone(), constant(limit)),
+                StoredConditionTerm::unsigned_less_equal(next.clone(), constant(limit)),
                 true,
             )
         };

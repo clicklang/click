@@ -74,7 +74,7 @@ fn publication_in_one_branch_keeps_sibling_input_pairing() {
         };
         let equality = |left: u64, right: u64| {
             if scaled {
-                OldConditionTerm::equal(scalar(left), scalar(right))
+                StoredConditionTerm::int32_equal(scalar(left), scalar(right))
             } else {
                 OldConditionTerm::address_offset_equal(
                     at(left).offset.clone(),
@@ -562,7 +562,7 @@ fn logical_pointer_reads_reach_resource_index_without_equality_warmup() {
 fn interval_candidates_ignore_unrelated_scalar_equalities() {
     let base = Address::symbolic(Variable(895_000));
     let facts = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::equal(
+        StoredConditionTerm::int32_equal(
             OldMachineTerm::Variable(Variable(895_001)),
             OldMachineTerm::Variable(Variable(895_002)),
         ),

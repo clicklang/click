@@ -1,5 +1,5 @@
 fn equality() -> StoredConditionTerm {
-    OldConditionTerm::equal(
+    StoredConditionTerm::int32_equal(
         OldMachineTerm::Variable(Variable(680_000)),
         OldMachineTerm::Variable(Variable(680_001)),
     )

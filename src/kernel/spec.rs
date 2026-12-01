@@ -10936,7 +10936,7 @@ fn compound_spec_value_condition(proposition: &Proposition) -> Option<(StoredCon
             word,
             OldMachineTerm::if_then_else_stored,
         );
-        OldConditionTerm::equal(value, word(true))
+        StoredConditionTerm::int32_equal(value, word(true))
     })
 }
 
@@ -11487,15 +11487,15 @@ pub(super) fn program_value_comparison_proposition(
     let (condition, value) = match operator {
         ComparisonOperator::Equal | ComparisonOperator::NotEqual => (
             if unsigned {
-                OldConditionTerm::uint32_equal(left, right)
+                StoredConditionTerm::uint32_equal(left, right)
             } else {
-                OldConditionTerm::equal(left, right)
+                StoredConditionTerm::int32_equal(left, right)
             },
             matches!(operator, ComparisonOperator::Equal),
         ),
         ComparisonOperator::LessThan => (
             if unsigned {
-                OldConditionTerm::unsigned_less_than(left, right)
+                StoredConditionTerm::unsigned_less_than(left, right)
             } else {
                 StoredConditionTerm::signed_less_than(left, right)
             },
@@ -11503,7 +11503,7 @@ pub(super) fn program_value_comparison_proposition(
         ),
         ComparisonOperator::LessEqual => (
             if unsigned {
-                OldConditionTerm::unsigned_less_equal(left, right)
+                StoredConditionTerm::unsigned_less_equal(left, right)
             } else {
                 StoredConditionTerm::signed_less_equal(left, right)
             },
@@ -11511,7 +11511,7 @@ pub(super) fn program_value_comparison_proposition(
         ),
         ComparisonOperator::GreaterThan => (
             if unsigned {
-                OldConditionTerm::unsigned_greater_than(left, right)
+                StoredConditionTerm::unsigned_greater_than(left, right)
             } else {
                 StoredConditionTerm::signed_greater_than(left, right)
             },
@@ -11519,7 +11519,7 @@ pub(super) fn program_value_comparison_proposition(
         ),
         ComparisonOperator::GreaterEqual => (
             if unsigned {
-                OldConditionTerm::unsigned_greater_equal(left, right)
+                StoredConditionTerm::unsigned_greater_equal(left, right)
             } else {
                 StoredConditionTerm::signed_greater_equal(left, right)
             },

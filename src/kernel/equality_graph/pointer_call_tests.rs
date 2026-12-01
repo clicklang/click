@@ -157,7 +157,8 @@ fn pointer_call_evidence_stays_scoped() {
         call("get", vec![argument(51)]),
     );
     let p = Address::symbolic(Variable(52));
-    let premise = Proposition::condition_is(OldConditionTerm::equal(word(50), word(51)), true);
+    let premise =
+        Proposition::condition_is(StoredConditionTerm::int32_equal(word(50), word(51)), true);
     let held = equal(&p, &a);
     let goal = equal(&p, &b);
     let base = PureFactContext::new().assume_proposition(held.clone());

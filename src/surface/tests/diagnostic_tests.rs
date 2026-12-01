@@ -1580,7 +1580,7 @@ fn empty_footprint_rejects_a_fact_aliased_write_and_effect_range() {
 fn a_conditional_term_spells_its_unsigned_guard() {
     let x = OldMachineTerm::Variable(crate::kernel::Variable(7));
     let term = OldMachineTerm::If {
-        condition: OldConditionTerm::unsigned_less_than(x.clone(), OldMachineTerm::constant(4)),
+        condition: StoredConditionTerm::unsigned_less_than(x.clone(), OldMachineTerm::constant(4)),
         then_term: Box::new(x),
         else_term: Box::new(OldMachineTerm::constant(5)),
     };
@@ -1600,19 +1600,19 @@ fn a_uint32_order_is_named_as_unsigned() {
     );
     for (condition, kind) in [
         (
-            OldConditionTerm::unsigned_less_than(x.clone(), y.clone()),
+            StoredConditionTerm::unsigned_less_than(x.clone(), y.clone()),
             "uint32 less-than",
         ),
         (
-            OldConditionTerm::unsigned_less_equal(x.clone(), y.clone()),
+            StoredConditionTerm::unsigned_less_equal(x.clone(), y.clone()),
             "uint32 less-or-equal",
         ),
         (
-            OldConditionTerm::unsigned_greater_than(x.clone(), y.clone()),
+            StoredConditionTerm::unsigned_greater_than(x.clone(), y.clone()),
             "uint32 greater-than",
         ),
         (
-            OldConditionTerm::unsigned_greater_equal(x.clone(), y.clone()),
+            StoredConditionTerm::unsigned_greater_equal(x.clone(), y.clone()),
             "uint32 greater-or-equal",
         ),
         (

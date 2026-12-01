@@ -13,7 +13,7 @@ fn shared_bound_consumers_preserve_dag_operands() {
             let mut facts = PureFactContext::new();
             for i in 0..ambient {
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(Variable(995000 + i)),
                         OldMachineTerm::constant(7),
                     ),

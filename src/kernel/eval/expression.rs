@@ -833,7 +833,10 @@ fn checked_narrowing_identity_readings(
             }
         };
         identities.push(Proposition::condition_is(
-            OldConditionTerm::equal(word(*destination, converted), word(source_type, operand)),
+            StoredConditionTerm::int32_equal(
+                word(*destination, converted),
+                word(source_type, operand),
+            ),
             true,
         ));
     }
@@ -4594,7 +4597,7 @@ pub(in crate::kernel) fn program_truthiness_paths(
             }
         }
         ProgramValue::Int8(bits) => {
-            let is_zero = OldConditionTerm::equal(bits, OldMachineTerm::constant(0));
+            let is_zero = StoredConditionTerm::int32_equal(bits, OldMachineTerm::constant(0));
             match decide_stored_with_facts(assumptions, &facts, &is_zero) {
                 Some(true) => vec![TruthinessPath {
                     is_true: false,
@@ -4635,7 +4638,7 @@ pub(in crate::kernel) fn program_truthiness_paths(
         | ProgramValue::UInt8(bits)
         | ProgramValue::UInt16(bits)
         | ProgramValue::UInt32(bits) => {
-            let is_zero = OldConditionTerm::equal(bits, OldMachineTerm::constant(0));
+            let is_zero = StoredConditionTerm::int32_equal(bits, OldMachineTerm::constant(0));
             match decide_stored_with_facts(assumptions, &facts, &is_zero) {
                 Some(true) => vec![TruthinessPath {
                     is_true: false,
@@ -5157,7 +5160,8 @@ mod packed_word_contract_tests {
         let term = crate::kernel::spec::program_value_bitvector_term(&narrowed).unwrap();
         assert_eq!(
             context.decide_boolean_operand(
-                OldConditionTerm::equal(term, OldMachineTerm::constant(41)).producer_view()
+                StoredConditionTerm::int32_equal(term, OldMachineTerm::constant(41))
+                    .producer_view()
             ),
             Some(true)
         );

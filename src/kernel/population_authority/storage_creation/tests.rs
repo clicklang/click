@@ -582,7 +582,7 @@ fn opaque_numeric_batch_composes_with_units_without_fabricating_custody() {
         .unwrap();
     let initial = entry.observe_symbolic(&description).unwrap();
     let empty = PureFactContext::new().assume_condition_field(
-        crate::kernel::OldConditionTerm::equal(
+        crate::kernel::StoredConditionTerm::int32_equal(
             initial.entry_count.clone(),
             OldMachineTerm::constant(0),
         ),
@@ -657,7 +657,7 @@ fn field_quantity_moves_and_consumes_only_the_owned_numerical_batch() {
     let description = member_description(AddressBase::ExternalArgument);
     let quantity = OldMachineTerm::Variable(Variable(940_140));
     let facts = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::equal(quantity.clone(), OldMachineTerm::constant(2)),
+        StoredConditionTerm::int32_equal(quantity.clone(), OldMachineTerm::constant(2)),
         true,
     );
     let entry = CreationEvents::new()
@@ -684,7 +684,7 @@ fn field_quantity_moves_and_consumes_only_the_owned_numerical_batch() {
         CreationRefusal::MissingMembers,
     );
     let wrong = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::equal(quantity.clone(), OldMachineTerm::constant(3)),
+        StoredConditionTerm::int32_equal(quantity.clone(), OldMachineTerm::constant(3)),
         true,
     );
     assert_eq!(
@@ -758,7 +758,7 @@ fn field_quantity_cannot_spend_a_global_count_without_member_custody() {
     let description = member_description(AddressBase::ExternalArgument);
     let quantity = OldMachineTerm::Variable(Variable(940_141));
     let facts = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::equal(quantity.clone(), OldMachineTerm::constant(2)),
+        StoredConditionTerm::int32_equal(quantity.clone(), OldMachineTerm::constant(2)),
         true,
     );
     let authority_only = CreationEvents::new()
@@ -818,7 +818,7 @@ fn field_quantity_batch_work_ignores_quantity_and_unrelated_facts() {
         let mut facts = PureFactContext::new();
         for index in 0..unrelated {
             facts = facts.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(950_000 + index)),
                     OldMachineTerm::constant(index as u32),
                 ),
@@ -826,7 +826,7 @@ fn field_quantity_batch_work_ignores_quantity_and_unrelated_facts() {
             );
         }
         facts = facts.assume_condition_field(
-            OldConditionTerm::equal(quantity.clone(), OldMachineTerm::constant(amount)),
+            StoredConditionTerm::int32_equal(quantity.clone(), OldMachineTerm::constant(amount)),
             true,
         );
         let (returned, measured) = crate::instrumentation::measure_deterministic_work(|| {
@@ -3017,12 +3017,12 @@ mod wildcard_scope_tests {
         // equality transports its bound without scanning ambient premises.
         assert!(birth(&entry, &member, &counter_bound).is_err());
         let equal_counter = counter_bound.assume_condition_field(
-            OldConditionTerm::equal(count.entry_count.clone(), counter),
+            StoredConditionTerm::int32_equal(count.entry_count.clone(), counter),
             true,
         );
         assert!(birth(&entry, &member, &equal_counter).is_ok());
         let at_max = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 count.entry_count.clone(),
                 OldMachineTerm::constant(i32::MAX as u32),
             ),
@@ -3728,7 +3728,7 @@ fn authority_contract_entry_retains_only_authenticated_member_bounds() {
         assert_eq!(entry.states(&lower_bound), tracked_quantity == 1);
         assert!(
             !entry.states(&Proposition::condition_is(
-                OldConditionTerm::equal(count.clone(), OldMachineTerm::constant(1)),
+                StoredConditionTerm::int32_equal(count.clone(), OldMachineTerm::constant(1)),
                 true
             )),
             "one locally owned member does not imply an exact global count"
@@ -4042,7 +4042,7 @@ fn exact_symbolic_birth_does_not_infer_custody_from_bounds() {
         CreationRefusal::InvalidQuantity
     );
     let negative = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::equal(quantity.clone(), OldMachineTerm::constant(u32::MAX)),
+        StoredConditionTerm::int32_equal(quantity.clone(), OldMachineTerm::constant(u32::MAX)),
         true,
     );
     assert!(

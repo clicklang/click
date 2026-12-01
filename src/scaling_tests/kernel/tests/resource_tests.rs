@@ -2202,7 +2202,7 @@ fn quantity_relations_ignore_unrelated_facts() {
         .into_iter()
         .map(|size| {
             let assumptions = unrelated_order_fact_context(size).assume_condition_field(
-                OldConditionTerm::equal(count.clone(), OldMachineTerm::constant(3)),
+                StoredConditionTerm::int32_equal(count.clone(), OldMachineTerm::constant(3)),
                 true,
             );
             let (decided, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -2275,7 +2275,10 @@ fn symbolic_quantity_consumption_ignores_unrelated_facts() {
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::equal(empty_quantity.clone(), OldMachineTerm::constant(0)),
+                    StoredConditionTerm::int32_equal(
+                        empty_quantity.clone(),
+                        OldMachineTerm::constant(0),
+                    ),
                     true,
                 );
             let context = ResourceContext::new().unchecked_with_fact(available.clone());
@@ -3083,7 +3086,7 @@ fn known_resource_constructor_skips_predicate_refutation_work() {
         let mut assumptions = PureFactContext::new();
         for index in 0..size {
             assumptions = assumptions.assume_proposition(Proposition::condition_is(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::ClickFunctionApplication {
                         name: format!("predicate{index}"),
                         arguments: vec![PureFunctionArgument::Algebraic(model.clone())],
@@ -3185,7 +3188,7 @@ fn known_exclusion_skips_refutation_of_unpublishable_arms() {
         let mut assumptions = PureFactContext::new();
         for index in 0..size {
             assumptions = assumptions.assume_proposition(Proposition::condition_is(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::ClickFunctionApplication {
                         name: format!("predicate{index}"),
                         arguments: vec![PureFunctionArgument::Algebraic(model.clone())],

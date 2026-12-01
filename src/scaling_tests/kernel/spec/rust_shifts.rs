@@ -18,7 +18,7 @@ fn rust_shifts_are_fact_stable_and_do_not_scan_ambient_facts() {
             );
         }
         let bound =
-            OldConditionTerm::unsigned_less_than(n.clone(), OldMachineTerm::uint32_constant(8));
+            StoredConditionTerm::unsigned_less_than(n.clone(), OldMachineTerm::uint32_constant(8));
         let defined = base.clone().assume_condition_field(bound.clone(), true);
         let undefined = base.clone().assume_condition_field(bound.clone(), false);
         let impossible = defined.clone().assume_condition_field(bound, false);

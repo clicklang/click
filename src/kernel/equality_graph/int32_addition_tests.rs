@@ -7,7 +7,7 @@ fn add(left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
     binary_node!(Int32, Add, Box::new(left), Box::new(right))
 }
 fn eq(left: OldMachineTerm, right: OldMachineTerm) -> crate::kernel::StoredConditionTerm {
-    OldConditionTerm::equal(left, right)
+    StoredConditionTerm::int32_equal(left, right)
 }
 
 #[test]

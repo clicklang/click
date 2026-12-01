@@ -912,7 +912,7 @@ mod compound_observation_lookup_tests {
         assert!(!retained.has_boxed_operand());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
-        let native = OldConditionTerm::equal(
+        let native = StoredConditionTerm::int32_equal(
             OldMachineTerm::logical_machine_binary(
                 ty,
                 MachineBinaryOp::Multiply,
@@ -948,8 +948,10 @@ impl PureFactContext {
         right: MachineOperandView<'_>,
     ) -> Option<bool> {
         if let (MachineOperandView::Old(a), MachineOperandView::Old(b)) = (left, right) {
-            return self
-                .exact_written_condition_value(&OldConditionTerm::equal(a.clone(), b.clone()));
+            return self.exact_written_condition_value(&StoredConditionTerm::int32_equal(
+                a.clone(),
+                b.clone(),
+            ));
         }
         let mut operands = [left, right].map(|operand| {
             if let Some(value) = operand.word32_constant() {

@@ -1515,7 +1515,7 @@ mod tests {
             assert_eq!(
                 {
                     let written = Proposition::condition_is(
-                        OldConditionTerm::equal(left.clone(), right.clone()),
+                        StoredConditionTerm::int32_equal(left.clone(), right.clone()),
                         true,
                     );
                     let normalized =

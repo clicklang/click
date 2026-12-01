@@ -153,7 +153,7 @@ fn wildcard_helper_birth_does_not_scan_unrelated_imports() {
         let counter = OldMachineTerm::Variable(Variable(960_721));
         let mut bounded = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     entry.observe_symbolic(&scope).unwrap().entry_count,
                     counter.clone(),
                 ),

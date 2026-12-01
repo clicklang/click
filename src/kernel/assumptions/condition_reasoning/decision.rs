@@ -1656,10 +1656,12 @@ impl PureFactContext {
                     relation: CompareRelation::Equal,
                     left,
                     right,
-                } => self.condition_facts.stored_value(&OldConditionTerm::equal(
-                    right.as_ref().clone(),
-                    left.as_ref().clone(),
-                )),
+                } => self
+                    .condition_facts
+                    .stored_value(&StoredConditionTerm::int32_equal(
+                        right.as_ref().clone(),
+                        left.as_ref().clone(),
+                    )),
                 OldConditionTerm::Compare {
                     format: MachineIntegerType::Int32,
                     relation: CompareRelation::LessThan,
@@ -3205,7 +3207,7 @@ mod shared_order_pipeline_tests {
             "{shared:?}"
         );
         let difference = OldMachineTerm::logical_machine_binary(ty, Op::Subtract, x, y.clone());
-        let native = OldConditionTerm::equal(y, difference);
+        let native = StoredConditionTerm::int32_equal(y, difference);
         let shared = crate::kernel::machine_integer::comparison::retained_arithmetic_comparison(
             native.old_form(),
         )
@@ -3216,7 +3218,7 @@ mod shared_order_pipeline_tests {
         assert!(empty.stored_condition_matches(&shared, native.producer_view()));
         assert!(!empty.stored_condition_matches(
             &shared,
-            OldConditionTerm::equal(0u32.into(), 1u32.into()).producer_view()
+            StoredConditionTerm::int32_equal(0u32.into(), 1u32.into()).producer_view()
         ));
         assert_eq!(
             crate::kernel::KernelTermExport::machine_export_count(),
@@ -3239,8 +3241,10 @@ mod shared_order_pipeline_tests {
         for value in [None, Some(0u32), Some(1), Some(7), Some(u32::MAX)] {
             let facts = match value {
                 None => PureFactContext::new(),
-                Some(value) => PureFactContext::new()
-                    .assume_condition_field(OldConditionTerm::equal(x.clone(), value.into()), true),
+                Some(value) => PureFactContext::new().assume_condition_field(
+                    StoredConditionTerm::int32_equal(x.clone(), value.into()),
+                    true,
+                ),
             };
             for term in &terms {
                 for right in [x.clone(), y.clone(), 0u32.into(), 1u32.into(), 7u32.into()] {
@@ -3372,8 +3376,8 @@ mod shared_order_pipeline_tests {
         let y = OldMachineTerm::Variable(Variable(997602));
         let z = OldMachineTerm::Variable(Variable(997603));
         let facts = PureFactContext::new()
-            .assume_condition_field(OldConditionTerm::equal(x.clone(), z.clone()), true)
-            .assume_condition_field(OldConditionTerm::equal(z, 1u32.into()), true);
+            .assume_condition_field(StoredConditionTerm::int32_equal(x.clone(), z.clone()), true)
+            .assume_condition_field(StoredConditionTerm::int32_equal(z, 1u32.into()), true);
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
             for op in [Op::Add, Op::Multiply, Op::BitwiseAnd] {
                 let term = OldMachineTerm::logical_machine_binary(format, op, x.clone(), y.clone());
@@ -3676,7 +3680,7 @@ mod shared_equality_dispatch_tests {
                         ));
                         for value in [3, 4] {
                             sources.push(Proposition::condition_is(
-                                OldConditionTerm::equal(
+                                StoredConditionTerm::int32_equal(
                                     OldMachineTerm::Variable(Variable(981001)),
                                     OldMachineTerm::constant(value),
                                 ),
@@ -3782,7 +3786,7 @@ mod shared_equality_dispatch_tests {
                 assert_eq!(empty.decide_boolean_operand(goal.producer_view()), None);
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
                 if width != 0 || truth {
-                    let native = OldConditionTerm::equal(
+                    let native = StoredConditionTerm::int32_equal(
                         KernelTermExport::machine(&product).unwrap(),
                         KernelTermExport::machine(&z).unwrap(),
                     );
@@ -3809,7 +3813,7 @@ mod intrinsic_context_tests {
     #[test]
     fn intrinsic_queries_never_inherit_context_hypotheses() {
         let _session = crate::kernel::VerificationSession::enter();
-        let goal = OldConditionTerm::equal(
+        let goal = StoredConditionTerm::int32_equal(
             OldMachineTerm::Variable(Variable(986001)),
             OldMachineTerm::Variable(Variable(986002)),
         );
@@ -4066,14 +4070,14 @@ mod shared_offset_evidence_tests {
         let a = OldMachineTerm::add(x.clone(), z.clone());
         let b = OldMachineTerm::add(y.clone(), z);
         let cases = [
-            vec![(OldConditionTerm::equal(a.clone(), b.clone()), true)],
+            vec![(StoredConditionTerm::int32_equal(a.clone(), b.clone()), true)],
             vec![
                 (
-                    OldConditionTerm::equal(x.clone(), OldMachineTerm::constant(3)),
+                    StoredConditionTerm::int32_equal(x.clone(), OldMachineTerm::constant(3)),
                     true,
                 ),
                 (
-                    OldConditionTerm::equal(y.clone(), OldMachineTerm::constant(3)),
+                    StoredConditionTerm::int32_equal(y.clone(), OldMachineTerm::constant(3)),
                     true,
                 ),
             ],
@@ -4209,7 +4213,7 @@ fn float_conversion_checker_rebuild_matches_constant_evaluation() {
     let empty = PureFactContext::new();
     assert_eq!(empty.simplify_bitvector_under_assumptions(&term), term);
     let facts = empty.assume_condition_field(
-        OldConditionTerm::equal(variable, OldMachineTerm::constant(1)),
+        StoredConditionTerm::int32_equal(variable, OldMachineTerm::constant(1)),
         true,
     );
     assert_eq!(

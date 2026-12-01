@@ -542,14 +542,14 @@ mod tests {
             .assume_condition_field(signed_positive(sigma(Ty::UInt32, d.clone())), true);
         assert_eq!(
             context.decide_boolean_operand(
-                OldConditionTerm::uint32_equal(d.clone(), OldMachineTerm::uint32_constant(0))
+                StoredConditionTerm::uint32_equal(d.clone(), OldMachineTerm::uint32_constant(0))
                     .producer_view()
             ),
             Some(false)
         );
         assert_eq!(
             context.decide_boolean_operand(
-                OldConditionTerm::unsigned_less_equal(
+                StoredConditionTerm::unsigned_less_equal(
                     d,
                     OldMachineTerm::uint32_constant(i32::MAX as u32)
                 )
@@ -604,7 +604,7 @@ mod tests {
         let (n, d) = (var(189_020), var(189_021));
         let context = PureFactContext::new()
             .assume_condition_field(signed_positive(sigma(Ty::UInt32, d.clone())), true);
-        let equality = OldConditionTerm::equal(
+        let equality = StoredConditionTerm::int32_equal(
             sigma(
                 Ty::UInt32,
                 OldMachineTerm::unsigned_divide(n.clone(), d.clone()),

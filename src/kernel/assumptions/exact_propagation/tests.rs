@@ -179,7 +179,7 @@ fn exact_propagation_does_not_match_different_memory_states_or_types() {
     );
     let read = |memory| {
         Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::read_named(
                     ProgramPoint::at(&intern_memory(memory)),
                     Box::new(pointer.clone()),
@@ -335,12 +335,12 @@ fn exact_propagation_does_not_use_equality_derived_guards() {
     use crate::kernel::*;
     let a = OldMachineTerm::Variable(Variable(782_000));
     let b = OldMachineTerm::Variable(Variable(782_001));
-    let guard = OldConditionTerm::equal(b.clone(), OldMachineTerm::constant(0));
+    let guard = StoredConditionTerm::int32_equal(b.clone(), OldMachineTerm::constant(0));
     let result = atom("result");
     let ctx = PureFactContext::new()
-        .assume_condition_field(OldConditionTerm::equal(a.clone(), b), true)
+        .assume_condition_field(StoredConditionTerm::int32_equal(a.clone(), b), true)
         .assume_condition_field(
-            OldConditionTerm::equal(a, OldMachineTerm::constant(0)),
+            StoredConditionTerm::int32_equal(a, OldMachineTerm::constant(0)),
             true,
         )
         .assume_proposition(implies(
@@ -364,7 +364,7 @@ fn exact_propagation_uses_only_intrinsic_literal_and_reflexive_truths() {
     let x = OldMachineTerm::Variable(Variable(782_010));
     let result = atom("result");
     for guard in [
-        OldConditionTerm::equal(x.clone(), x.clone()),
+        StoredConditionTerm::int32_equal(x.clone(), x.clone()),
         StoredConditionTerm::signed_less_equal(
             OldMachineTerm::constant(0),
             OldMachineTerm::constant(7),

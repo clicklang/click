@@ -3852,7 +3852,7 @@ fn joint_planner_proven_empty_owners_need_no_supplier_or_effect() {
     let range = symbolic_memory(0u32.into(), end.clone(), true);
     let empty = assumptions
         .clone()
-        .assume_condition_field(OldConditionTerm::equal(end, 0u32.into()), true);
+        .assume_condition_field(StoredConditionTerm::int32_equal(end, 0u32.into()), true);
     for role in [ResourceTransferRole::Borrow, ResourceTransferRole::Consume] {
         let mut requirement = checked(range.clone());
         requirement.role = role;

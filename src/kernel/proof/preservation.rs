@@ -506,7 +506,7 @@ mod tests {
             (T::UInt8, Some(ReadType::Integer(T::UInt8))),
             (T::Int8, None),
         ] {
-            let written = OldConditionTerm::equal(
+            let written = StoredConditionTerm::int32_equal(
                 widen(T::UInt8, Variable(983411)),
                 widen(right_type, Variable(983412)),
             );
@@ -803,7 +803,7 @@ mod tests {
                     }
                     .into()
                 }
-                _ => OldConditionTerm::equal(after_value, before_value),
+                _ => StoredConditionTerm::int32_equal(after_value, before_value),
             },
             true,
         );
@@ -914,7 +914,10 @@ mod tests {
         let (mut preservation, _) = resource_fixture(8);
         let result = &mut preservation.result;
         *result = Proposition::condition_is(
-            OldConditionTerm::equal(OldMachineTerm::Variable(Variable(8_390_902)), 99u32.into()),
+            StoredConditionTerm::int32_equal(
+                OldMachineTerm::Variable(Variable(8_390_902)),
+                99u32.into(),
+            ),
             true,
         );
         assert!(
@@ -1406,7 +1409,7 @@ mod tests {
                 _ => unreachable!("narrow test format"),
             };
             let mixed = Proposition::condition_is(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     operand(after_read),
                     OldMachineTerm::machine_integer_cast(other_format, comparison, before_read),
                 ),

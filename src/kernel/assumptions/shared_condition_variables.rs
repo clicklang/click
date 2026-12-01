@@ -396,7 +396,7 @@ mod tests {
             LoadKind::Int32,
             4,
         );
-        let condition = OldConditionTerm::equal(
+        let condition = StoredConditionTerm::int32_equal(
             OldMachineTerm::Variable(load),
             OldMachineTerm::Variable(Variable(994811)),
         );

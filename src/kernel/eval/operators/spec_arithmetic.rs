@@ -254,7 +254,8 @@ mod tests {
         let left = ProgramValue::Int8(OldMachineTerm::Variable(Variable(991_500)));
         let count = OldMachineTerm::Variable(Variable(991_501));
         let right = uint32(count.clone());
-        let bound = OldConditionTerm::unsigned_less_than(count, OldMachineTerm::uint32_constant(8));
+        let bound =
+            StoredConditionTerm::unsigned_less_than(count, OldMachineTerm::uint32_constant(8));
         let empty = PureFactContext::new();
         let defined = empty.clone().assume_condition_field(bound.clone(), true);
         let invalid = empty.clone().assume_condition_field(bound, false);

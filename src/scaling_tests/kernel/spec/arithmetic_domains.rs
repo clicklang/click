@@ -20,7 +20,7 @@ fn value_path(paths: Vec<ExpressionPath>) -> Option<ExpressionPath> {
 
 #[test]
 fn impossible_arithmetic_keeps_its_term_without_scanning_the_parent() {
-    let zero = OldConditionTerm::uint32_equal(
+    let zero = StoredConditionTerm::uint32_equal(
         OldMachineTerm::Variable(Variable(690_000)),
         OldMachineTerm::uint32_constant(0),
     );
@@ -323,7 +323,7 @@ fn complete_arithmetic_domain_checks_ignore_related_alias_stars() {
             let mut context = PureFactContext::new();
             for i in 0..size {
                 context = context.assume_condition_field(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         value.clone(),
                         OldMachineTerm::Variable(Variable(790_000 + i)),
                     ),

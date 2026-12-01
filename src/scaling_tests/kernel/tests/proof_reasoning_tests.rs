@@ -34,7 +34,7 @@ fn nested_solve_derivations_keep_rule_temporaries_off_the_recursive_stack() {
                     Proposition::Implies(Box::new(positive), Box::new(nonnegative)),
                 );
                 let truth = Proposition::condition_is(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::constant(0),
                         OldMachineTerm::constant(0),
                     ),
@@ -89,8 +89,10 @@ fn algebraic_constructor_injectivity_ignores_unrelated_facts() {
     let algebraic_type = maybe_int32_type();
     let left = OldMachineTerm::Variable(Variable(89_100));
     let right = OldMachineTerm::Variable(Variable(89_101));
-    let goal =
-        Proposition::condition_is(OldConditionTerm::equal(left.clone(), right.clone()), true);
+    let goal = Proposition::condition_is(
+        StoredConditionTerm::int32_equal(left.clone(), right.clone()),
+        true,
+    );
     let source = Proposition::Equal(
         Term::Algebraic(
             maybe_constructor(&algebraic_type, "Some", vec![ProgramValue::Int32(left)]).into(),
@@ -255,7 +257,7 @@ fn exact_contradiction_lookup_scales_near_linearly() {
             let mut assumptions = PureFactContext::new();
             for index in 0..size {
                 assumptions = assumptions.assume_condition_field(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(Variable(100_000 + index as u64)),
                         OldMachineTerm::constant(index as u32),
                     ),
@@ -266,7 +268,7 @@ fn exact_contradiction_lookup_scales_near_linearly() {
             let contradiction_right = OldMachineTerm::constant(7);
             assumptions = assumptions
                 .assume_condition_field(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         contradiction_left.clone(),
                         contradiction_right.clone(),
                     ),
@@ -299,8 +301,8 @@ fn known_scalar_queries_have_bounded_work_beside_growing_classes() {
         let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
         let mut context = PureFactContext::new();
         for i in 0..size {
-            context =
-                context.assume_condition_field(OldConditionTerm::equal(var(i), var(i + 1)), true);
+            context = context
+                .assume_condition_field(StoredConditionTerm::int32_equal(var(i), var(i + 1)), true);
             context = context.assume_condition_field(
                 StoredConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(992_000 + i)),
@@ -342,18 +344,24 @@ fn exact_signed_constant_is_a_keyed_lookup_among_unrelated_facts() {
             // facts that mention the queried terms without pinning them.
             assumptions = assumptions
                 .assume_condition_field(
-                    OldConditionTerm::equal(other.clone(), OldMachineTerm::constant(index)),
+                    StoredConditionTerm::int32_equal(
+                        other.clone(),
+                        OldMachineTerm::constant(index),
+                    ),
                     true,
                 )
                 .assume_condition_field(
                     StoredConditionTerm::signed_less_than(pinned.clone(), other.clone()),
                     true,
                 )
-                .assume_condition_field(OldConditionTerm::equal(unpinned.clone(), other), false);
+                .assume_condition_field(
+                    StoredConditionTerm::int32_equal(unpinned.clone(), other),
+                    false,
+                );
         }
         assumptions = assumptions
             .assume_condition_field(
-                OldConditionTerm::equal(pinned.clone(), OldMachineTerm::constant(7)),
+                StoredConditionTerm::int32_equal(pinned.clone(), OldMachineTerm::constant(7)),
                 true,
             )
             .assume_condition(
@@ -677,8 +685,10 @@ fn loadability_same_base_span_graph_queries_scale_without_fact_index() {
         };
         let mut context = PureFactContext::new().assume_proposition(fact);
         for index in 0..size {
-            context = context
-                .assume_condition_field(OldConditionTerm::equal(var(index), var(index + 1)), true);
+            context = context.assume_condition_field(
+                StoredConditionTerm::int32_equal(var(index), var(index + 1)),
+                true,
+            );
         }
         let _scope = context.enter_id_scope();
         PureFactContext::reset_bitvector_equality_index_fact_visits();
@@ -886,7 +896,7 @@ fn quantified_fact_query_scales_near_linearly_with_unrelated_quantified_facts() 
                         )),
                     )),
                     Box::new(Proposition::condition_is(
-                        OldConditionTerm::equal(
+                        StoredConditionTerm::int32_equal(
                             OldMachineTerm::read_named(
                                 ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
                                 Box::new(data.offset_by_int32_elements(OldMachineTerm::Variable(
@@ -918,7 +928,7 @@ fn quantified_fact_query_scales_near_linearly_with_unrelated_quantified_facts() 
                             true,
                         )),
                         Box::new(Proposition::condition_is(
-                            OldConditionTerm::equal(
+                            StoredConditionTerm::int32_equal(
                                 OldMachineTerm::read_named(
                                     ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
                                     Box::new(unrelated.offset_by_int32_elements(
@@ -1060,14 +1070,20 @@ fn direct_constant_lookup_ignores_unrelated_condition_facts() {
     let var = |id| OldMachineTerm::Variable(Variable(id));
     for size in [16u64, 64, 256, 1024] {
         let mut context = PureFactContext::new()
-            .assume_condition_field(OldConditionTerm::equal(var(97_000), var(97_001)), true)
+            .assume_condition_field(
+                StoredConditionTerm::int32_equal(var(97_000), var(97_001)),
+                true,
+            )
             // Direct lookup requires the endpoint to be stated; equality-chain
             // refusal is covered separately below.
-            .assume_condition_field(OldConditionTerm::equal(var(97_000), 7u32.into()), true);
+            .assume_condition_field(
+                StoredConditionTerm::int32_equal(var(97_000), 7u32.into()),
+                true,
+            );
         for index in 0..size {
             context = context
                 .assume_condition_field(
-                    OldConditionTerm::equal(var(100_000 + index), 9u32.into()),
+                    StoredConditionTerm::int32_equal(var(100_000 + index), 9u32.into()),
                     true,
                 )
                 .assume_condition_field(
@@ -1107,18 +1123,22 @@ fn direct_constant_lookup_declines_chains_until_the_endpoint_is_stated() {
     for size in [16u64, 64, 256] {
         let mut context = PureFactContext::new();
         for index in 0..size {
-            context = context
-                .assume_condition_field(OldConditionTerm::equal(var(index), var(index + 1)), true);
+            context = context.assume_condition_field(
+                StoredConditionTerm::int32_equal(var(index), var(index + 1)),
+                true,
+            );
         }
-        context =
-            context.assume_condition_field(OldConditionTerm::equal(var(size), 7u32.into()), true);
+        context = context.assume_condition_field(
+            StoredConditionTerm::int32_equal(var(size), 7u32.into()),
+            true,
+        );
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             context.bitvector_constant_from_direct_equalities(&var(0))
         });
         assert_eq!(result, None);
         assert!(work <= 12, "size={size}, refusal work={work}");
-        let explicit =
-            context.assume_condition_field(OldConditionTerm::equal(var(0), 7u32.into()), true);
+        let explicit = context
+            .assume_condition_field(StoredConditionTerm::int32_equal(var(0), 7u32.into()), true);
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             explicit.bitvector_constant_from_direct_equalities(&var(0))
         });
@@ -1151,7 +1171,7 @@ fn guarded_implication_lookup_is_keyed_by_consequent_operands() {
                 )),
                 Box::new(Proposition::condition_is(
                     {
-                        let condition = OldConditionTerm::equal(
+                        let condition = StoredConditionTerm::int32_equal(
                             new,
                             binary_node!(Int32, Add, Box::new(old), Box::new(delta)),
                         );
@@ -1166,7 +1186,7 @@ fn guarded_implication_lookup_is_keyed_by_consequent_operands() {
             )
         };
         let goal = Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::Variable(Variable(99_000)),
                 OldMachineTerm::constant(1),
             ),
@@ -1395,7 +1415,7 @@ fn pointer_association_selected_guard_work_ignores_ambient_facts() {
         let mut ambient = vec![defined.clone()];
         ambient.extend((0..count).map(|n| {
             Proposition::condition_is(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(199000 + n)),
                     OldMachineTerm::constant(n as u32),
                 ),
@@ -1475,7 +1495,7 @@ fn uint64_pointer_association_selected_guard_work_ignores_other_facts() {
                     other_bound(n)
                 } else {
                     Proposition::condition_is(
-                        OldConditionTerm::equal(
+                        StoredConditionTerm::int32_equal(
                             OldMachineTerm::Variable(Variable(199000 + n)),
                             OldMachineTerm::constant(n as u32),
                         ),
@@ -1764,7 +1784,7 @@ fn restricting_model_support_ignores_unselected_scalar_graph_edges() {
         let mut context = PureFactContext::new().assume_proposition(equality.clone());
         for i in 0..size {
             context = context.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(100000 + 2 * i)),
                     OldMachineTerm::Variable(Variable(100001 + 2 * i)),
                 ),
@@ -1776,7 +1796,7 @@ fn restricting_model_support_ignores_unselected_scalar_graph_edges() {
         });
         assert!(selected.contains_known(&equality));
         assert!(!selected.contains_known(&Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::Variable(Variable(100000)),
                 OldMachineTerm::Variable(Variable(100001)),
             ),
@@ -1809,11 +1829,11 @@ fn call_input_retention_does_not_derive_memory_or_scan_unrelated_facts() {
         wide: false,
     };
     let known = Proposition::condition_is(
-        OldConditionTerm::equal(OldMachineTerm::Variable(Variable(990_000)), 1u32.into()),
+        StoredConditionTerm::int32_equal(OldMachineTerm::Variable(Variable(990_000)), 1u32.into()),
         true,
     );
     let missing = Proposition::condition_is(
-        OldConditionTerm::equal(OldMachineTerm::Variable(Variable(990_001)), 1u32.into()),
+        StoredConditionTerm::int32_equal(OldMachineTerm::Variable(Variable(990_001)), 1u32.into()),
         true,
     );
     let disjunction = Proposition::Or(Box::new(known.clone()), Box::new(missing.clone()));
@@ -1825,7 +1845,7 @@ fn call_input_retention_does_not_derive_memory_or_scan_unrelated_facts() {
             .assume_proposition(known.clone());
         for index in 0..size {
             assumptions = assumptions.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(991_000 + index)),
                     0u32.into(),
                 ),
@@ -2061,11 +2081,11 @@ fn related_equality_classes(
     for index in 0..n {
         facts = facts
             .assume_condition_field(
-                OldConditionTerm::equal(x.clone(), related_variable(10 + 2 * index)),
+                StoredConditionTerm::int32_equal(x.clone(), related_variable(10 + 2 * index)),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::equal(y.clone(), related_variable(11 + 2 * index)),
+                StoredConditionTerm::int32_equal(y.clone(), related_variable(11 + 2 * index)),
                 true,
             );
     }
@@ -2130,11 +2150,11 @@ fn related_disequal_classes(
     for index in 0..n {
         facts = facts
             .assume_condition_field(
-                OldConditionTerm::equal(x.clone(), related_variable(10 + 2 * index)),
+                StoredConditionTerm::int32_equal(x.clone(), related_variable(10 + 2 * index)),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::equal(y.clone(), related_variable(11 + 2 * index)),
+                StoredConditionTerm::int32_equal(y.clone(), related_variable(11 + 2 * index)),
                 true,
             );
     }
@@ -2142,9 +2162,12 @@ fn related_disequal_classes(
         related_variable(10 + 2 * (n - 1)),
         related_variable(11 + 2 * (n - 1)),
     );
-    facts = facts.assume_condition_field(OldConditionTerm::equal(a, b), false);
+    facts = facts.assume_condition_field(StoredConditionTerm::int32_equal(a, b), false);
     let queries = vec![
-        (OldConditionTerm::equal(x.clone(), y.clone()), Some(false)),
+        (
+            StoredConditionTerm::int32_equal(x.clone(), y.clone()),
+            Some(false),
+        ),
         (StoredConditionTerm::signed_less_than(x, y), None),
     ];
     (facts, queries)

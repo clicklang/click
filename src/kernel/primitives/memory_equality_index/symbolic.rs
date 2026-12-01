@@ -697,7 +697,7 @@ mod tests {
         );
         let facts = equal_base
             .clone()
-            .assume_condition_field(OldConditionTerm::equal(n.clone(), m.clone()), true);
+            .assume_condition_field(StoredConditionTerm::int32_equal(n.clone(), m.clone()), true);
         let held = ResourceFact::view_memory(range(&loaded, 0u32.into(), n.clone()));
         let other = ResourceFact::view_memory(range(
             &loaded,

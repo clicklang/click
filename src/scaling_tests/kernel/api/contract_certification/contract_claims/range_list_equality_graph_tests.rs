@@ -19,8 +19,10 @@ fn certified_range_list_graph_queries_scale_without_fact_index() {
         let left = range(var(0));
         let mut context = PureFactContext::new();
         for index in 0..size {
-            context = context
-                .assume_condition_field(OldConditionTerm::equal(var(index), var(index + 1)), true);
+            context = context.assume_condition_field(
+                StoredConditionTerm::int32_equal(var(index), var(index + 1)),
+                true,
+            );
         }
         let _scope = context.enter_id_scope();
         PureFactContext::reset_bitvector_equality_index_fact_visits();

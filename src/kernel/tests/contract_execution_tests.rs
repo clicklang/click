@@ -83,7 +83,7 @@ fn terminal_candidate_publications_retain_records_and_payloads() {
             program_return(crate::kernel::program_expression::int32_literal(0)),
         );
         let proposition = Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::Variable(Variable(970_000)),
                 OldMachineTerm::constant(0),
             ),
@@ -150,7 +150,7 @@ fn terminal_candidate_publications_retain_records_and_payloads() {
 fn extending_a_candidate_retains_payload_and_classifies_only_new_facts() {
     let state = ExecutionState::new();
     let public = ExecutionPureFact::certified(Proposition::condition_is(
-        OldConditionTerm::equal(
+        StoredConditionTerm::int32_equal(
             OldMachineTerm::Variable(Variable(971_000)),
             OldMachineTerm::constant(0),
         ),
@@ -189,7 +189,7 @@ fn extending_a_candidate_retains_payload_and_classifies_only_new_facts() {
     std::sync::Arc::make_mut(&mut retained.data).completion_delta = Some(delta);
     let source = &retained;
     let new_public = ExecutionPureFact::new(Proposition::condition_is(
-        OldConditionTerm::equal(
+        StoredConditionTerm::int32_equal(
             OldMachineTerm::Variable(Variable(971_001)),
             OldMachineTerm::constant(1),
         ),
@@ -1088,7 +1088,7 @@ fn symbolic_add_uses_exact_intervals_to_rule_out_overflow() {
     ));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::equal(left_bits, OldMachineTerm::constant(1)),
+            StoredConditionTerm::int32_equal(left_bits, OldMachineTerm::constant(1)),
             true,
         )
         .assume_condition_field(
@@ -1110,7 +1110,7 @@ fn symbolic_add_uses_exact_intervals_to_rule_out_overflow() {
     assert!(crate::kernel::search::ProofSearch::proves(
         &(assumptions),
         &Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 binary_node!(
                     Int32,
                     Add,
@@ -2382,7 +2382,7 @@ fn bool_cast_range_is_rule_c1_of_the_cast() {
     let cast = OldMachineTerm::bool_cast_stored(MachineIntegerType::Int32, flag.clone());
     let equals = |constant| {
         Proposition::condition_is(
-            OldConditionTerm::equal(cast.clone(), OldMachineTerm::constant(constant)),
+            StoredConditionTerm::int32_equal(cast.clone(), OldMachineTerm::constant(constant)),
             true,
         )
     };
@@ -2778,7 +2778,7 @@ fn completion_accepts_a_case_arm_recorded_after_the_return() {
     let (candidates, function, trace) = early_return_inputs(returning);
     let root = crate::kernel::proof::PureFactStore::default();
     let then_fact = Proposition::condition_is(
-        OldConditionTerm::equal(
+        StoredConditionTerm::int32_equal(
             OldMachineTerm::Variable(Variable(1_000_050)),
             OldMachineTerm::constant(5),
         ),
@@ -4309,7 +4309,7 @@ fn path_exists_at_program_point(
         Variable(binder),
         Sort::Algebraic(ty.clone()),
         Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::ClickFunctionApplication {
                     name: "walk".into(),
                     arguments: vec![
@@ -4463,7 +4463,10 @@ fn conditional_path_universal(
             Variable(binder + 1),
             Sort::ProgramInt32,
             Proposition::condition_is(
-                OldConditionTerm::equal(OldMachineTerm::Variable(Variable(binder + 1)), 0.into()),
+                StoredConditionTerm::int32_equal(
+                    OldMachineTerm::Variable(Variable(binder + 1)),
+                    0.into(),
+                ),
                 true,
             ),
         )),
