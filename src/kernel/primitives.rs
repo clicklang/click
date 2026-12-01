@@ -211,6 +211,7 @@ pub(crate) use term_operations::{
 pub(in crate::kernel) use term_operations::{float_binary_bits_at, round_right_to_even};
 pub(in crate::kernel) use term_operations::{
     int64_add_interval_fits, int64_signed_order_by_width_views, int64_subtract_interval_fits,
+    word64_alignment,
 };
 pub(crate) use term_shape::{BitvectorBinaryOp, BitvectorComparisonOp, BitvectorUnaryOp};
 pub(crate) use term_width::*;

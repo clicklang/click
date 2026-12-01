@@ -1742,6 +1742,41 @@ impl Drop for ConditionDecisionGuard {
 }
 
 #[test]
+fn rebuilding_order_bounds_indexes_a_cold_narrow_comparison() {
+    use crate::kernel::machine_integer::comparison::widen_written_narrow_comparison;
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::UInt16;
+    let relation = CompareRelation::LessThan;
+    let left = OldMachineTerm::Variable(Variable(982_901));
+    let right = OldMachineTerm::narrow_constant(format, 495);
+    let fact = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+        format,
+        relation,
+        [&left, &right].map(MachineOperandView::Old),
+    );
+    let mut context = PureFactContext::new();
+    context.condition_facts = context.condition_facts.with_inserted(fact.clone(), true);
+    context.rebuild_signed_order_bounds();
+    let widened = widen_written_narrow_comparison(format, relation, [&left, &right]);
+    let (format, relation, [lower, upper]) = widened.producer_view().comparison().unwrap();
+    let source = context
+        .signed_order_bounds
+        .exact_source(lower, upper, true)
+        .unwrap();
+    assert_eq!(
+        source.machine_comparison_kind(),
+        Some((format, relation, true))
+    );
+    let Proposition::ConditionIs(source, true) = source else {
+        unreachable!("the bound index retains a true comparison");
+    };
+    assert!(source.matches_written_field(&widened));
+    assert!(fact.root().unwrap().cached_condition_output().is_none());
+    assert!(widened.root().unwrap().cached_condition_output().is_none());
+}
+
+#[test]
 fn condition_decision_cycle_guard_allows_promotion_but_blocks_reentry() {
     use std::hash::BuildHasher;
 
@@ -1754,11 +1789,12 @@ fn condition_decision_cycle_guard_allows_promotion_but_blocks_reentry() {
     let retained_key = ConditionDecisionKey::from_comparison(narrow.producer_view()).unwrap();
     assert!(narrow.root().unwrap().cached_condition_output().is_none());
     let narrow = narrow.old_form();
-    let wide = crate::kernel::machine_integer::comparison::narrow_fact_widening(narrow)
+    let wide = crate::kernel::machine_integer::comparison::narrow_fact_widening(narrow.into())
         .expect("narrow comparison");
-    assert_eq!(narrow, &wide, "both spellings denote the same fact");
+    let wide = wide.old_form();
+    assert_eq!(narrow, wide, "both spellings denote the same fact");
     let narrow_key = ConditionDecisionKey::from_written(narrow);
-    let wide_key = ConditionDecisionKey::from_written(&wide);
+    let wide_key = ConditionDecisionKey::from_written(wide);
     assert!(
         narrow_key == wide_key,
         "both spellings share the decision memo"
@@ -1771,11 +1807,11 @@ fn condition_decision_cycle_guard_allows_promotion_but_blocks_reentry() {
     assert_eq!(hashes.hash_one(&retained_key), hashes.hash_one(&narrow_key));
     assert_eq!(hashes.hash_one(&narrow_key), hashes.hash_one(&wide_key));
     let outer = ConditionDecisionGuard::enter(narrow).unwrap();
-    let promoted = ConditionDecisionGuard::enter(&wide).unwrap();
-    assert!(ConditionDecisionGuard::enter(&wide).is_none());
+    let promoted = ConditionDecisionGuard::enter(wide).unwrap();
+    assert!(ConditionDecisionGuard::enter(wide).is_none());
     assert!(ConditionDecisionGuard::enter(narrow).is_none());
     drop(promoted);
-    assert!(ConditionDecisionGuard::enter(&wide).is_some());
+    assert!(ConditionDecisionGuard::enter(wide).is_some());
     drop(outer);
     assert!(ConditionDecisionGuard::enter(narrow).is_some());
 }
@@ -3895,38 +3931,21 @@ impl PureFactContext {
     /// [`Self::adjust_signed_order_bound_spelled`] for the fact, and for a native 8- or
     /// 16-bit comparison also for the `int32` comparison of its widenings,
     /// the same fact (rule K8), which the index reads.
-    fn adjust_signed_order_bound(
-        &mut self,
-        condition: &OldConditionTerm,
-        value: bool,
-        stored: &crate::kernel::StoredConditionTerm,
-    ) {
-        self.adjust_signed_order_bound_spelled(condition, value, Some(stored));
+    fn adjust_signed_order_bound(&mut self, field: &StoredConditionTerm, value: bool) {
+        self.adjust_signed_order_bound_spelled(field, value);
         if let Some(widened) =
-            crate::kernel::machine_integer::comparison::narrow_fact_widening(condition)
+            crate::kernel::machine_integer::comparison::narrow_fact_widening(field.producer_view())
         {
-            self.adjust_signed_order_bound_spelled(&widened, value, None);
+            self.adjust_signed_order_bound_spelled(&widened, value);
         }
     }
 
-    fn adjust_signed_order_bound_spelled(
-        &mut self,
-        condition: &OldConditionTerm,
-        value: bool,
-        stored: Option<&crate::kernel::StoredConditionTerm>,
-    ) {
-        let widened;
-        let field = if let Some(stored) = stored {
-            stored
-        } else {
-            widened = StoredConditionTerm::from_native_input(condition.clone());
-            &widened
-        };
+    fn adjust_signed_order_bound_spelled(&mut self, field: &StoredConditionTerm, value: bool) {
         self.checked_order_bounds.adjust(field, value);
         self.order_facts_by_lower.adjust(field, value);
         self.signed_variable_chains
             .adjust(field.producer_view(), value);
-        let Some(view) = retained_order_bounds::order_view(condition, value) else {
+        let Some(view) = retained_order_bounds::order_view(field.producer_view(), value) else {
             return;
         };
         self.file_order_bound_view(view, &Proposition::condition_is(field.clone(), value));
@@ -4387,20 +4406,14 @@ impl PureFactContext {
         self.equality_graph.add_algebraic_equality(left, right);
     }
 
-    fn adjust_uint64_graph_equality(&mut self, condition: &OldConditionTerm, value: bool) {
-        let (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            },
-            true,
-        ) = (condition, value)
+    fn adjust_uint64_graph_equality(&mut self, condition: BooleanOperandView<'_>, value: bool) {
+        let (Some((MachineIntegerType::Int64, CompareRelation::Equal, operands)), true) =
+            (condition.comparison(), value)
         else {
             return;
         };
-        self.equality_graph.add_uint64_equality(left, right);
+        let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+        self.equality_graph.add_uint64_equality(&left, &right);
     }
 
     pub(in crate::kernel) fn uint64_values_known_equal(
@@ -4414,45 +4427,40 @@ impl PureFactContext {
     /// [`Self::adjust_int32_graph_equality_spelled`] for the fact, and for a native 8- or
     /// 16-bit comparison also for the `int32` comparison of its widenings,
     /// the same fact (rule K8), which the index reads.
-    fn adjust_int32_graph_equality(&mut self, condition: &OldConditionTerm, value: bool) {
-        self.adjust_int32_graph_equality_spelled(condition, value);
-        if let Some(widened) =
-            crate::kernel::machine_integer::comparison::narrow_fact_widening(condition)
-        {
-            self.adjust_int32_graph_equality_spelled(&widened, value);
-        }
-    }
-
-    fn adjust_int32_graph_equality_spelled(&mut self, condition: &OldConditionTerm, value: bool) {
+    fn adjust_int32_graph_equality(&mut self, condition: BooleanOperandView<'_>, value: bool) {
         if !value {
             return;
         }
-        // Preserve the same exact-premise translation as the legacy scalar
-        // equality index. Equal byte offsets imply equal int32 element-index
-        // residues only when both offsets admit that checked interpretation.
-        let derived;
-        let (left, right) = match condition {
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            } => (
-                MachineOperandView::Old(left),
-                MachineOperandView::Old(right),
-            ),
-            condition if condition.true_pointer_offset_sides().is_some() => {
-                let (left, right) = condition.true_pointer_offset_sides().expect("offset view");
-                let Some(pair) = shared_element_index_from_offset(left, 4)
-                    .zip(shared_element_index_from_offset(right, 4))
-                else {
-                    return;
-                };
-                derived = pair;
-                (derived.0.operand_view(), derived.1.operand_view())
-            }
-            _ => return,
-        };
+        self.adjust_int32_graph_equality_spelled(condition);
+        if let Some(widened) =
+            crate::kernel::machine_integer::comparison::narrow_fact_widening(condition)
+        {
+            self.adjust_int32_graph_equality_spelled(widened.producer_view());
+        }
+    }
+
+    fn adjust_int32_graph_equality_spelled(&mut self, condition: BooleanOperandView<'_>) {
+        if let Some((
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+            CompareRelation::Equal,
+            operands,
+        )) = condition.comparison()
+        {
+            let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+            self.file_int32_graph_equality(
+                [left.as_ref(), right.as_ref()].map(MachineOperandView::Old),
+            );
+        } else if let Some((left, right)) = condition
+            .native_leaf()
+            .and_then(OldConditionTerm::true_pointer_offset_sides)
+            && let Some((left, right)) = shared_element_index_from_offset(left, 4)
+                .zip(shared_element_index_from_offset(right, 4))
+        {
+            self.file_int32_graph_equality([left.operand_view(), right.operand_view()]);
+        }
+    }
+
+    fn file_int32_graph_equality(&mut self, [left, right]: [MachineOperandView<'_>; 2]) {
         // File exact premises under the canonical edge rather than interning
         // raw MemoryLoad payloads. Raw interning can compare whole states
         // across verification arenas.
@@ -5038,8 +5046,8 @@ impl PureFactContext {
                     *value,
                     &Proposition::condition_is(condition.clone(), *value),
                 );
-            } else if let Some(written) = condition.written_numeric_comparison() {
-                self.adjust_signed_order_bound(written, *value, condition);
+            } else if condition.producer_view().comparison().is_some() {
+                self.adjust_signed_order_bound(condition, *value);
             }
         }
     }
@@ -5166,8 +5174,8 @@ impl PureFactContext {
             self.index_pointer_alignment(stored, *value);
             self.adjust_address_base_alias(condition, *value);
             self.adjust_pointer_offset_alias(condition, *value);
-            self.adjust_int32_graph_equality(condition, *value);
-            self.adjust_uint64_graph_equality(condition, *value);
+            self.adjust_int32_graph_equality(stored.producer_view(), *value);
+            self.adjust_uint64_graph_equality(stored.producer_view(), *value);
             self.adjust_algebraic_graph_equality(&source);
             self.equality_graph.add_condition(stored, *value);
         }
@@ -5404,14 +5412,10 @@ impl PureFactContext {
     /// the same fact (rule K8), which the index reads.
     fn adjust_exact_constant_equality(&mut self, condition: &StoredConditionTerm, value: bool) {
         self.adjust_exact_constant_equality_spelled(condition, value);
-        if let Some(widened) = condition
-            .available_written()
-            .and_then(crate::kernel::machine_integer::comparison::narrow_fact_widening)
-        {
-            self.adjust_exact_constant_equality_spelled(
-                &StoredConditionTerm::from_native_input(widened),
-                value,
-            );
+        if let Some(widened) = crate::kernel::machine_integer::comparison::narrow_fact_widening(
+            condition.producer_view(),
+        ) {
+            self.adjust_exact_constant_equality_spelled(&widened, value);
         }
     }
 
@@ -5697,15 +5701,11 @@ impl PureFactContext {
     ) {
         self.equality_graph
             .adjust_scalar_evidence_input(condition, value, source);
-        if let Some(widened) = condition
-            .available_written()
-            .and_then(crate::kernel::machine_integer::comparison::narrow_fact_widening)
-        {
-            self.equality_graph.adjust_scalar_evidence_input(
-                &StoredConditionTerm::from_native_input(widened),
-                value,
-                None,
-            );
+        if let Some(widened) = crate::kernel::machine_integer::comparison::narrow_fact_widening(
+            condition.producer_view(),
+        ) {
+            self.equality_graph
+                .adjust_scalar_evidence_input(&widened, value, None);
         }
     }
 
@@ -8601,13 +8601,13 @@ impl PureFactContext {
             return self;
         }
         let stored = self.file_condition_source(&proposition);
-        self.adjust_signed_order_bound(condition, value, stored);
+        self.adjust_signed_order_bound(stored, value);
         self.adjust_null_pointer_offset(stored, value);
         self.index_pointer_alignment(stored, value);
         self.adjust_address_base_alias(condition, value);
         self.adjust_pointer_offset_alias(condition, value);
-        self.adjust_int32_graph_equality(condition, value);
-        self.adjust_uint64_graph_equality(condition, value);
+        self.adjust_int32_graph_equality(stored.producer_view(), value);
+        self.adjust_uint64_graph_equality(stored.producer_view(), value);
         self.adjust_algebraic_graph_equality(&proposition);
         if value
             && matches!(

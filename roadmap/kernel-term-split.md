@@ -841,6 +841,10 @@ the written format, relation, read descriptor and selected fold spelling
 through the round trip.
 [PR 4883](https://github.com/clicklang/click/pull/4883)
 
+Indexed memory matching reads stored comparison operands on both sides.
+Atomic load evidence replays them at the selected state and access width.
+[PR 4886](https://github.com/clicklang/click/pull/4886)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

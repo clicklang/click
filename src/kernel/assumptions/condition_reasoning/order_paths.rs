@@ -42,17 +42,36 @@ impl PureFactContext {
         condition: impl Into<BooleanOperandView<'a>>,
     ) -> Option<bool> {
         let condition = condition.into();
+        self.decide_from_order_facts_with(condition, || match condition {
+            BooleanOperandView::Native(written) => self.decide_from_order_rules(written),
+            _ => self.decide_observed_order_rules(condition),
+        })
+    }
+
+    pub(super) fn decide_from_written_machine_order_facts(
+        &self,
+        condition: BooleanOperandView<'_>,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [&OldMachineTerm; 2],
+    ) -> Option<bool> {
+        self.decide_from_order_facts_with(condition, || {
+            self.decide_written_machine_order_rules(condition, format, relation, operands)
+        })
+    }
+
+    fn decide_from_order_facts_with(
+        &self,
+        condition: BooleanOperandView<'_>,
+        rules: impl FnOnce() -> Option<bool>,
+    ) -> Option<bool> {
         if let Some(result) = self.decide_from_variable_chain(condition) {
             return Some(result);
         }
         if let Some(value) = self.decide_unsigned_small_bound(condition) {
             return Some(value);
         }
-        let ruled = match condition {
-            BooleanOperandView::Native(written) => self.decide_from_order_rules(written),
-            _ => self.decide_observed_order_rules(condition),
-        };
-        if let Some(value) = ruled {
+        if let Some(value) = rules() {
             return Some(value);
         }
         use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
@@ -392,25 +411,6 @@ impl PureFactContext {
                     left.blocks_proven_distinct(right).then_some(false)
                 }
             }
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            } => {
-                if self.uint64_values_known_equal(left, right) {
-                    return Some(true);
-                }
-                if let Some(pointer_condition) =
-                    OldConditionTerm::address_equality_as_pointer_equality(left, right)
-                {
-                    return self.decide_boolean_operand(pointer_condition.producer_view());
-                }
-                if let Some((pointer, alignment)) = condition.as_pointer_alignment() {
-                    return self.decide_pointer_alignment(pointer, alignment);
-                }
-                self.decide_uint64_equality_extras(left, right)
-            }
             OldConditionTerm::AddressOffsetEqual(left, right) if left == right => Some(true),
             OldConditionTerm::AddressOffsetEqual(left, right) => {
                 if pointer_offsets_proven_equal_for_memory_resolution(left, right, self) {
@@ -473,19 +473,55 @@ impl PureFactContext {
                 }
             }
             OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
+                format,
+                relation,
                 left,
                 right,
-            } if left == right => Some(true),
-            OldConditionTerm::Compare {
-                format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            } => {
-                let left = left.as_ref().clone();
-                let right = right.as_ref().clone();
+            } => self.decide_written_machine_order_rules(
+                condition.into(),
+                *format,
+                *relation,
+                [left, right],
+            ),
+            _ => self.decide_observed_order_rules(condition.into()),
+        }
+    }
+
+    fn decide_written_machine_order_rules(
+        &self,
+        condition: BooleanOperandView<'_>,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        [left, right]: [&OldMachineTerm; 2],
+    ) -> Option<bool> {
+        use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
+
+        let operands = [left, right].map(MachineOperandView::Old);
+        match (format, relation) {
+            (MachineIntegerType::Int64, CompareRelation::Equal) => {
+                if self.uint64_values_known_equal(left, right) {
+                    return Some(true);
+                }
+                if let Some(pointer_condition) =
+                    OldConditionTerm::address_equality_as_pointer_equality(left, right)
+                {
+                    return self.decide_boolean_operand(pointer_condition.producer_view());
+                }
+                if let Some((pointer, alignment)) =
+                    crate::kernel::primitives::word64_alignment(operands)
+                {
+                    return self.decide_pointer_alignment(pointer, alignment);
+                }
+                self.decide_uint64_equality_extras(left, right)
+            }
+            (MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal)
+                if left == right =>
+            {
+                Some(true)
+            }
+            (MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal) => {
+                let left = left.clone();
+                let right = right.clone();
                 if self.bitvector_add_terms_proven_equal(&left, &right)
                     || self.count_fold_split_terms_proven_equal(&left, &right)
                     || self.range_fold_terms_alpha_equivalent(&left, &right)
@@ -498,7 +534,7 @@ impl PureFactContext {
                 {
                     return self.decide_boolean_operand(
                         StoredConditionTerm::machine_compare(
-                            *format,
+                            format,
                             CompareRelation::Equal,
                             left,
                             right,
@@ -594,56 +630,15 @@ impl PureFactContext {
                     None
                 }
             }
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::UInt32,
-                relation:
-                    relation @ (crate::kernel::CompareRelation::LessThan
-                    | crate::kernel::CompareRelation::LessEqual
-                    | crate::kernel::CompareRelation::GreaterThan
-                    | crate::kernel::CompareRelation::GreaterEqual),
-                ..
-            } if *relation != CompareRelation::Equal => self.decide_unsigned32_order(condition),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left,
-                right,
-            } => self.decide_signed_order_views(
-                CompareRelation::LessThan,
-                MachineOperandView::Old(left),
-                MachineOperandView::Old(right),
-            ),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left,
-                right,
-            } => self.decide_signed_order_views(
-                CompareRelation::LessEqual,
-                MachineOperandView::Old(left),
-                MachineOperandView::Old(right),
-            ),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterThan,
-                left,
-                right,
-            } => self.decide_signed_order_views(
-                CompareRelation::GreaterThan,
-                MachineOperandView::Old(left),
-                MachineOperandView::Old(right),
-            ),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterEqual,
-                left,
-                right,
-            } => self.decide_signed_order_views(
-                CompareRelation::GreaterEqual,
-                MachineOperandView::Old(left),
-                MachineOperandView::Old(right),
-            ),
-            _ => self.decide_observed_order_rules(condition.into()),
+            (MachineIntegerType::UInt32, _) => {
+                let (relation, [lower, upper]) =
+                    directed_machine_comparison(relation, operands, true);
+                self.decide_unsigned32_order_views(lower, upper, relation == Relation::Less)
+            }
+            (MachineIntegerType::Int32, _) => {
+                self.decide_signed_order_views(relation, operands[0], operands[1])
+            }
+            _ => self.decide_observed_order_rules(condition),
         }
     }
 
@@ -920,15 +915,6 @@ impl PureFactContext {
     /// graph's unsigned domain, the fact itself in any of its spellings, and
     /// one recorded bound of either operand ([`Self::has_unsigned32_bound_between_views`]).
     /// Each is tried for the order and for its converse, which refutes it.
-    fn decide_unsigned32_order(&self, condition: &OldConditionTerm) -> Option<bool> {
-        let (lower, upper, strict) = held_order_at(MachineIntegerType::UInt32, condition, true)?;
-        self.decide_unsigned32_order_views(
-            MachineOperandView::Old(lower),
-            MachineOperandView::Old(upper),
-            strict,
-        )
-    }
-
     fn decide_unsigned32_order_views(
         &self,
         lower: MachineOperandView<'_>,
