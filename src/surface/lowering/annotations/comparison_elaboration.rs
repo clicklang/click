@@ -597,6 +597,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicName { .. }
             | SurfaceTerm::AlgebraicIf { .. }
             | SurfaceTerm::AlgebraicLet { .. }
+            | SurfaceTerm::ToNat { .. }
             | SurfaceTerm::EnumValue { .. } => {
                 unreachable!(
                     "a native operand is never an Integer literal, binder or conversion: {term:?}"
@@ -970,6 +971,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicName { .. }
             | SurfaceTerm::AlgebraicIf { .. }
             | SurfaceTerm::AlgebraicLet { .. }
+            | SurfaceTerm::ToNat { .. }
             | SurfaceTerm::EnumValue { .. }
             | SurfaceTerm::Cast { .. }
             | SurfaceTerm::NativeLet { .. }
@@ -1088,6 +1090,19 @@ impl AnnotationLowerer<'_> {
                 },
             )?;
             return self.lower_surface_algebraic(operand, &retained_state);
+        }
+        // As the Syntax lowering converts an Integer to a natural number.
+        if let SurfaceTerm::ToNat { operand } = term {
+            let value = self.lower_surface_integer(operand, environment)?;
+            let algebraic_type =
+                self.cached_algebraic_kernel_type(&AlgebraicTypeApplication::concrete("Nat"))?;
+            return Ok(SpecAlgebraicExpression {
+                algebraic_type,
+                node: SpecAlgebraicExpressionNode::PureFunctionApplication {
+                    name: "to_nat".to_string(),
+                    arguments: vec![crate::kernel::SpecPureFunctionArgument::Integer(value)],
+                },
+            });
         }
         // As the Syntax lowering reaches an algebraic `let`: the value
         // bound for the body.
@@ -2388,6 +2403,20 @@ impl Elaborator<'_> {
             return SurfaceTerm::At {
                 selector,
                 operand: Box::new(operand),
+            };
+        }
+        // `to_nat` of one operand converts an Integer; with any other
+        // number of operands it stays `Untyped`, so lowering refuses it.
+        if let SyntaxTerm::Call { name, arguments } = &term
+            && name == "to_nat"
+            && arguments.len() == 1
+        {
+            let SyntaxTerm::Call { arguments, .. } = term else {
+                unreachable!("matched above");
+            };
+            let [operand] = <[SyntaxTerm; 1]>::try_from(arguments).expect("one argument");
+            return SurfaceTerm::ToNat {
+                operand: Box::new(self.integer_surface_term(operand, typing)),
             };
         }
         // An algebraic conditional: its condition a clause, its branches

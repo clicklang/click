@@ -140,6 +140,8 @@ pub(crate) enum SurfaceTerm {
         variant: String,
         fields: Vec<SurfaceField>,
     },
+    /// `to_nat(operand)`: the natural number of an Integer operand.
+    ToNat { operand: Box<SurfaceTerm> },
     /// `let name = value in body` of an algebraic body: the value an
     /// Integer, an algebraic value or a native value, as lowering classifies
     /// it, and the body elaborated with `name` at the value's type where it
