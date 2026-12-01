@@ -4707,6 +4707,7 @@ impl Parser {
     ) -> Option<crate::kernel::TypeParameterName> {
         let name = match binding {
             crate::kernel::BindingName::Named(name) => name.as_str(),
+            crate::kernel::BindingName::ContractResult => "result",
             other => other.reference_referent()?.source_name(),
         };
         self.abstract_pointer_params.get(name).copied()
@@ -5567,6 +5568,15 @@ impl Parser {
                     }
                     _ => None,
                 })
+                // A returned pointer to one, `Box<T>`, as well: `*result`.
+                .chain(match signature.return_type() {
+                    InterfaceType::ParameterPointer(parameter_type)
+                        if parameter_type.has_abstract_size() =>
+                    {
+                        Some(("result".to_string(), parameter_type))
+                    }
+                    _ => None,
+                })
                 .collect(),
         );
         let previous_c_parameter_types = std::mem::replace(
@@ -5771,15 +5781,63 @@ impl Parser {
                         continue;
                     }
                     while self.peek() != Some(&Token::RBrace) {
-                        if self.peek_ident() != Some("produces") {
+                        // `consumes R;` under the condition: consumed exactly
+                        // when the condition holds at the call.
+                        if self.peek_ident() == Some("consumes") {
+                            self.position += 1;
+                            let resource = self.parse_function_contract_memory_binding()?;
+                            if matches!(resource, ResourceClause::Named { .. }) {
+                                return Err(self.error(
+                                    "conditional `consumes` clauses cannot name resource instances",
+                                ));
+                            }
+                            self.expect(Token::Semicolon)?;
+                            requires.push(
+                                apply_contract_lets_to_requirement(
+                                    Requirement::Resource(ResourceClause::Conditional {
+                                        condition: condition.clone(),
+                                        resource: Box::new(resource),
+                                    }),
+                                    &contract_lets,
+                                )
+                                .map_err(|message| self.error(message))?,
+                            );
+                            continue;
+                        }
+                        // `allocates(result, n);` under the condition: the
+                        // result is a new block exactly when it holds.
+                        let allocates = self.peek_ident() == Some("allocates")
+                            && self.peek_next() == Some(&Token::LParen);
+                        if allocates {
+                            let at = self.position;
+                            if !matches!(self.tokens.get(at + 2), Some(Token::Ident(word)) if word == "result")
+                                || self.tokens.get(at + 3) != Some(&Token::Comma)
+                            {
+                                return Err(self.error(
+                                    "`allocates` names the allocation the function returns: `allocates(result, n)`",
+                                ));
+                            }
+                            if allocates_result {
+                                return Err(self.error("a function states `allocates` once"));
+                            }
+                            allocates_result = true;
+                            self.tokens[at] = Token::Ident("allocation".to_string());
+                        } else if self.peek_ident() != Some("produces") {
                             let keyword = self.peek_ident().unwrap_or("end of input");
                             return Err(self.error(format!(
-                                "conditional function contracts currently accept only `produces`, got `{keyword}`"
+                                "conditional function contracts accept `produces`, `allocates` and `consumes`, got `{keyword}`"
                             )));
                         }
                         let produces_start = self.here();
-                        self.position += 1;
-                        let resource = self.parse_function_contract_memory_binding()?;
+                        let keyword_at = self.position;
+                        if !allocates {
+                            self.position += 1;
+                        }
+                        let resource = self.parse_function_contract_memory_binding();
+                        if allocates {
+                            self.tokens[keyword_at] = Token::Ident("allocates".to_string());
+                        }
+                        let resource = resource?;
                         if matches!(resource, ResourceClause::Named { .. }) {
                             return Err(self.error(
                                 "conditional `produces` clauses cannot introduce named resource instances yet",

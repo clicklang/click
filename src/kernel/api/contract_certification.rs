@@ -171,9 +171,27 @@ fn contract_resource_guards(
             )
         })?;
     let mut budget = ExecutionBudget::beside_live_state();
+    // A guarded requirement's own guard is one of those collected below; the
+    // composites whose guards are read here are the unguarded ones.
+    let unguarded_requires;
+    let required_specs = if function
+        .resource_requires()
+        .iter()
+        .any(|resource| resource.guard().is_some())
+    {
+        unguarded_requires = function
+            .resource_requires()
+            .iter()
+            .filter(|resource| resource.guard().is_none())
+            .cloned()
+            .collect::<Vec<_>>();
+        unguarded_requires.as_slice()
+    } else {
+        function.resource_requires()
+    };
     let required_resources = evaluate_function_resource_context(
         &entry_state,
-        function.resource_requires(),
+        required_specs,
         function.composite_resource_definitions(),
         &assumptions.clone().assume_entry_clause_spans(),
         &mut budget,
@@ -252,7 +270,13 @@ fn contract_resource_guards(
     // certification must check both selections when the caller leaves the
     // pre-state symbolic. Callers with an established guard still take the
     // single selected route at ordinary call application time.
-    for resource in function.resource_ensures() {
+    // A guarded consumed resource, `if sizeof(T) != 0 { consumes ...; }`,
+    // splits the call the same way.
+    for resource in function
+        .resource_ensures()
+        .iter()
+        .chain(function.resource_requires())
+    {
         let Some(condition) = resource.guard() else {
             continue;
         };

@@ -5836,6 +5836,7 @@ fn function_has_conditional_resource_effect(function: &ProgramFunction) -> bool 
     function
         .resource_ensures()
         .iter()
+        .chain(function.resource_requires())
         .any(|resource| resource.guard().is_some())
 }
 

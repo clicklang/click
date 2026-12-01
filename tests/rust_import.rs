@@ -5067,6 +5067,55 @@ fn charon_zero_sized_boxes_allocate_nothing() {
     }
 }
 
+const GENERIC_BOX_SIDECAR: &str = include_str!("../design/charon-trial/generic-boxes/boxes.click");
+
+// `Box::new` at an abstract `T` allocates exactly when `T` takes bytes:
+// `boxed<T>` is verified once, the call splitting on `sizeof(T) != 0`, and
+// its caller at `u32` reads the contract at its own type. A generic claim
+// true only for some `T` is refused.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust generic box fixture"]
+fn charon_generic_boxes_allocate_when_their_type_takes_bytes() {
+    let p = Project::from_fixture("design/charon-trial/generic-boxes");
+    fs::write(p.root.join("borrow.click"), GENERIC_BOX_SIDECAR).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(GENERIC_BOX_SIDECAR, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let allocates = "    if sizeof(T) != 0 { produces allocation(result, sizeof(T)); }\n";
+    let nonzero = "    ensures result != 0;\n";
+    for (before, after, expected) in [
+        // A zero-sized `T` allocates nothing.
+        (
+            allocates,
+            "    produces allocation(result, sizeof(T));\n",
+            "generic_boxes::boxed.produces_0",
+        ),
+        // A `T` that takes bytes allocates, and the allocation is the box's.
+        (allocates, "", "neither returned nor freed"),
+        // `sizeof(T)` may be 0.
+        (
+            nonzero,
+            "    ensures result != 0;\n    ensures sizeof(T) > 0;\n",
+            "generic_boxes::boxed.ensures_1",
+        ),
+        (
+            "    ensures result == x;\n",
+            "    ensures result == x + 1u32;\n",
+            "generic_boxes::boxed_word.ensures_0",
+        ),
+    ] {
+        assert!(GENERIC_BOX_SIDECAR.contains(before), "{before}");
+        let invalid = GENERIC_BOX_SIDECAR.replacen(before, after, 1);
+        let error = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
+            .err()
+            .expect("a claim the generic box does not meet must fail");
+        let rendered = format!("{error:?} {error}");
+        let rendered = click::languages::rust::names::display_rust_names(&rendered);
+        assert!(rendered.contains(expected), "{expected}: {rendered}");
+    }
+}
+
 const BORROWED_BOX_SIDECAR: &str =
     include_str!("../design/charon-trial/borrowed-boxes/borrowed.click");
 

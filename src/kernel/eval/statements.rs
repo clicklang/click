@@ -2650,6 +2650,12 @@ pub(in crate::kernel) fn uint64_allocation_size_bytes_are_exact(
     if let Some((layout, None)) = crate::kernel::SymbolicLayoutName::of_term(bytes) {
         return layout.size_is_positive();
     }
+    // An abstract type's size, `sizeof(T)`: every type's size is at most
+    // `isize::MAX`, `PTRDIFF_MAX`, which the term carries; it may be 0, so
+    // positivity is the facts' (`design/abstract-types.md`, section 1).
+    if crate::kernel::TypeParameterName::of_size_term(bytes).is_some() {
+        return positive(bytes);
+    }
     match bytes {
         // `1 <= n <= PTRDIFF_MAX / k` makes `n * k` exact, so it is also
         // positive and at most `PTRDIFF_MAX`.

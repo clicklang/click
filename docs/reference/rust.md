@@ -1919,6 +1919,16 @@ unconditionally when it holds and drops them when it does not, in a function
 contract (where `allocates` and `consumes` may then appear) and in a resource
 body.
 
+At an abstract `T` the condition stays a guard. Under it, `allocates` makes
+the result a new block only where the guard holds, and `consumes` takes its
+resource only there; a call whose facts leave the guard open is split on it,
+one path where `T` takes bytes and one where it takes none. Every type's size
+is at most `isize::MAX`, so `sizeof(T)` fits an allocation wherever it is not
+0. A verified function's own guarded `consumes` is not held at its entry.
+[`design/charon-trial/generic-boxes`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-boxes/boxes.click)
+verifies `fn boxed<T: Copy>(x: T) -> Box<T>` once, and refuses a generic claim
+that it always allocates, never allocates, or that `sizeof(T) > 0`.
+
 `Box::new(r)` moves the record `r` into a new allocation and returns its
 address; `Box::new(R { a, b })` builds the record in a local first.
 `allocates` makes the box a block no earlier pointer reaches, as `malloc`'s
