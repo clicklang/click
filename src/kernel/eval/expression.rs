@@ -3468,34 +3468,27 @@ fn add_retained_local_range_facts(
     assumptions: &PureFactContext,
     value: &ExecutionValue,
 ) {
-    if let Some(root) = value.shared()
-        && root.requires_stored_boolean()
-        && root.cached_condition_output().is_none()
-    {
-        return add_bool_cast_range_facts(facts, assumptions, || {
-            crate::kernel::bool_cast_range_facts(&KernelTerm::boolean_cast(
+    add_bool_cast_range_facts(facts, assumptions, || {
+        if let Some(root) = value.shared()
+            && root.requires_stored_boolean()
+        {
+            if root.cached_condition_output().is_some() {
+                return crate::kernel::program_bool_cast_range_facts(&root.boolean_value()?);
+            }
+            return crate::kernel::bool_cast_range_facts(&KernelTerm::boolean_cast(
                 MachineIntegerType::Int32,
                 root.clone(),
-            ))
-        });
-    }
-    if let Some(root) = value.shared()
-        && root.requires_stored_boolean()
-    {
-        let word = root.boolean_value().expect("logical Boolean");
-        return add_narrow_integer_range_execution_pure_facts(facts, assumptions, &word);
-    }
-    if let Some(native) = value.native_payload() {
-        return add_narrow_integer_range_execution_pure_facts(facts, assumptions, native);
-    }
-    if let Some(root) = value.shared()
-        && MachineIntegerType::from_program_type(value.program_type())
-            .is_some_and(|ty| ty.format().bits() <= 64)
-    {
-        add_bool_cast_range_facts(facts, assumptions, || {
-            crate::kernel::bool_cast_range_facts(root)
-        });
-    }
+            ));
+        }
+        if let Some(native) = value.native_payload() {
+            return crate::kernel::program_bool_cast_range_facts(native);
+        }
+        let format = MachineIntegerType::from_program_type(value.program_type())?;
+        if format.format().bits() > 64 {
+            return None;
+        }
+        crate::kernel::bool_cast_range_facts(value.shared()?)
+    });
 }
 
 /// A successful C access supplies the value. The call output receipt
