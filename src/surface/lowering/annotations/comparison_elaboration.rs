@@ -549,6 +549,17 @@ impl AnnotationLowerer<'_> {
                 let entry = self.entry_scope(environment)?;
                 self.lower_surface_native(operand, &entry)
             }
+            // As the Syntax lowering reaches a native conditional: its
+            // condition, then its branches.
+            SurfaceTerm::NativeIf {
+                condition,
+                then_branch,
+                else_branch,
+            } => Ok(SpecExpression::If {
+                condition: Box::new(self.lower_surface_proposition(condition, environment)?),
+                then_branch: Box::new(self.lower_surface_native(then_branch, environment)?),
+                else_branch: Box::new(self.lower_surface_native(else_branch, environment)?),
+            }),
             // As the Syntax lowering reads a typed read the front end built.
             SurfaceTerm::Read {
                 pointer,
@@ -777,12 +788,24 @@ impl AnnotationLowerer<'_> {
                     Op::Add => SpecExpression::Add(left, right),
                 })
             }
+            // As the Syntax lowering reads `-n` of a literal `n` that an
+            // `int32` holds once negated: that constant.
             SurfaceTerm::Negate {
                 kind: ArithmeticKind::Native,
                 operand,
-            } => Ok(SpecExpression::Negate(Box::new(
-                self.lower_surface_native(operand, environment)?,
-            ))),
+            } => {
+                if let SurfaceTerm::IntegerLiteral { text, .. } = operand.as_ref()
+                    && let Ok(value) = text.parse::<u64>()
+                    && value <= (i32::MAX as u64) + 1
+                {
+                    return Ok(SpecExpression::Value(ProgramValue::Int32(
+                        OldMachineTerm::constant(0u32.wrapping_sub(value as u32)),
+                    )));
+                }
+                Ok(SpecExpression::Negate(Box::new(
+                    self.lower_surface_native(operand, environment)?,
+                )))
+            }
             SurfaceTerm::Binary {
                 kind: ArithmeticKind::Integer,
                 ..
@@ -1008,6 +1031,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::Cast { .. }
             | SurfaceTerm::Dereference { .. }
             | SurfaceTerm::Read { .. }
+            | SurfaceTerm::NativeIf { .. }
             | SurfaceTerm::NativeLet { .. }
             | SurfaceTerm::ToMachine { .. }
             | SurfaceTerm::NativeApply { .. }
@@ -1024,6 +1048,19 @@ impl AnnotationLowerer<'_> {
                 operand,
             } => {
                 check_integer_lowering_work(1)?;
+                // As the Syntax lowering reads `-n` of a literal `n`: the
+                // literal `-n`, with its own unit of integer work.
+                if let SurfaceTerm::IntegerLiteral {
+                    text,
+                    ty: LeafType::Integer,
+                } = operand.as_ref()
+                {
+                    check_integer_lowering_work(1)?;
+                    return lower_contract_integer_to_spec(
+                        &SyntaxTerm::IntegerLiteral(format!("-{text}")),
+                        &environment.integer_values,
+                    );
+                }
                 match self.lower_surface_integer(operand, environment)? {
                     SpecIntegerExpression::Term(term) => {
                         check_integer_lowering_work(integer_root_work(&term))?;
@@ -1387,9 +1424,6 @@ impl Elaborator<'_> {
             left: Box::new(self.integer_surface_term(*left, typing)),
             right: Box::new(self.integer_surface_term(*right, typing)),
         };
-        if matches!(term, SyntaxTerm::Negate(_)) && integer_literal_spelling(&term).is_some() {
-            return SurfaceTerm::Untyped(term);
-        }
         // A `let` lowering reduces first, of a lambda or a `Prop` value,
         // stays `Untyped`, so lowering substitutes it as before.
         if matches!(term, SyntaxTerm::Let { .. })
@@ -1860,13 +1894,21 @@ impl Elaborator<'_> {
             SyntaxTerm::BitwiseNot(operand) => SurfaceTerm::BitwiseNot {
                 operand: Box::new(self.native_surface_term(*operand, typing)),
             },
-            // Lowering refuses the negation of an Integer and reads `-n` of
-            // an `int32` literal as that constant; both stay `Untyped`, so
-            // lowering does so again.
+            // A native conditional: its condition a clause, its branches
+            // native terms.
+            SyntaxTerm::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => SurfaceTerm::NativeIf {
+                condition: Box::new(self.elaborate_clause(&condition, typing).into_owned()),
+                then_branch: Box::new(self.native_surface_term(*then_branch, typing)),
+                else_branch: Box::new(self.native_surface_term(*else_branch, typing)),
+            },
+            // Lowering refuses the negation of an Integer, which stays
+            // `Untyped`, so lowering refuses it again.
             SyntaxTerm::Negate(operand)
-                if !matches!(operand.as_ref(), SyntaxTerm::IntegerLiteral(value)
-                        if value.parse::<u64>().is_ok_and(|value| value <= (i32::MAX as u64) + 1))
-                    && !self.contract_expression_is_integer(&operand, typing) =>
+                if !self.contract_expression_is_integer(&operand, typing) =>
             {
                 SurfaceTerm::Negate {
                     kind: ArithmeticKind::Native,
