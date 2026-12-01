@@ -1009,10 +1009,10 @@ fn explicit_swap_loop_rejects_missing_entry_bounds() {
             .find("step();")
             .expect("the entry-bound proof should precede the increment");
     expanded.replace_range(start..end, "");
-    let error =
-        without_implicit_solve_for_claim("swap.contract", || verify_c_sources(&expanded, &sources))
-            .expect_err("checked replay must reject the swap without the entry-bound proof");
-    let report = error.report();
+    let report = without_implicit_solve_for_claim("swap.contract", || {
+        verify_c_sources(&expanded, &sources).map_err(|error| error.report())
+    })
+    .expect_err("checked replay must reject the swap without the entry-bound proof");
     assert!(
         report.lines().any(|line| {
             let line = line.trim_start();
