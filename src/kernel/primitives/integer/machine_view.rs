@@ -1200,7 +1200,8 @@ impl<'a> MachineOperandView<'a> {
                 }
                 KernelTermNode::ThreadHandle(_) => Some(CarrierWidth::Bits64),
                 KernelTermNode::MachineLiteral(_) => crate::kernel::root_width(&self.literal()?),
-                KernelTermNode::Variable(_)
+                KernelTermNode::MachineWordCall { .. }
+                | KernelTermNode::Variable(_)
                 | KernelTermNode::FloatConvert { .. }
                 | KernelTermNode::MachineIf { .. }
                 | KernelTermNode::Fold(_)

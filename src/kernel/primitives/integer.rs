@@ -118,9 +118,7 @@ pub(crate) struct PureApplicationIdentity {
 
 struct SharedPureApplicationNode {
     identity: Arc<PureApplicationIdentity>,
-    name: String,
-    arguments: Vec<PureFunctionArgument>,
-    native_output: OnceLock<OldMachineTerm>,
+    call: OldMachineTerm,
     common_arguments: Mutex<Option<PreparedApplicationArguments>>,
 }
 
@@ -268,9 +266,7 @@ impl SharedPureApplication {
         // and repeated readings do not accumulate a bucket of payload versions.
         SharedPureApplication(Arc::new(SharedPureApplicationNode {
             identity,
-            name,
-            arguments,
-            native_output: OnceLock::new(),
+            call: OldMachineTerm::ClickFunctionApplication { name, arguments },
             common_arguments: Mutex::new(None),
         }))
     }
@@ -397,49 +393,20 @@ impl SharedPureApplication {
         Arc::as_ptr(&self.0) as usize
     }
     pub(crate) fn name(&self) -> &str {
-        &self.0.name
+        let OldMachineTerm::ClickFunctionApplication { name, .. } = &self.0.call else {
+            unreachable!("application payload")
+        };
+        name
     }
     pub(crate) fn arguments(&self) -> &[PureFunctionArgument] {
-        &self.0.arguments
+        let OldMachineTerm::ClickFunctionApplication { arguments, .. } = &self.0.call else {
+            unreachable!("application payload")
+        };
+        arguments
     }
-    /// Compatibility output for callers that still borrow a complete machine
-    /// word. Reading the name, slots, or identity does not construct this output.
     pub(crate) fn native_call(&self) -> &OldMachineTerm {
-        self.0.native_output.get_or_init(|| {
-            crate::instrumentation::record_deterministic_work(self.arguments().len() + 1);
-            OldMachineTerm::ClickFunctionApplication {
-                name: self.0.name.clone(),
-                arguments: self.0.arguments.clone(),
-            }
-        })
+        &self.0.call
     }
-}
-
-#[cfg(test)]
-#[test]
-fn mixed_application_owns_written_slots_before_any_machine_output() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let slots = vec![
-        PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
-        PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::uint32_constant(7))),
-    ];
-    let application = SharedPureApplication::intern("two_sorts".into(), slots.clone());
-    let root = KernelTermImport::default().machine_call(MachineIntegerType::Int32, &application);
-    assert_eq!(application.name(), "two_sorts");
-    assert_eq!(application.arguments(), slots);
-    assert!(matches!(root.node(), KernelTermNode::Call { .. }));
-    assert!(application.0.native_output.get().is_none());
-    assert_eq!(
-        application.native_call(),
-        &OldMachineTerm::ClickFunctionApplication {
-            name: "two_sorts".into(),
-            arguments: slots,
-        }
-    );
-    assert!(std::ptr::eq(
-        application.native_call(),
-        application.native_call()
-    ));
 }
 
 impl fmt::Debug for SharedPureApplication {

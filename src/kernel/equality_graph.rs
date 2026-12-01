@@ -2021,7 +2021,8 @@ impl EqualityGraph {
                         N::MachineLiteral(_) | N::ThreadHandle(_) => {}
                         // Native pointer discovery treats conditionals, Boolean
                         // casts and folds as opaque; do not inspect their children.
-                        N::MachineIf { .. }
+                        N::MachineWordCall { .. }
+                        | N::MachineIf { .. }
                         | N::BoolCast { .. }
                         | N::Fold(_)
                         | N::Match(_)
