@@ -1,10 +1,9 @@
 //! Borrowed root views of machine operands. Inspecting a shared root never
 //! requests its boxed expansion; child observations retain child handles.
 use super::*;
+use crate::kernel::constant_i64;
 use crate::kernel::constant_u32;
-use crate::kernel::int32_constant;
 use crate::kernel::{MachineCastSpelling, ProgramPoint};
-use crate::kernel::{constant_i64, int64_constant};
 
 // Only written machine variables are cached. Registered-load dependencies are
 // resolved by each collector against its current registry, never cached here.
@@ -1037,9 +1036,13 @@ impl<'a> MachineOperandView<'a> {
         else {
             return None;
         };
-        if right.literal() == Some(OldMachineTerm::constant(value)) {
+        let wanted = Some(WrittenMachineLeaf::Literal(
+            MachineIntegerType::Int32,
+            u128::from(value),
+        ));
+        if right.written_leaf() == wanted {
             Some(left)
-        } else if left.literal() == Some(OldMachineTerm::constant(value)) {
+        } else if left.written_leaf() == wanted {
             Some(right)
         } else {
             None
@@ -1052,9 +1055,13 @@ impl<'a> MachineOperandView<'a> {
         else {
             return None;
         };
-        if let Some(int32_constant!(value)) = right.literal() {
+        if let Some(WrittenMachineLeaf::Literal(MachineIntegerType::Int32, value)) =
+            right.written_leaf()
+        {
             Some((left, constant_u32(value)))
-        } else if let Some(int32_constant!(value)) = left.literal() {
+        } else if let Some(WrittenMachineLeaf::Literal(MachineIntegerType::Int32, value)) =
+            left.written_leaf()
+        {
             Some((right, constant_u32(value)))
         } else {
             None
@@ -1067,13 +1074,14 @@ impl<'a> MachineOperandView<'a> {
         else {
             return None;
         };
-        let Some(int32_constant!(value)) = right.literal() else {
+        let Some(WrittenMachineLeaf::Literal(MachineIntegerType::Int32, value)) =
+            right.written_leaf()
+        else {
             return None;
         };
         Some((left, constant_u32(value)))
     }
 
-    /// Literal payload only, without descending through an operation.
     /// The literal at this root, keeping its written width and signedness.
     pub(crate) fn written_literal(self) -> Option<KernelMachineLiteral> {
         if let Self::Shared(root) = self
@@ -1087,6 +1095,7 @@ impl<'a> MachineOperandView<'a> {
         (bits <= format.format().mask()).then(|| KernelMachineLiteral::from_term_bits(format, bits))
     }
 
+    /// Compatibility payload for callers that own a native word.
     pub(crate) fn literal(self) -> Option<OldMachineTerm> {
         if let Some(value) = self.retained_native_input() {
             return Self::Old(value).literal();
@@ -1157,7 +1166,7 @@ impl<'a> MachineOperandView<'a> {
         if let Some((MachineCastSpelling::UInt32From64, _, _, operand)) = self.cast()
             && let Some((MachineIntegerType::UInt64, MachineBinaryOp::ShiftRight, [_, count])) =
                 operand.binary()
-            && let Some(OldMachineTerm::Constant { bits, .. }) = count.literal()
+            && let Some(WrittenMachineLeaf::Literal(_, bits)) = count.written_leaf()
             && bits < 64
         {
             return (u64::MAX >> bits as u32).min(u32::MAX as u64) as u32;
@@ -1167,7 +1176,9 @@ impl<'a> MachineOperandView<'a> {
 
     pub(crate) fn int64_width_interval(self) -> Option<(i64, i64)> {
         use crate::kernel::MachineCastSpelling as E;
-        if let Some(int64_constant!(value)) = self.literal() {
+        if let Some(WrittenMachineLeaf::Literal(MachineIntegerType::Int64, value)) =
+            self.written_leaf()
+        {
             return Some((constant_i64(value), constant_i64(value)));
         }
         match self.cast() {
