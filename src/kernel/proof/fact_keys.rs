@@ -1558,6 +1558,9 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
                             fold_keys::integer_operand_key(operand, bindings, next_binder)?,
                         )
                     }
+                    V::Shared(root) if let N::ThreadHandle(id) = root.node() => {
+                        AlphaBitvectorKey::ThreadHandle(*id)
+                    }
                     V::Shared(root) if root.machine_conversion_leaf().is_some() => {
                         alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(
                             root.machine_conversion_leaf().expect("conversion leaf"),
@@ -1819,6 +1822,7 @@ pub(crate) fn integer_fold_alpha_key(term: &SharedIntegerTerm) -> Option<Integer
 /// fragment (an opaque Click function application, an algebraic match), or
 /// one whose key exhausts the work budget, gets `None` and keeps its ordinary
 /// proof path rather than treating a partial key as authority.
+#[cfg(test)]
 pub(crate) fn bitvector_folds_alpha_equivalent(
     left: &OldMachineTerm,
     right: &OldMachineTerm,
@@ -1861,6 +1865,7 @@ pub(crate) fn machine_fold_bodies_alpha_equivalent(
 
 /// Build the state-aware alpha identity of one int32 range fold, with the
 /// work its construction charged. Mirrors [`integer_fold_alpha_key`].
+#[cfg(test)]
 fn bitvector_fold_alpha_key(term: &OldMachineTerm) -> Option<(AlphaBitvectorKey, usize)> {
     if !matches!(term, OldMachineTerm::RangeFold { .. }) {
         return None;
@@ -2687,7 +2692,9 @@ fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
         return None;
     }
     Some(match term {
-        OldMachineTerm::ThreadHandle(id) => AlphaBitvectorKey::ThreadHandle(*id),
+        OldMachineTerm::SharedLeaf(leaf) => AlphaBitvectorKey::ThreadHandle(
+            crate::kernel::MachineOperandView::Shared(leaf.root()).thread_handle()?,
+        ),
         OldMachineTerm::BoolCast { to, value } => AlphaBitvectorKey::BoolCast(
             *to,
             Box::new(alpha_condition_view_key::<ALLOW_LOADS>(

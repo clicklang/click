@@ -2641,7 +2641,7 @@ impl PureFactContext {
             return OldMachineTerm::constant(value);
         }
         match term {
-            OldMachineTerm::ThreadHandle(_) => term.clone(),
+            OldMachineTerm::SharedLeaf(_) => term.clone(),
             OldMachineTerm::Constant { .. } => term.clone(),
             OldMachineTerm::Variable(variable) => OldMachineTerm::Variable(*variable),
             cast_term!(UInt32From64, value) => match self.wide_constant_from_equalities(value) {
@@ -2679,21 +2679,17 @@ impl PureFactContext {
                     self.simplify_bitvector_under_assumptions(else_term),
                 ),
             },
-            OldMachineTerm::RangeFold {
-                start,
-                end,
-                initial,
-                accumulator,
-                item,
-                body,
-            } => OldMachineTerm::range_fold(
-                self.simplify_bitvector_under_assumptions(start),
-                self.simplify_bitvector_under_assumptions(end),
-                self.simplify_bitvector_under_assumptions(initial),
-                *accumulator,
-                *item,
-                self.simplify_bitvector_under_assumptions(body),
-            ),
+            OldMachineTerm::RangeFold { .. } => {
+                let root = crate::kernel::KernelFold::import_machine(term)
+                    .expect("machine range fold")
+                    .into_term();
+                self.simplify_machine_operand_under_assumptions(
+                    MachineOperandView::Shared(&root),
+                    MachineIntegerType::Int32,
+                )
+                .structural_value()
+                .clone()
+            }
             OldMachineTerm::PureFunctionApplication { name, arguments } => {
                 OldMachineTerm::rebuild_pure_application(
                     name.clone(),

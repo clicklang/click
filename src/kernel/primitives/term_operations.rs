@@ -758,7 +758,7 @@ impl OldMachineTerm {
 
     pub(crate) fn as_const(&self) -> Option<u32> {
         match self {
-            Self::ThreadHandle(_) => None,
+            Self::SharedLeaf(_) => None,
             Self::Cast {
                 spelling: MachineCastSpelling::Generic,
                 ..
@@ -1340,69 +1340,6 @@ impl OldMachineTerm {
                 then_term: Box::new(then_term),
                 else_term: Box::new(else_term),
             },
-        }
-    }
-
-    pub fn range_fold(
-        start: Self,
-        end: Self,
-        initial: Self,
-        accumulator: Variable,
-        item: Variable,
-        body: Self,
-    ) -> Self {
-        if start == end {
-            return initial;
-        }
-
-        // No one-step shortcut above the endpoint check. The fold's carrier is
-        // the signed `int32` range its empty and append laws certify
-        // (`prove_integer_range_fold_empty` guards with the signed order,
-        // `prove_integer_range_fold_append` adds the non-wrapping
-        // `end < i32::MAX` premise), so only a *signed* one-element range may
-        // unroll. `Self::add` wraps in `2^32`, so `add(start, 1) == end` also
-        // holds for `i32::MAX .. i32::MIN`, whose signed range is empty and
-        // whose certified value is `initial` — unrolling it here would return
-        // a step where the laws return `initial`. The concrete path below
-        // decides exact one-element ranges (4 .. 5 unrolls once, `i32::MAX ..
-        // i32::MIN` stays empty), and a symbolic pair that is one element
-        // apart under one value of the start is opaque until an assumption
-        // prefers a value, which is exactly what the laws' guards track.
-
-        if let (Some(start_value), Some(end_value)) = (
-            signed_bitvector_constant(&start),
-            signed_bitvector_constant(&end),
-        ) {
-            let length = end_value - start_value;
-            if length <= 0 {
-                return initial;
-            }
-            // A concrete range unrolls step by step: the steps are the
-            // range's own length, charged as deterministic work, never cut
-            // by a count.
-            crate::instrumentation::record_deterministic_work(
-                usize::try_from(length).unwrap_or(usize::MAX),
-            );
-            let mut value = initial;
-            for index in start_value..end_value {
-                value = instantiate_range_fold_step(
-                    &body,
-                    accumulator,
-                    &value,
-                    item,
-                    &signed_i64_bitvector_constant(index),
-                );
-            }
-            return value;
-        }
-
-        Self::RangeFold {
-            start: Box::new(start),
-            end: Box::new(end),
-            initial: Box::new(initial),
-            accumulator,
-            item,
-            body: Box::new(body),
         }
     }
 }

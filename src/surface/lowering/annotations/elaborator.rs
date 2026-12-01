@@ -1451,6 +1451,8 @@ impl Elaborator<'_> {
                 quantifier,
                 item: item.clone(),
                 item_type,
+                start: self.native_surface_term(start.clone(), typing),
+                end: self.native_surface_term(end.clone(), typing),
                 body: Box::new(self.elaborate_clause(
                     body,
                     &typing.with_declared(item, range_item_click_type(item_type)),

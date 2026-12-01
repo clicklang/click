@@ -4791,7 +4791,7 @@ fn range_fold_substitution_renames_a_captured_binder() {
     let source = Variable(560);
     let accumulator = Variable(561);
     let item = Variable(562);
-    let fold = OldMachineTerm::range_fold(
+    let fold = crate::kernel::KernelFold::checked_machine_word(
         OldMachineTerm::Variable(Variable(563)),
         OldMachineTerm::Variable(Variable(564)),
         OldMachineTerm::constant(0),
@@ -6211,7 +6211,7 @@ fn range_fold_alpha_identity_separates_a_bound_accumulator_from_a_free_variable(
     let start = OldMachineTerm::Variable(Variable(150));
     let end = OldMachineTerm::Variable(Variable(151));
 
-    let left = OldMachineTerm::range_fold(
+    let left = crate::kernel::KernelFold::checked_machine_word(
         start.clone(),
         end.clone(),
         OldMachineTerm::constant(0),
@@ -6219,7 +6219,7 @@ fn range_fold_alpha_identity_separates_a_bound_accumulator_from_a_free_variable(
         item,
         OldMachineTerm::Variable(shared),
     );
-    let right = OldMachineTerm::range_fold(
+    let right = crate::kernel::KernelFold::checked_machine_word(
         start,
         end,
         OldMachineTerm::constant(0),
@@ -6256,14 +6256,14 @@ fn a_shadowing_fold_binder_differs_from_a_read_of_the_enclosing_accumulator() {
     let end = OldMachineTerm::Variable(Variable(165));
 
     let nest = |inner_accumulator, inner_body| {
-        OldMachineTerm::range_fold(
+        crate::kernel::KernelFold::checked_machine_word(
             start.clone(),
             end.clone(),
             OldMachineTerm::constant(0),
             outer_accumulator,
             outer_item,
             OldMachineTerm::add(
-                OldMachineTerm::range_fold(
+                crate::kernel::KernelFold::checked_machine_word(
                     start.clone(),
                     end.clone(),
                     OldMachineTerm::constant(0),
@@ -6295,14 +6295,14 @@ fn a_shadowing_fold_binder_differs_from_a_read_of_the_enclosing_accumulator() {
 
     // Renaming every binder of either one keeps it equal to itself: the
     // distinction above is about binding, not about spelling.
-    let renamed_shadowing = OldMachineTerm::range_fold(
+    let renamed_shadowing = crate::kernel::KernelFold::checked_machine_word(
         start.clone(),
         end.clone(),
         OldMachineTerm::constant(0),
         Variable(170),
         Variable(171),
         OldMachineTerm::add(
-            OldMachineTerm::range_fold(
+            crate::kernel::KernelFold::checked_machine_word(
                 start.clone(),
                 end.clone(),
                 OldMachineTerm::constant(0),
@@ -6315,14 +6315,14 @@ fn a_shadowing_fold_binder_differs_from_a_read_of_the_enclosing_accumulator() {
     );
     assert!(assumptions.range_fold_terms_alpha_equivalent(&shadowing, &renamed_shadowing));
 
-    let renamed_reading = OldMachineTerm::range_fold(
+    let renamed_reading = crate::kernel::KernelFold::checked_machine_word(
         start,
         end,
         OldMachineTerm::constant(0),
         Variable(180),
         Variable(181),
         OldMachineTerm::add(
-            OldMachineTerm::range_fold(
+            crate::kernel::KernelFold::checked_machine_word(
                 OldMachineTerm::Variable(Variable(164)),
                 OldMachineTerm::Variable(Variable(165)),
                 OldMachineTerm::constant(0),
@@ -6345,7 +6345,7 @@ fn range_fold_alpha_identity_keeps_renamed_binders_and_shared_free_variables_equ
 
     // `acc + item + free`, under two disjoint sets of binder names.
     let summed = |accumulator, item| {
-        OldMachineTerm::range_fold(
+        crate::kernel::KernelFold::checked_machine_word(
             start.clone(),
             end.clone(),
             OldMachineTerm::constant(0),
@@ -6390,7 +6390,7 @@ fn range_fold_alpha_identity_equates_nested_folds_under_renamed_binders() {
     // the enclosing item binder, so the two nestings only match when that
     // outer binder is aligned as well.
     let nested = |accumulator, item, inner_accumulator, inner_item| {
-        OldMachineTerm::range_fold(
+        crate::kernel::KernelFold::checked_machine_word(
             start.clone(),
             end.clone(),
             OldMachineTerm::constant(0),
@@ -6398,7 +6398,7 @@ fn range_fold_alpha_identity_equates_nested_folds_under_renamed_binders() {
             item,
             OldMachineTerm::add(
                 OldMachineTerm::Variable(accumulator),
-                OldMachineTerm::range_fold(
+                crate::kernel::KernelFold::checked_machine_word(
                     start.clone(),
                     end.clone(),
                     OldMachineTerm::constant(0),
@@ -6421,7 +6421,7 @@ fn range_fold_alpha_identity_equates_nested_folds_under_renamed_binders() {
 
     // Reading the inner item binder instead of the outer one is a different
     // fold, and renaming cannot hide that either.
-    let inner_item_instead = OldMachineTerm::range_fold(
+    let inner_item_instead = crate::kernel::KernelFold::checked_machine_word(
         start.clone(),
         end.clone(),
         OldMachineTerm::constant(0),
@@ -6429,7 +6429,7 @@ fn range_fold_alpha_identity_equates_nested_folds_under_renamed_binders() {
         Variable(207),
         OldMachineTerm::add(
             OldMachineTerm::Variable(Variable(206)),
-            OldMachineTerm::range_fold(
+            crate::kernel::KernelFold::checked_machine_word(
                 start,
                 end,
                 OldMachineTerm::constant(0),

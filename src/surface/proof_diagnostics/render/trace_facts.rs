@@ -1,10 +1,10 @@
 //! Typed diagnostic forms for facts without an exact source spelling.
 use super::*;
+use crate::kernel::OldMachineTerm;
 #[cfg(test)]
 use crate::kernel::binary_node;
 #[cfg(test)]
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineIntegerType};
-use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 use crate::kernel::{binary_term, unary_term};
 
 impl Renderer<'_> {
@@ -86,12 +86,6 @@ impl Renderer<'_> {
             return true;
         }
         let unary = match value {
-            // A legacy-spelled conversion prints its spelling's name.
-            Cast {
-                spelling,
-                value: inner,
-                ..
-            } if *spelling != MachineCastSpelling::Generic => Some((inner, spelling.name())),
             unary_term!(Int32, BitwiseNot, inner) => Some((inner, "BitwiseNot")),
             Unary {
                 format,
@@ -319,6 +313,28 @@ mod tests {
             assert!(text.contains("support details omitted"));
             assert!(text.len() < 1024);
         }
+    }
+
+    #[test]
+    fn retained_cast_trace_keeps_both_spellings_at_the_same_formats() {
+        use crate::kernel::{KernelTerm, KernelTermExport, StoredMachineTerm};
+        use MachineIntegerType as Ty;
+        let _session = crate::kernel::VerificationSession::enter();
+        let source = KernelTerm::int32_literal(u32::MAX);
+        let word = |spelling| {
+            let root =
+                KernelTerm::machine_cast_shared(spelling, Ty::Int32, Ty::UInt64, source.clone());
+            Term::Bitvector32(StoredMachineTerm::from_value(root.into()).unwrap())
+        };
+        let proposition = Proposition::Equal(
+            word(MachineCastSpelling::Generic),
+            word(MachineCastSpelling::UInt64FromInt32),
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let text = render(&proposition);
+        assert!(text.contains("uint64(4294967295)"), "{text}");
+        assert!(text.contains("UInt64FromInt32(4294967295)"), "{text}");
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
