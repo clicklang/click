@@ -1,6 +1,7 @@
-# The arms of `cases` rejoin with the facts every arm proved
+# Explicit `cases` carries a fact every arm proved
 
-With tactics written after it, the arms of `cases` rejoin, as a proof `if`'s do: the proof continues once, here before the first statement, with the facts every arm proved. `x > 0` holds in each arm, so it survives the join, and the implicit tail runs once with it.
+The empty interface requests a join before the first C statement. Every arm
+establishes `x > 0`, so the fact survives and the implicit tail runs once.
 
 ```c filename=cases_arms_rejoin_with_the_facts_every_arm_proved.c
 int32 f(int32 x) {
@@ -18,7 +19,7 @@ int32 f(int32 x) {
     requires x == 1 or x == 2 or x == 3;
     ensures result == 1;
 } by {
-    cases {
+    cases ensuring {} {
         x == 1 => { have x > 0; }
         x == 2 => { have x > 0; }
         x == 3 => { have x > 0; }

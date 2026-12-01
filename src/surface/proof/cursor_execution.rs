@@ -3944,8 +3944,8 @@ fn path_case_split_condition(
                 .filter(|condition| !decided_by_every_case(condition)),
         )
         .find_map(|condition| {
-            let surface = synthesize_surface_proposition(
-                &Proposition::condition_is((*condition).clone(), true),
+            let surface = super::surface_synthesis::synthesize_surface_case_condition(
+                condition,
                 ParameterBinding::new(
                     proof_context.parsed_function.parameters(),
                     proof_context.arguments,

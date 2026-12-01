@@ -1190,11 +1190,7 @@ pub(in crate::surface::proof) fn plan_automatic_loop_preservation_body(
             .presentation
             .case_assumptions
             .iter()
-            .map(|choice| ProofCaseChoice {
-                condition: choice.condition.clone(),
-                value: choice.value,
-                match_arm: choice.match_arm.clone(),
-            })
+            .map(ProofCaseChoice::from)
             .collect::<Vec<_>>();
         let surface_tactics = leaf.path_certificate()?.to_proof_tactics();
         let (certificate, selected_offsets) =
@@ -1661,11 +1657,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             .presentation
             .case_assumptions
             .iter()
-            .map(|choice| ProofCaseChoice {
-                condition: choice.condition.clone(),
-                value: choice.value,
-                match_arm: choice.match_arm.clone(),
-            })
+            .map(ProofCaseChoice::from)
             .collect::<Vec<_>>();
         let source_tactics = path_certificate.to_proof_tactics();
         let (certificate, selected_offsets) =
@@ -1707,11 +1699,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             .presentation
             .case_assumptions
             .iter()
-            .map(|choice| ProofCaseChoice {
-                condition: choice.condition.clone(),
-                value: choice.value,
-                match_arm: choice.match_arm.clone(),
-            })
+            .map(ProofCaseChoice::from)
             .collect::<Vec<_>>();
         let source_tactics = leaf.path_certificate()?.to_proof_tactics();
         // Automatically planned splits already give each path its own

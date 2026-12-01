@@ -951,6 +951,7 @@ impl<'a> Proof<'a> {
                 presentation.resource_body_clauses.push(clause.clone());
             }
             presentation.case_assumptions.push(CaseAssumption {
+                disjunction_arm: None,
                 tactic_index,
                 condition: surface.clone(),
                 value: true,

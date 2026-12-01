@@ -22707,10 +22707,20 @@ fn selected_deferred_closer_freezes_computed_guards_before_parameter_mutation() 
         let source = format!(
             "verifying \"choose.c\";\nint32 choose(int32 x) {{ requires 0 <= x; requires x <= 100; ensures result == ({expected}); }}"
         );
-        verify_c_sources(&source, &[("choose.c", c_source)]).unwrap();
-        let expanded = expand_c_tactic_source_at(&source, &[("choose.c", c_source)], 4, 1)
-            .unwrap_or_else(|error| panic!("{}\nC source: {c_source}", error.message()));
-        verify_c_sources(&expanded, &[("choose.c", c_source)]).unwrap_or_else(|error| {
+        let sources = [("choose.c", c_source)];
+        verify_c_sources(&source, &sources).unwrap();
+        let site = c_smart_tactic_source_sites(&source, &sources)
+            .unwrap()
+            .into_iter()
+            .find(|site| {
+                site.claim_label == "choose.ensures_0" && site.tactic_name == "implicit tail"
+            })
+            .expect("the postcondition's deferred closer should have an expansion site");
+        let expanded =
+            expand_c_tactic_source_at(&source, &sources, site.position.line, site.position.column)
+                .unwrap_or_else(|error| panic!("{}\nC source: {c_source}", error.message()));
+        assert_ne!(expanded, source, "the deferred closer should expand");
+        verify_c_sources(&expanded, &sources).unwrap_or_else(|error| {
             panic!(
                 "deferred closer must reverify: {}\n{expanded}",
                 error.message()
@@ -29288,7 +29298,9 @@ fn if_and_cases_close_refuted_arms_before_c_executes() {
     let sources = [("id.c", "int32 id(int32 x) { return x; }")];
     for split in [
         format!("if r.model == Tag::A ensuring {{}} then {refutation} else {{ }}"),
-        format!("cases {{ r.model == Tag::A => {refutation}, not (r.model == Tag::A) => {{ }}, }}"),
+        format!(
+            "cases ensuring {{}} {{ r.model == Tag::A => {refutation}, not (r.model == Tag::A) => {{ }}, }}"
+        ),
     ] {
         let source = source.replace("SPLIT", &split);
         let expanded = expand_function_proof_source(&source, &sources, "id")
@@ -29299,6 +29311,19 @@ fn if_and_cases_close_refuted_arms_before_c_executes() {
         let reachable = expanded.replace("requires tag_code(r.model) != 0;", "");
         assert!(without_implicit_solve(|| verify_c_sources(&reachable, &sources)).is_err());
     }
+    let terminal = source.replace(
+        r#"SPLIT
+            have r.model != Tag::A by close();
+            step();
+            close();"#,
+        &format!(
+            "cases {{ r.model == Tag::A => {refutation}, not (r.model == Tag::A) => {{ }}, }}"
+        ),
+    );
+    let expanded = expand_function_proof_source(&terminal, &sources, "id")
+        .unwrap_or_else(|error| panic!("{}\n{terminal}", error.report()));
+    without_implicit_solve(|| verify_c_sources(&expanded, &sources))
+        .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
 }
 
 #[test]
