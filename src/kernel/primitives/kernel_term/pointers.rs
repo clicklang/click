@@ -23,6 +23,10 @@ impl KernelSubobjectBounds {
             width: MachineComponent::kernel(MachineIntegerType::Int32, width),
         }
     }
+    /// Keep the exact supplied width available to certificate syntax matching.
+    pub(crate) fn written_width(&self) -> MachineOperandView<'_> {
+        self.width.written_operand()
+    }
     /// The width term. A written width is imported when first read.
     pub(crate) fn width(&self) -> &KernelTerm {
         self.width.kernel_term()
