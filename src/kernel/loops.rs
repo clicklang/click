@@ -2600,7 +2600,9 @@ fn join_loop_exits(
         .map(|(state, _, _, _, _)| state)
         .collect::<Vec<_>>();
     let unchanged = || vec![LoopExitRestatement::default(); exits.len()];
-    let invariant_state_unchanged = states[1..].iter().all(|other| **other == exit_state);
+    let invariant_state_unchanged = states[1..]
+        .iter()
+        .all(|other| exit_state.eq_with_memories_from(other, head.top.memory()));
     let mut join_requirements = Vec::new();
     let (mut exit_state, restatements, mismatch) = if invariant_state_unchanged {
         (exit_state, unchanged(), None)

@@ -805,11 +805,11 @@ mod tests {
             None,
         ));
         let load = crate::kernel::eval::load_variable_for_cell_with_origin(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &pointer,
             LoadKind::Int32,
             4,
-            &origin,
+            &crate::kernel::ProgramPoint::starting_at((&origin).memory()),
         );
         let native = [
             OldMachineTerm::Variable(load),

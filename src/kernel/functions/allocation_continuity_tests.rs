@@ -376,11 +376,11 @@ fn allocation_size_continuity_uses_graph_with_state_scope() {
     let pointer = |index| Address::new("alloc-size".into(), AddressOffset::scale_int32(index, 4));
     let load = |memory: &SharedMemory, index| {
         OldMachineTerm::Variable(crate::kernel::load_variable_for_cell_with_origin(
-            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             &pointer(index),
             crate::kernel::LoadKind::Int32,
             4,
-            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
         ))
     };
     let (a, b) = (

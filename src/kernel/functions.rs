@@ -15297,34 +15297,26 @@ fn resource_body_fact_is_established(
     // packed-word equation. Query only exact 64-bit neighbors of the stated
     // endpoints and captured variables, using checked equality substitution. A
     // candidate must still be established by the original context.
-    if let Some((
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        },
-        true,
-    )) = (proposition).old_condition()
+    if let Some((MachineIntegerType::Int64, CompareRelation::Equal, [left, right], true)) =
+        proposition.written_machine_comparison()
     {
         let mut variables = std::collections::BTreeSet::new();
         crate::kernel::reasoning::variable_collection::collect_proposition_capture_variables(
             proposition,
             &mut variables,
         );
-        let endpoints = [left.as_ref().clone(), right.as_ref().clone()]
+        let endpoints = [left.clone(), right.clone()]
             .into_iter()
             .chain(variables.into_iter().map(OldMachineTerm::Variable));
         for endpoint in endpoints {
             for (alias, evidence) in established.exact_uint64_equalities(&endpoint) {
                 crate::instrumentation::record_deterministic_work(1);
                 let equality = Proposition::condition_is(
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int64,
-                        relation: CompareRelation::Equal,
-                        left: Box::new(endpoint.clone()),
-                        right: Box::new(alias.clone()),
-                    },
+                    StoredConditionTerm::from_written_machine_comparison(
+                        MachineIntegerType::Int64,
+                        CompareRelation::Equal,
+                        [&endpoint, alias],
+                    ),
                     true,
                 );
                 let evidence = Proposition::condition_is(evidence.clone(), true);

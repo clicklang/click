@@ -9,7 +9,7 @@ fn address(id: u64) -> Address {
 }
 fn load(memory: &SharedMemory, pointer: &Address, bytes: u32) -> OldMachineTerm {
     OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-        memory,
+        &crate::kernel::ProgramPoint::starting_at((memory).memory()),
         pointer,
         crate::kernel::LoadKind::Int32,
         bytes,
@@ -141,20 +141,20 @@ fn int32_load_defining_state_is_independent_of_live_origin() {
             .store(address(1), ProgramValue::Int32(OldMachineTerm::constant(9))),
     );
     let left = OldMachineTerm::Variable(crate::kernel::load_variable_for_cell_with_origin(
-        &before,
+        &crate::kernel::ProgramPoint::starting_at((&before).memory()),
         &address(1),
         crate::kernel::LoadKind::Int32,
         4,
-        &before,
+        &crate::kernel::ProgramPoint::starting_at((&before).memory()),
     ));
     crate::kernel::eval::begin_load_origin_epoch();
     // Change the mutable origin while retaining the exact defining state.
     let renamed = OldMachineTerm::Variable(crate::kernel::load_variable_for_cell_with_origin(
-        &before,
+        &crate::kernel::ProgramPoint::starting_at((&before).memory()),
         &address(1),
         crate::kernel::LoadKind::Int32,
         4,
-        &after,
+        &crate::kernel::ProgramPoint::starting_at((&after).memory()),
     ));
     assert_eq!(left, renamed);
     let right = load(&after, &address(2), 4);
@@ -378,7 +378,10 @@ fn reads_of_one_cell_at_both_signednesses_are_related() {
     let memory = memory();
     let read = |pointer: &Address, kind| {
         OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-            &memory, pointer, kind, 4,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            pointer,
+            kind,
+            4,
         ))
     };
     let signed = read(&address(1), crate::kernel::LoadKind::Int32);
@@ -439,7 +442,10 @@ fn signed_16_and_128_bit_reads_are_the_sign_cast_of_their_unsigned_reads() {
         let memory = memory();
         let read = |pointer: &Address, kind| {
             OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-                &memory, pointer, kind, bytes,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                pointer,
+                kind,
+                bytes,
             ))
         };
         let signed = read(&address(1), signed_kind);
@@ -503,7 +509,7 @@ fn a_16_bit_constant_decides_the_other_read_of_its_cell() {
     let memory = memory();
     let read = |kind| {
         OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &address(1),
             kind,
             2,

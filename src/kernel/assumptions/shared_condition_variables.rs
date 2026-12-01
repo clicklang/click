@@ -391,7 +391,7 @@ mod tests {
         let variable = Variable(994810);
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         let load = crate::kernel::eval::load_variable_for_exact_cell(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &Address::symbolic(variable),
             LoadKind::Int32,
             4,
@@ -426,7 +426,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         let load = crate::kernel::eval::load_variable_for_exact_cell(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &Address::symbolic(Variable(994800)),
             LoadKind::Int32,
             4,

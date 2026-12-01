@@ -20,11 +20,11 @@ fn checked_read_endpoint_selects_framed_ranges_without_ambient_scan() {
         let read = |context: &PureFactContext, memory: &SymbolicMemory, address: &Address| {
             let retained_state = crate::kernel::intern_memory_ref(memory);
             let variable = crate::kernel::load_variable_for_cell_with_origin(
-                &retained_state,
+                &crate::kernel::ProgramPoint::starting_at((&retained_state).memory()),
                 address,
                 LoadKind::Int32,
                 C_POINTER_BYTE_WIDTH,
-                &retained_state,
+                &crate::kernel::ProgramPoint::starting_at((&retained_state).memory()),
             );
             let pointer = Address::loaded(&OldMachineTerm::Variable(variable)).unwrap();
             context.register_pointer_read(&pointer, &retained_state, address);

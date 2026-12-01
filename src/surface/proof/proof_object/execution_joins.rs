@@ -37,6 +37,59 @@ fn join_arm_borrow_evidence(
 use crate::kernel::proof::PropositionIdentityKey;
 use std::collections::BTreeSet;
 
+#[derive(Clone, Copy)]
+enum CommonFactSource {
+    BothDeltas,
+    SiblingFacts,
+}
+
+/// Candidates come from the first arm's delta. Execution branches require
+/// the other arm to introduce the same proposition too. Logical case arms
+/// can also agree with a fact already available in the sibling's case.
+fn common_arm_facts<'a>(
+    arms: &'a [CheckedExecutionJoinArm<'_>; 2],
+    source: CommonFactSource,
+) -> impl Iterator<Item = &'a Proposition> {
+    let [first, second] = arms;
+    let second_delta = matches!(source, CommonFactSource::BothDeltas)
+        .then(|| second.introduced_facts.iter().collect::<BTreeSet<_>>());
+    first.introduced_facts.iter().filter(move |fact| {
+        second_delta
+            .as_ref()
+            .is_none_or(|delta| delta.contains(fact) && first.facts.contains(fact))
+            && second.facts.contains(fact)
+    })
+}
+
+fn merge_common_arm_facts(
+    parent: &PureFactStore,
+    execution: &mut ExecutionProofState,
+    arms: &[CheckedExecutionJoinArm<'_>; 2],
+    source: CommonFactSource,
+) -> Result<(PureFactStore, Vec<Proposition>), ClickError> {
+    let mut facts = parent.clone();
+    let mut added = Vec::new();
+    let [first, second] = arms
+        .each_ref()
+        .map(|arm| &arm.execution.presentation.surface_propositions);
+    for fact in common_arm_facts(arms, source) {
+        if facts.contains(fact) {
+            continue;
+        }
+        facts = facts.with_kernel_checked_fact(fact.clone());
+        added.push(fact.clone());
+        for surface in first.surfaces(fact) {
+            if second.surfaces(fact).any(|candidate| candidate == surface) {
+                execution
+                    .presentation
+                    .surface_propositions
+                    .record_lowering(surface, fact)?;
+            }
+        }
+    }
+    Ok((facts, added))
+}
+
 /// A frontier condition's checked split and its feasible transitions.
 pub(super) type ConditionSplit = (CheckedBranchSplit, Vec<CertifiedProofConditionTransition>);
 
@@ -1166,15 +1219,9 @@ impl<'a> Proof<'a> {
         // successor under exactly these facts.
         let mut facts = parent_facts.clone();
         let mut added_facts = Vec::new();
-        let else_introduced: std::collections::BTreeSet<&Proposition> =
-            arms[1].introduced_facts.iter().collect();
         let retained_facts = then_interface_vec
             .iter()
-            .chain(arms[0].introduced_facts.iter().filter(|fact| {
-                else_introduced.contains(fact)
-                    && arms[0].facts.contains(fact)
-                    && arms[1].facts.contains(fact)
-            }))
+            .chain(common_arm_facts(&arms, CommonFactSource::BothDeltas))
             .collect::<Vec<_>>();
         for fact in &retained_facts {
             if !facts.contains_top_level(fact) {
@@ -2274,39 +2321,12 @@ impl<'a> Proof<'a> {
             );
         }
 
-        let mut facts = parent_facts.clone();
-        let mut common_added_facts = Vec::new();
-        let else_introduced: std::collections::BTreeSet<&Proposition> =
-            arms[1].introduced_facts.iter().collect();
-        for fact in &arms[0].introduced_facts {
-            if else_introduced.contains(fact)
-                && arms[0].facts.contains(fact)
-                && arms[1].facts.contains(fact)
-                && !facts.contains(fact)
-            {
-                facts = facts.with_kernel_checked_fact(fact.clone());
-                common_added_facts.push(fact.clone());
-                for surface in arms[0]
-                    .execution
-                    .presentation
-                    .surface_propositions
-                    .surfaces(fact)
-                {
-                    if arms[1]
-                        .execution
-                        .presentation
-                        .surface_propositions
-                        .surfaces(fact)
-                        .any(|candidate| candidate == surface)
-                    {
-                        execution
-                            .presentation
-                            .surface_propositions
-                            .record_lowering(surface, fact)?;
-                    }
-                }
-            }
-        }
+        let (facts, common_added_facts) = merge_common_arm_facts(
+            parent_facts,
+            &mut execution,
+            &arms,
+            CommonFactSource::BothDeltas,
+        )?;
 
         let step = if let Some(call) = call {
             ProofStep::CallOutcomes {
@@ -2362,7 +2382,7 @@ impl<'a> Proof<'a> {
         }
         let then_state = &arms[0].execution.core.state;
         let else_state = &arms[1].execution.core.state;
-        if **then_state != **else_state {
+        if !then_state.eq_with_memories_from(else_state, checked_condition_split.state().memory()) {
             return Err(self.step_error("execution `branch` arms reached different C states"));
         }
         let mut execution = parent_execution.clone();
@@ -2406,13 +2426,6 @@ impl<'a> Proof<'a> {
         )?;
         execution.core.state = (**then_state).clone().into();
         execution.core.borrow_evidence = joined_borrow_evidence;
-        execution.presentation.recorded_states.insert(
-            ProgramPointRef {
-                region: CodeRegionRef::Region(statement_index),
-                kind: ProgramPointKind::Exit,
-            },
-            (**then_state).clone(),
-        );
         execution.core.frontier.execution_start_state = Some(execution_start_state);
         // The parent frontier continues around the joined state: its own
         // tail when it has one; otherwise control returns through the
@@ -2476,39 +2489,12 @@ impl<'a> Proof<'a> {
             "branch",
         )?;
 
-        let mut facts = parent_facts.clone();
-        let mut common_added_facts = Vec::new();
-        let else_introduced: std::collections::BTreeSet<&Proposition> =
-            arms[1].introduced_facts.iter().collect();
-        for fact in &arms[0].introduced_facts {
-            if else_introduced.contains(fact)
-                && arms[0].facts.contains(fact)
-                && arms[1].facts.contains(fact)
-                && !facts.contains(fact)
-            {
-                facts = facts.with_kernel_checked_fact(fact.clone());
-                common_added_facts.push(fact.clone());
-                for surface in arms[0]
-                    .execution
-                    .presentation
-                    .surface_propositions
-                    .surfaces(fact)
-                {
-                    if arms[1]
-                        .execution
-                        .presentation
-                        .surface_propositions
-                        .surfaces(fact)
-                        .any(|candidate| candidate == surface)
-                    {
-                        execution
-                            .presentation
-                            .surface_propositions
-                            .record_lowering(surface, fact)?;
-                    }
-                }
-            }
-        }
+        let (facts, common_added_facts) = merge_common_arm_facts(
+            parent_facts,
+            &mut execution,
+            &arms,
+            CommonFactSource::BothDeltas,
+        )?;
 
         let [then_arm, else_arm] = arms;
         let step = ProofStep::Branch {
@@ -2759,42 +2745,21 @@ impl<'a> Proof<'a> {
             .core
             .frontier
             .at_same_program_point(&arms[1].execution.core.frontier)
-            || *arms[0].execution.core.state != *arms[1].execution.core.state
+            || !arms[0].execution.core.state.eq_with_memories_from(
+                &arms[1].execution.core.state,
+                parent_execution.core.state.memory(),
+            )
             || arms[0].introduced_effect_facts() != arms[1].introduced_effect_facts()
         {
             return Ok(None);
         }
         let mut execution = parent_execution.clone();
-        // What every arm established holds after the join. The kernel checks
-        // exactly that of the facts it is handed.
-        let mut facts = parent_facts.clone();
-        let mut common_added_facts = Vec::new();
-        for fact in &arms[0].introduced_facts {
-            if !arms[1].facts.contains(fact) || facts.contains(fact) {
-                continue;
-            }
-            facts = facts.with_kernel_checked_fact(fact.clone());
-            common_added_facts.push(fact.clone());
-            for surface in arms[0]
-                .execution
-                .presentation
-                .surface_propositions
-                .surfaces(fact)
-            {
-                if arms[1]
-                    .execution
-                    .presentation
-                    .surface_propositions
-                    .surfaces(fact)
-                    .any(|candidate| candidate == surface)
-                {
-                    execution
-                        .presentation
-                        .surface_propositions
-                        .record_lowering(surface, fact)?;
-                }
-            }
-        }
+        let (facts, common_added_facts) = merge_common_arm_facts(
+            parent_facts,
+            &mut execution,
+            &arms,
+            CommonFactSource::SiblingFacts,
+        )?;
         let Ok(changed_execution) = execution.core.record_proof_case_join(
             &parent_execution.core,
             &[
@@ -3874,7 +3839,11 @@ impl<'a> Proof<'a> {
             return Ok(false);
         }
         let (_, arms) = self.sibling_execution_arm_views(record)?;
-        Ok(*arms[0].execution.core.state != *arms[1].execution.core.state)
+        Ok(!arms[0]
+            .execution
+            .core
+            .state
+            .eq_with_memories_from(&arms[1].execution.core.state, record.split_state.memory()))
     }
 
     pub(in crate::surface::proof) fn split_focused_execution_branch(
@@ -4437,6 +4406,11 @@ mod scaling_tests {
     include!(
         "../../../scaling_tests/surface/proof/proof_object/execution_joins/deep_execute_tests.rs"
     );
+    mod same_state {
+        include!(
+            "../../../scaling_tests/surface/proof/proof_object/execution_joins/same_state_tests.rs"
+        );
+    }
     mod call_outcome_split {
         include!(
             "../../../scaling_tests/surface/proof/proof_object/execution_joins/call_outcome_split_tests.rs"

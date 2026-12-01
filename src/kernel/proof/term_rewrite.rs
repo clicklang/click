@@ -2661,7 +2661,8 @@ impl<'a> TermRewrite<'a> {
             }
         } else {
             let rewritten = self
-                .rewrite_stored_overflow(condition.producer_view())
+                .rewrite_stored_machine_comparison(condition)
+                .or_else(|| self.rewrite_stored_overflow(condition.producer_view()))
                 .unwrap_or_else(|| self.condition(condition.old_form()));
             if preserve {
                 rewritten
@@ -2676,17 +2677,16 @@ impl<'a> TermRewrite<'a> {
             && crate::kernel::proof::fact_reasoning::literal_value_if_guard(guard).is_some()
     }
 
-    fn preserves_machine_conditional(&self, guard: &OldConditionTerm) -> bool {
+    fn preserves_machine_conditional(&self, guard: &StoredConditionTerm) -> bool {
         self.integer_exact.is_some()
             || (self.integer_variables.is_some()
                 && matches!(
-                    guard,
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                        relation: CompareRelation::Equal,
-                        left,
-                        right,
-                    } if left.as_const().is_some() && right.as_const().is_some()
+                    guard.written_comparison_operands(),
+                    Some((
+                        MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                        CompareRelation::Equal,
+                        [left, right],
+                    )) if left.as_const().is_some() && right.as_const().is_some()
                 ))
     }
 
@@ -3005,10 +3005,9 @@ impl<'a> TermRewrite<'a> {
         // Substitution can expose another cell even when it changes only
         // a fold's bound index. Its producer state, rather than the old
         // address's projected value state, owns that new read.
-        let origin = crate::kernel::eval::registered_load_origin_point_for_variable(&variable)
-            .map(|(point, pointer)| (point.shared_memory().clone(), pointer));
-        let Some((memory, pointer)) =
-            origin.or_else(|| crate::kernel::eval::registered_load_for_variable(&variable))
+        let Some((at, pointer)) =
+            crate::kernel::eval::registered_load_origin_point_for_variable(&variable)
+                .or_else(|| crate::kernel::eval::registered_load_point_for_variable(&variable))
         else {
             self.registered_load_pointer_active.remove(&variable);
             self.unsupported_integer_scope = true;
@@ -3027,7 +3026,7 @@ impl<'a> TermRewrite<'a> {
                 return None;
             };
             // A cell holding a stored read of the same kind reads as it.
-            let stored = match memory.memory().known_value(&rewritten) {
+            let stored = match at.memory().known_value(&rewritten) {
                 Some(
                     ProgramValue::Int32(OldMachineTerm::Variable(stored))
                     | ProgramValue::UInt32(OldMachineTerm::Variable(stored)),
@@ -3042,7 +3041,7 @@ impl<'a> TermRewrite<'a> {
                 stored
             } else {
                 crate::kernel::eval::load_variable_for_exact_cell(
-                    &memory,
+                    &at,
                     &rewritten,
                     kind,
                     crate::kernel::registered_load_bytes_for_variable(&variable).unwrap_or_else(
@@ -6575,6 +6574,15 @@ impl<'a> TermRewrite<'a> {
         }
     }
     fn cited_condition_value(&self, condition: &OldConditionTerm) -> Option<bool> {
+        if let OldConditionTerm::Compare {
+            format,
+            relation,
+            left,
+            right,
+        } = condition
+        {
+            return self.cited_machine_comparison_value(*format, *relation, [left, right]);
+        }
         self.conditions
             .and_then(|conditions| {
                 conditions
@@ -6583,40 +6591,47 @@ impl<'a> TermRewrite<'a> {
                     .copied()
             })
             .or_else(|| {
-                self.cited_conditions.and_then(|graph| {
-                    [true, false]
-                        .into_iter()
-                        .find(|value| graph.knows_condition(condition, *value))
-                        .or_else(|| {
-                            use crate::kernel::machine_integer::{
-                                Relation, comparison::comparison_view,
-                            };
-                            let view = comparison_view(condition, true)?;
-                            if !matches!(
-                                view.format,
+                let graph = self.cited_conditions?;
+                [true, false]
+                    .into_iter()
+                    .find(|value| graph.knows_condition(condition, *value))
+            })
+    }
+
+    fn cited_machine_comparison_value(
+        &self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [&OldMachineTerm; 2],
+    ) -> Option<bool> {
+        self.conditions
+            .and_then(|facts| {
+                StoredConditionTerm::cited_machine_comparison_value(
+                    facts, format, relation, operands,
+                )
+            })
+            .or_else(|| {
+                let graph = self.cited_conditions?;
+                [true, false]
+                    .into_iter()
+                    .find(|value| {
+                        graph.knows_written_machine_comparison(format, relation, operands, *value)
+                    })
+                    .or_else(|| {
+                        if relation != CompareRelation::Equal
+                            || !matches!(
+                                format,
                                 MachineIntegerType::Int64 | MachineIntegerType::UInt64
-                            ) {
-                                return None;
-                            }
-                            let equal = match view.relation {
-                                Relation::Equal => true,
-                                Relation::NotEqual => false,
-                                _ => return None,
-                            };
-                            // A cited wide equality can fix both words to
-                            // different constants. This indexed class lookup
-                            // decides an If guard without any ambient facts.
-                            let [left, right] = view
-                                .operands
-                                .each_ref()
-                                .map(|operand| operand.operand_view());
-                            Some(
-                                (graph.uint64_constant_view(left)?
-                                    == graph.uint64_constant_view(right)?)
-                                    == equal,
                             )
-                        })
-                })
+                        {
+                            return None;
+                        }
+                        // Selected equalities can fix both words to different constants.
+                        let [left, right] = operands.map(MachineOperandView::Old);
+                        let left = graph.uint64_constant_view(left)?;
+                        let right = graph.uint64_constant_view(right)?;
+                        Some(left == right)
+                    })
             })
     }
 
@@ -6757,8 +6772,30 @@ impl<'a> TermRewrite<'a> {
             let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
             return self.rewrite_machine_comparison(format, relation, [&left, &right]);
         }
-        self.rewrite_stored_overflow(view)
+        self.rewrite_stored_machine_comparison(field)
+            .or_else(|| self.rewrite_stored_overflow(view))
             .unwrap_or_else(|| self.condition(&field.written_for_condition_match()))
+    }
+
+    fn rewrite_stored_machine_comparison(
+        &mut self,
+        field: &StoredConditionTerm,
+    ) -> Option<StoredConditionTerm> {
+        let (format, relation, operands) = field.written_comparison_operands()?;
+        let view = field.producer_view();
+        if !self.begin_condition_view_visit(view) {
+            return Some(StoredConditionTerm::constant(false));
+        }
+        if let Some(value) = self.cited_machine_comparison_value(format, relation, operands) {
+            return Some(StoredConditionTerm::constant(value));
+        }
+        if let Some((from, to)) = self.condition_exact
+            && view.syntax_equal(from)
+        {
+            self.changed = true;
+            return Some(to.stored_field());
+        }
+        Some(self.rewrite_machine_comparison(format, relation, operands))
     }
 
     fn rewrite_stored_overflow(
@@ -6867,14 +6904,13 @@ impl<'a> TermRewrite<'a> {
         {
             let left = self.bits_with_match_reduction(left, !is_simple_int32_match(left));
             let right = self.bits_with_match_reduction(right, !is_simple_int32_match(right));
-            return self.finish_condition(StoredConditionTerm::from_native_input(
-                OldConditionTerm::Compare {
+            return self.finish_condition(
+                StoredConditionTerm::written_machine_comparison_with_raw_reads(
                     format,
                     relation,
-                    left: Box::new(left),
-                    right: Box::new(right),
-                },
-            ));
+                    [&left, &right].map(MachineOperandView::Old),
+                ),
+            );
         }
 
         let (left, right) = (self.bits(left), self.bits(right));
@@ -6896,14 +6932,13 @@ impl<'a> TermRewrite<'a> {
                 return self
                     .finish_condition(cited.map_or(canonical, StoredConditionTerm::constant));
             }
-            return self.finish_condition(StoredConditionTerm::from_native_input(
-                OldConditionTerm::Compare {
+            return self.finish_condition(
+                StoredConditionTerm::written_machine_comparison_with_raw_reads(
                     format,
                     relation,
-                    left: Box::new(left),
-                    right: Box::new(right),
-                },
-            ));
+                    [&left, &right].map(MachineOperandView::Old),
+                ),
+            );
         }
         self.finish_condition(super::equality_rewrite::rebuild_machine_comparison(
             format, relation, left, right,
@@ -7737,13 +7772,7 @@ impl<'a> TermRewrite<'a> {
                 then_term,
                 else_term,
             } => {
-                let view = condition.producer_view();
-                let preserve = self.integer_exact.is_some()
-                    || (!view.is_bool_value_form()
-                        && view.overflow().is_none()
-                        && condition
-                            .try_old_form()
-                            .is_some_and(|guard| self.preserves_machine_conditional(guard)));
+                let preserve = self.preserves_machine_conditional(condition);
                 let condition = self.rewrite_conditional_guard(condition, preserve);
                 if !preserve && let Some(value) = condition.producer_view().constant() {
                     return self.bits(if value { then_term } else { else_term });
@@ -9332,7 +9361,9 @@ mod tests {
         let _session = VerificationSession::enter();
         let base = Address::symbolic(Variable(99833));
         let read = crate::kernel::eval::load_variable_for_exact_cell(
-            &crate::kernel::intern_memory(SymbolicMemory::new()),
+            &crate::kernel::ProgramPoint::starting_at(
+                (&crate::kernel::intern_memory(SymbolicMemory::new())).memory(),
+            ),
             &base,
             LoadKind::Bits64,
             8,
@@ -9758,7 +9789,7 @@ mod tests {
         ];
         let offsets = addresses.each_ref().map(|address| {
             let load = crate::kernel::eval::load_variable_for_exact_cell(
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                 address,
                 crate::kernel::LoadKind::Int32,
                 4,
@@ -11329,7 +11360,7 @@ mod comparison_read_batch_tests {
         let scoped_pointer = Address::symbolic(binder);
         let scoped_name =
             OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                 &scoped_pointer,
                 LoadKind::Int32,
                 4,
@@ -11353,7 +11384,7 @@ mod comparison_read_batch_tests {
         // Equal numeric IDs in different carriers are independent binders.
         let named_address_read =
             OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                 &scoped_pointer,
                 LoadKind::Int32,
                 4,
@@ -11413,7 +11444,7 @@ mod comparison_read_batch_tests {
             LoadKind::Int32,
         );
         let named = OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &pointer,
             LoadKind::Int32,
             4,

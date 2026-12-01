@@ -76,7 +76,7 @@ fn checked_index_substitution_reprojects_the_selected_scalar_read() {
 
 fn exact_load(memory: &SharedMemory, pointer: &Address) -> Variable {
     crate::kernel::eval::load_variable_for_exact_cell(
-        memory,
+        &crate::kernel::ProgramPoint::starting_at((memory).memory()),
         pointer,
         crate::kernel::LoadKind::Int32,
         4,
@@ -506,19 +506,27 @@ fn fold_index_substitution_keeps_call_havoc_source() {
         OldMachineTerm::Variable(item),
         4,
     ));
-    let read =
-        crate::kernel::eval::load_variable_for_exact_cell(&after, &indexed, LoadKind::Int32, 4);
+    let read = crate::kernel::eval::load_variable_for_exact_cell(
+        &crate::kernel::ProgramPoint::starting_at((&after).memory()),
+        &indexed,
+        LoadKind::Int32,
+        4,
+    );
     let from = OldMachineTerm::Variable(item);
     let to = OldMachineTerm::constant(0);
     let mut rewrite = TermRewrite::for_bits_checked(&from, &to);
     rewrite.enable_registered_load_resolution();
     let actual = rewrite.bits(&OldMachineTerm::Variable(read));
     assert_eq!(rewrite.refusal(), None);
-    let expected =
-        crate::kernel::eval::load_variable_for_exact_cell(&after, &base, LoadKind::Int32, 4);
+    let expected = crate::kernel::eval::load_variable_for_exact_cell(
+        &crate::kernel::ProgramPoint::starting_at((&after).memory()),
+        &base,
+        LoadKind::Int32,
+        4,
+    );
     assert_eq!(actual, OldMachineTerm::Variable(expected));
     let old = crate::kernel::eval::load_variable_for_exact_cell(
-        &crate::kernel::intern_memory(before),
+        &crate::kernel::ProgramPoint::starting_at((&crate::kernel::intern_memory(before)).memory()),
         &base,
         LoadKind::Int32,
         4,

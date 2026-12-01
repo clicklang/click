@@ -1227,11 +1227,11 @@ fn memory_range_endpoint_match_uses_graph_loads_in_one_state() {
     let pointer = |index| Address::new("range".into(), AddressOffset::scale_int32(index, 4));
     let load = |memory: &SharedMemory, index| {
         OldMachineTerm::Variable(load_variable_for_cell_with_origin(
-            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             &pointer(index),
             crate::kernel::LoadKind::Int32,
             4,
-            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
         ))
     };
     let (a, b) = (
@@ -4927,27 +4927,27 @@ fn load_variable_registry_fails_loudly_at_capacity_instead_of_clearing() {
     );
     crate::kernel::with_load_variable_registry_capacity(2, || {
         let first = load_variable_for_cell_with_origin(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &pointer("local:a"),
             crate::kernel::LoadKind::Int32,
             4,
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         );
         load_variable_for_cell_with_origin(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &pointer("local:b"),
             crate::kernel::LoadKind::Int32,
             4,
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         );
         // Re-registering an identity the registry already knows is not growth
         // and must keep returning the same variable.
         let again = load_variable_for_cell_with_origin(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &pointer("local:a"),
             crate::kernel::LoadKind::Int32,
             4,
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         );
         assert_eq!(first, again);
         assert_eq!(crate::kernel::load_variable_registry_len(), 2);
@@ -4955,11 +4955,11 @@ fn load_variable_registry_fails_loudly_at_capacity_instead_of_clearing() {
         // fail loudly here rather than forget the entries that guard against
         // id collisions.
         load_variable_for_cell_with_origin(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &pointer("local:c"),
             crate::kernel::LoadKind::Int32,
             4,
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         );
     });
 }
@@ -4984,7 +4984,7 @@ fn colliding_load_hashes_still_mint_distinct_load_variables() {
         let blocks = ["local:a", "local:b", "local:c"];
         let variables = blocks.map(|block| {
             crate::kernel::eval::load_variable_for_exact_cell(
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                 &pointer(block),
                 crate::kernel::LoadKind::Int32,
                 4,
@@ -5001,7 +5001,7 @@ fn colliding_load_hashes_still_mint_distinct_load_variables() {
             );
             assert_eq!(
                 crate::kernel::eval::load_variable_for_exact_cell(
-                    &memory,
+                    &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                     &pointer(block),
                     crate::kernel::LoadKind::Int32,
                     4
@@ -6485,7 +6485,7 @@ fn memory_resolution_requires_the_loaded_cell_width() {
     }
     let retained_state = crate::kernel::intern_memory(memory);
     let narrow = crate::kernel::eval::load_variable_for_exact_cell(
-        &retained_state,
+        &crate::kernel::ProgramPoint::starting_at((&retained_state).memory()),
         &stored,
         crate::kernel::LoadKind::UInt16,
         2,
@@ -6500,7 +6500,7 @@ fn memory_resolution_requires_the_loaded_cell_width() {
     // The shared load name conservatively widens when another access is
     // recorded; it can no longer resolve through the narrow stored cell.
     let wide = crate::kernel::eval::load_variable_for_exact_cell(
-        &retained_state,
+        &crate::kernel::ProgramPoint::starting_at((&retained_state).memory()),
         &stored,
         crate::kernel::LoadKind::Int32,
         4,

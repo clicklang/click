@@ -5896,11 +5896,11 @@ mod condition_fact_graph_equivalence_tests {
             |index| Address::new("fact-graph".into(), AddressOffset::scale_int32(index, 4));
         let load = |memory: &SharedMemory, index| {
             OldMachineTerm::Variable(crate::kernel::load_variable_for_cell_with_origin(
-                memory,
+                &crate::kernel::ProgramPoint::starting_at((memory).memory()),
                 &pointer(index),
                 crate::kernel::LoadKind::Int32,
                 4,
-                memory,
+                &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             ))
         };
         let (a, b) = (var(91), var(92));

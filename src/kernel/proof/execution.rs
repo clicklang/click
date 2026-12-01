@@ -4001,7 +4001,11 @@ impl CheckedProofCaseJoin {
             if progress.completed.is_some() {
                 return Err("a case-join arm has already completed its trace");
             }
-            if same_state && &progress.state != arm.reached_state() {
+            if same_state
+                && !progress
+                    .state
+                    .eq_with_memories_from(arm.reached_state(), start_state.memory())
+            {
                 return Err("a case-join arm trace does not reach its recorded state");
             }
             match &joined {
@@ -4010,7 +4014,11 @@ impl CheckedProofCaseJoin {
                     if progress.remaining != *remaining {
                         return Err("the case-join arms end at different program points");
                     }
-                    if same_state && arm.reached_state() != first.reached_state() {
+                    if same_state
+                        && !arm
+                            .reached_state()
+                            .eq_with_memories_from(first.reached_state(), start_state.memory())
+                    {
                         return Err("the case-join arms end in different states");
                     }
                     if arm.evidence_try_stack != first.evidence_try_stack {
@@ -4245,16 +4253,17 @@ impl CheckedProofCaseJoin {
     /// changed the state. When no arm did, the joined state is the split
     /// state and the frontier is where the split found it.
     pub(crate) fn arms_changed_execution(&self) -> bool {
-        self.joined_state != self.start_state
-            || self.arms.iter().any(|arm| {
-                arm.events.iter().any(|event| match event {
-                    CheckedExecutionEvent::ProofCase(_)
-                    | CheckedExecutionEvent::Context(_)
-                    | CheckedExecutionEvent::CompletedContext(_) => false,
-                    CheckedExecutionEvent::ProofCaseJoin(inner) => inner.arms_changed_execution(),
-                    _ => true,
-                })
+        self.arms.iter().any(|arm| {
+            arm.events.iter().any(|event| match event {
+                CheckedExecutionEvent::ProofCase(_)
+                | CheckedExecutionEvent::Context(_)
+                | CheckedExecutionEvent::CompletedContext(_) => false,
+                CheckedExecutionEvent::ProofCaseJoin(inner) => inner.arms_changed_execution(),
+                _ => true,
             })
+        }) || !self
+            .joined_state
+            .eq_with_memories_from(&self.start_state, self.start_state.memory())
     }
 
     /// The events of every arm.
@@ -4291,7 +4300,10 @@ impl CheckedProofCaseJoin {
             let progress =
                 check_evidence_events(arm.walked_events(), state.clone(), source.clone())?;
             if progress.completed.is_some()
-                || (self.interface.is_none() && progress.state != self.joined_state)
+                || (self.interface.is_none()
+                    && !progress
+                        .state
+                        .eq_with_memories_from(&self.joined_state, state.memory()))
             {
                 return None;
             }
@@ -4789,7 +4801,10 @@ impl CheckedExecutionBranch {
         if arms.iter().any(|arm| !arm.frontier.is_at_region_boundary()) {
             return Err("a branch arm has not reached its typed boundary");
         }
-        if arms[0].reached_state() != arms[1].reached_state() {
+        if !arms[0]
+            .reached_state()
+            .eq_with_memories_from(arms[1].reached_state(), split.state.memory())
+        {
             return Err("the branch arms do not have one joined state");
         }
         if !split.validates_exhaustive_join(
@@ -4825,7 +4840,10 @@ impl CheckedExecutionBranch {
             if progress.completed.is_some() || progress.remaining != split.continuation {
                 return Err("a branch arm theorem trace does not reach the shared continuation");
             }
-            if &progress.state != arm.reached_state() {
+            if !progress
+                .state
+                .eq_with_memories_from(arm.reached_state(), split.state.memory())
+            {
                 return Err("a branch arm theorem trace does not reach its recorded state");
             }
             checked_arms.push(CheckedExecutionBranchArm {

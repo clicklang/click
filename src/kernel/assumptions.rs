@@ -1748,6 +1748,32 @@ impl Drop for ConditionDecisionGuard {
 }
 
 #[test]
+fn wide_load_equality_index_retains_the_original_comparison() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+    let point = ProgramPoint::at(&memory).for_exact_read();
+    let address = Address::symbolic(Variable(982_907));
+    let read =
+        crate::kernel::eval::scalar_read_for_exact_cell_at(&point, &address, LoadKind::Bits64, 8);
+    let value = OldMachineTerm::uint64_constant(7);
+    let equality = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+        MachineIntegerType::Int64,
+        CompareRelation::Equal,
+        [&read, &value].map(MachineOperandView::Old),
+    );
+    let source = Proposition::condition_is(equality.clone(), true);
+    let mut context = PureFactContext::new();
+    context.adjust_bitvector64_equality(&equality, true, &source);
+    let recorded = context.recorded_uint64_equals(&read);
+    let [(other, premise)] = recorded.as_slice() else {
+        panic!("expected one indexed full-width equality");
+    };
+    assert_eq!(other, &value);
+    assert_eq!(premise.root(), equality.root());
+    assert!(equality.root().unwrap().cached_condition_output().is_none());
+}
+
+#[test]
 fn admitting_and_rebuilding_a_read_order_preserve_its_stored_predicate() {
     let _session = crate::kernel::VerificationSession::enter();
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
@@ -5593,18 +5619,12 @@ impl PureFactContext {
         else {
             return;
         };
-        let Some(
-            condition @ OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            },
-        ) = stored.try_old_form()
+        let Some((MachineIntegerType::Int64, CompareRelation::Equal, [left, right])) =
+            stored.written_comparison_operands()
         else {
             return;
         };
-        for side in [left.as_ref(), right.as_ref()] {
+        for side in [left, right] {
             if let Some((_, pointer, kind)) = load_state_and_pointer(side) {
                 let key = (pointer, kind);
                 let sources = self
@@ -5614,7 +5634,7 @@ impl PureFactContext {
                     .get(&key)
                     .cloned()
                     .unwrap_or_default();
-                let sources = sources.with_value(condition.clone());
+                let sources = sources.with_value(stored.clone());
                 if sources.is_empty() {
                     self.equality_graph.admitted.wide_load_sources.remove(&key);
                 } else {
@@ -5628,10 +5648,7 @@ impl PureFactContext {
         // A word whose recorded equal names a pointer address is filed by
         // class, so the integer-to-pointer cast finds the fact from an equal
         // word (`pointer_tags::form_of`). Other equalities file nothing.
-        for (endpoint, other) in [
-            (left.as_ref(), right.as_ref()),
-            (right.as_ref(), left.as_ref()),
-        ] {
+        for (endpoint, other) in [(left, right), (right, left)] {
             if mentions_pointer_address(other) {
                 self.equality_graph.record_wide_equation_endpoint(endpoint);
             }
@@ -5639,14 +5656,12 @@ impl PureFactContext {
 
         let admitted = &mut *self.equality_graph.admitted;
         let pointer_alias_endpoints = &admitted.pointer_alias_endpoints_by_object;
-        admitted.numeric_address_connectivity.record(
-            [(&left_key, left.as_ref()), (&right_key, right.as_ref())],
-            |bucket| pointer_alias_endpoints.contains_key(bucket),
-        );
-        for (key, endpoint, other) in [
-            (left_key, left.as_ref(), right.as_ref()),
-            (right_key, right.as_ref(), left.as_ref()),
-        ] {
+        admitted
+            .numeric_address_connectivity
+            .record([(&left_key, left), (&right_key, right)], |bucket| {
+                pointer_alias_endpoints.contains_key(bucket)
+            });
+        for (key, endpoint, other) in [(left_key, left, right), (right_key, right, left)] {
             let neighbors = self
                 .equality_graph
                 .admitted
@@ -5654,7 +5669,7 @@ impl PureFactContext {
                 .get(&key)
                 .cloned()
                 .unwrap_or_default();
-            let neighbors = neighbors.with_inserted(other.clone(), condition.clone());
+            let neighbors = neighbors.with_inserted(other.clone(), stored.clone());
             if let Some(pointer) = endpoint.address_pointer() {
                 let bucket = memory_reasoning::parameter_alias_bucket(pointer);
                 let endpoints = self
@@ -5702,14 +5717,14 @@ impl PureFactContext {
     pub(in crate::kernel) fn exact_uint64_equalities(
         &self,
         term: &OldMachineTerm,
-    ) -> impl Iterator<Item = (&OldMachineTerm, &OldConditionTerm)> {
+    ) -> impl Iterator<Item = (&OldMachineTerm, &StoredConditionTerm)> {
         self.equality_graph.exact_uint64_equalities(term)
     }
 
     pub(in crate::kernel) fn exact_uint64_equalities_view(
         &self,
         term: MachineOperandView<'_>,
-    ) -> impl Iterator<Item = (&OldMachineTerm, &OldConditionTerm)> {
+    ) -> impl Iterator<Item = (&OldMachineTerm, &StoredConditionTerm)> {
         self.equality_graph.exact_uint64_equalities_view(term)
     }
 
@@ -5775,7 +5790,7 @@ impl PureFactContext {
     pub(in crate::kernel) fn recorded_uint64_equals(
         &self,
         term: &OldMachineTerm,
-    ) -> Vec<(OldMachineTerm, OldConditionTerm)> {
+    ) -> Vec<(OldMachineTerm, StoredConditionTerm)> {
         self.equality_graph.recorded_uint64_equals(term)
     }
 
@@ -14243,7 +14258,7 @@ mod execution_variable_ceiling_tests {
                 ProgramValue::Int32(OldMachineTerm::Variable(execution_variable(71))),
             ));
         let load = crate::kernel::eval::load_variable_for_exact_cell(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &word(4),
             LoadKind::Int32,
             4,
@@ -14978,7 +14993,7 @@ mod shared_load_atom_comparison_tests {
             let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block(block, 16));
             let pointer = Address::new(block.into(), AddressOffset::constant(0));
             let variable = crate::kernel::eval::load_variable_for_exact_cell(
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                 &pointer,
                 kind,
                 ty.format().bits() / 8,
@@ -15197,7 +15212,7 @@ mod shared_load_atom_comparison_tests {
         let condition = |memory: &SymbolicMemory| {
             let memory = crate::kernel::intern_memory(memory.clone());
             let variable = crate::kernel::eval::load_variable_for_exact_cell(
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                 &loaded,
                 LoadKind::Int32,
                 4,
@@ -15256,7 +15271,9 @@ mod shared_load_atom_comparison_tests {
             Operation, comparison::native_comparison_view, definedness::OverflowQueryView,
         };
         let loaded_variable = crate::kernel::eval::load_variable_for_exact_cell(
-            &crate::kernel::intern_memory(before.clone()),
+            &crate::kernel::ProgramPoint::starting_at(
+                (&crate::kernel::intern_memory(before.clone())).memory(),
+            ),
             &loaded,
             LoadKind::Int32,
             4,

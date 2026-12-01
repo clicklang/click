@@ -162,11 +162,7 @@ impl TermRewrite<'_> {
             }
             if !finish && let KernelTermNode::MachineIf { arguments } = term.node() {
                 let original = arguments[0].written_boolean_atom()?;
-                let preserve = self.integer_exact.is_some()
-                    || (original.producer_view().overflow().is_none()
-                        && original
-                            .try_old_form()
-                            .is_some_and(|guard| self.preserves_machine_conditional(guard)));
+                let preserve = self.preserves_machine_conditional(&original);
                 let condition = self.rewrite_conditional_guard(&original, preserve);
                 let guard = if condition
                     .producer_view()
@@ -885,13 +881,13 @@ fn comparison_read_fixture(value: OldMachineTerm) -> (Variable, Variable) {
         right: Box::new(OldMachineTerm::constant(0)),
     };
     let load = crate::kernel::eval::load_variable_for_exact_cell(
-        &memory,
+        &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         &pointer(written),
         crate::kernel::LoadKind::Int32,
         4,
     );
     let canonical = crate::kernel::eval::load_variable_for_exact_cell(
-        &memory,
+        &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         &pointer(index),
         crate::kernel::LoadKind::Int32,
         4,

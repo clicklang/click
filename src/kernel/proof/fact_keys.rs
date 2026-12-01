@@ -3800,11 +3800,11 @@ mod proposition_identity_tests {
         // width, so the named side must stand in the same width the
         // term-derived naming path assumes for it.
         let load = crate::kernel::load_variable_for_cell_with_origin(
-            &shared_memory,
+            &crate::kernel::ProgramPoint::starting_at((&shared_memory).memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
             crate::kernel::load_access_width_or_widest(&shared_memory, &pointer),
-            &shared_memory,
+            &crate::kernel::ProgramPoint::starting_at((&shared_memory).memory()),
         );
         let (load_memory, load_pointer) = crate::kernel::registered_load_for_variable(&load)
             .expect("registered load should retain its exact version");
@@ -3833,11 +3833,11 @@ mod proposition_identity_tests {
         );
         let changed_shared = crate::kernel::intern_memory_ref(&changed_memory);
         let changed_load = crate::kernel::load_variable_for_cell_with_origin(
-            &changed_shared,
+            &crate::kernel::ProgramPoint::starting_at((&changed_shared).memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
             crate::kernel::load_access_width_or_widest(&changed_shared, &pointer),
-            &changed_shared,
+            &crate::kernel::ProgramPoint::starting_at((&changed_shared).memory()),
         );
         let (changed_memory, changed_pointer) =
             crate::kernel::registered_load_for_variable(&changed_load)
@@ -4900,18 +4900,18 @@ mod memory_state_alpha_tests {
             ProgramValue::Int32(OldMachineTerm::constant(11)),
         ));
         let before_load = crate::kernel::load_variable_for_cell_with_origin(
-            &before,
+            &crate::kernel::ProgramPoint::starting_at((&before).memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
             4,
-            &before,
+            &crate::kernel::ProgramPoint::starting_at((&before).memory()),
         );
         let after_load = crate::kernel::load_variable_for_cell_with_origin(
-            &after,
+            &crate::kernel::ProgramPoint::starting_at((&after).memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
             4,
-            &after,
+            &crate::kernel::ProgramPoint::starting_at((&after).memory()),
         );
 
         let make = |load: Variable, accumulator: Variable, item: Variable| {
@@ -4960,18 +4960,18 @@ mod memory_state_alpha_tests {
         let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block(block, 16));
         let field = |offset: i64| Address::new(block.into(), AddressOffset::constant(offset));
         let loaded = crate::kernel::load_variable_for_cell_with_origin(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &field(0),
             crate::kernel::LoadKind::Int32,
             8,
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         );
         let other = crate::kernel::load_variable_for_cell_with_origin(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &field(8),
             crate::kernel::LoadKind::Int32,
             8,
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         );
         let every_element_is_one = |base: Variable, binder: Variable| {
             let element = Address::new(
@@ -4979,11 +4979,11 @@ mod memory_state_alpha_tests {
                 AddressOffset::scale_int32(OldMachineTerm::Variable(binder), 4),
             );
             let element_load = crate::kernel::load_variable_for_cell_with_origin(
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                 &element,
                 crate::kernel::LoadKind::Int32,
                 4,
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             );
             crate::kernel::quantifiers::test_forall(
                 Default::default(),
@@ -5018,19 +5018,19 @@ mod memory_state_alpha_tests {
         let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block(block, 64));
         let first_pointer = Address::new(block.into(), AddressOffset::constant(0));
         let first_load = crate::kernel::load_variable_for_cell_with_origin(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &first_pointer,
             crate::kernel::LoadKind::Int32,
             4,
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         );
         let nested_pointer = Address::new(block.into(), AddressOffset::variable(first_load));
         let nested_load = crate::kernel::load_variable_for_cell_with_origin(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &nested_pointer,
             crate::kernel::LoadKind::Int32,
             4,
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         );
         // The load registry keeps the history-projected state used by
         // the minted variable.  Use those exact identities for the explicit
@@ -5207,20 +5207,20 @@ mod memory_state_alpha_tests {
             crate::kernel::intern_memory(SymbolicMemory::new().with_block(block.clone(), 4096));
         let mut pointer = Address::new(block.into(), AddressOffset::constant(0));
         let mut load = crate::kernel::load_variable_for_cell_with_origin(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
             4,
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         );
         for _ in 0..depth {
             pointer = pointer.with_offset(AddressOffset::variable(load));
             load = crate::kernel::load_variable_for_cell_with_origin(
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                 &pointer,
                 crate::kernel::LoadKind::Int32,
                 4,
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             );
         }
         (memory, load)
@@ -5232,11 +5232,11 @@ mod memory_state_alpha_tests {
             crate::kernel::intern_memory(SymbolicMemory::new().with_block(block.clone(), 4096));
         let mut pointer = Address::new(block.into(), AddressOffset::constant(0));
         let mut load = crate::kernel::load_variable_for_cell_with_origin(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
             4,
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         );
         for _ in 0..depth {
             pointer = pointer.with_offset(AddressOffset::raw_add(
@@ -5244,11 +5244,11 @@ mod memory_state_alpha_tests {
                 AddressOffset::variable(load),
             ));
             load = crate::kernel::load_variable_for_cell_with_origin(
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                 &pointer,
                 crate::kernel::LoadKind::Int32,
                 4,
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             );
         }
         (memory, load)

@@ -3569,11 +3569,11 @@ mod tests {
         ));
         let load = |memory: &crate::kernel::SharedMemory| {
             OldMachineTerm::Variable(crate::kernel::load_variable_for_cell_with_origin(
-                memory,
+                &crate::kernel::ProgramPoint::starting_at((memory).memory()),
                 &address,
                 crate::kernel::LoadKind::Int32,
                 8,
-                memory,
+                &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             ))
         };
         let old = scaled(load(&before), 4, false);

@@ -1203,7 +1203,7 @@ mod resource_relation_tests {
             SymbolicMemory::new().store(address.clone(), ProgramValue::Int32(9u32.into())),
         );
         let name = crate::kernel::eval::load_variable_for_exact_cell(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &address,
             LoadKind::Int32,
             4,

@@ -345,7 +345,9 @@ mod tests {
         );
         let addr = Address::symbolic(Variable(999132));
         let read = crate::kernel::eval::load_variable_for_exact_cell(
-            &crate::kernel::intern_memory(SymbolicMemory::new()),
+            &crate::kernel::ProgramPoint::starting_at(
+                (&crate::kernel::intern_memory(SymbolicMemory::new())).memory(),
+            ),
             &addr,
             LoadKind::Bits64,
             8,

@@ -38,7 +38,7 @@ fn resource_relation_comparison_lookup_ignores_unrelated_facts() {
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         let address = Address::symbolic(Variable(3_219_500));
         let name = crate::kernel::eval::load_variable_for_exact_cell(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &address,
             LoadKind::Int32,
             4,

@@ -3171,7 +3171,7 @@ mod native_observation_guard_tests {
             right.clone(),
             ProgramValue::Int32(OldMachineTerm::Variable(Variable(912_816))),
         ));
-        let named = |memory, pointer| {
+        let named = |memory: &crate::kernel::ProgramPoint, pointer: &Address| {
             OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_cell_with_origin(
                 memory,
                 pointer,
@@ -3180,9 +3180,18 @@ mod native_observation_guard_tests {
                 memory,
             ))
         };
-        let left_named = named(&memory, &left);
-        let right_named = named(&memory, &right);
-        let later_named = named(&later, &right);
+        let left_named = named(
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &left,
+        );
+        let right_named = named(
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &right,
+        );
+        let later_named = named(
+            &crate::kernel::ProgramPoint::starting_at((&later).memory()),
+            &right,
+        );
         let alias = OldConditionTerm::AddressOffsetEqual(
             Box::new(left.offset.clone()),
             Box::new(right.offset.clone()),
