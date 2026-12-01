@@ -1,5 +1,4 @@
 use super::*;
-use crate::kernel::int32_constant;
 
 #[test]
 fn struct_pointer_arrays_keep_element_types_layout_and_incomplete_tags() {
@@ -6781,9 +6780,7 @@ fn c_chained_field_load_executes_through_typed_pointer_memory() {
                 ..
             },
             ..
-        } if matches!(value.native().as_ref(), crate::kernel::ProgramValue::Int32(
-                    int32_constant!(9)
-                ))
+        } if value.same_native_value(&crate::kernel::int32(9).into())
     ));
 }
 
@@ -7431,7 +7428,7 @@ fn c_syntax_targets_kernel_struct_pointer_field_roundtrip() {
         panic!("expected function execution theorem, got {:#?}", theorem);
     };
 
-    assert_eq!(value.native().as_ref(), &crate::kernel::int32(1));
+    assert!(value.same_native_value(&crate::kernel::int32(1).into()));
     assert_eq!(
         final_state.memory().load(&owner),
         crate::kernel::ExpressionOutcome::Value(crate::kernel::int32(1))
@@ -8779,7 +8776,9 @@ fn c_wide_scalar_struct_fields_execute_at_declared_widths() {
     else {
         panic!("function result")
     };
-    *value = value.native().numeric_value().clone().into();
+    if let Some(record @ crate::kernel::ProgramValue::PointerInteger(_)) = value.native_payload() {
+        *value = record.numeric_value().clone().into();
+    }
     assert_eq!(
         &numeric_result,
         &crate::kernel::Proposition::ProgramFunctionVerifies {
@@ -11271,7 +11270,7 @@ fn c_assignment_expression_result_uses_the_target_type() {
             theorem.proposition()
         );
     };
-    assert_eq!(value.native().as_ref(), &crate::kernel::uint8(42));
+    assert!(value.same_native_value(&crate::kernel::uint8(42).into()));
 }
 
 #[test]
@@ -11308,7 +11307,7 @@ fn c_assignment_expression_short_circuits_a_guard_read() {
     else {
         panic!("the short-circuit guard should return normally");
     };
-    assert_eq!(value.native().as_ref(), &crate::kernel::int32(0));
+    assert!(value.same_native_value(&crate::kernel::int32(0).into()));
 }
 
 #[test]
@@ -11372,7 +11371,7 @@ fn c_assignment_expression_loop_guard_reexecutes_once_after_continue() {
             theorem.proposition()
         );
     };
-    assert_eq!(value.native().as_ref(), &crate::kernel::int32(3));
+    assert!(value.same_native_value(&crate::kernel::int32(3).into()));
     let calls = crate::kernel::Address::new(
         "local:calls".into(),
         crate::kernel::AddressOffset::constant(0),
@@ -11534,7 +11533,7 @@ fn c_struct_union_fields_are_copyable_by_value_without_flattening_overlap() {
     else {
         panic!("expected union aggregate copy to return, got {theorem:?}");
     };
-    assert_eq!(value.native().as_ref(), &crate::kernel::int32(42));
+    assert!(value.same_native_value(&crate::kernel::int32(42).into()));
 }
 
 #[test]
@@ -11990,7 +11989,7 @@ fn c_struct_function_pointer_fields_load_and_dispatch_known_targets() {
             theorem
         );
     };
-    assert_eq!(value.native().as_ref(), &crate::kernel::int32(38));
+    assert!(value.same_native_value(&crate::kernel::int32(38).into()));
 }
 
 #[test]
@@ -12061,7 +12060,7 @@ fn c_struct_function_pointer_fields_support_direct_calls() {
             theorem
         );
     };
-    assert_eq!(value.native().as_ref(), &crate::kernel::int32(38));
+    assert!(value.same_native_value(&crate::kernel::int32(38).into()));
 }
 
 #[test]
@@ -12975,9 +12974,7 @@ fn c_bool_objects_normalize_values_and_keep_abi_metadata() {
                 ..
             },
             ..
-        } if matches!(value.native().as_ref(), crate::kernel::ProgramValue::Int32(
-                    int32_constant!(1)
-                ))
+        } if value.same_native_value(&crate::kernel::int32(1).into())
     ));
 }
 
@@ -13020,9 +13017,7 @@ fn c_bool_header_constants_pointer_conversion_and_callbacks_are_typed() {
                 ..
             },
             ..
-        } if matches!(value.native().as_ref(), crate::kernel::ProgramValue::Int32(
-                    int32_constant!(0)
-                ))
+        } if value.same_native_value(&crate::kernel::int32(0).into())
     ));
     let non_null = crate::kernel::prove_symbolic_program_function_execution(
         crate::kernel::ExecutionState::new(),
@@ -13044,9 +13039,7 @@ fn c_bool_header_constants_pointer_conversion_and_callbacks_are_typed() {
                 ..
             },
             ..
-        } if matches!(value.native().as_ref(), crate::kernel::ProgramValue::Int32(
-                    int32_constant!(1)
-                ))
+        } if value.same_native_value(&crate::kernel::int32(1).into())
     ));
 
     let bool_callback = syntax::parse_function(
@@ -13185,7 +13178,7 @@ fn c_body_call_updates_a_local_array_without_rebinding_it_as_a_scalar() {
     assert!(
         matches!(theorem.proposition(), crate::kernel::Proposition::ProgramFunctionVerifies {
         outcome: crate::kernel::FunctionOutcome::Return { value, .. }, ..
-    } if value.native().as_ref() == &crate::kernel::int32(9))
+    } if value.same_native_value(&crate::kernel::int32(9).into()))
     );
 }
 
@@ -14573,7 +14566,7 @@ fn c_scalar_updates_preserve_old_new_values_and_loop_exit_updates() {
         assert!(
             matches!(theorem.proposition(), Proposition::ProgramFunctionVerifies {
             outcome: FunctionOutcome::Return { value, .. }, ..
-        } if value.native().as_ref() == &expected),
+        } if value.same_native_value(&expected.clone().into())),
             "{source}: {:?}",
             theorem.proposition()
         );
@@ -14601,7 +14594,7 @@ fn c_scalar_updates_keep_const_pointer_reads_and_nominal_stride() {
         assert!(
             matches!(theorem.proposition(), crate::kernel::Proposition::ProgramFunctionVerifies {
             outcome: crate::kernel::FunctionOutcome::Return { value, .. }, ..
-        } if value.native().as_ref() == &crate::kernel::int32(262)),
+        } if value.same_native_value(&crate::kernel::int32(262).into())),
             "{source}: {:?}",
             theorem.proposition()
         );
@@ -15029,7 +15022,7 @@ fn aggregate_results_in_control_conditions_end_before_the_controlled_statement()
         else {
             panic!("{}: {:?}", function.name(), theorem.proposition());
         };
-        assert_eq!(value.native().as_ref(), &crate::kernel::int32(0));
+        assert!(value.same_native_value(&crate::kernel::int32(0).into()));
         assert!(
             state.aggregate_step_objects.is_empty(),
             "{} retains temporary storage",
@@ -15220,7 +15213,7 @@ fn c_sizeof_string_literal_uses_the_array_length_without_a_variable() {
     else {
         panic!("sizeof must return")
     };
-    assert_eq!(value.native().as_ref(), &crate::kernel::int32(5));
+    assert!(value.same_native_value(&crate::kernel::int32(5).into()));
     assert_eq!(function.string_literals().len(), 1);
 }
 
