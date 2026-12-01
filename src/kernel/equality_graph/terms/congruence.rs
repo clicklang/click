@@ -2399,11 +2399,13 @@ impl TermClasses {
         {
             return Some(self.integer_comparison_node(op, operands.each_ref()));
         }
-        if let Some((operator, operands)) = operand.machine_predicate()
-            && operands.iter().all(|side| !matches!(side,
-                crate::kernel::MachineOperandView::Shared(root) if !root.is_shared_machine_operand()
-            ))
-        {
+        if let Some((operator, operands)) = operand.machine_predicate() {
+            let written = super::super::graph_written_predicate_operands(operands);
+            let operands = written.as_ref().map_or(operands, |written| {
+                written
+                    .each_ref()
+                    .map(|value| crate::kernel::MachineOperandView::Old(value))
+            });
             return self.machine_predicate_node(operator, operands);
         }
         self.condition_node(operand.written_predicate_field()?.as_ref())

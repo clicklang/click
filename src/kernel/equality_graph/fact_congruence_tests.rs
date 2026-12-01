@@ -50,6 +50,40 @@ fn array(memory: &SymbolicMemory, p: Address, element_type: ProgramType) -> Pure
 }
 
 #[test]
+fn overflow_congruence_reads_exact_scalar_arguments_in_written_order() {
+    use crate::kernel::{
+        BooleanOperandView, KernelTerm, KernelTermImport, OverflowOperation, SharedPureApplication,
+    };
+    let _session = VerificationSession::enter();
+    let [left, right] = [998_974, 998_975].map(var);
+    let format = MachineIntegerType::Int32;
+    let application = SharedPureApplication::intern(
+        "written_overflow_operand".into(),
+        vec![scalar(left.clone()), scalar(right.clone())],
+    );
+    let call = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
+    let [a, b] = call.children() else {
+        panic!("both scalar inputs are retained");
+    };
+    assert!(!a.is_shared_machine_operand());
+    assert!(!b.is_shared_machine_operand());
+    let written =
+        KernelTerm::boolean_overflow_raw(format, OverflowOperation::Add, [a.clone(), b.clone()]);
+    let reversed =
+        KernelTerm::boolean_overflow_raw(format, OverflowOperation::Add, [b.clone(), a.clone()]);
+    let mut graph = EqualityGraph::default();
+    assert!(graph.add_condition(
+        &StoredConditionTerm::signed_add_overflows(left, right),
+        false
+    ));
+    assert!(graph.knows_bool_value(BooleanOperandView::Shared(&written), false));
+    assert!(!graph.knows_bool_value(BooleanOperandView::Shared(&written), true));
+    assert!(!graph.knows_bool_value(BooleanOperandView::Shared(&reversed), false));
+    assert!(written.cached_condition_output().is_none());
+    assert!(reversed.cached_condition_output().is_none());
+}
+
+#[test]
 fn fact_lookup_uses_late_equalities_through_nested_applications() {
     let f = |x| call("f", vec![scalar(x)]);
     let g = |x| call("g", vec![scalar(f(x))]);
