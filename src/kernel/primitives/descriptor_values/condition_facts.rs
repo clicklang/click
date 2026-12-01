@@ -116,8 +116,8 @@ impl ConditionFacts {
         self.atomic_fact(ConditionIdentity::comparison(format, relation, left, right))
     }
 
-    /// Probe the fact a signed word order constructor would spell, including its closed result.
-    pub(in crate::kernel) fn signed_word_order_fact(
+    /// Probe the fact a signed word comparison constructor would spell, including its closed result.
+    pub(in crate::kernel) fn signed_word_comparison_fact(
         &self,
         relation: CompareRelation,
         left: &OldMachineTerm,

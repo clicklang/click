@@ -5,8 +5,7 @@ use super::*;
 use crate::kernel::machine_integer::{
     Relation,
     comparison::{
-        NativeComparisonView, comparison_view, native_comparison_view,
-        retained_arithmetic_comparison,
+        NativeComparisonView, comparison_view, native_comparison_view, retained_operand_comparison,
     },
 };
 use crate::persistent::{PersistentMap, PersistentSet};
@@ -108,16 +107,17 @@ pub(in crate::kernel) enum PropositionKey {
 }
 fn condition_comparison_key(condition: &StoredConditionTerm, truth: bool) -> Option<Key> {
     // Give native arithmetic the same observation reading as retained comparisons.
-    let retained = condition
-        .available_written()
-        .and_then(|written| match written {
-            OldConditionTerm::Compare {
-                format,
-                relation: CompareRelation::Equal,
-                ..
-            } if format.format().bits() == 32 => retained_arithmetic_comparison(written),
-            _ => None,
-        });
+    let retained =
+        condition
+            .producer_view()
+            .comparison()
+            .and_then(|(format, relation, operands)| {
+                if format.format().bits() == 32 && relation == CompareRelation::Equal {
+                    retained_operand_comparison(format, relation, operands)
+                } else {
+                    None
+                }
+            });
     let field = retained.as_ref().unwrap_or(condition);
     let source = field.producer_view();
     if let Some((format, relation, operands)) = source.comparison()

@@ -118,6 +118,19 @@ impl KernelTerm {
         )
     }
 
+    /// A compared read can outlive its producing memory arena. Preserve the
+    /// existing load handle for consumers that request its written operand.
+    pub(in crate::kernel::primitives) fn compared_read_operand(
+        format: MachineIntegerType,
+        value: &OldMachineTerm,
+    ) -> Self {
+        let root = KernelTermImport::for_exact_field_inputs().machine(format, value);
+        if matches!(root.node(), KernelTermNode::MemoryLoad { .. }) {
+            root.0.machine_leaf.get_or_init(|| value.clone());
+        }
+        root
+    }
+
     /// Selected native read leaf for consumers still using the native atom
     /// interface. Never expands a surrounding shared arithmetic expression.
     pub(crate) fn machine_read_leaf(&self) -> Option<&OldMachineTerm> {

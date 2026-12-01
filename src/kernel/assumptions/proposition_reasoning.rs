@@ -2960,7 +2960,7 @@ impl PureFactContext {
                 // The two greater-order candidates probe the exact written spelling.
                 let (source, _) = if matches!(relation, LessThan | LessEqual) {
                     self.condition_facts
-                        .signed_word_order_fact(relation, left, right)
+                        .signed_word_comparison_fact(relation, left, right)
                 } else {
                     self.condition_facts.written_comparison_fact(
                         MachineIntegerType::Int32,

@@ -1002,11 +1002,39 @@ impl StoredConditionTerm {
         )
     }
 
-    pub(super) fn machine_predicate_operands(
+    pub(super) fn written_word32_comparison(
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        left: &OldMachineTerm,
+        right: &OldMachineTerm,
+    ) -> Self {
+        // Rebuild indexed read equalities as lowering does. Declaration-bearing
+        // blocks keep their producer's payload even when their read keys match.
+        let operands = [left, right].map(|word| match word {
+            OldMachineTerm::MemoryLoad(_, cell, _)
+                if relation == CompareRelation::Equal && cell.base.block_payload().is_none() =>
+            {
+                KernelTerm::compared_read_operand(format, word)
+            }
+            _ => Self::machine_predicate_operand(format, MachineOperandView::Old(word)),
+        });
+        Self(StoredCondition::Shared(KernelTerm::boolean_comparison_raw(
+            format, relation, operands,
+        )))
+    }
+
+    fn machine_predicate_operands(
         format: MachineIntegerType,
         operands: [MachineOperandView<'_>; 2],
     ) -> [KernelTerm; 2] {
-        operands.map(|operand| match operand {
+        operands.map(|operand| Self::machine_predicate_operand(format, operand))
+    }
+
+    fn machine_predicate_operand(
+        format: MachineIntegerType,
+        operand: MachineOperandView<'_>,
+    ) -> KernelTerm {
+        match operand {
             MachineOperandView::Shared(root) => root.clone(),
             MachineOperandView::Old(OldMachineTerm::Variable(variable)) => {
                 KernelTerm::variable(KernelType::Program(format.program_type()), *variable)
@@ -1023,7 +1051,7 @@ impl StoredConditionTerm {
             MachineOperandView::Old(written) => {
                 KernelTerm::written_machine_operand(format, written)
             }
-        })
+        }
     }
 
     /// Compare the exact written operands with the folding rules of their machine format.

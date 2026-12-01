@@ -812,6 +812,8 @@ mod tests {
             let other = Address::symbolic(Variable(999040));
             let mut facts = crate::kernel::ConditionFacts::default();
             let mut numeric_roots = Vec::new();
+            let mut read_equalities = Vec::new();
+            let point = ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new()));
             let stored = declarations.map(|(name, ty)| {
                 let owner = LocalFunctionId::new(None, format!("address_equal_{order}"));
                 owner.record_declaration_spelling(name, false);
@@ -824,6 +826,31 @@ mod tests {
                     },
                     AddressOffset::constant(0),
                 );
+                let read = OldMachineTerm::read_named(
+                    point.clone(),
+                    Box::new(local.clone()),
+                    LoadKind::Int32,
+                );
+                let equality = StoredConditionTerm::machine_compare(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    read,
+                    OldMachineTerm::constant(0),
+                );
+                let OldConditionTerm::Compare { left, .. } =
+                    KernelTermExport::condition(equality.root().unwrap()).unwrap()
+                else {
+                    panic!("expected a machine comparison");
+                };
+                let OldMachineTerm::MemoryLoad(_, cell, _) = *left else {
+                    panic!("expected the written read");
+                };
+                let AddressBase::AutomaticLocal { binding, .. } = &cell.base else {
+                    panic!("expected the local block");
+                };
+                assert_eq!(binding.spelling(), Some(name));
+                assert_eq!(binding.program_type(), Some(ty));
+                read_equalities.push(equality);
                 // Converting to a numeric address is another interning boundary.
                 let numeric = KernelTerm::shared_pointer_address_observation(
                     MachineIntegerType::UInt64,
@@ -924,6 +951,7 @@ mod tests {
                 assert_eq!(native.root(), Some(root));
                 stored
             });
+            assert_eq!(read_equalities[0], read_equalities[1]);
             assert_ne!(numeric_roots[0], numeric_roots[1]);
             let roots = stored.each_ref().map(|term| term.root().unwrap());
             assert_ne!(roots[0], roots[1]);

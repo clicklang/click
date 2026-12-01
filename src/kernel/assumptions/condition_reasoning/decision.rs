@@ -1661,10 +1661,8 @@ impl PureFactContext {
                     right,
                 } => self
                     .condition_facts
-                    .stored_value(&StoredConditionTerm::int32_equal(
-                        right.as_ref().clone(),
-                        left.as_ref().clone(),
-                    )),
+                    .signed_word_comparison_fact(CompareRelation::Equal, right, left)
+                    .map(|(_, value)| value),
                 OldConditionTerm::Compare {
                     format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
                     relation,
@@ -1674,7 +1672,7 @@ impl PureFactContext {
                     let spelled = |relation, left: &OldMachineTerm, right: &OldMachineTerm| {
                         if *format == MachineIntegerType::Int32 {
                             self.condition_facts
-                                .signed_word_order_fact(relation, left, right)
+                                .signed_word_comparison_fact(relation, left, right)
                         } else {
                             self.condition_facts
                                 .written_comparison_fact(*format, relation, left, right)

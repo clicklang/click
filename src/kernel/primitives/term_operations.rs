@@ -203,30 +203,12 @@ impl StoredConditionTerm {
                 relation.holds(a, b)
             });
         }
-        if relation != CompareRelation::Equal {
-            // The unsigned mask rule observes the written right operand above.
-            // Keep a remaining unsigned order exactly as written.
-            if format == MachineIntegerType::UInt32 {
-                let operands = Self::machine_predicate_operands(
-                    format,
-                    [
-                        MachineOperandView::Old(&left),
-                        MachineOperandView::Old(&right),
-                    ],
-                );
-                return Self::from_root(KernelTerm::boolean_comparison_raw(
-                    format, relation, operands,
-                ))
-                .expect("machine comparison is Boolean");
-            }
+        if format == MachineIntegerType::Int32 && relation != CompareRelation::Equal {
             return Self::shared_machine_comparison(format, relation, left, right);
         }
-        Self::from_native_input(OldConditionTerm::Compare {
-            format,
-            relation,
-            left: Box::new(left),
-            right: Box::new(right),
-        })
+        // The mask and closed-expression rules above have run. Keep any
+        // remaining comparison in its written direction and equality format.
+        Self::written_word32_comparison(format, relation, &left, &right)
     }
 
     pub(in crate::kernel) fn signed_less_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
