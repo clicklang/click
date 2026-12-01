@@ -763,6 +763,7 @@ thread_local! {
 }
 
 pub(crate) fn clear_machine_observation_memo() {
+    observation_identity::clear();
     MACHINE_OBSERVATION_IMPORTS.with(|seen| seen.borrow_mut().clear());
 }
 
