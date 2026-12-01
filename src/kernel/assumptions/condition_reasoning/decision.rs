@@ -1274,8 +1274,11 @@ impl PureFactContext {
             return None;
         }
         if let Some(graph) = self.difference_graph.built()
-            && let Some((_, _, operands)) = view.comparison()
-            && let Some(value) = graph.decide_comparison_operands(format, relation, operands)
+            && let Some(value) = graph.decide_comparison_operands(
+                format,
+                relation,
+                [left, right].map(MachineOperandView::Old),
+            )
         {
             return Some(value);
         }
