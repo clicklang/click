@@ -176,26 +176,22 @@ impl KernelFold {
         let ty = KernelFoldIndex::Int32.ty();
         let accumulator = KernelTerm::variable(ty.clone(), self.accumulator);
         let item = KernelTerm::variable(ty, self.item);
+        let substitute = |body: &KernelTerm, binder: &KernelTerm, value: &KernelTerm| {
+            let mut rewrite = TermRewrite::for_machine_operands(
+                MachineOperandView::Shared(binder),
+                MachineOperandView::Shared(value),
+            );
+            let result = rewrite.shared_machine_operand(body);
+            let refusal = rewrite.refusal();
+            result.filter(|_| refusal.is_none())
+        };
         for index in start..end {
             crate::instrumentation::record_deterministic_work(1);
             // The literal has no free variables. Substitute it before inserting
             // the accumulator, whose value can contain a free copy of `item`.
             let index = KernelTerm::int32_literal(index as u32);
-            let mut rewrite = TermRewrite::for_machine_operands(
-                MachineOperandView::Shared(&item),
-                MachineOperandView::Shared(&index),
-            );
-            let step = rewrite.shared_machine_operand(body);
-            let refusal = rewrite.refusal();
-            drop(rewrite);
-            let step = step.filter(|_| refusal.is_none())?;
-            let mut rewrite = TermRewrite::for_machine_operands(
-                MachineOperandView::Shared(&accumulator),
-                MachineOperandView::Shared(&value),
-            );
-            let result = rewrite.shared_machine_operand(&step);
-            let refusal = rewrite.refusal();
-            let result = result.filter(|_| refusal.is_none())?;
+            let step = substitute(body, &item, &index)?;
+            let result = substitute(&step, &accumulator, &value)?;
             let retained =
                 SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, result)?;
             value = crate::kernel::memory_history::map_shared_pointer_index(
