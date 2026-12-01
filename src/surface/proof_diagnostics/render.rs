@@ -2612,6 +2612,17 @@ impl Renderer<'_> {
             self.depth -= 1;
             return;
         }
+        if let Some((guard, [yes, no])) = operand.conditional_view() {
+            self.push("if(");
+            self.condition_operand(guard);
+            self.push(", ");
+            self.bitvector_operand(yes);
+            self.push(", ");
+            self.bitvector_operand(no);
+            self.push(")");
+            self.depth -= 1;
+            return;
+        }
         let written = operand.written_predicate_operand();
         let v = written.as_ref();
         if let OldMachineTerm::MemoryLoad(retained_state, pointer, kind) = v {

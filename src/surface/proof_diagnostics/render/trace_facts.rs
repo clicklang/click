@@ -107,21 +107,6 @@ impl Renderer<'_> {
             self.push(")");
             return true;
         }
-        if let If {
-            condition,
-            then_term,
-            else_term,
-        } = value
-        {
-            self.push("if(");
-            self.condition_operand(condition.producer_view());
-            self.push(", ");
-            self.bitvector(then_term);
-            self.push(", ");
-            self.bitvector(else_term);
-            self.push(")");
-            return true;
-        }
         false
     }
 }
@@ -334,6 +319,30 @@ mod tests {
         let text = render(&proposition);
         assert!(text.contains("uint64(4294967295)"), "{text}");
         assert!(text.contains("UInt64FromInt32(4294967295)"), "{text}");
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn retained_conditional_trace_visits_the_guard_and_both_written_arms() {
+        use crate::kernel::{KernelTerm, KernelTermExport, StoredMachineTerm};
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let guard = KernelTerm::boolean_literal(false);
+        let root = KernelTerm::machine_if_shared(
+            format,
+            [
+                guard.clone(),
+                KernelTerm::int32_literal(81),
+                KernelTerm::int32_literal(37),
+            ],
+        );
+        let fact = Proposition::Equal(
+            Term::Bitvector32(StoredMachineTerm::from_value(root.into()).unwrap()),
+            Term::Bitvector32(0.into()),
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let text = render(&fact);
+        assert!(text.contains("if(false, 81, 37)"), "{text}");
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

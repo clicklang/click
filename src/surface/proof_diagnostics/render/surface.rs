@@ -1607,6 +1607,21 @@ impl Printer<'_> {
                 value.text
             )));
         }
+        if let Some((guard, [yes, no])) = view.conditional_view() {
+            if !self.source_mode() {
+                return None;
+            }
+            let guard = self.condition_operand(guard, true, depth)?;
+            let yes = self.bitvector_operand(yes, hint, depth)?;
+            let no = self.bitvector_operand(no, hint, depth)?;
+            return Some(spelled(
+                format!(
+                    "if {} {{ {} }} else {{ {} }}",
+                    guard.text, yes.text, no.text
+                ),
+                0,
+            ));
+        }
         let written = view.written_predicate_operand();
         let value = written.as_ref();
         use OldMachineTerm as B;
@@ -1782,23 +1797,6 @@ impl Printer<'_> {
                     "u"
                 }
             ))),
-            B::If {
-                condition,
-                then_term,
-                else_term,
-            } => {
-                let condition = self.condition_operand(condition.producer_view(), true, depth)?;
-                let then_term = self.bitvector(then_term, hint, depth)?;
-                let else_term = self.bitvector(else_term, hint, depth)?;
-                // Parenthesized wherever it is an operand, for the reader.
-                Some(spelled(
-                    format!(
-                        "if {} {{ {} }} else {{ {} }}",
-                        condition.text, then_term.text, else_term.text
-                    ),
-                    0,
-                ))
-            }
             B::RangeFold {
                 start,
                 end,
