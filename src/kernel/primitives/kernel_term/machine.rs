@@ -25,6 +25,15 @@ impl KernelTerm {
             .then(|| OldMachineTerm::SharedLeaf(SharedMachineLeaf(self.clone())))
     }
 
+    /// The low bits of an arithmetic result at its written machine format.
+    pub(in crate::kernel) fn machine_word(format: MachineIntegerType, bits: u128) -> Self {
+        let bits = bits & format.format().mask();
+        KernelMachineLiteral::constant_term(MachineIntegerConstant::from_term_bits(
+            format.format(),
+            bits,
+        ))
+    }
+
     pub(crate) fn int32_literal(bits: u32) -> Self {
         Self::intern(
             KernelType::Program(ProgramType::Int32),

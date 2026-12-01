@@ -33,16 +33,7 @@ fn rewrite_retained_leaf(
     Some(term.rewritten_machine_leaf(format(term), &original, &rewritten))
 }
 fn constant(format: T, bits: u64) -> KernelTerm {
-    imported(
-        format,
-        &match format {
-            T::Int32 => OldMachineTerm::constant(bits as u32),
-            T::UInt32 => OldMachineTerm::uint32_constant(bits as u32),
-            T::Int64 => OldMachineTerm::int64_constant(bits as i64),
-            T::UInt64 => OldMachineTerm::uint64_constant(bits),
-            _ => OldMachineTerm::narrow_constant(format, u128::from(bits)),
-        },
-    )
+    KernelTerm::machine_word(format, u128::from(bits))
 }
 fn word(term: &KernelTerm) -> Option<u32> {
     literal(term)?.constant32()
