@@ -366,11 +366,20 @@ impl TermRewrite<'_> {
                             OldMachineTerm::machine_integer_cast(*operation_format, format, folded);
                         imported(format, folded)
                     } else {
-                        KernelTerm::machine_binary_shared(
-                            *operation_format,
-                            *operator,
-                            [left, right],
-                        )
+                        // As in BitvectorBinaryOp::build_raw, spell literal
+                        // children in the written 32-bit operator's format.
+                        let arguments = [left, right].map(|child| {
+                            if matches!(
+                                operation_format,
+                                MachineIntegerType::Int32 | MachineIntegerType::UInt32
+                            ) && let Some(value) = literal(&child)
+                            {
+                                imported(*operation_format, value.constant_in32(*operation_format))
+                            } else {
+                                child
+                            }
+                        });
+                        KernelTerm::machine_binary_shared(*operation_format, *operator, arguments)
                     }
                 }
                 KernelTermNode::MachineUnary {

@@ -814,9 +814,8 @@ impl NodeKey {
             _ => false,
         };
         let machine_reads = match &node {
-            KernelTermNode::MachineWordCall { arguments, .. } => {
-                arguments.iter().any(KernelTerm::has_machine_reads)
-            }
+            // An opaque pure function can hide a read even with no arguments.
+            KernelTermNode::MachineWordCall { .. } => true,
             KernelTermNode::MachineIf { .. } => true,
             KernelTermNode::MemoryLoad { .. } => true,
             KernelTermNode::MachineBinary { arguments, .. } => {

@@ -691,7 +691,10 @@ impl KernelTermImport {
                     OldMachineTerm::IntegerToMachine { destination, .. } => *destination,
                     _ => return None,
                 };
+                // Certification of opaque pointer indices distinguishes unsupported
+                // conversions, including those nested inside a word argument.
                 self.machine_arithmetic(format, word)
+                    .filter(|argument| !argument.has_machine_conversions())
             })
             .collect::<Option<_>>()?;
         Some(KernelTerm::machine_word_call(

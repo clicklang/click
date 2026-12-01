@@ -106,7 +106,7 @@ impl TermClasses {
                 continue;
             }
             let class = match term.node() {
-                N::Fold(_) | N::Match(_) | N::FloatConvert { .. } => {
+                N::Fold(_) | N::Match(_) | N::FloatConvert { .. } | N::MachineWordCall { .. } => {
                     let format = match width {
                         W::Bits8 => MachineIntegerType::UInt8,
                         W::Bits16 => MachineIntegerType::UInt16,

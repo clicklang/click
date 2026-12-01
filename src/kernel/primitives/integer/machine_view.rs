@@ -298,9 +298,6 @@ pub(crate) fn shared_machine_read_uses(
                     operand,
                     ..
                 } => vec![(operand, Some(source.format().byte_width()))],
-                KernelTermNode::MachineWordCall { arguments, .. } => {
-                    arguments.iter().map(|child| (child, None)).collect()
-                }
                 KernelTermNode::MachineUnary { operand, .. }
                 | KernelTermNode::MachineCast { operand, .. } => vec![(operand, width)],
                 _ => Vec::new(),
@@ -315,7 +312,10 @@ pub(crate) fn shared_machine_read_uses(
                 continue;
             }
             let mut result = crate::persistent::PersistentMap::default();
-            if matches!(term.node(), KernelTermNode::MemoryLoad { .. }) {
+            if matches!(
+                term.node(),
+                KernelTermNode::MemoryLoad { .. } | KernelTermNode::MachineWordCall { .. }
+            ) {
                 result.insert(key, term.clone());
             }
             for (child, width) in children {
