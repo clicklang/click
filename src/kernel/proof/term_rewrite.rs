@@ -6759,9 +6759,14 @@ impl<'a> TermRewrite<'a> {
         let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
         let written = [left.as_ref(), right.as_ref()];
         let cited = self
-            .conditions
-            .and_then(|conditions| {
-                written_overflow_map_value(conditions, format, operation, written)
+            .logical_conditions
+            .filter(|conditions| !conditions.is_empty())
+            .and_then(|conditions| conditions.get(&view.stored_field()))
+            .copied()
+            .or_else(|| {
+                self.conditions.and_then(|conditions| {
+                    written_overflow_map_value(conditions, format, operation, written)
+                })
             })
             .or_else(|| {
                 let graph = self.cited_conditions?;
@@ -7096,7 +7101,16 @@ impl<'a> TermRewrite<'a> {
             .and_then(|facts| facts.get(guard))
             .copied()
             .or_else(|| {
-                let facts = self.conditions?;
+                let facts = self.conditions.filter(|facts| !facts.is_empty())?;
+                if let Some((format, op, operands)) = guard.producer_view().overflow() {
+                    let written = operands.map(MachineOperandView::written_predicate_operand);
+                    return written_overflow_map_value(
+                        facts,
+                        format,
+                        op,
+                        written.each_ref().map(|operand| operand.as_ref()),
+                    );
+                }
                 facts.get(guard.try_old_form()?).copied()
             })
     }
@@ -8036,7 +8050,9 @@ impl<'a> TermRewrite<'a> {
                 {
                     conditions.push(value.clone());
                 }
-                let value = self.condition(value.old_form());
+                let value = self
+                    .rewrite_stored_overflow(value.producer_view())
+                    .unwrap_or_else(|| self.condition(value.old_form()));
                 if self.integer_exact.is_some() {
                     OldMachineTerm::BoolCast { to: *to, value }
                 } else {

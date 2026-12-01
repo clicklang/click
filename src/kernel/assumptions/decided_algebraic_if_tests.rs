@@ -110,6 +110,27 @@ fn a_later_fact_reads_a_decided_conditional_at_its_branch() {
     )));
 }
 
+#[test]
+fn decided_overflow_guard_reads_its_selected_branch_without_export() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let guard = StoredConditionTerm::signed_add_overflows(
+        OldMachineTerm::Variable(Variable(985206)),
+        OldMachineTerm::Variable(Variable(985207)),
+    );
+    let view = term(AlgebraicTermNode::If {
+        condition: guard.clone(),
+        then_term: Box::new(none()),
+        else_term: Box::new(some(985208)),
+    });
+    let context = PureFactContext::new().assume_proposition(equal(view.clone(), some(985208)));
+    let result = term(AlgebraicTermNode::Variable(Variable(985209)));
+    assert_eq!(
+        context.reduce_by_decided_conditions(&equal(result.clone(), view)),
+        Some(equal(result, some(985208)))
+    );
+    assert!(guard.root().unwrap().cached_condition_output().is_none());
+}
+
 #[cfg(test)]
 mod scaling_tests {
     include!("../../scaling_tests/kernel/assumptions/decided_algebraic_if_tests.rs");

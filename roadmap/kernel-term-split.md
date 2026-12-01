@@ -774,6 +774,10 @@ Exact machine comparison facts and condition matches now read written
 operands, preserving the selected premise and narrow comparison rules.
 [PR 4865](https://github.com/clicklang/click/pull/4865)
 
+Condition canonicalization returns stored predicates. The memory walkers
+read written operands directly and retain their existing load policies.
+[PR 4866](https://github.com/clicklang/click/pull/4866)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

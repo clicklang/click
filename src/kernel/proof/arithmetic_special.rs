@@ -5080,15 +5080,15 @@ mod tests {
     fn legacy_signed_definedness_operands(
         proposition: &Proposition,
     ) -> Option<(SignedDefinedWidth, &OldMachineTerm, &OldMachineTerm, bool)> {
-        let (
-            OldConditionTerm::Overflows {
-                format,
-                op,
-                left,
-                right,
-            },
-            false,
-        ) = proposition.old_condition()?
+        let Proposition::ConditionIs(condition, false) = proposition else {
+            return None;
+        };
+        let OldConditionTerm::Overflows {
+            format,
+            op,
+            left,
+            right,
+        } = condition.try_old_form()?
         else {
             return None;
         };
@@ -5126,6 +5126,7 @@ mod tests {
             StoredConditionTerm::written_overflow(format, OverflowOperation::Subtract, sides);
         let exports = KernelTermExport::machine_export_count();
         let goal = Proposition::condition_is(condition.clone(), false);
+        assert!(goal.old_condition().is_none());
         let (width, actual, subtract) = signed_definedness_query(&goal).unwrap();
         assert_eq!(width, SignedDefinedWidth::Int32);
         assert!(subtract);

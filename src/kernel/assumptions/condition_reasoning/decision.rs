@@ -1821,7 +1821,7 @@ impl PureFactContext {
         )
     }
 
-    fn exact_overflow_value(
+    pub(in crate::kernel::assumptions) fn exact_overflow_value(
         &self,
         format: MachineIntegerType,
         op: OverflowOperation,

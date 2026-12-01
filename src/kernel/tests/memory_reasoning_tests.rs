@@ -2050,10 +2050,8 @@ fn direct_transport_rewrites_loads_inside_signed_add_overflow_guard() {
         Box::new(field.clone()),
         crate::kernel::LoadKind::Int32,
     );
-    let fact = Proposition::condition_is(
-        StoredConditionTerm::signed_add_overflows(loaded, OldMachineTerm::constant(1)),
-        false,
-    );
+    let guard = StoredConditionTerm::signed_add_overflows(loaded, OldMachineTerm::constant(1));
+    let fact = Proposition::condition_is(guard.clone(), false);
     let after = before.clone().with_block("local:result", 4);
 
     let theorem = prove_program_condition_fact_direct_transport(
@@ -2067,6 +2065,7 @@ fn direct_transport_rewrites_loads_inside_signed_add_overflow_guard() {
     };
     assert_eq!(source.as_ref(), &fact);
     assert_eq!(program_condition_fact_memories(target), vec![after]);
+    assert!(guard.root().unwrap().cached_condition_output().is_none());
 }
 
 #[test]

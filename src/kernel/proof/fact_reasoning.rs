@@ -599,6 +599,7 @@ fn normalize_condition_selection(
     }
     let native_conditions = conditions
         .iter()
+        .filter(|(condition, _)| condition.producer_view().overflow().is_none())
         .filter_map(|(condition, truth)| Some((condition.try_old_form()?.clone(), *truth)))
         .collect();
     let reduced = super::term_rewrite::TermRewrite::for_cited_conditions_with_context(
@@ -1093,9 +1094,8 @@ enum OrderFamilies {
 
 fn polarity_forms_by(proposition: &Proposition, families: OrderFamilies) -> Vec<Proposition> {
     if let Some((source, value)) = condition_claim(proposition) {
-        if source.producer_view().is_bool_value_form()
-            || source.producer_view().constant().is_some()
-        {
+        let view = source.producer_view();
+        if view.is_bool_value_form() || view.constant().is_some() || view.overflow().is_some() {
             return Vec::from(explicit_polarity_forms(source.clone(), value));
         }
         if let Some(mirrored) = source.mirrored_shared_equality() {
@@ -1501,6 +1501,13 @@ fn polarity_equivalent_by(
     else {
         return false;
     };
+    use crate::kernel::spec::SingleCondition;
+    let is_overflow = |condition: &SingleCondition| matches!(condition, SingleCondition::Stored(field) if field.producer_view().overflow().is_some());
+    if is_overflow(&left_condition) || is_overflow(&right_condition) {
+        return left_value == right_value
+            && matches!((&left_condition, &right_condition),
+                (SingleCondition::Stored(left), SingleCondition::Stored(right)) if left == right);
+    }
     match (
         left_condition.logical_operand(),
         right_condition.logical_operand(),
@@ -2241,6 +2248,42 @@ pub(crate) fn fact_conflicts_with_assumptions(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn overflow_polarity_forms_keep_the_written_operands_without_export() {
+        use super::*;
+        let _session = VerificationSession::enter();
+        let operands = [895163, 895164].map(|id| OldMachineTerm::Variable(Variable(id)));
+        let [left, right] = operands.each_ref().map(MachineOperandView::Old);
+        let field = StoredConditionTerm::written_overflow(
+            MachineIntegerType::Int32,
+            OverflowOperation::Add,
+            [left, right],
+        );
+        let mirrored = StoredConditionTerm::written_overflow(
+            MachineIntegerType::Int32,
+            OverflowOperation::Add,
+            [right, left],
+        );
+        let goal = Proposition::condition_is(field.clone(), false);
+        let opposite = Proposition::condition_is(field.clone(), true);
+        let negated = Proposition::Not(Box::new(opposite.clone()));
+        assert_eq!(
+            condition_polarity_forms(&goal),
+            vec![goal.clone(), negated.clone()]
+        );
+        assert_eq!(
+            order_claim_forms(&negated),
+            vec![goal.clone(), negated.clone()]
+        );
+        assert!(condition_polarity_equivalent(&goal, &negated));
+        assert!(!order_claim_equivalent(&goal, &opposite));
+        assert!(!order_claim_equivalent(
+            &negated,
+            &Proposition::condition_is(mirrored, false)
+        ));
+        assert!(field.root().unwrap().cached_condition_output().is_none());
+    }
 
     #[test]
     fn cited_bounds_prove_a_shared_nonoverflow_goal_without_exporting_it() {

@@ -15199,11 +15199,15 @@ impl KernelProposition {
         Some((condition.written_numeric_comparison()?, truth))
     }
 
+    /// Compatibility inspection for predicates without a dedicated reader here.
     pub(crate) fn old_condition(&self) -> Option<(&OldConditionTerm, &bool)> {
-        match self {
-            Self::ConditionIs(condition, truth) => Some((condition.try_old_form()?, truth)),
-            _ => None,
+        let Self::ConditionIs(condition, truth) = self else {
+            return None;
+        };
+        if condition.producer_view().overflow().is_some() {
+            return None;
         }
+        Some((condition.try_old_form()?, truth))
     }
 
     /// The two ranges of a separation between two memory resources.
