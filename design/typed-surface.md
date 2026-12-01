@@ -453,6 +453,14 @@ from typing: a base that is a C value with no fields stays `Untyped`, so
 lowering refuses it as before. A read through a region's parameter or
 result, at another state (`old`, `at`, `exact`), or through `result` stays
 `Untyped` too.
+An algebraic comparison's operands are algebraic Surface terms
+(`algebraic_surface_term`). A constructor application whose type and
+variant lowering resolves elaborates to `SurfaceTerm::AlgebraicConstructor`,
+each field at the kind the type's definition gives it
+(`SurfaceField`): an Integer field an Integer operand, an algebraic field an
+algebraic term, and a C-valued field kept as written, which lowering reads
+at its field type (`lower_algebraic_program_field`, shared with the Syntax
+lowering). Every other algebraic term stays `Untyped`.
 A value claimed as a proposition elaborates as lowering reads it
 (`elaborate_proposition_value`): a lambda application is its reduction, a
 written `true` or `false` is `SurfaceProposition::Truth`, a call of a

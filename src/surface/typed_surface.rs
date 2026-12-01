@@ -120,6 +120,13 @@ pub(crate) enum SurfaceTerm {
         target_type: super::ProgramType,
         integer_mode: crate::kernel::IntegerCastMode,
     },
+    /// `Variant(fields...)` of the algebraic type `algebraic_type`, each
+    /// field at the kind the type's definition gives it.
+    AlgebraicConstructor {
+        algebraic_type: super::AlgebraicTypeApplication,
+        variant: String,
+        fields: Vec<SurfaceField>,
+    },
     /// A C expression the front end resolved, such as a constant or a
     /// multidimensional array element: its read has the type it resolved.
     Program {
@@ -202,6 +209,16 @@ pub(crate) enum SurfaceTerm {
     /// A term elaboration has not typed yet; lowering reads it the old way,
     /// as the surrounding typed node says.
     Untyped(SyntaxTerm),
+}
+
+/// A constructor's field, by the kind its type's definition gives it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum SurfaceField {
+    Integer(SurfaceTerm),
+    /// An algebraic field, or one of a type parameter.
+    Algebraic(SurfaceTerm),
+    /// A C-valued field, which lowering reads at its field type as written.
+    Program(SyntaxTerm),
 }
 
 /// The value a `let` claimed as a proposition binds.

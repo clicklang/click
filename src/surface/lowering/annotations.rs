@@ -7820,83 +7820,20 @@ impl AnnotationLowerer<'_> {
                     .iter()
                     .zip(&schema.fields)
                     .map(|(argument, field_type)| match field_type {
-                        // A pointer-typed payload takes the C null pointer
-                        // constant, exactly as a resource argument and a pure
-                        // call's argument do: `RbTree::Node(node, 0, ...)` is
-                        // how a model says this node is the root. Without the
-                        // field's declared type the literal lowers as an
-                        // `int32` zero and the constructor denotes no value.
-                        AlgebraicValueType::Program(interface_type)
-                        | AlgebraicValueType::ObjectPointer(interface_type, _)
-                            if interface_type.is_pointer()
-                                && matches!(
-                                    argument,
-                                    SyntaxTerm::IntegerLiteral(text) if text == "0"
-                                ) =>
-                        {
-                            Ok(SpecAlgebraicValue::Program(SpecExpression::Value(
-                                crate::kernel::ProgramValue::typed_pointer(
-                                    crate::kernel::Address::null(),
-                                    *interface_type,
-                                ),
-                            )))
-                        }
-                        // An integer literal is a value of its field's type,
-                        // as a C initializer's is. Without the type it lowers
-                        // at the narrowest width that holds it, so `2` in an
-                        // `int64` field is an `int32` and the constructor
-                        // compares with no `Seq<int64>` value. A constant of
-                        // literals, `3 - 1`, is the literal it denotes. A
-                        // literal the type cannot hold is refused, never
-                        // wrapped.
-                        AlgebraicValueType::Program(interface_type)
-                            if crate::kernel::MachineIntegerType::from_program_type(*interface_type).is_some()
-                                && integer_constant_spelling(argument).is_some() =>
-                        {
-                            let text = integer_constant_spelling(argument)
-                                .expect("the guard matched an integer constant");
-                            let ty = crate::kernel::MachineIntegerType::from_program_type(*interface_type)
-                                .expect("the guard matched an integer type");
-                            crate::kernel::MachineIntegerConstant::parse_decimal(ty.format(), &text)
-                                .and_then(|value| ty.constant_value(value))
-                                .map(|value| SpecAlgebraicValue::Program(SpecExpression::Value(value)))
-                                .ok_or_else(|| {
-                                    format!(
-                                        "the literal `{text}` is not a value of field type `{}` of `{variant}`",
-                                        crate::surface::printing::machine_integer_type_name(ty)
-                                    )
-                                })
-                        }
-                        AlgebraicValueType::Program(interface_type)
-                        | AlgebraicValueType::ObjectPointer(interface_type, _) => {
-                            // Validation admits only an argument whose type
-                            // converts to the field's exactly, so an integer
-                            // argument of another type is widened, as a pure
-                            // call's argument is. One of the field's own type
-                            // is left as it is, so a constructor rebuilt from
-                            // its fields is the value it was built from.
-                            let widens = crate::kernel::MachineIntegerType::from_program_type(*interface_type)
-                                .is_some()
-                                && self
-                                    .infer_unconstrained_call_argument_type(argument, environment)?
-                                    .and_then(|actual| actual.interface_type())
-                                    .is_some_and(|actual| actual.to_kernel_type() != *interface_type);
-                            let value =
-                                self.lower_contract_expression_to_spec(argument, environment)?;
-                            Ok(SpecAlgebraicValue::Program(if matches!(*interface_type, ProgramType::VoidPointer | ProgramType::Pointer) {
-                                SpecExpression::PointerCoercion(Box::new(value), *interface_type)
-                            } else if widens {
-                                SpecExpression::Cast(Box::new(value), *interface_type)
-                            } else {
-                                value
-                            }))
-                        }
                         AlgebraicValueType::Integer => self
                             .lower_contract_integer_to_spec(argument, environment)
                             .map(SpecAlgebraicValue::Integer),
                         AlgebraicValueType::Algebraic { .. } | AlgebraicValueType::Parameter(_) => {
                             self.lower_contract_algebraic_to_spec(argument, environment)
                                 .map(SpecAlgebraicValue::Algebraic)
+                        }
+                        AlgebraicValueType::Program(_) | AlgebraicValueType::ObjectPointer(..) => {
+                            self.lower_algebraic_program_field(
+                                argument,
+                                field_type,
+                                variant,
+                                environment,
+                            )
                         }
                     })
                     .collect::<Result<Vec<_>, _>>()?;
@@ -8088,7 +8025,103 @@ impl AnnotationLowerer<'_> {
         Ok(value)
     }
 
-    fn cached_algebraic_kernel_type(
+    /// A constructor's C-valued field `argument` at its field type: the null
+    /// pointer constant at a pointer field, an integer constant at its
+    /// field's type, and any other value widened to an integer field's type
+    /// or coerced to a pointer field's.
+    pub(super) fn lower_algebraic_program_field(
+        &mut self,
+        argument: &SyntaxTerm,
+        field_type: &AlgebraicValueType,
+        variant: &str,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecAlgebraicValue, String> {
+        match field_type {
+            // A pointer-typed payload takes the C null pointer
+            // constant, exactly as a resource argument and a pure
+            // call's argument do: `RbTree::Node(node, 0, ...)` is
+            // how a model says this node is the root. Without the
+            // field's declared type the literal lowers as an
+            // `int32` zero and the constructor denotes no value.
+            AlgebraicValueType::Program(interface_type)
+            | AlgebraicValueType::ObjectPointer(interface_type, _)
+                if interface_type.is_pointer()
+                    && matches!(
+                        argument,
+                        SyntaxTerm::IntegerLiteral(text) if text == "0"
+                    ) =>
+            {
+                Ok(SpecAlgebraicValue::Program(SpecExpression::Value(
+                    crate::kernel::ProgramValue::typed_pointer(
+                        crate::kernel::Address::null(),
+                        *interface_type,
+                    ),
+                )))
+            }
+            // An integer literal is a value of its field's type,
+            // as a C initializer's is. Without the type it lowers
+            // at the narrowest width that holds it, so `2` in an
+            // `int64` field is an `int32` and the constructor
+            // compares with no `Seq<int64>` value. A constant of
+            // literals, `3 - 1`, is the literal it denotes. A
+            // literal the type cannot hold is refused, never
+            // wrapped.
+            AlgebraicValueType::Program(interface_type)
+                if crate::kernel::MachineIntegerType::from_program_type(*interface_type)
+                    .is_some()
+                    && integer_constant_spelling(argument).is_some() =>
+            {
+                let text = integer_constant_spelling(argument)
+                    .expect("the guard matched an integer constant");
+                let ty = crate::kernel::MachineIntegerType::from_program_type(*interface_type)
+                    .expect("the guard matched an integer type");
+                crate::kernel::MachineIntegerConstant::parse_decimal(ty.format(), &text)
+                    .and_then(|value| ty.constant_value(value))
+                    .map(|value| SpecAlgebraicValue::Program(SpecExpression::Value(value)))
+                    .ok_or_else(|| {
+                        format!(
+                            "the literal `{text}` is not a value of field type `{}` of `{variant}`",
+                            crate::surface::printing::machine_integer_type_name(ty)
+                        )
+                    })
+            }
+            AlgebraicValueType::Program(interface_type)
+            | AlgebraicValueType::ObjectPointer(interface_type, _) => {
+                // Validation admits only an argument whose type
+                // converts to the field's exactly, so an integer
+                // argument of another type is widened, as a pure
+                // call's argument is. One of the field's own type
+                // is left as it is, so a constructor rebuilt from
+                // its fields is the value it was built from.
+                let widens = crate::kernel::MachineIntegerType::from_program_type(*interface_type)
+                    .is_some()
+                    && self
+                        .infer_unconstrained_call_argument_type(argument, environment)?
+                        .and_then(|actual| actual.interface_type())
+                        .is_some_and(|actual| actual.to_kernel_type() != *interface_type);
+                let value = self.lower_contract_expression_to_spec(argument, environment)?;
+                Ok(SpecAlgebraicValue::Program(
+                    if matches!(
+                        *interface_type,
+                        ProgramType::VoidPointer | ProgramType::Pointer
+                    ) {
+                        SpecExpression::PointerCoercion(Box::new(value), *interface_type)
+                    } else if widens {
+                        SpecExpression::Cast(Box::new(value), *interface_type)
+                    } else {
+                        value
+                    },
+                ))
+            }
+            AlgebraicValueType::Integer
+            | AlgebraicValueType::Algebraic { .. }
+            | AlgebraicValueType::Parameter(_) => {
+                unreachable!("a C-valued field has a program type")
+            }
+        }
+    }
+
+    pub(super) fn cached_algebraic_kernel_type(
         &mut self,
         application: &AlgebraicTypeApplication,
     ) -> Result<AlgebraicType, String> {
@@ -10882,7 +10915,7 @@ fn click_type_to_algebraic_value_type(
     }
 }
 
-fn algebraic_kernel_type(
+pub(super) fn algebraic_kernel_type(
     environment: &ClickFunctionEnvironment,
     application: &AlgebraicTypeApplication,
 ) -> Result<AlgebraicType, String> {
