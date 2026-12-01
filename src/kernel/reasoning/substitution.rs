@@ -6055,13 +6055,14 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
             relation: CompareRelation::Equal,
             left,
             right,
-        } => OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left: Box::new(substitute_bitvector_variable(left, from, to)),
-            right: Box::new(substitute_bitvector_variable(right, from, to)),
-        }
-        .into(),
+        } => StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int64,
+            CompareRelation::Equal,
+            [
+                &substitute_bitvector_variable(left, from, to),
+                &substitute_bitvector_variable(right, from, to),
+            ],
+        ),
         OldConditionTerm::Float32(FloatCondition::Comparison {
             operator,
             left,
