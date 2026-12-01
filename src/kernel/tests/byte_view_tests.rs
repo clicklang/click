@@ -717,6 +717,20 @@ fn declared_word_read_representation_is_typed_live_and_state_specific() {
         ProgramType::UInt32,
     );
     let first = representation(&memory, &word(0), Some(ByteOrder::Little)).unwrap();
+    assert_eq!(
+        first.machine_comparison_kind(),
+        Some((MachineIntegerType::UInt32, CompareRelation::Equal, true))
+    );
+    let Proposition::ConditionIs(condition, true) = &first else {
+        panic!("expected a word read equation");
+    };
+    assert!(
+        condition
+            .root()
+            .unwrap()
+            .cached_condition_output()
+            .is_none()
+    );
     let changed = memory.clone().store(word(0), crate::kernel::uint32(7u32));
     let second = representation(&changed, &word(0), Some(ByteOrder::Little)).unwrap();
     assert_ne!(first, second, "a write must change the byte observations");

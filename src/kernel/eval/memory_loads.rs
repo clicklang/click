@@ -6508,42 +6508,44 @@ fn record_load_variable_defining_fact_with_source_and_pointer(
         // cannot attach producer metadata to an unrelated term.
         return;
     };
-    let defining_load = load.clone();
-    let defining_proposition = Proposition::condition_is(
-        OldConditionTerm::Compare {
-            // The raw-load form historically used a 32-bit equality with
-            // a width-check exception. Registered read terms use the actual
-            // carrier width: a narrow read is a value of its own format.
-            format: match kind {
-                LoadKind::Int8 => MachineIntegerType::Int8,
-                LoadKind::UInt8 => MachineIntegerType::UInt8,
-                LoadKind::Int16 => MachineIntegerType::Int16,
-                LoadKind::UInt16 => MachineIntegerType::UInt16,
-                LoadKind::Bits64 | LoadKind::Algebraic(_) | LoadKind::Float64 => {
-                    MachineIntegerType::Int64
-                }
-                LoadKind::Int128 => MachineIntegerType::Int128,
-                LoadKind::UInt128 => MachineIntegerType::UInt128,
-                LoadKind::Int32 | LoadKind::UInt32 | LoadKind::Float32 => MachineIntegerType::Int32,
-                LoadKind::SliceCount => MachineIntegerType::UInt64,
-            },
-            relation: CompareRelation::Equal,
-            left: Box::new(OldMachineTerm::Variable(variable)),
-            // Cite the same read as logical lowering. A selected point already
-            // supplies the read's name.
-            right: Box::new(if has_selected_read_point(memory) {
-                load.clone()
-            } else {
-                canonical_form_of_load_at(memory, pointer.as_ref().clone(), *kind)
-            }),
-        },
-        true,
-    );
+    // Registered reads use their carrier width, including narrow values.
+    let format = match kind {
+        LoadKind::Int8 => MachineIntegerType::Int8,
+        LoadKind::UInt8 => MachineIntegerType::UInt8,
+        LoadKind::Int16 => MachineIntegerType::Int16,
+        LoadKind::UInt16 => MachineIntegerType::UInt16,
+        LoadKind::Bits64 | LoadKind::Algebraic(_) | LoadKind::Float64 => MachineIntegerType::Int64,
+        LoadKind::Int128 => MachineIntegerType::Int128,
+        LoadKind::UInt128 => MachineIntegerType::UInt128,
+        LoadKind::Int32 | LoadKind::UInt32 | LoadKind::Float32 => MachineIntegerType::Int32,
+        LoadKind::SliceCount => MachineIntegerType::UInt64,
+    };
+    let defining_proposition = {
+        // Cite the same read as logical lowering. A selected point already
+        // supplies the read's name and its exact descriptor.
+        let read = if has_selected_read_point(memory) {
+            std::borrow::Cow::Borrowed(&load)
+        } else {
+            std::borrow::Cow::Owned(canonical_form_of_load_at(
+                memory,
+                pointer.as_ref().clone(),
+                *kind,
+            ))
+        };
+        Proposition::condition_is(
+            StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                format,
+                CompareRelation::Equal,
+                [&OldMachineTerm::Variable(variable), read.as_ref()],
+            ),
+            true,
+        )
+    };
     let binding = GeneratedLoadBinding::Exact {
         variable,
         retained_state: MemoryStateIdentity::of(memory.memory()),
         pointer: pointer.as_ref().clone(),
-        load: defining_load,
+        load,
         typed_pointer_value: typed_pointer_value.cloned(),
         observed_pointer_read: None,
     };
@@ -8618,6 +8620,74 @@ mod tests {
                 && recorded_pointer == &pointer
                 && recorded_load == &canonical
         ));
+    }
+
+    #[test]
+    fn generated_read_equations_keep_each_selected_declaration() {
+        use crate::kernel::{LocalBindingId, LocalFunctionId, LocalStorageInstance};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        assert!(has_selected_read_point(&point));
+        let declarations = [("x", ProgramType::Int32), ("y", ProgramType::Int64)];
+        let reads = declarations.map(|(name, ty)| {
+            let owner = LocalFunctionId::new(None, "read_equation".into());
+            owner.record_declaration_spelling(name, false);
+            let binding = LocalBindingId::new(owner, false, 0, Some(name.into()));
+            binding.initialize_program_type(ty);
+            let pointer = Address::new(
+                AddressBase::AutomaticLocal {
+                    binding,
+                    instance: LocalStorageInstance::Implicit,
+                },
+                AddressOffset::constant(0),
+            );
+            OldMachineTerm::read_named(point.clone(), pointer, LoadKind::Int32)
+        });
+        assert_eq!(reads[0], reads[1]);
+        let (variable, _) = load_variable_for_term(&reads[0]).unwrap();
+        let facts = reads.map(|read| {
+            let mut facts = ExecutionFacts::new();
+            record_load_variable_defining_fact(variable, read, &mut facts);
+            facts
+        });
+        assert_eq!(facts[0][0].proposition(), facts[1][0].proposition());
+        for (facts, (name, ty)) in facts.iter().zip(declarations) {
+            let proposition = facts[0].proposition();
+            let Some(
+                [
+                    OldMachineTerm::Variable(written_name),
+                    OldMachineTerm::MemoryLoad(written_point, address, LoadKind::Int32),
+                ],
+            ) = proposition.written_machine_equality()
+            else {
+                panic!("expected a named read equation");
+            };
+            let AddressBase::AutomaticLocal { binding, .. } = &address.base else {
+                panic!("expected the written local");
+            };
+            assert_eq!(*written_name, variable);
+            assert_eq!(written_point.read_version_id(), point.read_version_id());
+            assert_eq!(binding.spelling(), Some(name));
+            assert_eq!(binding.program_type(), Some(ty));
+            assert!(
+                facts[0]
+                    .clone()
+                    .with_proposition(proposition.clone())
+                    .generated_load_binding()
+                    .is_some()
+            );
+            let Proposition::ConditionIs(condition, true) = proposition else {
+                unreachable!("typed equality");
+            };
+            assert!(
+                condition
+                    .root()
+                    .unwrap()
+                    .cached_condition_output()
+                    .is_none()
+            );
+        }
     }
 
     #[test]

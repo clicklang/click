@@ -11905,29 +11905,19 @@ fn generated_load_binding_matches_proposition(
     else {
         return true;
     };
-    let Some((
-        OldConditionTerm::Compare {
-            format: _,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        },
-        true,
-    )) = proposition.old_condition()
+    let Some([OldMachineTerm::Variable(proposition_variable), right]) =
+        proposition.written_machine_equality()
     else {
-        return false;
-    };
-    let OldMachineTerm::Variable(proposition_variable) = left.as_ref() else {
         return false;
     };
     if proposition_variable != variable {
         return false;
     }
-    match right.as_ref() {
+    match right {
         OldMachineTerm::MemoryLoad(memory, proposition_pointer, _) => {
             retained_state == &MemoryStateIdentity::of(memory.memory())
                 && proposition_pointer.as_ref() == pointer
-                && load == right.as_ref()
+                && load == right
         }
         OldMachineTerm::Variable(read) => {
             // The source-level read uses its registered handle. Compare its
