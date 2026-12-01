@@ -106,6 +106,31 @@ impl Elaborator<'_> {
                     }
                 }
                 SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
+                    SyntaxProposition::Separate { left, right },
+                )) => {
+                    if let Some(left) = self.surface_resource(left, typing)
+                        && let Some(right) = self.surface_resource(right, typing)
+                    {
+                        *node = SurfaceProposition::Separate { left, right };
+                    }
+                }
+                SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
+                    SyntaxProposition::Contains { parent, child },
+                )) => {
+                    if let Some(parent) = self.surface_resource(parent, typing)
+                        && let Some(child) = self.surface_resource(child, typing)
+                    {
+                        *node = SurfaceProposition::Contains { parent, child };
+                    }
+                }
+                SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
+                    SyntaxProposition::ResourceViewable { resource },
+                )) => {
+                    if let Some(resource) = self.surface_resource(resource, typing) {
+                        *node = SurfaceProposition::ResourceViewable { resource };
+                    }
+                }
+                SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
                     SyntaxProposition::IsA { class, pointer },
                 )) => {
                     if let Some(pointer) = self.native_operand(pointer, typing) {
@@ -536,6 +561,25 @@ impl AnnotationLowerer<'_> {
                     lowered.push(SpecProposition::OperationDefined(
                         self.lower_surface_native(operand, &checked_environment)?,
                     ));
+                }
+                // As the Syntax lowering reads resource propositions.
+                SurfaceProposition::Separate { left, right } => {
+                    lowered.push(SpecProposition::ResourceSeparate {
+                        left: self.lower_surface_resource(left, environment)?,
+                        right: self.lower_surface_resource(right, environment)?,
+                    })
+                }
+                SurfaceProposition::Contains { parent, child } => {
+                    lowered.push(SpecProposition::ResourceContains {
+                        parent: self.lower_surface_resource(parent, environment)?,
+                        child: self.lower_surface_resource(child, environment)?,
+                    })
+                }
+                SurfaceProposition::ResourceViewable { resource } => {
+                    lowered.push(SpecProposition::ResourceViewable {
+                        point: environment.current_point.clone(),
+                        resource: self.lower_surface_resource(resource, environment)?,
+                    })
                 }
                 // As the Syntax lowering classifies a float.
                 SurfaceProposition::FloatClassification {
@@ -1379,6 +1423,82 @@ impl AnnotationLowerer<'_> {
                 fields,
             },
         })
+    }
+
+    /// Lower an elaborated resource subject, as the Syntax lowering lowers
+    /// the subject it was elaborated from.
+    fn lower_surface_resource(
+        &mut self,
+        resource: &crate::surface::SurfaceResource,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecResource, String> {
+        use crate::surface::SurfaceResource as R;
+        match resource {
+            R::At { selector, resource } => {
+                if let R::Instance { name, identity, .. } = resource.as_ref()
+                    && let Some(instance) =
+                        self.recorded_resource_instance(selector, *identity, name)?
+                {
+                    return Ok(instance);
+                }
+                if let Some(snapshot) = self.point_environment(selector, environment)? {
+                    return self.lower_surface_resource(resource, &snapshot);
+                }
+                match self.resolve_visit_selector(selector, environment)? {
+                    ResolvedProgramPoint::Current => {
+                        self.lower_surface_resource(resource, environment)
+                    }
+                    ResolvedProgramPoint::FunctionEntry => {
+                        let old = self.entry_scope(environment)?;
+                        self.lower_surface_resource(resource, &old)
+                    }
+                    _ => Err("`at(...)` resources require a recorded state".into()),
+                }
+            }
+            R::Emp => Ok(SpecResource::Value(Resource::Emp)),
+            R::Star(left, right) => Ok(SpecResource::Star(
+                Box::new(self.lower_surface_resource(left, environment)?),
+                Box::new(self.lower_surface_resource(right, environment)?),
+            )),
+            R::Instance { name, identity, at } => {
+                self.lower_resource_instance(name, *identity, at.as_ref(), environment)
+            }
+            R::Footprint(region) => self.lower_resource_footprint(region),
+            R::Parameter { index, .. } => Ok(SpecResource::Value(
+                crate::kernel::Resource::Parameter(crate::kernel::Variable(*index as u64)),
+            )),
+            R::Captured { value } => Ok(SpecResource::Value(value.clone())),
+            R::SavedMemory {
+                base,
+                start,
+                end,
+                element_width,
+            } => {
+                let base = self.lower_surface_native(base, environment)?;
+                let start = self.lower_surface_native(start, environment)?;
+                let end = match end {
+                    Some(end) => Some(self.lower_surface_native(end, environment)?),
+                    None => None,
+                };
+                Ok(super::saved_memory_resource(
+                    base,
+                    start,
+                    end,
+                    *element_width,
+                ))
+            }
+            R::Declared {
+                kind,
+                name,
+                arguments,
+            } => {
+                let arguments = arguments
+                    .iter()
+                    .map(|argument| self.lower_surface_native(argument, environment))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(super::declared_resource(*kind, name, arguments))
+            }
+        }
     }
 
     /// The context of a `let`'s body: `name` holds the lowered value,
@@ -2467,6 +2587,75 @@ impl Elaborator<'_> {
             .instantiate_click_function_for_call(definition, arguments, typing)
             .ok()?;
         (definition.return_type() == &ClickType::Integer).then_some(definition)
+    }
+
+    /// A resource subject as lowering reads it, its C operands native
+    /// terms and a saved range's element width the pointer's declared one.
+    /// `None` for a segment, an operand with no native form here, or a
+    /// saved range whose width lowering learns only from the lowered base.
+    pub(super) fn surface_resource(
+        &self,
+        subject: &ResourceSubject,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<crate::surface::SurfaceResource> {
+        use crate::surface::SurfaceResource as R;
+        Some(match subject {
+            ResourceSubject::At { selector, resource } => {
+                let scope = typing
+                    .at_point(selector, &self.point_inputs())
+                    .ok()
+                    .flatten();
+                let resource = match &scope {
+                    Some(scope) => self.surface_resource(resource, &typing.over(&**scope)),
+                    None => self.surface_resource(resource, typing),
+                }?;
+                R::At {
+                    selector: selector.clone(),
+                    resource: Box::new(resource),
+                }
+            }
+            ResourceSubject::Star(left, right) => R::Star(
+                Box::new(self.surface_resource(left, typing)?),
+                Box::new(self.surface_resource(right, typing)?),
+            ),
+            ResourceSubject::Emp => R::Emp,
+            ResourceSubject::Instance { name, identity, at } => R::Instance {
+                name: name.clone(),
+                identity: *identity,
+                at: at.clone(),
+            },
+            ResourceSubject::Footprint(region) => R::Footprint(region.clone()),
+            ResourceSubject::Parameter { name, index } => R::Parameter {
+                name: name.clone(),
+                index: *index,
+            },
+            ResourceSubject::Captured { value, .. } => R::Captured {
+                value: value.clone(),
+            },
+            ResourceSubject::SavedMemory { base, start, end } => R::SavedMemory {
+                element_width: self.contract_pointer_element_width(base, typing)?,
+                base: self.native_operand(base, typing)?,
+                start: self.native_operand(start, typing)?,
+                end: match end {
+                    Some(end) => Some(self.native_operand(end, typing)?),
+                    None => None,
+                },
+            },
+            ResourceSubject::Memory(_) => return None,
+            ResourceSubject::Declared {
+                kind,
+                name,
+                arguments,
+                ..
+            } => R::Declared {
+                kind: *kind,
+                name: name.clone(),
+                arguments: arguments
+                    .iter()
+                    .map(|argument| self.native_operand(argument, typing))
+                    .collect::<Option<Vec<_>>>()?,
+            },
+        })
     }
 
     /// A constructor's C-valued field at its field type, as lowering reads
