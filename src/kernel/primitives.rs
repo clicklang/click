@@ -177,7 +177,7 @@ mod machine_integer;
 pub use machine_integer::{
     MachineIntegerConstant, MachineIntegerDivisionError, MachineIntegerFormat, MachineIntegerWidth,
 };
-pub(crate) use machine_integer::{is_narrow_widening32, is_sign_cast32};
+pub(crate) use machine_integer::{WrittenMachineRead, is_narrow_widening32, is_sign_cast32};
 mod remainder_rules;
 mod wide_order_guards;
 pub use integer::{

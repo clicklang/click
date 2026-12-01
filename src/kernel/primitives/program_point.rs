@@ -1729,29 +1729,6 @@ pub(in crate::kernel) enum ReadKey {
     View(ProgramPointId, (u32, u32)),
 }
 
-/// Identity of the selected producer, including where a memory-named view
-/// was placed and which derivation an indexed write will replay.
-#[derive(Debug, Eq, Hash, PartialEq)]
-pub(in crate::kernel) struct WrittenReadPoint<'a> {
-    memory: (u32, u32),
-    path: Option<ProgramPointId>,
-    view: &'a IndexedView,
-    selection: WrittenSelection,
-}
-
-#[derive(Debug, Eq, Hash, PartialEq)]
-enum WrittenSelection {
-    OwnPath,
-    TrueAt(ProgramPointId),
-    WalkedFrom(ProgramPointId),
-    Unplaced,
-    Exact,
-    Entry,
-    CallOutput,
-    IndexedCell,
-    IndexedWrite(*const MemoryDerivation),
-}
-
 impl PartialEq for ProgramPoint {
     fn eq(&self, other: &Self) -> bool {
         match (self.read_version_id(), other.read_version_id()) {
@@ -1789,30 +1766,6 @@ impl Ord for ProgramPoint {
 }
 
 impl ProgramPoint {
-    pub(in crate::kernel) fn written_read_point(&self) -> WrittenReadPoint<'_> {
-        let selection = match &self.read {
-            ReadSelection::Legacy(place) => match place {
-                LegacyPlace::OwnPath => WrittenSelection::OwnPath,
-                LegacyPlace::TrueAt(node) => WrittenSelection::TrueAt(node.id),
-                LegacyPlace::WalkedFrom(node) => WrittenSelection::WalkedFrom(node.id),
-                LegacyPlace::Unplaced => WrittenSelection::Unplaced,
-            },
-            ReadSelection::Exact => WrittenSelection::Exact,
-            ReadSelection::Entry => WrittenSelection::Entry,
-            ReadSelection::CallOutput => WrittenSelection::CallOutput,
-            ReadSelection::IndexedCell => WrittenSelection::IndexedCell,
-            ReadSelection::IndexedWrite(proof) => {
-                WrittenSelection::IndexedWrite(Arc::as_ptr(proof))
-            }
-        };
-        WrittenReadPoint {
-            memory: self.shared_memory().arena_id(),
-            path: self.path.id(),
-            view: &self.path.1,
-            selection,
-        }
-    }
-
     /// A point built from a bare memory state, with no place on a path: it
     /// claims nothing about where its memory is true. Production code is
     /// converting to [`Self::viewing`] and [`Self::walked`];
