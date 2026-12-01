@@ -386,6 +386,10 @@ So does `old(a)[i]` and `at(p, a)[i]`, whose array (`SurfaceArray`) is the
 name read at that state, while the index is read in the current one, and
 `(a + k)[i]` and `(a - k)[i]`, whose array is the name moved by `k` whole
 elements (`SurfaceArray::Step`), its offset typed where the array is read.
+A native operand's `*p`, which the front end resolved as a load of a known
+type, elaborates to `SurfaceTerm::Dereference`: the pointer a native operand, read
+at that type in the current state. A load the front end left untyped stays
+`Untyped`, so lowering finds its pointee type as before.
 An Integer operand's `to_integer(e)` elaborates to `SurfaceTerm::ToInteger`:
 an Integer `e` is its own value, and a native one (`native_operand`) the
 machine integer it reads, as lowering decided from typing. An algebraic `e`,

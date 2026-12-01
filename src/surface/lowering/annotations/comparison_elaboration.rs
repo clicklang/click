@@ -547,6 +547,16 @@ impl AnnotationLowerer<'_> {
                 let entry = self.entry_scope(environment)?;
                 self.lower_surface_native(operand, &entry)
             }
+            // As the Syntax lowering reads through a typed load.
+            SurfaceTerm::Dereference {
+                pointer,
+                value_type,
+            } => Ok(SpecExpression::MemoryLoad {
+                point: environment.current_point.clone(),
+                pointer: Box::new(self.lower_surface_native(pointer, environment)?),
+                value_type: *value_type,
+                exact: false,
+            }),
             SurfaceTerm::At { selector, operand } => {
                 self.lower_surface_native_at(selector, operand, environment)
             }
@@ -974,6 +984,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::ToNat { .. }
             | SurfaceTerm::EnumValue { .. }
             | SurfaceTerm::Cast { .. }
+            | SurfaceTerm::Dereference { .. }
             | SurfaceTerm::NativeLet { .. }
             | SurfaceTerm::ToMachine { .. }
             | SurfaceTerm::NativeApply { .. }
@@ -1652,6 +1663,19 @@ impl Elaborator<'_> {
                 operand: Box::new(operand),
                 target_type: *target_type,
                 integer_mode: *integer_mode,
+            };
+        }
+        // A load the front end typed reads its native pointer operand at
+        // that type.
+        if let SyntaxTerm::CUnary {
+            operand,
+            lowered: ProgramExpression::TypedLoad { value_type, .. },
+        } = &term
+            && let Some(pointer) = self.native_operand(operand, typing)
+        {
+            return SurfaceTerm::Dereference {
+                pointer: Box::new(pointer),
+                value_type: *value_type,
             };
         }
         // A C expression the front end resolved is read as it resolved it,
