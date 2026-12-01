@@ -864,7 +864,7 @@ fn explicit_straight_line_swap_preserves_an_entry_bound() {
 
 /// A reduction of the second sorting loop, not a replacement for its original C.
 /// Existing simple steps suffice when entry index and cell facts are explicit.
-fn explicit_swap_loop_fixture(include_entry_bounds: bool) -> (&'static str, String) {
+fn explicit_swap_loop_fixture() -> (&'static str, String) {
     let c = "int32 swap(int32 p[3]) { int32 j; int32 tmp; j = 0; while (j < 1) { if (p[j + 1] < p[j]) { tmp = p[j]; p[j] = p[j + 1]; p[j + 1] = tmp; } j = j + 1; } return 0; }";
     let entry_bounds = r#"
         have to_integer(j) != 2 by { rewrite(j, 0); close(); }
@@ -935,11 +935,6 @@ fn explicit_swap_loop_fixture(include_entry_bounds: bool) -> (&'static str, Stri
             close();
         }
     "#;
-    let (cell_alias, entry_bounds) = if include_entry_bounds {
-        (cell_alias, entry_bounds)
-    } else {
-        ("", "")
-    };
     let click = format!(
         r#"{SWAP_CELL_ALIAS_THEOREM}
         verifying "swap.c";
@@ -981,7 +976,7 @@ fn explicit_swap_loop_fixture(include_entry_bounds: bool) -> (&'static str, Stri
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2s in the parallel gate"]
 fn explicit_swap_loop_preserves_both_entry_bounds_and_expands() {
-    let (c, click) = explicit_swap_loop_fixture(true);
+    let (c, click) = explicit_swap_loop_fixture();
     let sources = [("swap.c", c)];
     let verified_for_expansion =
         verify_c_sources(&click, &sources).unwrap_or_else(|e| panic!("{}", e.message()));
@@ -999,13 +994,33 @@ fn explicit_swap_loop_preserves_both_entry_bounds_and_expands() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.6s in the parallel gate"]
 fn explicit_swap_loop_rejects_missing_entry_bounds() {
-    let (c, missing_entry_bounds) = explicit_swap_loop_fixture(false);
+    let (c, click) = explicit_swap_loop_fixture();
     let sources = [("swap.c", c)];
-    let error = verify_c_sources(&missing_entry_bounds, &sources).unwrap_err();
+    let verified = verify_c_sources(&click, &sources).unwrap_or_else(|e| panic!("{}", e.report()));
+    let mut expanded = expand_checked_grouped_claim(&click, &verified, "swap")
+        .unwrap_or_else(|e| panic!("{}", e.report()));
+    // Remove the bound proofs and leave the swap, increment, and checked
+    // back-edge obligation in place.
+    let start = expanded
+        .find("have to_integer(j) != 2 by {")
+        .expect("expanded swap should retain the entry-bound proof");
+    let end = start
+        + expanded[start..]
+            .find("step();")
+            .expect("the entry-bound proof should precede the increment");
+    expanded.replace_range(start..end, "");
+    let error =
+        without_implicit_solve_for_claim("swap.contract", || verify_c_sources(&expanded, &sources))
+            .expect_err("checked replay must reject the swap without the entry-bound proof");
+    let report = error.report();
     assert!(
-        error
-            .message()
-            .contains("closure body did not prove every invariant obligation")
+        report.lines().any(|line| {
+            let line = line.trim_start();
+            (line.starts_with("required evidence:") || line.starts_with("goal:"))
+                && line.contains("p[1]")
+                && line.contains("p[2]")
+        }),
+        "{report}"
     );
 }
 
