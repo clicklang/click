@@ -676,7 +676,7 @@ impl KernelTermImport {
         use KernelMachineLiteral as Literal;
         use OldMachineTerm as Old;
         if matches!(term, Old::MemoryLoad(..))
-            || matches!(term, Old::Variable(v) if !self.exact_field_inputs && crate::kernel::registered_load_kind_for_variable(v).is_some())
+            || matches!(term, Old::Variable(v) if crate::kernel::registered_load_kind_for_variable(v).is_some())
         {
             return self.scalar_read(result, term);
         }

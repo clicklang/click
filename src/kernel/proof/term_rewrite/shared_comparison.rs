@@ -244,17 +244,10 @@ impl TermRewrite<'_> {
                 }
                 KernelTermNode::Variable(variable) => {
                     let rewritten = self.bits(&OldMachineTerm::Variable(*variable));
-                    match rewritten {
-                        // A registered read name can be bound inside a fold.
-                        // Preserve the name selected by the scoped rewrite.
-                        OldMachineTerm::Variable(name) => {
-                            KernelTerm::variable(term.ty().clone(), name)
-                        }
-                        _ => KernelTerm::retained_machine_operand(
-                            format,
-                            MachineOperandView::Old(&rewritten),
-                        ),
-                    }
+                    KernelTerm::retained_machine_operand(
+                        format,
+                        MachineOperandView::Old(&rewritten),
+                    )
                 }
                 KernelTermNode::MemoryLoad { .. } => {
                     let read = term.machine_read_leaf().expect("read leaf");
