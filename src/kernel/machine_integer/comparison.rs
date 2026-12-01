@@ -1154,7 +1154,7 @@ pub(in crate::kernel) fn machine_comparison_view(
     }
 }
 
-pub(in crate::kernel) fn directed_machine_comparison<T>(
+pub(crate) fn directed_machine_comparison<T>(
     relation: crate::kernel::CompareRelation,
     [left, right]: [T; 2],
     value: bool,

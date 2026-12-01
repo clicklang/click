@@ -7,6 +7,7 @@
 
 use crate::kernel::MachineIntegerType;
 use crate::kernel::binary_node;
+use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
 use crate::kernel::proof::signed_arithmetic::{
     SignedArithmeticAtom, SignedArithmeticCarrier, SignedArithmeticClaim,
     SignedArithmeticComparison, SignedArithmeticInterval, SignedArithmeticNode,
@@ -14,7 +15,7 @@ use crate::kernel::proof::signed_arithmetic::{
 };
 use crate::kernel::{CompareRelation, OverflowOperation};
 use crate::kernel::{MachineCastSpelling, cast_term};
-use crate::kernel::{OldConditionTerm, OldMachineTerm, Proposition};
+use crate::kernel::{OldMachineTerm, Proposition, StoredConditionTerm};
 use crate::kernel::{binary_term, unary_term};
 use crate::kernel::{bits32_constant, constant_u32};
 use num_bigint::BigInt;
@@ -373,117 +374,14 @@ pub(in crate::surface) fn decomposed_signed_claim(
         },
         _ => return None,
     };
-    let (relation, left, right, strict) = match (condition.written_numeric_comparison()?, value) {
-        (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left,
-                right,
-            },
-            true,
-        ) => (SignedArithmeticRelation::LessEqual, left, right, true),
-        (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left,
-                right,
-            },
-            true,
-        ) => (SignedArithmeticRelation::LessEqual, left, right, false),
-        (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterThan,
-                left,
-                right,
-            },
-            true,
-        ) => (SignedArithmeticRelation::LessEqual, right, left, true),
-        (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterEqual,
-                left,
-                right,
-            },
-            true,
-        ) => (SignedArithmeticRelation::LessEqual, right, left, false),
-        (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left,
-                right,
-            },
-            false,
-        ) => (SignedArithmeticRelation::LessEqual, right, left, false),
-        (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left,
-                right,
-            },
-            false,
-        ) => (SignedArithmeticRelation::LessEqual, right, left, true),
-        (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterThan,
-                left,
-                right,
-            },
-            false,
-        ) => (SignedArithmeticRelation::LessEqual, left, right, false),
-        (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterEqual,
-                left,
-                right,
-            },
-            false,
-        ) => (SignedArithmeticRelation::LessEqual, left, right, true),
-        (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            },
-            true,
-        ) => {
-            let (terms, constant) = decomposed_affine_difference(left, right)?;
-            return Some(SignedArithmeticClaim {
-                carrier: SignedArithmeticCarrier::SignedInt32,
-                relation: SignedArithmeticRelation::Equal,
-                terms,
-                constant,
-            });
-        }
-        (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            },
-            false,
-        ) => {
-            let (terms, constant) = decomposed_affine_difference(left, right)?;
-            return Some(SignedArithmeticClaim {
-                carrier: SignedArithmeticCarrier::SignedInt32,
-                relation: SignedArithmeticRelation::Disequal,
-                terms,
-                constant,
-            });
-        }
-        _ => return None,
+    let (left, right, comparison) = signed_comparison_terms(condition, value)?;
+    let relation = match comparison {
+        Comparison::LessThan | Comparison::LessEqual => SignedArithmeticRelation::LessEqual,
+        Comparison::Equal => SignedArithmeticRelation::Equal,
+        Comparison::Disequal => SignedArithmeticRelation::Disequal,
     };
     let (terms, mut constant) = decomposed_affine_difference(left, right)?;
-    if strict {
+    if matches!(comparison, Comparison::LessThan) {
         constant += 1;
     }
     Some(SignedArithmeticClaim {
@@ -2609,39 +2507,19 @@ fn plan_interval_goal(
 
 /// The operands of a held `uint32` order goal, as `(lower, upper, strict)`.
 fn unsigned_order_terms(goal: &Proposition) -> Option<(&OldMachineTerm, &OldMachineTerm, bool)> {
-    let Some((
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt32,
-            relation:
-                relation @ (crate::kernel::CompareRelation::LessThan
-                | crate::kernel::CompareRelation::LessEqual
-                | crate::kernel::CompareRelation::GreaterThan
-                | crate::kernel::CompareRelation::GreaterEqual),
-            left,
-            right,
-        },
-        value,
-    )) = goal.old_condition()
+    let Proposition::ConditionIs(condition, value) = goal else {
+        return None;
+    };
+    let (MachineIntegerType::UInt32, relation, [left, right]) =
+        directed_word_comparison(condition, *value)?
     else {
         return None;
     };
-    let (lower_first, strict) = match relation {
-        CompareRelation::LessThan => (true, true),
-        CompareRelation::LessEqual => (true, false),
-        CompareRelation::GreaterThan => (false, true),
-        CompareRelation::GreaterEqual => (false, false),
-        CompareRelation::Equal => return None,
-    };
-    let (lower, upper) = if lower_first {
-        (left.as_ref(), right.as_ref())
-    } else {
-        (right.as_ref(), left.as_ref())
-    };
-    Some(if *value {
-        (lower, upper, strict)
-    } else {
-        (upper, lower, !strict)
-    })
+    match relation {
+        Relation::Less => Some((left, right, true)),
+        Relation::LessEqual => Some((left, right, false)),
+        Relation::Equal | Relation::NotEqual => None,
+    }
 }
 
 /// A `uint32` order goal from the signed intervals of its two words: each
@@ -2727,105 +2605,42 @@ fn term_interval_proves(
     terms_equal(operand, right) && shift.as_const().is_some_and(|value| value <= 31)
 }
 
+fn directed_word_comparison(
+    condition: &StoredConditionTerm,
+    value: bool,
+) -> Option<(MachineIntegerType, Relation, [&OldMachineTerm; 2])> {
+    let (format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32), relation, _) =
+        condition.producer_view().comparison()?
+    else {
+        return None;
+    };
+    let (_, operands) = condition.written_machine_predicate_operands()?;
+    let (relation, operands) = directed_machine_comparison(relation, operands, value);
+    Some((format, relation, operands))
+}
+
+fn signed_comparison_terms(
+    condition: &StoredConditionTerm,
+    value: bool,
+) -> Option<(&OldMachineTerm, &OldMachineTerm, Comparison)> {
+    let (format, relation, [left, right]) = directed_word_comparison(condition, value)?;
+    let comparison = match (format, relation) {
+        (MachineIntegerType::Int32, Relation::Less) => Comparison::LessThan,
+        (MachineIntegerType::Int32, Relation::LessEqual) => Comparison::LessEqual,
+        (_, Relation::Equal) => Comparison::Equal,
+        (_, Relation::NotEqual) => Comparison::Disequal,
+        _ => return None,
+    };
+    Some((left, right, comparison))
+}
+
 fn comparison_terms(
     proposition: &Proposition,
 ) -> Option<(&OldMachineTerm, &OldMachineTerm, Comparison)> {
-    let (condition, value) = proposition.written_numeric_condition()?;
-    match (condition, *value) {
-        (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left,
-                right,
-            },
-            true,
-        ) => Some((left.as_ref(), right.as_ref(), Comparison::LessThan)),
-        (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left,
-                right,
-            },
-            true,
-        ) => Some((left.as_ref(), right.as_ref(), Comparison::LessEqual)),
-        (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            },
-            true,
-        ) => Some((left.as_ref(), right.as_ref(), Comparison::Equal)),
-        (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            },
-            false,
-        ) => Some((left.as_ref(), right.as_ref(), Comparison::Disequal)),
-        // The remaining orderings are the same comparisons read from the
-        // other side, in the orientation the kernel's evidence check uses.
-        (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterThan,
-                left,
-                right,
-            },
-            true,
-        )
-        | (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left,
-                right,
-            },
-            false,
-        )
-        | (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterEqual,
-                left: right,
-                right: left,
-            },
-            false,
-        ) => Some((right.as_ref(), left.as_ref(), Comparison::LessThan)),
-        (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterEqual,
-                left,
-                right,
-            },
-            true,
-        )
-        | (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left,
-                right,
-            },
-            false,
-        )
-        | (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterThan,
-                left: right,
-                right: left,
-            },
-            false,
-        ) => Some((right.as_ref(), left.as_ref(), Comparison::LessEqual)),
-        _ => None,
-    }
+    let Proposition::ConditionIs(condition, value) = proposition else {
+        return None;
+    };
+    signed_comparison_terms(condition, *value)
 }
 
 #[derive(Clone, Copy)]
@@ -2865,7 +2680,44 @@ fn interval_proves(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{MachineOperandView, StoredConditionTerm, Variable};
+    use crate::kernel::{MachineOperandView, OldConditionTerm, Variable};
+
+    #[test]
+    fn planner_reads_stored_word_polarity_without_exporting_the_predicate() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let left = OldMachineTerm::Variable(Variable(188_551));
+        let right = OldMachineTerm::Variable(Variable(188_552));
+        for (format, signed) in [
+            (MachineIntegerType::Int32, true),
+            (MachineIntegerType::UInt32, false),
+        ] {
+            let condition = StoredConditionTerm::written_machine_comparison(
+                format,
+                CompareRelation::LessEqual,
+                [&left, &right].map(MachineOperandView::Old),
+            );
+            let proposition = Proposition::condition_is(condition.clone(), false);
+            if signed {
+                let (lower, upper, comparison) = comparison_terms(&proposition).unwrap();
+                assert_eq!((lower, upper), (&right, &left));
+                assert!(matches!(comparison, Comparison::LessThan));
+                assert!(unsigned_order_terms(&proposition).is_none());
+            } else {
+                assert_eq!(
+                    unsigned_order_terms(&proposition),
+                    Some((&right, &left, true))
+                );
+                assert!(comparison_terms(&proposition).is_none());
+            }
+            assert!(
+                condition
+                    .root()
+                    .unwrap()
+                    .cached_condition_output()
+                    .is_none()
+            );
+        }
+    }
 
     fn equal(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
         proposition(

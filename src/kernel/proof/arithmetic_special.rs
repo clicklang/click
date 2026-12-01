@@ -7,6 +7,7 @@ use super::super::{
 };
 
 use crate::kernel::binary_term;
+use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
 use crate::kernel::{CompareRelation, OffsetTree, OffsetView, OverflowOperation};
 use crate::kernel::{IntegerTerm, MachineIntegerType, PureFactContext};
 use crate::kernel::{MachineBinaryOp, MachineUnaryOp};
@@ -226,34 +227,40 @@ fn charge_map_insert(offset: &AddressOffset, map_len: usize) -> bool {
     })
 }
 
-/// Charges a 32-bit order premise, signed or `uint32`, and refuses any other
-/// premise.
-fn charge_signed_bound(proposition: &Proposition) -> bool {
-    // A native 8- or 16-bit order is the same fact as the `int32` order of
-    // its widenings (rule K8), which the bound context files with it.
-    let Some((
-        OldConditionTerm::Compare {
-            format:
-                MachineIntegerType::Int32
+fn written_order_premise(
+    proposition: &Proposition,
+    accepts_format: impl FnOnce(MachineIntegerType) -> bool,
+) -> Option<(MachineIntegerType, CompareRelation, [&OldMachineTerm; 2])> {
+    let Proposition::ConditionIs(condition, true) = proposition else {
+        return None;
+    };
+    let (format, relation, _) = condition.producer_view().comparison()?;
+    if relation == CompareRelation::Equal || !accepts_format(format) {
+        return None;
+    }
+    let (_, operands) = condition.written_machine_predicate_operands()?;
+    Some((format, relation, operands))
+}
+
+/// Read and charge a word order premise in written operand order.
+fn charged_signed_bound(
+    proposition: &Proposition,
+) -> Option<(MachineIntegerType, CompareRelation, [&OldMachineTerm; 2])> {
+    // Rule K8 files native narrow orders alongside the orders of their
+    // widened operands.
+    let bound = written_order_premise(proposition, |format| {
+        matches!(
+            format,
+            MachineIntegerType::Int32
                 | MachineIntegerType::UInt32
                 | MachineIntegerType::Int8
                 | MachineIntegerType::UInt8
                 | MachineIntegerType::Int16
-                | MachineIntegerType::UInt16,
-            relation:
-                CompareRelation::LessThan
-                | CompareRelation::LessEqual
-                | CompareRelation::GreaterThan
-                | CompareRelation::GreaterEqual,
-            left,
-            right,
-        },
-        true,
-    )) = proposition.old_condition()
-    else {
-        return false;
-    };
-    charge_bitvector(left) && charge_bitvector(right)
+                | MachineIntegerType::UInt16
+        )
+    })?;
+    let [left, right] = bound.2;
+    (charge_bitvector(left) && charge_bitvector(right)).then_some(bound)
 }
 
 fn address_base_equal(left: &AddressBase, right: &AddressBase) -> bool {
@@ -954,49 +961,16 @@ fn scalar(value: &OldMachineTerm) -> Option<i64> {
 fn scalar_bounds(premises: &[&Proposition]) -> Option<BTreeMap<OldMachineTerm, (i64, i64)>> {
     let mut bounds = BTreeMap::new();
     for premise in premises {
-        if !charge_signed_bound(premise) {
+        let (format, relation, operands) = charged_signed_bound(premise)?;
+        if format == MachineIntegerType::UInt32 {
+            // An unsigned order bounds no signed word.
+            continue;
+        }
+        if format != MachineIntegerType::Int32 {
             return None;
         }
-        let Proposition::ConditionIs(condition, true) = premise else {
-            return None;
-        };
-        let (left, right, strict) = match condition.written_numeric_comparison()? {
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left,
-                right,
-            } => (left.as_ref(), right.as_ref(), true),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left,
-                right,
-            } => (left.as_ref(), right.as_ref(), false),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterThan,
-                left,
-                right,
-            } => (right.as_ref(), left.as_ref(), true),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterEqual,
-                left,
-                right,
-            } => (right.as_ref(), left.as_ref(), false),
-            // A `uint32` order bounds no signed word.
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::UInt32,
-                relation:
-                    CompareRelation::LessThan
-                    | CompareRelation::LessEqual
-                    | CompareRelation::GreaterThan
-                    | CompareRelation::GreaterEqual,
-                ..
-            } => continue,
-            _ => return None,
-        };
+        let (relation, [left, right]) = directed_machine_comparison(relation, operands, true);
+        let strict = relation == Relation::Less;
         // These bounds are over signed words. A native-width or floating
         // operation cannot supply a signed-word interval merely by being
         // embedded in a syntactically signed comparison.
@@ -1042,36 +1016,10 @@ fn scalar_bounds(premises: &[&Proposition]) -> Option<BTreeMap<OldMachineTerm, (
 /// The two sides of an unsigned 64-bit order premise, lower side first,
 /// and whether the order is strict.
 fn unsigned64_order(proposition: &Proposition) -> Option<(&OldMachineTerm, &OldMachineTerm, bool)> {
-    let Proposition::ConditionIs(condition, true) = proposition else {
-        return None;
-    };
-    Some(match condition.written_numeric_comparison()? {
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::LessThan,
-            left,
-            right,
-        } => (left, right, true),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::LessEqual,
-            left,
-            right,
-        } => (left, right, false),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::GreaterThan,
-            left,
-            right,
-        } => (right, left, true),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::GreaterEqual,
-            left,
-            right,
-        } => (right, left, false),
-        _ => return None,
-    })
+    let (_, relation, operands) =
+        written_order_premise(proposition, |format| format == MachineIntegerType::UInt64)?;
+    let (relation, [left, right]) = directed_machine_comparison(relation, operands, true);
+    Some((left, right, relation == Relation::Less))
 }
 
 /// The interval each cited unsigned 64-bit order premise gives its
@@ -1296,7 +1244,7 @@ pub(super) fn normalizes_selected(goal: &Proposition, premises: &[Proposition]) 
     {
         let mut context = crate::kernel::PureFactContext::new();
         for premise in premises {
-            if !charge_signed_bound(premise) {
+            if charged_signed_bound(premise).is_none() {
                 return false;
             }
             context = context.assume_proposition(premise.clone());
@@ -5435,6 +5383,30 @@ mod tests {
             true,
         );
         assert!(scalar_bounds(&[&bound]).is_none());
+    }
+
+    #[test]
+    fn pointer_scalar_bounds_read_written_order_without_exporting_the_predicate() {
+        use crate::kernel::{MachineOperandView, StoredConditionTerm, Variable};
+        let _session = crate::kernel::VerificationSession::enter();
+        let value = OldMachineTerm::Variable(Variable(188_549));
+        let condition = StoredConditionTerm::written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::GreaterThan,
+            [&value, &OldMachineTerm::constant(7)].map(MachineOperandView::Old),
+        );
+        let bound = Proposition::condition_is(condition.clone(), true);
+        assert_eq!(
+            scalar_bounds(&[&bound]).unwrap().get(&value),
+            Some(&(8, SIGNED_MAX))
+        );
+        assert!(
+            condition
+                .root()
+                .unwrap()
+                .cached_condition_output()
+                .is_none()
+        );
     }
 
     #[test]
