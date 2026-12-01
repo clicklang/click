@@ -5640,6 +5640,17 @@ fn guard_mentions_a_memory_load(view: BooleanOperandView<'_>) -> bool {
         if leaf.call_name().is_some() {
             return true;
         }
+        if let Some((_, _, operands)) = leaf.overflow() {
+            return operands.into_iter().any(|operand| match operand {
+                crate::kernel::MachineOperandView::Old(written) => {
+                    term_mentions_a_memory_load(written)
+                }
+                crate::kernel::MachineOperandView::Shared(root) => {
+                    KernelTermExport::condition_machine_operand(root)
+                        .map_or(true, |written| term_mentions_a_memory_load(&written))
+                }
+            });
+        }
         match leaf {
             BooleanOperandView::Native(written) => predicate_mentions_a_memory_load(written),
             BooleanOperandView::Shared(root) => match root.node() {
