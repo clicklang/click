@@ -858,8 +858,8 @@ impl Printer<'_> {
             crate::kernel::machine_integer::comparison::written_integer_comparison(view)
         {
             let operator = crate::surface::ComparisonOperator::from(operator).symbol();
-            let left = self.integer(&a, depth)?;
-            let right = self.integer(&b, depth)?;
+            let left = self.integer_comparison_operand(&a, &b, depth)?;
+            let right = self.integer_comparison_operand(&b, &a, depth)?;
             return Some(atom(format!(
                 "{} {} {}",
                 operand(left, SHIFT),
@@ -1041,6 +1041,47 @@ impl Printer<'_> {
             }
             _ => None,
         }
+    }
+
+    fn integer_comparison_operand(
+        &mut self,
+        term: &crate::kernel::SharedIntegerTerm,
+        opposite: &crate::kernel::SharedIntegerTerm,
+        depth: usize,
+    ) -> Option<Spelled> {
+        fn observation(
+            term: &crate::kernel::SharedIntegerTerm,
+        ) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
+            use crate::kernel::KernelTermNode as Node;
+            let Node::MachineObservation { format, operand } = term.root().node() else {
+                return None;
+            };
+            let word = match operand.node() {
+                Node::MachineObservationInput { observation, .. } => observation.operand_view(),
+                _ => MachineOperandView::Shared(operand),
+            };
+            Some((*format, word.written_input_view()))
+        }
+        // Observed arithmetic already establishes Integer context. A variable
+        // on the other side keeps its declared spelling at the same format.
+        if self.source_mode()
+            && let Some((format, word)) = observation(term)
+            && let Some(variable) = word.variable()
+            && self.labels.source_types.get(variable) == Some(&format.program_type())
+            && let Some((_, other)) = observation(opposite)
+            && matches!(
+                other.binary(),
+                Some((
+                    _,
+                    MachineBinaryOp::Add | MachineBinaryOp::Subtract | MachineBinaryOp::Multiply,
+                    _
+                ))
+            )
+            && let Some(name) = self.variable_name(*variable)
+        {
+            return Some(atom(name));
+        }
+        self.integer(term, depth)
     }
 
     fn machine_comparison(
