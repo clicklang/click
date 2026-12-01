@@ -166,13 +166,13 @@ fn pure_application_arguments_keep_states_types_and_argument_order() {
 fn fact_congruence_keeps_predicate_truth_out_of_resource_equality_history() {
     let mut base = EqualityGraph::default();
     let condition = StoredConditionTerm::signed_less_than(var(40), var(41));
-    base.add_condition(condition.old_form(), true);
+    base.add_condition(&condition, true);
     let mut derived = base.clone();
     let mut child = base.clone();
     child.add_int32_equality(&var(40), &var(42));
     let value_checkpoint = child.input_key();
     child.add_condition(
-        StoredConditionTerm::signed_less_than(var(42), var(43)).old_form(),
+        &StoredConditionTerm::signed_less_than(var(42), var(43)),
         false,
     );
     assert!(value_checkpoint == child.input_key());

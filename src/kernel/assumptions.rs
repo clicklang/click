@@ -5099,7 +5099,7 @@ impl PureFactContext {
             self.adjust_int32_graph_equality(condition, *value);
             self.adjust_uint64_graph_equality(condition, *value);
             self.adjust_algebraic_graph_equality(&source);
-            self.equality_graph.add_condition(condition, *value);
+            self.equality_graph.add_condition(stored, *value);
         }
         // Restore typing support by the selected equations' load variables,
         // rather than walking every pointer read in the ambient context.
@@ -8388,7 +8388,7 @@ impl PureFactContext {
         self.adjust_exact_constant_equality(stored, value);
 
         self.adjust_condition_match_indexes(condition, value, &proposition);
-        self.equality_graph.add_condition(condition, value);
+        self.equality_graph.add_condition(stored, value);
         self.content_fingerprint ^= Self::fingerprint(1, &(condition, value));
         self.admit_shared_exact_propagation(proposition);
         self

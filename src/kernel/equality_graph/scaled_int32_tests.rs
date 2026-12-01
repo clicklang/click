@@ -128,7 +128,7 @@ fn a_byte_product_joins_its_element_offset_in_either_registration_order() {
         for fact_first in [true, false] {
             let mut graph = EqualityGraph::default();
             if fact_first {
-                assert!(graph.add_condition(no_overflow(1, 4, product_first).old_form(), false));
+                assert!(graph.add_condition(&no_overflow(1, 4, product_first), false));
             }
             graph.add_offset_equality(
                 &(nested(byte_product(1, 4, product_first))).clone(),
@@ -138,7 +138,7 @@ fn a_byte_product_joins_its_element_offset_in_either_registration_order() {
             let before = graph.clone();
             if !fact_first {
                 assert!(!graph.are_offsets_equal(&offset(10).clone(), &offset(11).clone()));
-                assert!(graph.add_condition(no_overflow(1, 4, product_first).old_form(), false));
+                assert!(graph.add_condition(&no_overflow(1, 4, product_first), false));
             }
             assert!(
                 graph.are_offsets_equal(&offset(10).clone(), &offset(11).clone()),
@@ -157,6 +157,22 @@ fn a_byte_product_joins_its_element_offset_in_either_registration_order() {
     }
 }
 
+#[test]
+fn stored_unsigned_stride_names_the_same_byte_product() {
+    use crate::kernel::{KernelTerm, KernelTermImport, OverflowOperation};
+    let _session = crate::kernel::VerificationSession::enter();
+    let ty = MachineIntegerType::Int32;
+    let variable = KernelTermImport::default().machine(ty, &scalar(1));
+    let stride = KernelTermImport::default().machine(ty, &OldMachineTerm::uint32_constant(4));
+    let root =
+        KernelTerm::boolean_overflow_raw(ty, OverflowOperation::Multiply, [variable, stride]);
+    let fact = StoredConditionTerm::from_root(root.clone()).unwrap();
+    let mut graph = EqualityGraph::default();
+    assert!(graph.add_condition(&fact, false));
+    assert!(graph.are_offsets_equal(&byte_product(1, 4, true), &scaled(1, 4)));
+    assert!(root.cached_condition_output().is_none());
+}
+
 /// Without the fact the two offsets differ where `x * 4` wraps, so nothing
 /// joins them: no fact, an overflow fact that holds, another stride, another
 /// index, a stride of one, or two symbolic operands.
@@ -165,7 +181,7 @@ fn a_byte_product_stays_apart_without_its_no_overflow_fact() {
     let unrelated = |condition: Option<(crate::kernel::StoredConditionTerm, bool)>| {
         let mut graph = EqualityGraph::default();
         if let Some((condition, value)) = condition {
-            graph.add_condition(condition.old_form(), value);
+            graph.add_condition(&condition, value);
         }
         graph.are_offsets_equal(&byte_product(1, 4, true).clone(), &scaled(1, 4).clone())
     };
@@ -174,21 +190,25 @@ fn a_byte_product_stays_apart_without_its_no_overflow_fact() {
     assert!(!unrelated(Some((no_overflow(1, 8, true), false))));
     assert!(!unrelated(Some((no_overflow(2, 4, true), false))));
     let mut graph = EqualityGraph::default();
-    graph.add_condition(no_overflow(1, 8, true).old_form(), false);
+    graph.add_condition(&no_overflow(1, 8, true), false);
     assert!(!graph.are_offsets_equal(&byte_product(1, 8, true).clone(), &scaled(1, 4).clone()));
     assert!(graph.are_offsets_equal(&byte_product(1, 8, true).clone(), &scaled(1, 8).clone()));
-    assert!(
-        no_overflow(1, 1, true)
-            .try_old_form()
-            .and_then(crate::kernel::equality_graph::byte_product_offsets)
-            .is_none()
-    );
-    assert!(
-        crate::kernel::equality_graph::byte_product_offsets(
-            StoredConditionTerm::signed_multiply_overflows(scalar(1), scalar(2)).old_form()
-        )
-        .is_none()
-    );
+    assert!(!unrelated(Some((no_overflow(1, 1, true), false))));
+    assert!(!unrelated(Some((
+        StoredConditionTerm::signed_multiply_overflows(scalar(1), scalar(2)),
+        false
+    ))));
+    // (x * 4) * 1 cannot overflow even when x * 4 wraps.
+    let inner = OldMachineTerm::multiply(scalar(1), OldMachineTerm::constant(4));
+    let one = OldMachineTerm::constant(1);
+    for factors in [[&inner, &one], [&one, &inner]] {
+        let outer = StoredConditionTerm::written_overflow(
+            MachineIntegerType::Int32,
+            crate::kernel::OverflowOperation::Multiply,
+            factors.map(crate::kernel::MachineOperandView::Old),
+        );
+        assert!(!unrelated(Some((outer, false))));
+    }
 }
 
 #[cfg(test)]

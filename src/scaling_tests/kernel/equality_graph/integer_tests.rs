@@ -108,7 +108,7 @@ fn retained_call_argument_congruence_is_linear_cold_and_constant_warm() {
             let observed =
                 SharedMachineIntegerTerm::observe_shared(M::UInt64, root.clone()).unwrap();
             let mut graph = EqualityGraph::default();
-            graph.add_condition(bound(observed).old_form(), true);
+            graph.add_condition(&bound(observed), true);
             assert!(graph.knows_condition(&query, true));
             graph
         });

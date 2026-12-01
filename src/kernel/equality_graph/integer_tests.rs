@@ -444,7 +444,7 @@ fn narrow_call_bounds_preserve_retained_argument_observation_identity() {
     );
     assert_eq!(selected.decide(&widened), Some(true), "widened authority");
     let mut graph = EqualityGraph::default();
-    graph.add_condition(premise.old_form(), true);
+    graph.add_condition(&premise, true);
     assert!(
         graph.knows_condition(&widened, true),
         "widened graph authority"

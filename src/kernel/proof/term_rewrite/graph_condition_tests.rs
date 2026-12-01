@@ -52,7 +52,10 @@ fn cited_graph_decides_stored_pointer_equations_at_either_polarity() {
         }
         let empty = EqualityGraph::default();
         let mut negative = EqualityGraph::default();
-        assert!(negative.add_condition(&written, false));
+        assert!(negative.add_condition(
+            &StoredConditionTerm::from_root(root.clone()).unwrap(),
+            false
+        ));
         let facts = HashMap::new();
         let direct = HashMap::from([(written.flipped(), false)]);
         for truth in [true, false] {
