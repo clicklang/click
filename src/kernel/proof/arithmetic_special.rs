@@ -727,7 +727,7 @@ pub(crate) fn signed_definedness_operands(
             .or_else(|| {
                 KernelTermExport::condition_machine_operand(root)
                     .ok()
-                    .map(ComparisonOperand::Constant)
+                    .map(ComparisonOperand::Owned)
             }),
     });
     Some((width, [left?, right?], subtract))

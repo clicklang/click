@@ -2936,84 +2936,55 @@ impl PureFactContext {
         upper: &OldMachineTerm,
         strict: bool,
     ) -> Option<SignedOrderDerivationStep> {
+        use CompareRelation::{GreaterEqual, GreaterThan, LessEqual, LessThan};
         let candidates = if strict {
             [
-                (
-                    StoredConditionTerm::signed_less_than(lower.clone(), upper.clone()),
-                    true,
-                ),
-                (
-                    StoredConditionTerm::signed_less_equal(upper.clone(), lower.clone()),
-                    false,
-                ),
-                (
-                    StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterThan,
-                        left: Box::new(upper.clone()),
-                        right: Box::new(lower.clone()),
-                    }),
-                    true,
-                ),
-                (
-                    StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterEqual,
-                        left: Box::new(lower.clone()),
-                        right: Box::new(upper.clone()),
-                    }),
-                    false,
-                ),
+                (LessThan, lower, upper, true),
+                (LessEqual, upper, lower, false),
+                (GreaterThan, upper, lower, true),
+                (GreaterEqual, lower, upper, false),
             ]
         } else {
             [
-                (
-                    StoredConditionTerm::signed_less_equal(lower.clone(), upper.clone()),
-                    true,
-                ),
-                (
-                    StoredConditionTerm::signed_less_than(upper.clone(), lower.clone()),
-                    false,
-                ),
-                (
-                    StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterEqual,
-                        left: Box::new(upper.clone()),
-                        right: Box::new(lower.clone()),
-                    }),
-                    true,
-                ),
-                (
-                    StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterThan,
-                        left: Box::new(lower.clone()),
-                        right: Box::new(upper.clone()),
-                    }),
-                    false,
-                ),
+                (LessEqual, lower, upper, true),
+                (LessThan, upper, lower, false),
+                (GreaterEqual, upper, lower, true),
+                (GreaterThan, lower, upper, false),
             ]
         };
-        candidates.into_iter().find_map(|(condition, truth)| {
-            crate::instrumentation::record_deterministic_work(1);
-            // This temporary query already has its exact written operands.
-            let fact = self
-                .execution_fact_projection
-                .get(&ContextFactKey::Condition(condition))?;
-            let premise = fact.proposition();
-            let Proposition::ConditionIs(_, polarity) = premise else {
-                return None;
-            };
-            (*polarity == truth).then(|| {
-                SignedOrderDerivationStep::from_views(
-                    MachineOperandView::Old(lower),
-                    MachineOperandView::Old(upper),
-                    strict,
-                    premise.clone(),
-                )
+        candidates
+            .into_iter()
+            .find_map(|(relation, left, right, truth)| {
+                crate::instrumentation::record_deterministic_work(1);
+                // Less-than and less-or-equal use the normalized, folding word constructors.
+                // The two greater-order candidates probe the exact written spelling.
+                let (source, _) = if matches!(relation, LessThan | LessEqual) {
+                    self.condition_facts
+                        .signed_word_order_fact(relation, left, right)
+                } else {
+                    self.condition_facts.written_comparison_fact(
+                        MachineIntegerType::Int32,
+                        relation,
+                        left,
+                        right,
+                    )
+                }?;
+                let fact = self
+                    .execution_fact_projection
+                    .get(&ContextFactKey::Condition(source.clone()))?;
+                let premise = fact.proposition();
+                let Proposition::ConditionIs(_, polarity) = premise else {
+                    return None;
+                };
+                (*polarity == truth).then(|| {
+                    SignedOrderDerivationStep::from_views(
+                        MachineOperandView::Old(lower),
+                        MachineOperandView::Old(upper),
+                        strict,
+                        premise.clone(),
+                    )
+                })
             })
-        })
     }
 
     fn exact_one_le_evidence(&self, value: &OldMachineTerm) -> Option<Int32OneLeEvidence> {

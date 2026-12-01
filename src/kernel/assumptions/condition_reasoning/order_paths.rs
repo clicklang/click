@@ -1058,6 +1058,11 @@ impl PureFactContext {
             return crate::kernel::machine_integer::comparison::native_comparison_view(view, true)
                 .is_some_and(|order| graph.decide_shared_order(&order) == Some(true));
         }
+        if let BooleanOperandView::Shared(root) = view
+            && let Some(written) = root.shallow_written_order()
+        {
+            return graph.decide(&written) == Some(true);
+        }
         field
             .try_old_form()
             .is_some_and(|written| graph.decide(written) == Some(true))
@@ -1135,7 +1140,8 @@ impl PureFactContext {
             let Proposition::ConditionIs(condition, value) = &step.premise else {
                 return None;
             };
-            let (lower, upper, strict) = condition_as_order_fact(condition.old_form(), *value)?;
+            let (lower, upper, strict) =
+                condition_as_order_fact(&condition.written_for_condition_match(), *value)?;
             Some(SignedOrderDerivationStep::from_views(
                 MachineOperandView::Old(&lower),
                 MachineOperandView::Old(&upper),
@@ -2675,11 +2681,11 @@ impl PureFactContext {
                     MachineOperandView::Shared(_) => {
                         ComparisonOperand::Observation(value.retain(MachineIntegerType::Int64))
                     }
-                    MachineOperandView::Old(value) => ComparisonOperand::Constant(value.clone()),
+                    MachineOperandView::Old(value) => ComparisonOperand::Owned(value.clone()),
                 });
             }
             let constant = i64::try_from(term.uint64_constant()?).ok()?;
-            Some(ComparisonOperand::Constant(OldMachineTerm::int64_constant(
+            Some(ComparisonOperand::Owned(OldMachineTerm::int64_constant(
                 constant,
             )))
         };

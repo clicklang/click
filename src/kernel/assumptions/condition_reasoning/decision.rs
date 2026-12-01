@@ -511,7 +511,7 @@ impl PureFactContext {
         // Other reductions retain the legacy simplifier's later rule position.
         if let Some(value) = self
             .shared_word_checking_form(condition.into())
-            .and_then(|read| read.try_old_form()?.reflexive_value())
+            .and_then(|read| read.producer_view().reflexive_machine_comparison())
         {
             return Some(value);
         }
@@ -704,8 +704,8 @@ impl PureFactContext {
                 if let Some(literal) = simplified.operand_view().constant() {
                     return Some(literal);
                 }
-                if let Some(simplified) = simplified.try_old_form()
-                    && simplified != condition
+                if !simplified.matches_written_condition(condition)
+                    && let Some(simplified) = simplified.try_old_form()
                 {
                     return simplified
                         .reflexive_value()
@@ -1080,6 +1080,9 @@ impl PureFactContext {
                     // The word32 simplifier checks the reduced order once. Restarting
                     // the whole decision pipeline would also apply mask-range rules
                     // to constants introduced by substitution.
+                    if let Some(value) = normalized.reflexive_machine_comparison() {
+                        return Some(value);
+                    }
                     return comparison::closed_condition_value(normalized)
                         .or_else(|| self.condition_facts.stored_value(&read))
                         .or_else(|| self.decide_from_order_facts(normalized));
@@ -1663,101 +1666,20 @@ impl PureFactContext {
                         left.as_ref().clone(),
                     )),
                 OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left,
-                    right,
-                } => self
-                    .condition_facts
-                    .stored_value(&StoredConditionTerm::signed_greater_than(
-                        right.as_ref().clone(),
-                        left.as_ref().clone(),
-                    ))
-                    .or_else(|| {
-                        self.condition_facts
-                            .stored_value(&StoredConditionTerm::signed_greater_equal(
-                                left.as_ref().clone(),
-                                right.as_ref().clone(),
-                            ))
-                            .map(|value| !value)
-                    }),
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left,
-                    right,
-                } => self
-                    .condition_facts
-                    .stored_value(&StoredConditionTerm::signed_greater_equal(
-                        right.as_ref().clone(),
-                        left.as_ref().clone(),
-                    ))
-                    .or_else(|| {
-                        self.condition_facts
-                            .stored_value(&StoredConditionTerm::signed_greater_than(
-                                left.as_ref().clone(),
-                                right.as_ref().clone(),
-                            ))
-                            .map(|value| !value)
-                    }),
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterThan,
-                    left,
-                    right,
-                } => self
-                    .condition_facts
-                    .stored_value(&StoredConditionTerm::signed_less_than(
-                        right.as_ref().clone(),
-                        left.as_ref().clone(),
-                    ))
-                    .or_else(|| {
-                        self.condition_facts
-                            .stored_value(&StoredConditionTerm::signed_less_equal(
-                                left.as_ref().clone(),
-                                right.as_ref().clone(),
-                            ))
-                            .map(|value| !value)
-                    }),
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterEqual,
-                    left,
-                    right,
-                } => self
-                    .condition_facts
-                    .stored_value(&StoredConditionTerm::signed_less_equal(
-                        right.as_ref().clone(),
-                        left.as_ref().clone(),
-                    ))
-                    .or_else(|| {
-                        self.condition_facts
-                            .stored_value(&StoredConditionTerm::signed_less_than(
-                                left.as_ref().clone(),
-                                right.as_ref().clone(),
-                            ))
-                            .map(|value| !value)
-                    }),
-                // A `uint32` order's mirrored spelling, and its converse.
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::UInt32,
-                    relation:
-                        relation @ (crate::kernel::CompareRelation::LessThan
-                        | crate::kernel::CompareRelation::LessEqual
-                        | crate::kernel::CompareRelation::GreaterThan
-                        | crate::kernel::CompareRelation::GreaterEqual),
+                    format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
+                    relation,
                     left,
                     right,
                 } => {
-                    let spelled = |relation: CompareRelation,
-                                   left: &OldMachineTerm,
-                                   right: &OldMachineTerm| {
-                        self.condition_facts.get(&OldConditionTerm::Compare {
-                            format: MachineIntegerType::UInt32,
-                            relation,
-                            left: Box::new(left.clone()),
-                            right: Box::new(right.clone()),
-                        })
+                    let spelled = |relation, left: &OldMachineTerm, right: &OldMachineTerm| {
+                        if *format == MachineIntegerType::Int32 {
+                            self.condition_facts
+                                .signed_word_order_fact(relation, left, right)
+                        } else {
+                            self.condition_facts
+                                .written_comparison_fact(*format, relation, left, right)
+                        }
+                        .map(|(_, value)| value)
                     };
                     let (mirrored, converse) = match relation {
                         CompareRelation::LessThan => {
@@ -1775,7 +1697,6 @@ impl PureFactContext {
                         CompareRelation::Equal => return None,
                     };
                     spelled(mirrored, right, left)
-                        .copied()
                         .or_else(|| spelled(converse, left, right).map(|value| !value))
                 }
                 _ => None,

@@ -509,7 +509,7 @@ impl ObservationComparisons {
                     } => Some(ComparisonOperand::Observation(index)),
                     OffsetView::Constant(bytes) if bytes % 4 == 0 => {
                         i32::try_from(bytes / 4).ok().map(|value| {
-                            ComparisonOperand::Constant(OldMachineTerm::constant(value as u32))
+                            ComparisonOperand::Owned(OldMachineTerm::constant(value as u32))
                         })
                     }
                     _ => None,
@@ -987,18 +987,24 @@ impl PureFactContext {
         &self,
         field: &StoredConditionTerm,
     ) -> Option<bool> {
-        if let Some(literal) = field.producer_view().constant() {
+        let view = field.producer_view();
+        if let Some(literal) = view.constant() {
             return Some(literal);
         }
-        if field.producer_view().is_integer_comparison() {
+        if view.is_integer_comparison() {
             for truth in [true, false] {
-                if let Some(source) = self.selected_comparison_source(field.producer_view(), truth)
-                {
+                if let Some(source) = self.selected_comparison_source(view, truth) {
                     record_implicit_consulted_premises(self, source);
                     return Some(truth);
                 }
             }
             return self.exact_stored_condition_value(field);
+        }
+        if matches!(view, BooleanOperandView::Shared(_))
+            && view.comparison().is_some()
+            && let Some(value) = self.exact_stored_condition_value(field)
+        {
+            return Some(value);
         }
         self.selected_comparison_value(field.try_old_form()?)
     }
@@ -1043,6 +1049,14 @@ impl PureFactContext {
             use crate::kernel::machine_integer::comparison::{
                 machine_comparison_view, structural_boolean_comparison_view,
             };
+            if self.observation_comparisons.sources.is_empty()
+                && self
+                    .observation_comparisons
+                    .selected_native_equalities
+                    .is_empty()
+            {
+                return None;
+            }
             let comparison = structural_boolean_comparison_view(condition)?;
             let view = machine_comparison_view(
                 comparison.format,

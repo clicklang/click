@@ -78,7 +78,7 @@ fn comparison<'a>(
 
 fn retain(format: Ty, operand: View<'_>) -> ComparisonOperand<'static> {
     match operand {
-        View::Old(value) => ComparisonOperand::Constant(value.clone()),
+        View::Old(value) => ComparisonOperand::Owned(value.clone()),
         View::Shared(_) => ComparisonOperand::Observation(operand.retain(format)),
     }
 }
@@ -96,7 +96,7 @@ fn constant(term: View<'_>) -> Option<i64> {
 /// The rule reads one inverse sign pair; it does not rewrite stored terms.
 fn sign_cast(source: Ty, destination: Ty, operand: View<'_>) -> ComparisonOperand<'static> {
     if let Some(bits32_constant!(bits)) = operand.literal() {
-        return ComparisonOperand::Constant(OldMachineTerm::constant_at32(
+        return ComparisonOperand::Owned(OldMachineTerm::constant_at32(
             destination,
             constant_u32(bits),
         ));
@@ -108,7 +108,7 @@ fn sign_cast(source: Ty, destination: Ty, operand: View<'_>) -> ComparisonOperan
         return retain(destination, value);
     }
     match operand {
-        View::Old(value) => ComparisonOperand::Constant(OldMachineTerm::Cast {
+        View::Old(value) => ComparisonOperand::Owned(OldMachineTerm::Cast {
             spelling: MachineCastSpelling::Generic,
             value: Box::new(value.clone()),
             from: source,
@@ -122,7 +122,7 @@ fn sign_cast(source: Ty, destination: Ty, operand: View<'_>) -> ComparisonOperan
 
 fn converted(source: Ty, destination: Ty, operand: View<'_>) -> ComparisonOperand<'static> {
     match operand {
-        View::Old(value) => ComparisonOperand::Constant(OldMachineTerm::machine_integer_cast(
+        View::Old(value) => ComparisonOperand::Owned(OldMachineTerm::machine_integer_cast(
             source,
             destination,
             value.clone(),
@@ -135,7 +135,7 @@ fn converted(source: Ty, destination: Ty, operand: View<'_>) -> ComparisonOperan
 
 fn unsigned64_wrapper(operand: View<'_>) -> ComparisonOperand<'static> {
     match operand {
-        View::Old(value) => ComparisonOperand::Constant(OldMachineTerm::legacy_cast(
+        View::Old(value) => ComparisonOperand::Owned(OldMachineTerm::legacy_cast(
             MachineCastSpelling::UInt64FromInt64,
             Box::new(value.clone()),
         )),

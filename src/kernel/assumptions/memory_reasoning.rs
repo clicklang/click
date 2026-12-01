@@ -4,6 +4,19 @@ use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 use crate::kernel::{bits32_constant, constant_u32, int32_constant};
 
+fn written_order_operand(
+    view: MachineOperandView<'_>,
+) -> Option<std::borrow::Cow<'_, OldMachineTerm>> {
+    view.read_source().or_else(|| {
+        let MachineOperandView::Shared(root) = view else {
+            return None;
+        };
+        crate::kernel::KernelTermExport::condition_machine_operand(root)
+            .ok()
+            .map(std::borrow::Cow::Owned)
+    })
+}
+
 #[cfg(test)]
 thread_local! {
     static PROOF_AWARE_POINTER_INDEX_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -3284,12 +3297,15 @@ impl PureFactContext {
         if let Some(known) = self.selected_stored_comparison_value(&field) {
             return known;
         }
-        if let Some(condition) = field.try_old_form() {
-            return self.exact_ordering_modulo_canonical_atoms(condition)
-                || self.nonnegative_successor_by_exact_facts(condition)
-                || self.decide(condition) == Some(true);
-        }
         let view = field.producer_view();
+        if self.exact_ordering_modulo_canonical_atoms(view)
+            || self.nonnegative_successor_by_exact_facts(view)
+        {
+            return true;
+        }
+        if let Some(condition) = field.try_old_form() {
+            return self.decide(condition) == Some(true);
+        }
         view.is_integer_comparison() && self.decide_boolean_operand(view) == Some(true)
     }
 
@@ -3359,43 +3375,32 @@ impl PureFactContext {
     /// a recorded state while the query carries the placeholder load or
     /// the load variable, and all of those are one atom. Bounded by
     /// the exact fact set and term size.
-    pub(in crate::kernel) fn exact_ordering_modulo_canonical_atoms(
+    pub(in crate::kernel) fn exact_ordering_modulo_canonical_atoms<'a>(
         &self,
-        condition: &OldConditionTerm,
+        condition: impl Into<BooleanOperandView<'a>>,
     ) -> bool {
-        if !matches!(
-            condition,
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left: _,
-                right: _
-            } | OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left: _,
-                right: _
-            }
-        ) {
-            return false;
-        }
-        // A fact matches when each side has the query side's canonical form
-        // (a load-free term is its own canonical form), so the facts that
-        // match are among the ones filed under the query's canonical key,
-        // which also holds the mirrored `>=`/`>` spellings. The lookup is
-        // keyed; each fact filed there is one unit.
-        let Some(key) = crate::kernel::assumptions::condition_match_key(condition) else {
+        let Some((
+            MachineIntegerType::Int32,
+            relation @ (CompareRelation::LessEqual | CompareRelation::LessThan),
+            operands,
+        )) = condition.into().comparison()
+        else {
             return false;
         };
+        let [Some(left), Some(right)] = operands.map(written_order_operand) else {
+            return false;
+        };
+        let key =
+            super::word_comparison_match_key(MachineIntegerType::Int32, relation, &left, &right);
+        // The index also files the mirrored order under this key. Only a
+        // true written machine comparison in that bucket supplies evidence.
         self.condition_facts_by_sides
             .get(&key)
             .is_some_and(|facts| {
                 facts.iter().any(|(fact, value)| {
                     crate::instrumentation::record_deterministic_work(1);
                     super::count_condition_fact_visit();
-                    *value
-                        && std::mem::discriminant(fact.0.old_form())
-                            == std::mem::discriminant(condition)
+                    *value && fact.0.producer_view().comparison().is_some()
                 })
             })
     }
@@ -3407,40 +3412,39 @@ impl PureFactContext {
     /// membership over successor indices (`data[len + 1]` under
     /// `0 <= len` and `len < cap` requires) decides without the general
     /// prover.
-    fn nonnegative_successor_by_exact_facts(&self, condition: &OldConditionTerm) -> bool {
-        let OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessEqual,
-            left: low,
-            right: sum,
-        } = condition
+    fn nonnegative_successor_by_exact_facts(&self, condition: BooleanOperandView<'_>) -> bool {
+        let Some((MachineIntegerType::Int32, CompareRelation::LessEqual, [low, sum])) =
+            condition.comparison()
         else {
             return false;
         };
-        if !matches!(low.as_ref(), bits32_constant!(0)) {
-            return false;
-        }
-        let binary_term!(Int32, Add, term, one) = sum.as_ref() else {
+        let Some((MachineIntegerType::Int32, MachineBinaryOp::Add, [term, one])) = sum.binary()
+        else {
             return false;
         };
-        if !matches!(one.as_ref(), bits32_constant!(1)) {
+        if !matches!(low.literal(), Some(bits32_constant!(0)))
+            || !matches!(one.literal(), Some(bits32_constant!(1)))
+        {
             return false;
         }
-        // Facts may write the load atom by its load variable while the
-        // index carries the raw load (or vice versa); try both forms.
-        let mut forms = vec![term.as_ref().clone()];
-        if let OldMachineTerm::MemoryLoad(memory, pointer, kind) = term.as_ref() {
-            let named =
-                crate::kernel::canonical_form_of_load_at(memory, pointer.as_ref().clone(), *kind);
-            if !forms.contains(&named) {
-                forms.push(named);
-            }
-        }
-        forms.iter().any(|form| {
+        // The canonical load index is keyed by the written word. Only the
+        // selected addend is needed from the outer comparison.
+        let Some(term) = written_order_operand(term) else {
+            return false;
+        };
+        let named = match term.as_ref() {
+            OldMachineTerm::MemoryLoad(memory, pointer, kind) => Some(
+                crate::kernel::canonical_form_of_load_at(memory, pointer.as_ref().clone(), *kind),
+            ),
+            _ => None,
+        };
+        let mut forms = std::iter::once(term.as_ref())
+            .chain(named.as_ref().filter(|word| *word != term.as_ref()));
+        forms.any(|form| {
             let nonnegative =
                 StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), form.clone());
             (self.selected_stored_comparison_value(&nonnegative) == Some(true)
-                || nonnegative.try_old_form().is_some_and(|guard| self.exact_ordering_modulo_canonical_atoms(guard)))
+                || self.exact_ordering_modulo_canonical_atoms(nonnegative.producer_view()))
                 // A true `left < _` fact is an order fact filed under the
                 // canonical form of `left` (`OrderFactsByLower`).
                 && self
@@ -3448,13 +3452,12 @@ impl PureFactContext {
                     .canonical_from(&crate::kernel::eval::canonical_term(form))
                     .any(|fact| {
                         self.condition_facts.stored_value(fact) == Some(true)
-                            && matches!(
-                                fact.available_written(),
-                                Some(OldConditionTerm::Compare { format: MachineIntegerType::Int32, relation: CompareRelation::LessThan, left, right: _ })
-                                    if crate::kernel::eval::terms_have_same_canonical_form(
-                                        left, form,
-                                    )
-                            )
+                            && fact.producer_view().comparison().is_some_and(|comparison| {
+                                let (MachineIntegerType::Int32, CompareRelation::LessThan, [left, _]) = comparison else {
+                                    return false;
+                                };
+                                written_order_operand(left).is_some_and(|left| crate::kernel::eval::terms_have_same_canonical_form(&left, form))
+                            })
                     })
         })
     }
@@ -5173,32 +5176,30 @@ impl PureFactContext {
                 return true;
             }
         }
-        let proves_order =
-            |left: MachineOperandView<'_>, right: MachineOperandView<'_>, strict: bool| {
-                let condition = if strict {
-                    index_comparison(CompareRelation::LessThan, left, right)
-                } else {
-                    index_comparison(CompareRelation::LessEqual, left, right)
-                };
-                self.selected_stored_comparison_value(&condition) == Some(true)
-                    || self.decide_from_variable_chain(condition.producer_view()) == Some(true)
-                    || crate::instrumentation::measure_operation(
-                        "kernel",
-                        "resource read",
-                        "resource read: exact order path",
-                        || self.has_exact_order_path_views(left, right, strict),
-                    )
-                    || crate::instrumentation::measure_operation(
-                        "kernel",
-                        "resource read",
-                        "resource read: fallback order decision",
-                        || self.decide_boolean_operand(condition.producer_view()) == Some(true),
-                    )
-                    || !strict
-                        && condition
-                            .try_old_form()
-                            .is_some_and(|guard| self.nonnegative_successor_by_exact_facts(guard))
+        let proves_order = |left: MachineOperandView<'_>,
+                            right: MachineOperandView<'_>,
+                            strict: bool| {
+            let condition = if strict {
+                index_comparison(CompareRelation::LessThan, left, right)
+            } else {
+                index_comparison(CompareRelation::LessEqual, left, right)
             };
+            self.selected_stored_comparison_value(&condition) == Some(true)
+                || self.decide_from_variable_chain(condition.producer_view()) == Some(true)
+                || crate::instrumentation::measure_operation(
+                    "kernel",
+                    "resource read",
+                    "resource read: exact order path",
+                    || self.has_exact_order_path_views(left, right, strict),
+                )
+                || crate::instrumentation::measure_operation(
+                    "kernel",
+                    "resource read",
+                    "resource read: fallback order decision",
+                    || self.decide_boolean_operand(condition.producer_view()) == Some(true),
+                )
+                || !strict && self.nonnegative_successor_by_exact_facts(condition.producer_view())
+        };
         // Ranges count logical elements, while accesses are measured in
         // bytes. A pointer-sized field is therefore two int32-width
         // elements, but a byte access is one byte element.
@@ -6275,7 +6276,7 @@ mod nonnegative_successor_tests {
                     );
                 }
                 let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
-                    context.nonnegative_successor_by_exact_facts(goal.old_form())
+                    context.nonnegative_successor_by_exact_facts(goal.producer_view())
                 });
                 assert!(!proved, "no fact bounds the term above");
                 work

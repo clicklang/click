@@ -53,9 +53,9 @@ fn stored_graph_comparison(
     };
     let producer = field.producer_view();
     if let crate::kernel::BooleanOperandView::Shared(_) = producer
-        && producer
-            .comparison()
-            .is_some_and(|(format, _, _)| format.format().bits() < 32)
+        && producer.comparison().is_some_and(|(format, _, _)| {
+            format.format().bits() < 32 || format == MachineIntegerType::Int32
+        })
     {
         return comparison_field_view(producer, value);
     }
@@ -1313,10 +1313,7 @@ impl DifferenceGraph {
         if let Some(widened) =
             crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition)
         {
-            return widened
-                .producer_view()
-                .constant()
-                .or_else(|| self.decide(widened.try_old_form()?));
+            return self.decide_stored(&widened);
         }
         if let C::AddressOffsetEqual(a, b) = condition
             && let Some(answer) = offset_mismatch(a, b)

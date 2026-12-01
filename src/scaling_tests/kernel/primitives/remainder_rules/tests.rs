@@ -85,7 +85,7 @@ fn division_bound_lookup_ignores_unrelated_conditions() {
             );
         }
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            TermRewrite::for_decided_guards(&HashMap::new(), &facts).condition(goal.old_form())
+            TermRewrite::for_decided_guards(&HashMap::new(), &facts).rewrite_written_field(&goal)
         });
         assert_eq!(result.operand_view().constant(), Some(true));
         measured.push(work);
@@ -126,7 +126,7 @@ fn division_bound_work_scales_with_its_selected_expression() {
             .map(|guard| (guard, true))
             .collect();
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            TermRewrite::for_decided_guards(&HashMap::new(), &facts).condition(goal.old_form())
+            TermRewrite::for_decided_guards(&HashMap::new(), &facts).rewrite_written_field(&goal)
         });
         assert_eq!(result.operand_view().constant(), Some(true));
         measured.push(work);

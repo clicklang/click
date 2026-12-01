@@ -9,6 +9,7 @@ use crate::kernel::{bits32_constant, constant_u32};
 /// Every other condition is matched by its exact fact identity. The index
 /// and the matcher share this classification so an exact-only refusal cannot
 /// silently omit a family that the matcher knows how to relate.
+#[derive(Clone, Copy)]
 enum MemoryMatchOperands<'a> {
     Words(
         MachineIntegerType,
@@ -46,6 +47,20 @@ impl PureFactContext {
             crate::instrumentation::record_deterministic_work(1);
             return self.condition_facts.stored_value(condition) == Some(value);
         }
+        if let Some((
+            format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
+            relation,
+            operands,
+        )) = view.comparison()
+        {
+            let [left, right] = operands.map(|operand| match operand {
+                V::Old(word) => Some(std::borrow::Cow::Borrowed(word)),
+                V::Shared(root) => root.written_machine_atom().map(std::borrow::Cow::Owned),
+            });
+            if let (Some(left), Some(right)) = (left, right) {
+                return self.indexed_word_match(format, relation, &left, &right, value);
+            }
+        }
         self.has_matching_condition_fact_for_memory_resolution(condition.old_form(), value)
     }
 
@@ -73,9 +88,36 @@ impl PureFactContext {
         condition: &OldConditionTerm,
         value: bool,
     ) -> Option<bool> {
-        // One comparison of two scalar atoms is fixed explicit input. Its
-        // checked cost stays distinct from the search that may invoke it.
-        // Compound terms and offsets need their own input-size measure.
+        let operands = memory_match_operands(condition);
+        if let MemoryMatchOperands::Words(format, relation, left, right) = operands {
+            return Some(self.indexed_word_match(format, relation, left, right, value));
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        let exact = self.condition_facts.get(condition) == Some(&value);
+        if exact || matches!(operands, MemoryMatchOperands::Exact) {
+            return Some(exact);
+        }
+        let MemoryMatchOperands::Offsets(left, right) = operands else {
+            unreachable!()
+        };
+        let symmetric =
+            OldConditionTerm::AddressOffsetEqual(Box::new(right.clone()), Box::new(left.clone()));
+        crate::instrumentation::record_deterministic_work(1);
+        if self.condition_facts.get(&symmetric) == Some(&value) {
+            return Some(true);
+        }
+        let key = crate::kernel::assumptions::condition_match_key(condition)?;
+        Some(self.singleton_memory_match(&key, operands, value))
+    }
+
+    fn indexed_word_match(
+        &self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        left: &OldMachineTerm,
+        right: &OldMachineTerm,
+        value: bool,
+    ) -> bool {
         let scalar_atom = |term: &OldMachineTerm| match term {
             bits32_constant!(_) => true,
             OldMachineTerm::Variable(variable) => {
@@ -83,82 +125,68 @@ impl PureFactContext {
             }
             _ => false,
         };
-        let _checking = matches!(memory_match_operands(condition),
-            MemoryMatchOperands::Words(_, _, left, right) if scalar_atom(left) && scalar_atom(right))
-            .then(|| crate::instrumentation::CheckingWorkScope::new("match atomic memory condition", 1));
-        // An exact hit needs no operand reasoning, even for loads and sums.
-        // For exact-only kinds a miss is conclusive too: no other condition
-        // can match under `condition_matches_after_memory_resolution`.
-        crate::instrumentation::record_deterministic_work(1);
-        let exact = self.condition_facts.get(condition) == Some(&value);
-        if exact || matches!(memory_match_operands(condition), MemoryMatchOperands::Exact) {
-            return Some(exact);
-        }
-        // The matcher also accepts a fixed number of syntactic symmetries.
-        // Probe those exact keys before resolving operands or scanning facts.
-        let lookup = |candidate: OldConditionTerm| {
+        let atomic = scalar_atom(left) && scalar_atom(right);
+        let _checking = atomic.then(|| {
+            crate::instrumentation::CheckingWorkScope::new("match atomic memory condition", 1)
+        });
+        let lookup = |relation, left, right| {
             crate::instrumentation::record_deterministic_work(1);
-            self.condition_facts.get(&candidate) == Some(&value)
+            self.condition_facts
+                .written_comparison_fact(format, relation, left, right)
+                .is_some_and(|(_, truth)| truth == value)
         };
-        let symmetric = match memory_match_operands(condition) {
-            MemoryMatchOperands::Words(format, relation, left, right) => {
-                use CompareRelation::*;
-                let reversed = match relation {
-                    Equal => Equal,
-                    LessThan => GreaterThan,
-                    LessEqual => GreaterEqual,
-                    GreaterThan => LessThan,
-                    GreaterEqual => LessEqual,
-                };
-                // Condition identity already ignores signedness for 32-bit
-                // equality; order comparisons retain their exact carrier.
-                OldConditionTerm::Compare {
-                    format,
-                    relation: reversed,
-                    left: Box::new(right.clone()),
-                    right: Box::new(left.clone()),
-                }
-            }
-            MemoryMatchOperands::Offsets(left, right) => OldConditionTerm::AddressOffsetEqual(
-                Box::new(right.clone()),
-                Box::new(left.clone()),
-            ),
-            MemoryMatchOperands::Exact => unreachable!("exact-only kinds returned above"),
-        };
-        if lookup(symmetric.clone()) {
-            return Some(true);
+        if lookup(relation, left, right) {
+            return true;
         }
-        // Predicate truth is maintained with the equality classes. Asking
-        // that index does not enumerate the operands' alternative spellings.
-        let atom_order = matches!(memory_match_operands(condition),
-            MemoryMatchOperands::Words(_, relation, left, right)
-                if relation != CompareRelation::Equal && scalar_atom(left) && scalar_atom(right));
-        if atom_order
-            && (self.equality_graph.knows_condition(condition, value)
-                || self.equality_graph.knows_condition(&symmetric, value))
+        use CompareRelation::*;
+        let reversed = match relation {
+            Equal => Equal,
+            LessThan => GreaterThan,
+            LessEqual => GreaterEqual,
+            GreaterThan => LessThan,
+            GreaterEqual => LessEqual,
+        };
+        if lookup(reversed, right, left) {
+            return true;
+        }
+        if atomic
+            && relation != Equal
+            && (self
+                .equality_graph
+                .knows_machine_order(format, relation, left, right, value)
+                || self
+                    .equality_graph
+                    .knows_machine_order(format, reversed, right, left, value))
         {
-            return Some(true);
+            return true;
         }
-        let key = crate::kernel::assumptions::condition_match_key(condition)?;
-        crate::instrumentation::record_deterministic_work(1);
-        // A shape bucket is not an explicit premise list. Only its unique
-        // source can be checked implicitly; an ambiguous bucket needs a
-        // selected premise. Keep the memory matcher's state checks.
-        Some(
-            self.condition_facts_by_sides
-                .get(&key)
-                .is_some_and(|facts| {
-                    facts.len() == 1
-                        && facts.iter().any(|(fact, fact_value)| {
-                            crate::instrumentation::record_deterministic_work(1);
-                            *fact_value == value
-                                && self.condition_matches_after_memory_resolution(
-                                    fact.0.old_form(),
-                                    condition,
-                                )
-                        })
-                }),
+        let key =
+            crate::kernel::assumptions::word_comparison_match_key(format, relation, left, right);
+        self.singleton_memory_match(
+            &key,
+            MemoryMatchOperands::Words(format, relation, left, right),
+            value,
         )
+    }
+
+    fn singleton_memory_match(
+        &self,
+        key: &crate::kernel::primitives::ConditionMatchKey,
+        target: MemoryMatchOperands<'_>,
+        value: bool,
+    ) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        // Only a unique spelling in the shape bucket supplies an implicit
+        // candidate. Check the candidate against the selected memory states.
+        self.condition_facts_by_sides.get(key).is_some_and(|facts| {
+            facts.len() == 1
+                && facts.iter().any(|(fact, truth)| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    *truth == value
+                        && self
+                            .memory_operands_match(memory_match_operands(fact.0.old_form()), target)
+                })
+        })
     }
 
     pub(in crate::kernel) fn has_anchored_bitvector_equality_fact_for_memory_resolution(
@@ -206,8 +234,16 @@ impl PureFactContext {
         if fact == target {
             return true;
         }
+        self.memory_operands_match(memory_match_operands(fact), memory_match_operands(target))
+    }
+
+    fn memory_operands_match(
+        &self,
+        fact: MemoryMatchOperands<'_>,
+        target: MemoryMatchOperands<'_>,
+    ) -> bool {
         use MemoryMatchOperands::{Exact, Offsets, Words};
-        match (memory_match_operands(fact), memory_match_operands(target)) {
+        match (fact, target) {
             (
                 Words(_, CompareRelation::Equal, fl, fr),
                 Words(_, CompareRelation::Equal, tl, tr),

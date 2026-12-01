@@ -158,7 +158,8 @@ impl Contradictions {
             }
             return;
         }
-        let written = condition.old_form();
+        let written = condition.written_for_condition_match();
+        let written = written.as_ref();
         // Sorted comparison operands are local index keys. Importing that
         // synthesized spelling could populate another producer's output cache.
         self.adjust_polarity(
