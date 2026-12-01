@@ -64,7 +64,7 @@ fn loaded_fact_of_format(
         Proposition::Implies(
             Box::new(Proposition::condition_is(guard, true)),
             Box::new(Proposition::condition_is(
-                OldConditionTerm::equal(read, OldMachineTerm::constant(0)),
+                StoredConditionTerm::int32_equal(read, OldMachineTerm::constant(0)),
                 true,
             )),
         ),

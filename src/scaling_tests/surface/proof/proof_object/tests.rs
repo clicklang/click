@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::kernel::CompareRelation;
+use crate::kernel::StoredConditionTerm;
 use crate::kernel::binary_node;
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 
@@ -2864,7 +2865,7 @@ fn retained_conditional_premise_spelling_does_not_search_state_history() {
     let b = OldMachineTerm::Variable(Variable(8_179_901));
     let result = OldMachineTerm::Variable(Variable(8_179_902));
     let conditional = OldMachineTerm::If {
-        condition: OldConditionTerm::unsigned_less_equal(a.clone(), b.clone()),
+        condition: StoredConditionTerm::unsigned_less_equal(a.clone(), b.clone()),
         then_term: Box::new(a.clone()),
         else_term: Box::new(b.clone()),
     };

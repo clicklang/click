@@ -4931,25 +4931,76 @@ fn charon_struct_local_drop_needs_the_resource_its_glue_consumes() {
     );
 }
 
-/// A box moves into and out of a function by value; a reference to one,
-/// or to an option of one, is refused at import.
+const BORROWED_BOX_SIDECAR: &str =
+    include_str!("../design/charon-trial/borrowed-boxes/borrowed.click");
+
+// A reference to a box points at the box's address: a sidecar reads the
+// struct the box holds as `b.value`, a callee reads and writes it through
+// `&Box<R>` and `&mut Box<R>`, and a caller lends its own box. A reference
+// to an option of a box is the box's address or null: storing `None` or a
+// new box through it drops the box it held.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: 1.3s in the parallel gate"]
-fn charon_references_to_boxes_are_refused() {
-    for source in [
-        "pub struct Cell { value: u32 }\npub fn read(b: &Box<Cell>) -> u32 { b.value }\n",
-        "pub struct Cell { value: u32 }\npub fn clear(o: &mut Option<Box<Cell>>) { *o = None; }\n",
+#[ignore = "nightly: Rust box borrow fixture"]
+fn charon_borrowed_boxes_read_and_write_through_the_box() {
+    let p = Project::from_fixture("design/charon-trial/borrowed-boxes");
+    fs::write(p.root.join("borrow.click"), BORROWED_BOX_SIDECAR).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(BORROWED_BOX_SIDECAR, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    for (before, after, expected) in [
+        (
+            "    ensures result == b.value;",
+            "    ensures result == b.value + 1u32;",
+            "borrowed_boxes::read.ensures_0",
+        ),
+        (
+            "    ensures b.value == old(b.value) + 1u32;",
+            "    ensures b.value == old(b.value) + 2u32;",
+            "borrowed_boxes::bump.ensures_0",
+        ),
+        (
+            "    ensures result == x + 1u32;",
+            "    ensures result == x;",
+            "borrowed_boxes::owner.ensures_0",
+        ),
+        (
+            "    ensures *o == Option<Box<borrowed_boxes::Cell>>::None;",
+            "    ensures *o != 0;",
+            "borrowed_boxes::clear.ensures_0",
+        ),
+        (
+            "    ensures o.value == x;",
+            "    ensures o.value == x + 1u32;",
+            "borrowed_boxes::set.ensures_1",
+        ),
     ] {
-        let p = Project::new(source);
-        let error = p
-            .refresh()
-            .expect_err("a reference to a box must be refused");
-        assert!(
-            error.contains("reference to a box parameter or result"),
-            "{error}"
-        );
+        assert!(BORROWED_BOX_SIDECAR.contains(before), "{before}");
+        let invalid = BORROWED_BOX_SIDECAR.replacen(before, after, 1);
+        let error = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
+            .err()
+            .expect("a claim the borrowed-box program does not meet must fail");
+        let rendered = format!("{error:?} {error}");
+        let rendered = click::languages::rust::names::display_rust_names(&rendered);
+        assert!(rendered.contains(expected), "{rendered}");
     }
+    // `clear` frees the box it held: it must consume the option's resource.
+    let kept = BORROWED_BOX_SIDECAR.replacen(
+        "    owns *o;\n    consumes Option<Box<borrowed_boxes::Cell>>(*o);\n    ensures *o == Option",
+        "    owns *o;\n    ensures *o == Option",
+        1,
+    );
+    assert_ne!(kept, BORROWED_BOX_SIDECAR);
+    assert!(
+        ProgramVerificationSession::new_program_prepared(&kept, &prepared).is_err(),
+        "a free of a box the callee does not own must be refused"
+    );
+    // `bump` writes the field: viewing it is not enough.
+    let viewed = BORROWED_BOX_SIDECAR.replacen("    owns b.value;", "    views b.value;", 1);
+    assert!(
+        ProgramVerificationSession::new_program_prepared(&viewed, &prepared).is_err(),
+        "a write through a viewed field must be refused"
+    );
 }
 
 #[cfg(not(feature = "fast-gate"))]

@@ -17,7 +17,7 @@ fn quantified_single_match_does_not_check_the_whole_alpha_bucket() {
                 Variable(2),
                 Sort::ProgramInt32,
                 Proposition::condition_is(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(Variable(1)),
                         OldMachineTerm::Variable(Variable(2)),
                     ),
@@ -55,7 +55,7 @@ fn quantified_single_match_does_not_check_the_whole_alpha_bucket() {
 fn quantified_nested_matching_work_is_linear_and_context_indexed() {
     let nested = |depth: usize, base: u64| {
         let mut p = Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::Variable(Variable(base)),
                 OldMachineTerm::constant(0),
             ),
@@ -90,7 +90,7 @@ fn quantified_nested_matching_work_is_linear_and_context_indexed() {
                 Variable(9000),
                 Sort::ProgramInt32,
                 Proposition::condition_is(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(Variable(9000)),
                         OldMachineTerm::constant(index as u32 + 1),
                     ),

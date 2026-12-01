@@ -124,11 +124,11 @@ fn bounded_symbolic_tag_lookup_ignores_unrelated_facts() {
         let pointer = Address::symbolic(Variable(980_022));
         let mut context = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(0u32.into(), tag.clone()),
+                StoredConditionTerm::signed_less_equal(0u32.into(), tag.clone()),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(tag.clone(), 1u32.into()),
+                StoredConditionTerm::signed_less_equal(tag.clone(), 1u32.into()),
                 true,
             )
             .assume_condition_field(OldConditionTerm::pointer_aligned(pointer.clone(), 8), true);

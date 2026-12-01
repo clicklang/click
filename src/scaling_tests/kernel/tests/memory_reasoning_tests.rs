@@ -165,7 +165,7 @@ fn memory_range_endpoint_graph_matching_scales_without_fact_index() {
         let mut assumptions = PureFactContext::new();
         for index in 0..size {
             assumptions = assumptions.assume_condition_field(
-                OldConditionTerm::equal(variable(index), variable(index + 1)),
+                StoredConditionTerm::int32_equal(variable(index), variable(index + 1)),
                 true,
             );
         }
@@ -511,7 +511,7 @@ fn shifted_constant_view_spans_match_without_ambient_search() {
             let mut context = PureFactContext::new().assume_proposition(source(bytes.clone()));
             for offset in 0..size {
                 context = context.assume_condition_field(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(Variable(9_319_100 + offset)),
                         OldMachineTerm::constant(offset as u32),
                     ),
@@ -591,7 +591,7 @@ fn bounded_unsigned_native_indices_project_only_with_full_width_evidence() {
     assert_eq!(project(&bounded), None);
     let equal_only = PureFactContext::new().assume_condition_field(equality.clone(), true);
     assert_eq!(project(&equal_only), None);
-    let low_bound = OldConditionTerm::signed_less_equal(
+    let low_bound = StoredConditionTerm::signed_less_equal(
         projected.clone(),
         OldMachineTerm::constant(1_073_741_822),
     );

@@ -204,7 +204,7 @@ fn wide_storage_symbolic_load_requires_full_span_and_local_initialization() {
 fn wide_storage_frame_transport_uses_all_sixteen_bytes() {
     let before = SymbolicMemory::new().with_block("local:wide-storage", 48);
     let condition = |memory: &SymbolicMemory| {
-        OldConditionTerm::equal(
+        StoredConditionTerm::int32_equal(
             OldMachineTerm::read_named(
                 ProgramPoint::at(&(intern_memory(memory.clone()))),
                 Box::new(address(0)),

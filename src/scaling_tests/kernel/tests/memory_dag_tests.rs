@@ -119,7 +119,7 @@ fn checked_order_store_crossing_ignores_unrelated_order_facts() {
             let mut context = PureFactContext::new();
             for unrelated in 0..size {
                 context = context.assume_condition_field(
-                    OldConditionTerm::signed_less_than(
+                    StoredConditionTerm::signed_less_than(
                         OldMachineTerm::Variable(Variable(93_000_000 + unrelated * 2)),
                         OldMachineTerm::Variable(Variable(93_000_000 + unrelated * 2 + 1)),
                     ),
@@ -127,7 +127,7 @@ fn checked_order_store_crossing_ignores_unrelated_order_facts() {
                 );
             }
             let context = context
-                .assume_condition_field(OldConditionTerm::signed_less_than(index, length), true);
+                .assume_condition_field(StoredConditionTerm::signed_less_than(index, length), true);
             let base = SymbolicMemory::new().with_block(format!("arg-memory-{size}"), 64);
             let separated = base.clone().store_with_context(written, int32(7), &context);
             let load = |memory: &SymbolicMemory| {
@@ -376,7 +376,7 @@ fn named_state_alias_equality_does_not_depend_on_sibling_observation_origins() {
             .assume_condition_field(second.clone(), true);
         for index in 0..unrelated {
             assumptions = assumptions.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(978_100 + index)),
                     OldMachineTerm::constant(index as u32),
                 ),
@@ -1138,13 +1138,13 @@ fn preliminary_byte_gap_uses_only_stated_endpoint_order() {
     };
     let left = at(&left_index);
     let right = at(&right_index);
-    let order = OldConditionTerm::signed_less_than(left_index.clone(), right_index.clone());
+    let order = StoredConditionTerm::signed_less_than(left_index.clone(), right_index.clone());
     let mut baseline_work = None;
     for size in [0u64, 16, 64, 256] {
         let mut context = PureFactContext::new();
         for extra in 0..size {
             context = context.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(97_400 + extra)),
                     (extra as u32).into(),
                 ),
@@ -1154,11 +1154,11 @@ fn preliminary_byte_gap_uses_only_stated_endpoint_order() {
         let ordered = context.clone().assume_condition_field(order.clone(), true);
         let reversed = context.clone().assume_condition_field(order.clone(), false);
         let first_edge = Proposition::condition_is(
-            OldConditionTerm::signed_less_than(left_index.clone(), middle.clone()),
+            StoredConditionTerm::signed_less_than(left_index.clone(), middle.clone()),
             true,
         );
         let second_edge = Proposition::condition_is(
-            OldConditionTerm::signed_less_equal(middle.clone(), right_index.clone()),
+            StoredConditionTerm::signed_less_equal(middle.clone(), right_index.clone()),
             true,
         );
         let chained = context

@@ -162,7 +162,7 @@ fn preservation_scalar_names_do_not_walk_prior_memory_history() {
                 // A one-byte separation must not preserve a four-byte read,
                 // even when both read types are present at the same address.
                 let wider = Proposition::condition_is(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         integer_bits(tests::observe_point(&after, &address, ProgramType::Int32))
                             .unwrap(),
                         integer_bits(tests::observe_point(&before, &address, ProgramType::Int32))

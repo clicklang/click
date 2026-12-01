@@ -1,9 +1,8 @@
-# A proof `match` whose arms end in different states does not rejoin
+# Continuing after a terminal match requires an interface
 
-The `Neg` arm unfolds the cell and leaves it open; the `Pos` arm does not. The
-arms end at the same program point but hold different resources, so there is
-no one state to continue from. Tactics written after a `match` are checked
-once, so this is refused instead of running them once per arm.
+The proof writes a shared `step()` after a bare match. A bare match requires
+each constructor arm to finish the proof, so the checker points to the match
+and asks for an interface or for the suffix to be written in the arms.
 
 ```c filename=proof_match_arms_must_rejoin.c
 struct cell { int32 value; };
@@ -57,5 +56,5 @@ int32 peek(struct cell* node) {
 ```
 
 ```expect
-fail: the arms of this proof `match` do not rejoin
+fail: a proof `match` without `ensuring` finishes its proof in each arm
 ```

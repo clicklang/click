@@ -29,6 +29,10 @@ impl<'a> WrittenFactKey<'a> {
 }
 
 impl StoredConditionTerm {
+    pub(in crate::kernel) fn matches_written_condition(&self, written: &OldConditionTerm) -> bool {
+        self.with_written_key(|key| key.compare(WrittenFactKey::native(written)).is_eq())
+    }
+
     fn with_written_key<R>(&self, read: impl FnOnce(WrittenFactKey<'_>) -> R) -> R {
         let root = match &self.0 {
             StoredCondition::Input(input) => return read(WrittenFactKey::native(input)),
@@ -93,6 +97,43 @@ impl ConditionFacts {
     ) -> Option<Proposition> {
         let (source, value) = self.0.get_key_value(&WrittenConditionKey(query.clone()))?;
         (*value == truth).then(|| Proposition::ConditionIs(source.0.clone(), truth))
+    }
+
+    fn atomic_fact(&self, identity: ConditionIdentity<'_>) -> Option<(&StoredConditionTerm, bool)> {
+        let query = WrittenFactKey::Atomic(identity);
+        self.0
+            .get_key_value_by(|stored| stored.0.with_written_key(|key| query.compare(key)))
+            .map(|(source, truth)| (&source.0, *truth))
+    }
+
+    pub(in crate::kernel) fn written_comparison_fact(
+        &self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        left: &OldMachineTerm,
+        right: &OldMachineTerm,
+    ) -> Option<(&StoredConditionTerm, bool)> {
+        self.atomic_fact(ConditionIdentity::comparison(format, relation, left, right))
+    }
+
+    /// Probe the fact a signed word order constructor would spell, including its closed result.
+    pub(in crate::kernel) fn signed_word_order_fact(
+        &self,
+        relation: CompareRelation,
+        left: &OldMachineTerm,
+        right: &OldMachineTerm,
+    ) -> Option<(&StoredConditionTerm, bool)> {
+        let normalized_literal = |term: &OldMachineTerm| {
+            matches!(term, crate::kernel::uint32_constant!(_)).then(|| term.clone().into_word32())
+        };
+        let (a, b) = (normalized_literal(left), normalized_literal(right));
+        let (left, right) = (a.as_ref().unwrap_or(left), b.as_ref().unwrap_or(right));
+        if let (Some(a), Some(b)) = (left.as_const(), right.as_const()) {
+            return self.atomic_fact(ConditionIdentity::Constant(
+                relation.holds(a as i32, b as i32),
+            ));
+        }
+        self.written_comparison_fact(MachineIntegerType::Int32, relation, left, right)
     }
 
     pub(super) fn get_atomic(&self, key: ConditionIdentity<'_>) -> Option<bool> {

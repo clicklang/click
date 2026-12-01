@@ -936,7 +936,7 @@ mod tests {
         let cell = Address::symbolic(Variable(1021001));
         let assumptions = PureFactContext::new();
         let memory = SymbolicMemory::new();
-        let native = memory.symbolic_pointer_load(None, &cell, ProgramType::Int32Pointer);
+        let native = memory.symbolic_pointer_load_here(&cell, ProgramType::Int32Pointer);
         let ProgramValue::Pointer(pointer) = &native else {
             unreachable!()
         };
@@ -1295,8 +1295,8 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let word = OldMachineTerm::Variable(Variable(998272));
         let tag = OldMachineTerm::Variable(Variable(998273));
-        let lower = OldConditionTerm::signed_less_equal(0u32.into(), tag.clone());
-        let upper = OldConditionTerm::signed_less_equal(tag.clone(), 1u32.into());
+        let lower = StoredConditionTerm::signed_less_equal(0u32.into(), tag.clone());
+        let upper = StoredConditionTerm::signed_less_equal(tag.clone(), 1u32.into());
         let empty = PureFactContext::new();
         let nonnegative = empty.clone().assume_condition_field(lower, true);
         let bounded = nonnegative
@@ -1479,8 +1479,10 @@ mod tests {
     fn retained_rust_shift_discharges_only_established_count_domains() {
         let _session = crate::kernel::VerificationSession::enter();
         let count = OldMachineTerm::Variable(Variable(998302));
-        let bound =
-            OldConditionTerm::unsigned_less_than(count.clone(), OldMachineTerm::uint32_constant(8));
+        let bound = StoredConditionTerm::unsigned_less_than(
+            count.clone(),
+            OldMachineTerm::uint32_constant(8),
+        );
         let expression = ProgramExpression::RustShiftLeft(
             Box::new(ProgramExpression::Value(ProgramValue::Int8(
                 OldMachineTerm::Variable(Variable(998303)),
@@ -1969,11 +1971,9 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let source_memory = SymbolicMemory::new();
         let source_address = Address::symbolic(Variable(1027900));
-        let read = ExecutionValue::retain_native(source_memory.symbolic_pointer_load(
-            None,
-            &source_address,
-            ProgramType::Int32Pointer,
-        ));
+        let read = ExecutionValue::retain_native(
+            source_memory.symbolic_pointer_load_here(&source_address, ProgramType::Int32Pointer),
+        );
         let read_root = read.shared().unwrap().clone();
         let call_root = KernelTerm::shared_pointer_call(
             KernelTerm::checked_call(

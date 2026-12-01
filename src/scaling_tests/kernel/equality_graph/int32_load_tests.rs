@@ -140,11 +140,9 @@ fn nested_named_pointer_reads_ignore_unrelated_definitions() {
         let _session = crate::kernel::VerificationSession::enter();
         let memory = memory();
         for index in 0..size {
-            memory.memory().symbolic_pointer_load(
-                None,
-                &address(950_000 + index),
-                ProgramType::Int32Pointer,
-            );
+            memory
+                .memory()
+                .symbolic_pointer_load_here(&address(950_000 + index), ProgramType::Int32Pointer);
         }
         let field = address(940_061);
         let arena = Address::symbolic(Variable(940_062));
@@ -183,7 +181,7 @@ fn zero_index_read_condition_ignores_unrelated_read_predicates() {
             let left = load(&memory, &address(950_000 + 2 * index), 4);
             let right = load(&memory, &address(950_001 + 2 * index), 4);
             context = context
-                .assume_condition_field(OldConditionTerm::signed_less_than(left, right), true);
+                .assume_condition_field(StoredConditionTerm::signed_less_than(left, right), true);
         }
         let base = address(960_000);
         let index = var(960_001);
@@ -195,13 +193,13 @@ fn zero_index_read_condition_ignores_unrelated_read_predicates() {
             4,
         );
         context = context.assume_condition_field(
-            OldConditionTerm::signed_less_than(next.clone(), indexed),
+            StoredConditionTerm::signed_less_than(next.clone(), indexed),
             true,
         );
-        let target = OldConditionTerm::signed_less_than(next, direct);
+        let target = StoredConditionTerm::signed_less_than(next, direct);
         let (answer, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let context =
-                context.assume_condition_field(OldConditionTerm::equal(index, 0u32.into()), true);
+            let context = context
+                .assume_condition_field(StoredConditionTerm::int32_equal(index, 0u32.into()), true);
             crate::kernel::reasoning::decide_stored_with_facts(
                 &context,
                 &ExecutionFacts::new(),

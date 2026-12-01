@@ -1,45 +1,61 @@
 //! Overflow conditions retain their written format and numeric operands.
 use super::*;
-fn literal_overflow(
-    format: MachineIntegerType,
-    operation: OverflowOperation,
-    left: &KernelMachineLiteral,
-    right: &KernelMachineLiteral,
-) -> Option<bool> {
-    use MachineIntegerType as Ty;
-    use OverflowOperation as Op;
-    if let Some(arithmetic) = crate::kernel::machine_integer::Operation::from_overflow(operation) {
-        if format == Ty::Int32 && operation == Op::Subtract && right.word32() == Some(0) {
-            return Some(false);
+impl KernelMachineLiteral {
+    pub(in crate::kernel) fn overflows(
+        &self,
+        format: MachineIntegerType,
+        operation: OverflowOperation,
+        right: &Self,
+    ) -> Option<bool> {
+        use MachineIntegerType as Ty;
+        use OverflowOperation as Op;
+        if let Some(arithmetic) =
+            crate::kernel::machine_integer::Operation::from_overflow(operation)
+        {
+            if format == Ty::Int32 && operation == Op::Subtract && right.word32() == Some(0) {
+                return Some(false);
+            }
+            if format == Ty::Int32 {
+                use crate::kernel::machine_integer::Operation;
+                let a = self.word32()? as i32;
+                let b = right.word32()? as i32;
+                return Some(match arithmetic {
+                    Operation::Add => a.overflowing_add(b).1,
+                    Operation::Subtract => a.overflowing_sub(b).1,
+                    Operation::Multiply => a.overflowing_mul(b).1,
+                });
+            }
+            // Signed 64-bit arithmetic also accepts an unsigned literal's bits.
+            let (a, b) = if format == Ty::Int64 {
+                (self.signed64()?.into(), right.signed64()?.into())
+            } else {
+                (
+                    self.constant_at(format)?.to_integer(),
+                    right.constant_at(format)?.to_integer(),
+                )
+            };
+            return Some(arithmetic.overflows(format, a, b));
         }
-        // Signed 64-bit arithmetic also accepts an unsigned literal's bits.
-        let (a, b) = if format == Ty::Int64 {
-            (left.signed64()?.into(), right.signed64()?.into())
-        } else {
-            (
-                left.constant_at(format)?.to_integer(),
-                right.constant_at(format)?.to_integer(),
-            )
-        };
-        return Some(arithmetic.overflows(format, a, b));
-    }
-    match (format, operation) {
-        (Ty::Int32, Op::Divide) => {
-            Some((left.word32()?, right.word32()?) == (i32::MIN as u32, u32::MAX))
+        match (format, operation) {
+            (Ty::Int32, Op::Divide) => {
+                Some((self.word32()?, right.word32()?) == (i32::MIN as u32, u32::MAX))
+            }
+            (Ty::Int64, Op::Divide) => {
+                Some(self.signed64()?.checked_div(right.signed64()?).is_none())
+            }
+            (Ty::Int32, Op::ShiftLeft) => {
+                crate::kernel::primitives::term_operations::signed_shift_left_overflows_const(
+                    self.word32()?,
+                    right.word32()?,
+                )
+            }
+            (Ty::Int64, Op::ShiftLeft) => Some(
+                MachineBinaryOp::ShiftLeft
+                    .evaluate_int64(self.signed64()?, i64::from(right.shift_count()?))
+                    .is_none(),
+            ),
+            _ => None,
         }
-        (Ty::Int64, Op::Divide) => Some(left.signed64()?.checked_div(right.signed64()?).is_none()),
-        (Ty::Int32, Op::ShiftLeft) => {
-            crate::kernel::primitives::term_operations::signed_shift_left_overflows_const(
-                left.word32()?,
-                right.word32()?,
-            )
-        }
-        (Ty::Int64, Op::ShiftLeft) => Some(
-            MachineBinaryOp::ShiftLeft
-                .evaluate_int64(left.signed64()?, i64::from(right.shift_count()?))
-                .is_none(),
-        ),
-        _ => None,
     }
 }
 impl KernelTerm {
@@ -64,7 +80,7 @@ impl KernelTerm {
     ) -> Self {
         let literals = arguments.each_ref().map(Self::machine_literal);
         if let [Some(left), Some(right)] = &literals {
-            if let Some(value) = literal_overflow(format, operation, left, right) {
+            if let Some(value) = left.overflows(format, operation, right) {
                 return Self::boolean_literal(value);
             }
             let operands = [left, right].map(|literal| literal.guard_operand(format));
@@ -145,7 +161,7 @@ mod tests {
         values
     }
     #[test]
-    fn overflow_conditions_preserve_native_constructor_and_raw_shape() {
+    fn overflow_conditions_agree_for_stored_and_imported_operands() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in crate::kernel::machine_integer::FORMATS {
             for operation in operations() {
@@ -169,7 +185,7 @@ mod tests {
                             KernelTermImport::default().machine(format, b),
                         ];
                         let actual = KernelTerm::boolean_overflow(format, operation, args);
-                        let expected = OldConditionTerm::machine_overflows(
+                        let expected = StoredConditionTerm::machine_overflows(
                             format,
                             operation,
                             a.clone(),
@@ -185,6 +201,45 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn signed_division_guards_preserve_each_widths_zero_divisor_rule() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for (format, left, right, expected) in [
+            (
+                MachineIntegerType::Int32,
+                OldMachineTerm::constant(1),
+                OldMachineTerm::constant(0),
+                false,
+            ),
+            (
+                MachineIntegerType::Int64,
+                OldMachineTerm::int64_constant(1),
+                OldMachineTerm::int64_constant(0),
+                true,
+            ),
+            (
+                MachineIntegerType::Int32,
+                OldMachineTerm::constant(i32::MIN as u32),
+                OldMachineTerm::constant(u32::MAX),
+                true,
+            ),
+            (
+                MachineIntegerType::Int64,
+                OldMachineTerm::int64_constant(i64::MIN),
+                OldMachineTerm::int64_constant(-1),
+                true,
+            ),
+        ] {
+            let guard = StoredConditionTerm::machine_overflows(
+                format,
+                OverflowOperation::Divide,
+                left,
+                right,
+            );
+            assert_eq!(guard.producer_view().constant(), Some(expected));
+        }
+    }
+
     #[test]
     fn retained_literal_guards_match_imported_guards() {
         use MachineIntegerType as Ty;
@@ -213,7 +268,7 @@ mod tests {
             let args = [retained, KernelTermImport::default().machine(format, &b)];
             for op in operations() {
                 let expected =
-                    OldConditionTerm::machine_overflows(format, op, a.clone(), b.clone());
+                    StoredConditionTerm::machine_overflows(format, op, a.clone(), b.clone());
                 assert_eq!(
                     KernelTerm::boolean_overflow(format, op, args.clone()),
                     expected.kernel_operand(),

@@ -147,6 +147,13 @@ impl<'a> BooleanOperandView<'a> {
         Ok(())
     }
 
+    pub(in crate::kernel) fn reflexive_machine_comparison(self) -> Option<bool> {
+        let (_, relation, [left, right]) = self.comparison()?;
+        crate::kernel::machine_operand_syntax_cmp(left, right)
+            .is_eq()
+            .then(|| relation.holds(0, 0))
+    }
+
     /// Exact native Boolean identity, without exporting connective trees or
     /// primitive comparison operands. Load authority is never consulted here.
     pub(crate) fn syntax_equal(self, other: Self) -> bool {
@@ -437,7 +444,10 @@ impl<'a> BooleanOperandView<'a> {
         let Self::Shared(root) = self else {
             unreachable!()
         };
-        std::borrow::Cow::Owned(KernelTermExport::condition(root).expect("Boolean operand"))
+        std::borrow::Cow::Owned(
+            root.shallow_written_order()
+                .unwrap_or_else(|| KernelTermExport::condition(root).expect("Boolean operand")),
+        )
     }
 
     /// Select an atomic predicate with the spelling of its enclosing field.
@@ -583,12 +593,7 @@ impl<'a> BooleanOperandView<'a> {
                 } => Some((
                     *format,
                     *operation,
-                    arguments.each_ref().map(|argument| match argument.node() {
-                        KernelTermNode::WrittenMachine(input) => {
-                            MachineOperandView::Old(input.value())
-                        }
-                        _ => MachineOperandView::Shared(argument),
-                    }),
+                    arguments.each_ref().map(written_predicate_operand),
                 )),
                 _ => None,
             },
@@ -625,7 +630,7 @@ impl<'a> BooleanOperandView<'a> {
                 } => Some((
                     *format,
                     *relation,
-                    arguments.each_ref().map(MachineOperandView::Shared),
+                    arguments.each_ref().map(written_predicate_operand),
                 )),
                 _ => None,
             },
@@ -644,6 +649,13 @@ impl<'a> BooleanOperandView<'a> {
             )),
             _ => None,
         }
+    }
+}
+
+fn written_predicate_operand(root: &KernelTerm) -> MachineOperandView<'_> {
+    match root.node() {
+        KernelTermNode::WrittenMachine(input) => MachineOperandView::Old(input.value()),
+        _ => MachineOperandView::Shared(root),
     }
 }
 
@@ -860,8 +872,8 @@ impl KernelTermExport {
             } => Old::Overflows {
                 format: *format,
                 op: *operation,
-                left: Box::new(Self::machine(&arguments[0])?),
-                right: Box::new(Self::machine(&arguments[1])?),
+                left: Box::new(Self::condition_machine_operand(&arguments[0])?),
+                right: Box::new(Self::condition_machine_operand(&arguments[1])?),
             },
             Node::PointerEqual(pair) => {
                 let [a, b] = pair.arguments();
@@ -906,6 +918,9 @@ impl KernelTermExport {
     ) -> Result<OldMachineTerm, &'static str> {
         // Fixed-size atoms have their exact written form already. Only a
         // compound guard operand needs the remaining Boolean export boundary.
+        if let Some(written) = term.retained_machine_input() {
+            return Ok(written.clone());
+        }
         if let Some(atom) = term.written_machine_atom() {
             return Ok(atom);
         }

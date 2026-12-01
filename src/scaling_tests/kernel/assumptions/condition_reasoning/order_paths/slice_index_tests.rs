@@ -240,7 +240,7 @@ fn uint64_slice_index_transport_is_sound_and_ignores_unrelated_bounds() {
     let length = OldMachineTerm::Variable(Variable(991002));
     let index_word = OldMachineTerm::uint32_from_64(index.clone());
     let length_word = OldMachineTerm::uint32_from_64(length.clone());
-    let goal = OldConditionTerm::signed_less_than(index_word.clone(), length_word);
+    let goal = StoredConditionTerm::signed_less_than(index_word.clone(), length_word);
     let mut work = Vec::new();
     for size in [8, 32, 128] {
         let mut context = PureFactContext::new();
@@ -272,7 +272,7 @@ fn uint64_slice_index_transport_is_sound_and_ignores_unrelated_bounds() {
             );
             assert_eq!(
                 context.decide_small_uint64_index_order(
-                    OldConditionTerm::signed_less_equal(
+                    StoredConditionTerm::signed_less_equal(
                         OldMachineTerm::constant(0),
                         index_word.clone()
                     )
@@ -407,15 +407,15 @@ fn signed_order_views_preserve_native_answers_without_exporting() {
         PureFactContext::new(),
         PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(0.into(), x.clone()),
+                StoredConditionTerm::signed_less_equal(0.into(), x.clone()),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(x.clone(), 10.into()),
+                StoredConditionTerm::signed_less_equal(x.clone(), 10.into()),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_than(x.clone(), y.clone()),
+                StoredConditionTerm::signed_less_than(x.clone(), y.clone()),
                 true,
             ),
     ];
@@ -487,7 +487,7 @@ fn signed_order_rules_keep_growing_shared_prefixes() {
                 );
                 let operand = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(Variable(996720 + index)),
                         7.into(),
                     ),
@@ -534,11 +534,11 @@ fn unsigned_order_views_preserve_native_answers_and_polarity() {
     let sum = OldMachineTerm::add_at(MachineIntegerType::UInt32, x.clone(), 1.into());
     let facts = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::unsigned_greater_than(y.clone(), sum.clone()),
+            StoredConditionTerm::unsigned_greater_than(y.clone(), sum.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::unsigned_greater_than(x.clone(), y.clone()),
+            StoredConditionTerm::unsigned_greater_than(x.clone(), y.clone()),
             false,
         );
     let values = [x, sum, y, 0.into(), OldMachineTerm::constant(u32::MAX)];
@@ -584,7 +584,7 @@ fn shared_successor_transport_uses_ordinary_dispatch_without_export() {
     let x = OldMachineTerm::Variable(Variable(996781));
     let y = OldMachineTerm::Variable(Variable(996782));
     let facts = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::signed_less_than(x.clone(), y.clone()),
+        StoredConditionTerm::signed_less_than(x.clone(), y.clone()),
         true,
     );
     let successor = OldMachineTerm::add(x, 1.into());
@@ -636,7 +636,7 @@ fn range_membership_retains_shared_order_path_sources() {
                     SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap(),
                 );
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::signed_less_equal(0u32.into(), x.clone()),
+                    StoredConditionTerm::signed_less_equal(0u32.into(), x.clone()),
                     true,
                 );
                 let parent = facts.clone();

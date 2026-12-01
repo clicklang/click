@@ -84,8 +84,8 @@ fn symbolic_pointer_loads_record_their_site_and_are_the_same_values() {
     let (memory, site) = site();
     let ty = ProgramType::Int32Pointer;
     let at = cell(1_207_031);
-    let sited = pointer(memory.symbolic_pointer_load(Some(&site), &at, ty));
-    let bare = pointer(memory.symbolic_pointer_load(None, &at, ty));
+    let sited = pointer(memory.symbolic_pointer_load(&site, &at, ty));
+    let bare = pointer(memory.symbolic_pointer_load_here(&at, ty));
     same_load(sited.address(), bare.address(), &site);
     same_load(sited.provenance(), bare.provenance(), &site);
     assert_eq!(sited, bare);

@@ -6760,7 +6760,7 @@ fn run_slot_named_by_load_variable(
             run.element_width(),
             run.element_type(),
             run.count(),
-            run.source_point().clone(),
+            run.reading_source().clone(),
             crate::kernel::primitives::RunValueMode::Load,
             run.holes().clone(),
         );

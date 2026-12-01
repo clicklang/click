@@ -5046,6 +5046,51 @@ trait bags::Bag<T> { function last(self) -> T; fn insert(&mut self, x: T) { ensu
     }
 }
 
+/// A reference to a box is a `struct S**`: in a Rust sidecar `*b` is the
+/// box's address and `b.value` reads the field of the struct the box holds,
+/// through one load of `b`, and prints back as written.
+#[test]
+fn a_rust_reference_to_a_box_reads_through_the_box() {
+    let parse = |source: &str| {
+        parser::parse_with_layouts_and_aggregate_objects(
+            source,
+            parser::ProgramLayouts {
+                struct_layouts: [(
+                    "__rust_q_I5_cells_I4_Cell".to_string(),
+                    crate::languages::interface::RecordLayout::from_explicit_fields(
+                        vec![(
+                            "value".into(),
+                            crate::languages::interface::InterfaceType::UInt32,
+                            0,
+                            4,
+                        )],
+                        4,
+                        4,
+                    )
+                    .unwrap(),
+                )]
+                .into(),
+                ..Default::default()
+            },
+        )
+    };
+    let rust = parse(
+        "verifying \"cells.rs\"; \
+        fn read(b: &Box<cells::Cell>) -> u32 { views *b; views b.value; \
+        ensures result == b.value; }",
+    )
+    .expect("a reference to a box parses");
+    let lowered =
+        |file: &crate::surface::ClickFile| format!("{:?}", file.function_blocks()[0].ensures());
+    let rust = lowered(&rust);
+    for read in [
+        "base: ProgramExpression(Variable(Named(\"b\")))",
+        "TypedLoad { pointer: Subobject { pointer: Load(Variable(Named(\"b\"))), width: 4 }, value_type: UInt32",
+    ] {
+        assert!(rust.contains(read), "{rust}");
+    }
+}
+
 /// A crate trait's `function`s are its object's fields: the object is a
 /// field-bearing abstract resource, a `&self` method's interface holds it and
 /// reads `size(self)` as its field, an implementation's method is stated on

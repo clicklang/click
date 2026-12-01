@@ -23,7 +23,7 @@ fn logical_cached_pointer_read_carries_its_current_cell_equation() {
         for i in 0..size {
             memory = memory.store(Address::symbolic(Variable(956_000 + i)), int32(7));
             context = context.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(958_000 + i)),
                     OldMachineTerm::constant(7),
                 ),
@@ -197,7 +197,7 @@ fn naming_a_load_after_a_call_is_flat_in_its_address_read_depth() {
         let read = |address: &Address| {
             let ProgramValue::Pointer(value) = canonicalized_symbolic_load_value_with_identity(
                 &base,
-                None,
+                ReadContext::at(&ProgramPoint::of_memory(&base)),
                 address,
                 ProgramType::Int32Pointer,
                 &mut Vec::new().into(),
@@ -286,7 +286,7 @@ fn pointer_read_observations_check_frames_scope_and_scaling() {
     let read = |memory: &SymbolicMemory, address: &Address, purpose| {
         let ProgramValue::Pointer(value) = canonicalized_symbolic_load_value_with_identity(
             memory,
-            None,
+            ReadContext::at(&ProgramPoint::of_memory(memory)),
             address,
             ProgramType::Int32Pointer,
             &mut Vec::new().into(),
@@ -521,7 +521,7 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
         let mut context = facts.clone();
         for index in 0..count {
             context = context.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(960_000 + index)),
                     OldMachineTerm::constant(index as u32),
                 ),
@@ -541,9 +541,10 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
         work[3] <= work[0] * 4 + 64,
         "ambient alias-equality scan: {work:?}"
     );
-    let retained = facts
-        .clone()
-        .assume_condition_field(OldConditionTerm::equal(right.clone(), 42u32.into()), true);
+    let retained = facts.clone().assume_condition_field(
+        StoredConditionTerm::int32_equal(right.clone(), 42u32.into()),
+        true,
+    );
     for value in [ProgramValue::Int32(7u32.into()), crate::kernel::uint8(7u32)] {
         let changed = memory.clone().store(field.clone(), value);
         let paths = evaluate_logical_memory_load_paths(
@@ -719,7 +720,7 @@ fn logical_read_alias_samples(sizes: &[u64]) -> Vec<(usize, usize)> {
             assert!(
                 context
                     .condition_facts
-                    .stored_value(&OldConditionTerm::equal(
+                    .stored_value(&StoredConditionTerm::int32_equal(
                         read.clone(),
                         OldMachineTerm::constant(7)
                     ))
@@ -1202,7 +1203,7 @@ fn cached_pointer_reads_retain_their_current_cell_identity() {
             .expect("an explicit complete-pointer frame across this fresh heap store");
             context = context.assume_proposition(equality);
             context = context.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(97_000 + index)),
                     OldMachineTerm::constant(7),
                 ),
@@ -1512,8 +1513,7 @@ fn cached_raw_pointer_names_ignore_unrelated_read_definitions() {
         let base = SymbolicMemory::new();
         let origin = intern_memory_ref(&base);
         for i in 0..size {
-            base.symbolic_pointer_load(
-                None,
+            base.symbolic_pointer_load_here(
                 &Address::symbolic(Variable(990_000 + i)),
                 ProgramType::Int32Pointer,
             );
@@ -1528,8 +1528,8 @@ fn cached_raw_pointer_names_ignore_unrelated_read_definitions() {
         );
         let field_a = a.clone().offset_by_bytes(8);
         let field_b = b.clone().offset_by_bytes(8);
-        let first = base.symbolic_pointer_load(None, &field_a, ProgramType::Int32Pointer);
-        let second = base.symbolic_pointer_load(None, &field_b, ProgramType::Int32Pointer);
+        let first = base.symbolic_pointer_load_here(&field_a, ProgramType::Int32Pointer);
+        let second = base.symbolic_pointer_load_here(&field_b, ProgramType::Int32Pointer);
         let slot_a = Address::new("local:raw-a".into(), AddressOffset::constant(0));
         let slot_b = Address::new("local:raw-b".into(), AddressOffset::constant(0));
         let memory = base
@@ -1941,7 +1941,7 @@ fn scalar_projection_congruence_scales_with_selected_versions() {
         );
         for i in 0..unrelated {
             facts = facts.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(947_000 + i)),
                     (i as u32).into(),
                 ),
@@ -2022,7 +2022,7 @@ fn symbolic_logical_wide_reads_do_not_scan_ambient_cells_or_facts() {
         for i in 0..size {
             memory = memory.store(Address::symbolic(Variable(990_000 + i)), int32(7));
             context = context.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(992_000 + i)),
                     7u32.into(),
                 ),

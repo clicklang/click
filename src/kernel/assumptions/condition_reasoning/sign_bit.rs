@@ -78,7 +78,7 @@ fn comparison<'a>(
 
 fn retain(format: Ty, operand: View<'_>) -> ComparisonOperand<'static> {
     match operand {
-        View::Old(value) => ComparisonOperand::Constant(value.clone()),
+        View::Old(value) => ComparisonOperand::Owned(value.clone()),
         View::Shared(_) => ComparisonOperand::Observation(operand.retain(format)),
     }
 }
@@ -96,7 +96,7 @@ fn constant(term: View<'_>) -> Option<i64> {
 /// The rule reads one inverse sign pair; it does not rewrite stored terms.
 fn sign_cast(source: Ty, destination: Ty, operand: View<'_>) -> ComparisonOperand<'static> {
     if let Some(bits32_constant!(bits)) = operand.literal() {
-        return ComparisonOperand::Constant(OldMachineTerm::constant_at32(
+        return ComparisonOperand::Owned(OldMachineTerm::constant_at32(
             destination,
             constant_u32(bits),
         ));
@@ -108,7 +108,7 @@ fn sign_cast(source: Ty, destination: Ty, operand: View<'_>) -> ComparisonOperan
         return retain(destination, value);
     }
     match operand {
-        View::Old(value) => ComparisonOperand::Constant(OldMachineTerm::Cast {
+        View::Old(value) => ComparisonOperand::Owned(OldMachineTerm::Cast {
             spelling: MachineCastSpelling::Generic,
             value: Box::new(value.clone()),
             from: source,
@@ -122,7 +122,7 @@ fn sign_cast(source: Ty, destination: Ty, operand: View<'_>) -> ComparisonOperan
 
 fn converted(source: Ty, destination: Ty, operand: View<'_>) -> ComparisonOperand<'static> {
     match operand {
-        View::Old(value) => ComparisonOperand::Constant(OldMachineTerm::machine_integer_cast(
+        View::Old(value) => ComparisonOperand::Owned(OldMachineTerm::machine_integer_cast(
             source,
             destination,
             value.clone(),
@@ -135,7 +135,7 @@ fn converted(source: Ty, destination: Ty, operand: View<'_>) -> ComparisonOperan
 
 fn unsigned64_wrapper(operand: View<'_>) -> ComparisonOperand<'static> {
     match operand {
-        View::Old(value) => ComparisonOperand::Constant(OldMachineTerm::legacy_cast(
+        View::Old(value) => ComparisonOperand::Owned(OldMachineTerm::legacy_cast(
             MachineCastSpelling::UInt64FromInt64,
             Box::new(value.clone()),
         )),
@@ -659,15 +659,15 @@ mod tests {
                 to: destination,
                 value: Box::new(operand.clone()),
             };
-            let query = OldConditionTerm::signed_greater_than(
+            let query = StoredConditionTerm::signed_greater_than(
                 cast,
                 OldMachineTerm::constant(maximum as u32),
             );
-            let lower = OldConditionTerm::signed_less_equal(
+            let lower = StoredConditionTerm::signed_less_equal(
                 OldMachineTerm::constant((-maximum - 1) as u32),
                 operand.clone(),
             );
-            let upper = OldConditionTerm::signed_less_equal(
+            let upper = StoredConditionTerm::signed_less_equal(
                 operand,
                 OldMachineTerm::constant(maximum as u32),
             );
@@ -702,17 +702,18 @@ mod tests {
                 to: destination,
                 value: Box::new(operand.clone()),
             };
-            let query = OldConditionTerm::signed_less_than(converted, OldMachineTerm::constant(0));
+            let query =
+                StoredConditionTerm::signed_less_than(converted, OldMachineTerm::constant(0));
             assert!(shared_equivalents(&PureFactContext::new(), query.old_form()).is_none());
             let source = Proposition::condition_is(
-                OldConditionTerm::unsigned_less_equal(operand, OldMachineTerm::constant(max)),
+                StoredConditionTerm::unsigned_less_equal(operand, OldMachineTerm::constant(max)),
                 true,
             );
             let facts = PureFactContext::new().assume_proposition(source.clone());
             assert!(shared_equivalents(&facts, query.old_form()).is_some());
             // Use an independently weaker context for the missing-bound control.
             let weak = PureFactContext::new().assume_condition_field(
-                OldConditionTerm::unsigned_less_equal(
+                StoredConditionTerm::unsigned_less_equal(
                     sum(Ty::Int32),
                     OldMachineTerm::constant(max + 1),
                 ),

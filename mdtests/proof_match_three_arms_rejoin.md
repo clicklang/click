@@ -47,7 +47,7 @@ int32 peek(struct cell* node) {
     ensures result == 0;
 } by {
     step();
-    match c.model {
+    match c.model ensuring { fact node != 0; } {
         Sign::Neg(value) => {
             have node != 0 by close();
         },

@@ -36,7 +36,7 @@ fn scalar(term: OldMachineTerm) -> PureFunctionArgument {
     PureFunctionArgument::Value(ProgramValue::Int32(term))
 }
 fn eq(a: OldMachineTerm, b: OldMachineTerm) -> Proposition {
-    Proposition::condition_is(OldConditionTerm::equal(a, b), true)
+    Proposition::condition_is(StoredConditionTerm::int32_equal(a, b), true)
 }
 fn pointer(name: &str) -> Address {
     Address::new(name.into(), AddressOffset::constant(0))
@@ -68,31 +68,39 @@ fn fact_lookup_uses_late_equalities_through_nested_applications() {
 
 #[test]
 fn fact_lookup_transports_comparisons_and_negative_facts_without_arithmetic_search() {
-    let held =
-        Proposition::condition_is(OldConditionTerm::signed_less_than(var(10), var(11)), false);
-    let required =
-        Proposition::condition_is(OldConditionTerm::signed_less_than(var(12), var(13)), false);
+    let held = Proposition::condition_is(
+        StoredConditionTerm::signed_less_than(var(10), var(11)),
+        false,
+    );
+    let required = Proposition::condition_is(
+        StoredConditionTerm::signed_less_than(var(12), var(13)),
+        false,
+    );
     let context = PureFactContext::new()
         .assume_proposition(held)
         .assume_proposition(eq(var(10), var(12)))
         .assume_proposition(eq(var(11), var(13)));
     assert!(context.contains_known(&required));
     assert!(!context.contains_known(&Proposition::condition_is(
-        OldConditionTerm::signed_less_than(var(12), var(13)),
+        StoredConditionTerm::signed_less_than(var(12), var(13)),
         true
     )));
     assert!(!context.contains_known(&Proposition::condition_is(
-        OldConditionTerm::signed_less_equal(var(12), var(13)),
+        StoredConditionTerm::signed_less_equal(var(12), var(13)),
         false
     )));
 }
 
 #[test]
 fn fact_lookup_preserves_branch_restriction_and_contradiction() {
-    let source =
-        Proposition::condition_is(OldConditionTerm::signed_less_than(var(20), var(21)), true);
-    let target =
-        Proposition::condition_is(OldConditionTerm::signed_less_than(var(22), var(21)), true);
+    let source = Proposition::condition_is(
+        StoredConditionTerm::signed_less_than(var(20), var(21)),
+        true,
+    );
+    let target = Proposition::condition_is(
+        StoredConditionTerm::signed_less_than(var(22), var(21)),
+        true,
+    );
     let alias = eq(var(20), var(22));
     let parent = PureFactContext::new().assume_proposition(source.clone());
     let child = parent.clone().assume_proposition(alias.clone());
@@ -106,13 +114,18 @@ fn fact_lookup_preserves_branch_restriction_and_contradiction() {
     assert!(
         !child
             .restricted_to_stored_facts(
-                &[(OldConditionTerm::signed_less_than(var(20), var(21)), true)],
+                &[(
+                    StoredConditionTerm::signed_less_than(var(20), var(21)),
+                    true
+                )],
                 &[]
             )
             .contains_known(&target)
     );
-    let replaced =
-        child.assume_condition_field(OldConditionTerm::signed_less_than(var(20), var(21)), false);
+    let replaced = child.assume_condition_field(
+        StoredConditionTerm::signed_less_than(var(20), var(21)),
+        false,
+    );
     assert!(replaced.is_inconsistent());
     assert!(replaced.contains_known(&source));
     assert!(replaced.contains_known(&target));
@@ -152,36 +165,36 @@ fn pure_application_arguments_keep_states_types_and_argument_order() {
 #[test]
 fn fact_congruence_keeps_predicate_truth_out_of_resource_equality_history() {
     let mut base = EqualityGraph::default();
-    let condition = OldConditionTerm::signed_less_than(var(40), var(41));
+    let condition = StoredConditionTerm::signed_less_than(var(40), var(41));
     base.add_condition(condition.old_form(), true);
     let mut derived = base.clone();
     let mut child = base.clone();
     child.add_int32_equality(&var(40), &var(42));
     let value_checkpoint = child.input_key();
     child.add_condition(
-        OldConditionTerm::signed_less_than(var(42), var(43)).old_form(),
+        StoredConditionTerm::signed_less_than(var(42), var(43)).old_form(),
         false,
     );
     assert!(value_checkpoint == child.input_key());
     assert!(child.knows_condition(
-        OldConditionTerm::signed_less_than(var(40), var(43)).old_form(),
+        StoredConditionTerm::signed_less_than(var(40), var(43)).old_form(),
         false
     ));
     assert!(derived.append_inputs_from(&child));
     assert!(!derived.knows_condition(
-        OldConditionTerm::signed_less_than(var(40), var(43)).old_form(),
+        StoredConditionTerm::signed_less_than(var(40), var(43)).old_form(),
         false
     ));
     assert!(!base.knows_condition(
-        OldConditionTerm::signed_less_than(var(40), var(43)).old_form(),
+        StoredConditionTerm::signed_less_than(var(40), var(43)).old_form(),
         false
     ));
     assert!(derived.knows_condition(
-        OldConditionTerm::signed_less_than(var(42), var(41)).old_form(),
+        StoredConditionTerm::signed_less_than(var(42), var(41)).old_form(),
         true
     ));
     assert!(!base.knows_condition(
-        OldConditionTerm::signed_less_than(var(42), var(41)).old_form(),
+        StoredConditionTerm::signed_less_than(var(42), var(41)).old_form(),
         true
     ));
 }
@@ -219,8 +232,8 @@ fn fact_lookup_uses_pointer_read_congruence_after_a_late_address_alias() {
 
 #[test]
 fn signed_addition_definedness_follows_early_and_late_operand_equalities() {
-    let source = OldConditionTerm::signed_add_overflows(var(60000), var(60001));
-    let target = OldConditionTerm::signed_add_overflows(var(60002), var(60003));
+    let source = StoredConditionTerm::signed_add_overflows(var(60000), var(60001));
+    let target = StoredConditionTerm::signed_add_overflows(var(60002), var(60003));
     let aliases = [eq(var(60000), var(60002)), eq(var(60001), var(60003))];
     for early in [false, true] {
         for truth in [false, true] {
@@ -243,7 +256,8 @@ fn signed_addition_definedness_follows_early_and_late_operand_equalities() {
             );
             assert_eq!(
                 facts.decide_boolean_operand(
-                    OldConditionTerm::signed_add_overflows(var(60003), var(60002)).producer_view()
+                    StoredConditionTerm::signed_add_overflows(var(60003), var(60002))
+                        .producer_view()
                 ),
                 Some(truth)
             );
@@ -251,14 +265,14 @@ fn signed_addition_definedness_follows_early_and_late_operand_equalities() {
             assert!(!facts.contains_known(&Proposition::condition_is(target.clone(), !truth)));
             assert_eq!(
                 facts.decide_boolean_operand(
-                    OldConditionTerm::signed_subtract_overflows(var(60002), var(60003))
+                    StoredConditionTerm::signed_subtract_overflows(var(60002), var(60003))
                         .producer_view()
                 ),
                 None
             );
             assert_eq!(
                 facts.decide_boolean_operand(
-                    OldConditionTerm::int64_signed_add_overflows(var(60002), var(60003))
+                    StoredConditionTerm::int64_signed_add_overflows(var(60002), var(60003))
                         .producer_view()
                 ),
                 None
@@ -270,10 +284,10 @@ fn signed_addition_definedness_follows_early_and_late_operand_equalities() {
 #[test]
 fn signed_addition_definedness_stays_scoped() {
     let source = Proposition::condition_is(
-        OldConditionTerm::signed_add_overflows(var(60100), var(60101)),
+        StoredConditionTerm::signed_add_overflows(var(60100), var(60101)),
         false,
     );
-    let target = OldConditionTerm::signed_add_overflows(var(60102), var(60101));
+    let target = StoredConditionTerm::signed_add_overflows(var(60102), var(60101));
     let alias = eq(var(60100), var(60102));
     let parent = PureFactContext::new().assume_proposition(source.clone());
     let child = parent.clone().assume_proposition(alias.clone());
@@ -555,7 +569,7 @@ fn selected_cursor_chain() -> (Proposition, Vec<Proposition>) {
         ),
         full(batch, at_first.clone()),
         address(at_first.address().offset_by_bytes(5552), at_sum),
-        Proposition::condition_is(OldConditionTerm::equal(count, sum), true),
+        Proposition::condition_is(StoredConditionTerm::int32_equal(count, sum), true),
         address(target.address().clone(), at_count),
     ];
     let goal = full(cursor, target);

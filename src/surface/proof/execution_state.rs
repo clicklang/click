@@ -688,7 +688,9 @@ fn append_surface_step_to_leaves_ref(steps: &mut Vec<ProofStep>, step: &ProofSte
         return;
     }
     if let Some(ProofStep::Match {
-        scrutinee, arms, ..
+        scrutinee,
+        ensuring: None,
+        arms,
     }) = steps.last_mut()
     {
         // The terminal join retains a path selector for deferred operations.
@@ -954,7 +956,12 @@ pub(super) fn append_surface_tactics_by_leaf(
             append_certificate(proof, path_steps, next_path, Some(resource));
             return;
         }
-        if let Some(ProofStep::Match { arms, .. }) = steps.last_mut() {
+        if let Some(ProofStep::Match {
+            ensuring: None,
+            arms,
+            ..
+        }) = steps.last_mut()
+        {
             for arm in arms {
                 append_certificate(&mut arm.proof, path_steps, next_path, open_scope);
             }
@@ -1022,7 +1029,11 @@ pub(super) fn append_surface_tactics_by_leaf(
 /// path's later surface `if`s sit inside it. A match with several arms is a
 /// decision of its own and stops the walk.
 pub(super) fn through_single_arm_matches(mut steps: &[ProofStep]) -> &[ProofStep] {
-    while let Some(ProofStep::Match { arms, .. }) = steps.last()
+    while let Some(ProofStep::Match {
+        ensuring: None,
+        arms,
+        ..
+    }) = steps.last()
         && let [arm] = arms.as_slice()
     {
         steps = arm.proof.steps();
@@ -1034,7 +1045,8 @@ pub(super) fn through_single_arm_matches(mut steps: &[ProofStep]) -> &[ProofStep
 pub(super) fn through_single_arm_matches_mut(
     mut steps: &mut Vec<ProofStep>,
 ) -> &mut Vec<ProofStep> {
-    while matches!(steps.last(), Some(ProofStep::Match { arms, .. }) if arms.len() == 1) {
+    while matches!(steps.last(), Some(ProofStep::Match { ensuring: None, arms, .. }) if arms.len() == 1)
+    {
         let Some(ProofStep::Match { arms, .. }) = steps.last_mut() else {
             unreachable!()
         };
@@ -1097,6 +1109,8 @@ pub(super) fn append_surface_steps_in_order(steps: &mut Vec<ProofStep>, suffix: 
     for step in suffix {
         if attach_deferred_open_tail(steps, &step, Some(frontier_prefix_len)) {
             frontier_prefix_len = steps.len();
+        } else if ends_in_terminal_match(steps) {
+            append_surface_step_to_leaves_ref(steps, &step);
         } else {
             steps.push(step);
         }
@@ -1127,7 +1141,7 @@ pub(super) fn append_surface_tactics_flat(
     // A proof `match` is a branch choice whose arms bind names. The tactics
     // that follow it were written inside an arm and may read those names, so
     // they go back inside the arms the match left open, not after it.
-    if matches!(steps.last(), Some(ProofStep::Match { .. })) || ends_in_terminal_match(steps) {
+    if ends_in_terminal_match(steps) {
         for step in proof.into_steps() {
             append_surface_step_to_leaves(steps, step);
         }

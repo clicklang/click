@@ -1167,7 +1167,7 @@ fn shared_fold_indices_require_exact_bounds_without_export() {
         element_width: 4,
     };
     let bound = Proposition::condition_is(
-        OldConditionTerm::signed_less_equal(OldMachineTerm::constant(4), native),
+        StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(4), native),
         true,
     );
     let empty = PureFactContext::new();

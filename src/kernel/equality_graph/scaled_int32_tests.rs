@@ -75,7 +75,7 @@ fn scaled_int32_literals_join_folded_constants_without_overflow() {
 
 #[test]
 fn scaled_int32_restriction_removes_only_unsupported_consequences() {
-    let equality = OldConditionTerm::equal(scalar(1), scalar(2));
+    let equality = StoredConditionTerm::int32_equal(scalar(1), scalar(2));
     let explicit = OldConditionTerm::address_offset_equal(scaled(2, 4), offset(10));
     let context = PureFactContext::new()
         .assume_condition_field(equality.clone(), true)
@@ -111,9 +111,9 @@ fn byte_product(id: u64, stride: u32, product_first: bool) -> AddressOffset {
 
 fn no_overflow(id: u64, stride: u32, product_first: bool) -> crate::kernel::StoredConditionTerm {
     if product_first {
-        OldConditionTerm::signed_multiply_overflows(scalar(id), OldMachineTerm::constant(stride))
+        StoredConditionTerm::signed_multiply_overflows(scalar(id), OldMachineTerm::constant(stride))
     } else {
-        OldConditionTerm::signed_multiply_overflows(OldMachineTerm::constant(stride), scalar(id))
+        StoredConditionTerm::signed_multiply_overflows(OldMachineTerm::constant(stride), scalar(id))
     }
 }
 
@@ -185,7 +185,7 @@ fn a_byte_product_stays_apart_without_its_no_overflow_fact() {
     );
     assert!(
         crate::kernel::equality_graph::byte_product_offsets(
-            OldConditionTerm::signed_multiply_overflows(scalar(1), scalar(2)).old_form()
+            StoredConditionTerm::signed_multiply_overflows(scalar(1), scalar(2)).old_form()
         )
         .is_none()
     );

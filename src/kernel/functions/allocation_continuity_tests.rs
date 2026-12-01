@@ -359,7 +359,7 @@ fn allocation_size_continuity_uses_graph_with_state_scope() {
     let output_size = size(load(&before, b.clone()));
     let later_size = size(load(&after, b.clone()));
     let base = external_pointer(930_012);
-    let premise = OldConditionTerm::equal(a, b);
+    let premise = StoredConditionTerm::int32_equal(a, b);
     let parent = PureFactContext::new();
     let branch = parent.clone().assume_condition_field(premise.clone(), true);
     let _scope = branch.enter_id_scope();

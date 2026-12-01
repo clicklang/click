@@ -6233,7 +6233,7 @@ impl SymbolicMemory {
             element_type,
             first,
             count,
-            source,
+            Some(source),
             RunValueMode::Load,
         )
     }
@@ -6276,7 +6276,7 @@ impl SymbolicMemory {
             element_type,
             first,
             count,
-            source,
+            Some(source),
             RunValueMode::Load,
         ))
     }
@@ -6316,14 +6316,13 @@ impl SymbolicMemory {
         {
             return Err(self);
         }
-        let source = crate::kernel::intern_memory(SymbolicMemory::new());
         Ok(self.with_run_of_cells(
             base,
             element_type.byte_width(),
             element_type,
             0,
             count,
-            ProgramPoint::unplaced(&source),
+            None,
             RunValueMode::Constant(value),
         ))
     }
@@ -6374,16 +6373,14 @@ impl SymbolicMemory {
         base: &Address,
         runs: &[ConstantRun],
     ) -> Self {
-        let source = crate::kernel::intern_memory(SymbolicMemory::new());
         for run in runs.iter().filter(|run| run.count > 0) {
             crate::instrumentation::record_deterministic_work(1);
-            let run = CellRun::new_with_mode(
+            let run = CellRun::constant(
                 base.offset_by_bytes(run.offset),
                 run.stride,
                 run.value.program_type(),
                 run.count,
-                source.clone(),
-                RunValueMode::Constant(run.value.clone()),
+                run.value.clone(),
                 IndexIntervals::default(),
             );
             let derivation_base = intern_derivation_base(&mut self);
@@ -6660,13 +6657,12 @@ impl SymbolicMemory {
             ))
         };
         for (first, length, value) in spans {
-            let run = CellRun::new_with_mode(
+            let run = CellRun::constant(
                 target_at(first),
                 element_type.byte_width(),
                 element_type,
                 length,
-                crate::kernel::intern_memory(SymbolicMemory::new()),
-                RunValueMode::Constant(value),
+                value,
                 IndexIntervals::default(),
             );
             let derivation_base = intern_derivation_base(&mut self);
@@ -6837,15 +6833,26 @@ impl SymbolicMemory {
                             source_base: run.slot_pointer(source_index),
                         },
                     };
-                    captured_runs.push(CellRun::new_at(
-                        base.offset_by_bytes(first * element.byte_width()),
-                        element.byte_width(),
-                        element,
-                        length,
-                        run.source_point().clone(),
-                        mode,
-                        IndexIntervals::default(),
-                    ));
+                    let target = base.offset_by_bytes(first * element.byte_width());
+                    captured_runs.push(match mode {
+                        RunValueMode::Constant(value) => CellRun::constant(
+                            target,
+                            element.byte_width(),
+                            element,
+                            length,
+                            value,
+                            IndexIntervals::default(),
+                        ),
+                        mode => CellRun::new_at(
+                            target,
+                            element.byte_width(),
+                            element,
+                            length,
+                            run.reading_source().clone(),
+                            mode,
+                            IndexIntervals::default(),
+                        ),
+                    });
                 }
             }
             for (at, value) in self.cells.concrete_region_candidates(pointer, bytes) {
@@ -6895,13 +6902,12 @@ impl SymbolicMemory {
             if value.program_type() != element {
                 return Err(RuntimeError::TypeMismatch);
             }
-            captured_runs.push(CellRun::new_with_mode(
+            captured_runs.push(CellRun::constant(
                 base.clone(),
                 element.byte_width(),
                 element,
                 count,
-                crate::kernel::intern_memory(SymbolicMemory::new()),
-                RunValueMode::Constant(value),
+                value,
                 IndexIntervals::default(),
             ));
         }
@@ -6943,20 +6949,31 @@ impl SymbolicMemory {
         element_type: ProgramType,
         first: u32,
         count: u32,
-        source: ProgramPoint,
+        source: Option<ProgramPoint>,
         mode: RunValueMode,
     ) -> Self {
         let mut holes = IndexIntervals::default();
         holes.insert_range(0, first);
-        let probe = CellRun::new_at(
-            base.clone(),
-            element_width,
-            element_type,
-            count,
-            source,
-            mode,
-            IndexIntervals::default(),
-        );
+        let probe = match (source, mode) {
+            (_, RunValueMode::Constant(value)) => CellRun::constant(
+                base.clone(),
+                element_width,
+                element_type,
+                count,
+                value,
+                IndexIntervals::default(),
+            ),
+            (Some(source), mode) => CellRun::new_at(
+                base.clone(),
+                element_width,
+                element_type,
+                count,
+                source,
+                mode,
+                IndexIntervals::default(),
+            ),
+            (None, _) => unreachable!("a load or copy run is seeded from a source"),
+        };
         // An element that already holds a cell keeps it: seeding skips it,
         // so it is a hole of the new run from the start. Only the cells of
         // the run's own block can be one of its slots.
@@ -9074,17 +9091,28 @@ impl SymbolicMemory {
         }
     }
 
+    /// [`Self::symbolic_pointer_load`] read at this memory's own bare point,
+    /// for tests that build a memory with no path.
+    #[cfg(test)]
+    pub(in crate::kernel) fn symbolic_pointer_load_here(
+        &self,
+        pointer: &Address,
+        value_type: ProgramType,
+    ) -> ProgramValue {
+        self.symbolic_pointer_load(&ProgramPoint::of_memory(self), pointer, value_type)
+    }
+
     /// The pointer read of `pointer` in this memory, recording `site` as the
-    /// read site when the caller has one, as the scalar loads above do.
+    /// read site, as the scalar loads above do.
     pub(in crate::kernel) fn symbolic_pointer_load(
         &self,
-        site: Option<&ProgramPoint>,
+        site: &ProgramPoint,
         pointer: &Address,
         value_type: ProgramType,
     ) -> ProgramValue {
         let retained_state = crate::kernel::intern_memory(self.clone());
         let value = Address::loaded(&crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::read_at_optional(&retained_state, site),
+            ProgramPoint::read_at(&retained_state, site),
             pointer.clone(),
             LoadKind::Int32,
         ))
@@ -9093,12 +9121,12 @@ impl SymbolicMemory {
         // cell producer. Keep its defining state and address even when a
         // resource argument evaluator does not retain a C load's fact stream.
         crate::kernel::equality_graph::EqualityGraph::default()
-            .register_pointer_read_definition_at(&value, &retained_state, site, pointer);
+            .register_pointer_read_definition_at(&value, &retained_state, Some(site), pointer);
         ProgramValue::Pointer(Pointer::from_read_at(
             value,
             value_type,
             &retained_state,
-            site,
+            Some(site),
             pointer,
         ))
     }
@@ -12599,11 +12627,14 @@ mod initialization_record_tests {
         let bounded = |high: u32| {
             PureFactContext::new()
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
+                    StoredConditionTerm::signed_less_equal(
+                        OldMachineTerm::constant(0),
+                        index.clone(),
+                    ),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(
+                    StoredConditionTerm::signed_less_equal(
                         index.clone(),
                         OldMachineTerm::constant(high),
                     ),
@@ -12618,11 +12649,17 @@ mod initialization_record_tests {
     fn index_between(index: &OldMachineTerm, low: u32, high: u32) -> PureFactContext {
         PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(OldMachineTerm::constant(low), index.clone()),
+                StoredConditionTerm::signed_less_equal(
+                    OldMachineTerm::constant(low),
+                    index.clone(),
+                ),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(index.clone(), OldMachineTerm::constant(high)),
+                StoredConditionTerm::signed_less_equal(
+                    index.clone(),
+                    OldMachineTerm::constant(high),
+                ),
                 true,
             )
     }

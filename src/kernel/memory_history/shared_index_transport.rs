@@ -952,7 +952,7 @@ mod tests {
         );
         let parent = normalize_exact_index(&value, &empty).unwrap();
         let child = empty.clone().assume_condition_field(
-            OldConditionTerm::equal(index, OldMachineTerm::constant(0)),
+            StoredConditionTerm::int32_equal(index, OldMachineTerm::constant(0)),
             true,
         );
         normalization_parity(MachineIntegerType::Int32, value.structural_value(), &child);

@@ -907,6 +907,8 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
             _ => {
                 if let Some(float) = FloatOperandView::from_shared(term) {
                     collect_bitvector_carriers(float.old_form().expect("float atom"), variables);
+                } else if let Some(written) = term.retained_machine_input() {
+                    collect_bitvector_carriers(written, variables);
                 } else {
                     collect_bitvector_carriers(
                         &KernelTermExport::machine(term).expect("machine conversion input"),
@@ -1625,25 +1627,25 @@ pub(in crate::kernel::proof) fn folded_machine_condition(
             relation: CompareRelation::LessThan,
             left,
             right,
-        } => OldConditionTerm::signed_less_than(*left, *right),
+        } => StoredConditionTerm::signed_less_than(*left, *right),
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int32,
             relation: CompareRelation::LessEqual,
             left,
             right,
-        } => OldConditionTerm::signed_less_equal(*left, *right),
+        } => StoredConditionTerm::signed_less_equal(*left, *right),
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int32,
             relation: CompareRelation::GreaterThan,
             left,
             right,
-        } => OldConditionTerm::signed_greater_than(*left, *right),
+        } => StoredConditionTerm::signed_greater_than(*left, *right),
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int32,
             relation: CompareRelation::GreaterEqual,
             left,
             right,
-        } => OldConditionTerm::signed_greater_equal(*left, *right),
+        } => StoredConditionTerm::signed_greater_equal(*left, *right),
         condition => StoredConditionTerm::from_native_input(condition),
     }
 }
@@ -4281,7 +4283,7 @@ impl<'a> TermRewrite<'a> {
                     };
                     return self.pointer_comparison_claim(root, *value);
                 }
-                let condition = self.condition(condition.old_form());
+                let condition = self.rewrite_written_field(condition);
                 if self.checked_work_exhausted() {
                     return exhausted_proposition();
                 }
@@ -4483,7 +4485,7 @@ impl<'a> TermRewrite<'a> {
                 self.rewrite_boolean_field(v)
                     .or_else(|| self.rewrite_stored_boolean_call(v))
                     .or_else(|| self.rewrite_stored_integer_comparison(v))
-                    .unwrap_or_else(|| self.condition(v.old_form())),
+                    .unwrap_or_else(|| self.rewrite_written_field(v)),
             ),
             Term::PointerOffset(v) => Term::PointerOffset(self.contract_offset(v)),
             Term::Sequence(v)
@@ -6730,6 +6732,13 @@ impl<'a> TermRewrite<'a> {
         !self.checked_work_exhausted()
     }
 
+    pub(crate) fn rewrite_written_field(
+        &mut self,
+        field: &StoredConditionTerm,
+    ) -> StoredConditionTerm {
+        self.condition(&field.written_for_condition_match())
+    }
+
     pub(crate) fn condition(&mut self, v: &OldConditionTerm) -> StoredConditionTerm {
         self.reserve_condition_variables_once(v);
         if !self.begin_condition_visit() {
@@ -6941,7 +6950,7 @@ impl<'a> TermRewrite<'a> {
             if let Some(conditions) = &mut self.collected_conditions {
                 // Planner output: the public guard carrier still owns native
                 // operands. Checking below never constructs this output.
-                conditions.push(OldConditionTerm::signed_add_overflows(
+                conditions.push(StoredConditionTerm::signed_add_overflows(
                     left.structural_value().clone(),
                     right.structural_value().clone(),
                 ));
@@ -6955,7 +6964,7 @@ impl<'a> TermRewrite<'a> {
                 })
             };
             let known_false = if let (Some(a), Some(b)) = (leaf(&left), leaf(&right)) {
-                let guard = OldConditionTerm::signed_add_overflows(a, b);
+                let guard = StoredConditionTerm::signed_add_overflows(a, b);
                 guard.producer_view().constant() == Some(false)
                     || self.exact_guard_value(&guard) == Some(false)
             } else if let Some(conditions) = self.conditions {
@@ -11467,7 +11476,7 @@ mod pointer_association_boundary_tests {
             Box::new(AddressOffset::raw_add(scaled(left), scaled(right))),
             Box::new(scaled(sum)),
         );
-        let guard = OldConditionTerm::signed_add_overflows(native, z);
+        let guard = StoredConditionTerm::signed_add_overflows(native, z);
         let present = HashMap::from([(guard.old_form().clone(), false)]);
         let opposite = HashMap::from([(guard.old_form().clone(), true)]);
         let absent = HashMap::new();

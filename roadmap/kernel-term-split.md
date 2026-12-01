@@ -592,6 +592,26 @@ when the total improves. For a scaling failure, measure the traversal before
 changing it. Record the commit, recovered cases, new failures and remaining
 failures for each batch.
 
+Step 6 has removed the old overflow constructors. The premise index and
+comparison readers use stored operands, and checking signed overflow now
+folds literal operands through the shared operator. Signed definedness proofs,
+source-range capability checks and diagnostics also read stored predicates.
+Both old predicate variants, `Compare` and `Overflows`, still have callers in checking and replay.
+[PR 4799](https://github.com/clicklang/click/pull/4799) · [PR 4803](https://github.com/clicklang/click/pull/4803) · [PR 4805](https://github.com/clicklang/click/pull/4805)
+
+Step 6 also moved the byte, short, and 128-bit comparison constructors onto
+the shared term store. Signed 32-bit order now has one constructor for all
+four directions on `StoredConditionTerm`. It evaluates closed word
+expressions and keeps symbolic premises in their original representation.
+[PR 4806](https://github.com/clicklang/click/pull/4806) · [PR 4810](https://github.com/clicklang/click/pull/4810)
+
+All ten 32-bit machine comparison constructors now enter through
+`StoredConditionTerm`. Four signed orders, four unsigned orders and the two
+written equality formats share the same word normalization and closed-expression
+evaluation. Symbolic comparisons still used the old predicate at this milestone.
+[PR 4813](https://github.com/clicklang/click/pull/4813)
+
+
 | Step | Change | Exit condition |
 | --- | --- | --- |
 | 1 | Move the primary condition map's explicit-premise iterator to stored handles. | Delete the old iterator and migrate all six callers. Context inclusion reuses the original premise, and selected Integer equality reads its operands directly. Merged in [PR 4690](https://github.com/clicklang/click/pull/4690). |
@@ -601,7 +621,7 @@ failures for each batch.
 | 3b | Remove the remaining standalone atomic export from fact-key comparison. | Inspect `written_order_view` and the atomic identity fallbacks, preserve producer-specific standalone spelling, and verify ordering, fingerprints and equal-key premise retention against the written reference. Merged in [PR 4701](https://github.com/clicklang/click/pull/4701). |
 | 4a | Retire Boolean calls as the first end-to-end variant. | Delete the `BoolApplication` enum arm. Lower, substitute, check, and raise a Boolean call while retaining its written arguments. Completed on master in [PR 4748](https://github.com/clicklang/click/pull/4748). |
 | 4b | Migrate Boolean constants, variables, conditionals and equality. | Producers build typed Boolean roots. Decision, substitution and rendering of these four forms use those roots. Remove their old-only construction paths. Completed on master at `8741cca467` in [PR 4756](https://github.com/clicklang/click/pull/4756). |
-| 5 | Migrate the six mathematical Integer comparison forms. | One typed operator path handles all six in construction, proof matching and raising. Delete the six-way old comparison dispatch there. Test complement, reversal and reflexivity. |
+| 5 | Migrate the six mathematical Integer comparison forms. | One typed operator path handles all six in construction, proof matching and raising. All six legacy variants were deleted in [PR 4797](https://github.com/clicklang/click/pull/4797). Tests cover complement, reversal and reflexivity. |
 | 6 | Migrate machine comparison and overflow conditions. | Checking and replay consume typed operands for both forms. Delete the parallel old predicate constructors and matchers. Preserve written width, signedness and word equality rules. |
 | 7 | Migrate address, address-offset and pointer equality through construction, lookup and replay. | Delete old equality construction on these paths. Exercise two declarations with equal address keys but different names or types in both insertion orders. Each raised premise and certificate must identify its own producer. |
 | 8 | Migrate Float32 and Float64 conditions and algebraic equality. | Proof search and replay use typed predicate or equality operands. Remove old dispatch for these three forms. Check float unordered cases and algebraic constructor equality. |

@@ -1432,7 +1432,7 @@ impl CheckedLoadEquality {
             }
             CheckedLoadEqualityEvidence::MemoryDag(evidence) => evidence.checks(
                 &Proposition::condition_is(
-                    OldConditionTerm::equal(self.left.clone(), self.right.clone()),
+                    StoredConditionTerm::int32_equal(self.left.clone(), self.right.clone()),
                     true,
                 ),
                 assumptions,
@@ -1458,7 +1458,7 @@ impl CheckedLoadEquality {
                     && right.matches_observed_term(&self.right)
                     && equality.checks(
                         &Proposition::condition_is(
-                            OldConditionTerm::equal(left.as_term(), right.as_term()),
+                            StoredConditionTerm::int32_equal(left.as_term(), right.as_term()),
                             true,
                         ),
                         assumptions,
@@ -2062,7 +2062,7 @@ impl AddressOffsetEqualityEvidence {
                 };
                 values.checks(
                     &Proposition::condition_is(
-                        OldConditionTerm::equal(left.into_owned(), right.into_owned()),
+                        StoredConditionTerm::int32_equal(left.into_owned(), right.into_owned()),
                         true,
                     ),
                     assumptions,
@@ -5937,7 +5937,7 @@ mod condition_fact_graph_equivalence_tests {
     }
 
     fn less_than(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
-        Proposition::condition_is(OldConditionTerm::signed_less_than(left, right), true)
+        Proposition::condition_is(StoredConditionTerm::signed_less_than(left, right), true)
     }
 
     #[test]
@@ -5965,7 +5965,7 @@ mod condition_fact_graph_equivalence_tests {
         let source = less_than(sum(load(&before, a.clone())), var(93));
         let target = less_than(sum(load(&before, b.clone())), var(93));
         let later = less_than(sum(load(&after, b.clone())), var(93));
-        let premise = OldConditionTerm::equal(a, b.clone());
+        let premise = StoredConditionTerm::int32_equal(a, b.clone());
         let parent = PureFactContext::new();
         let branch = parent.clone().assume_condition_field(premise.clone(), true);
         let _scope = branch.enter_id_scope();
@@ -5982,7 +5982,7 @@ mod condition_fact_graph_equivalence_tests {
             &source, &target, &parent,
         ));
         let false_target = Proposition::condition_is(
-            OldConditionTerm::signed_less_than(sum(load(&before, b.clone())), var(93)),
+            StoredConditionTerm::signed_less_than(sum(load(&before, b.clone())), var(93)),
             false,
         );
         assert!(!program_condition_facts_equivalent_for_memory_resolution(
@@ -5991,7 +5991,7 @@ mod condition_fact_graph_equivalence_tests {
             &branch,
         ));
         let equal_target = Proposition::condition_is(
-            OldConditionTerm::equal(sum(load(&before, b.clone())), var(93)),
+            StoredConditionTerm::int32_equal(sum(load(&before, b.clone())), var(93)),
             true,
         );
         assert!(!program_condition_facts_equivalent_for_memory_resolution(
@@ -5999,7 +5999,7 @@ mod condition_fact_graph_equivalence_tests {
             &equal_target,
             &branch,
         ));
-        let right_premise = OldConditionTerm::equal(var(93), var(94));
+        let right_premise = StoredConditionTerm::int32_equal(var(93), var(94));
         let both = branch.clone().assume_condition_field(right_premise, true);
         let target_right = less_than(sum(load(&before, b.clone())), var(94));
         assert!(program_condition_facts_equivalent_for_memory_resolution(
@@ -6008,11 +6008,11 @@ mod condition_fact_graph_equivalence_tests {
             &both,
         ));
         let equal_source = Proposition::condition_is(
-            OldConditionTerm::equal(sum(load(&before, var(91))), var(93)),
+            StoredConditionTerm::int32_equal(sum(load(&before, var(91))), var(93)),
             true,
         );
         let equal_target = Proposition::condition_is(
-            OldConditionTerm::equal(sum(load(&before, b)), var(94)),
+            StoredConditionTerm::int32_equal(sum(load(&before, b)), var(94)),
             true,
         );
         assert!(program_condition_facts_equivalent_for_memory_resolution(
@@ -8580,7 +8580,7 @@ mod reversed_history_queries {
         let write = base.offset_by_elements(write_index.clone(), 4);
         let weak = PureFactContext::new();
         let strong = weak.clone().assume_condition_field(
-            OldConditionTerm::signed_less_than(read_index, write_index),
+            StoredConditionTerm::signed_less_than(read_index, write_index),
             true,
         );
         let before = SymbolicMemory::new().with_block("conditional-history", 64);
@@ -8870,14 +8870,14 @@ fn a_store_equation_admitted_before_a_typed_read_joins_reads_at_equal_indexes() 
         .into_iter()
         .fold(PureFactContext::new(), PureFactContext::assume_proposition)
         .assume_condition_field(
-            OldConditionTerm::equal(variable(stored), variable(read)),
+            StoredConditionTerm::int32_equal(variable(stored), variable(read)),
             true,
         );
     let after = crate::kernel::intern_memory(after);
     crate::kernel::eval::record_load_access_width(after.memory(), &cell(stored), 4);
     crate::kernel::eval::record_load_access_width(after.memory(), &cell(read), 4);
     let goal = Proposition::condition_is(
-        OldConditionTerm::equal(
+        StoredConditionTerm::int32_equal(
             crate::kernel::canonical_form_of_load(after, cell(read), LoadKind::Int32),
             variable(value),
         ),
@@ -8935,7 +8935,8 @@ mod retained_offset_evidence_tests {
         ];
         let contexts = [
             PureFactContext::new(),
-            PureFactContext::new().assume_condition_field(OldConditionTerm::equal(x, y), true),
+            PureFactContext::new()
+                .assume_condition_field(StoredConditionTerm::int32_equal(x, y), true),
         ];
         for context in contexts {
             let _scope = context.enter_id_scope();

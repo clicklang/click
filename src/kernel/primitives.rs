@@ -9864,7 +9864,7 @@ impl AllocationSize {
         right: OldMachineTerm,
     ) -> crate::kernel::StoredConditionTerm {
         match self.kind {
-            AllocationSizeKind::Int32 => OldConditionTerm::unsigned_less_equal(left, right),
+            AllocationSizeKind::Int32 => StoredConditionTerm::unsigned_less_equal(left, right),
             AllocationSizeKind::UInt64 => OldConditionTerm::uint64_less_equal(left, right),
         }
     }
@@ -11237,7 +11237,9 @@ pub(crate) fn run_names_existing_cells(base: &SharedMemory, run: &cell_store::Ce
     matches!(run.value_mode(), cell_store::RunValueMode::Load)
         && (run.element_width() == run.value_width()
             || (run.element_width() > run.value_width() && run.element_type() != ProgramType::Bool))
-        && base.read_identity() == run.source().read_identity()
+        && run
+            .source()
+            .is_some_and(|source| base.read_identity() == source.read_identity())
 }
 
 /// Records that `result` is `derivation` applied to its base, unless

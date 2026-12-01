@@ -6967,7 +6967,9 @@ fn prepare_verified_function_call<'a>(
         };
         let order = match range.wide_bounds() {
             Some((start, end)) => OldConditionTerm::uint64_less_equal(start.clone(), end.clone()),
-            None => OldConditionTerm::signed_less_equal(range.start().clone(), range.end().clone()),
+            None => {
+                StoredConditionTerm::signed_less_equal(range.start().clone(), range.end().clone())
+            }
         };
         match guard_context.decide_boolean_operand(order.producer_view()) {
             Some(true) => {}

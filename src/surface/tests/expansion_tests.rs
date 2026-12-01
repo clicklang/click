@@ -18200,7 +18200,11 @@ fn quantified_old_equality_keeps_its_introduced_binder() {
         .expect("the quantified postcondition should expand");
     assert!(!expanded.contains("transport("), "{expanded}");
     assert!(
-        expanded.contains("at(region(2).exit, src[k])"),
+        expanded.contains("at(region(1).exit, src[k]) == at(region(1).entry, src[k])"),
+        "{expanded}"
+    );
+    assert!(
+        expanded.contains("preserve(memory(src[k]), region(1));"),
         "{expanded}"
     );
     without_implicit_solve_for_claim("shifted_copy.contract", || {
@@ -18680,7 +18684,11 @@ fn quantified_old_equality_expands_to_bound_indexed_reads() {
     assert!(!expanded.contains("transport("), "{expanded}");
     assert!(expanded.contains("intro()"), "{expanded}");
     assert!(
-        expanded.contains("at(region(2).exit, src[k])"),
+        expanded.contains("at(region(1).exit, src[k]) == at(region(1).entry, src[k])"),
+        "{expanded}"
+    );
+    assert!(
+        expanded.contains("preserve(memory(src[k]), region(1));"),
         "{expanded}"
     );
     without_implicit_solve_for_claim("shifted_copy.contract", || {
@@ -29146,6 +29154,7 @@ fn match_arm_can_unfold_a_resource_to_establish_false_at_function_exit() {
             match r.model ensuring { fact result == x; } {
                 Tag::A => {
                     unfold(n);
+                    have false by close();
                     close();
                 },
                 Tag::B => { },
@@ -29158,6 +29167,7 @@ fn match_arm_can_unfold_a_resource_to_establish_false_at_function_exit() {
         .unwrap_or_else(|error| panic!("{}", error.report()));
     assert!(expanded.contains("match r.model ensuring"), "{expanded}");
     assert!(expanded.contains("unfold(n);"), "{expanded}");
+    assert!(expanded.contains("have false"), "{expanded}");
     without_implicit_solve(|| verify_c_sources(&expanded, &sources))
         .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
 
@@ -29190,7 +29200,7 @@ fn an_unfold_can_refute_a_constructor_before_c_executes() {
             ensures result == x;
             ensures n.model == old(n.model);
         } by {
-            match r.model {
+            match r.model ensuring {} {
                 Tag::A => {
                     unfold(n);
                     close();

@@ -419,6 +419,21 @@ impl CompareRelation {
         }
     }
 
+    /// Decide an unsigned order when every value up to the left bound has the same result.
+    pub(in crate::kernel) fn holds_for_unsigned_upper_bound(
+        self,
+        upper: u32,
+        right: u32,
+    ) -> Option<bool> {
+        match self {
+            Self::LessThan if upper < right => Some(true),
+            Self::LessEqual if upper <= right => Some(true),
+            Self::GreaterThan if upper <= right => Some(false),
+            Self::GreaterEqual if upper < right => Some(false),
+            _ => None,
+        }
+    }
+
     /// The C spelling of the relation.
     pub(crate) fn program_symbol(self) -> &'static str {
         match self {
@@ -506,7 +521,7 @@ impl BitvectorComparisonOp {
                 OldConditionTerm::machine_compare(format, relation, left, right)
             }
             Self::Overflows(format, op) => {
-                OldConditionTerm::machine_overflows(format, op, left, right)
+                StoredConditionTerm::machine_overflows(format, op, left, right)
             }
         }
     }

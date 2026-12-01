@@ -991,8 +991,10 @@ fn consuming_a_whole_range_drops_state_equivalent_prefix_residues() {
         OldMachineTerm::constant(0),
         length,
     ));
-    let assumptions = PureFactContext::new()
-        .assume_condition_field(OldConditionTerm::equal(held_start, required_start), true);
+    let assumptions = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::int32_equal(held_start, required_start),
+        true,
+    );
     let remaining = ResourceContext::new()
         .unchecked_with_fact(held)
         .without_fact(&required, &assumptions)
@@ -2313,7 +2315,7 @@ fn logical_heap_value_does_not_initialize_a_c_read() {
     };
     assert!(path.obligations.is_empty());
     let assumptions = PureFactContext::new().assume_proposition(Proposition::condition_is(
-        OldConditionTerm::equal(value.clone(), OldMachineTerm::constant(7)),
+        StoredConditionTerm::int32_equal(value.clone(), OldMachineTerm::constant(7)),
         true,
     ));
     assert!(!assumptions.proves_memory_read_defined(
@@ -2592,11 +2594,11 @@ fn an_unplaced_heap_store_keeps_the_elements_it_may_alias_initialized() {
     let index = OldMachineTerm::Variable(Variable(925_001));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(index.clone(), OldMachineTerm::constant(2)),
+            StoredConditionTerm::signed_less_than(index.clone(), OldMachineTerm::constant(2)),
             true,
         );
     let unplaced = base.with_offset(AddressOffset::scale_int32(index, 4));

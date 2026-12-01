@@ -19,7 +19,7 @@ fn memory_resolution_graph_offset_queries_scale_without_legacy_fact_index() {
         );
         for index in 0..size {
             context = context.assume_condition_field(
-                OldConditionTerm::equal(scalar(index), scalar(index + 1)),
+                StoredConditionTerm::int32_equal(scalar(index), scalar(index + 1)),
                 true,
             );
         }
@@ -395,7 +395,7 @@ fn wide_offset_step_retains_dags_and_ignores_unrelated_facts() {
             );
             for extra in 0..unrelated {
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(Variable(1019000 + extra as u64)),
                         OldMachineTerm::constant(3),
                     ),
@@ -440,11 +440,11 @@ fn a_byte_product_comparison_ignores_unrelated_bounded_indices() {
         let bounds = |context: PureFactContext, id| {
             context
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), scalar(id)),
+                    StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), scalar(id)),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_than(scalar(id), OldMachineTerm::constant(4)),
+                    StoredConditionTerm::signed_less_than(scalar(id), OldMachineTerm::constant(4)),
                     true,
                 )
         };

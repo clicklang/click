@@ -2554,6 +2554,29 @@ impl EqualityGraph {
         known
     }
 
+    pub(in crate::kernel) fn knows_machine_order(
+        &self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        left: &OldMachineTerm,
+        right: &OldMachineTerm,
+        value: bool,
+    ) -> bool {
+        let mut state = self.state.lock().expect("equality graph");
+        if !state.terms.may_know_machine_order(format, relation, value) {
+            return false;
+        }
+        self.register_machine_operands(&mut state, left, right);
+        let known = state.terms.knows_machine_comparison(
+            format,
+            relation,
+            [left, right].map(crate::kernel::MachineOperandView::Old),
+            value,
+        );
+        state.close(Vec::new());
+        known
+    }
+
     pub(in crate::kernel) fn knows_condition(
         &self,
         condition: &OldConditionTerm,
@@ -4117,10 +4140,9 @@ mod tests {
         assert!(scalar_indexed_address.as_loaded_value().is_none());
         assert_ne!(scalar_indexed_address, named_read);
         assert_ne!(scalar_indexed_address, from_p);
-        let ProgramValue::Pointer(execution_value) =
-            memory
-                .memory()
-                .symbolic_pointer_load(None, &p, ProgramType::Int64Pointer)
+        let ProgramValue::Pointer(execution_value) = memory
+            .memory()
+            .symbolic_pointer_load_here(&p, ProgramType::Int64Pointer)
         else {
             panic!("pointer-typed load must produce a pointer value");
         };
@@ -4336,8 +4358,10 @@ mod tests {
         ));
         // Separation alone is not an implicit request to reconstruct a frame.
         // An explicit preservation proof supplies the read equality itself.
-        let supplied = separated
-            .assume_condition_field(OldConditionTerm::equal(load(&left), load(&right)), true);
+        let supplied = separated.assume_condition_field(
+            StoredConditionTerm::int32_equal(load(&left), load(&right)),
+            true,
+        );
         assert!(crate::kernel::reasoning::memory_resolution::bitvector_terms_proven_equal_for_memory_resolution(
             &load(&left), &load(&right), &supplied,
         ));
@@ -4524,10 +4548,9 @@ mod tests {
         let base = Address::symbolic(Variable(51_401));
         let address = base.offset_by_bytes(8);
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
-        let ProgramValue::Pointer(raw) =
-            memory
-                .memory()
-                .symbolic_pointer_load(None, &address, ProgramType::Int32Pointer)
+        let ProgramValue::Pointer(raw) = memory
+            .memory()
+            .symbolic_pointer_load_here(&address, ProgramType::Int32Pointer)
         else {
             panic!("typed pointer read");
         };
@@ -4569,10 +4592,9 @@ mod tests {
             address.clone(),
             ProgramValue::UInt64(OldMachineTerm::int64_constant(9)),
         ));
-        let ProgramValue::Pointer(changed) =
-            later
-                .memory()
-                .symbolic_pointer_load(None, &address, ProgramType::Int32Pointer)
+        let ProgramValue::Pointer(changed) = later
+            .memory()
+            .symbolic_pointer_load_here(&address, ProgramType::Int32Pointer)
         else {
             panic!("typed pointer read");
         };
@@ -4643,10 +4665,9 @@ mod tests {
     fn scalar_read_congruence_imports_shifted_raw_pointer_dependencies() {
         let address = Address::symbolic(Variable(51_411)).offset_by_bytes(8);
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
-        let ProgramValue::Pointer(raw) =
-            memory
-                .memory()
-                .symbolic_pointer_load(None, &address, ProgramType::Int32Pointer)
+        let ProgramValue::Pointer(raw) = memory
+            .memory()
+            .symbolic_pointer_load_here(&address, ProgramType::Int32Pointer)
         else {
             panic!("typed pointer read");
         };

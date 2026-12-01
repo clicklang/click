@@ -89,7 +89,7 @@ pub(in crate::kernel) fn narrowed_cast_identity(
             }
             .into()
         } else {
-            OldConditionTerm::signed_greater_equal(v.clone(), word(b))
+            StoredConditionTerm::signed_greater_equal(v.clone(), word(b))
         }
     };
     let signed_le = |v: &OldMachineTerm, b: i64| {
@@ -102,7 +102,7 @@ pub(in crate::kernel) fn narrowed_cast_identity(
             }
             .into()
         } else {
-            OldConditionTerm::signed_less_equal(v.clone(), word(b))
+            StoredConditionTerm::signed_less_equal(v.clone(), word(b))
         }
     };
     let unsigned_le = |v: &OldMachineTerm, b: i64| match v.as_const() {
@@ -113,7 +113,7 @@ pub(in crate::kernel) fn narrowed_cast_identity(
             right: OldMachineTerm::uint64_constant(b as u64).into(),
         }
         .into(),
-        None => OldConditionTerm::unsigned_less_equal(v.clone(), word(b)),
+        None => StoredConditionTerm::unsigned_less_equal(v.clone(), word(b)),
     };
     let int64_ge = |v: &OldMachineTerm, b: i64| {
         if constant {
@@ -403,13 +403,13 @@ mod tests {
             Ty::Int32,
             OldMachineTerm::machine_integer_cast(Ty::Int32, Ty::UInt8, x.clone()),
         );
-        let is_x = OldConditionTerm::equal(byte.clone(), x.clone());
+        let is_x = StoredConditionTerm::int32_equal(byte.clone(), x.clone());
         let at_least_zero =
-            OldConditionTerm::signed_greater_equal(x.clone(), OldMachineTerm::constant(0));
+            StoredConditionTerm::signed_greater_equal(x.clone(), OldMachineTerm::constant(0));
         let at_most_255 =
-            OldConditionTerm::signed_less_equal(x.clone(), OldMachineTerm::constant(255));
+            StoredConditionTerm::signed_less_equal(x.clone(), OldMachineTerm::constant(255));
         let at_most_256 =
-            OldConditionTerm::signed_less_equal(x.clone(), OldMachineTerm::constant(256));
+            StoredConditionTerm::signed_less_equal(x.clone(), OldMachineTerm::constant(256));
         let bounded = PureFactContext::new()
             .assume_condition_field(at_least_zero.clone(), true)
             .assume_condition_field(at_most_255, true);
@@ -432,18 +432,20 @@ mod tests {
         );
         // A known value outside the range converts to its residue.
         let wrapped = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::equal(x.clone(), OldMachineTerm::constant(300)),
+            StoredConditionTerm::int32_equal(x.clone(), OldMachineTerm::constant(300)),
             true,
         );
         assert_eq!(
             wrapped.decide_boolean_operand(
-                OldConditionTerm::equal(byte.clone(), OldMachineTerm::constant(44)).producer_view()
+                StoredConditionTerm::int32_equal(byte.clone(), OldMachineTerm::constant(44))
+                    .producer_view()
             ),
             Some(true)
         );
         assert_eq!(
             wrapped.decide_boolean_operand(
-                OldConditionTerm::equal(byte, OldMachineTerm::constant(300)).producer_view()
+                StoredConditionTerm::int32_equal(byte, OldMachineTerm::constant(300))
+                    .producer_view()
             ),
             Some(false)
         );
@@ -466,16 +468,22 @@ mod tests {
         let bounded = |upper: u32| {
             PureFactContext::new()
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), y.clone()),
+                    StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), y.clone()),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(y.clone(), OldMachineTerm::constant(upper)),
+                    StoredConditionTerm::signed_less_equal(
+                        y.clone(),
+                        OldMachineTerm::constant(upper),
+                    ),
                     true,
                 )
-                .assume_condition_field(OldConditionTerm::equal(result.clone(), byte.clone()), true)
+                .assume_condition_field(
+                    StoredConditionTerm::int32_equal(result.clone(), byte.clone()),
+                    true,
+                )
         };
-        let same = OldConditionTerm::equal(result.clone(), y.clone());
+        let same = StoredConditionTerm::int32_equal(result.clone(), y.clone());
         assert_eq!(
             bounded(255).decide_boolean_operand(same.producer_view()),
             Some(true)
@@ -486,27 +494,30 @@ mod tests {
         );
         let known = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::equal(y.clone(), OldMachineTerm::constant(44)),
+                StoredConditionTerm::int32_equal(y.clone(), OldMachineTerm::constant(44)),
                 true,
             )
-            .assume_condition_field(OldConditionTerm::equal(result.clone(), byte.clone()), true);
+            .assume_condition_field(
+                StoredConditionTerm::int32_equal(result.clone(), byte.clone()),
+                true,
+            );
         assert_eq!(
             known.decide_boolean_operand(same.producer_view()),
             Some(true)
         );
         assert_eq!(
             known.decide_boolean_operand(
-                OldConditionTerm::equal(result.clone(), OldMachineTerm::constant(44))
+                StoredConditionTerm::int32_equal(result.clone(), OldMachineTerm::constant(44))
                     .producer_view()
             ),
             Some(true)
         );
         let wrapped = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::equal(y.clone(), OldMachineTerm::constant(300)),
+                StoredConditionTerm::int32_equal(y.clone(), OldMachineTerm::constant(300)),
                 true,
             )
-            .assume_condition_field(OldConditionTerm::equal(result.clone(), byte), true);
+            .assume_condition_field(StoredConditionTerm::int32_equal(result.clone(), byte), true);
         assert_ne!(
             wrapped.decide_boolean_operand(same.producer_view()),
             Some(true)
@@ -521,14 +532,14 @@ mod tests {
         let within = |lower: i32, upper: i32| {
             PureFactContext::new()
                 .assume_condition_field(
-                    OldConditionTerm::signed_greater_equal(
+                    StoredConditionTerm::signed_greater_equal(
                         x.clone(),
                         OldMachineTerm::constant(lower as u32),
                     ),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(
+                    StoredConditionTerm::signed_less_equal(
                         x.clone(),
                         OldMachineTerm::constant(upper as u32),
                     ),
@@ -553,12 +564,14 @@ mod tests {
             Ty::Int32,
             OldMachineTerm::machine_integer_cast(Ty::Int32, Ty::Int16, x.clone()),
         );
-        let goal = Proposition::condition_is(OldConditionTerm::equal(short, x.clone()), true);
-        let lower = OldConditionTerm::signed_greater_equal(
+        let goal =
+            Proposition::condition_is(StoredConditionTerm::int32_equal(short, x.clone()), true);
+        let lower = StoredConditionTerm::signed_greater_equal(
             x.clone(),
             OldMachineTerm::constant(-32768i32 as u32),
         );
-        let upper = OldConditionTerm::signed_less_equal(x.clone(), OldMachineTerm::constant(32767));
+        let upper =
+            StoredConditionTerm::signed_less_equal(x.clone(), OldMachineTerm::constant(32767));
         let guards = crate::kernel::proof::term_rewrite::TermRewrite::conditional_guards(&goal);
         assert!(guards.contains(&lower) && guards.contains(&upper));
         let rewrite = |conditions: &std::collections::HashMap<OldConditionTerm, bool>| {
@@ -571,7 +584,7 @@ mod tests {
         ]);
         assert_eq!(
             rewrite(&both),
-            Proposition::condition_is(OldConditionTerm::equal(x.clone(), x.clone()), true)
+            Proposition::condition_is(StoredConditionTerm::int32_equal(x.clone(), x.clone()), true)
         );
         let one = std::collections::HashMap::from([(lower.old_form().clone(), true)]);
         assert_eq!(rewrite(&one), goal);

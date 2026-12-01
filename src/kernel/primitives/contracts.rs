@@ -3431,12 +3431,12 @@ pub(crate) fn memory_range_element_count_guards(
 ) -> Vec<Proposition> {
     assert!(element_width > 0, "memory element width must be positive");
     let mut guards = vec![Proposition::condition_is(
-        OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), element_count.clone()),
+        StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), element_count.clone()),
         true,
     )];
     if element_count_limit_constrains_int32(element_width) {
         guards.push(Proposition::condition_is(
-            OldConditionTerm::signed_less_equal(
+            StoredConditionTerm::signed_less_equal(
                 element_count,
                 OldMachineTerm::constant(memory_range_element_count_limit(element_width)),
             ),
@@ -3491,7 +3491,7 @@ pub(crate) fn memory_range_byte_count_span(
             byte_limit: u32::MAX,
         };
     }
-    let forward = OldConditionTerm::signed_less_equal(start.clone(), end.clone());
+    let forward = StoredConditionTerm::signed_less_equal(start.clone(), end.clone());
     // The count is the `int32` difference of the endpoints; `fits` reads
     // its bits as a `uint32` count, which is σ of it. Given `start <= end`
     // the true difference lies in `[0, 2^32)`, and σ of the wrapped `int32`
@@ -3499,7 +3499,7 @@ pub(crate) fn memory_range_byte_count_span(
     // the count's own `int32` order is not (it wraps past `2^31 - 1`, which
     // the one-byte limit exceeds).
     let element_count = canonical_subtract(end, start);
-    let fits = OldConditionTerm::unsigned_less_equal(
+    let fits = StoredConditionTerm::unsigned_less_equal(
         OldMachineTerm::sign_cast32(
             MachineIntegerType::Int32,
             MachineIntegerType::UInt32,
@@ -3689,7 +3689,7 @@ pub(crate) fn memory_range_span_guards(range: &MemoryRange) -> Vec<Proposition> 
         MemoryRangeSpan::Guards(guards) if range.element_width() == 1 => guards,
         MemoryRangeSpan::Guards(_) => {
             let mut guards = vec![Proposition::condition_is(
-                OldConditionTerm::signed_less_equal(range.start().clone(), range.end().clone()),
+                StoredConditionTerm::signed_less_equal(range.start().clone(), range.end().clone()),
                 true,
             )];
             for guard in memory_range_element_count_guards(

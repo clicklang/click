@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::StoredConditionTerm;
 
 #[test]
 fn close_on_exact_contradiction_uses_bounded_work() {
@@ -473,7 +474,7 @@ fn pure_match_and_payload_freshening_ignore_unrelated_facts() {
             ProofBranch::new(
                 ProofObligation::Proposition(PropositionObligation::new(
                     Proposition::condition_is(
-                        crate::kernel::OldConditionTerm::equal(
+                        crate::kernel::StoredConditionTerm::int32_equal(
                             OldMachineTerm::Variable(Variable(1)),
                             OldMachineTerm::Variable(Variable(1)),
                         ),
@@ -558,7 +559,7 @@ fn typed_universal_intro_adds_fresh_bounds_without_scanning_ambient_facts() {
         let ambient = (0..size)
             .map(|index| {
                 Proposition::condition_is(
-                    OldConditionTerm::signed_less_than(
+                    StoredConditionTerm::signed_less_than(
                         OldMachineTerm::Variable(if related {
                             binder
                         } else {
@@ -1453,7 +1454,7 @@ fn known_compound_comparison_work_is_linear_in_selected_clauses() {
         let _session = crate::kernel::VerificationSession::enter();
         let clause = |id: u64, shared| {
             let leaf = |bound| {
-                let native = OldConditionTerm::equal(
+                let native = StoredConditionTerm::int32_equal(
                     OldMachineTerm::Binary {
                         format: crate::kernel::MachineIntegerType::Int32,
                         op: crate::kernel::MachineBinaryOp::Add,

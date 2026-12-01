@@ -782,7 +782,7 @@ fn rewrite_integer_application_endpoint_keeps_byte_state_and_ignores_its_content
     let index = OldMachineTerm::Variable(Variable(47));
     let replacement = OldMachineTerm::constant(9);
     let equality = Proposition::condition_is(
-        OldConditionTerm::equal(index.clone(), replacement.clone()),
+        StoredConditionTerm::int32_equal(index.clone(), replacement.clone()),
         true,
     );
     let mut costs = Vec::new();
@@ -1287,7 +1287,8 @@ fn retained_pointer_index_rewrite_scales_with_distinct_nodes() {
             OldConditionTerm::address_equal(pointer.clone(), Address::symbolic(Variable(1081303))),
             true,
         );
-        let equality = Proposition::condition_is(OldConditionTerm::equal(x, y.clone()), true);
+        let equality =
+            Proposition::condition_is(StoredConditionTerm::int32_equal(x, y.clone()), true);
         let facts = PureFactStore::default().with_fact(equality.clone());
         let exports = KernelTermExport::machine_export_count();
         let (rewritten, work) = crate::instrumentation::measure_deterministic_work(|| {

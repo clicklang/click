@@ -5837,7 +5837,7 @@ fn lower_spec_memory_loadable_at_state_in(
                             guards
                         };
                         let ordered = Proposition::condition_is(
-                            OldConditionTerm::signed_less_equal(
+                            StoredConditionTerm::signed_less_equal(
                                 range_start.clone(),
                                 range_end.clone(),
                             ),
@@ -7093,7 +7093,7 @@ fn evaluate_resource_count_paths(
                     if let Some((true, quantity)) = &symbolic.symbolic_delta
                         && symbolic.delta > 0
                     {
-                        let overflow = OldConditionTerm::signed_add_overflows(
+                        let overflow = StoredConditionTerm::signed_add_overflows(
                             quantity.clone(),
                             OldMachineTerm::constant(symbolic.delta as u32),
                         );
@@ -7119,7 +7119,7 @@ fn evaluate_resource_count_paths(
                     let count = match delta {
                         None => entry,
                         Some((true, quantity)) => {
-                            let overflow = OldConditionTerm::signed_add_overflows(
+                            let overflow = StoredConditionTerm::signed_add_overflows(
                                 entry.clone(),
                                 quantity.clone(),
                             );
@@ -10936,7 +10936,7 @@ fn compound_spec_value_condition(proposition: &Proposition) -> Option<(StoredCon
             word,
             OldMachineTerm::if_then_else_stored,
         );
-        OldConditionTerm::equal(value, word(true))
+        StoredConditionTerm::int32_equal(value, word(true))
     })
 }
 
@@ -11487,41 +11487,41 @@ pub(super) fn program_value_comparison_proposition(
     let (condition, value) = match operator {
         ComparisonOperator::Equal | ComparisonOperator::NotEqual => (
             if unsigned {
-                OldConditionTerm::uint32_equal(left, right)
+                StoredConditionTerm::uint32_equal(left, right)
             } else {
-                OldConditionTerm::equal(left, right)
+                StoredConditionTerm::int32_equal(left, right)
             },
             matches!(operator, ComparisonOperator::Equal),
         ),
         ComparisonOperator::LessThan => (
             if unsigned {
-                OldConditionTerm::unsigned_less_than(left, right)
+                StoredConditionTerm::unsigned_less_than(left, right)
             } else {
-                OldConditionTerm::signed_less_than(left, right)
+                StoredConditionTerm::signed_less_than(left, right)
             },
             true,
         ),
         ComparisonOperator::LessEqual => (
             if unsigned {
-                OldConditionTerm::unsigned_less_equal(left, right)
+                StoredConditionTerm::unsigned_less_equal(left, right)
             } else {
-                OldConditionTerm::signed_less_equal(left, right)
+                StoredConditionTerm::signed_less_equal(left, right)
             },
             true,
         ),
         ComparisonOperator::GreaterThan => (
             if unsigned {
-                OldConditionTerm::unsigned_greater_than(left, right)
+                StoredConditionTerm::unsigned_greater_than(left, right)
             } else {
-                OldConditionTerm::signed_greater_than(left, right)
+                StoredConditionTerm::signed_greater_than(left, right)
             },
             true,
         ),
         ComparisonOperator::GreaterEqual => (
             if unsigned {
-                OldConditionTerm::unsigned_greater_equal(left, right)
+                StoredConditionTerm::unsigned_greater_equal(left, right)
             } else {
-                OldConditionTerm::signed_greater_equal(left, right)
+                StoredConditionTerm::signed_greater_equal(left, right)
             },
             true,
         ),

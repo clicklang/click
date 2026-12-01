@@ -9,7 +9,10 @@ fn native_observation_queries_use_the_selected_fact_index() {
         let mut context = PureFactContext::new().assume_condition_field(native, truth);
         for index in 0..size {
             context = context.assume_condition_field(
-                OldConditionTerm::equal(word(890_000 + index), OldMachineTerm::constant(7)),
+                StoredConditionTerm::int32_equal(
+                    word(890_000 + index),
+                    OldMachineTerm::constant(7),
+                ),
                 true,
             );
         }
@@ -62,7 +65,7 @@ fn filing_an_integer_reading_through_an_operation_visits_only_its_own_bounds() {
         );
         assert_eq!(
             context.decide_boolean_operand(
-                OldConditionTerm::signed_subtract_overflows(word(3), word(4)).producer_view()
+                StoredConditionTerm::signed_subtract_overflows(word(3), word(4)).producer_view()
             ),
             Some(false)
         );
@@ -316,10 +319,14 @@ fn observation_alias_source_lookup_does_not_scan_supports() {
                     true,
                 );
             }
-            let hit =
-                OldConditionTerm::unsigned_less_equal(word(991900), OldMachineTerm::constant(100));
-            let miss =
-                OldConditionTerm::unsigned_less_equal(word(991900), OldMachineTerm::constant(101));
+            let hit = StoredConditionTerm::unsigned_less_equal(
+                word(991900),
+                OldMachineTerm::constant(100),
+            );
+            let miss = StoredConditionTerm::unsigned_less_equal(
+                word(991900),
+                OldMachineTerm::constant(101),
+            );
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 assert!(index.source(hit.producer_view(), true).is_some());
                 assert!(index.source(miss.producer_view(), true).is_none());
@@ -495,7 +502,7 @@ fn shared_bound_source_selection_uses_existing_index_across_branches() {
         let term = OldMachineTerm::add(word(189141), word(189142));
         let zero = OldMachineTerm::constant(0);
         let source = Proposition::condition_is(
-            OldConditionTerm::signed_less_equal(zero.clone(), term.clone()),
+            StoredConditionTerm::signed_less_equal(zero.clone(), term.clone()),
             true,
         );
         let root = KernelTermImport::default()
@@ -512,7 +519,7 @@ fn shared_bound_source_selection_uses_existing_index_across_branches() {
         let mut child = PureFactContext::new();
         for n in 0..size {
             child = child.assume_condition_field(
-                OldConditionTerm::signed_less_equal(zero.clone(), word(189150 + n)),
+                StoredConditionTerm::signed_less_equal(zero.clone(), word(189150 + n)),
                 true,
             );
         }

@@ -315,6 +315,7 @@ pub(super) fn operand(view: crate::kernel::MachineOperandView<'_>) -> MemoryEras
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::StoredConditionTerm;
     use crate::kernel::{
         KernelTerm, KernelTermExport, KernelTermImport, KernelTermNode, KernelType,
         MachineBinaryOp, MachineOperandView as V, ProgramPoint,
@@ -345,7 +346,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         for condition in [
             crate::kernel::StoredConditionTerm::variable(Variable(998203)),
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::Variable(Variable(998204)),
                 OldMachineTerm::constant(0),
             ),

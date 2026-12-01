@@ -1,5 +1,5 @@
 fn equality() -> StoredConditionTerm {
-    OldConditionTerm::equal(
+    StoredConditionTerm::int32_equal(
         OldMachineTerm::Variable(Variable(680_000)),
         OldMachineTerm::Variable(Variable(680_001)),
     )
@@ -62,7 +62,7 @@ fn contradictory_branch_creation_does_not_rebuild_ambient_indexes() {
         let mut parent = PureFactContext::new().assume_condition_field(equality(), true);
         for index in 0..size {
             parent = parent.assume_condition_field(
-                OldConditionTerm::signed_less_than(
+                StoredConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(681_000 + index)),
                     OldMachineTerm::constant(1000),
                 ),

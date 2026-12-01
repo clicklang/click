@@ -158,7 +158,7 @@ fn aggregate_copy_array_keeps_its_caller_source_point_after_an_earlier_field() {
         .expect("compact capture of the unknown array field");
     assert!(runs.next().is_none());
     assert_eq!(run.count(), 4);
-    assert_eq!(run.source_point().id(), point.id());
+    assert_eq!(run.reading_source().id(), point.id());
     let Some(ProgramValue::UInt32(OldMachineTerm::MemoryLoad(version, address, kind))) =
         copied.known_value(&target.offset_by_bytes(8))
     else {

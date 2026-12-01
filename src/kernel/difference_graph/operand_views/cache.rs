@@ -118,6 +118,7 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::super::*;
+    use crate::kernel::StoredConditionTerm;
     use crate::kernel::{KernelTermImport, VerificationSession};
 
     fn variable(n: u64) -> OldMachineTerm {
@@ -125,11 +126,11 @@ mod tests {
     }
     fn range(graph: &mut DifferenceGraph, value: &OldMachineTerm, lo: u32, hi: u32) {
         graph.assume_stored_condition(
-            &OldConditionTerm::signed_less_equal(lo.into(), value.clone()),
+            &StoredConditionTerm::signed_less_equal(lo.into(), value.clone()),
             true,
         );
         graph.assume_stored_condition(
-            &OldConditionTerm::signed_less_equal(value.clone(), hi.into()),
+            &StoredConditionTerm::signed_less_equal(value.clone(), hi.into()),
             true,
         );
     }
@@ -156,7 +157,7 @@ mod tests {
         range(&mut child, &x, 0, 4);
         assert_eq!(interval(&child, &sum), (1, 5));
         assert_eq!(interval(&parent, &sum), (1, 11));
-        child.assume_stored_condition(&OldConditionTerm::equal(x, 2u32.into()), true);
+        child.assume_stored_condition(&StoredConditionTerm::int32_equal(x, 2u32.into()), true);
         assert_eq!(interval(&child, &sum), (3, 3));
     }
     #[test]
@@ -170,11 +171,11 @@ mod tests {
         assert_eq!(interval(&parent, &difference), (-100, 100));
         let mut child = parent.clone();
         child.assume_stored_condition(
-            &OldConditionTerm::signed_less_equal(x.clone(), y.clone()),
+            &StoredConditionTerm::signed_less_equal(x.clone(), y.clone()),
             true,
         );
         assert_eq!(interval(&child, &difference), (-100, 0));
-        child.assume_stored_condition(&OldConditionTerm::signed_less_than(x, y), true);
+        child.assume_stored_condition(&StoredConditionTerm::signed_less_than(x, y), true);
         assert_eq!(interval(&child, &difference), (-100, -1));
         assert_eq!(interval(&parent, &difference), (-100, 100));
     }
@@ -188,7 +189,7 @@ mod tests {
         range(&mut graph, &y, 0, 10);
         assert_eq!(interval(&graph, &product), (0, 100));
         graph.assume_stored_condition(
-            &OldConditionTerm::signed_less_equal(product.clone(), 7u32.into()),
+            &StoredConditionTerm::signed_less_equal(product.clone(), 7u32.into()),
             true,
         );
         assert_eq!(interval(&graph, &product), (0, 7));
@@ -205,7 +206,7 @@ mod tests {
         for leaf in &leaves {
             range(&mut parent, leaf, 0, 100);
             parent.assume_stored_condition(
-                &OldConditionTerm::signed_less_equal(leaf.clone(), source.clone()),
+                &StoredConditionTerm::signed_less_equal(leaf.clone(), source.clone()),
                 true,
             );
         }

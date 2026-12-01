@@ -2065,8 +2065,23 @@ folds it on each side of its `if`, `value_or` unfolds it on each side of its
 on `make`. A `read` that keeps what it consumed (`owns` for `consumes`) and a
 `make` that does not produce its allocation are refused.
 
-Import refuses a reference to a box or to an option of one ("reference to a
-box parameter or result"), a box of a record with a `Drop` implementation
+A reference to a box, `&Box<R>` or `&mut Box<R>`, points at the box's
+address, as a C `struct R**` does. In a sidecar `*b` is that address, the
+place `views *b` names, and `b.value` reads the field of the struct the box
+holds, as Rust's auto-dereference does. A caller lends its own box with
+`&b` or `&mut b`.
+[`design/charon-trial/borrowed-boxes`](https://github.com/clicklang/click/blob/master/design/charon-trial/borrowed-boxes/borrowed.click)
+verifies a `read` through `&Box<Cell>`, a `bump` through `&mut Box<Cell>`
+that owns `b.value`, and an `owner` that lends its box to both.
+
+A reference to an option of a box, `&mut Option<Box<R>>`, points at the box's
+address or null. Storing through it, `*o = None` or `*o = Some(b)`, drops the
+box it held, so the callee consumes the option's type resource,
+`consumes Option<Box<R>>(*o);`, and produces it again for what it stores.
+The same fixture's `clear` and `set` verify with no proof; its `cleared`
+folds `Box<Cell>(o)` and then `Option<Box<Cell>>(o)` before lending `&mut o`.
+
+Import refuses a box of a record with a `Drop` implementation
 ("box of a record with a destructor"), and a struct with both a `Drop`
 implementation and a box field ("destructor of a struct holding a box").
 
