@@ -31,7 +31,9 @@ pub(in crate::kernel::spec) fn cast_in_evaluation(
         };
         return Some(KernelTerm::boolean_cast(destination, guard));
     }
-    if !retain_other_results {
+    // A comparison of written words is filed as a machine predicate.
+    // Its native input keeps that spelling across the whole cast chain.
+    if !retain_other_results || matches!(value, SpecValue::Native(_)) {
         return None;
     }
     if let Some(result) = float_producing_cast(value, target) {
