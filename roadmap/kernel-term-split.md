@@ -801,6 +801,11 @@ lookups are removed. Test fixtures check the stored predicate's written
 operands and preserve the same behavior in graph decisions and replay.
 [PR 4871](https://github.com/clicklang/click/pull/4871)
 
+Unsigned range receipts, selected load typing, and narrowing obligations
+now read or construct stored comparisons. The range lookup builds bound
+candidates only as needed.
+[PR 4872](https://github.com/clicklang/click/pull/4872)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
