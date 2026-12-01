@@ -430,13 +430,13 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
             .into_native_compat()
     }
     fn spec_expression(&self, expression: &SpecExpression) -> SpecExpression {
-        substitute_bitvector_variable_in_spec_expression(expression, self.from, self.written())
+        substitute_bitvector_variable_in_spec_expression(expression, self.from, self.operand())
     }
     fn spec_integer(&self, expression: &SpecIntegerExpression) -> SpecIntegerExpression {
-        substitute_bitvector_variable_in_spec_integer(expression, self.from, self.written())
+        substitute_bitvector_variable_in_spec_integer(expression, self.from, self.operand())
     }
     fn spec_proposition(&self, proposition: &SpecProposition) -> SpecProposition {
-        substitute_bitvector_variable_in_spec_proposition(proposition, self.from, self.written())
+        substitute_bitvector_variable_in_spec_proposition(proposition, self.from, self.operand())
     }
     fn proposition_scope(&self) -> Option<SubstitutedMemoryScope> {
         // Hold the state memo open across the whole proposition, so two
@@ -5542,17 +5542,12 @@ fn integer_item_operand(
     }
 }
 
-pub(in crate::kernel) fn substitute_bitvector_variable_in_algebraic_term(
+pub(in crate::kernel) fn substitute_bitvector_variable_in_algebraic_term<'a>(
     term: &AlgebraicTerm,
     from: Variable,
-    to: &OldMachineTerm,
+    to: impl Into<MachineOperandView<'a>>,
 ) -> AlgebraicTerm {
-    let Term::Algebraic(term) =
-        substitute_bitvector_variable_in_term(&Term::Algebraic(term.clone().into()), from, to)
-    else {
-        unreachable!()
-    };
-    term.into_native_compat()
+    BitvectorSubstitution::from_operand(from, to.into()).algebraic_term(term)
 }
 
 pub(in crate::kernel) fn substitute_bitvector_variable_in_program_expression(
@@ -5889,40 +5884,46 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_expression(
     }
 }
 
-pub(in crate::kernel) fn substitute_bitvector_variable_in_spec_expression(
+pub(in crate::kernel) fn substitute_bitvector_variable_in_spec_expression<'a>(
     expression: &SpecExpression,
     from: Variable,
-    to: &OldMachineTerm,
+    to: impl Into<MachineOperandView<'a>>,
 ) -> SpecExpression {
     let source = OldMachineTerm::Variable(from);
-    let mut rewrite =
-        crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, to);
+    let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_machine_operand_checked(
+        &source,
+        to.into(),
+    );
     rewrite
         .spec_expression(expression)
         .unwrap_or_else(|error| panic!("spec expression substitution refused: {error}"))
 }
 
-pub(in crate::kernel) fn substitute_bitvector_variable_in_spec_proposition(
+pub(in crate::kernel) fn substitute_bitvector_variable_in_spec_proposition<'a>(
     proposition: &SpecProposition,
     from: Variable,
-    to: &OldMachineTerm,
+    to: impl Into<MachineOperandView<'a>>,
 ) -> SpecProposition {
     let source = OldMachineTerm::Variable(from);
-    let mut rewrite =
-        crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, to);
+    let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_machine_operand_checked(
+        &source,
+        to.into(),
+    );
     rewrite
         .spec_proposition(proposition)
         .unwrap_or_else(|error| panic!("spec proposition substitution refused: {error}"))
 }
 
-fn substitute_bitvector_variable_in_spec_integer(
+fn substitute_bitvector_variable_in_spec_integer<'a>(
     expression: &SpecIntegerExpression,
     from: Variable,
-    to: &OldMachineTerm,
+    to: impl Into<MachineOperandView<'a>>,
 ) -> SpecIntegerExpression {
     let source = OldMachineTerm::Variable(from);
-    let mut rewrite =
-        crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, to);
+    let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_machine_operand_checked(
+        &source,
+        to.into(),
+    );
     rewrite
         .spec_integer_expression(expression)
         .unwrap_or_else(|error| panic!("spec Integer substitution refused: {error}"))
@@ -11693,6 +11694,14 @@ fn term_substitution_keeps_shared_word_and_program_value_operands() {
     );
     assert_eq!(word.root(), Some(&replaced));
     assert_eq!(program_value.value().shared(), Some(&replaced));
+    let SpecExpression::Value(spec_value) = substitute_bitvector_variable_in_spec_expression(
+        &SpecExpression::Value(value.clone().into()),
+        from,
+        MachineOperandView::Shared(&replacement),
+    ) else {
+        panic!("expected a rewritten spec value");
+    };
+    assert_eq!(spec_value.root(), Some(&replaced));
     let written = OldMachineTerm::Variable(to);
     for term in source {
         for (replacement, expected) in [
