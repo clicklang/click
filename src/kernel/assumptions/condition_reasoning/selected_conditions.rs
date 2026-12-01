@@ -746,10 +746,17 @@ impl SelectedFacts<'_> {
         {
             return Some(value);
         }
-        if format == MachineIntegerType::Int32 {
+        if format == MachineIntegerType::Int32
+            && (relation == CompareRelation::LessThan
+                || (scan_propositions
+                    && matches!(
+                        relation,
+                        CompareRelation::LessEqual | CompareRelation::GreaterEqual
+                    )))
+        {
+            let [left, right] = operands.map(V::written_predicate_operand);
             match relation {
-                CompareRelation::LessEqual if scan_propositions => {
-                    let [left, right] = operands.map(V::written_predicate_operand);
+                CompareRelation::LessEqual => {
                     if self.selected_increment_preserves_order(&left, &right)
                         || left.add_const_base(1).is_some_and(|base| {
                             self.exact_written_condition_value(
@@ -764,7 +771,6 @@ impl SelectedFacts<'_> {
                     }
                 }
                 CompareRelation::LessThan => {
-                    let [left, right] = operands.map(V::written_predicate_operand);
                     if self.exact_written_condition_value(&StoredConditionTerm::signed_less_than(
                         left.as_ref().clone(),
                         binary_node!(
@@ -787,21 +793,23 @@ impl SelectedFacts<'_> {
                 }
                 _ => {}
             }
-        }
-        if scan_propositions
-            && crate::kernel::machine_integer::comparison::positive_decrement_base(view)
-                .is_some_and(|base| {
-                    use crate::kernel::machine_integer::comparison::condition_for_operand_views;
-                    let zero = OldMachineTerm::constant(0);
-                    let premise = condition_for_operand_views(
-                        MachineIntegerType::Int32,
-                        CompareRelation::GreaterThan,
-                        [base, V::Old(&zero)],
-                    );
-                    self.exact_written_condition_value(&premise) == Some(true)
-                })
-        {
-            return Some(true);
+            use crate::kernel::machine_integer::comparison::{
+                condition_for_operand_views, positive_decrement_base_of_operands,
+            };
+            if scan_propositions
+                && let Some(base) =
+                    positive_decrement_base_of_operands(relation, [V::Old(&left), V::Old(&right)])
+            {
+                let zero = OldMachineTerm::constant(0);
+                let premise = condition_for_operand_views(
+                    MachineIntegerType::Int32,
+                    CompareRelation::GreaterThan,
+                    [base, V::Old(&zero)],
+                );
+                if self.exact_written_condition_value(&premise) == Some(true) {
+                    return Some(true);
+                }
+            }
         }
         self.decide_selected_fact_or_order(view, scan_propositions)
     }
