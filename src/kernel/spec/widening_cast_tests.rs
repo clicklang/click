@@ -73,7 +73,13 @@ fn widening_producer_keeps_other_boundaries_outside_its_slice() {
     let native = SpecValue::Native(ProgramValue::Int32(OldMachineTerm::Variable(Variable(
         995431,
     ))));
-    assert!(shared_machine::cast_widening(&native, ProgramType::Int64).is_none());
+    let converted = shared_machine::cast_widening(&native, ProgramType::Int64).unwrap();
+    let expected = crate::kernel::machine_integer::conversion::convert_value(
+        native.into_native(),
+        MachineIntegerType::Int64,
+    )
+    .unwrap();
+    assert_eq!(SpecValue::Shared(converted).into_native(), expected);
     let root = KernelTermImport::default().machine(
         MachineIntegerType::Int32,
         &OldMachineTerm::Variable(Variable(995431)),

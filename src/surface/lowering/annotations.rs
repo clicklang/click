@@ -5575,77 +5575,120 @@ impl AnnotationLowerer<'_> {
         elaborated_body: Option<&SurfaceProposition<'_>>,
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
-        match proposition {
-            SyntaxProposition::RangeAll {
-                start,
-                end,
-                item,
-                written_item,
-                body,
-            } => {
-                let display_item = item.kernel_name();
-                let _ = written_item;
-                // A range with a `uint64` endpoint ranges over `uint64` values,
-                // as a range fold's does: its item is a `size_t` index.
-                let wide = self.range_bounds_are_uint64(start, end, environment);
-                let start = self.lower_contract_expression_to_spec(start, environment)?;
-                let end = self.lower_contract_expression_to_spec(end, environment)?;
-                let variable = allocate_quantifier_variable(
-                    &mut self.next_quantifier_variable,
-                    self.quantifier_producer,
-                )?;
-                let item_carrier = if wide {
-                    ProgramValue::UInt64(OldMachineTerm::Variable(variable))
-                } else {
-                    ProgramValue::Int32(OldMachineTerm::Variable(variable))
-                };
-                let item_value = SpecExpression::value(item_carrier.clone());
-                let mut body_environment = environment.clone();
-                body_environment
-                    .values
-                    .insert(item.clone(), item_value.clone());
-                let previous = self.quantified_values.insert(item.clone(), item_carrier);
-                #[cfg(debug_assertions)]
-                elaborator::check_binder_body_elaboration(
-                    self,
-                    environment,
-                    item,
-                    &elaborator::range_item_click_type(if wide {
-                        ProgramType::UInt64
-                    } else {
-                        ProgramType::Int32
-                    }),
-                    body,
-                    &body_environment,
-                );
-                let body = self.lower_binder_body(body, elaborated_body, &body_environment)?;
-                match previous {
-                    Some(value) => {
-                        self.quantified_values.insert(item.clone(), value);
-                    }
-                    None => {
-                        self.quantified_values.remove(item);
-                    }
-                }
-                let range = spec_range_membership_proposition(start, item_value, end);
-                let body = Box::new(SpecProposition::Implies(Box::new(range), Box::new(body)));
-                Ok(if wide {
-                    SpecProposition::ForAllMachineInteger {
-                        name: display_item.clone(),
-                        variable,
-                        integer_type: crate::kernel::MachineIntegerType::UInt64,
-                        body,
-                    }
-                } else {
-                    SpecProposition::ForAllInt32 {
-                        name: display_item.clone(),
-                        variable,
-                        body,
-                    }
-                })
+        let SyntaxProposition::RangeAll {
+            start,
+            end,
+            item,
+            body,
+            ..
+        } = proposition
+        else {
+            unreachable!("proposition dispatched to the wrong lowering helper");
+        };
+        // A range with a `uint64` endpoint ranges over `uint64` values, as a
+        // range fold's does: its item is a `size_t` index.
+        let wide = self.range_bounds_are_uint64(start, end, environment);
+        let start = self.lower_contract_expression_to_spec(start, environment)?;
+        let end = self.lower_contract_expression_to_spec(end, environment)?;
+        self.lower_range_binder(
+            true,
+            item,
+            wide,
+            start,
+            end,
+            body,
+            elaborated_body,
+            environment,
+        )
+    }
+
+    /// A range over `item` between the lowered `start` and `end`: for all
+    /// (`all`) or some item in the range, the body holds. A `wide` range
+    /// ranges over `uint64` values, any other over `int32` ones.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn lower_range_binder(
+        &mut self,
+        all: bool,
+        item: &SurfaceBinder,
+        wide: bool,
+        start: SpecExpression,
+        end: SpecExpression,
+        body: &SyntaxProposition,
+        elaborated_body: Option<&SurfaceProposition<'_>>,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecProposition, String> {
+        let display_item = item.kernel_name();
+        let variable = allocate_quantifier_variable(
+            &mut self.next_quantifier_variable,
+            self.quantifier_producer,
+        )?;
+        let item_carrier = if wide {
+            ProgramValue::UInt64(OldMachineTerm::Variable(variable))
+        } else {
+            ProgramValue::Int32(OldMachineTerm::Variable(variable))
+        };
+        let item_value = SpecExpression::value(item_carrier.clone());
+        let mut body_environment = environment.clone();
+        body_environment
+            .values
+            .insert(item.clone(), item_value.clone());
+        let previous = self.quantified_values.insert(item.clone(), item_carrier);
+        #[cfg(debug_assertions)]
+        elaborator::check_binder_body_elaboration(
+            self,
+            environment,
+            item,
+            &elaborator::range_item_click_type(if wide {
+                ProgramType::UInt64
+            } else {
+                ProgramType::Int32
+            }),
+            body,
+            &body_environment,
+        );
+        let body = self.lower_binder_body(body, elaborated_body, &body_environment)?;
+        match previous {
+            Some(value) => {
+                self.quantified_values.insert(item.clone(), value);
             }
-            _ => unreachable!("proposition dispatched to the wrong lowering helper"),
+            None => {
+                self.quantified_values.remove(item);
+            }
         }
+        let range = spec_range_membership_proposition(start, item_value, end);
+        Ok(if all {
+            let body = Box::new(SpecProposition::Implies(Box::new(range), Box::new(body)));
+            if wide {
+                SpecProposition::ForAllMachineInteger {
+                    name: display_item.clone(),
+                    variable,
+                    integer_type: crate::kernel::MachineIntegerType::UInt64,
+                    body,
+                }
+            } else {
+                SpecProposition::ForAllInt32 {
+                    name: display_item.clone(),
+                    variable,
+                    body,
+                }
+            }
+        } else {
+            let body = Box::new(SpecProposition::And(Box::new(range), Box::new(body)));
+            if wide {
+                SpecProposition::ExistsMachineInteger {
+                    name: display_item.clone(),
+                    variable,
+                    integer_type: crate::kernel::MachineIntegerType::UInt64,
+                    body,
+                }
+            } else {
+                SpecProposition::ExistsInt32 {
+                    name: display_item.clone(),
+                    variable,
+                    body,
+                }
+            }
+        })
     }
 
     #[inline(never)]
@@ -5655,77 +5698,31 @@ impl AnnotationLowerer<'_> {
         elaborated_body: Option<&SurfaceProposition<'_>>,
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
-        match proposition {
-            SyntaxProposition::RangeAny {
-                start,
-                end,
-                item,
-                written_item,
-                body,
-            } => {
-                let display_item = item.kernel_name();
-                let _ = written_item;
-                // A range with a `uint64` endpoint ranges over `uint64` values,
-                // as a range fold's does: its item is a `size_t` index.
-                let wide = self.range_bounds_are_uint64(start, end, environment);
-                let start = self.lower_contract_expression_to_spec(start, environment)?;
-                let end = self.lower_contract_expression_to_spec(end, environment)?;
-                let variable = allocate_quantifier_variable(
-                    &mut self.next_quantifier_variable,
-                    self.quantifier_producer,
-                )?;
-                let item_carrier = if wide {
-                    ProgramValue::UInt64(OldMachineTerm::Variable(variable))
-                } else {
-                    ProgramValue::Int32(OldMachineTerm::Variable(variable))
-                };
-                let item_value = SpecExpression::value(item_carrier.clone());
-                let mut body_environment = environment.clone();
-                body_environment
-                    .values
-                    .insert(item.clone(), item_value.clone());
-                let previous = self.quantified_values.insert(item.clone(), item_carrier);
-                #[cfg(debug_assertions)]
-                elaborator::check_binder_body_elaboration(
-                    self,
-                    environment,
-                    item,
-                    &elaborator::range_item_click_type(if wide {
-                        ProgramType::UInt64
-                    } else {
-                        ProgramType::Int32
-                    }),
-                    body,
-                    &body_environment,
-                );
-                let body = self.lower_binder_body(body, elaborated_body, &body_environment)?;
-                match previous {
-                    Some(value) => {
-                        self.quantified_values.insert(item.clone(), value);
-                    }
-                    None => {
-                        self.quantified_values.remove(item);
-                    }
-                }
-                let range = spec_range_membership_proposition(start, item_value, end);
-                let body = Box::new(SpecProposition::And(Box::new(range), Box::new(body)));
-                Ok(if wide {
-                    SpecProposition::ExistsMachineInteger {
-                        name: display_item.clone(),
-                        variable,
-                        integer_type: crate::kernel::MachineIntegerType::UInt64,
-                        body,
-                    }
-                } else {
-                    SpecProposition::ExistsInt32 {
-                        name: display_item.clone(),
-                        variable,
-                        body,
-                    }
-                })
-            }
-            _ => unreachable!("proposition dispatched to the wrong lowering helper"),
-        }
+        let SyntaxProposition::RangeAny {
+            start,
+            end,
+            item,
+            body,
+            ..
+        } = proposition
+        else {
+            unreachable!("proposition dispatched to the wrong lowering helper");
+        };
+        // A range with a `uint64` endpoint ranges over `uint64` values, as a
+        // range fold's does: its item is a `size_t` index.
+        let wide = self.range_bounds_are_uint64(start, end, environment);
+        let start = self.lower_contract_expression_to_spec(start, environment)?;
+        let end = self.lower_contract_expression_to_spec(end, environment)?;
+        self.lower_range_binder(
+            false,
+            item,
+            wide,
+            start,
+            end,
+            body,
+            elaborated_body,
+            environment,
+        )
     }
 
     fn lower_pure_parameter_argument_to_spec(

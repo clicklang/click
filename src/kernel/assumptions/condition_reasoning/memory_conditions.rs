@@ -146,10 +146,10 @@ impl PureFactContext {
     /// address are candidates, since a matching fact loads the same one.
     pub(in crate::kernel) fn proves_algebraic_condition_modulo_states(
         &self,
-        condition: &OldConditionTerm,
+        condition: &StoredConditionTerm,
         value: bool,
     ) -> bool {
-        let OldConditionTerm::AlgebraicEqual(left, right) = condition else {
+        let Some([left, right]) = condition.producer_view().written_algebraic_equality() else {
             return false;
         };
         let mut variables = BTreeSet::new();
@@ -168,10 +168,16 @@ impl PureFactContext {
             .is_some_and(|mut facts| {
                 facts.any(|(fact, fact_value)| {
                     fact_value == value
-                        && fact.try_old_form().is_some_and(|fact| {
-                            conditions_equal_ignoring_memories(fact, condition)
-                                && self.conditions_equal_modulo_proven_states(fact, condition)
-                        })
+                        && boolean_operands_equal_with_load_atoms(
+                            fact.producer_view(),
+                            condition.producer_view(),
+                            &load_atoms_equal_ignoring_memories,
+                        )
+                        && boolean_operands_equal_with_load_atoms(
+                            fact.producer_view(),
+                            condition.producer_view(),
+                            &|a, b| a == b || self.memory_loads_proven_equal(a, b),
+                        )
                 })
             })
     }

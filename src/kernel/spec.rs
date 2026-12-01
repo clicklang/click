@@ -3015,6 +3015,19 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
                     integer_carrier_in_bitvector(&operand.written_predicate_operand(), variable)
                 });
             }
+            if let Some(predicate) = leaf.written_float_predicate() {
+                return predicate.operands().any(|operand| {
+                    integer_carrier_in_bitvector(
+                        operand.written_operand().expect("float operand"),
+                        variable,
+                    )
+                });
+            }
+            if let Some(sides) = leaf.written_algebraic_equality() {
+                return sides
+                    .into_iter()
+                    .any(|side| integer_carrier_in_algebraic(side, variable));
+            }
             // An opaque call argument can carry the variable.
             leaf.call_name().is_some()
                 || leaf
@@ -6696,22 +6709,6 @@ fn apply_spec_cast(
     mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    // Rule C1: a specification `Bool`'s integer value at the
-    // target's format, `b as F`.
-    if let ProgramValue::Bool(term) = &value
-        && term.bool_cast_operand().is_some()
-        && let Some(format) = MachineIntegerType::from_program_type(target_type)
-        && let Some(cast) = program_value_from_bitvector_term(
-            target_type,
-            OldMachineTerm::bool_word_as(format, term),
-        )
-    {
-        return vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(cast),
-            facts,
-            obligations,
-        }];
-    }
     // A specification's cast is C's conversion, modulo 2^N,
     // as the same cast in C source is; `to_T(...)` is the
     // checked conversion.
@@ -6759,9 +6756,11 @@ fn evaluate_spec_add_chain_paths_in(
                             .get_or_insert(RuntimeError::TypeMismatch);
                         continue;
                     }
-                    if !budget.machine_result_production_disabled
-                        && let Some(value) = shared_machine::cast(&path.value, *target)
-                    {
+                    if let Some(value) = shared_machine::cast_in_evaluation(
+                        &path.value,
+                        *target,
+                        !budget.machine_result_production_disabled,
+                    ) {
                         path.value = value.into();
                         next.push(path);
                         continue;
@@ -7293,50 +7292,36 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
             let mut paths = Vec::new();
             for path in integer_paths {
                 let mut obligations = path.obligations;
-                if let Some(literal) = path.value.as_const() {
-                    let constant =
-                        MachineIntegerConstant::from_integer(destination.format(), literal)
-                            .ok_or(ExecutionLimit::Paths)?;
-                    if budget.machine_result_production_disabled {
-                        paths.push(SpecExpressionPath {
-                            value: destination
-                                .constant_value(constant)
-                                .ok_or(ExecutionLimit::Paths)?
-                                .into(),
-                            facts: path.facts,
-                            obligations,
-                        });
-                        continue;
+                let operand = path.value.into_kernel();
+                if let KernelTermNode::IntegerLiteral(literal) = operand.node() {
+                    MachineIntegerConstant::from_integer(destination.format(), literal)
+                        .ok_or(ExecutionLimit::Paths)?;
+                } else {
+                    let source = SharedIntegerTerm::from_root(
+                        crate::kernel::machine_integer::comparison::written_integer_operand_root(
+                            &operand,
+                        )
+                        .clone(),
+                    );
+                    for (operator, bound) in [
+                        (IntegerComparisonOperator::GreaterEqual, &lower),
+                        (IntegerComparisonOperator::LessEqual, &upper),
+                    ] {
+                        let claim = StoredConditionTerm::integer_comparison(
+                            operator,
+                            source.clone(),
+                            bound.clone().into(),
+                        );
+                        retain_required_integer_obligation(
+                            &mut obligations,
+                            assumptions,
+                            Proposition::condition_is(claim, true),
+                        );
                     }
-                } else {
-                    let lower_bound = Proposition::condition_is(
-                        crate::kernel::IntegerComparisonOperator::GreaterEqual
-                            .condition(path.value.clone().into_native_compat(), lower.clone()),
-                        true,
-                    );
-                    let upper_bound = Proposition::condition_is(
-                        crate::kernel::IntegerComparisonOperator::LessEqual
-                            .condition(path.value.clone().into_native_compat(), upper.clone()),
-                        true,
-                    );
-                    retain_required_integer_obligation(&mut obligations, assumptions, lower_bound);
-                    retain_required_integer_obligation(&mut obligations, assumptions, upper_bound);
                 }
-                let value: SpecValue = if budget.machine_result_production_disabled {
-                    program_value_from_bitvector_term(
-                        destination.program_type(),
-                        OldMachineTerm::IntegerToMachine {
-                            value: path.value.old_form(),
-                            destination: *destination,
-                        },
-                    )
-                    .ok_or(ExecutionLimit::Paths)?
-                    .into()
-                } else {
-                    KernelTerm::integer_to_machine(*destination, path.value.into_kernel())
-                        .expect("typed Integer conversion operand")
-                        .into()
-                };
+                let value = KernelTerm::integer_to_machine(*destination, operand)
+                    .expect("typed Integer conversion operand")
+                    .into();
                 paths.push(SpecExpressionPath {
                     value,
                     facts: path.facts,
@@ -9633,9 +9618,12 @@ fn evaluate_spec_scalar_unary_paths_retaining_type_in(
                 .get_or_insert(RuntimeError::TypeMismatch);
             continue;
         }
-        if !budget.machine_result_production_disabled
-            && let Some(target) = retained_type
-            && let Some(value) = shared_machine::cast(&path.value, target)
+        if let Some(target) = retained_type
+            && let Some(value) = shared_machine::cast_in_evaluation(
+                &path.value,
+                target,
+                !budget.machine_result_production_disabled,
+            )
         {
             path.value = value.into();
             paths.push(path);
@@ -11023,16 +11011,14 @@ pub(super) enum SingleCondition {
 }
 
 impl SingleCondition {
-    fn into_stored(self) -> StoredConditionTerm {
+    pub(super) fn into_stored(self) -> StoredConditionTerm {
         match self {
             Self::Stored(condition) => condition,
             Self::AlgebraicEqual(left, right) => {
-                let operand = |value: StoredAlgebraicTerm| {
-                    value.root().cloned().unwrap_or_else(|| {
-                        KernelTermImport::for_exact_field_inputs().algebraic(value.old_form())
-                    })
-                };
-                let root = KernelTerm::algebraic_equal_raw([operand(left), operand(right)]);
+                let root = KernelTerm::algebraic_equal_raw([
+                    left.kernel_operand(),
+                    right.kernel_operand(),
+                ]);
                 StoredConditionTerm::from_root(root).expect("algebraic equality")
             }
         }
@@ -11044,6 +11030,19 @@ impl SingleCondition {
         };
         let operand = field.producer_view();
         operand.is_bool_value_form().then_some(operand)
+    }
+
+    pub(super) fn algebraic_operands(&self) -> Option<[StoredAlgebraicTerm; 2]> {
+        match self {
+            Self::AlgebraicEqual(a, b) => Some([a.clone(), b.clone()]),
+            Self::Stored(field) => {
+                let [a, b] = field.operand_view().algebraic_equality()?;
+                Some([
+                    StoredAlgebraicTerm::from_root(a)?,
+                    StoredAlgebraicTerm::from_root(b)?,
+                ])
+            }
+        }
     }
 
     pub(super) fn try_written(&self) -> Option<std::borrow::Cow<'_, OldConditionTerm>> {

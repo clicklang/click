@@ -409,20 +409,7 @@ fn call_payload_identity_key(fact: &Proposition) -> Option<CallPayloadKey> {
                     }),
                 )
             } else {
-                let [left, right] = if let Some(pair) = view.written_algebraic_equality() {
-                    pair
-                } else {
-                    if !matches!(
-                        condition.root()?.node(),
-                        KernelTermNode::AlgebraicEqual { .. }
-                    ) {
-                        return None;
-                    }
-                    let OldConditionTerm::AlgebraicEqual(left, right) = condition.old_form() else {
-                        unreachable!("written algebraic equality");
-                    };
-                    [left.as_ref(), right.as_ref()]
-                };
+                let [left, right] = view.written_algebraic_equality()?;
                 if !algebraic_call(left) && !algebraic_call(right) {
                     return None;
                 }
@@ -3024,6 +3011,19 @@ fn collect_condition_bitvector_atoms(
             for operand in operands {
                 collect_bitvector_atoms(&operand.written_predicate_operand(), atoms);
             }
+        } else if let Some(predicate) = leaf.written_float_predicate() {
+            for operand in predicate.operands() {
+                collect_bitvector_atoms(operand.written_operand().expect("float operand"), atoms);
+            }
+        } else if let Some(sides) = leaf.written_algebraic_equality() {
+            for side in sides {
+                side.for_each_machine_operand(|view| match view {
+                    MachineOperandView::Old(term) => collect_bitvector_atoms(term, atoms),
+                    MachineOperandView::Shared(_) => {
+                        selected_atoms::collect(&view.retain(MachineIntegerType::Int32), atoms)
+                    }
+                });
+            }
         } else if let Some(written) = leaf.written_predicate_field() {
             collect_written_predicate_atoms(&written, atoms);
         }
@@ -3122,7 +3122,7 @@ fn collect_bitvector_atoms(term: &OldMachineTerm, atoms: &mut BTreeSet<Bitvector
         atoms.insert(atom);
     }
     match term {
-        OldMachineTerm::ThreadHandle(_) => {}
+        OldMachineTerm::SharedLeaf(_) => {}
         crate::kernel::binary_machine_term!(left, right) => {
             collect_bitvector_atoms(left, atoms);
             collect_bitvector_atoms(right, atoms);

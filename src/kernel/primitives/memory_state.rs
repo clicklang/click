@@ -356,8 +356,8 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
             HavocIdentityTask::Bitvector(term) => {
                 crate::instrumentation::record_deterministic_work(1);
                 match term {
-                    OldMachineTerm::ThreadHandle(id) => {
-                        let _ = write!(identity, "thread-handle:{id:?};");
+                    OldMachineTerm::SharedLeaf(leaf) => {
+                        let _ = write!(identity, "thread-handle:{:?};", leaf.thread_id());
                     }
                     OldMachineTerm::PureApplicationCount(application) => {
                         let _ = write!(identity, "tpcount{};", application.id());

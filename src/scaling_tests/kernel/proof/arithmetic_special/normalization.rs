@@ -104,7 +104,7 @@ fn float_literal_operations_check_one_cited_bound_as_ambient_bounds_grow() {
     let x = OldMachineTerm::var(Variable(880001));
     let bound = |value, limit: f32| {
         Proposition::condition_is(
-            OldConditionTerm::float32_compare(
+            crate::kernel::KernelFloatType::Float32.comparison(
                 value,
                 OldMachineTerm::constant(limit.to_bits()),
                 ComparisonOperator::GreaterEqual,
@@ -169,7 +169,7 @@ fn float_pair_checks_two_cited_bounds_as_ambient_bounds_grow() {
     let y = OldMachineTerm::var(Variable(880402));
     let bound = |value, endpoint: f32, operator| {
         Proposition::condition_is(
-            OldConditionTerm::float32_compare(
+            crate::kernel::KernelFloatType::Float32.comparison(
                 value,
                 OldMachineTerm::constant(endpoint.to_bits()),
                 operator,
@@ -231,7 +231,7 @@ fn float_narrowing_checks_one_cited_bound_as_ambient_bounds_grow() {
     let x = OldMachineTerm::var(Variable(880501));
     let source = |value, endpoint: f64| {
         Proposition::condition_is(
-            OldConditionTerm::float64_compare(
+            crate::kernel::KernelFloatType::Float64.comparison(
                 value,
                 OldMachineTerm::uint64_constant(endpoint.to_bits()),
                 ComparisonOperator::LessEqual,
@@ -240,7 +240,7 @@ fn float_narrowing_checks_one_cited_bound_as_ambient_bounds_grow() {
         )
     };
     let goal = Proposition::condition_is(
-        OldConditionTerm::float32_compare(
+        crate::kernel::KernelFloatType::Float32.comparison(
             OldMachineTerm::opaque_conversion("c_float64_to_float32", x.clone()),
             OldMachineTerm::constant(1f32.to_bits()),
             ComparisonOperator::LessEqual,
@@ -351,7 +351,7 @@ fn float_quotient_range_checks_only_four_cited_endpoints() {
     let y = OldMachineTerm::var(Variable(880702));
     let bound = |word, endpoint: f32, relation| {
         Proposition::condition_is(
-            OldConditionTerm::float32_compare(
+            crate::kernel::KernelFloatType::Float32.comparison(
                 word,
                 OldMachineTerm::constant(endpoint.to_bits()),
                 relation,
@@ -407,7 +407,7 @@ fn float_quotient_range_checks_only_four_cited_endpoints() {
 fn rounded_integer_float_bound_checks_only_the_cited_integer_endpoint() {
     let x = OldMachineTerm::var(crate::kernel::Variable(880801));
     let goal = Proposition::condition_is(
-        OldConditionTerm::float32_compare(
+        crate::kernel::KernelFloatType::Float32.comparison(
             OldMachineTerm::opaque_conversion("c_int32_to_float32", x.clone()),
             OldMachineTerm::constant(0x4f000000),
             ComparisonOperator::LessThan,
@@ -459,7 +459,7 @@ fn finite_float_checks_two_cited_endpoints_as_ambient_bounds_grow() {
     let x = OldMachineTerm::var(Variable(881001));
     let bound = |value, endpoint: f32, operator| {
         Proposition::condition_is(
-            OldConditionTerm::float32_compare(
+            crate::kernel::KernelFloatType::Float32.comparison(
                 value,
                 OldMachineTerm::constant(endpoint.to_bits()),
                 operator,
@@ -468,7 +468,8 @@ fn finite_float_checks_two_cited_endpoints_as_ambient_bounds_grow() {
         )
     };
     let goal = Proposition::condition_is(
-        OldConditionTerm::float32_classification(x.clone(), FloatClassification::Finite),
+        crate::kernel::KernelFloatType::Float32
+            .classification(x.clone(), FloatClassification::Finite),
         true,
     );
     let lower = bound(x.clone(), -1.0, ComparisonOperator::GreaterEqual);

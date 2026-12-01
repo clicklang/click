@@ -69,15 +69,17 @@ impl ExecutionValue {
                 }),
         }
     }
-    /// A borrowed program word can outlive this read. Store its Boolean field
-    /// on the owning cell or descriptor so it can hold a strong reference to
-    /// the call without making the call own itself.
+    /// Store a borrowed output that refers to its root on the owning cell or
+    /// descriptor. Caching it on the root would create an ownership cycle.
     fn stored_native<'a>(
         &'a self,
         output: &'a std::sync::OnceLock<Box<ProgramValue>>,
     ) -> &'a ProgramValue {
         match self {
             Self::Native(value) => value,
+            Self::Shared(root) if matches!(root.node(), KernelTermNode::ThreadHandle(_)) => {
+                output.get_or_init(|| Box::new(self.clone().into_native()))
+            }
             Self::Shared(root) if root.requires_stored_boolean() => {
                 output.get_or_init(|| Box::new(root.boolean_value().expect("logical Bool")))
             }
@@ -394,7 +396,7 @@ impl ExecutionValue {
                 let (crate::kernel::integer_c_value!(term)) = value else {
                     return None;
                 };
-                Some((format, MachineOperandView::Old(term)))
+                Some((format, term.into()))
             }
             Self::Shared(term) => Some((format, MachineOperandView::Shared(term))),
         }
@@ -430,7 +432,7 @@ impl From<ExpressionPath> for ExpressionPath<ExecutionValue> {
 pub struct StoredMemoryValue(std::sync::Arc<StoredMemoryData>);
 #[derive(Debug)]
 struct StoredMemoryData {
-    boolean_output: std::sync::OnceLock<Box<ProgramValue>>,
+    word_output: std::sync::OnceLock<Box<ProgramValue>>,
     value: ExecutionValue,
     key: std::sync::OnceLock<ProgramStorageKey>,
     /// Whether the cell records a value the verifier observed rather than
@@ -470,7 +472,7 @@ impl StoredMemoryValue {
         Self::labeled(self.into_value(), observed)
     }
     pub fn native(&self) -> &ProgramValue {
-        self.0.value.stored_native(&self.0.boolean_output)
+        self.0.value.stored_native(&self.0.word_output)
     }
     pub(crate) fn value(&self) -> &ExecutionValue {
         &self.0.value
@@ -523,7 +525,7 @@ impl StoredMemoryValue {
             value
         };
         Self(std::sync::Arc::new(StoredMemoryData {
-            boolean_output: Default::default(),
+            word_output: Default::default(),
             value,
             key: Default::default(),
             observed,
@@ -550,7 +552,7 @@ impl std::hash::Hash for StoredMemoryValue {
                 OldMachineTerm::Constant { .. }
                     | OldMachineTerm::Variable(_)
                     | OldMachineTerm::MemoryLoad(..)
-                    | OldMachineTerm::ThreadHandle(_)
+                    | OldMachineTerm::SharedLeaf(_)
             )
         {
             return std::hash::Hash::hash(value, state);
@@ -610,7 +612,7 @@ impl PartialEq<StoredMemoryValue> for ProgramValue {
 pub struct StoredExecutionValue(std::sync::Arc<StoredValueData>);
 #[derive(Debug)]
 struct StoredValueData {
-    boolean_output: std::sync::OnceLock<Box<ProgramValue>>,
+    word_output: std::sync::OnceLock<Box<ProgramValue>>,
     value: ExecutionValue,
     identity: std::sync::OnceLock<StoredKey>,
 }
@@ -653,7 +655,7 @@ impl StoredExecutionValue {
             .shared()
             .is_some_and(KernelTerm::requires_stored_boolean)
         {
-            return Some(self.0.value.stored_native(&self.0.boolean_output));
+            return Some(self.0.value.stored_native(&self.0.word_output));
         }
         self.0.value.native_payload()
     }
@@ -712,7 +714,7 @@ impl From<ExecutionValue> for StoredExecutionValue {
             value
         };
         Self(std::sync::Arc::new(StoredValueData {
-            boolean_output: Default::default(),
+            word_output: Default::default(),
             value,
             identity: Default::default(),
         }))
@@ -1228,7 +1230,7 @@ pub(crate) struct RetainedProgramValue(std::sync::Arc<RetainedProgramData>);
 
 #[derive(Debug)]
 struct RetainedProgramData {
-    boolean_output: std::sync::OnceLock<Box<ProgramValue>>,
+    word_output: std::sync::OnceLock<Box<ProgramValue>>,
     value: ExecutionValue,
     key: std::sync::OnceLock<ProgramStorageKey>,
 }
@@ -1241,7 +1243,7 @@ impl From<ProgramValue> for RetainedProgramValue {
 impl From<ExecutionValue> for RetainedProgramValue {
     fn from(value: ExecutionValue) -> Self {
         Self(std::sync::Arc::new(RetainedProgramData {
-            boolean_output: Default::default(),
+            word_output: Default::default(),
             value,
             key: Default::default(),
         }))
@@ -1277,7 +1279,7 @@ impl RetainedProgramValue {
     }
 
     pub(crate) fn old_form(&self) -> &ProgramValue {
-        self.value().stored_native(&self.0.boolean_output)
+        self.value().stored_native(&self.0.word_output)
     }
     pub(crate) fn into_native_compat(self) -> ProgramValue {
         self.into_value().into_native()

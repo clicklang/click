@@ -1652,7 +1652,7 @@ mod tests {
             item: Variable(52),
             body: Box::new(body),
         };
-        let common = KernelFold::import_machine(&mut KernelTermImport::default(), &source).unwrap();
+        let common = KernelFold::import_machine(&source).unwrap();
         for mode in [
             FoldVariableRead::IntegerFree,
             FoldVariableRead::ExpressionFree,

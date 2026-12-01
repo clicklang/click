@@ -450,13 +450,12 @@ mod tests {
         ] {
             let expected = bitvector_folds_alpha_equivalent(&left, &right);
             assert!(expected.is_some());
-            let left = KernelFold::import_machine(&mut KernelTermImport::default(), &left).unwrap();
-            let right =
-                KernelFold::import_machine(&mut KernelTermImport::default(), &right).unwrap();
+            let left = KernelFold::import_machine(&left).unwrap();
+            let right = KernelFold::import_machine(&right).unwrap();
             assert_eq!(alpha_equivalent(&left, &right), expected);
             assert_ne!(left, right);
         }
-        let a = KernelFold::import_machine(&mut KernelTermImport::default(), &left).unwrap();
+        let a = KernelFold::import_machine(&left).unwrap();
         assert_eq!(alpha_equivalent(&a, &a), Some(true));
     }
 
@@ -590,7 +589,7 @@ mod tests {
                     LoadKind::Int32,
                 ),
             );
-            KernelFold::import_machine(&mut KernelTermImport::default(), &native).unwrap()
+            KernelFold::import_machine(&native).unwrap()
         };
         let a = fold(&memory);
         let b = fold(&later);
