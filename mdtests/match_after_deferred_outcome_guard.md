@@ -21,13 +21,15 @@ int32 read(int32 n) {
     if k < n {
         match Model::Here(k) {
             Model::Missing => {},
-            Model::Here(value) => { have value == k by close(); },
+            Model::Here(value) => {
+                have value == k by close();
+                witness(k);
+                close();
+            },
         }
     } else {
         have false by close();
     }
-    witness(k);
-    close();
 }
 ```
 

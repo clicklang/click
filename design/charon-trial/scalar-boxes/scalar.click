@@ -33,3 +33,24 @@ fn scalar_boxes::maybe(x: u32, make: bool) -> u32 {
     ensures make == false implies result == 0u32;
 }
 
+
+// A reference to a box of a scalar is a `uint32**`: `*b` is the box's
+// address and `**b` the value it holds.
+fn scalar_boxes::bump(b: &mut Box<u32>) {
+    views *b;
+    owns **b;
+    requires **b < 100u32;
+    ensures **b == old(**b) + 1u32;
+}
+
+fn scalar_boxes::read(b: &Box<u32>) -> u32 {
+    views *b;
+    views **b;
+    ensures result == **b;
+}
+
+// The caller lends its own box, `&mut b` and `&b`.
+fn scalar_boxes::lent(x: u32) -> u32 {
+    requires x < 100u32;
+    ensures result == x + 1u32;
+}

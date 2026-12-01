@@ -81,9 +81,8 @@ fn split_on_undefined_behavior(
         }],
         Some(false) => defined(facts, obligations),
         None => {
-            if let Some(requirement) = undefined
-                .try_old_form()
-                .and_then(conditional_signed_overflow_requirement)
+            if let Some(requirement) =
+                conditional_signed_overflow_requirement(undefined.producer_view())
             {
                 let mut obligations = obligations;
                 obligations.push(requirement);
@@ -109,29 +108,61 @@ fn split_on_undefined_behavior(
 /// Keep the undecided overflow check on the value path of a conditional
 /// operand. A caller that evaluates a branch will prefix its requirement
 /// with the branch facts before merging the paths.
-fn conditional_signed_overflow_requirement(overflow: &OldConditionTerm) -> Option<ProofObligation> {
+fn conditional_signed_overflow_requirement(
+    overflow: crate::kernel::BooleanOperandView<'_>,
+) -> Option<ProofObligation> {
     if !IN_CONDITIONAL_OPERAND.get() {
         return None;
     }
-    let OldConditionTerm::Overflows {
-        format,
-        op,
-        left,
-        right,
-    } = overflow
-    else {
-        return None;
-    };
-    let operation = match op {
+    let (format, operation, [left, right]) = overflow.overflow()?;
+    let op = match operation {
         OverflowOperation::Add => MachineBinaryOp::Add,
         OverflowOperation::Multiply => MachineBinaryOp::Multiply,
         _ => return None,
     };
-    let goal = Proposition::signed_arithmetic_domain(*format, operation, left, right);
+    let goal = Proposition::signed_arithmetic_domain_views(format, op, left, right);
     let mut obligation = ProofObligation::verification_condition(goal)
         .with_context("signed overflow in a conditional operand must be ruled out");
     obligation.signed_arithmetic_bound = true;
     Some(obligation)
+}
+
+#[cfg(test)]
+#[test]
+fn conditional_overflow_obligations_keep_the_shared_arithmetic_operands() {
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelTermImport, MachineOperandView};
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let x = OldMachineTerm::Variable(Variable(994732));
+    let product = OldMachineTerm::multiply(x.clone(), x.clone());
+    let roots = [&product, &x].map(|term| {
+        KernelTermImport::default()
+            .machine_arithmetic(format, term)
+            .unwrap()
+    });
+    for (operation, op) in [
+        (OverflowOperation::Add, MachineBinaryOp::Add),
+        (OverflowOperation::Multiply, MachineBinaryOp::Multiply),
+    ] {
+        let source = StoredConditionTerm::from_root(KernelTerm::boolean_overflow_raw(
+            format,
+            operation,
+            roots.clone(),
+        ))
+        .unwrap();
+        assert!(conditional_signed_overflow_requirement(source.producer_view()).is_none());
+        let before = KernelTermExport::machine_export_count();
+        let obligation = evaluate_conditional_operand(|| {
+            conditional_signed_overflow_requirement(source.producer_view())
+        })
+        .unwrap();
+        let [left, right] = roots.each_ref().map(MachineOperandView::Shared);
+        let expected = Proposition::signed_arithmetic_domain_views(format, op, left, right);
+        assert_eq!(obligation.proposition, expected);
+        assert!(obligation.signed_arithmetic_bound);
+        assert!(source.available_written().is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+    }
 }
 
 /// Publish arithmetic branch evidence using ordinary propositions. The old
@@ -143,35 +174,23 @@ fn add_arithmetic_branch_fact(
     value: bool,
 ) -> Option<()> {
     let condition = condition.into();
-    if let Some(OldConditionTerm::Overflows {
-        format,
-        op,
-        left,
-        right,
-    }) = condition.try_old_form()
-    {
-        let domain = match op {
-            OverflowOperation::Add | OverflowOperation::Subtract | OverflowOperation::Multiply => {
-                let op = match op {
-                    OverflowOperation::Add => MachineBinaryOp::Add,
-                    OverflowOperation::Subtract => MachineBinaryOp::Subtract,
-                    _ => MachineBinaryOp::Multiply,
-                };
-                Some(Proposition::signed_arithmetic_domain(
-                    *format, op, left, right,
+    if let Some((format, op, [left, right])) = condition.producer_view().overflow() {
+        let domain =
+            if let Some(operation) = crate::kernel::machine_integer::Operation::from_overflow(op) {
+                Some(Proposition::signed_arithmetic_domain_views(
+                    format,
+                    crate::kernel::machine_integer::representation::machine_binary_op_of(operation),
+                    left,
+                    right,
                 ))
-            }
-            OverflowOperation::ShiftLeft => Some(Proposition::condition_is(
-                OldConditionTerm::signed_shift_result_fits(
-                    *format,
-                    *left.clone(),
-                    *right.clone(),
-                    false,
-                ),
-                true,
-            )),
-            _ => None,
-        };
+            } else if op == OverflowOperation::ShiftLeft {
+                Some(Proposition::condition_is(
+                    StoredConditionTerm::signed_shift_result_fits_views(format, left, right, false),
+                    true,
+                ))
+            } else {
+                None
+            };
         if let Some(domain) = domain {
             return add_path_fact(
                 facts,
@@ -4405,9 +4424,8 @@ pub(in crate::kernel) fn apply_program_int32_add(
             obligations,
         }],
         None => {
-            if let Some(requirement) = overflow
-                .try_old_form()
-                .and_then(conditional_signed_overflow_requirement)
+            if let Some(requirement) =
+                conditional_signed_overflow_requirement(overflow.producer_view())
             {
                 let mut obligations = obligations;
                 obligations.push(requirement);
@@ -5204,7 +5222,7 @@ fn apply_program_int64_shift_left_nonnegative(
     ) {
         StoredConditionTerm::constant(true)
     } else {
-        OldConditionTerm::signed_shift_result_fits(
+        StoredConditionTerm::signed_shift_result_fits(
             MachineIntegerType::Int64,
             left.clone(),
             right.clone(),
@@ -5536,7 +5554,7 @@ fn apply_program_int32_shift_left_nonnegative(
     ) {
         StoredConditionTerm::constant(true)
     } else {
-        OldConditionTerm::signed_shift_result_fits(
+        StoredConditionTerm::signed_shift_result_fits(
             MachineIntegerType::Int32,
             left.clone(),
             right.clone(),

@@ -408,11 +408,6 @@ fn normalize_condition_selection(
     // atomic goal is admitted here; compound goals still follow the ordinary
     // explicit structural normalizer below.
     let stored_goal = crate::kernel::spec::proposition_as_stored_single_condition(goal);
-    let goal_condition = stored_goal.as_ref().and_then(|(field, truth)| {
-        let view = field.producer_view();
-        (view.comparison().is_some() || view.overflow().is_some())
-            .then(|| (field.old_form(), *truth))
-    });
     if let Some((condition, true)) = &stored_goal
         && matches!(
             crate::kernel::machine_integer::comparison::written_integer_comparison(
@@ -525,7 +520,9 @@ fn normalize_condition_selection(
     // Legacy callers can still ask the private overflow question. Its
     // ordinary bounds must both be among the cited conditions; never rebuild
     // an overflow predicate from shared arithmetic in a premise.
-    if let Some((condition @ OldConditionTerm::Overflows { .. }, false)) = goal_condition {
+    if let Some((condition, false)) = &stored_goal
+        && condition.producer_view().overflow().is_some()
+    {
         let bounds = crate::kernel::machine_integer::definedness::integer_bounds_of_definedness(
             &Proposition::condition_is(condition.clone(), false),
         );
@@ -552,34 +549,32 @@ fn normalize_condition_selection(
     {
         return Ok(());
     }
-    if let Some((
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        },
-        true,
-    )) = goal_condition
+    // Only the recorded-value rules below require a written machine comparison.
+    let goal_condition = stored_goal.as_ref().and_then(|(field, truth)| {
+        (*truth && field.producer_view().comparison().is_some()).then(|| field.old_form())
+    });
+    if let Some(OldConditionTerm::Compare {
+        format: MachineIntegerType::Int64,
+        relation: CompareRelation::Equal,
+        left,
+        right,
+    }) = goal_condition
         && crate::kernel::memory_history::wide_read_has_recorded_value(left, right, &selected)
     {
         return Ok(());
     }
-    if let Some((
-        OldConditionTerm::Compare {
-            format:
-                MachineIntegerType::Int8
-                | MachineIntegerType::UInt8
-                | MachineIntegerType::Int16
-                | MachineIntegerType::UInt16
-                | MachineIntegerType::Int32
-                | MachineIntegerType::UInt32,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        },
-        true,
-    )) = goal_condition
+    if let Some(OldConditionTerm::Compare {
+        format:
+            MachineIntegerType::Int8
+            | MachineIntegerType::UInt8
+            | MachineIntegerType::Int16
+            | MachineIntegerType::UInt16
+            | MachineIntegerType::Int32
+            | MachineIntegerType::UInt32,
+        relation: CompareRelation::Equal,
+        left,
+        right,
+    }) = goal_condition
         && crate::kernel::memory_history::narrow_read_has_recorded_value(left, right, &selected)
     {
         return Ok(());
@@ -2262,6 +2257,32 @@ pub(crate) fn fact_conflicts_with_assumptions(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn cited_bounds_prove_a_shared_nonoverflow_goal_without_exporting_it() {
+        use super::*;
+        let _session = VerificationSession::enter();
+        let ty = MachineIntegerType::Int32;
+        let operands = [895161, 895162]
+            .map(|id| KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(id)));
+        let field = StoredConditionTerm::written_overflow(
+            ty,
+            OverflowOperation::Subtract,
+            operands.each_ref().map(MachineOperandView::Shared),
+        );
+        let goal = Proposition::condition_is(field.clone(), false);
+        let bounds =
+            crate::kernel::machine_integer::definedness::integer_bounds_of_definedness(&goal);
+        assert_eq!(bounds.len(), 2);
+        let facts = crate::kernel::proof::PureFactStore::from_ordered(&bounds);
+        assert!(normalize_condition_selection(&goal, &bounds, &facts).is_ok());
+        assert!(field.root().unwrap().cached_condition_output().is_none());
+        for bound in &bounds {
+            assert!(
+                normalize_condition_selection(&goal, std::slice::from_ref(bound), &facts).is_err()
+            );
+        }
+    }
 
     #[test]
     fn integer_equality_premise_forms_keep_operands_and_complement_polarity() {

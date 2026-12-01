@@ -29,7 +29,7 @@ void f(int32* q) {
     requires b.v == 3;
 } by {
     let { k: kk } = unfold(b);
-    if kk.v == 3 {
+    if kk.v == 3 ensuring {} then {
         have kk.v == 3;
     } else {
         have kk.v == 3;

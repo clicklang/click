@@ -125,7 +125,7 @@ impl RetainedClosingEntry {
             .as_ref()
             .filter(|retained| retained.matches(function, raw, at_exit, assumptions, logical_reads))
         {
-            at_exit.point = found.point.clone();
+            *at_exit.path_link_mut() = found.point.clone();
             return Some(found.resources.clone());
         }
         let resources = expand_certification_exit(function, at_exit, assumptions)?;
@@ -136,8 +136,8 @@ impl RetainedClosingEntry {
                 Some(Box::new(RetainedExitProjection {
                     interface: Arc::clone(&function.contract_interface),
                     raw_memory: raw.memory().clone(),
-                    raw_point: raw.point.id(),
-                    point: at_exit.point.clone(),
+                    raw_point: raw.path_link().id(),
+                    point: at_exit.path_link().clone(),
                     population_effects: Arc::clone(&at_exit.population_effects),
                     memory: at_exit.memory().clone(),
                     input_resources: at_exit.resources().clone(),
@@ -233,7 +233,7 @@ impl RetainedExitProjection {
         // its own explicit resource arguments.
         Arc::ptr_eq(&self.interface, &function.contract_interface)
             && self.raw_memory.same_storage_roots(raw.memory())
-            && self.raw_point == raw.point.id()
+            && self.raw_point == raw.path_link().id()
             && same_optional_root(&self.raw_memory.pending_steps, &raw.memory().pending_steps)
             && self.memory.same_storage_roots(at_exit.memory())
             && self

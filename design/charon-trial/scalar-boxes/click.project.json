@@ -15,7 +15,10 @@
           "scalar_boxes::make",
           "scalar_boxes::unbox",
           "scalar_boxes::through",
-          "scalar_boxes::maybe"
+          "scalar_boxes::maybe",
+          "scalar_boxes::bump",
+          "scalar_boxes::read",
+          "scalar_boxes::lent"
         ],
         "files": [
           "scalar.rs"

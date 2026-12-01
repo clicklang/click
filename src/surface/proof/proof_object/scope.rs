@@ -270,9 +270,15 @@ impl<'a> ProofScope<'a> {
         self.body.split_focused_execution_branch()
     }
 
+    /// Prepares a join at function entry on the scope body's checked state.
+    pub(in crate::surface::proof) fn prepare_entry_interface(mut self) -> Result<Self, ClickError> {
+        self.body = self.body.prepare_entry_interface()?;
+        Ok(self)
+    }
+
     /// Opens a proof-level case split at this scope body's frontier. The
     /// returned proof advances by focusing each recorded case;
-    /// `join_execution_if_terminal` accepts the direct joined successor.
+    /// `join_execution_if` accepts the direct joined successor.
     pub(in crate::surface::proof) fn split_execution_if(
         &self,
         condition: SyntaxProposition,
@@ -318,15 +324,20 @@ impl<'a> ProofScope<'a> {
         Ok(Ok(next))
     }
 
-    /// Joins the two completed cases of an in-`Proof` case split as the next
+    /// Joins the two cases of an in-`Proof` case split as the next
     /// direct structural node of this scope, with the same lineage check
     /// as `join_execution_split`.
-    pub(in crate::surface::proof) fn join_execution_if_terminal(
+    pub(in crate::surface::proof) fn join_execution_if(
         &self,
         advanced: &Proof<'a>,
         record: &ExecutionProofCaseSplit<'a>,
+        ensuring: Option<Vec<ProofAssertion>>,
     ) -> Result<Self, ClickError> {
-        let body = advanced.join_focused_execution_if_terminal(record)?;
+        let body = if let Some(assertions) = ensuring {
+            advanced.join_focused_execution_if_interface(record, assertions)?
+        } else {
+            advanced.join_focused_execution_if_terminal(record)?
+        };
         let Some(parent) = body.node.parent.as_ref() else {
             return Err(self
                 .root

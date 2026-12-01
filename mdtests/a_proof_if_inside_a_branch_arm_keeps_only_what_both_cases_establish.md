@@ -1,10 +1,8 @@
-# A proof `if` inside a `branch` arm keeps only what both cases establish
+# A proof `if` inside a `branch` arm exports its interface
 
-The cases of a proof `if` that ends a `branch` arm rejoin where they end,
-keeping what both establish, and the `branch` join checks its interface on
-that rejoined arm. Here only the `c == 0` case proves `x == 0 or c == 0`; the
-other has `x == 1`. The fact does not survive the rejoin, so the join refuses
-it.
+The proof `if` joins through its own interface. Only the `c == 0` case
+proves `x == 0 or c == 0`. The outer `branch` cannot export that fact from
+the joined proof state.
 
 ```c filename=branch.c
 int32 pick(int32 a, int32 c) {
@@ -24,7 +22,7 @@ int32 pick(int32 a, int32 c) {
  } {
      true => {
       step();
-      if c == 0 {
+      if c == 0 ensuring {} then {
        have x == 0 or c == 0;
       } else {
        have 0 <= x;

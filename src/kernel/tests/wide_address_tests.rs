@@ -132,7 +132,7 @@ fn wide_address_arrays_use_sixteen_byte_stride_and_preserve_endpoint_values() {
             unreachable!()
         };
         assert_eq!(
-            state.memory.block_size(&base.base).unwrap().as_const(),
+            state.memory().block_size(&base.base).unwrap().as_const(),
             Some(48)
         );
         assert_eq!(array_ty.abi_alignment(), 16);
@@ -387,8 +387,8 @@ fn wide_address_static_array_startup_and_entry_keep_initializer_authority_separa
         };
         let startup =
             crate::kernel::initialize_program_program_storage([function.clone()]).unwrap();
-        assert_eq!(startup.memory.known_value(&at(0)), Some(zero));
-        assert_eq!(startup.memory.known_value(&at(2)), Some(endpoint.clone()));
+        assert_eq!(startup.memory().known_value(&at(0)), Some(zero));
+        assert_eq!(startup.memory().known_value(&at(2)), Some(endpoint.clone()));
         assert_eq!(
             value(
                 &startup,
@@ -403,12 +403,12 @@ fn wide_address_static_array_startup_and_entry_keep_initializer_authority_separa
             endpoint.clone()
         );
         let entry = initialize_program_function_globals(&ExecutionState::new(), &function);
-        assert_ne!(entry.memory.known_value(&at(2)), Some(endpoint.clone()));
+        assert_ne!(entry.memory().known_value(&at(2)), Some(endpoint.clone()));
         assert!(entry.resources.facts().is_empty());
         // Nested entry retains a caller's writes; it cannot restore an initializer.
-        let changed = startup.with_memory(entry.memory.clone().store(at(2), endpoint.clone()));
+        let changed = startup.with_memory(entry.memory().clone().store(at(2), endpoint.clone()));
         let nested = initialize_program_function_globals(&changed, &function);
-        assert_eq!(nested.memory.known_value(&at(2)), Some(endpoint));
+        assert_eq!(nested.memory().known_value(&at(2)), Some(endpoint));
     }
 }
 

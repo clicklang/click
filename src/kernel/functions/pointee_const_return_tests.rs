@@ -89,7 +89,7 @@ fn pointee_const_return_string_literal_storage_is_read_only_but_type_is_mutable(
         panic!("literal must evaluate")
     };
     assert!(matches!(value, ProgramValue::Pointer(pointer) if !false
-            && state.memory.is_read_only_block(&pointer.base)));
+            && state.memory().is_read_only_block(&pointer.base)));
     assert!(
         coerce_function_return_value(
             value.clone(),

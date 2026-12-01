@@ -1321,7 +1321,7 @@ pub(super) fn evaluate_native_expression_paths(
                 .expect("array binding must carry a stack slot")
                 .clone();
             vec![ExpressionPath {
-                outcome: if state.memory.has_block(&pointer.base) {
+                outcome: if state.memory().has_block(&pointer.base) {
                     ExpressionOutcome::Value(ProgramValue::typed_pointer(
                         pointer,
                         if state.locals.is_aggregate_object(name) {
@@ -3523,7 +3523,7 @@ fn read_retained_lvalue_paths_without_ranges(
             ..
         }) = state.locals.binding(name)
         && assumptions.has_memory_read_defined_evidence(
-            &state.memory,
+            &state.memory(),
             &state.memory_point(),
             slot,
             *program_type,
@@ -3602,7 +3602,7 @@ fn read_retained_lvalue_paths_without_ranges(
                         } | LocalBinding::UninitializedObject { .. }
                     )
                 ) && let Some(pointer) = state.locals.slot(name)
-                    && state.memory.requires_explicit_scalar_ownership(pointer)
+                    && state.memory().requires_explicit_scalar_ownership(pointer)
                     && !assumptions.should_allow_symbolic_contract_loads()
                     && !local_read_permitted(state, pointer, lvalue.value_type, assumptions)
                 {
@@ -3670,7 +3670,7 @@ fn read_retained_lvalue_paths_without_ranges(
             }
             LValueStorage::Memory { pointer } => {
                 if state
-                    .memory
+                    .memory()
                     .heap
                     .pending_reallocations
                     .values()
@@ -3684,7 +3684,7 @@ fn read_retained_lvalue_paths_without_ranges(
                         obligations,
                     }]);
                 }
-                if state.memory.is_ended_local_address(pointer) {
+                if state.memory().is_ended_local_address(pointer) {
                     return Ok(vec![ExecutionValuePath {
                         outcome: ExpressionOutcome::UndefinedBehavior(
                             UndefinedBehavior::InvalidMemory,
@@ -3694,7 +3694,7 @@ fn read_retained_lvalue_paths_without_ranges(
                     }]);
                 }
                 if state
-                    .memory
+                    .memory()
                     .is_deallocated_heap_address(pointer, assumptions)
                 {
                     return Ok(vec![ExecutionValuePath {
@@ -3717,7 +3717,7 @@ fn read_retained_lvalue_paths_without_ranges(
                 )
                 .or_else(|| {
                     (!SpecificationAccessScope::is_active())
-                        .then(|| effective_type_refusal(&state.memory, pointer, &lvalue))
+                        .then(|| effective_type_refusal(&state.memory(), pointer, &lvalue))
                         .flatten()
                 }) {
                     return Ok(vec![ExecutionValuePath {
@@ -3727,7 +3727,7 @@ fn read_retained_lvalue_paths_without_ranges(
                     }]);
                 }
                 let is_external = is_external_memory_pointer(pointer)
-                    || state.memory.requires_explicit_scalar_ownership(pointer)
+                    || state.memory().requires_explicit_scalar_ownership(pointer)
                     || lvalue.provenance.as_ref().is_some_and(|origin| {
                         !effective_assumptions.provenance_equal(origin, &pointer.object_identity())
                             || !lvalue.bounds_known() && lvalue.bounds_owner().is_some()
@@ -3802,7 +3802,7 @@ fn read_retained_lvalue_paths_without_ranges(
                     let resolved =
                         resolve_local_pointer_alias(state, pointer, &effective_assumptions);
                     if !resolved.base.is_local_block()
-                        || !state.memory.access_in_bounds(&resolved, 1)
+                        || !state.memory().access_in_bounds(&resolved, 1)
                     {
                         return Ok(vec![ExecutionValuePath {
                             outcome: ExpressionOutcome::UndefinedBehavior(
@@ -3812,7 +3812,7 @@ fn read_retained_lvalue_paths_without_ranges(
                             obligations,
                         }]);
                     }
-                    if let Some(byte) = state.memory.heap.initialized.partial_byte(&resolved) {
+                    if let Some(byte) = state.memory().heap.initialized.partial_byte(&resolved) {
                         let outcome = if byte.mask & mask != mask {
                             ExpressionOutcome::UndefinedBehavior(
                                 UndefinedBehavior::UninitializedRead,
@@ -3972,7 +3972,7 @@ fn read_retained_lvalue_paths_without_ranges(
                                 ExecutionPureFact::certified(Proposition::MemoryReadDefined {
                                     point: state.memory_point(),
                                     at,
-                                    memory: state.memory.clone(),
+                                    memory: state.memory().clone(),
                                     pointer: pointer.clone(),
                                     value_type: lvalue.value_type,
                                 });
@@ -3984,7 +3984,7 @@ fn read_retained_lvalue_paths_without_ranges(
                                 crate::kernel::source_access::ReferenceObservationSource::new(
                                     source.clone(),
                                     pointer.clone(),
-                                    &state.memory,
+                                    &state.memory(),
                                     at,
                                     lvalue.value_type,
                                 );

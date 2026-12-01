@@ -67,10 +67,10 @@ fn initialize_program_function_globals_with(
     let mut staged = false;
     for literal in function.string_literals() {
         let slot = SymbolicMemory::string_literal_pointer(literal.identity(), literal.bytes());
-        if !state.memory.has_block(&slot.base) {
+        if !state.memory().has_block(&slot.base) {
             stage_static_storage(
                 state
-                    .memory
+                    .memory()
                     .clone()
                     .with_read_only_block(slot.base.clone(), literal.bytes().len() as u32),
                 &mut state,
@@ -81,7 +81,7 @@ fn initialize_program_function_globals_with(
                     break;
                 }
                 stage_static_storage(
-                    state.memory.clone().store(
+                    state.memory().clone().store(
                         slot.with_offset(AddressOffset::constant(offset as i64)),
                         literal.element_value(byte),
                     ),
@@ -123,9 +123,9 @@ fn initialize_program_function_globals_with(
     for global in function.global_variables() {
         let slot = SymbolicMemory::global_pointer(global.kernel_name());
         register_block_alignment(&slot.base, global.program_type().abi_alignment());
-        if !state.memory.has_block(&slot.base) {
+        if !state.memory().has_block(&slot.base) {
             stage_static_storage(
-                state.memory.clone().with_classed_block_or_read_only(
+                state.memory().clone().with_classed_block_or_read_only(
                     slot.base.clone(),
                     global.declared_class(),
                     global.program_type().byte_width(),
@@ -137,7 +137,7 @@ fn initialize_program_function_globals_with(
             if initialize_missing_storage || global.is_constant() {
                 stage_static_storage(
                     state
-                        .memory
+                        .memory()
                         .clone()
                         .store(slot.clone(), global.initial_value().clone()),
                     &mut state,
@@ -184,9 +184,9 @@ fn initialize_program_function_globals_with(
             .length()
             .checked_mul(global_array.element_type().byte_width())
             .expect("validated C global array size");
-        if !state.memory.has_block(&slot.base) {
+        if !state.memory().has_block(&slot.base) {
             stage_static_storage(
-                state.memory.clone().with_classed_block_or_read_only(
+                state.memory().clone().with_classed_block_or_read_only(
                     slot.base.clone(),
                     global_array.declared_class(),
                     bytes,
@@ -198,7 +198,7 @@ fn initialize_program_function_globals_with(
             if initialize_missing_storage || global_array.is_constant() {
                 stage_static_storage(
                     store_array_contents(
-                        state.memory.clone(),
+                        state.memory().clone(),
                         &slot,
                         global_array.element_type(),
                         global_array.initial_values(),
@@ -234,9 +234,9 @@ fn initialize_program_function_globals_with(
     for global_aggregate in function.global_aggregates() {
         let slot = SymbolicMemory::global_pointer(global_aggregate.kernel_name());
         register_block_alignment(&slot.base, global_aggregate.layout().alignment_bytes());
-        if !state.memory.has_block(&slot.base) {
+        if !state.memory().has_block(&slot.base) {
             stage_static_storage(
-                state.memory.clone().with_classed_block_or_read_only(
+                state.memory().clone().with_classed_block_or_read_only(
                     slot.base.clone(),
                     global_aggregate.declared_class.clone(),
                     global_aggregate.layout().size_bytes(),
@@ -247,13 +247,13 @@ fn initialize_program_function_globals_with(
             );
             if initialize_missing_storage || global_aggregate.is_constant() {
                 stage_static_storage(
-                    zero_aggregate_fields(state.memory.clone(), &slot, global_aggregate.layout()),
+                    zero_aggregate_fields(state.memory().clone(), &slot, global_aggregate.layout()),
                     &mut state,
                     &mut staged,
                 );
                 stage_static_storage(
                     initialize_aggregate_fields(
-                        state.memory.clone(),
+                        state.memory().clone(),
                         &slot,
                         global_aggregate.initializers(),
                     ),
@@ -293,9 +293,9 @@ fn initialize_program_function_globals_with(
             .length()
             .checked_mul(global_aggregate_array.layout().size_bytes())
             .expect("validated C global aggregate array size");
-        if !state.memory.has_block(&slot.base) {
+        if !state.memory().has_block(&slot.base) {
             stage_static_storage(
-                state.memory.clone().with_classed_block_or_read_only(
+                state.memory().clone().with_classed_block_or_read_only(
                     slot.base.clone(),
                     global_aggregate_array.declared_class.clone(),
                     bytes,
@@ -307,7 +307,7 @@ fn initialize_program_function_globals_with(
             if initialize_missing_storage || global_aggregate_array.is_constant() {
                 stage_static_storage(
                     zero_aggregate_array_fields(
-                        state.memory.clone(),
+                        state.memory().clone(),
                         &slot,
                         global_aggregate_array.layout(),
                         global_aggregate_array.length(),
@@ -317,7 +317,7 @@ fn initialize_program_function_globals_with(
                 );
                 stage_static_storage(
                     initialize_aggregate_fields(
-                        state.memory.clone(),
+                        state.memory().clone(),
                         &slot,
                         global_aggregate_array.initializers(),
                     ),
@@ -355,9 +355,9 @@ fn initialize_program_function_globals_with(
     for static_local in function.static_variables() {
         let slot = SymbolicMemory::static_pointer(function.name(), static_local.kernel_name());
         register_block_alignment(&slot.base, static_local.program_type().abi_alignment());
-        if !state.memory.has_block(&slot.base) {
+        if !state.memory().has_block(&slot.base) {
             stage_static_storage(
-                state.memory.clone().with_block_or_read_only(
+                state.memory().clone().with_block_or_read_only(
                     slot.base.clone(),
                     static_local.program_type().byte_width(),
                     static_local.is_constant(),
@@ -369,11 +369,11 @@ fn initialize_program_function_globals_with(
             // function's storage declaration is installed. Adding block
             // metadata must not overwrite that existing value.
             if (initialize_missing_storage || static_local.is_constant())
-                && state.memory.known_value(&slot).is_none()
+                && state.memory().known_value(&slot).is_none()
             {
                 stage_static_storage(
                     state
-                        .memory
+                        .memory()
                         .clone()
                         .store(slot.clone(), static_local.initial_value().clone()),
                     &mut state,
@@ -421,9 +421,9 @@ fn initialize_program_function_globals_with(
             .length()
             .checked_mul(static_array.element_type().byte_width())
             .expect("validated C static local array size");
-        if !state.memory.has_block(&slot.base) {
+        if !state.memory().has_block(&slot.base) {
             stage_static_storage(
-                state.memory.clone().with_block_or_read_only(
+                state.memory().clone().with_block_or_read_only(
                     slot.base.clone(),
                     bytes,
                     static_array.is_constant(),
@@ -434,7 +434,7 @@ fn initialize_program_function_globals_with(
             if initialize_missing_storage || static_array.is_constant() {
                 stage_static_storage(
                     store_array_contents(
-                        state.memory.clone(),
+                        state.memory().clone(),
                         &slot,
                         static_array.element_type(),
                         static_array.initial_values(),
@@ -470,9 +470,9 @@ fn initialize_program_function_globals_with(
     for static_aggregate in function.static_aggregates() {
         let slot = SymbolicMemory::static_pointer(function.name(), static_aggregate.kernel_name());
         register_block_alignment(&slot.base, static_aggregate.layout().alignment_bytes());
-        if !state.memory.has_block(&slot.base) {
+        if !state.memory().has_block(&slot.base) {
             stage_static_storage(
-                state.memory.clone().with_block_or_read_only(
+                state.memory().clone().with_block_or_read_only(
                     slot.base.clone(),
                     static_aggregate.layout().size_bytes(),
                     static_aggregate.is_constant(),
@@ -482,13 +482,13 @@ fn initialize_program_function_globals_with(
             );
             if initialize_missing_storage || static_aggregate.is_constant() {
                 stage_static_storage(
-                    zero_aggregate_fields(state.memory.clone(), &slot, static_aggregate.layout()),
+                    zero_aggregate_fields(state.memory().clone(), &slot, static_aggregate.layout()),
                     &mut state,
                     &mut staged,
                 );
                 stage_static_storage(
                     initialize_aggregate_fields(
-                        state.memory.clone(),
+                        state.memory().clone(),
                         &slot,
                         static_aggregate.initializers(),
                     ),
@@ -529,9 +529,9 @@ fn initialize_program_function_globals_with(
             .length()
             .checked_mul(static_aggregate_array.layout().size_bytes())
             .expect("validated C static aggregate array size");
-        if !state.memory.has_block(&slot.base) {
+        if !state.memory().has_block(&slot.base) {
             stage_static_storage(
-                state.memory.clone().with_block_or_read_only(
+                state.memory().clone().with_block_or_read_only(
                     slot.base.clone(),
                     bytes,
                     static_aggregate_array.is_constant(),
@@ -542,7 +542,7 @@ fn initialize_program_function_globals_with(
             if initialize_missing_storage || static_aggregate_array.is_constant() {
                 stage_static_storage(
                     zero_aggregate_array_fields(
-                        state.memory.clone(),
+                        state.memory().clone(),
                         &slot,
                         static_aggregate_array.layout(),
                         static_aggregate_array.length(),
@@ -552,7 +552,7 @@ fn initialize_program_function_globals_with(
                 );
                 stage_static_storage(
                     initialize_aggregate_fields(
-                        state.memory.clone(),
+                        state.memory().clone(),
                         &slot,
                         static_aggregate_array.initializers(),
                     ),
@@ -1013,7 +1013,7 @@ pub(super) fn aggregate_argument_read_refusal(
                 },
             ));
         }
-        if aggregate_copy_reads_uninitialized(&state.memory, source.address(), layout) {
+        if aggregate_copy_reads_uninitialized(&state.memory(), source.address(), layout) {
             return Some(FunctionOutcome::UndefinedBehavior(
                 UndefinedBehavior::UninitializedRead,
             ));

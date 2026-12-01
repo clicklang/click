@@ -15,7 +15,7 @@ fn authoritative_memory_projection_scales_with_used_members_not_unrelated_frames
         .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 512));
     let mut samples = Vec::new();
     for used_members in [1usize, 4, 16, 64] {
-        let mut memory = state.memory.clone();
+        let mut memory = state.memory().clone();
         for unrelated in 0..256 {
             memory = memory.with_block(format!("local:projection:frame:{unrelated}"), 4);
         }

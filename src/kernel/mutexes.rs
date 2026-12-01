@@ -886,10 +886,10 @@ pub(super) fn initialization_storage_refusal(
         super::MemoryRange::new_with_element_width(mutex.clone(), 0u32.into(), bytes.into(), 1);
     let automatic = storage_is_automatic(state, mutex, bytes, assumptions);
     if bytes == 0
-        || state.memory.is_read_only_block(&resolved.base)
-        || state.memory.is_ended_local_address(&resolved)
+        || state.memory().is_read_only_block(&resolved.base)
+        || state.memory().is_ended_local_address(&resolved)
         || state
-            .memory
+            .memory()
             .deallocated_heap_allocation_holding(&resolved, assumptions)
             .is_some()
         || (!automatic
@@ -930,7 +930,7 @@ pub(super) fn storage_is_automatic(
     assumptions: &PureFactContext,
 ) -> bool {
     let resolved = assumptions.equality_graph.storage_address(mutex);
-    resolved.base.is_local_block() && state.memory.access_in_bounds(&resolved, bytes)
+    resolved.base.is_local_block() && state.memory().access_in_bounds(&resolved, bytes)
 }
 
 /// A storage release must not leave a live initialization behind. Abstract
@@ -2050,7 +2050,7 @@ impl MutexLedger {
         )
         .ok_or("protected mutex resource has no checked memory footprint")?;
         let memory = if ranges.is_empty() {
-            state.memory.clone()
+            state.memory().clone()
         } else {
             let kept = ranges
                 .iter()
@@ -2062,7 +2062,7 @@ impl MutexLedger {
                         assumptions,
                     )
                 });
-            state.memory.clone().with_call_memory_havoc(
+            state.memory().clone().with_call_memory_havoc(
                 budget
                     .allocate_kernel_variable()
                     .map_err(|_| "protected memory forgetting exceeded its budget")?,

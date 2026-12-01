@@ -717,6 +717,7 @@ fn append_surface_step_to_leaves_ref(steps: &mut Vec<ProofStep>, step: &ProofSte
     }
     if let Some(ProofStep::If {
         condition: existing_condition,
+        ensuring: None,
         then_proof,
         else_proof,
         ..
@@ -1109,7 +1110,9 @@ pub(super) fn append_surface_steps_in_order(steps: &mut Vec<ProofStep>, suffix: 
     for step in suffix {
         if attach_deferred_open_tail(steps, &step, Some(frontier_prefix_len)) {
             frontier_prefix_len = steps.len();
-        } else if ends_in_terminal_match(steps) {
+        } else if ends_in_terminal_match(steps)
+            || matches!(steps.last(), Some(ProofStep::If { ensuring: None, .. }))
+        {
             append_surface_step_to_leaves_ref(steps, &step);
         } else {
             steps.push(step);

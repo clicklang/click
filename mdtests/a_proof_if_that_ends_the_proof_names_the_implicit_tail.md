@@ -1,11 +1,8 @@
-# A proof `if` that ends the proof names the implicit tail when it cannot rejoin
+# A terminal proof `if` runs the implicit tail in each arm
 
-Nothing is written after this proof `if`, but the implicit tail that ends
-every proof still follows it and is checked once. The `then` arm takes no
-step and the `else` arm takes one, so the two live arms end at different
-program points and cannot rejoin. The refusal says that the implicit tail is
-what follows, rather than claiming that tactics were written after the `if`,
-and says how to finish each arm.
+The `then` arm takes no step and the `else` arm takes one. They end at
+different program points, so each arm runs its own implicit tail and proves
+the function's postcondition on its own path.
 
 ```c filename=a_proof_if_that_ends_the_proof_names_the_implicit_tail.c
 void dec(int32* p) {
@@ -33,5 +30,5 @@ void dec(int32* p) {
 ```
 
 ```expect
-fail: the arms of this proof `if` do not rejoin: nothing is written after the `if`, but the implicit tail that ends the proof follows it and is checked once, so each arm must reach the function exit or end where the other does, in the same state. End each arm with `step_until(function.exit);`
+pass
 ```

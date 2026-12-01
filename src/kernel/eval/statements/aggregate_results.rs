@@ -60,7 +60,7 @@ fn aggregate_results_have_anonymous_storage_and_end_with_their_expression() {
     let pointer = result.aggregate_step_objects.get(&0).unwrap().clone();
     assert!(matches!(pointer.base, AddressBase::Temporary(_)));
     assert_eq!(
-        result.memory.known_value(&pointer.offset_by_bytes(8)),
+        result.memory().known_value(&pointer.offset_by_bytes(8)),
         Some(int32(1))
     );
     assert_eq!(result.locals, state.locals);
@@ -78,7 +78,7 @@ fn aggregate_results_have_anonymous_storage_and_end_with_their_expression() {
     ));
 
     let ended = end_aggregate_step_lifetimes(&result, &[0]).unwrap();
-    assert!(!ended.memory.has_block(&pointer.base));
+    assert!(!ended.memory().has_block(&pointer.base));
     assert!(ended.step_result(0).is_none());
     assert!(ended.aggregate_step_objects.is_empty());
     let read =
@@ -90,7 +90,7 @@ fn aggregate_results_have_anonymous_storage_and_end_with_their_expression() {
         Some(StatementOutcome::UndefinedBehavior(_))
     ));
     // A historical result keeps its own state; re-execution allocates a new object.
-    assert!(result.memory.has_block(&pointer.base));
+    assert!(result.memory().has_block(&pointer.base));
     let again = materialize(&ended, &source, &layout, &mut budget);
     assert_ne!(&pointer, again.aggregate_step_objects.get(&0).unwrap());
 }
@@ -123,10 +123,10 @@ fn aggregate_result_copies_pointer_fields_without_copying_or_retiring_the_pointe
         &mut ExecutionBudget::for_new_execution(),
     );
     let destination = copied.aggregate_step_objects.get(&0).unwrap();
-    assert_eq!(copied.memory.known_value(destination), Some(value));
+    assert_eq!(copied.memory().known_value(destination), Some(value));
     let ended = end_aggregate_step_lifetimes(&copied, &[0]).unwrap();
-    assert_eq!(ended.memory.known_value(&backing), Some(int32(9)));
-    assert!(ended.memory.has_block(&backing.base));
+    assert_eq!(ended.memory().known_value(&backing), Some(int32(9)));
+    assert!(ended.memory().has_block(&backing.base));
 }
 
 #[test]
@@ -214,12 +214,12 @@ fn loop_test_retires_aggregate_storage_on_true_and_false_outcomes() {
             | (false, StatementOutcome::LoopTestFalse(state)) => state,
             (_, outcome) => panic!("unexpected test outcome {outcome:?}"),
         };
-        assert!(!ended.memory.has_block(&pointer.base));
+        assert!(!ended.memory().has_block(&pointer.base));
         assert!(ended.aggregate_step_objects.is_empty());
         assert!(ended.step_result(0).is_none());
     }
     assert!(
-        result.memory.has_block(&pointer.base),
+        result.memory().has_block(&pointer.base),
         "each decision forks the original state"
     );
 }

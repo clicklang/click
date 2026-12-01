@@ -3824,7 +3824,7 @@ fn execute_verified_function_applications_with_suspension(
             && !transfer.memory_effects.is_empty()
         {
             match representation_copy_initialization(
-                &entry_state.memory,
+                &entry_state.memory(),
                 &entry_state.memory_point(),
                 argument_values
                     .native_values()
@@ -3849,7 +3849,7 @@ fn execute_verified_function_applications_with_suspension(
             None
         };
         let memory = if transfer.memory_effects.is_empty() {
-            entry_state.memory.clone()
+            entry_state.memory().clone()
         } else {
             // The caller keeps its residual resources outside the transfer,
             // and the callee writes only memory it owns, so the havoc keeps
@@ -3875,7 +3875,7 @@ fn execute_verified_function_applications_with_suspension(
                 && interface.construction_parameter().is_none())
             .then(|| transfer.resource_effect_bound.clone().map(Arc::new))
             .flatten();
-            entry_state.memory.clone().with_bounded_call_memory_havoc(
+            entry_state.memory().clone().with_bounded_call_memory_havoc(
                 memory_identity,
                 &transfer.memory_effects,
                 &effective_assumptions,
@@ -3911,7 +3911,7 @@ fn execute_verified_function_applications_with_suspension(
         // destination's freshly owned bytes into typed observations.
         let memory = if let Some(effect) = application.representation_copy {
             transfer_representation_copy_cells(
-                &entry_state.memory,
+                &entry_state.memory(),
                 argument_values
                     .native_values()
                     .expect("representation copy arguments"),
@@ -4792,9 +4792,9 @@ fn execute_verified_function_applications_with_suspension(
                     && !events.recognizes_imported_population(&description)
                     && (!matches!(anchor.offset.view(), OffsetView::Constant(0))
                         || !(matches!(&anchor.base, AddressBase::Heap(_))
-                            && post_state.memory.live_heap_block_size(anchor).is_some()
+                            && post_state.memory().live_heap_block_size(anchor).is_some()
                             || anchor.base.is_local_block()
-                                && post_state.memory.has_block(&anchor.base)))
+                                && post_state.memory().has_block(&anchor.base)))
                 {
                     paths.push(resource_call_failure("Requires live base storage for R(p)"));
                     continue 'arguments;
@@ -4850,7 +4850,7 @@ fn execute_verified_function_applications_with_suspension(
         let allocation_delta =
             if transfer.callee_resources.is_empty() && output_resources.is_empty() {
                 Ok(VerifiedAllocationDelta {
-                    memory: post_state.memory.clone(),
+                    memory: post_state.memory().clone(),
                     effects: ExecutionFacts::new(),
                     retired_allocations: Vec::new(),
                     continued_tokens: Vec::new(),
@@ -6702,7 +6702,7 @@ fn prepare_verified_function_call<'a>(
                         application.interface_name,
                         candidate_ordinal,
                         source_arguments,
-                        &caller_state.memory,
+                        &caller_state.memory(),
                     )
                     .with_reference_binding(application.reference_binding);
                     site.value_arguments = contract_interface
@@ -7467,7 +7467,7 @@ fn prepare_verified_function_call<'a>(
     // literal as an ordinary `uint8*` and no qualifier catches it.
     if let Some(range) = mutable_ranges
         .iter()
-        .find(|range| entry_state.memory.is_read_only_block(&range.base().base))
+        .find(|range| entry_state.memory().is_read_only_block(&range.base().base))
     {
         return Ok(Err(FunctionPath::new(
             FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(format!(
@@ -10394,7 +10394,7 @@ fn apply_verified_heap_allocation_delta(
     mutex_state: &ExecutionState,
     output_state: &ExecutionState,
 ) -> Result<VerifiedAllocationDelta, VerifiedAllocationDeltaError> {
-    let mut memory = output_state.memory.clone();
+    let mut memory = output_state.memory().clone();
     // The output resources are expanded at the call's output point, so
     // whether they expose an allocation is asked there too.
     let output_point = output_state.program_point();
@@ -10771,7 +10771,7 @@ pub(crate) fn initialize_program_program_storage(
             return None;
         }
     }
-    state.resources = initial_static_resources(&state.memory, || {})?;
+    state.resources = initial_static_resources(&state.memory(), || {})?;
     Some(state)
 }
 
@@ -16363,9 +16363,9 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         if observe {
             // The attached view supplies permission after the tactic. A
             // state-bearing loadability fact is needed only for body checking.
-            local_loadability.push(range.loadable_fact(&state.memory, state.memory_point()));
+            local_loadability.push(range.loadable_fact(&state.memory(), state.memory_point()));
         } else {
-            facts.push(range.loadable_fact(&state.memory, state.memory_point()));
+            facts.push(range.loadable_fact(&state.memory(), state.memory_point()));
         }
     }
     // What a fold consumes is what holding the folded instance lets C read.
@@ -20139,7 +20139,7 @@ fn resolve_retained_aggregate_fields(
         } = expression
         && let Some((parameter, pointer)) = projection(pointer)
         && let Some(LocalBinding::AggregateObject { slot, .. }) = entry.locals.binding(parameter)
-        && !state.memory.has_block(&slot.base)
+        && !state.memory().has_block(&slot.base)
         && !matches!(
             value_type,
             ProgramType::Int32Array(_)
@@ -21616,7 +21616,7 @@ fn retire_automatic_lifetime_blocks(
 fn end_inline_frame_automatic_lifetimes(
     state: &ExecutionState,
 ) -> Result<AutomaticLifetimeEnd, RuntimeError> {
-    let memory = &state.memory;
+    let memory = &state.memory();
     let mut blocks = Vec::new();
     let mut selected = BTreeSet::new();
     for slot in state.locals.automatic_slots() {
@@ -21665,7 +21665,7 @@ fn end_function_body_automatic_lifetimes(
     caller: &SymbolicMemory,
     returned: Option<&ProgramValue>,
 ) -> Result<AutomaticLifetimeEnd, RuntimeError> {
-    let memory = &state.memory;
+    let memory = &state.memory();
     let mut blocks = Vec::new();
     let mut selected = BTreeSet::new();
     for slot in state.locals.automatic_slots() {
@@ -21751,12 +21751,12 @@ pub(in crate::kernel) fn function_exit_memory(
     function: &ProgramFunction,
 ) -> Result<SymbolicMemory, RuntimeError> {
     if function.return_aggregate_layout().is_some() {
-        return Ok(callee_state.memory.clone());
+        return Ok(callee_state.memory().clone());
     }
     match value.pointer() {
         Some(pointer)
             if pointer.address().base.is_local_block()
-                && (!caller_state.memory.has_block(&pointer.address().base)
+                && (!caller_state.memory().has_block(&pointer.address().base)
                     || callee_state.locals.is_proof_input_slot(
                         &pointer.address().with_offset(AddressOffset::constant(0)),
                     )) =>
@@ -21765,9 +21765,9 @@ pub(in crate::kernel) fn function_exit_memory(
             if let Some(error) = callee_state.automatic_storage_borrow_refusal(block) {
                 return Err(error);
             }
-            Ok(callee_state.memory.without_local_block(block))
+            Ok(callee_state.memory().without_local_block(block))
         }
-        _ => Ok(callee_state.memory.clone()),
+        _ => Ok(callee_state.memory().clone()),
     }
 }
 
@@ -23173,7 +23173,7 @@ pub(super) fn function_outcome_from_body(
                 caller_state.instance_field_scope = state.instance_field_scope;
             }
             for block in &retired_local_blocks {
-                let Some(bytes) = state.memory.block_size(block).cloned() else {
+                let Some(bytes) = state.at.memory.block_size(block).cloned() else {
                     continue;
                 };
                 crate::kernel::eval::retire_automatic_storage_owner(
@@ -23253,7 +23253,7 @@ pub(super) fn function_outcome_from_body(
                 caller_state.instance_field_scope = state.instance_field_scope;
             }
             for block in &retired_local_blocks {
-                let Some(bytes) = state.memory.block_size(block).cloned() else {
+                let Some(bytes) = state.at.memory.block_size(block).cloned() else {
                     continue;
                 };
                 crate::kernel::eval::retire_automatic_storage_owner(

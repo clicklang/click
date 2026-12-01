@@ -201,10 +201,10 @@ fn contract_exit_marker_join_work_is_linear_in_exits_and_skips_ambient_cells() {
         let (successor, work) = measured_join(&exits);
         samples.push((count, work));
         assert!(work > 0 && work <= count * 30 + 32, "{samples:?}");
-        assert_eq!(successor.memory.cells, exits[0].memory.cells);
+        assert_eq!(successor.memory().cells, exits[0].memory().cells);
         assert_eq!(
             crate::kernel::reasoning::memory_resolution::havoc_marker_blocks(
-                &successor.memory.blocks
+                &successor.memory().blocks
             )
             .count(),
             2

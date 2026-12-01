@@ -2065,7 +2065,7 @@ impl PureFactStore {
     /// checks its operands through the common across-effect load authority.
     fn available_definedness_bound(&self, required: &Proposition) -> bool {
         use crate::kernel::machine_integer::definedness::{
-            defined_formats, overflow_query_of_integer_bound,
+            defined_formats, overflow_query_of_integer_bound, written_nonoverflow,
         };
         let Some(query) = overflow_query_of_integer_bound(required, defined_formats()) else {
             return false;
@@ -2082,27 +2082,18 @@ impl PureFactStore {
                 if crate::instrumentation::deadline_exceeded_with_work(1) {
                     return false;
                 }
-                let Some((
-                    OldConditionTerm::Overflows {
-                        format,
-                        op,
-                        left,
-                        right,
-                    },
-                    false,
-                )) = candidate.as_ref().old_condition()
-                else {
+                let Some((format, operation, operands)) = written_nonoverflow(candidate) else {
                     return false;
                 };
-                *format == query.format
-                    && *op == query.operation_kind()
-                    && [left.as_ref(), right.as_ref()]
+                format == query.format
+                    && operation == query.operation
+                    && operands
                         .into_iter()
                         .zip(&query.operands)
                         .all(|(source, operand)| {
                             self.assumptions.operands_equal_modulo_origin_unchanged(
                                 query.format,
-                                MachineOperandView::Old(source),
+                                source,
                                 operand.operand_view(),
                             )
                         })

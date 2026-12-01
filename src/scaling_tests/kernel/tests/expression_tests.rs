@@ -589,7 +589,7 @@ fn signed_shift_requirement_checks_one_bound_as_facts_grow() {
     let operand = OldMachineTerm::Variable(Variable(994_500));
     let state = ExecutionState::new().with_local("n", ProgramValue::Int32(operand.clone()));
     let expression = expr::shift_left(expr::variable("n"), expr::int32_literal(1));
-    let fits = OldConditionTerm::signed_shift_result_fits(
+    let fits = StoredConditionTerm::signed_shift_result_fits(
         MachineIntegerType::Int32,
         operand.clone(),
         OldMachineTerm::constant(1),

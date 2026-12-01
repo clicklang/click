@@ -4934,7 +4934,9 @@ fn charon_struct_local_drop_needs_the_resource_its_glue_consumes() {
 const SCALAR_BOX_SIDECAR: &str = include_str!("../design/charon-trial/scalar-boxes/scalar.click");
 
 // A box of a scalar is the address of its value: made, read, written,
-// passed and returned by value, held in an option, and freed.
+// passed and returned by value, held in an option, lent by reference, and
+// freed. `lent` is verified after `make`'s `Box<u64>`, whose access width at
+// a recurring address once leaked into it.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: Rust scalar box fixture"]
@@ -4959,6 +4961,16 @@ fn charon_scalar_boxes_hold_their_value() {
             "    ensures make implies result == x;",
             "    ensures make implies result == 0u32;",
             "scalar_boxes::maybe.ensures_0",
+        ),
+        (
+            "    ensures **b == old(**b) + 1u32;",
+            "    ensures **b == old(**b) + 2u32;",
+            "scalar_boxes::bump.ensures_0",
+        ),
+        (
+            "fn scalar_boxes::lent(x: u32) -> u32 {\n    requires x < 100u32;\n    ensures result == x + 1u32;",
+            "fn scalar_boxes::lent(x: u32) -> u32 {\n    requires x < 100u32;\n    ensures result == x;",
+            "scalar_boxes::lent.ensures_0",
         ),
     ] {
         assert!(SCALAR_BOX_SIDECAR.contains(before), "{before}");

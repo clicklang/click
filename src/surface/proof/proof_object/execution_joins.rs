@@ -1344,9 +1344,9 @@ impl<'a> Proof<'a> {
         #[cfg(test)]
         CHECKED_EXECUTION_INTERFACE_JOINS.with(|count| count.set(count.get() + 1));
 
-        // An interface that states nothing is the join a bare split makes,
-        // and is written as one.
-        let written_ensuring = (!written_assertions.is_empty()).then_some(written_assertions);
+        // A proof if writes even an empty interface so replay requests a join.
+        let written_ensuring = (proof_case_condition.is_some() || !written_assertions.is_empty())
+            .then_some(written_assertions);
         let [then_view, else_view] = arms;
         let step = match proof_case_condition {
             Some(condition) => ProofStep::If {
