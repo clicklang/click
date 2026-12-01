@@ -4385,7 +4385,7 @@ impl Address {
     /// read was made; the read records it and is the same term.
     pub(crate) fn canonical_read(
         memory: &SharedMemory,
-        site: Option<&ProgramPoint>,
+        site: &ProgramPoint,
         address: &Address,
     ) -> Self {
         // A pointer read covers the whole pointer cell. Record that width
@@ -4415,7 +4415,7 @@ impl Address {
             address,
             crate::kernel::C_POINTER_BYTE_WIDTH,
         );
-        let read = crate::kernel::legacy_pointer_word_read(memory, Some(at), address);
+        let read = crate::kernel::legacy_pointer_word_read(memory, at, address);
         match canonical_pointer_read(&read) {
             Some(named) => named_pointer_read(named),
             None => Self::loaded_value_at(at, address),

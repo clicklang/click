@@ -159,12 +159,12 @@ fn address_bases_equal_with_load_atoms(
             (AddressBase::Load(a), AddressBase::Load(b)) => loads_match(
                 &crate::kernel::legacy_pointer_word_read(
                     a.point().shared_memory(),
-                    Some(a.point()),
+                    a.point(),
                     a.cell(),
                 ),
                 &crate::kernel::legacy_pointer_word_read(
                     b.point().shared_memory(),
-                    Some(b.point()),
+                    b.point(),
                     b.cell(),
                 ),
             ),
@@ -14974,8 +14974,16 @@ mod shared_load_atom_comparison_tests {
         assert_eq!(
             asked.into_inner(),
             vec![(
-                crate::kernel::legacy_pointer_word_read(&memory, None, &cell),
-                crate::kernel::legacy_pointer_word_read(&memory, None, &other),
+                crate::kernel::legacy_pointer_word_read(
+                    &memory,
+                    &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                    &cell
+                ),
+                crate::kernel::legacy_pointer_word_read(
+                    &memory,
+                    &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                    &other
+                ),
             )]
         );
     }
