@@ -616,7 +616,8 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::IntegerLet { .. }
             | SurfaceTerm::IntegerMatch { .. }
             | SurfaceTerm::AlgebraicConstructor { .. }
-            | SurfaceTerm::AlgebraicApply { .. } => {
+            | SurfaceTerm::AlgebraicApply { .. }
+            | SurfaceTerm::AlgebraicMatch { .. } => {
                 unreachable!(
                     "a native operand is never an Integer literal, binder or conversion: {term:?}"
                 )
@@ -985,6 +986,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::Program { .. }
             | SurfaceTerm::AlgebraicConstructor { .. }
             | SurfaceTerm::AlgebraicApply { .. }
+            | SurfaceTerm::AlgebraicMatch { .. }
             | SurfaceTerm::Cast { .. }
             | SurfaceTerm::NativeLet { .. }
             | SurfaceTerm::ToMachine { .. }
@@ -1074,6 +1076,60 @@ impl AnnotationLowerer<'_> {
                 node: SpecAlgebraicExpressionNode::PureFunctionApplication {
                     name: definition.name().to_string(),
                     arguments,
+                },
+            });
+        }
+        // As the Syntax lowering reaches an algebraic `match`: the
+        // scrutinee, then each arm's body with its bindings bound to the
+        // variant's fields, the result at the first arm's type. A match of a
+        // rigid result over a constructor is the arm it selects.
+        if let SurfaceTerm::AlgebraicMatch { scrutinee, arms } = term {
+            let scrutinee = self.lower_surface_algebraic(scrutinee, environment)?;
+            let mut lowered_arms = Vec::new();
+            let mut result_type = None;
+            for arm in arms {
+                let fields = scrutinee
+                    .algebraic_type
+                    .variants
+                    .iter()
+                    .find(|variant| variant.name == arm.variant)
+                    .map(|variant| variant.fields.clone())
+                    .ok_or_else(|| format!("unknown match variant `{}`", arm.variant))?;
+                let body_environment =
+                    self.symbolic_match_scope(environment, &arm.bindings, &fields)?;
+                let body = self.lower_surface_algebraic(&arm.body, &body_environment)?;
+                result_type.get_or_insert_with(|| body.algebraic_type.clone());
+                lowered_arms.push(crate::kernel::SpecAlgebraicResultMatchArm {
+                    variant: arm.variant.clone(),
+                    bindings: arm
+                        .bindings
+                        .iter()
+                        .map(SurfaceBinder::kernel_name)
+                        .collect(),
+                    binding_types: fields.clone(),
+                    binding_variables: super::match_binding_variables(
+                        &body_environment,
+                        &arm.bindings,
+                        &fields,
+                    ),
+                    body: Box::new(body),
+                });
+            }
+            if result_type.as_ref().is_some_and(|ty| ty.rigid)
+                && let SpecAlgebraicExpressionNode::Constructor { variant, fields } =
+                    &scrutinee.node
+                && let Some(selected) = arms.iter().find(|arm| arm.variant == *variant)
+            {
+                let environment =
+                    super::constructor_match_scope(environment, &selected.bindings, fields);
+                return self.lower_surface_algebraic(&selected.body, &environment);
+            }
+            return Ok(SpecAlgebraicExpression {
+                algebraic_type: result_type
+                    .ok_or_else(|| "an algebraic match must have an arm".to_string())?,
+                node: SpecAlgebraicExpressionNode::Match {
+                    scrutinee: Box::new(scrutinee),
+                    arms: lowered_arms,
                 },
             });
         }
@@ -1300,25 +1356,12 @@ impl Elaborator<'_> {
             SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
                 match self.match_arm_field_types(&scrutinee, &arms, typing) {
                     Some(field_types) => SurfaceTerm::IntegerMatch {
-                        arms: arms
-                            .into_iter()
-                            .zip(field_types)
-                            .map(|(arm, fields)| {
-                                let arm_typing = typing.with_declared_all(
-                                    arm.bindings.iter().zip(&fields).map(|(binding, field)| {
-                                        (
-                                            binding.clone(),
-                                            crate::surface::generics::click_type_from_algebraic_value_type(field),
-                                        )
-                                    }),
-                                );
-                                crate::surface::SurfaceMatchArm {
-                                    body: self.integer_surface_term(arm.body, &arm_typing),
-                                    variant: arm.variant,
-                                    bindings: arm.bindings,
-                                }
-                            })
-                            .collect(),
+                        arms: self.surface_match_arms(
+                            arms,
+                            field_types,
+                            typing,
+                            Self::integer_surface_term,
+                        ),
                         scrutinee: Box::new(self.algebraic_surface_term(*scrutinee, typing)),
                     },
                     None => SurfaceTerm::Untyped(SyntaxTerm::AlgebraicMatch { scrutinee, arms }),
@@ -2024,6 +2067,38 @@ impl Elaborator<'_> {
         (definition.return_type() == &ClickType::Integer).then_some(definition)
     }
 
+    /// The arms of a typed `match`, each body elaborated by `body` with its
+    /// bindings declared at its variant's field types.
+    fn surface_match_arms(
+        &self,
+        arms: Vec<crate::surface::AlgebraicMatchArm>,
+        field_types: Vec<Vec<AlgebraicValueType>>,
+        typing: &TypingEnvironment<'_>,
+        body: impl Fn(&Self, SyntaxTerm, &TypingEnvironment<'_>) -> SurfaceTerm,
+    ) -> Vec<crate::surface::SurfaceMatchArm> {
+        arms.into_iter()
+            .zip(field_types)
+            .map(|(arm, fields)| {
+                let arm_typing =
+                    typing.with_declared_all(arm.bindings.iter().zip(&fields).map(
+                        |(binding, field)| {
+                            (
+                                binding.clone(),
+                                crate::surface::generics::click_type_from_algebraic_value_type(
+                                    field,
+                                ),
+                            )
+                        },
+                    ));
+                crate::surface::SurfaceMatchArm {
+                    body: body(self, arm.body, &arm_typing),
+                    variant: arm.variant,
+                    bindings: arm.bindings,
+                }
+            })
+            .collect()
+    }
+
     /// The field types each arm of `match scrutinee { arms }` binds, when
     /// lowering reads the match: a scrutinee of a known algebraic type, and
     /// one arm per variant, each binding one name per field. `None` for a
@@ -2104,6 +2179,22 @@ impl Elaborator<'_> {
             return SurfaceTerm::AlgebraicApply {
                 definition: Box::new(definition),
                 arguments,
+            };
+        }
+        if let SyntaxTerm::AlgebraicMatch { scrutinee, arms } = &term
+            && let Some(field_types) = self.match_arm_field_types(scrutinee, arms, typing)
+        {
+            let SyntaxTerm::AlgebraicMatch { scrutinee, arms } = term else {
+                unreachable!("matched above");
+            };
+            return SurfaceTerm::AlgebraicMatch {
+                arms: self.surface_match_arms(
+                    arms,
+                    field_types,
+                    typing,
+                    Self::algebraic_surface_term,
+                ),
+                scrutinee: Box::new(self.algebraic_surface_term(*scrutinee, typing)),
             };
         }
         let SyntaxTerm::AlgebraicConstructor {

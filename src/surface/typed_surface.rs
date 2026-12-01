@@ -134,6 +134,13 @@ pub(crate) enum SurfaceTerm {
         variant: String,
         fields: Vec<SurfaceField>,
     },
+    /// `match scrutinee { arms }` of algebraic arm bodies: the scrutinee an
+    /// algebraic term, and each arm's body elaborated with its bindings at
+    /// the types of its variant's fields.
+    AlgebraicMatch {
+        scrutinee: Box<SurfaceTerm>,
+        arms: Vec<SurfaceMatchArm>,
+    },
     /// A C expression the front end resolved, such as a constant or a
     /// multidimensional array element: its read has the type it resolved.
     Program {

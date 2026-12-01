@@ -470,7 +470,11 @@ at its field type (`lower_algebraic_program_field`, shared with the Syntax
 lowering). A call of a function returning an algebraic value, not one
 lowering specializes, elaborates to `SurfaceTerm::AlgebraicApply` at the
 definition instantiated for its arguments, its arguments typed as an
-Integer application's are. Every other algebraic term stays `Untyped`.
+Integer application's are. A `match` whose arms an Integer `match` would
+type elaborates to `SurfaceTerm::AlgebraicMatch`, each arm's body an
+algebraic term; lowering takes the result type from the first arm, and a
+match of a rigid result over a constructor is the arm it selects, as the
+Syntax lowering does. Every other algebraic term stays `Untyped`.
 A value claimed as a proposition elaborates as lowering reads it
 (`elaborate_proposition_value`): a lambda application is its reduction, a
 written `true` or `false` is `SurfaceProposition::Truth`, a call of a
