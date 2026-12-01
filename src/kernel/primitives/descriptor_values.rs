@@ -1008,10 +1008,12 @@ impl StoredConditionTerm {
         left: &OldMachineTerm,
         right: &OldMachineTerm,
     ) -> Self {
-        // A load has an exact field import that can be reproduced when a
-        // fold rewrites its index. Retain its point, address and read kind.
+        // Rebuild indexed read equalities as lowering does. Declaration-bearing
+        // blocks keep their producer's payload even when their read keys match.
         let operands = [left, right].map(|word| match word {
-            OldMachineTerm::MemoryLoad(..) => {
+            OldMachineTerm::MemoryLoad(_, cell, _)
+                if relation == CompareRelation::Equal && cell.base.block_payload().is_none() =>
+            {
                 KernelTermImport::for_exact_field_inputs().machine(format, word)
             }
             _ => Self::machine_predicate_operand(format, MachineOperandView::Old(word)),
