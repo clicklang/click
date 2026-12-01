@@ -301,22 +301,18 @@ pub(in crate::kernel) fn unsigned_index_in_range(
                 .map(OldMachineTerm::Variable)
         });
         if let Some(atom) = atom {
-            let (left, right) = if reverse {
-                (bound.clone(), atom)
+            let operands = if reverse {
+                [bound, &atom]
             } else {
-                (atom, bound.clone())
+                [&atom, bound]
             };
-            return StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
-                format: MachineIntegerType::UInt64,
+            return StoredConditionTerm::written_machine_comparison(
+                MachineIntegerType::UInt64,
                 relation,
-                left: Box::new(left),
-                right: Box::new(right),
-            });
+                operands.map(MachineOperandView::Old),
+            );
         }
-        let mut operands = [
-            index.operand_view(),
-            crate::kernel::MachineOperandView::Old(bound),
-        ];
+        let mut operands = [index.operand_view(), MachineOperandView::Old(bound)];
         if reverse {
             operands.swap(0, 1);
         }
@@ -2262,16 +2258,32 @@ mod unsigned_index_membership_tests {
 
     #[test]
     fn a_guarded_unsigned_index_is_inside_the_range() {
+        let _session = crate::kernel::VerificationSession::enter();
         let base = Address::symbolic(Variable(984_400));
         let k = Variable(984_401);
         let read = byte_at(&base, k);
         let range = bytes(&base, 4);
+        let (_, guards) = unsigned_index_in_range(&read, &range).unwrap();
+        let upper = &guards[0];
+        let root = upper.root().expect("unsigned range bound has a typed root");
+        let word = OldMachineTerm::Variable(k);
+        let end = OldMachineTerm::uint64_constant(4);
+        let (format, relation, [left, right]) = upper.producer_view().comparison().unwrap();
+        assert_eq!(
+            (format, relation),
+            (MachineIntegerType::UInt64, CompareRelation::LessThan)
+        );
+        assert_eq!(left.written_predicate_operand().as_ref(), &word);
+        assert_eq!(right.written_predicate_operand().as_ref(), &end);
+        assert!(root.cached_condition_output().is_none());
+
         let context = PureFactContext::new().assume_condition(below(k, 4), true);
         let membership = PointerInRangeEvidence::for_pointer(&read, &range, &context)
             .expect("k < 4 places base[k] in base[0..4]");
         assert!(matches!(
-            membership,
-            PointerInRangeEvidence::UnsignedIndexed { .. }
+            &membership,
+            PointerInRangeEvidence::UnsignedIndexed { upper: selected, .. }
+                if selected.matches_written_field(upper)
         ));
         assert!(membership.checks(&read, &range, &context));
         // The evidence is the exact fact: without it, checking refuses.
