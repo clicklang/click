@@ -208,6 +208,14 @@ impl TermRewrite<'_> {
                     }
                     _ => arguments[1..].to_vec(),
                 },
+                KernelTermNode::Call { arguments, .. } => arguments
+                    .iter()
+                    .filter(|arg| {
+                        arg.is_shared_machine_operand() && arg.written_argument().is_none()
+                    })
+                    .cloned()
+                    .collect(),
+                KernelTermNode::MachineWordCall { arguments, .. } => arguments.clone(),
                 KernelTermNode::MachineBinary { arguments, .. } => arguments.to_vec(),
                 KernelTermNode::MachineUnary { operand, .. }
                 | KernelTermNode::MachineCast { operand, .. } => vec![operand.clone()],
@@ -259,20 +267,69 @@ impl TermRewrite<'_> {
                         MachineOperandView::Old(&rewritten),
                     )
                 }
-                KernelTermNode::FloatConvert { .. } => {
-                    // Explicit selected rewrite boundary. Rebuild through the same native
-                    // conversion normalizer; merely inspecting a root never exports it.
-                    let native = KernelTermExport::machine(&term).expect("float conversion");
-                    let rewritten = self.bits(&native);
-                    KernelTerm::retained_machine_operand(
-                        format,
-                        MachineOperandView::Old(&rewritten),
-                    )
+                KernelTermNode::FloatConvert {
+                    source,
+                    destination,
+                    operand,
+                } => {
+                    let precision = KernelFloatType::from_program_type(*source)?;
+                    let output;
+                    let original =
+                        if let Some(word) = FloatOperandView::from_shared(operand)?.old_form() {
+                            word
+                        } else {
+                            output = KernelTermExport::float(operand).ok()?;
+                            match &output {
+                                ProgramValue::Float32(word) | ProgramValue::Float64(word) => word,
+                                _ => return None,
+                            }
+                        };
+                    let rewritten = self.bits(original);
+                    if let Some(value) =
+                        crate::kernel::primitives::float_conversion::fold_numeric_conversion(
+                            *source,
+                            *destination,
+                            &rewritten,
+                        )
+                    {
+                        KernelTermImport::default().machine(format, &value)
+                    } else if &rewritten == original {
+                        term.clone()
+                    } else {
+                        let operand = KernelTermImport::default().float(precision, &rewritten);
+                        KernelTerm::numeric_float_convert(*destination, *source, operand)
+                            .ok()?
+                            .with_machine_observation_type(format)
+                    }
                 }
-                KernelTermNode::MachineLiteral(_) => term.clone(),
+                KernelTermNode::MachineWordCall { name, arguments } => {
+                    let arguments = arguments.iter().map(get).collect::<Option<_>>()?;
+                    KernelTerm::machine_word_call(format, name.clone(), arguments)
+                }
+                KernelTermNode::Call { name, arguments } => {
+                    let mut rewritten = Vec::with_capacity(arguments.len());
+                    for argument in arguments {
+                        let child = if let Some(value) = get(argument) {
+                            value
+                        } else {
+                            let original = self.fold_integer_bridge.argument(argument).ok()?;
+                            let value = self.argument(&original);
+                            if self.refusal_status().is_some() {
+                                return None;
+                            }
+                            if value == original {
+                                argument.clone()
+                            } else {
+                                KernelTermImport::default().boolean_call_operand(value)
+                            }
+                        };
+                        rewritten.push(child);
+                    }
+                    KernelTerm::checked_call(term.ty().clone(), name.clone(), rewritten)
+                }
+                KernelTermNode::MachineLiteral(_) | KernelTermNode::ThreadHandle(_) => term.clone(),
                 KernelTermNode::MachineObservationInput { .. }
                 | KernelTermNode::WrittenMachine(_)
-                | KernelTermNode::Call { .. }
                 | KernelTermNode::IntegerAddress { .. } => {
                     let original = term
                         .machine_conversion_leaf()
@@ -309,11 +366,20 @@ impl TermRewrite<'_> {
                             OldMachineTerm::machine_integer_cast(*operation_format, format, folded);
                         imported(format, folded)
                     } else {
-                        KernelTerm::machine_binary_shared(
-                            *operation_format,
-                            *operator,
-                            [left, right],
-                        )
+                        // As in BitvectorBinaryOp::build_raw, spell literal
+                        // children in the written 32-bit operator's format.
+                        let arguments = [left, right].map(|child| {
+                            if matches!(
+                                operation_format,
+                                MachineIntegerType::Int32 | MachineIntegerType::UInt32
+                            ) && let Some(value) = literal(&child)
+                            {
+                                imported(*operation_format, value.constant_in32(*operation_format))
+                            } else {
+                                child
+                            }
+                        });
+                        KernelTerm::machine_binary_shared(*operation_format, *operator, arguments)
                     }
                 }
                 KernelTermNode::MachineUnary {
@@ -1742,6 +1808,51 @@ mod call_tests {
             )],
         );
         KernelTermImport::default().machine_call(format, &application)
+    }
+
+    #[test]
+    fn machine_call_rewrite_keeps_the_pure_conversion_and_mixed_call_producers() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let ty = KernelType::Program(ProgramType::Int32);
+        let from = OldMachineTerm::Variable(Variable(995853));
+        let float =
+            KernelTerm::variable(KernelType::Program(ProgramType::Float32), Variable(995853));
+        let conversion =
+            KernelTerm::numeric_float_convert(ProgramType::Int32, ProgramType::Float32, float)
+                .unwrap();
+        let sibling = KernelTerm::integer_literal(3.into());
+        let call = KernelTerm::checked_call(
+            ty,
+            "mixed_conversion".into(),
+            vec![sibling.clone(), conversion],
+        );
+        for to in [
+            OldMachineTerm::Variable(Variable(995854)),
+            OldMachineTerm::constant(0x3fc0_0000),
+            OldMachineTerm::constant(0x7fc0_1234),
+        ] {
+            let expected = OldMachineTerm::rebuild_pure_application(
+                "c_float32_to_int32".into(),
+                vec![to.clone()],
+            );
+            let exports = KernelTermExport::machine_export_count();
+            let mut rewrite = TermRewrite::for_bits_checked(&from, &to);
+            let result = rewrite.shared_machine_operand(&call).unwrap();
+            assert_eq!(rewrite.refusal(), None);
+            assert!(!call.has_cached_machine_leaf());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            let KernelTermNode::Call { name, arguments } = result.node() else {
+                panic!("mixed call")
+            };
+            assert_eq!(name, "mixed_conversion");
+            assert_eq!(arguments[0], sibling);
+            assert_eq!(
+                arguments[1].ty(),
+                &KernelType::Program(format.program_type())
+            );
+            assert_eq!(KernelTermExport::machine(&arguments[1]).unwrap(), expected);
+        }
     }
 
     #[test]

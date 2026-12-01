@@ -69,6 +69,8 @@ fn shared_declaration_variable(term: &KernelTerm) -> Option<(BindingCarrier, Var
                 | ProgramType::UInt32
                 | ProgramType::Int64
                 | ProgramType::UInt64
+                | ProgramType::Int128
+                | ProgramType::UInt128
                 | ProgramType::Float32
                 | ProgramType::Float64,
             ) => BindingCarrier::Program,
@@ -342,6 +344,12 @@ mod tests {
                 ))),
             ),
             (
+                AlgebraicValueType::Program(ProgramType::UInt128),
+                PureFunctionArgument::Value(ProgramValue::UInt128(OldMachineTerm::Variable(
+                    variable,
+                ))),
+            ),
+            (
                 AlgebraicValueType::Integer,
                 PureFunctionArgument::Integer(IntegerTerm::Variable(variable).into()),
             ),
@@ -387,6 +395,29 @@ mod tests {
                 &names,
             )
             .unwrap();
+            if let KernelType::Program(ty) = &matched.result_type
+                && let Some(format) = MachineIntegerType::from_program_type(*ty)
+            {
+                let value = format
+                    .value_from_term(matched.export_machine(&mut Default::default()).unwrap());
+                let source = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(*ty)]);
+                let state = ExecutionState::new()
+                    .with_local("payload", ProgramValue::Parameter(Box::new(source)));
+                let raised =
+                    synthesize_surface_value(&value, ParameterBinding::default(), &state).unwrap();
+                let SyntaxTerm::AlgebraicMatch { arms, .. } = raised else {
+                    panic!("written match")
+                };
+                let [arm] = arms.as_slice() else {
+                    panic!("one written arm")
+                };
+                assert_eq!(arm.type_name, "MatchScope");
+                assert_eq!(arm.variant, "Arm");
+                let [payload] = arm.bindings.as_slice() else {
+                    panic!("one payload")
+                };
+                assert_eq!(arm.body, payload.reference());
+            }
             let SyntaxTerm::AlgebraicMatch { scrutinee, arms } = result else {
                 panic!()
             };

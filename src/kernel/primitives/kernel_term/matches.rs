@@ -42,6 +42,18 @@ fn export_value(
     export: &mut KernelTermExport,
     value: &KernelTerm,
 ) -> Result<AlgebraicValue, &'static str> {
+    // A word variable is already a complete scalar field, whether it occurs
+    // in the constructor payload or in the arm's declarations.
+    if let (KernelType::Program(ty), KernelTermNode::Variable(variable)) =
+        (value.ty(), value.node())
+        && let Some(format) = MachineIntegerType::from_program_type(*ty)
+    {
+        crate::instrumentation::record_deterministic_work(1);
+        return Ok(AlgebraicValue::Program(machine::wrap_exact(
+            format,
+            OldMachineTerm::Variable(*variable),
+        )));
+    }
     match export.argument(value)? {
         PureFunctionArgument::Value(value) => Ok(AlgebraicValue::Program(value)),
         PureFunctionArgument::Integer(value) => Ok(AlgebraicValue::Integer(value.as_ref().clone())),
@@ -76,21 +88,7 @@ impl KernelMatchArm {
     ) -> Result<Vec<AlgebraicValue>, &'static str> {
         self.bindings
             .iter()
-            .map(|value| {
-                // A word variable declaration has no expression tree to
-                // export. Reify its existing typed descriptor directly.
-                if let (KernelType::Program(ty), KernelTermNode::Variable(variable)) =
-                    (value.ty(), value.node())
-                    && let Some(format) = MachineIntegerType::from_program_type(*ty)
-                {
-                    crate::instrumentation::record_deterministic_work(1);
-                    return Ok(AlgebraicValue::Program(machine::wrap_exact(
-                        format,
-                        OldMachineTerm::Variable(*variable),
-                    )));
-                }
-                export_value(export, value)
-            })
+            .map(|value| export_value(export, value))
             .collect()
     }
 }
@@ -193,7 +191,7 @@ impl KernelMatch {
         let IntegerTerm::AlgebraicMatch { scrutinee, arms } = value else {
             return None;
         };
-        let scrutinee = import.argument(&PureFunctionArgument::Algebraic((**scrutinee).clone()));
+        let scrutinee = import.algebraic(scrutinee);
         let arms = arms
             .iter()
             .map(|arm| {
@@ -217,7 +215,7 @@ impl KernelMatch {
         let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = value else {
             return None;
         };
-        let scrutinee = import.argument(&PureFunctionArgument::Algebraic((**scrutinee).clone()));
+        let scrutinee = import.algebraic(scrutinee);
         let arms = arms
             .iter()
             .map(|arm| {
@@ -248,7 +246,7 @@ impl KernelMatch {
         let AlgebraicTermNode::Match { scrutinee, arms } = &value.node else {
             return None;
         };
-        let scrutinee = import.argument(&PureFunctionArgument::Algebraic((**scrutinee).clone()));
+        let scrutinee = import.algebraic(scrutinee);
         let arms = arms
             .iter()
             .map(|arm| {

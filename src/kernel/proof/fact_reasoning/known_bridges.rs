@@ -787,10 +787,8 @@ pub(crate) fn known_bridge_leaf(
             )
         }
         Proposition::ConditionIs(condition, truth)
-            if matches!(
-                condition.producer_view().comparison(),
-                Some((MachineIntegerType::Int32, _, _))
-            ) && let Some((_, relation, operands)) = condition.written_comparison_operands()
+            if let Some((MachineIntegerType::Int32, relation, operands)) =
+                condition.producer_view().comparison()
                 && let Some(reduced) =
                     super::reduce_known_int32_match_comparison(relation, operands) =>
         {

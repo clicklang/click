@@ -303,34 +303,6 @@ pub(super) fn is_simple_int32_match(value: &OldMachineTerm) -> bool {
     })
 }
 
-fn program_value_variable(value: &ProgramValue) -> Option<Variable> {
-    match value {
-        ProgramValue::PointerInteger(record) => program_value_variable(&record.numeric),
-        ProgramValue::Int8(OldMachineTerm::Variable(variable)) => Some(*variable),
-        // A `Bool` binder (Stage 5), carried as its cast.
-        ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. }) => {
-            value.operand_view().variable().copied()
-        }
-        ProgramValue::Bool(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int16(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt8(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt16(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int32(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt32(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int64(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt64(OldMachineTerm::Variable(variable))
-        | ProgramValue::Float32(OldMachineTerm::Variable(variable))
-        | ProgramValue::Float64(OldMachineTerm::Variable(variable)) => Some(*variable),
-        ProgramValue::Pointer(pointer) => match &pointer.base {
-            AddressBase::Symbolic(variable) | AddressBase::FunctionSymbolic(variable) => {
-                Some(*variable)
-            }
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
 fn typed_program_replacement(value: &ProgramValue) -> Option<TypedProgramValueReplacement> {
     match value {
         ProgramValue::PointerInteger(record) => typed_program_replacement(&record.numeric),
@@ -358,19 +330,7 @@ fn typed_program_replacement(value: &ProgramValue) -> Option<TypedProgramValueRe
 }
 
 pub(super) fn binding_variable(value: &AlgebraicValue) -> Option<(BindingCarrier, Variable)> {
-    match value {
-        AlgebraicValue::Program(value) => {
-            program_value_variable(value).map(|variable| (BindingCarrier::Program, variable))
-        }
-        AlgebraicValue::Integer(IntegerTerm::Variable(variable)) => {
-            Some((BindingCarrier::Integer, *variable))
-        }
-        AlgebraicValue::Algebraic(AlgebraicTerm {
-            node: AlgebraicTermNode::Variable(variable),
-            ..
-        }) => Some((BindingCarrier::Algebraic, *variable)),
-        _ => None,
-    }
+    typed_declaration_variable(value)
 }
 
 /// Read an already typed declaration without a constructor field to replace.
@@ -508,6 +468,8 @@ fn program_value_declaration_variable(value: &ProgramValue) -> Option<Variable> 
         | ProgramValue::UInt32(OldMachineTerm::Variable(variable))
         | ProgramValue::Int64(OldMachineTerm::Variable(variable))
         | ProgramValue::UInt64(OldMachineTerm::Variable(variable))
+        | ProgramValue::Int128(OldMachineTerm::Variable(variable))
+        | ProgramValue::UInt128(OldMachineTerm::Variable(variable))
         | ProgramValue::Float32(OldMachineTerm::Variable(variable))
         | ProgramValue::Float64(OldMachineTerm::Variable(variable)) => Some(*variable),
         ProgramValue::Pointer(pointer)
@@ -527,62 +489,92 @@ fn program_value_declaration_variable(value: &ProgramValue) -> Option<Variable> 
     }
 }
 
+fn replace_program_declaration_variable(value: &mut ProgramValue, variable: Variable) {
+    match value {
+        ProgramValue::PointerInteger(record) => {
+            replace_program_declaration_variable(&mut record.numeric, variable);
+        }
+        ProgramValue::Int8(term) if matches!(term, OldMachineTerm::Variable(_)) => {
+            *term = OldMachineTerm::Variable(variable);
+        }
+        ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. }) => {
+            if value.operand_view().variable().is_some() {
+                *value = StoredConditionTerm::variable(variable);
+            } else if let Some([guard, _, _]) = value.producer_view().conditional()
+                && let Some((format, relation, [_, zero])) = guard.comparison()
+                && let Some(zero) = zero.literal()
+            {
+                // A C bool declaration can spell its variable as w != 0.
+                // Keep the comparison format and the cast destination.
+                *value = StoredConditionTerm::machine_compare(
+                    format,
+                    relation,
+                    OldMachineTerm::Variable(variable),
+                    zero,
+                )
+                .negated();
+            }
+        }
+        ProgramValue::Bool(term)
+        | ProgramValue::Int16(term)
+        | ProgramValue::UInt8(term)
+        | ProgramValue::UInt16(term)
+        | ProgramValue::Int32(term)
+        | ProgramValue::UInt32(term)
+        | ProgramValue::Int64(term)
+        | ProgramValue::UInt64(term)
+        | ProgramValue::Int128(term)
+        | ProgramValue::UInt128(term)
+        | ProgramValue::Float32(term)
+        | ProgramValue::Float64(term)
+            if matches!(term, OldMachineTerm::Variable(_)) =>
+        {
+            *term = OldMachineTerm::Variable(variable);
+        }
+        ProgramValue::Pointer(pointer)
+            if matches!(
+                &pointer.base,
+                AddressBase::Symbolic(_) | AddressBase::FunctionSymbolic(_)
+            ) =>
+        {
+            // Rename the binder's block wherever the value names it: in
+            // its address and in its bounds' start.
+            let old = pointer.base.clone();
+            let new = match old {
+                AddressBase::FunctionSymbolic(_) => AddressBase::FunctionSymbolic(variable),
+                _ => AddressBase::Symbolic(variable),
+            };
+            // A pointer binder names a block; an element count is not
+            // an address and keeps its own binders.
+            *pointer = pointer.map_pointers(
+                |address| {
+                    let mut renamed = address.clone();
+                    if renamed.base == old {
+                        renamed.set_base(new.clone());
+                    }
+                    renamed
+                },
+                OldMachineTerm::clone,
+            );
+        }
+        _ => {}
+    }
+}
+
 fn replace_binding_variable(
     value: &mut AlgebraicValue,
     carrier: BindingCarrier,
     variable: Variable,
 ) {
     match (carrier, value) {
-        (BindingCarrier::Program, AlgebraicValue::Program(value)) => match value {
-            ProgramValue::Int8(term) if matches!(term, OldMachineTerm::Variable(_)) => {
-                *term = OldMachineTerm::Variable(variable);
-            }
-            ProgramValue::Bool(term)
-            | ProgramValue::Int16(term)
-            | ProgramValue::UInt8(term)
-            | ProgramValue::UInt16(term)
-            | ProgramValue::Int32(term)
-            | ProgramValue::UInt32(term)
-            | ProgramValue::Int64(term)
-            | ProgramValue::UInt64(term)
-            | ProgramValue::Int128(term)
-            | ProgramValue::UInt128(term)
-            | ProgramValue::Float32(term)
-            | ProgramValue::Float64(term)
-                if matches!(term, OldMachineTerm::Variable(_)) =>
-            {
-                *term = OldMachineTerm::Variable(variable);
-            }
-            ProgramValue::Pointer(pointer)
-                if matches!(
-                    &pointer.base,
-                    AddressBase::Symbolic(_) | AddressBase::FunctionSymbolic(_)
-                ) =>
-            {
-                // Rename the binder's block wherever the value names it: in
-                // its address and in its bounds' start.
-                let old = pointer.base.clone();
-                let new = match old {
-                    AddressBase::FunctionSymbolic(_) => AddressBase::FunctionSymbolic(variable),
-                    _ => AddressBase::Symbolic(variable),
-                };
-                // A pointer binder names a block; an element count is not
-                // an address and keeps its own binders.
-                *pointer = pointer.map_pointers(
-                    |address| {
-                        let mut renamed = address.clone();
-                        if renamed.base == old {
-                            renamed.set_base(new.clone());
-                        }
-                        renamed
-                    },
-                    OldMachineTerm::clone,
-                );
-            }
-            _ => {}
-        },
+        (BindingCarrier::Program, AlgebraicValue::Program(value)) => {
+            replace_program_declaration_variable(value, variable);
+        }
         (BindingCarrier::Integer, AlgebraicValue::Integer(term)) => {
             *term = IntegerTerm::Variable(variable);
+        }
+        (BindingCarrier::Algebraic, AlgebraicValue::Program(ProgramValue::Parameter(term))) => {
+            term.node = AlgebraicTermNode::Variable(variable);
         }
         (BindingCarrier::Algebraic, AlgebraicValue::Algebraic(term)) => {
             if matches!(&term.node, AlgebraicTermNode::Variable(_)) {
@@ -5688,20 +5680,6 @@ impl<'a> TermRewrite<'a> {
         replacement
     }
 
-    pub(super) fn reduce_known_int32_match(value: &OldMachineTerm) -> Option<OldMachineTerm> {
-        let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = value else {
-            return None;
-        };
-        if !matches!(scrutinee.node, AlgebraicTermNode::Constructor { .. })
-            || !is_simple_int32_match(value)
-        {
-            return None;
-        }
-        let mut rewrite = Self::empty();
-        let reduced = rewrite.rewrite_bitvector_match_iota(scrutinee, arms);
-        rewrite.refusal().is_none().then_some(reduced).flatten()
-    }
-
     fn rewrite_bitvector_match_iota(
         &mut self,
         scrutinee: &AlgebraicTerm,
@@ -5717,30 +5695,9 @@ impl<'a> TermRewrite<'a> {
             .variants
             .iter()
             .find(|schema| schema.name == *variant)?;
-        if arm.bindings.len() != fields.len() {
-            return None;
-        }
-        let (program_replacements, integer_replacements, algebraic_replacements) =
-            match_field_replacements(&arm.bindings, fields, &schema.fields)?;
-        let mut field_rewrite = TermRewrite::for_typed_variables(
-            &program_replacements,
-            &integer_replacements,
-            &algebraic_replacements,
-        );
-        let value = field_rewrite.bits(&arm.body);
-        self.changed |= field_rewrite.changed;
-        field_rewrite.refusal_observed.set(true);
-        self.unsupported_integer_scope |= field_rewrite.unsupported_integer_scope;
-        self.integer_work_exhausted |= field_rewrite.integer_work_exhausted;
-        #[cfg(test)]
-        {
-            self.visits += field_rewrite.visits;
-        }
-        if self.unsupported_integer_scope || self.integer_work_exhausted {
-            return None;
-        }
-        self.changed = true;
-        Some(value)
+        self.substitute_match_fields(&arm.bindings, fields, &schema.fields, |rewrite| {
+            Some(rewrite.bits(&arm.body))
+        })
     }
 
     fn rewrite_algebraic_match_iota(
@@ -5758,30 +5715,110 @@ impl<'a> TermRewrite<'a> {
             .variants
             .iter()
             .find(|schema| schema.name == *variant)?;
-        if arm.bindings.len() != fields.len() {
-            return None;
-        }
-        let (program_replacements, integer_replacements, algebraic_replacements) =
-            match_field_replacements(&arm.bindings, fields, &schema.fields)?;
-        let mut field_rewrite = TermRewrite::for_typed_variables(
-            &program_replacements,
-            &integer_replacements,
-            &algebraic_replacements,
-        );
-        let value = field_rewrite.algebraic(&arm.body);
-        self.changed |= field_rewrite.changed;
-        field_rewrite.refusal_observed.set(true);
-        self.unsupported_integer_scope |= field_rewrite.unsupported_integer_scope;
-        self.integer_work_exhausted |= field_rewrite.integer_work_exhausted;
-        #[cfg(test)]
+        self.substitute_match_fields(&arm.bindings, fields, &schema.fields, |rewrite| {
+            Some(rewrite.algebraic(&arm.body))
+        })
+    }
+
+    fn in_match_arm<T>(
+        &mut self,
+        declarations: &[AlgebraicValue],
+        body: impl FnOnce(&mut Self) -> Option<T>,
+    ) -> Option<(Vec<AlgebraicValue>, T)> {
+        let saved_scope_id = self.scope_id;
+        let saved_shadowed = self.integer_shadowed;
+        let mut changes = Vec::new();
+        let mut bindings = declarations.to_vec();
+        let result = self
+            .rewrite_match_bindings(&mut bindings, &mut changes)
+            .then(|| body(self))
+            .flatten();
+        self.restore_scope(&changes, saved_scope_id, saved_shadowed);
+        result.map(|body| (bindings, body))
+    }
+
+    /// Compatibility traversal for untyped bitvector outputs. Both kinds of
+    /// substitution enter the same lexical scope as retained match arms.
+    fn written_machine_arms(
+        &mut self,
+        arms: &[AlgebraicBitvectorMatchArm],
+        mut body: impl FnMut(&mut Self, &OldMachineTerm) -> OldMachineTerm,
+    ) -> Option<Vec<AlgebraicBitvectorMatchArm>> {
+        arms.iter()
+            .map(|arm| {
+                let (bindings, body) =
+                    self.in_match_arm(&arm.bindings, |rewrite| Some(body(rewrite, &arm.body)))?;
+                if self.checked_work_exhausted() {
+                    return None;
+                }
+                Some(AlgebraicBitvectorMatchArm {
+                    variant: arm.variant.clone(),
+                    binding_names: arm.binding_names.clone(),
+                    bindings,
+                    body,
+                })
+            })
+            .collect()
+    }
+
+    pub(in crate::kernel) fn substitute_written_machine_match(
+        term: &OldMachineTerm,
+        from: Variable,
+        to: &OldMachineTerm,
+    ) -> OldMachineTerm {
+        use crate::kernel::reasoning::substitute_bitvector_variable;
+        let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = term else {
+            unreachable!("written match");
+        };
+        let source = OldMachineTerm::Variable(from);
+        let mut rewrite = TermRewrite::for_bits(&source, to);
+        rewrite.ensure_replacement_carriers();
+        if arms
+            .iter()
+            .flat_map(|arm| &arm.bindings)
+            .filter_map(binding_variable)
+            .any(|(carrier, variable)| {
+                rewrite
+                    .replacement_carriers
+                    .as_ref()
+                    .is_some_and(|replacement| replacement.contains(carrier, variable))
+            })
         {
-            self.visits += field_rewrite.visits;
+            rewrite.reserve_bitvector_scope_variables(term);
         }
-        if self.unsupported_integer_scope || self.integer_work_exhausted {
-            return None;
+        let arms = rewrite.written_machine_arms(arms, |scope, body| {
+            // First rename declarations that would capture the incoming value.
+            // The actual substitution below retains the ordinary state and
+            // load-variable rules, including reads inside a captured state.
+            let renamed;
+            let body = if scope.scope.program_values.iter().any(|(a, b)| a != b)
+                || scope.scope.integer.iter().any(|(a, b)| a != b)
+                || scope.scope.algebraic.iter().any(|(a, b)| a != b)
+            {
+                scope.source_disabled = true;
+                renamed = without_match_reduction(|| scope.bits(body));
+                scope.source_disabled = false;
+                &renamed
+            } else {
+                body
+            };
+            if scope.scope.program_values.contains_key(&from) {
+                body.clone()
+            } else {
+                substitute_bitvector_variable(body, from, to)
+            }
+        });
+        if let Some(refusal) = rewrite.refusal() {
+            panic!("machine match variable substitution refused: {refusal:?}");
         }
-        self.changed = true;
-        Some(value)
+        OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(
+                crate::kernel::reasoning::substitute_bitvector_variable_in_algebraic_term(
+                    scrutinee, from, to,
+                ),
+            ),
+            arms: arms.expect("variable substitution in a match arm"),
+        }
     }
 
     fn rewrite_match_bindings(
@@ -7539,6 +7576,19 @@ impl<'a> TermRewrite<'a> {
             }
             let view = MachineOperandView::Old(native);
             match shared.node() {
+                KernelTermNode::MachineWordCall { name, arguments } => {
+                    let OldMachineTerm::PureFunctionApplication {
+                        name: other,
+                        arguments: words,
+                    } = native
+                    else {
+                        return false;
+                    };
+                    if name != other || words.len() != arguments.len() {
+                        return false;
+                    }
+                    pending.extend(words.iter().zip(arguments));
+                }
                 KernelTermNode::ThreadHandle(id) => {
                     if *native != OldMachineTerm::ThreadHandle(*id) {
                         return false;
@@ -7976,32 +8026,15 @@ impl<'a> TermRewrite<'a> {
                 if self.checked_work_exhausted() {
                     return OldMachineTerm::constant(0);
                 }
-                let mut rewritten_arms = Vec::with_capacity(arms.len());
-                for arm in arms {
-                    let saved_scope_id = self.scope_id;
-                    let saved_shadowed = self.integer_shadowed;
-                    let mut changes = Vec::new();
-                    let mut bindings = arm.bindings.clone();
-                    if !self.rewrite_match_bindings(&mut bindings, &mut changes) {
-                        self.restore_scope(&changes, saved_scope_id, saved_shadowed);
-                        return OldMachineTerm::constant(0);
-                    }
-                    let body = if self.conditions.is_some() {
-                        arm.body.clone()
+                let Some(rewritten_arms) = self.written_machine_arms(arms, |rewrite, body| {
+                    if rewrite.conditions.is_some() {
+                        body.clone()
                     } else {
-                        self.bits(&arm.body)
-                    };
-                    self.restore_scope(&changes, saved_scope_id, saved_shadowed);
-                    if self.checked_work_exhausted() {
-                        return OldMachineTerm::constant(0);
+                        rewrite.bits(body)
                     }
-                    rewritten_arms.push(AlgebraicBitvectorMatchArm {
-                        binding_names: arm.binding_names.clone(),
-                        variant: arm.variant.clone(),
-                        bindings,
-                        body,
-                    });
-                }
+                }) else {
+                    return OldMachineTerm::constant(0);
+                };
                 if reduce_match
                     && let Some(value) =
                         self.rewrite_bitvector_match_iota(&scrutinee, &rewritten_arms)
@@ -10885,6 +10918,47 @@ mod tests {
             body.as_ref(),
             IntegerTerm::Variable(variable) if *variable == capture_accumulator
         ));
+    }
+
+    #[test]
+    fn freshening_preserves_wrapped_bool_and_type_parameter_declarations() {
+        let _session = VerificationSession::enter();
+        let declarations = |variable| {
+            let word = OldMachineTerm::Variable(variable);
+            let format = MachineIntegerType::Int32;
+            let parameter = TypeParameterName::intern("MatchPayload");
+            let c_bool = StoredConditionTerm::machine_compare(
+                format,
+                CompareRelation::Equal,
+                word,
+                OldMachineTerm::constant(0),
+            )
+            .negated();
+            [
+                AlgebraicValue::Program(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
+                    MachineIntegerType::UInt8,
+                    StoredConditionTerm::variable(variable),
+                ))),
+                AlgebraicValue::Program(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
+                    MachineIntegerType::UInt8,
+                    c_bool,
+                ))),
+                AlgebraicValue::Program(ProgramValue::Parameter(Box::new(AlgebraicTerm {
+                    algebraic_type: parameter.algebraic_type(),
+                    node: AlgebraicTermNode::Variable(variable),
+                }))),
+            ]
+        };
+        let original = Variable(990321);
+        let fresh = Variable(990322);
+        for (mut declaration, expected) in
+            declarations(original).into_iter().zip(declarations(fresh))
+        {
+            let (carrier, bound) = binding_variable(&declaration).expect("typed declaration");
+            assert_eq!(bound, original);
+            replace_binding_variable(&mut declaration, carrier, fresh);
+            assert_eq!(declaration, expected);
+        }
     }
 
     #[test]

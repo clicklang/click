@@ -910,6 +910,23 @@ comparison operands and preserve the written relation, truth, and read point.
 | 24 | Delete `OldMachineTerm`. | Remove the enum, legacy operand alternatives, structural old-tree caches and remaining compatibility constructors. All targets compile with both old types gone. |
 | 25 | Validate retirement on the full repository. | Run the integration gate, regular-corpus fact-stability audit, round-trip census and scaling checks below. Record results and resolve representation regressions before closing the migration. |
 
+### Remaining call and match output dependencies
+
+Step 20 shares the constructor-field substitution used by retained and native
+matches. The old output builder is still required by
+`KernelTermExport::machine` in `primitives/kernel_term/machine.rs`. Its
+`Node::Match` arm calls `KernelMatch::export_machine` in
+`primitives/kernel_term/matches.rs` to return an `OldMachineTerm`.
+The first ThreadHandle deletion probe exposes the same output contract.
+
+Step 17 uses the shared Boolean call-argument interface for mixed-sort call
+assembly. For Step 18, the count arm of `substitute_bitvector_variable` in
+`reasoning/substitution.rs` passes `SharedPureApplication::native_call()` to
+the word rewriter, then `OldMachineTerm::pure_application_count_of_call`
+requires a `ClickFunctionApplication` result. Moving this round trip to the
+count's application descriptor removes one mandatory old call builder.
+`MachineLeaf::Application` also borrows the native call for machine output.
+
 ## Validation for closure
 
 The `selected_both_sides` claim in [the bound-guards fixture][bound-guards]
