@@ -320,6 +320,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cited_machine_conditional_retains_its_overflow_guard_root() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let [left, right] = [Variable(992183), Variable(992184)].map(OldMachineTerm::Variable);
+        let field = StoredConditionTerm::written_overflow(
+            format,
+            OverflowOperation::Add,
+            [&left, &right].map(MachineOperandView::Old),
+        );
+        let root = field.root().expect("stored overflow");
+        assert_eq!(root.written_boolean_atom().unwrap().root(), Some(root));
+        let written = KernelTermExport::condition(root).expect("written control");
+        let word = OldMachineTerm::If {
+            condition: field.clone(),
+            then_term: Box::new(OldMachineTerm::constant(1)),
+            else_term: Box::new(OldMachineTerm::constant(2)),
+        };
+        for (truth, result) in [(true, 1), (false, 2)] {
+            let conditions = HashMap::from([(written.clone(), truth)]);
+            assert_eq!(
+                TermRewrite::for_conditions(&conditions).bits(&word),
+                OldMachineTerm::constant(result)
+            );
+        }
+        assert!(root.cached_condition_output().is_none());
+    }
+
+    #[test]
     fn retained_overflow_rewrites_use_only_cited_guard_truth() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
