@@ -3691,14 +3691,14 @@ fn charon_option_values_read_as_click_options() {
             "option_values::defaulted.ensures_0",
         ),
         (
-            "Option<u32>::Some(v + 1u32), Option::None => Option<u32>::None",
-            "Option<u32>::Some(v + 2u32), Option::None => Option<u32>::None",
+            "implies result == Option<u32>::Some(v + 1u32)",
+            "implies result == Option<u32>::Some(v + 2u32)",
             "option_values::plus_one.ensures_0",
         ),
         (
-            "Option<u32>::Some(v + 1u32), Option::None => Option<u32>::None",
-            "Option<u32>::Some(v + 1u32), Option::None => Option<u32>::Some(0u32)",
-            "option_values::plus_one.ensures_0",
+            "o == Option<u32>::None implies result == Option<u32>::None",
+            "o == Option<u32>::None implies result == Option<u32>::Some(0u32)",
+            "option_values::plus_one.ensures_1",
         ),
         // Without the requirement the `+ 1` can overflow and panic.
         (
@@ -3708,9 +3708,9 @@ fn charon_option_values_read_as_click_options() {
         ),
         // A second `?` that returned the first payload where `b` is `None`.
         (
-            "Option::Some(y) => Option<u32>::Some(x + y), Option::None => Option<u32>::None }",
-            "Option::Some(y) => Option<u32>::Some(x + y), Option::None => Option<u32>::Some(x) }",
-            "option_values::sum.ensures_0",
+            "b == Option<u32>::None implies result == Option<u32>::None",
+            "b == Option<u32>::None implies result == Option<u32>::Some(x)",
+            "option_values::sum.ensures_2",
         ),
         (
             "fn option_values::same<T: Copy>(o: Option<T>) -> Option<T> {\n    ensures result == o;",
@@ -3839,9 +3839,9 @@ fn charon_result_values_read_as_click_results() {
         ),
         // `?` returns the `Err` it met, not another.
         (
-            "Result::Err(e) => Result<u32, u8>::Err(e) });",
-            "Result::Err(e) => Result<u32, u8>::Err(0u8) });",
-            "result_values::plus_one.ensures_0",
+            "implies result == Result<u32, u8>::Err(e)",
+            "implies result == Result<u32, u8>::Err(0u8)",
+            "result_values::plus_one.ensures_1",
         ),
         (
             "ensures result == Result<u32, u8>::Ok((x / 2u32) / 2u32);",
