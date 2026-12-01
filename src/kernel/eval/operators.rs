@@ -4424,9 +4424,8 @@ pub(in crate::kernel) fn apply_program_int32_add(
             obligations,
         }],
         None => {
-            if let Some(requirement) = overflow
-                .try_old_form()
-                .and_then(conditional_signed_overflow_requirement)
+            if let Some(requirement) =
+                conditional_signed_overflow_requirement(overflow.producer_view())
             {
                 let mut obligations = obligations;
                 obligations.push(requirement);
