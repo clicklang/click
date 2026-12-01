@@ -2071,13 +2071,18 @@ fn overflow_transport_keeps_exact_target_authority_and_written_operands() {
     assert!(
         prove_program_condition_fact_target_transport(&source, &reversed_fact, &context).is_none()
     );
-    for condition in [guard, reversed, subtract] {
+    for (description, condition) in [
+        ("source", guard),
+        ("reversed target", reversed),
+        ("subtraction target", subtract),
+    ] {
         assert!(
             condition
                 .root()
                 .unwrap()
                 .cached_condition_output()
-                .is_none()
+                .is_none(),
+            "{description} exported a condition"
         );
     }
 }

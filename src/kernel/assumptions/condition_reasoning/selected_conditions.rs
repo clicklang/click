@@ -1190,9 +1190,19 @@ fn selected_overflow_guards_keep_cited_antecedents_and_restricted_lookup() {
         Box::new(source.clone()),
         Box::new(Proposition::condition_is(goal.clone(), false)),
     );
-    let missing = SelectedFacts::from_propositions(std::slice::from_ref(&implication));
-    assert_eq!(missing.decide_selected_field(&goal), None);
-    let selected = SelectedFacts::from_propositions(&[implication, source.clone()]);
+    let with_implication = |mut context: PureFactContext| {
+        // Leave the consequent under its implication so the two selected
+        // readers differ only in whether they can read proposition facts.
+        context.prop_facts.insert(implication.clone());
+        context
+    };
+    let missing = with_implication(PureFactContext::new());
+    assert_eq!(
+        missing.selected_for_test().decide_selected_field(&goal),
+        None
+    );
+    let context = with_implication(PureFactContext::new().assume_proposition(source.clone()));
+    let selected = context.selected_for_test();
     assert_eq!(
         selected.decide_selected_field_without_propositions(&goal),
         None
