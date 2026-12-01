@@ -1944,7 +1944,7 @@ fn query_read_definition_merges_scale_with_changed_suppliers() {
         let _session = crate::kernel::VerificationSession::enter();
         let name = |memory: &SharedMemory, address: &Address| {
             crate::kernel::memory_history::canonical_value_load_memory(memory, address, 8);
-            Address::canonical_loaded_value(memory, address)
+            Address::canonical_loaded_value(&ProgramPoint::starting_at(memory.memory()), address)
         };
         let unrelated = Address::new(AddressBase::Heap(989_810), AddressOffset::constant(0));
         let first = crate::kernel::intern_memory(
