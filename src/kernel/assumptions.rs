@@ -5131,17 +5131,23 @@ impl PureFactContext {
             if !*value {
                 continue;
             }
-            let Some(OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            }) = condition.written_numeric_comparison()
-            else {
+            if !matches!(
+                condition.producer_view().comparison(),
+                Some((
+                    MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                    CompareRelation::Equal,
+                    _,
+                ))
+            ) {
                 continue;
-            };
-            let (OldMachineTerm::Variable(variable), OldMachineTerm::MemoryLoad(_, _, _)) =
-                (left.as_ref(), right.as_ref())
+            }
+            let Some((
+                _,
+                [
+                    OldMachineTerm::Variable(variable),
+                    OldMachineTerm::MemoryLoad(..),
+                ],
+            )) = condition.written_machine_predicate_operands()
             else {
                 continue;
             };
