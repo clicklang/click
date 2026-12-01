@@ -75,6 +75,22 @@ fn descriptor_leaf_keys_do_not_materialize_written_outputs() {
             panic!("written machine producer");
         };
         assert!(output.get().is_none());
+        let cell = StoredMemoryValue::from(native.clone());
+        let shared_cell = StoredMemoryValue::from(typed.value().clone());
+        assert_eq!(hash(&cell), hash(&native));
+        assert_eq!(hash(&cell), hash(&shared_cell));
+        assert_eq!(cell.cmp(&shared_cell), std::cmp::Ordering::Equal);
+        assert_eq!(cell, native);
+        let StoredProgramPayload::MachineLeaf {
+            output: cell_output,
+            ..
+        } = &cell.0.value
+        else {
+            panic!("written cell producer");
+        };
+        assert!(cell_output.get().is_none());
+        assert_eq!(cell.native(), &native);
+        assert!(cell_output.get().is_some());
         assert_eq!(stored.old_form(), &native);
         assert!(output.get().is_some());
     }

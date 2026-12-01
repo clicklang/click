@@ -433,7 +433,7 @@ pub struct StoredMemoryValue(std::sync::Arc<StoredMemoryData>);
 #[derive(Debug)]
 struct StoredMemoryData {
     word_output: std::sync::OnceLock<Box<ProgramValue>>,
-    value: ExecutionValue,
+    value: StoredProgramPayload,
     key: std::sync::OnceLock<ProgramStorageKey>,
     /// Whether the cell records a value the verifier observed rather than
     /// one a write left. Part of the cell's identity.
@@ -446,14 +446,12 @@ impl std::fmt::Debug for StoredMemoryValue {
 }
 impl StoredMemoryValue {
     fn identity(&self) -> &ProgramStorageKey {
-        self.0
-            .key
-            .get_or_init(|| ProgramStorageKey::for_value(&self.0.value))
+        self.0.key.get_or_init(|| self.0.value.key())
     }
     fn same_retained_value(&self, other: &Self) -> bool {
         std::sync::Arc::ptr_eq(&self.0, &other.0)
             || (self.0.observed == other.0.observed
-                && matches!((self.value().shared(), other.value().shared()), (Some(a), Some(b)) if a == b))
+                && matches!((self.0.value.root(), other.0.value.root()), (Some(a), Some(b)) if a == b))
     }
     /// A cell holding `value` as an observation: what reading the cell gives,
     /// recorded without a write.
@@ -472,10 +470,10 @@ impl StoredMemoryValue {
         Self::labeled(self.into_value(), observed)
     }
     pub fn native(&self) -> &ProgramValue {
-        self.0.value.stored_native(&self.0.word_output)
+        self.value().stored_native(&self.0.word_output)
     }
     pub(crate) fn value(&self) -> &ExecutionValue {
-        &self.0.value
+        self.0.value.value()
     }
     pub(crate) fn with_native_value(&self, value: ProgramValue) -> Self {
         let stored: Self = if self.value().shared().is_some() {
@@ -487,8 +485,8 @@ impl StoredMemoryValue {
     }
     pub(crate) fn into_value(self) -> ExecutionValue {
         match std::sync::Arc::try_unwrap(self.0) {
-            Ok(data) => data.value,
-            Err(data) => data.value.clone(),
+            Ok(data) => data.value.into_value(),
+            Err(data) => data.value.value().clone(),
         }
     }
     pub(crate) fn into_native(self) -> ProgramValue {
@@ -498,7 +496,7 @@ impl StoredMemoryValue {
         self.0.value.program_type()
     }
     pub(crate) fn byte_width(&self) -> u32 {
-        self.0.value.byte_width()
+        self.program_type().byte_width()
     }
 }
 impl From<ProgramValue> for StoredMemoryValue {
@@ -526,7 +524,7 @@ impl StoredMemoryValue {
         };
         Self(std::sync::Arc::new(StoredMemoryData {
             word_output: Default::default(),
-            value,
+            value: StoredProgramPayload::new(value),
             key: Default::default(),
             observed,
         }))
@@ -545,15 +543,16 @@ impl std::hash::Hash for StoredMemoryValue {
         }
         // Native scalar cells can be visited for the first time while a
         // memory view is hashed. Keep their existing one-word identity.
-        if let ExecutionValue::Native(value @ (crate::kernel::integer_c_value!(word))) =
-            self.value()
-            && matches!(
-                word,
-                OldMachineTerm::Constant { .. }
-                    | OldMachineTerm::Variable(_)
-                    | OldMachineTerm::MemoryLoad(..)
-                    | OldMachineTerm::SharedLeaf(_)
-            )
+        if let Some((carrier, leaf)) = self.0.value.machine_leaf() {
+            std::hash::Hash::hash(
+                &isize::from(storage_keys::scalar_carrier_rank(carrier)),
+                state,
+            );
+            return std::hash::Hash::hash(&storage_keys::ScalarAtom::written(leaf), state);
+        }
+        if let StoredProgramPayload::Value(ExecutionValue::Native(
+            value @ (crate::kernel::integer_c_value!(OldMachineTerm::MemoryLoad(..))),
+        )) = &self.0.value
         {
             return std::hash::Hash::hash(value, state);
         }
@@ -582,8 +581,17 @@ impl Ord for StoredMemoryValue {
             return std::cmp::Ordering::Equal;
         }
         self.0.observed.cmp(&other.0.observed).then_with(|| {
-            if let (ExecutionValue::Native(left), ExecutionValue::Native(right)) =
-                (self.value(), other.value())
+            if let (Some((lt, left)), Some((rt, right))) =
+                (self.0.value.machine_leaf(), other.0.value.machine_leaf())
+            {
+                return storage_keys::scalar_carrier_rank(lt)
+                    .cmp(&storage_keys::scalar_carrier_rank(rt))
+                    .then_with(|| left.cmp(&right));
+            }
+            if let (
+                StoredProgramPayload::Value(ExecutionValue::Native(left)),
+                StoredProgramPayload::Value(ExecutionValue::Native(right)),
+            ) = (&self.0.value, &other.0.value)
             {
                 return left.cmp(right);
             }
@@ -593,9 +601,9 @@ impl Ord for StoredMemoryValue {
 }
 impl PartialEq<ProgramValue> for StoredMemoryValue {
     fn eq(&self, other: &ProgramValue) -> bool {
-        match self.value() {
-            ExecutionValue::Native(value) => value == other,
-            ExecutionValue::Shared(_) => &ProgramStorageKey::native(other) == self.identity(),
+        match &self.0.value {
+            StoredProgramPayload::Value(ExecutionValue::Native(value)) => value == other,
+            _ => &ProgramStorageKey::native(other) == self.identity(),
         }
     }
 }
@@ -1311,6 +1319,20 @@ impl StoredProgramPayload {
         }
     }
 
+    fn program_type(&self) -> ProgramType {
+        match self {
+            Self::MachineLeaf { carrier, .. } => carrier.program_type(),
+            Self::Value(value) => value.program_type(),
+        }
+    }
+
+    fn machine_leaf(&self) -> Option<(ProgramType, WrittenMachineLeaf)> {
+        let leaf = self.written_leaf()?;
+        let carrier = self.program_type();
+        MachineIntegerType::from_program_type(carrier)?;
+        Some((carrier, leaf))
+    }
+
     fn key(&self) -> ProgramStorageKey {
         match self {
             Self::MachineLeaf {
@@ -1344,10 +1366,7 @@ impl RetainedProgramValue {
     }
 
     pub(crate) fn program_type(&self) -> ProgramType {
-        match &self.0.value {
-            StoredProgramPayload::MachineLeaf { carrier, .. } => carrier.program_type(),
-            StoredProgramPayload::Value(value) => value.program_type(),
-        }
+        self.0.value.program_type()
     }
 
     pub(crate) fn root(&self) -> Option<&KernelTerm> {
