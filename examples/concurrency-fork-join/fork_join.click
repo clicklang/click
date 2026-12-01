@@ -10,8 +10,10 @@ theorem selected_array_cell(whole: Resource, kept: Resource, p: int32*, lo: int3
     ensures separate(kept, memory(p[i])) by {
         have contains(memory(p[lo..hi]), memory(p[i])) by {
             apply(separation::contains_element(p, lo, hi, i));
+            close();
         }
         apply(separation::separate_restrict(whole, memory(p[lo..hi]), kept, memory(p[i])));
+        close();
     }
 }
 
