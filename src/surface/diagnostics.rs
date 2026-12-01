@@ -4555,17 +4555,13 @@ fn states_terms_differ(
         let Proposition::ConditionIs(condition, false) = fact else {
             return false;
         };
-        matches!(
-            condition.old_form().as_bitvector_comparison(),
-            Some((
-                crate::kernel::BitvectorComparisonOp::Compare(
-                    _,
-                    crate::kernel::CompareRelation::Equal
-                ),
-                a,
-                b,
-            )) if (a == left && b == right) || (a == right && b == left)
-        )
+        let Some((_, crate::kernel::CompareRelation::Equal, sides)) =
+            condition.producer_view().comparison()
+        else {
+            return false;
+        };
+        let [a, b] = sides.map(crate::kernel::MachineOperandView::written_predicate_operand);
+        (a.as_ref() == left && b.as_ref() == right) || (a.as_ref() == right && b.as_ref() == left)
     })
 }
 

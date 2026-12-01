@@ -168,6 +168,9 @@ pub(in crate::surface) fn normalize_term(term: &Term) -> Term {
 pub(in crate::surface) fn normalize_condition_without_assumptions(
     condition: &StoredConditionTerm,
 ) -> Option<bool> {
+    if condition.producer_view().overflow().is_some() {
+        return None;
+    }
     if let Some(root) = condition.root() {
         match root.node() {
             KernelTermNode::BoolLiteral(value) => return Some(*value),
@@ -192,7 +195,6 @@ pub(in crate::surface) fn normalize_condition_without_assumptions(
             | KernelTermNode::Call { .. }
             | KernelTermNode::AddressEqual { .. }
             | KernelTermNode::AddressOffsetEqual { .. }
-            | KernelTermNode::BoolOverflow { .. }
             | KernelTermNode::FloatCompare { .. }
             | KernelTermNode::FloatClassify { .. } => return None,
             _ => {}

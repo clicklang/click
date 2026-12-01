@@ -197,7 +197,7 @@ fn signed_goal_shape_flags(goal: &crate::kernel::Proposition) -> Option<(bool, b
         },
         _ => return None,
     };
-    let (left, right) = match condition.old_form() {
+    let (left, right) = match condition.written_numeric_comparison()? {
         crate::kernel::OldConditionTerm::Compare {
             format: crate::kernel::MachineIntegerType::Int32,
             relation: crate::kernel::CompareRelation::LessThan,
