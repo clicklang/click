@@ -95,19 +95,55 @@ trait VariableSubstitution {
     fn proposition_scope(&self) -> Option<SubstitutedMemoryScope>;
 }
 
+enum MachineReplacement<'a> {
+    Written(&'a OldMachineTerm),
+    Retained(StoredMachineTerm),
+}
+
 struct BitvectorSubstitution<'a> {
     from: Variable,
-    to: &'a OldMachineTerm,
+    to: MachineReplacement<'a>,
 }
 
 impl<'a> BitvectorSubstitution<'a> {
     fn new(from: Variable, to: &'a OldMachineTerm) -> Self {
-        Self { from, to }
+        Self {
+            from,
+            to: MachineReplacement::Written(to),
+        }
+    }
+
+    fn from_operand(from: Variable, to: MachineOperandView<'a>) -> Self {
+        match to {
+            MachineOperandView::Old(written) => Self::new(from, written),
+            MachineOperandView::Shared(root) => Self {
+                from,
+                to: MachineReplacement::Retained(
+                    StoredMachineTerm::from_value(root.clone().into())
+                        .expect("machine replacement"),
+                ),
+            },
+        }
+    }
+
+    fn operand(&self) -> MachineOperandView<'_> {
+        match &self.to {
+            MachineReplacement::Written(written) => MachineOperandView::Old(written),
+            MachineReplacement::Retained(stored) => stored.operand_view(),
+        }
+    }
+
+    fn written(&self) -> &OldMachineTerm {
+        match &self.to {
+            MachineReplacement::Written(written) => written,
+            MachineReplacement::Retained(stored) => stored.old_form(),
+        }
     }
     fn fold_child(&self, root: &KernelTerm) -> KernelTerm {
         use crate::kernel::proof::term_rewrite::TermRewrite;
         let from = OldMachineTerm::Variable(self.from);
-        let mut rewrite = TermRewrite::for_bits(&from, self.to);
+        let mut rewrite =
+            TermRewrite::for_machine_operands(MachineOperandView::Old(&from), self.operand());
         rewrite.enable_registered_load_resolution();
         let rewritten = rewrite.shared_machine_operand(root);
         if rewrite.refusal().is_none()
@@ -131,9 +167,7 @@ impl<'a> BitvectorSubstitution<'a> {
         let mut body = body.clone();
         let mut binders = [fold.accumulator, fold.item];
         if !binders.contains(&self.from) {
-            let replacement = super::variable_collection::machine_capture_variables(
-                MachineOperandView::Old(self.to),
-            );
+            let replacement = super::variable_collection::machine_capture_variables(self.operand());
             if binders.iter().any(|binder| replacement.contains(binder)) {
                 let mut reserved = replacement.clone();
                 reserved.extend([self.from, fold.accumulator, fold.item]);
@@ -202,9 +236,19 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
         self.from
     }
     fn bitvector(&self, term: &OldMachineTerm) -> OldMachineTerm {
-        substitute_bitvector_variable(term, self.from, self.to)
+        substitute_bitvector_variable(term, self.from, self.written())
     }
     fn stored_word(&self, word: &StoredMachineTerm) -> StoredMachineTerm {
+        if word.operand_view().variable() == Some(&self.from)
+            && let MachineOperandView::Shared(replacement) = self.operand()
+        {
+            let format = MachineIntegerType::from_program_type(word.value().program_type())
+                .expect("stored word format");
+            return StoredMachineTerm::from_value(
+                replacement.with_machine_observation_type(format).into(),
+            )
+            .expect("machine replacement");
+        }
         let Some(root) = word.root() else {
             return word.map_native(|term| self.bitvector(term));
         };
@@ -247,7 +291,10 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
             _ => {
                 let source = OldMachineTerm::Variable(self.from);
                 let mut rewrite =
-                    crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, self.to);
+                    crate::kernel::proof::term_rewrite::TermRewrite::for_machine_operands(
+                        MachineOperandView::Old(&source),
+                        self.operand(),
+                    );
                 let Some(rewritten) = rewrite.shared_machine_operand(root) else {
                     return word.map_native(|term| self.bitvector(term));
                 };
@@ -258,7 +305,7 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
             .expect("stored machine conversion")
     }
     fn integer(&self, term: &IntegerTerm) -> IntegerTerm {
-        substitute_bitvector_variable_in_integer(term, self.from, self.to)
+        substitute_bitvector_variable_in_integer(term, self.from, self.written())
     }
     fn stored_integer_root(&self, root: KernelTerm) -> KernelTerm {
         if root.is_mathematical_integer() {
@@ -266,7 +313,10 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
         }
         let source = OldMachineTerm::Variable(self.from);
         let mut rewrite =
-            crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, self.to);
+            crate::kernel::proof::term_rewrite::TermRewrite::for_machine_operand_checked(
+                &source,
+                self.operand(),
+            );
         let result = rewrite.retained_integer_field(&root);
         integer_substitution_refusal(rewrite.refusal())
             .unwrap_or_else(|error| panic!("integer substitution refused: {error}"));
@@ -277,25 +327,35 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
         KernelTermImport::for_exact_field_inputs().integer(&value.into())
     }
     fn pointer(&self, pointer: &Address) -> Address {
-        substitute_bitvector_variable_in_pointer(pointer, self.from, self.to)
+        substitute_bitvector_variable_in_pointer(pointer, self.from, self.written())
     }
     fn local_slot(&self, pointer: &Address) -> Address {
         pointer.clone()
     }
     fn term(&self, term: &Term) -> Term {
-        substitute_bitvector_variable_in_term(term, self.from, self.to)
+        match term {
+            Term::Bitvector32(word) => Term::Bitvector32(self.stored_word(word)),
+            Term::ProgramValue(value) => {
+                Term::ProgramValue(self.stored_program_value(value.value()).into())
+            }
+            _ => substitute_bitvector_variable_in_term(term, self.from, self.written()),
+        }
     }
     fn condition(&self, condition: &OldConditionTerm) -> StoredConditionTerm {
-        substitute_bitvector_variable_in_condition(condition, self.from, self.to)
+        substitute_bitvector_variable_in_condition(condition, self.from, self.written())
     }
     fn condition_root(&self, condition: &KernelTerm) -> Option<KernelTerm> {
-        substitute_bitvector_variable_in_common_condition(condition, self.from, self.to)
+        substitute_bitvector_variable_in_common_condition(condition, self.from, self.written())
     }
     fn written_pointer_equality(&self, pair: WrittenPointerEquality<'_>) -> StoredConditionTerm {
         match pair {
             WrittenPointerEquality::Offset(offsets) => {
                 let [left, right] = offsets.map(|offset| {
-                    substitute_bitvector_variable_in_pointer_offset(offset, self.from, self.to)
+                    substitute_bitvector_variable_in_pointer_offset(
+                        offset,
+                        self.from,
+                        self.written(),
+                    )
                 });
                 if crate::kernel::proof::term_rewrite::renaming() {
                     WrittenPointerEquality::Offset([&left, &right]).stored()
@@ -324,18 +384,21 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
             crate::kernel::BitvectorComparisonOp::Overflows(format, operation),
             written.each_ref().map(|operand| operand.as_ref()),
             self.from,
-            self.to,
+            self.written(),
         ))
     }
     fn program_value(&self, value: &ProgramValue) -> ProgramValue {
-        substitute_bitvector_variable_in_program_value(value, self.from, self.to)
+        substitute_bitvector_variable_in_program_value(value, self.from, self.written())
     }
     fn expression_value(&self, value: &ExecutionValue) -> ExecutionValue {
         if let Some(root) = value.shared() {
             let source = OldMachineTerm::Variable(self.from);
             if let Some(rewritten) =
-                crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, self.to)
-                    .shared_machine_operand(root)
+                crate::kernel::proof::term_rewrite::TermRewrite::for_machine_operands(
+                    MachineOperandView::Old(&source),
+                    self.operand(),
+                )
+                .shared_machine_operand(root)
             {
                 return rewritten.into();
             }
@@ -343,27 +406,30 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
         self.program_value(&value.native()).into()
     }
     fn program_expression(&self, expression: &ProgramExpression) -> ProgramExpression {
-        substitute_bitvector_variable_in_program_expression(expression, self.from, self.to)
+        substitute_bitvector_variable_in_program_expression(expression, self.from, self.written())
     }
     fn memory(&self, memory: &SymbolicMemory) -> SymbolicMemory {
-        substitute_bitvector_variable_in_memory(memory, self.from, self.to)
+        substitute_bitvector_variable_in_memory(memory, self.from, self.written())
     }
     fn algebraic_term(&self, term: &AlgebraicTerm) -> AlgebraicTerm {
-        substitute_bitvector_variable_in_algebraic_term(term, self.from, self.to)
+        substitute_bitvector_variable_in_algebraic_term(term, self.from, self.written())
     }
     fn spec_expression(&self, expression: &SpecExpression) -> SpecExpression {
-        substitute_bitvector_variable_in_spec_expression(expression, self.from, self.to)
+        substitute_bitvector_variable_in_spec_expression(expression, self.from, self.written())
     }
     fn spec_integer(&self, expression: &SpecIntegerExpression) -> SpecIntegerExpression {
-        substitute_bitvector_variable_in_spec_integer(expression, self.from, self.to)
+        substitute_bitvector_variable_in_spec_integer(expression, self.from, self.written())
     }
     fn spec_proposition(&self, proposition: &SpecProposition) -> SpecProposition {
-        substitute_bitvector_variable_in_spec_proposition(proposition, self.from, self.to)
+        substitute_bitvector_variable_in_spec_proposition(proposition, self.from, self.written())
     }
     fn proposition_scope(&self) -> Option<SubstitutedMemoryScope> {
         // Hold the state memo open across the whole proposition, so two
         // sibling load terms over one state rewrite it once between them.
-        Some(SubstitutedMemoryScope::enter(self.from, self.to))
+        Some(SubstitutedMemoryScope::for_operand(
+            self.from,
+            self.operand(),
+        ))
     }
 }
 
@@ -465,12 +531,15 @@ impl VariableSubstitution for PointerSubstitution<'_> {
     }
 }
 
-pub(crate) fn substitute_bitvector_variable_in_proposition(
+pub(crate) fn substitute_bitvector_variable_in_proposition<'a>(
     proposition: &Proposition,
     from: Variable,
-    to: &OldMachineTerm,
+    to: impl Into<MachineOperandView<'a>>,
 ) -> Proposition {
-    walk_proposition(proposition, &BitvectorSubstitution::new(from, to))
+    walk_proposition(
+        proposition,
+        &BitvectorSubstitution::from_operand(from, to.into()),
+    )
 }
 
 /// Restate an exit fact using a scalar equality from that exit. An effect
@@ -7124,7 +7193,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_pointer(
 /// `PureFactContextIdScope` uses.
 struct SubstitutedMemoryFrame {
     from: Variable,
-    to: usize,
+    to: MemoryReplacementIdentity,
     substituted: std::collections::HashMap<(u32, u32), SharedMemory>,
 }
 
@@ -7151,14 +7220,28 @@ struct SubstitutedMemoryScope {
     pushed: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MemoryReplacementIdentity {
+    Written(usize),
+    Root(u64),
+}
+
 impl SubstitutedMemoryScope {
     fn enter(from: Variable, to: &OldMachineTerm) -> Self {
-        let address = to as *const OldMachineTerm as usize;
+        Self::for_operand(from, MachineOperandView::Old(to))
+    }
+    fn for_operand(from: Variable, to: MachineOperandView<'_>) -> Self {
+        let identity = match to {
+            MachineOperandView::Old(written) => {
+                MemoryReplacementIdentity::Written(written as *const OldMachineTerm as usize)
+            }
+            MachineOperandView::Shared(root) => MemoryReplacementIdentity::Root(root.id()),
+        };
         let joined = SUBSTITUTED_MEMORIES.with(|frames| {
             frames
                 .borrow()
                 .last()
-                .is_some_and(|frame| frame.from == from && frame.to == address)
+                .is_some_and(|frame| frame.from == from && frame.to == identity)
         });
         if joined {
             return Self { pushed: false };
@@ -7166,7 +7249,7 @@ impl SubstitutedMemoryScope {
         SUBSTITUTED_MEMORIES.with(|frames| {
             frames.borrow_mut().push(SubstitutedMemoryFrame {
                 from,
-                to: address,
+                to: identity,
                 substituted: std::collections::HashMap::new(),
             });
         });
@@ -11633,6 +11716,25 @@ fn term_substitution_keeps_shared_word_and_program_value_operands() {
     let expected =
         KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [leaf(to), leaf(other)]);
     let exports = KernelTermExport::machine_export_count();
+    let replacement = KernelTerm::machine_binary_shared(
+        format,
+        MachineBinaryOp::Multiply,
+        [leaf(to), leaf(other)],
+    );
+    let proposition = Proposition::Equal(source[0].clone(), source[1].clone());
+    let Proposition::Equal(Term::Bitvector32(word), Term::ProgramValue(value)) =
+        crate::kernel::substitute_int32_variable_in_proposition(
+            &proposition,
+            from,
+            StoredMachineTerm::from_value(replacement.clone().into()).unwrap(),
+        )
+    else {
+        panic!("expected both stored machine words");
+    };
+    let replaced =
+        KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [replacement, leaf(other)]);
+    assert_eq!(word.root(), Some(&replaced));
+    assert_eq!(value.value().shared(), Some(&replaced));
     for term in source {
         let rewritten =
             substitute_bitvector_variable_in_term(&term, from, &OldMachineTerm::Variable(to));
