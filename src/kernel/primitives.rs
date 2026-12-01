@@ -15144,6 +15144,21 @@ impl KernelProposition {
         Some((format, relation, *truth))
     }
 
+    pub(crate) fn written_machine_comparison(
+        &self,
+    ) -> Option<(
+        MachineIntegerType,
+        CompareRelation,
+        [&OldMachineTerm; 2],
+        bool,
+    )> {
+        let Self::ConditionIs(condition, truth) = self else {
+            return None;
+        };
+        let (format, relation, operands) = condition.written_comparison_operands()?;
+        Some((format, relation, operands, *truth))
+    }
+
     pub(in crate::kernel) fn written_machine_equality(&self) -> Option<[&OldMachineTerm; 2]> {
         let Self::ConditionIs(stored, true) = self else {
             return None;

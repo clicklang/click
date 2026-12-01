@@ -845,6 +845,11 @@ Indexed memory matching reads stored comparison operands on both sides.
 Atomic load evidence replays them at the selected state and access width.
 [PR 4886](https://github.com/clicklang/click/pull/4886)
 
+Machine decision and read-over-write retries consume stored comparisons.
+Exact pointer rewrites preserve selected reads, and narrow comparisons
+file their widened spelling directly in the maintained indexes.
+[PR 4893](https://github.com/clicklang/click/pull/4893)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
