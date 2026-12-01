@@ -38,7 +38,8 @@ fn option_values::defaulted(x: i32) -> i32 {
 // `o?` returns `None` on `None` and otherwise reads `Some`'s payload.
 fn option_values::plus_one(o: Option<u32>) -> Option<u32> {
     requires match o { Option::Some(v) => v, Option::None => 0u32 } < 4294967295u32;
-    ensures result == (match o { Option::Some(v) => Option<u32>::Some(v + 1u32), Option::None => Option<u32>::None });
+    ensures forall (v: u32) { o == Option<u32>::Some(v) implies result == Option<u32>::Some(v + 1u32) };
+    ensures o == Option<u32>::None implies result == Option<u32>::None;
 }
 
 fn option_values::same<T: Copy>(o: Option<T>) -> Option<T> {
@@ -62,10 +63,13 @@ fn option_values::read_passed(o: Option<u32>) -> u32 {
 fn option_values::sum(a: Option<u32>, b: Option<u32>) -> Option<u32> {
     requires match a { Option::Some(v) => v, Option::None => 0u32 } < 2147483648u32;
     requires match b { Option::Some(v) => v, Option::None => 0u32 } < 2147483648u32;
-    ensures result == (match a {
-        Option::Some(x) => (match b { Option::Some(y) => Option<u32>::Some(x + y), Option::None => Option<u32>::None }),
-        Option::None => Option<u32>::None,
-    });
+    ensures forall (x: u32, y: u32) {
+        a == Option<u32>::Some(x) and b == Option<u32>::Some(y) implies result == Option<u32>::Some(x + y)
+    };
+    ensures a == Option<u32>::None implies result == Option<u32>::None;
+    ensures forall (x: u32) {
+        a == Option<u32>::Some(x) and b == Option<u32>::None implies result == Option<u32>::None
+    };
 } by {
     match a {
         Option::Some(p) => {
