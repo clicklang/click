@@ -311,9 +311,6 @@ pub(in crate::surface) struct FixedStateLoweringOptions<'a> {
     /// Click functions that stay applications: the proof unfolds them itself.
     pub(in crate::surface) opaque_click_functions: Option<&'a BTreeSet<String>>,
     pub(in crate::surface) pointer_element_widths: BTreeMap<String, u32>,
-    /// The declared types of a theorem's native parameters the written
-    /// proposition names, which the fixed state binds to values.
-    pub(in crate::surface) click_parameter_types: Option<&'a BTreeMap<String, ClickType>>,
     /// The facts the lowering's obligations are checked against, when they
     /// differ from the facts it lowers under.
     pub(in crate::surface) obligation_assumptions: Option<&'a PureFactContext>,
@@ -519,7 +516,6 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
         assumed_interface,
         is_conjunct_label: _,
         elaborated,
-        click_parameter_types,
     } = options;
     let integer_values = integer_values.unwrap_or(&no_integer_values);
     let obligation_assumptions = obligation_assumptions.unwrap_or(assumptions);
@@ -553,7 +549,10 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
             parameter_pointer_structs: crate::surface::lowering::parameter_pointer_structs(
                 contract_environment.parameters.parameters,
             ),
-            click_parameter_types: click_parameter_types.cloned().unwrap_or_default(),
+            click_parameter_types: contract_environment
+                .click_parameter_types
+                .cloned()
+                .unwrap_or_default(),
         },
         elaborated,
     ).map_err(StatedPropositionRefusal::Elaboration)?;
