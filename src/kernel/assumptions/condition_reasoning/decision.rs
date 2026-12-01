@@ -59,10 +59,7 @@ impl PureFactContext {
         {
             return Some(false);
         }
-        self.exact_condition_value(&OldConditionTerm::AlgebraicEqual(
-            Box::new(left.clone()),
-            Box::new(right.clone()),
-        ))
+        self.exact_stored_condition_value(&StoredConditionTerm::algebraic_equal(left, right))
     }
     pub(in crate::kernel) fn direct_bitvector_equality_evidence(
         &self,
@@ -370,6 +367,22 @@ impl PureFactContext {
                 written.each_ref().map(|operand| operand.as_ref()),
             );
         }
+        if condition.float_predicate().is_some() || condition.written_algebraic_equality().is_some()
+        {
+            let field = condition.stored_field();
+            let key = match condition {
+                BooleanOperandView::Shared(root) => ConditionDecisionKey::SharedBoolean(root.id()),
+                BooleanOperandView::Native(written) => ConditionDecisionKey::from_written(written),
+            };
+            return self.memoized_condition_decision(key, || {
+                self.decide_value_predicate_as_written(&field).or_else(|| {
+                    let resolved = condition_after_read(&field)?;
+                    (!resolved.matches_written_field(&field))
+                        .then(|| self.decide_after_read(&resolved))
+                        .flatten()
+                })
+            });
+        }
         let written = condition.native();
         self.memoized_condition_decision(ConditionDecisionKey::from_written(&written), || {
             self.decide_inner(&written)
@@ -455,6 +468,9 @@ impl PureFactContext {
                 written.each_ref().map(|operand| operand.as_ref()),
             );
         }
+        if view.float_predicate().is_some() || view.written_algebraic_equality().is_some() {
+            return self.decide_value_predicate_as_written(field);
+        }
         self.decide_as_written(field.try_old_form()?)
     }
 
@@ -512,6 +528,35 @@ impl PureFactContext {
         }
         self.exact_overflow_value(format, op, left, right)
             .or_else(|| self.decide_overflow_operands(format, op, operands))
+    }
+
+    fn decide_value_predicate_as_written(&self, field: &StoredConditionTerm) -> Option<bool> {
+        let view = field.operand_view();
+        if let Some([a, b]) = view.written_algebraic_equality() {
+            return self.decide_algebraic_equality(a, b);
+        }
+        let predicate = view.written_float_predicate()?;
+        if let FloatCondition::Comparison {
+            operator,
+            left,
+            right,
+        } = predicate
+            && let (Some(a), Some(b)) = (left.literal_bits(), right.literal_bits())
+        {
+            return Some(left.format().compare_bits(a, b, operator));
+        }
+        if let Some(value) = self
+            .exact_stored_condition_value(field)
+            .or_else(|| self.decide_reflexive_float_comparison(view))
+        {
+            return Some(value);
+        }
+        let simplified =
+            predicate.map_evaluated(|term| self.simplify_bitvector_under_assumptions(term));
+        simplified
+            .operand_view()
+            .constant()
+            .or_else(|| self.condition_facts.stored_value(&simplified))
     }
 
     fn decide_as_written(&self, condition: &OldConditionTerm) -> Option<bool> {
@@ -572,10 +617,7 @@ impl PureFactContext {
         // A comparison of a term with itself is decided by its shape, with
         // no fact: the same one-comparison rule every `using` list applies
         // (`proposition_holds_without_facts`).
-        if let Some(value) = condition
-            .reflexive_value()
-            .or_else(|| condition.literal_float_comparison_value())
-        {
+        if let Some(value) = condition.reflexive_value() {
             return Some(value);
         }
         match condition {
@@ -584,9 +626,6 @@ impl PureFactContext {
             }
             _ => {
                 if let Some(value) = self.known_condition_value(condition) {
-                    return Some(value);
-                }
-                if let Some(value) = self.decide_reflexive_float_comparison(condition) {
                     return Some(value);
                 }
                 if let OldConditionTerm::AddressEqual(left, right) = condition
@@ -963,20 +1002,9 @@ impl PureFactContext {
         None
     }
 
-    fn decide_reflexive_float_comparison(&self, condition: &OldConditionTerm) -> Option<bool> {
-        let (operator, left, right) = match condition {
-            OldConditionTerm::Float32(FloatCondition::Comparison {
-                operator,
-                left,
-                right,
-            }) => (*operator, left.as_ref(), right.as_ref()),
-            OldConditionTerm::Float64(FloatCondition::Comparison {
-                operator,
-                left,
-                right,
-            }) => (*operator, left.as_ref(), right.as_ref()),
-            _ => return None,
-        };
+    fn decide_reflexive_float_comparison(&self, condition: BooleanOperandView<'_>) -> Option<bool> {
+        let (format, operator, [left, right]) = condition.float_comparison()?;
+        let (left, right) = (left.written_operand()?, right.written_operand()?);
         if left != right
             && !super::super::super::reasoning::bitvector_terms_proven_equal_for_memory_resolution(
                 left, right, self,
@@ -984,24 +1012,8 @@ impl PureFactContext {
         {
             return None;
         }
-        let finite_left = match condition {
-            OldConditionTerm::Float32(_) => {
-                OldConditionTerm::float32_classification(left.clone(), FloatClassification::Finite)
-            }
-            OldConditionTerm::Float64(_) => {
-                OldConditionTerm::float64_classification(left.clone(), FloatClassification::Finite)
-            }
-            _ => unreachable!(),
-        };
-        let finite_right = match condition {
-            OldConditionTerm::Float32(_) => {
-                OldConditionTerm::float32_classification(right.clone(), FloatClassification::Finite)
-            }
-            OldConditionTerm::Float64(_) => {
-                OldConditionTerm::float64_classification(right.clone(), FloatClassification::Finite)
-            }
-            _ => unreachable!(),
-        };
+        let [finite_left, finite_right] = [left, right]
+            .map(|operand| format.classification(operand.clone(), FloatClassification::Finite));
         let left_is_finite = self.decide_boolean_operand(finite_left.producer_view());
         let right_is_finite = self.decide_boolean_operand(finite_right.producer_view());
         if left_is_finite != Some(true) && right_is_finite != Some(true) {
@@ -1196,18 +1208,24 @@ impl PureFactContext {
             }
             return result;
         }
+        let value_predicate = matches!(
+            root.node(),
+            crate::kernel::KernelTermNode::AlgebraicEqual { .. }
+                | crate::kernel::KernelTermNode::FloatCompare { .. }
+                | crate::kernel::KernelTermNode::FloatClassify { .. }
+        );
         let is_integer = view.is_integer_comparison();
         let is_overflow = matches!(
             root.node(),
             crate::kernel::KernelTermNode::BoolOverflow { .. }
         );
-        if !is_integer && !is_overflow && !view.is_bool_value_form() {
+        if !is_integer && !is_overflow && !value_predicate && !view.is_bool_value_form() {
             return self.decide(&view.native());
         }
         let result = crate::instrumentation::with_decision_fuel(
             crate::instrumentation::DECISION_FUEL_LIMIT,
             || {
-                if is_overflow {
+                if is_overflow || value_predicate {
                     return self.decide_unrecorded(view);
                 }
                 if solve_reasoning_interrupted() {
@@ -1496,6 +1514,18 @@ impl PureFactContext {
         if view.float_comparison().is_some() || view.float_classification().is_some() {
             return self.exact_stored_condition_value(equivalent);
         }
+        if let Some(sides) = view.written_algebraic_equality() {
+            return self.exact_stored_condition_value(equivalent).or_else(|| {
+                let value = [true, false]
+                    .into_iter()
+                    .find(|&value| self.equality_graph.knows_algebraic_condition(sides, value))?;
+                record_implicit_consulted_premises(
+                    self,
+                    &Proposition::condition_is(equivalent.clone(), value),
+                );
+                Some(value)
+            });
+        }
         if let Some(written) = equivalent.try_old_form() {
             return self.known_condition_value(written);
         }
@@ -1669,6 +1699,9 @@ impl PureFactContext {
                 relation,
                 written.each_ref().map(|operand| operand.as_ref()),
             );
+        }
+        if view.float_predicate().is_some() || view.written_algebraic_equality().is_some() {
+            return self.exact_stored_condition_value(condition);
         }
         match condition.try_old_form() {
             Some(written) => self.exact_condition_value(written),
@@ -2569,6 +2602,9 @@ impl PureFactContext {
         if let Some(read) = self.shared_word_checking_form(condition.into()) {
             return read;
         }
+        if let Some(predicate) = BooleanOperandView::Native(condition).float_predicate() {
+            return predicate.map_evaluated(|term| self.simplify_bitvector_under_assumptions(term));
+        }
         match condition {
             OldConditionTerm::AlgebraicEqual(left, right) => {
                 if let Some(value) = self.decide_algebraic_equality(left, right) {
@@ -2576,38 +2612,6 @@ impl PureFactContext {
                 }
                 StoredConditionTerm::from_native_input(condition.clone())
             }
-            OldConditionTerm::Float32(FloatCondition::Comparison {
-                operator,
-                left,
-                right,
-            }) => OldConditionTerm::float32_compare(
-                self.simplify_bitvector_under_assumptions(left),
-                self.simplify_bitvector_under_assumptions(right),
-                *operator,
-            ),
-            OldConditionTerm::Float32(FloatCondition::Classification {
-                classification,
-                value,
-            }) => OldConditionTerm::float32_classification(
-                self.simplify_bitvector_under_assumptions(value),
-                *classification,
-            ),
-            OldConditionTerm::Float64(FloatCondition::Comparison {
-                operator,
-                left,
-                right,
-            }) => OldConditionTerm::float64_compare(
-                self.simplify_bitvector_under_assumptions(left),
-                self.simplify_bitvector_under_assumptions(right),
-                *operator,
-            ),
-            OldConditionTerm::Float64(FloatCondition::Classification {
-                classification,
-                value,
-            }) => OldConditionTerm::float64_classification(
-                self.simplify_bitvector_under_assumptions(value),
-                *classification,
-            ),
             OldConditionTerm::AddressOffsetEqual(left, right) => {
                 OldConditionTerm::address_offset_equal(
                     left.as_ref().clone(),

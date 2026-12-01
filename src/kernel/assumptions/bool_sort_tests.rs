@@ -311,9 +311,9 @@ fn float_load_index_keeps_the_written_fact_and_skips_boolean_call_arguments() {
         read(&hidden),
     )));
     let call = KernelTerm::checked_call(KernelType::Bool, "contains_read".into(), vec![argument]);
-    let comparison =
-        OldConditionTerm::float32_classification(read(&visible), FloatClassification::Finite)
-            .kernel_operand();
+    let comparison = crate::kernel::KernelFloatType::Float32
+        .classification(read(&visible), FloatClassification::Finite)
+        .kernel_operand();
     let equality = KernelTerm::boolean_equal_raw([call.clone(), comparison]);
     let stored = StoredConditionTerm::from_root(equality.clone()).unwrap();
     let mut context = PureFactContext::new();

@@ -3739,11 +3739,14 @@ impl CheckedProofCasePartition {
             };
             // Comparing against the partition root avoids letting the
             // tentative case's own constructor equation select itself.
-            let equation = crate::kernel::OldConditionTerm::AlgebraicEqual(
-                Box::new(value.old_form().clone()),
-                Box::new(constructor.old_form().clone()),
-            );
-            self.root_facts.assumptions().decide(&equation) != Some(false)
+            let equation = crate::kernel::KernelTerm::algebraic_equal_raw([
+                value.kernel_operand(),
+                constructor.kernel_operand(),
+            ]);
+            self.root_facts
+                .assumptions()
+                .decide_boolean_operand(crate::kernel::BooleanOperandView::Shared(&equation))
+                != Some(false)
         });
         let index = live.next()?;
         if live.next().is_some() {

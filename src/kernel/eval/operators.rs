@@ -358,10 +358,10 @@ fn apply_program_float_comparison(
 ) -> Vec<ExpressionPath> {
     let condition = match (target_type, left, right) {
         (ProgramType::Float32, ProgramValue::Float32(left), ProgramValue::Float32(right)) => {
-            OldConditionTerm::float32_compare(left, right, operator)
+            crate::kernel::KernelFloatType::Float32.comparison(left, right, operator)
         }
         (ProgramType::Float64, ProgramValue::Float64(left), ProgramValue::Float64(right)) => {
-            OldConditionTerm::float64_compare(left, right, operator)
+            crate::kernel::KernelFloatType::Float64.comparison(left, right, operator)
         }
         _ => return vec![program_type_mismatch_expression_path(facts, obligations)],
     };
@@ -2744,7 +2744,7 @@ pub(super) fn apply_program_comparison(
         }
         (ProgramValue::Float32(left), ProgramValue::Float32(right)) => {
             condition_as_program_int32_paths(
-                OldConditionTerm::float32_compare(left, right, operator),
+                crate::kernel::KernelFloatType::Float32.comparison(left, right, operator),
                 facts,
                 obligations,
                 assumptions,
@@ -2752,7 +2752,7 @@ pub(super) fn apply_program_comparison(
         }
         (ProgramValue::Float64(left), ProgramValue::Float64(right)) => {
             condition_as_program_int32_paths(
-                OldConditionTerm::float64_compare(left, right, operator),
+                crate::kernel::KernelFloatType::Float64.comparison(left, right, operator),
                 facts,
                 obligations,
                 assumptions,
@@ -5823,7 +5823,7 @@ fn apply_program_equality(
             if left.algebraic_type == right.algebraic_type =>
         {
             return condition_as_program_int32_paths_valued(
-                OldConditionTerm::AlgebraicEqual(left.clone(), right.clone()),
+                StoredConditionTerm::algebraic_equal(left, right),
                 facts,
                 obligations,
                 assumptions,
@@ -5990,7 +5990,7 @@ fn apply_program_equality(
         }
         (ProgramValue::Float32(left), ProgramValue::Float32(right)) => {
             condition_as_program_int32_paths_valued(
-                OldConditionTerm::float32_compare(left, right, operator),
+                crate::kernel::KernelFloatType::Float32.comparison(left, right, operator),
                 facts,
                 obligations,
                 assumptions,
@@ -5999,7 +5999,7 @@ fn apply_program_equality(
         }
         (ProgramValue::Float64(left), ProgramValue::Float64(right)) => {
             condition_as_program_int32_paths_valued(
-                OldConditionTerm::float64_compare(left, right, operator),
+                crate::kernel::KernelFloatType::Float64.comparison(left, right, operator),
                 facts,
                 obligations,
                 assumptions,

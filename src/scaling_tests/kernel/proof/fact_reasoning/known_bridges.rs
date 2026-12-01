@@ -411,7 +411,7 @@ fn finite_float_reflexivity_uses_one_exact_classification() {
     let _session = VerificationSession::enter();
     let finite = |id| {
         Proposition::condition_is(
-            OldConditionTerm::float32_classification(
+            crate::kernel::KernelFloatType::Float32.classification(
                 OldMachineTerm::Variable(Variable(id)),
                 FloatClassification::Finite,
             ),
@@ -420,7 +420,11 @@ fn finite_float_reflexivity_uses_one_exact_classification() {
     };
     let operand = OldMachineTerm::Variable(Variable(996800));
     let goal = Proposition::condition_is(
-        OldConditionTerm::float32_compare(operand.clone(), operand, ComparisonOperator::Equal),
+        crate::kernel::KernelFloatType::Float32.comparison(
+            operand.clone(),
+            operand,
+            ComparisonOperator::Equal,
+        ),
         true,
     );
     let mut costs = Vec::new();

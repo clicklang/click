@@ -101,12 +101,10 @@ fn float_classification_lowering_preserves_native_selections_and_symbolic_calls(
         let condition = lower(source.clone(), true);
         assert_eq!(condition, lower(source.clone(), false));
         let expected = match format {
-            KernelFloatType::Float32 => {
-                OldConditionTerm::float32_classification(source, FloatClassification::Zero)
-            }
-            KernelFloatType::Float64 => {
-                OldConditionTerm::float64_classification(source, FloatClassification::Zero)
-            }
+            KernelFloatType::Float32 => crate::kernel::KernelFloatType::Float32
+                .classification(source, FloatClassification::Zero),
+            KernelFloatType::Float64 => crate::kernel::KernelFloatType::Float64
+                .classification(source, FloatClassification::Zero),
         };
         assert_eq!(
             KernelTermExport::stored_condition(&condition).unwrap(),

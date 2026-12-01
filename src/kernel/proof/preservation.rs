@@ -101,7 +101,7 @@ fn preserve_viewability(
 // The written result selects only the observation's type. Its endpoints are
 // never used to manufacture the primitive's conclusion.
 fn read_type(result: &Proposition) -> Option<ReadType> {
-    use crate::kernel::{BooleanOperandView, IntegerComparisonOperator, KernelTermNode};
+    use crate::kernel::{IntegerComparisonOperator, KernelTermNode};
     let Proposition::ConditionIs(condition, true) = result else {
         return None;
     };
@@ -141,18 +141,8 @@ fn read_type(result: &Proposition) -> Option<ReadType> {
             ))
         .then_some(ReadType::Integer(format));
     }
-    match view {
-        BooleanOperandView::Native(OldConditionTerm::AlgebraicEqual(a, b)) => {
-            (a.algebraic_type == b.algebraic_type).then_some(ReadType::Abstract)
-        }
-        BooleanOperandView::Shared(root) => match root.node() {
-            KernelTermNode::AlgebraicEqual { arguments: [a, b] } => {
-                (a.ty() == b.ty()).then_some(ReadType::Abstract)
-            }
-            _ => None,
-        },
-        _ => None,
-    }
+    let [left, right] = view.algebraic_equality()?;
+    (left.ty() == right.ty()).then_some(ReadType::Abstract)
 }
 
 /// Interpret an explicitly bounded logical range as a physical observation.

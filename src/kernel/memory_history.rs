@@ -220,10 +220,9 @@ pub(crate) fn resource_field_values_proven_equal(
                         Term::Algebraic(right.clone().into()),
                         Term::Algebraic(left.clone().into()),
                     ))
-                    || assumptions.decide(&OldConditionTerm::AlgebraicEqual(
-                        Box::new(left.clone()),
-                        Box::new(right.clone()),
-                    )) == Some(true))
+                    || assumptions.decide_boolean_operand(
+                        StoredConditionTerm::algebraic_equal(left, right).operand_view(),
+                    ) == Some(true))
         }
         _ => false,
     }
@@ -6168,18 +6167,12 @@ fn collect_condition_operand_read_points(
                     collect_operand_read_points(operand.operand_view(), points, &mut seen);
                 }
             }
-        } else {
-            let written = leaf.native();
-            match written.as_ref() {
-                OldConditionTerm::AlgebraicEqual(left, right) => {
-                    let mut seen = BTreeSet::new();
-                    for term in [left, right] {
-                        term.for_each_machine_operand(|view| {
-                            collect_operand_read_points(view, points, &mut seen)
-                        });
-                    }
-                }
-                _ => {}
+        } else if let Some(operands) = leaf.written_algebraic_equality() {
+            let mut seen = BTreeSet::new();
+            for term in operands {
+                term.for_each_machine_operand(|view| {
+                    collect_operand_read_points(view, points, &mut seen)
+                });
             }
         }
     });

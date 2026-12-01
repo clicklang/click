@@ -402,8 +402,8 @@ impl<'a> BooleanOperandView<'a> {
             return None;
         };
         Some([
-            KernelTermImport::default().algebraic(a),
-            KernelTermImport::default().algebraic(b),
+            KernelTermImport::for_exact_field_inputs().algebraic(a),
+            KernelTermImport::for_exact_field_inputs().algebraic(b),
         ])
     }
 

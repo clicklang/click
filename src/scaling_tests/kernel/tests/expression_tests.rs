@@ -543,8 +543,13 @@ fn float_cast_refutation_uses_fixed_fact_keys() {
         let _session = crate::kernel::VerificationSession::enter();
         let operand = OldMachineTerm::Variable(Variable(994_400));
         let cutoff = OldMachineTerm::uint64_constant(2147483648.0_f64.to_bits());
-        let condition =
-            |operator| OldConditionTerm::float64_compare(operand.clone(), cutoff.clone(), operator);
+        let condition = |operator| {
+            crate::kernel::KernelFloatType::Float64.comparison(
+                operand.clone(),
+                cutoff.clone(),
+                operator,
+            )
+        };
         let mut obligation = ProofObligation::verification_condition(Proposition::condition_is(
             condition(ComparisonOperator::LessThan),
             true,
@@ -552,7 +557,7 @@ fn float_cast_refutation_uses_fixed_fact_keys() {
         obligation.float_to_integer_bound = true;
         let facts = (0..count).fold(PureFactContext::new(), |facts, index| {
             facts.assume_condition_field(
-                OldConditionTerm::float64_compare(
+                crate::kernel::KernelFloatType::Float64.comparison(
                     operand.clone(),
                     OldMachineTerm::uint64_constant(f64::from(index + 2).to_bits()),
                     ComparisonOperator::GreaterThan,

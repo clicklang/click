@@ -1617,16 +1617,13 @@ fn collect_condition_operand_reads(
             for operand in &operands {
                 collect_integer_reads(operand, reads);
             }
-        } else {
-            match leaf.native().as_ref() {
-                OldConditionTerm::AlgebraicEqual(left, right) => {
-                    left.for_each_machine_operand(|term| collect_operand_reads(term, reads));
-                    right.for_each_machine_operand(|term| collect_operand_reads(term, reads));
-                }
-                OldConditionTerm::Float32(float) | OldConditionTerm::Float64(float) => {
-                    float.for_each_bitvector_term(|term| collect_bitvector_reads(term, reads));
-                }
-                _ => {}
+        } else if let Some(sides) = leaf.written_algebraic_equality() {
+            for side in sides {
+                side.for_each_machine_operand(|term| collect_operand_reads(term, reads));
+            }
+        } else if let Some(predicate) = leaf.written_float_predicate() {
+            for operand in predicate.operands() {
+                collect_bitvector_reads(operand.written_operand().expect("float operand"), reads);
             }
         }
     });
