@@ -735,6 +735,11 @@ and scalar read descriptors in the shared term store. Checked rewriting
 applies its existing reductions without populating the native output cache.
 [PR 4856](https://github.com/clicklang/click/pull/4856)
 
+Overflow lookup and guard readers now consume stored predicates. General
+signed-add matching can commute the operands and cite the original premise.
+Exact memory resolution preserves the written order and truth value.
+[PR 4857](https://github.com/clicklang/click/pull/4857)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
