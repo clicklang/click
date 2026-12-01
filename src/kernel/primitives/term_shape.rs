@@ -820,13 +820,11 @@ mod tests {
             let [left, right] = [variable(1), variable(2)];
             let field = match op {
                 BitvectorComparisonOp::Compare(format, relation) => {
-                    OldConditionTerm::raw_machine_comparison(
+                    StoredConditionTerm::written_machine_comparison(
                         format,
                         relation,
-                        left.clone(),
-                        right.clone(),
+                        [&left, &right].map(crate::kernel::MachineOperandView::Old),
                     )
-                    .into()
                 }
                 BitvectorComparisonOp::Overflows(format, operation) => {
                     StoredConditionTerm::written_overflow(
@@ -838,6 +836,8 @@ mod tests {
             };
             let (operator, operands) = field.producer_view().machine_predicate().unwrap();
             assert_eq!(operator, op, "{op:?}");
+            assert_eq!(operator.format(), op.format());
+            assert!(field.root().unwrap().cached_condition_output().is_none());
             for (written, operand) in [left, right].iter().zip(operands) {
                 assert!(
                     crate::kernel::machine_operand_syntax_cmp(
