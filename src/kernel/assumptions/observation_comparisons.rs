@@ -1011,6 +1011,9 @@ impl PureFactContext {
         if let Some(literal) = view.constant() {
             return Some(literal);
         }
+        if view.overflow().is_some() {
+            return self.exact_overflow_as_written(field);
+        }
         if view.is_integer_comparison() {
             for truth in [true, false] {
                 if let Some(source) = self.selected_comparison_source(view, truth) {
