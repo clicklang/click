@@ -4,12 +4,47 @@ use super::*;
 impl AtomicConditionKey {
     pub(in crate::kernel) fn machine_predicate(view: BooleanOperandView<'_>) -> Option<Self> {
         let (operator, operands) = view.machine_predicate()?;
-        let operands = operands.map(|operand| match operand {
-            MachineOperandView::Old(term) => term.clone(),
-            MachineOperandView::Shared(root) => KernelTermExport::condition_machine_operand(root)
-                .expect("written predicate operand"),
-        });
-        Some(Self::MachinePredicate(operator, Box::new(operands)))
+        Some(Self::MachinePredicate(
+            operator,
+            export_machine_operands(operands),
+        ))
+    }
+}
+
+fn export_machine_operands(operands: [MachineOperandView<'_>; 2]) -> Box<[OldMachineTerm; 2]> {
+    Box::new(operands.map(|operand| match operand {
+        MachineOperandView::Old(term) => term.clone(),
+        MachineOperandView::Shared(root) => {
+            KernelTermExport::condition_machine_operand(root).expect("written predicate operand")
+        }
+    }))
+}
+
+impl StoredConditionTerm {
+    /// Borrow the written operands for worklists over native machine terms.
+    /// A cold shared predicate retains only its operand pair.
+    pub(in crate::kernel) fn written_machine_predicate_operands(
+        &self,
+    ) -> Option<(BitvectorComparisonOp, [&OldMachineTerm; 2])> {
+        if let Some(root) = self.root()
+            && let Some(MachineLeaf::PredicateOperands(op, operands)) = root.0.machine_leaf.0.get()
+        {
+            return Some((*op, operands.each_ref()));
+        }
+        if let Some(written) = self.available_written() {
+            let (op, left, right) = written.as_bitvector_comparison()?;
+            return Some((op, [left, right]));
+        }
+        let root = self.root()?;
+        let (op, operands) = BooleanOperandView::Shared(root).machine_predicate()?;
+        let MachineLeaf::PredicateOperands(op, operands) =
+            root.0.machine_leaf.0.get_or_init(|| {
+                MachineLeaf::PredicateOperands(op, export_machine_operands(operands))
+            })
+        else {
+            unreachable!("machine predicate operands");
+        };
+        Some((*op, operands.each_ref()))
     }
 }
 

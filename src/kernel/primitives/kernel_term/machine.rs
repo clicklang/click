@@ -74,7 +74,9 @@ impl KernelTerm {
         };
         match self.0.machine_leaf.0.get() {
             Some(MachineLeaf::Application(application)) => return Some(application.identity()),
-            Some(MachineLeaf::BooleanApplication(_)) => return None,
+            Some(MachineLeaf::BooleanApplication(_) | MachineLeaf::PredicateOperands(..)) => {
+                return None;
+            }
             Some(MachineLeaf::Old(_)) => {}
             None => {
                 if let Some(identity) =

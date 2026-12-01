@@ -608,15 +608,14 @@ fn atomic_canonicalization_reaches_loads_in_every_condition_region() {
         Box::new(pointer),
         crate::kernel::LoadKind::Int32,
     );
+    let one = OldMachineTerm::constant(1);
+    let guard = crate::kernel::StoredConditionTerm::written_overflow(
+        MachineIntegerType::Int32,
+        OverflowOperation::Add,
+        [&load, &one].map(crate::kernel::MachineOperandView::Old),
+    );
     let overflow = OldMachineTerm::If {
-        condition: crate::kernel::StoredConditionTerm::from_native_input(
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Add,
-                left: Box::new(load.clone()),
-                right: Box::new(OldMachineTerm::constant(1)),
-            },
-        ),
+        condition: guard.clone(),
         then_term: Box::new(OldMachineTerm::constant(2)),
         else_term: Box::new(OldMachineTerm::constant(3)),
     };
@@ -635,11 +634,12 @@ fn atomic_canonicalization_reaches_loads_in_every_condition_region() {
     let OldMachineTerm::If { condition, .. } = canonical_overflow else {
         panic!("expected conditional term");
     };
-    assert!(matches!(
-        condition.old_form(),
-        OldConditionTerm::Overflows { format: MachineIntegerType::Int32, op: OverflowOperation::Add, left, right: _ }
-            if left.as_ref() == &OldMachineTerm::constant(7)
-    ));
+    let (format, operation, [left, right]) = condition.producer_view().overflow().unwrap();
+    assert_eq!(format, MachineIntegerType::Int32);
+    assert_eq!(operation, OverflowOperation::Add);
+    assert_eq!(left.word32_constant(), Some(7));
+    assert_eq!(right.word32_constant(), Some(1));
+    assert!(guard.root().unwrap().cached_condition_output().is_none());
 
     let canonical_pointer_offset = crate::kernel::api::canonicalize_atomic_loads(&pointer_offset);
     let OldMachineTerm::If { condition, .. } = canonical_pointer_offset else {
