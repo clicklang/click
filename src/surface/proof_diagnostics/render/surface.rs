@@ -22,7 +22,7 @@ use crate::kernel::OverflowOperation;
 #[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::{MachineBinaryOp, MachineIntegerType, MachineUnaryOp};
-use crate::kernel::{MachineCastSpelling, OldMachineTerm, cast_op, cast_term};
+use crate::kernel::{MachineCastSpelling, OldMachineTerm, cast_term};
 use crate::kernel::{binary_term, unary_term};
 use crate::kernel::{
     bits32_constant, constant_i64, constant_u32, constant_u64, int32_constant, int64_constant,
@@ -1431,7 +1431,9 @@ impl Printer<'_> {
             return elided;
         }
         match term {
-            Term::Bitvector32(value) => self.bitvector(value.old_form(), None, depth + 1),
+            Term::Bitvector32(value) => {
+                self.bitvector_operand(value.operand_view(), None, depth + 1)
+            }
             Term::Integer(value) => self.integer(value.old_form(), depth + 1),
             Term::Condition(condition)
                 if let Some(value) = condition.producer_view().constant() =>
@@ -1540,10 +1542,73 @@ impl Printer<'_> {
         hint: Option<Hint>,
         depth: usize,
     ) -> Option<Spelled> {
+        self.bitvector_operand(MachineOperandView::Old(value), hint, depth)
+    }
+
+    fn bitvector_operand(
+        &mut self,
+        view: MachineOperandView<'_>,
+        hint: Option<Hint>,
+        depth: usize,
+    ) -> Option<Spelled> {
         if let Err(elided) = self.enter(depth) {
             return elided;
         }
         let depth = depth + 1;
+        let view = Renderer::written_machine_view(view);
+        if let Some((spelling, from, to, child)) = view.cast() {
+            use MachineCastSpelling as C;
+            if !self.source_mode() && spelling != C::UInt32From64 {
+                return None;
+            }
+            let inner_hint = match spelling {
+                C::Int64FromUInt32 | C::UInt64From32 => Some(Hint::Unsigned32),
+                C::Int64From32 | C::UInt64FromInt32 => Some(Hint::Signed32),
+                C::UInt64FromInt64 => Some(Hint::Int64),
+                C::Generic => Hint::of_machine(from),
+                C::UInt32From64 => None,
+            };
+            let inner = self.bitvector_operand(child, inner_hint, depth)?;
+            return Some(cast(machine_type_spelling(to), inner));
+        }
+        if let Some((to, value)) = view.boolean_conversion() {
+            if !self.source_mode() {
+                return None;
+            }
+            let condition = self.condition_operand(value.producer_view(), true, depth)?;
+            return if to == crate::kernel::MachineIntegerType::UInt8 {
+                Some(condition)
+            } else {
+                // A cast of a comparison, `(x != 0) as int32`, keeps the
+                // comparison together.
+                let view = value.producer_view();
+                let condition = if view.variable().is_some()
+                    || view.constant().is_some()
+                    || view.call_name().is_some()
+                {
+                    condition
+                } else {
+                    atom(format!("({})", condition.text))
+                };
+                Some(cast(machine_type_spelling(to), condition))
+            };
+        }
+        if let Some((destination, operand)) = view.integer_conversion() {
+            if !self.source_mode() {
+                return None;
+            }
+            let value = crate::kernel::KernelTermExport::default()
+                .integer(operand)
+                .ok()?;
+            let value = self.integer(&value, depth)?;
+            return Some(atom(format!(
+                "to_{}({})",
+                machine_type_spelling(destination),
+                value.text
+            )));
+        }
+        let written = view.written_predicate_operand();
+        let value = written.as_ref();
         use OldMachineTerm as B;
         match value {
             int32_constant!(value) => return self.constant(constant_u32(*value), hint),
@@ -1619,10 +1684,6 @@ impl Printer<'_> {
                 }
                 return self.load(memory.shared_memory().as_ref(), pointer, *kind, depth);
             }
-            cast_term!(UInt32From64, inner) if !self.source_mode() => {
-                let inner = self.bitvector(inner, None, depth)?;
-                return Some(cast("uint32", inner));
-            }
             _ => {}
         }
         if let Some((operator, left, right)) = value.as_binary() {
@@ -1690,50 +1751,15 @@ impl Printer<'_> {
         }
         if let Some((operator, inner)) = value.as_unary() {
             use crate::kernel::BitvectorUnaryOp as U;
-            let (prefix, type_name) = match operator {
-                U::Machine(
-                    crate::kernel::MachineIntegerType::Int32,
-                    crate::kernel::MachineUnaryOp::BitwiseNot,
-                )
-                | U::Machine(_, MachineUnaryOp::BitwiseNot) => (Some("~"), None),
-                U::Float32Negate | U::Float64Negate => (Some("-"), None),
-                cast_op!(Int64From32) | cast_op!(Int64FromUInt32) => (None, Some("int64")),
-                cast_op!(UInt64From32) | cast_op!(UInt64FromInt32) | cast_op!(UInt64FromInt64) => {
-                    (None, Some("uint64"))
+            let (prefix, inner) = match operator {
+                U::Machine(_, MachineUnaryOp::BitwiseNot) => {
+                    ("~", self.bitvector(inner, hint, depth)?)
                 }
-                cast_op!(UInt32From64) => (None, Some("uint32")),
-                U::Cast {
-                    spelling: MachineCastSpelling::Generic,
-                    to: destination,
-                    ..
-                } => (None, Some(machine_type_spelling(destination))),
+                U::Float32Negate => ("-", self.float_operand(inner, true, depth)?),
+                U::Float64Negate => ("-", self.float_operand(inner, false, depth)?),
+                U::Cast { .. } => unreachable!("cast handled above"),
             };
-            let inner_hint = match operator {
-                U::Machine(
-                    crate::kernel::MachineIntegerType::Int32,
-                    crate::kernel::MachineUnaryOp::BitwiseNot,
-                )
-                | U::Machine(_, MachineUnaryOp::BitwiseNot) => hint,
-                cast_op!(Int64FromUInt32) | cast_op!(UInt64From32) => Some(Hint::Unsigned32),
-                cast_op!(Int64From32) | cast_op!(UInt64FromInt32) => Some(Hint::Signed32),
-                cast_op!(UInt64FromInt64) => Some(Hint::Int64),
-                U::Cast {
-                    spelling: MachineCastSpelling::Generic,
-                    from: source,
-                    ..
-                } => Hint::of_machine(source),
-                _ => None,
-            };
-            let inner = match operator {
-                U::Float32Negate => self.float_operand(inner, true, depth)?,
-                U::Float64Negate => self.float_operand(inner, false, depth)?,
-                _ => self.bitvector(inner, inner_hint, depth)?,
-            };
-            return Some(match (prefix, type_name) {
-                (Some(prefix), _) => spelled(format!("{prefix}{}", operand(inner, UNARY)), UNARY),
-                (None, Some(name)) => cast(name, inner),
-                (None, None) => inner,
-            });
+            return Some(spelled(format!("{prefix}{}", operand(inner, UNARY)), UNARY));
         }
         match value {
             // An 8- or 16-bit constant reads as its value, as the 32-bit
@@ -1756,28 +1782,6 @@ impl Printer<'_> {
                     "u"
                 }
             ))),
-            // Rule C1. A specification `Bool` travels as its cast to
-            // `uint8`, which reads as the `Bool` itself; any other format is
-            // the written cast `b as F`.
-            B::BoolCast { to, value } => {
-                let condition = self.condition_operand(value.producer_view(), true, depth)?;
-                if *to == crate::kernel::MachineIntegerType::UInt8 {
-                    Some(condition)
-                } else {
-                    // A cast of a comparison, `(x != 0) as int32`, keeps the
-                    // comparison together.
-                    let view = value.producer_view();
-                    let condition = if view.variable().is_some()
-                        || view.constant().is_some()
-                        || view.call_name().is_some()
-                    {
-                        condition
-                    } else {
-                        atom(format!("({})", condition.text))
-                    };
-                    Some(cast(machine_type_spelling(*to), condition))
-                }
-            }
             B::If {
                 condition,
                 then_term,
@@ -1869,14 +1873,6 @@ impl Printer<'_> {
             B::IntegerAddress(pointer, _) => {
                 let pointer = self.pointer(pointer, depth)?;
                 Some(cast("uint64", pointer))
-            }
-            B::IntegerToMachine { value, destination } => {
-                let value = self.integer(value, depth)?;
-                Some(atom(format!(
-                    "to_{}({})",
-                    machine_type_spelling(*destination),
-                    value.text
-                )))
             }
             _ => self.placeholder(|_| "<value>".into()),
         }
@@ -3549,7 +3545,7 @@ mod tests {
             "f + float32_from_bits(0x3fc00000) < float32_from_bits(0x40000000)"
         );
         let widened = Proposition::condition_is(
-            OldConditionTerm::float64_compare(
+            crate::kernel::KernelFloatType::Float64.comparison(
                 OldMachineTerm::PureFunctionApplication {
                     name: "c_float32_to_float64".into(),
                     arguments: vec![OldMachineTerm::Float32Binary {

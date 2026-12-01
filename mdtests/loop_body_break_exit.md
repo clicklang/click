@@ -26,8 +26,8 @@ declined, which the closer names beside the invariants
 
 A `break` path whose state differs from the loop's other exits — one that
 assigns or stores before leaving — is described through the loop's binders and
-one fresh name per component the exits disagree about, with the disjunction of
-what each exit said about them; see
+one fresh name per component the exits disagree about. The join retains
+facts that all exits establish about those values. See
 [`loop_body_break_exit_joined_state.md`](loop_body_break_exit_joined_state.md).
 
 ```c filename=break_once.c

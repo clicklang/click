@@ -330,7 +330,10 @@ lowers, that this elaboration equals the one its lowering context gives
 included: `forall` and `exists` become `SurfaceProposition::Quantified` and
 the range forms `SurfaceProposition::Range`, each body elaborated with its
 binder declared in the `TypingEnvironment`, at its declared type or, for a
-range item, the type its endpoints give it (`range_bounds_are_uint64`). Debug
+range item, the type its endpoints give it (`range_bounds_are_uint64`). A
+range carries its endpoints as native terms, and lowering ranges over the
+item type elaboration chose (`lower_range_binder`, shared with the Syntax
+lowering) instead of choosing it again. Debug
 builds check at every binder lowering binds that elaborating the body with
 the binder declared gives the Surface its lowered body context gives
 (`check_binder_body_elaboration`).
@@ -397,6 +400,12 @@ A lambda application, and a `let` of a lambda or a `Prop` value, is reduced
 first in every position, as lowering reduced it (`lambdas::reduce_head`),
 and its reduction elaborated there; one whose reduction fails stays
 `Untyped`, so lowering refuses it as before.
+A sequence comparison's operands are sequence Surface terms
+(`sequence_surface_term`): a literal of native elements
+(`SurfaceTerm::SequenceLiteral`), a concatenation (`SequenceConcat`), or a
+sequence read through `old` or `at`, elaborated in that state's scope. In
+`x in s` the element is a native term and `s` a sequence term. Lowering
+reads them as the Syntax lowering does; any other operand stays `Untyped`.
 `separate(a, b)`, `contains(a, b)` and `viewable(r)` elaborate to
 `SurfaceProposition::Separate`, `Contains` and `ResourceViewable` over
 `SurfaceResource` subjects: `at(p, r)` elaborated in that point's scope, a
@@ -413,6 +422,17 @@ the type-evidence predicate as before.
 A native application lowering inlines, because it passes a callback or
 returns a proposition, and is no slice operation, elaborates to
 `SurfaceTerm::Specialized`, its body a native term.
+A slice operation lowering reads before any other call elaborates to its
+slice form at the definition lowering instantiates: a string or slice's
+length or data pointer (`SurfaceTerm::SliceLength`, `SliceData`), a slice
+retyped between `Str` and `Slice<uint8>` (`SliceCast`), a slice from raw
+parts (`SliceFromRawParts`), and a subslice, or a subslice's component,
+under the bounds it owes (`Requires`). A call lowering refuses stays
+`Untyped`.
+A chain `b + 1 + 2 + ...` of literal addends on a base with no pointer
+element elaborates to `SurfaceTerm::AddChain`, the base and its addends in
+source order, which lowering builds iteratively as native additions, as the
+Syntax lowering does, so a long chain needs no deep stack.
 A native `if c { a } else { b }` elaborates to `SurfaceTerm::NativeIf`: the
 condition a clause where the term is, and native branches.
 A negated literal `-n` elaborates to `SurfaceTerm::Negate` over the literal

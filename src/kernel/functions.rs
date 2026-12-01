@@ -1812,7 +1812,7 @@ pub(super) fn construct_program_function_resource(
     state: &ExecutionState,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
-    result: &ProgramValue,
+    result: &(impl Clone + Into<crate::kernel::StoredExecutionValue>),
     constructed: &ResourceFact,
     assumptions: &PureFactContext,
 ) -> ExecutionResult<Result<ExecutionState, RuntimeError>> {
@@ -10118,92 +10118,22 @@ fn add_verified_function_ensure_facts_selected_with_interface<'a>(
             let mut specialized = ensure_path.proposition.clone();
             let mut discharged_premises: Vec<Proposition> = Vec::new();
             while let Proposition::Implies(premise, body) = specialized {
-                let reversed_order = match premise.as_ref() {
-                    condition_source_0 @ Proposition::ConditionIs(_, value)
-                        if let Some((
-                            OldConditionTerm::Compare {
-                                format: MachineIntegerType::Int32,
-                                relation: CompareRelation::GreaterThan,
-                                left,
-                                right,
-                            },
-                            _,
-                        )) = condition_source_0.old_condition() =>
-                    {
-                        Some(Proposition::condition_is(
-                            OldConditionTerm::Compare {
-                                format: MachineIntegerType::Int32,
-                                relation: CompareRelation::LessThan,
-                                left: right.clone(),
-                                right: left.clone(),
-                            },
-                            *value,
-                        ))
-                    }
-                    condition_source_0 @ Proposition::ConditionIs(_, value)
-                        if let Some((
-                            OldConditionTerm::Compare {
-                                format: MachineIntegerType::Int32,
-                                relation: CompareRelation::GreaterEqual,
-                                left,
-                                right,
-                            },
-                            _,
-                        )) = condition_source_0.old_condition() =>
-                    {
-                        Some(Proposition::condition_is(
-                            OldConditionTerm::Compare {
-                                format: MachineIntegerType::Int32,
-                                relation: CompareRelation::LessEqual,
-                                left: right.clone(),
-                                right: left.clone(),
-                            },
-                            *value,
-                        ))
-                    }
-                    condition_source_0 @ Proposition::ConditionIs(_, value)
-                        if let Some((
-                            OldConditionTerm::Compare {
-                                format: MachineIntegerType::Int32,
-                                relation: CompareRelation::LessThan,
-                                left,
-                                right,
-                            },
-                            _,
-                        )) = condition_source_0.old_condition() =>
-                    {
-                        Some(Proposition::condition_is(
-                            OldConditionTerm::Compare {
-                                format: MachineIntegerType::Int32,
-                                relation: CompareRelation::GreaterThan,
-                                left: right.clone(),
-                                right: left.clone(),
-                            },
-                            *value,
-                        ))
-                    }
-                    condition_source_0 @ Proposition::ConditionIs(_, value)
-                        if let Some((
-                            OldConditionTerm::Compare {
-                                format: MachineIntegerType::Int32,
-                                relation: CompareRelation::LessEqual,
-                                left,
-                                right,
-                            },
-                            _,
-                        )) = condition_source_0.old_condition() =>
-                    {
-                        Some(Proposition::condition_is(
-                            OldConditionTerm::Compare {
-                                format: MachineIntegerType::Int32,
-                                relation: CompareRelation::GreaterEqual,
-                                left: right.clone(),
-                                right: left.clone(),
-                            },
-                            *value,
-                        ))
-                    }
-                    _ => None,
+                let reversed_order = if let Proposition::ConditionIs(field, truth) =
+                    premise.as_ref()
+                    && let Some((MachineIntegerType::Int32, relation, [left, right])) =
+                        field.producer_view().comparison()
+                    && relation != CompareRelation::Equal
+                {
+                    Some(Proposition::condition_is(
+                        StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                            MachineIntegerType::Int32,
+                            relation.mirrored(),
+                            [right, left],
+                        ),
+                        *truth,
+                    ))
+                } else {
+                    None
                 };
                 // A closed premise, such as the constant condition left by
                 // a decided argument comparison, settles without the call
@@ -15365,8 +15295,7 @@ fn resource_body_fact_is_established(
     // two loads denote one value when the states are proven to agree at
     // its address.
     if let Proposition::ConditionIs(condition, value) = proposition
-        && condition.written_algebraic_sides().is_some()
-        && established.proves_algebraic_condition_modulo_states(condition.old_form(), *value)
+        && established.proves_algebraic_condition_modulo_states(condition, *value)
     {
         return true;
     }
@@ -17643,15 +17572,17 @@ pub(super) fn function_return_resources_definitionally_established(
     // Preserve checked body consumption evidence when reconstructing the exit.
     post_state.population_effects = return_state.population_effects.clone();
     if exceptional {
-        post_state.locals.set_typed(
+        bind_contract_exit_value(
+            &mut post_state,
             CONTRACT_EXCEPTION,
-            value.clone().into_native(),
-            value.native().program_type(),
+            value,
+            value.program_type(),
         );
     } else if function.return_type() != ProgramType::Void {
-        post_state.locals.set_typed(
+        bind_contract_exit_value(
+            &mut post_state,
             CONTRACT_RESULT,
-            value.clone().into_native(),
+            value,
             function.return_type(),
         );
     }
@@ -21859,7 +21790,7 @@ pub(in crate::kernel) fn function_exit_memory(
 pub(crate) fn unreturned_allocation_with_checked_returned_resources(
     caller_state: &ExecutionState,
     state: &ExecutionState,
-    value: &ProgramValue,
+    value: &StoredExecutionValue,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
     returned_resources: &ResourceContext,
@@ -21943,7 +21874,7 @@ pub(crate) fn unreturned_allocation_with_checked_returned_resources(
 pub(crate) fn unreturned_allocation_at_function_exit(
     caller_state: &ExecutionState,
     state: &ExecutionState,
-    value: &ProgramValue,
+    value: &StoredExecutionValue,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
     assumptions: &PureFactContext,
@@ -22205,11 +22136,7 @@ fn function_outcome_from_body_with_resource_transfer(
     };
 
     if exceptional {
-        state.locals.set_typed(
-            CONTRACT_EXCEPTION,
-            value.clone().into_native(),
-            value.native().program_type(),
-        );
+        bind_contract_exit_value(&mut state, CONTRACT_EXCEPTION, &value, value.program_type());
     } else if function.return_type() != ProgramType::Void {
         set_function_result(&mut state, function, value.clone());
     }
@@ -23291,7 +23218,10 @@ pub(super) fn function_outcome_from_body(
             )
         }
         StatementOutcome::Throw { value, state } => {
-            if !function.exceptional_signature().permits(&value.native()) {
+            if !function
+                .exceptional_signature()
+                .permits(value.program_type())
+            {
                 return (
                     FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(format!(
                         "{} produced an exceptional outcome not declared by its signature",
@@ -23408,7 +23338,10 @@ fn exceptional_outcome_declaration_error(
     let StatementOutcome::Throw { value, .. } = outcome else {
         return None;
     };
-    (!function.exceptional_signature().permits(&value.native())).then(|| {
+    (!function
+        .exceptional_signature()
+        .permits(value.program_type()))
+    .then(|| {
         RuntimeError::FunctionContract(format!(
             "{} produced an exceptional outcome not declared by its signature",
             function.name()

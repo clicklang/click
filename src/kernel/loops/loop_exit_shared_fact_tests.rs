@@ -33,7 +33,7 @@ fn kept(exits: &[LoopExitFacts]) -> Vec<Proposition> {
 }
 
 #[test]
-fn merged_exit_equations_are_available_without_historical_guards() {
+fn merged_exit_equations_are_private_to_otherwise() {
     let fresh = ProgramValue::Int32(OldMachineTerm::Variable(Variable(100)));
     let make = |value: u32, guard: i64| {
         let mut restatement = LoopExitRestatement::default();
@@ -50,8 +50,8 @@ fn merged_exit_equations_are_available_without_historical_guards() {
     };
     let expected = Proposition::Or(Box::new(fact(100, 7)), Box::new(fact(100, 9)));
     let (facts, _, _) =
-        join_loop_exit_paths(vec![make(7, 0), make(9, 1)], LoopExitFactsMode::Legacy).unwrap();
-    assert!(facts.iter().any(|fact| fact.proposition() == &expected));
+        join_loop_exit_paths(vec![make(7, 0), make(9, 1)], LoopExitFactsMode::Common).unwrap();
+    assert!(!facts.iter().any(|fact| fact.proposition() == &expected));
     assert!(
         !facts
             .iter()
@@ -76,7 +76,7 @@ fn merged_exit_equations_are_available_without_historical_guards() {
         crate::kernel::borrows::empty_checked_borrow_evidence_sequence(),
     );
     let (facts, _, _) =
-        join_loop_exit_paths(vec![make(7, 0), unknown], LoopExitFactsMode::Legacy).unwrap();
+        join_loop_exit_paths(vec![make(7, 0), unknown], LoopExitFactsMode::Common).unwrap();
     assert!(!facts.iter().any(|entry| entry.proposition() == &expected));
     assert!(
         !facts

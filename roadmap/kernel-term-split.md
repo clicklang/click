@@ -102,6 +102,69 @@ record the exact dependency and bring that part of step 9 forward before
 starting the other Boolean families. Apply the same test to `ThreadHandle`
 at step 11 before repeating the machine-family work.
 
+The Step 11 deletion probe at `72f1b06244` removed the
+`OldMachineTerm::ThreadHandle` arm and ran
+`cargo check --all-targets --features fast-gate`. It reported 69 distinct
+source lines in 34 files. These interfaces still require old syntax:
+
+- `SharedMachineIntegerTerm::operand_view` calls
+  `KernelTerm::machine_conversion_leaf() -> Option<&OldMachineTerm>`.
+  The conversion caches an old thread word even for a typed root.
+- `KernelTermExport::machine(&KernelTerm) -> Result<OldMachineTerm, _>`
+  exports operands recursively. `StoredMachineTerm::old_form() -> &OldMachineTerm`
+  and `KernelTerm::program_value_native_compat() -> Option<&ProgramValue>`
+  expose that output to descriptor and program-value readers.
+- The modeled pthread store uses `ProgramExpression::Value(ProgramValue)`;
+  its `UInt64` payload must be an old word. Local and recorded-state naming
+  and the scalar storage key also construct an old leaf for a typed handle.
+
+Step 11a moved pending create storage and direct join lookup to the produced
+root in [PR 4938](https://github.com/clicklang/click/pull/4938), verified on
+master at `14c7209fa3`. Use `MachineOperandView::thread_handle() -> Option<ThreadHandleId>`
+to read an opaque identity. `MachineOperandView::written_leaf()` supplies
+the literal's written format and low bits, the variable, or the thread ID
+for current and recorded local lookup. Use `SharedMachineIntegerTerm::operand_view()`
+to borrow an observed word. A join through an alias still consults the
+path's equality graph.
+
+Step 11b removes the old thread-ID enum arm. For a still-native
+word field, `KernelTerm::retained_machine_leaf()` returns a word containing a
+strong reference to the typed producer. `MachineOperandView::from(&word)`
+recovers the root without exporting it. The modeled store needs only that
+reference inside its `ProgramExpression::Value`. A descriptor that must lend
+a `&ProgramValue` caches the wrapper on the descriptor, since caching a
+reference to the producer on the producer itself would form a cycle.
+Storage keys and recorded names compare `written_leaf()` independently of
+the result carrier. The strong-reference adapter currently admits thread
+handles only.
+
+**Shared machine results (Steps 11, 19 and 20).** The handoff for any machine
+family is `StoredMachineTerm::from_root(root) -> Option<StoredMachineTerm>`.
+Inspect the result with `operand_view()` or `root()`. For an execution
+result use `into_value(self) -> ExecutionValue`, or return
+`ExecutionValue::Shared(root)` directly when no stored descriptor is needed.
+This preserves the producer's carrier and binders without rebuilding its
+children. For a typed pure-call argument use `PureFunctionArgument::SharedMachine`
+with `SharedMachineIntegerTerm::from_shared(format, root)`.
+
+- Step 20's [match probe](https://github.com/clicklang/click/pull/4936)
+  reaches `KernelTermExport::machine` → `KernelMatch::export_machine` →
+  `OldMachineTerm::AlgebraicMatch`. Return the stored word from a rewrite
+  or use the typed call argument at an argument boundary. The match worker
+  owns arm substitution, binding names and retirement of its native exporter.
+- Step 19's [fold probe](https://github.com/clicklang/click/pull/4933)
+  reaches `ExecutionValue::into_native` → `KernelTermExport::argument` →
+  `KernelTermExport::machine` → `KernelFold::export_machine` →
+  `OldMachineTerm::RangeFold`. Keep the execution result as `ExecutionValue`.
+  The fold worker can return a `StoredMachineTerm` from a rewrite that
+  currently returns a native word, preserving the original bounds, seed,
+  body and binders.
+
+A signature that promises `OldMachineTerm`, `&OldMachineTerm` or the
+legacy `ProgramValue` still requires its declared output. Move the consuming
+boundary to the retained result before removing the corresponding exporter.
+The shared-result test covers both families and checks zero machine exports.
+
 The step 4a deletion probe at `cb12c0a370` removed only the enum arm and ran
 `cargo check --all-targets --features fast-gate`. The compiler reported the
 missing arm at 70 distinct lines across 38 files, including tests. Two
@@ -885,6 +948,23 @@ comparison operands and preserve the written relation, truth, and read point.
 | 23 | Close remaining machine frontend and certificate boundaries. | Language and surface lowering produce typed handles. Diagnostics, raising, certification and replay consume them. Migrate remaining fixtures and delete the boundary exporters. |
 | 24 | Delete `OldMachineTerm`. | Remove the enum, legacy operand alternatives, structural old-tree caches and remaining compatibility constructors. All targets compile with both old types gone. |
 | 25 | Validate retirement on the full repository. | Run the integration gate, regular-corpus fact-stability audit, round-trip census and scaling checks below. Record results and resolve representation regressions before closing the migration. |
+
+### Step 19 remaining machine export
+
+Symbolic int32 range folds lower to `KernelFold`. Checking and scoped
+rewriting keep the start, end and seed outside both callback binders. Surface
+raising enters those binders only for the body.
+
+The shared machine export still requires the boxed variant.
+`ExecutionValue::into_native` requests a program-valued argument from
+`KernelTermExport::argument`. Its machine case calls
+`KernelTermExport::machine`, whose `Node::Fold` arm calls
+`KernelFold::export_machine` to build `OldMachineTerm::RangeFold`.
+Native callers that return the rewritten word also need this output:
+`TermRewrite::bits`, `substitute_bitvector_variable` and Surface
+`normalize_bitvector`. The old range-fold builder has been removed.
+Fold reduction and variable substitution both operate on `KernelFold`.
+Retire those return paths before deleting the variant.
 
 ## Validation for closure
 

@@ -12,7 +12,7 @@ struct ScalarKeyData {
 }
 #[derive(Debug, Hash)]
 enum ScalarShape {
-    Atom(OldMachineTerm),
+    Atom(ScalarAtom),
     WordBinary(MachineBinaryOp, MachineIntegerType, [ScalarStorageKey; 2]),
     WordUnary(MachineIntegerType, MachineUnaryOp, ScalarStorageKey),
     If(ConditionStorageKey, [ScalarStorageKey; 2]),
@@ -31,6 +31,34 @@ enum ScalarShape {
     Binary(bool, FloatBinaryOperator, [ScalarStorageKey; 2]),
     Application(String, Vec<ScalarStorageKey>),
     Call(String, Vec<ArgumentKey>),
+}
+/// The discriminants also preserve the native atom hash used in memory content
+/// identity. Reads and counts own their lookup identity alone.
+#[repr(isize)]
+#[derive(Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub(super) enum ScalarAtom {
+    Constant(MachineIntegerType, u128) = 0,
+    Variable(Variable) = 1,
+    Read(Load, LoadKind) = 9,
+    ThreadHandle(ThreadHandleId) = 18,
+    ApplicationCount(Arc<PureApplicationIdentity>) = 19,
+}
+
+impl ScalarAtom {
+    fn literal(literal: &KernelMachineLiteral) -> Self {
+        let (format, bits) = literal.written_bits();
+        Self::Constant(format, bits)
+    }
+
+    fn rank(&self) -> u8 {
+        match self {
+            Self::Constant(..) => 0,
+            Self::Variable(_) => 1,
+            Self::Read(..) => 9,
+            Self::ThreadHandle(_) => 18,
+            Self::ApplicationCount(_) => 19,
+        }
+    }
 }
 #[derive(Debug, Hash)]
 struct MatchArmKey {
@@ -93,7 +121,7 @@ impl ArgumentKey {
     }
 }
 impl ScalarStorageKey {
-    pub(in crate::kernel) fn native_atom(&self) -> Option<&OldMachineTerm> {
+    pub(super) fn atom(&self) -> Option<&ScalarAtom> {
         match &self.0.shape {
             ScalarShape::Atom(word) => Some(word),
             _ => None,
@@ -235,7 +263,41 @@ impl ScalarStorageKey {
                     pending.push(Task::Call(name, arguments.len()));
                     pending.extend(arguments.iter().rev().map(Task::Argument));
                 }
-                Task::Term(term) => values.push(Self::new(ScalarShape::Atom(term.clone()))),
+                Task::Term(OldMachineTerm::Constant { format, bits }) => {
+                    values.push(Self::new(ScalarShape::Atom(ScalarAtom::Constant(
+                        *format, *bits,
+                    ))));
+                }
+                Task::Term(OldMachineTerm::Variable(variable)) => {
+                    values.push(Self::new(ScalarShape::Atom(ScalarAtom::Variable(
+                        *variable,
+                    ))));
+                }
+                Task::Term(OldMachineTerm::SharedLeaf(leaf)) => {
+                    let atom = match leaf.written() {
+                        crate::kernel::WrittenMachineLeaf::Literal(format, bits) => {
+                            ScalarAtom::Constant(format, bits)
+                        }
+                        crate::kernel::WrittenMachineLeaf::Variable(var) => {
+                            ScalarAtom::Variable(var)
+                        }
+                        crate::kernel::WrittenMachineLeaf::ThreadHandle(id) => {
+                            ScalarAtom::ThreadHandle(id)
+                        }
+                    };
+                    values.push(Self::new(ScalarShape::Atom(atom)));
+                }
+                Task::Term(OldMachineTerm::MemoryLoad(_, cell, kind)) => {
+                    values.push(Self::new(ScalarShape::Atom(ScalarAtom::Read(
+                        cell.load().clone(),
+                        *kind,
+                    ))));
+                }
+                Task::Term(OldMachineTerm::PureApplicationCount(application)) => {
+                    values.push(Self::new(ScalarShape::Atom(ScalarAtom::ApplicationCount(
+                        application.identity(),
+                    ))));
+                }
                 Task::Argument(PureFunctionArgument::Value(
                     value @ (crate::kernel::integer_c_value!(word)
                     | ProgramValue::Float32(word)
@@ -370,6 +432,18 @@ impl ScalarStorageKey {
                     })
                     .collect(),
             ),
+            KernelTermNode::MemoryLoad {
+                point,
+                address,
+                kind,
+                ..
+            } => {
+                let load = root.selected_read_load().cloned().unwrap_or_else(|| {
+                    let cell = address.export().expect("retained read address");
+                    Load::at(point.clone(), &cell)
+                });
+                ScalarShape::Atom(ScalarAtom::Read(load, *kind))
+            }
             KernelTermNode::IntegerAddress { address, .. } => {
                 ScalarShape::Address(AddressKey::shared(address))
             }
@@ -434,27 +508,21 @@ impl ScalarStorageKey {
                 arguments.iter().map(ArgumentKey::shared).collect(),
             ),
             KernelTermNode::Variable(variable) => {
-                ScalarShape::Atom(OldMachineTerm::Variable(*variable))
+                ScalarShape::Atom(ScalarAtom::Variable(*variable))
             }
-            KernelTermNode::MachineLiteral(literal) => ScalarShape::Atom(literal.old_term()),
+            KernelTermNode::MachineLiteral(literal) => {
+                ScalarShape::Atom(ScalarAtom::literal(literal))
+            }
             KernelTermNode::FloatLiteral { carrier, bits } => {
-                ScalarShape::Atom(OldMachineTerm::Constant {
-                    format: *carrier,
-                    bits: *bits,
-                })
+                ScalarShape::Atom(ScalarAtom::Constant(*carrier, *bits))
             }
-            KernelTermNode::ThreadHandle(id) => {
-                ScalarShape::Atom(OldMachineTerm::ThreadHandle(*id))
-            }
+            KernelTermNode::ThreadHandle(id) => ScalarShape::Atom(ScalarAtom::ThreadHandle(*id)),
             KernelTermNode::ImportedScalar(input) => return Self::native(input.value()),
             _ => {
                 if let Some(view) = float {
                     return Self::native(view.old_form().expect("float atom key"));
                 }
-                if let Some(value) = root
-                    .retained_machine_input()
-                    .or_else(|| root.machine_read_leaf())
-                {
+                if let Some(value) = root.retained_machine_input() {
                     return Self::native(value);
                 }
                 // Selected shapes without a key projection keep their written order.
@@ -481,7 +549,7 @@ impl ScalarShape {
             Self::Binary(false, ..) => FLOAT32_BINARY_RANK,
             Self::Negate(true, _) => FLOAT64_NEGATE_RANK,
             Self::Binary(true, ..) => FLOAT64_BINARY_RANK,
-            Self::Atom(value) => native_machine_rank(value),
+            Self::Atom(value) => value.rank(),
         }
     }
 }
@@ -657,7 +725,7 @@ impl Drop for ScalarStorageKey {
             if let Some(data) = Arc::get_mut(&mut key.0) {
                 match std::mem::replace(
                     &mut data.shape,
-                    ScalarShape::Atom(OldMachineTerm::constant(0)),
+                    ScalarShape::Atom(ScalarAtom::Constant(MachineIntegerType::Int32, 0)),
                 ) {
                     ScalarShape::Negate(_, child)
                     | ScalarShape::WordUnary(_, _, child)

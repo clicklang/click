@@ -10,6 +10,29 @@ impl KernelFloatType {
         }
     }
 
+    /// Evaluate closed scalar inputs at their written width and otherwise retain
+    /// the exact operand producers in a Boolean root.
+    pub(crate) fn comparison(
+        self,
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+        operator: ComparisonOperator,
+    ) -> StoredConditionTerm {
+        let root = FloatOperandView::Native(self, &left)
+            .evaluated_comparison(operator, FloatOperandView::Native(self, &right))
+            .expect("both comparison operands have the selected format");
+        StoredConditionTerm::from_root(root).expect("float comparison is Boolean")
+    }
+
+    pub(crate) fn classification(
+        self,
+        value: OldMachineTerm,
+        classification: FloatClassification,
+    ) -> StoredConditionTerm {
+        let root = FloatOperandView::Native(self, &value).evaluated_classification(classification);
+        StoredConditionTerm::from_root(root).expect("float classification is Boolean")
+    }
+
     pub(crate) fn classify_bits(self, bits: u64, classification: FloatClassification) -> bool {
         let (exponent_bits, fraction_bits) = self.exponent_and_fraction_widths();
         let exponent_mask = (1u64 << exponent_bits) - 1;
@@ -223,7 +246,7 @@ impl FloatOperandView<'_> {
         }
     }
 
-    fn predicate_operand(self) -> KernelTerm {
+    pub(in crate::kernel) fn predicate_operand(self) -> KernelTerm {
         match self {
             Self::Native(format, term) => {
                 KernelTermImport::for_exact_field_inputs().float(format, term)
@@ -297,6 +320,46 @@ impl<'a> BooleanOperandView<'a> {
         Some(format.classify_bits(operand.closed_arithmetic_bits()?, classification))
     }
 
+    pub(in crate::kernel) fn float_predicate(self) -> Option<FloatCondition<FloatOperandView<'a>>> {
+        match self {
+            Self::Shared(root) => root
+                .read_float_condition(|operand| Ok(FloatOperandView::Shared(operand)))
+                .ok()
+                .map(|(_, predicate)| predicate),
+            Self::Native(written) => {
+                let (format, predicate) = match written {
+                    OldConditionTerm::Float32(predicate) => (KernelFloatType::Float32, predicate),
+                    OldConditionTerm::Float64(predicate) => (KernelFloatType::Float64, predicate),
+                    _ => return None,
+                };
+                Some(predicate.map_operands(|term| FloatOperandView::Native(format, term)))
+            }
+        }
+    }
+
+    /// Read the producer's spelling. When that spelling was exported from an
+    /// existing child, keep the child itself: reimporting an opaque scalar
+    /// would allocate a different producer for the same written value.
+    pub(in crate::kernel) fn written_float_predicate(
+        self,
+    ) -> Option<FloatCondition<FloatOperandView<'a>>> {
+        let stored = self.float_predicate()?;
+        let Self::Shared(root) = self else {
+            return Some(stored);
+        };
+        let Some(written) = root.cached_condition_output() else {
+            return Some(stored);
+        };
+        let written = Self::Native(written).float_predicate()?;
+        let mut children = stored.operands();
+        Some(written.map_operands(|operand| {
+            children
+                .next()
+                .filter(|child| child.same_written_operand(*operand))
+                .unwrap_or(*operand)
+        }))
+    }
+
     pub(crate) fn float_comparison(
         self,
     ) -> Option<(
@@ -304,76 +367,118 @@ impl<'a> BooleanOperandView<'a> {
         ComparisonOperator,
         [FloatOperandView<'a>; 2],
     )> {
-        if let Self::Shared(root) = self
-            && let KernelTermNode::FloatCompare {
-                format,
-                operator,
-                arguments,
-            } = root.node()
-        {
-            return Some((
-                *format,
-                *operator,
-                arguments.each_ref().map(FloatOperandView::Shared),
-            ));
-        }
-        let (format, condition) = match self.native_leaf()? {
-            OldConditionTerm::Float32(value) => (KernelFloatType::Float32, value),
-            OldConditionTerm::Float64(value) => (KernelFloatType::Float64, value),
-            _ => return None,
-        };
         let FloatCondition::Comparison {
             operator,
             left,
             right,
-        } = condition
+        } = self.float_predicate()?
         else {
             return None;
         };
-        Some((
-            format,
-            *operator,
-            [
-                FloatOperandView::Native(format, left),
-                FloatOperandView::Native(format, right),
-            ],
-        ))
+        Some((left.format(), operator, [left, right]))
     }
 
     pub(crate) fn float_classification(
         self,
     ) -> Option<(KernelFloatType, FloatClassification, FloatOperandView<'a>)> {
-        if let Self::Shared(root) = self
-            && let KernelTermNode::FloatClassify {
-                format,
-                classification,
-                operand,
-            } = root.node()
-        {
-            return Some((*format, *classification, FloatOperandView::Shared(operand)));
-        }
-        let (format, condition) = match self.native_leaf()? {
-            OldConditionTerm::Float32(value) => (KernelFloatType::Float32, value),
-            OldConditionTerm::Float64(value) => (KernelFloatType::Float64, value),
-            _ => return None,
-        };
         let FloatCondition::Classification {
             classification,
             value,
-        } = condition
+        } = self.float_predicate()?
         else {
             return None;
         };
-        Some((
-            format,
-            *classification,
-            FloatOperandView::Native(format, value),
-        ))
+        Some((value.format(), classification, value))
+    }
+}
+
+impl<'a> FloatCondition<FloatOperandView<'a>> {
+    pub(in crate::kernel) fn operands(
+        self,
+    ) -> impl DoubleEndedIterator<Item = FloatOperandView<'a>> {
+        let (first, second) = match self {
+            Self::Comparison { left, right, .. } => (left, Some(right)),
+            Self::Classification { value, .. } => (value, None),
+        };
+        std::iter::once(first).chain(second)
+    }
+
+    /// Rebuild the written predicate, even when both mapped operands are literals.
+    pub(in crate::kernel) fn try_rewrite(
+        self,
+        mut map: impl FnMut(FloatOperandView<'a>) -> Option<KernelTerm>,
+    ) -> Option<KernelTerm> {
+        match self {
+            Self::Comparison {
+                operator,
+                left,
+                right,
+            } => KernelTerm::float_compare(left.format(), operator, [map(left)?, map(right)?]).ok(),
+            Self::Classification {
+                classification,
+                value,
+            } => KernelTerm::float_classify(value.format(), classification, map(value)?).ok(),
+        }
+    }
+
+    /// Substitute the selected scalar operands, then apply the executable
+    /// predicate's closed-value rule. Symbolic operands retain their spelling.
+    pub(in crate::kernel) fn map_evaluated(
+        self,
+        mut map: impl FnMut(&OldMachineTerm) -> OldMachineTerm,
+    ) -> StoredConditionTerm {
+        let root = self
+            .try_rewrite(|operand| {
+                let written = operand.written_operand()?;
+                let mapped = map(written);
+                Some(if &mapped == written {
+                    operand.predicate_operand()
+                } else {
+                    FloatOperandView::Native(operand.format(), &mapped).predicate_operand()
+                })
+            })
+            .expect("rewriting preserves both float operand types");
+        let predicate = BooleanOperandView::Shared(&root)
+            .float_predicate()
+            .expect("float predicate");
+        let result = match predicate {
+            FloatCondition::Comparison {
+                operator,
+                left,
+                right,
+            } => left
+                .constant_bits()
+                .zip(right.constant_bits())
+                .map(|(a, b)| left.format().compare_bits(a, b, operator)),
+            FloatCondition::Classification {
+                classification,
+                value,
+            } => value
+                .constant_bits()
+                .map(|bits| value.format().classify_bits(bits, classification)),
+        };
+        if let Some(value) = result {
+            return StoredConditionTerm::constant(value);
+        }
+        StoredConditionTerm::from_root(root).expect("float predicate is Boolean")
+    }
+
+    /// A scalar worklist visits the written operands left to right and leaves
+    /// their results in that order above its saved stack position.
+    pub(in crate::kernel) fn rebuild_written(
+        self,
+        mut results: impl Iterator<Item = OldMachineTerm>,
+    ) -> StoredConditionTerm {
+        let mut import = KernelTermImport::for_exact_field_inputs();
+        let root = self
+            .try_rewrite(|operand| Some(import.float(operand.format(), &results.next()?)))
+            .expect("one rewritten term per float predicate operand");
+        StoredConditionTerm::from_root(root).expect("float predicate is Boolean")
     }
 }
 
 impl<'a> FloatOperandView<'a> {
-    fn written_operand(self) -> Option<&'a OldMachineTerm> {
+    pub(in crate::kernel) fn written_operand(self) -> Option<&'a OldMachineTerm> {
         self.old_form().or_else(|| {
             let Self::Shared(root) = self else {
                 return None;

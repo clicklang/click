@@ -96,6 +96,72 @@ impl<'a> BitvectorSubstitution<'a> {
     fn new(from: Variable, to: &'a OldMachineTerm) -> Self {
         Self { from, to }
     }
+    fn fold_child(&self, root: &KernelTerm) -> KernelTerm {
+        use crate::kernel::proof::term_rewrite::TermRewrite;
+        let from = OldMachineTerm::Variable(self.from);
+        let mut rewrite = TermRewrite::for_bits(&from, self.to);
+        rewrite.enable_registered_load_resolution();
+        let rewritten = rewrite.shared_machine_operand(root);
+        if rewrite.refusal().is_none()
+            && let Some(value) = rewritten
+        {
+            return value;
+        }
+        // Total variable substitution also handles children outside the checked
+        // rewrite fragment. Only that selected child needs its written form.
+        let written = KernelTermExport::machine(root).expect("machine fold child");
+        let value = self.bitvector(&written);
+        KernelTerm::retained_machine_operand_in(
+            &mut KernelTermImport::for_exact_field_inputs(),
+            MachineIntegerType::Int32,
+            MachineOperandView::Old(&value),
+        )
+    }
+
+    fn machine_fold(&self, fold: &KernelFold) -> KernelTerm {
+        let [start, end, initial, body] = &fold.arguments;
+        let mut body = body.clone();
+        let mut binders = [fold.accumulator, fold.item];
+        if !binders.contains(&self.from) {
+            let replacement = super::variable_collection::machine_capture_variables(
+                MachineOperandView::Old(self.to),
+            );
+            if binders.iter().any(|binder| replacement.contains(binder)) {
+                let mut reserved = replacement.clone();
+                reserved.extend([self.from, fold.accumulator, fold.item]);
+                let operand = MachineOperandView::Shared(&body);
+                reserved.extend(super::variable_collection::machine_capture_variables(
+                    operand,
+                ));
+                collect_machine_bound_variables(operand, &mut reserved);
+                let mut fresh = KernelVariableGenerator::fresh_for(0, reserved);
+                for binder in &mut binders {
+                    if replacement.contains(binder) {
+                        let next = fresh.next();
+                        body = BitvectorSubstitution::new(*binder, &OldMachineTerm::Variable(next))
+                            .fold_child(&body);
+                        *binder = next;
+                    }
+                }
+            }
+            body = self.fold_child(&body);
+        }
+        let [accumulator, item] = binders;
+        let result = KernelFold {
+            index: fold.index,
+            accumulator,
+            item,
+            arguments: [
+                self.fold_child(start),
+                self.fold_child(end),
+                self.fold_child(initial),
+                body,
+            ],
+        };
+        result
+            .simplify_machine()
+            .unwrap_or_else(|| result.into_term())
+    }
 }
 
 impl VariableSubstitution for BitvectorSubstitution<'_> {
@@ -126,6 +192,7 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
                     StoredMachineTerm::new(format, next)
                 };
             }
+            KernelTermNode::Fold(fold) => self.machine_fold(fold),
             KernelTermNode::IntegerToMachine {
                 destination,
                 operand,
@@ -145,10 +212,8 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
             }
             _ => return word.map_native(|term| self.bitvector(term)),
         };
-        StoredMachineTerm::from_value(ExecutionValue::Shared(
-            rewritten.with_machine_observation_type(format),
-        ))
-        .expect("stored machine conversion")
+        StoredMachineTerm::from_root(rewritten.with_machine_observation_type(format))
+            .expect("stored machine conversion")
     }
     fn integer(&self, term: &IntegerTerm) -> IntegerTerm {
         substitute_bitvector_variable_in_integer(term, self.from, self.to)
@@ -4004,7 +4069,7 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
 
 fn collect_bitvector_bound_variables(term: &OldMachineTerm, variables: &mut BTreeSet<Variable>) {
     match term {
-        OldMachineTerm::ThreadHandle(_) => {}
+        OldMachineTerm::SharedLeaf(_) => {}
         bits32_constant!(_) | OldMachineTerm::Variable(_) => {}
         crate::kernel::binary_bitvector32_term!(left, right) => {
             collect_bitvector_bound_variables(left, variables);
@@ -4217,6 +4282,10 @@ fn collect_condition_view_bound_variables(
             }
         }
         ConditionInput::PointerEquality(root) => collect_shared_bound_variables(root, variables),
+        ConditionInput::FloatOperand(value) => collect_bitvector_bound_variables(value, variables),
+        ConditionInput::AlgebraicOperand(value) => value.for_each_machine_operand(|operand| {
+            collect_machine_bound_variables(operand, variables)
+        }),
         ConditionInput::Predicate(predicate) => {
             collect_predicate_bound_variables(predicate, variables)
         }
@@ -5416,7 +5485,7 @@ fn integer_item_operand(
     }
 }
 
-fn substitute_bitvector_variable_in_algebraic_term(
+pub(in crate::kernel) fn substitute_bitvector_variable_in_algebraic_term(
     term: &AlgebraicTerm,
     from: Variable,
     to: &OldMachineTerm,
@@ -6066,6 +6135,61 @@ mod machine_integer_substitution_tests {
     }
 
     #[test]
+    fn float_predicate_substitution_preserves_written_evidence_and_folds_unordered_values() {
+        use crate::kernel::{FloatClassification, KernelFloatType, VerificationSession};
+        let _session = VerificationSession::enter();
+        let variable = Variable(999706);
+        for (format, nan, negative_zero) in [
+            (
+                KernelFloatType::Float32,
+                OldMachineTerm::uint32_constant(0xffc01234),
+                OldMachineTerm::uint32_constant(0x80000000),
+            ),
+            (
+                KernelFloatType::Float64,
+                OldMachineTerm::uint64_constant(0xfff8000000001234),
+                OldMachineTerm::uint64_constant(0x8000000000000000),
+            ),
+        ] {
+            let x = OldMachineTerm::Variable(variable);
+            let compare = format.comparison(nan.clone(), x.clone(), ComparisonOperator::LessThan);
+            let classify = format.classification(x, FloatClassification::Nan);
+            let other = OldMachineTerm::Variable(Variable(999707));
+            let replace = |condition: &StoredConditionTerm, replacement: &OldMachineTerm| {
+                BitvectorSubstitution::new(variable, replacement).stored_condition(condition)
+            };
+            for warm in [false, true] {
+                if warm {
+                    compare.old_form();
+                    classify.old_form();
+                }
+                let symbolic = replace(&compare, &other);
+                let (actual_format, op, [left, right]) =
+                    symbolic.operand_view().float_comparison().unwrap();
+                assert_eq!((actual_format, op), (format, ComparisonOperator::LessThan));
+                assert_eq!(left.written_operand(), Some(&nan));
+                assert_eq!(right.written_operand(), Some(&other));
+                assert_eq!(
+                    replace(&compare, &negative_zero).operand_view().constant(),
+                    Some(false)
+                );
+                assert_eq!(
+                    replace(&classify, &nan).operand_view().constant(),
+                    Some(true)
+                );
+                assert_eq!(
+                    replace(&classify, &negative_zero).operand_view().constant(),
+                    Some(false)
+                );
+                assert_eq!(
+                    compare.root().unwrap().cached_condition_output().is_some(),
+                    warm
+                );
+            }
+        }
+    }
+
+    #[test]
     fn narrow_order_substitution_retains_literal_comparisons_in_both_carriers() {
         use crate::kernel::{CompareRelation as R, MachineIntegerType as T};
         for format in [T::Int8, T::UInt8, T::Int16, T::UInt16] {
@@ -6336,6 +6460,15 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition(
             if let Some(rewritten) = substitute_bitvector_in_integer_comparison(view, from, to) {
                 return Ok(rewritten.kernel_operand());
             }
+            if let Some(predicate) = view.written_float_predicate() {
+                return Ok(predicate.map_evaluated(|term| substitute_bitvector_variable(term, from, to)).kernel_operand());
+            }
+            if let Some([left, right]) = view.written_algebraic_equality() {
+                return Ok(StoredConditionTerm::algebraic_equal(
+                    &substitute_bitvector_variable_in_algebraic_term(left, from, to),
+                    &substitute_bitvector_variable_in_algebraic_term(right, from, to),
+                ).kernel_operand());
+            }
             let native = view.native();
             Ok(substitute_bitvector_variable_in_condition(&native, from, to).kernel_operand())
         })
@@ -6456,59 +6589,26 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
     ) {
         return rewritten;
     }
+    if let Some(predicate) = BooleanOperandView::Native(condition).float_predicate() {
+        return predicate.map_evaluated(|term| substitute_bitvector_variable(term, from, to));
+    }
     match condition {
-        OldConditionTerm::AlgebraicEqual(left, right) => OldConditionTerm::AlgebraicEqual(
-            Box::new(substitute_bitvector_variable_in_algebraic_term(
-                left, from, to,
-            )),
-            Box::new(substitute_bitvector_variable_in_algebraic_term(
-                right, from, to,
-            )),
-        )
-        .into(),
+        OldConditionTerm::AlgebraicEqual(left, right) => StoredConditionTerm::algebraic_equal(
+            &substitute_bitvector_variable_in_algebraic_term(left, from, to),
+            &substitute_bitvector_variable_in_algebraic_term(right, from, to),
+        ),
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int64,
             relation: CompareRelation::Equal,
             left,
             right,
-        } => OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left: Box::new(substitute_bitvector_variable(left, from, to)),
-            right: Box::new(substitute_bitvector_variable(right, from, to)),
-        }
-        .into(),
-        OldConditionTerm::Float32(FloatCondition::Comparison {
-            operator,
-            left,
-            right,
-        }) => OldConditionTerm::float32_compare(
-            substitute_bitvector_variable(left, from, to),
-            substitute_bitvector_variable(right, from, to),
-            *operator,
-        ),
-        OldConditionTerm::Float32(FloatCondition::Classification {
-            classification,
-            value,
-        }) => OldConditionTerm::float32_classification(
-            substitute_bitvector_variable(value, from, to),
-            *classification,
-        ),
-        OldConditionTerm::Float64(FloatCondition::Comparison {
-            operator,
-            left,
-            right,
-        }) => OldConditionTerm::float64_compare(
-            substitute_bitvector_variable(left, from, to),
-            substitute_bitvector_variable(right, from, to),
-            *operator,
-        ),
-        OldConditionTerm::Float64(FloatCondition::Classification {
-            classification,
-            value,
-        }) => OldConditionTerm::float64_classification(
-            substitute_bitvector_variable(value, from, to),
-            *classification,
+        } => StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int64,
+            CompareRelation::Equal,
+            [
+                &substitute_bitvector_variable(left, from, to),
+                &substitute_bitvector_variable(right, from, to),
+            ],
         ),
         OldConditionTerm::Compare {
             format,
@@ -6645,7 +6745,7 @@ pub(crate) fn substitute_bitvector_variable(
     to: &OldMachineTerm,
 ) -> OldMachineTerm {
     match term {
-        OldMachineTerm::ThreadHandle(_) => term.clone(),
+        OldMachineTerm::SharedLeaf(_) => term.clone(),
         OldMachineTerm::Constant { .. } => term.clone(),
         OldMachineTerm::Variable(variable) if *variable == from => to.clone(),
         OldMachineTerm::Variable(variable) => {
@@ -6671,69 +6771,14 @@ pub(crate) fn substitute_bitvector_variable(
             substitute_bitvector_variable(then_term, from, to),
             substitute_bitvector_variable(else_term, from, to),
         ),
-        OldMachineTerm::RangeFold {
-            start,
-            end,
-            initial,
-            accumulator,
-            item,
-            body,
-        } => {
-            let mut body = body.as_ref().clone();
-            let original_accumulator = *accumulator;
-            let original_item = *item;
-            let mut accumulator = *accumulator;
-            let mut item = *item;
-            let mut replacement_variables = BTreeSet::new();
-            collect_bitvector_variables(to, &mut replacement_variables);
-
-            // A fold binder shadows `from` in the body, so no substitution
-            // enters that body in this case. Otherwise rename a binder that
-            // occurs in the replacement before descending into the body.
-            // The fresh names are reserved against both free and nested fold
-            // variables, so the two renames cannot collide with one another.
-            if original_accumulator != from && replacement_variables.contains(&accumulator) {
-                let mut reserved = BTreeSet::new();
-                collect_bitvector_variables(&body, &mut reserved);
-                collect_bitvector_bound_variables(&body, &mut reserved);
-                reserved.extend(replacement_variables.iter().copied());
-                reserved.insert(from);
-                reserved.insert(accumulator);
-                reserved.insert(item);
-                let mut fresh = KernelVariableGenerator::fresh_for(0, reserved);
-                let renamed = fresh.next();
-                body = substitute_bitvector_variable(
-                    &body,
-                    accumulator,
-                    &OldMachineTerm::Variable(renamed),
-                );
-                accumulator = renamed;
-            }
-            if original_item != from && replacement_variables.contains(&item) {
-                let mut reserved = BTreeSet::new();
-                collect_bitvector_variables(&body, &mut reserved);
-                collect_bitvector_bound_variables(&body, &mut reserved);
-                reserved.extend(replacement_variables.iter().copied());
-                reserved.insert(from);
-                reserved.insert(accumulator);
-                reserved.insert(item);
-                let mut fresh = KernelVariableGenerator::fresh_for(0, reserved);
-                let renamed = fresh.next();
-                body =
-                    substitute_bitvector_variable(&body, item, &OldMachineTerm::Variable(renamed));
-                item = renamed;
-            }
-            if original_accumulator != from && original_item != from {
-                body = substitute_bitvector_variable(&body, from, to);
-            }
-            OldMachineTerm::range_fold(
-                substitute_bitvector_variable(start, from, to),
-                substitute_bitvector_variable(end, from, to),
-                substitute_bitvector_variable(initial, from, to),
-                accumulator,
-                item,
-                body,
+        OldMachineTerm::RangeFold { .. } => {
+            let fold = KernelFold::import_machine_in(
+                &mut KernelTermImport::for_exact_field_inputs(),
+                term,
             )
+            .expect("machine fold");
+            let root = BitvectorSubstitution::new(from, to).machine_fold(&fold);
+            KernelTermExport::machine(&root).expect("written fold substitution")
         }
         OldMachineTerm::PureFunctionApplication { name, arguments } => {
             OldMachineTerm::rebuild_pure_application(
@@ -6763,26 +6808,11 @@ pub(crate) fn substitute_bitvector_variable(
                 to,
             ))
         }
-        OldMachineTerm::AlgebraicMatch { scrutinee, arms } => OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(substitute_bitvector_variable_in_algebraic_term(
-                scrutinee, from, to,
-            )),
-            arms: arms
-                .iter()
-                .map(|arm| AlgebraicBitvectorMatchArm {
-                    binding_names: arm.binding_names.clone(),
-                    variant: arm.variant.clone(),
-                    bindings: arm
-                        .bindings
-                        .iter()
-                        .map(|binding| {
-                            substitute_bitvector_variable_in_algebraic_value(binding, from, to)
-                        })
-                        .collect(),
-                    body: substitute_bitvector_variable(&arm.body, from, to),
-                })
-                .collect(),
-        },
+        OldMachineTerm::AlgebraicMatch { .. } => {
+            crate::kernel::proof::term_rewrite::TermRewrite::substitute_written_machine_match(
+                term, from, to,
+            )
+        }
         OldMachineTerm::MemoryLoad(memory, pointer, kind) => {
             let rewritten_pointer = substitute_bitvector_variable_in_pointer(pointer, from, to);
             // A certified exact read fixes its program point. Substitute in
@@ -7263,6 +7293,46 @@ fn record_memory_lacks_variable(identity: (u32, u32), from: Variable) {
         }
         absent.insert((identity, from));
     });
+}
+
+#[cfg(test)]
+#[test]
+fn stored_machine_fold_substitution_freshens_both_callback_binders() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let [source, accumulator, item, end] = [49101, 49102, 49103, 49104].map(Variable);
+    let var = OldMachineTerm::Variable;
+    let replacement = OldMachineTerm::add(var(accumulator), var(item));
+    let body = OldMachineTerm::add(var(source), replacement.clone());
+    let fold = KernelFold::from_machine_parts(
+        &mut KernelTermImport::for_exact_field_inputs(),
+        accumulator,
+        item,
+        [&var(source), &var(end), &var(accumulator), &body],
+    );
+    let word = StoredMachineTerm::from_value(ExecutionValue::Shared(fold.into_term())).unwrap();
+    let exports = KernelTermExport::machine_export_count();
+    let rewritten = BitvectorSubstitution::new(source, &replacement).stored_word(&word);
+    let Some(KernelTermNode::Fold(fold)) = rewritten.root().map(KernelTerm::node) else {
+        panic!("stored machine fold");
+    };
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert_ne!(fold.accumulator, accumulator);
+    assert_ne!(fold.item, item);
+    assert_ne!(fold.accumulator, fold.item);
+    let [start, stop, seed, body] = fold
+        .arguments
+        .each_ref()
+        .map(|root| KernelTermExport::machine(root).unwrap());
+    assert_eq!(
+        [start, stop, seed],
+        [replacement, var(end), var(accumulator)]
+    );
+    let mut free = BTreeSet::new();
+    collect_bitvector_variables(&body, &mut free);
+    assert_eq!(
+        free,
+        BTreeSet::from([accumulator, item, fold.accumulator, fold.item])
+    );
 }
 
 #[cfg(test)]
@@ -9414,6 +9484,54 @@ mod integer_match_substitution_scope_tests {
                 },
             ],
         }
+    }
+
+    #[test]
+    fn machine_match_variable_substitution_shadows_and_freshens_each_arm() {
+        let x = Variable(31);
+        let y = Variable(32);
+        let free = Variable(33);
+        let matched = |variable| OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![
+                AlgebraicValueType::Program(ProgramType::Int32),
+            ])),
+            arms: vec![AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                binding_names: BindingNames::written(&["payload".into()]),
+                bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
+                    OldMachineTerm::Variable(variable),
+                ))],
+                body: OldMachineTerm::add(
+                    OldMachineTerm::add(OldMachineTerm::Variable(x), OldMachineTerm::Variable(y)),
+                    OldMachineTerm::Variable(free),
+                ),
+            }],
+        };
+        let replace = |term: &OldMachineTerm| {
+            substitute_bitvector_variable(term, x, &OldMachineTerm::Variable(y))
+        };
+        assert_eq!(replace(&matched(x)), matched(x));
+        let OldMachineTerm::AlgebraicMatch { arms, .. } = replace(&matched(y)) else {
+            panic!("symbolic match");
+        };
+        let arm = &arms[0];
+        let [AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::Variable(fresh)))] =
+            arm.bindings.as_slice()
+        else {
+            panic!("machine declaration");
+        };
+        assert!(![x, y, free].contains(fresh));
+        assert_eq!(
+            arm.body,
+            OldMachineTerm::add(
+                OldMachineTerm::add(
+                    OldMachineTerm::Variable(y),
+                    OldMachineTerm::Variable(*fresh)
+                ),
+                OldMachineTerm::Variable(free)
+            )
+        );
+        assert_eq!(arm.binding_names.get(0), Some("payload"));
     }
 
     #[test]

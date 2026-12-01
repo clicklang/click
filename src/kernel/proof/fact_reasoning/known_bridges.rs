@@ -787,10 +787,8 @@ pub(crate) fn known_bridge_leaf(
             )
         }
         Proposition::ConditionIs(condition, truth)
-            if matches!(
-                condition.producer_view().comparison(),
-                Some((MachineIntegerType::Int32, _, _))
-            ) && let Some((_, relation, operands)) = condition.written_comparison_operands()
+            if let Some((MachineIntegerType::Int32, relation, operands)) =
+                condition.producer_view().comparison()
                 && let Some(reduced) =
                     super::reduce_known_int32_match_comparison(relation, operands) =>
         {
@@ -848,9 +846,8 @@ pub(crate) fn known_bridge_leaf(
             algebraic_arm(a.old_form(), b.old_form(), available)
                 || algebraic_arm(b.old_form(), a.old_form(), available)
         }
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::AlgebraicEqual(a, b), _)) =
-                condition_source_0.old_condition() =>
+        Proposition::ConditionIs(field, true)
+            if let Some((a, b)) = field.written_algebraic_sides() =>
         {
             algebraic_arm(a, b, available) || algebraic_arm(b, a, available)
         }

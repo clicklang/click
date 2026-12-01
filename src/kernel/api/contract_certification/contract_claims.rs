@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::functions::bind_contract_exit_value;
 use crate::kernel::{BooleanOperandView, CompareRelation, KernelTermNode, MachineIntegerType};
 
 mod publication;
@@ -518,6 +519,31 @@ pub fn program_function_outcomes_definitionally_equal(
     }
 }
 
+fn retained_values_equal_for_memory_resolution(
+    left: &crate::kernel::ExecutionValue,
+    right: &crate::kernel::ExecutionValue,
+    assumptions: &PureFactContext,
+) -> bool {
+    if left.same_written_value(right) {
+        return true;
+    }
+    if let (Some((left_format, a)), Some((right_format, b))) =
+        (left.written_machine(), right.written_machine())
+    {
+        if left_format != right_format {
+            return false;
+        }
+        if left_format == MachineIntegerType::Int32 {
+            return crate::kernel::reasoning::int32_operand_values_equal_for_memory_resolution(
+                a,
+                b,
+                assumptions,
+            );
+        }
+    }
+    program_values_proven_equal_for_memory_resolution(&left.native(), &right.native(), assumptions)
+}
+
 /// Compares the observable program portion of two outcomes, leaving ghost
 /// resource representation to the definitional resource checks.
 pub fn program_function_outcomes_program_state_definitionally_equal(
@@ -536,15 +562,12 @@ pub fn program_function_outcomes_program_state_definitionally_equal(
                 state: right_state,
             },
         ) => {
-            program_values_proven_equal_for_memory_resolution(
-                &left_value.native(),
-                &right_value.native(),
-                assumptions,
-            ) && memories_definitionally_equal(
-                left_state.memory(),
-                right_state.memory(),
-                assumptions,
-            )
+            retained_values_equal_for_memory_resolution(left_value, right_value, assumptions)
+                && memories_definitionally_equal(
+                    left_state.memory(),
+                    right_state.memory(),
+                    assumptions,
+                )
         }
         _ => left == right,
     }
@@ -580,11 +603,7 @@ pub fn program_function_outcomes_program_state_equal_by_derivation(
         right_state.memory(),
         right_facts,
         assumptions,
-    ) && program_values_proven_equal_for_memory_resolution(
-        &left_value.native(),
-        &right_value.native(),
-        assumptions,
-    )
+    ) && retained_values_equal_for_memory_resolution(left_value, right_value, assumptions)
 }
 
 #[cfg(test)]
@@ -671,7 +690,7 @@ pub(crate) fn matching_recomputed_call_havoc_views(
                 value,
                 ..
             } if pointer.base.is_local_block()
-                || store_is_self_materialization(base, pointer, value.native()) =>
+                || store_is_self_materialization(base, pointer, value.value()) =>
             {
                 Some(base)
             }
@@ -691,25 +710,21 @@ pub(crate) fn matching_recomputed_call_havoc_views(
     fn store_is_self_materialization(
         base: &SharedMemory,
         pointer: &Address,
-        value: &ProgramValue,
+        value: &crate::kernel::ExecutionValue,
     ) -> bool {
-        let (ProgramValue::Int8(OldMachineTerm::MemoryLoad(load_memory, load_pointer, kind))
-        | ProgramValue::Int16(OldMachineTerm::MemoryLoad(load_memory, load_pointer, kind))
-        | ProgramValue::Int32(OldMachineTerm::MemoryLoad(load_memory, load_pointer, kind))
-        | ProgramValue::UInt8(OldMachineTerm::MemoryLoad(load_memory, load_pointer, kind))
-        | ProgramValue::UInt16(OldMachineTerm::MemoryLoad(load_memory, load_pointer, kind))
-        | ProgramValue::UInt32(OldMachineTerm::MemoryLoad(load_memory, load_pointer, kind))
-        | ProgramValue::Int64(OldMachineTerm::MemoryLoad(load_memory, load_pointer, kind))
-        | ProgramValue::UInt64(OldMachineTerm::MemoryLoad(load_memory, load_pointer, kind))) =
-            value
-        else {
+        let Some((format, operand)) = value.written_machine() else {
             return false;
         };
-        // Storing a read back is a no-op only when it is the cell's own read:
-        // a narrower or differently signed read changes the cell.
-        load_pointer.as_ref() == pointer
-            && kind.reads_value(value)
-            && intern_memory_ref(load_memory.memory()).arena_id() == base.arena_id()
+        if format.format().bits() > 64 {
+            return false;
+        }
+        let Some((point, load_pointer, kind)) = operand.written_read_point() else {
+            return false;
+        };
+        // Storing a read back is a no-op only for the same cell and read kind.
+        &load_pointer == pointer
+            && LoadKind::of_type(format.program_type()) == Some(kind)
+            && intern_memory_ref(point.memory()).arena_id() == base.arena_id()
     }
     fn match_inner(
         left: &SymbolicMemory,
@@ -794,9 +809,9 @@ pub(crate) fn matching_recomputed_call_havoc_views(
                     left_pointer,
                     right_pointer,
                     assumptions,
-                ) && program_values_proven_equal_for_memory_resolution(
-                    left_value.native(),
-                    right_value.native(),
+                ) && retained_values_equal_for_memory_resolution(
+                    left_value.value(),
+                    right_value.value(),
                     assumptions,
                 ) && match_inner(left_base, right_base, assumptions, views)
             }
@@ -988,7 +1003,7 @@ fn memory_cells_definitionally_contained(
 ) -> bool {
     for (source_pointer, source_value) in source
         .cells
-        .iter()
+        .retained_iter()
         .filter(|(pointer, _)| !local_block_no_pointer_can_reach(&pointer.base))
     {
         // A cell the target holds under the same spelling is the match. One
@@ -996,19 +1011,15 @@ fn memory_cells_definitionally_contained(
         // source has cached, which is the target's own value there whatever
         // else the target caches. Only then is the cell looked for under
         // another spelling, which asks an equality of every target cell.
-        let equal = if let Some(target_value) = target.cells.get(source_pointer) {
-            program_values_proven_equal_for_memory_resolution(
-                source_value,
-                &target_value,
-                assumptions,
-            )
+        let equal = if let Some(target_value) = target.cells.get_retained(source_pointer) {
+            retained_values_equal_for_memory_resolution(source_value, &target_value, assumptions)
         } else if materialized_load_is_unchanged(source_value, target, source_pointer, assumptions)
         {
             true
         } else {
             target
                 .cells
-                .iter()
+                .retained_iter()
                 .find(|(target_pointer, _)| {
                     pointers_proven_equal_for_memory_resolution(
                         source_pointer,
@@ -1017,7 +1028,7 @@ fn memory_cells_definitionally_contained(
                     )
                 })
                 .is_some_and(|(_, target_value)| {
-                    program_values_proven_equal_for_memory_resolution(
+                    retained_values_equal_for_memory_resolution(
                         source_value,
                         target_value,
                         assumptions,
@@ -1045,14 +1056,14 @@ fn memory_cells_definitionally_contained(
                     )
             });
         let equal = if let Some((_, target_value)) = matching {
-            program_values_proven_equal_for_memory_resolution(
-                source_value.native(),
-                target_value.native(),
+            retained_values_equal_for_memory_resolution(
+                source_value.value(),
+                target_value.value(),
                 assumptions,
             )
         } else {
             materialized_load_is_unchanged(
-                source_value.native(),
+                source_value.value(),
                 target,
                 source_pointer,
                 assumptions,
@@ -1066,7 +1077,7 @@ fn memory_cells_definitionally_contained(
 }
 
 fn materialized_load_is_unchanged(
-    value: &ProgramValue,
+    value: &crate::kernel::ExecutionValue,
     symbolic_memory: &SymbolicMemory,
     pointer: &Address,
     assumptions: &PureFactContext,
@@ -1080,37 +1091,49 @@ fn materialized_load_is_unchanged(
         }
         _ => None,
     };
-    let load = match value {
-        crate::kernel::integer64_c_value!(bits) => load_of(bits),
-        // Object and function pointers share the exact structural descriptor;
-        // the remaining branches adapt legacy registered names and offsets.
-        ProgramValue::Pointer(pointer_value)
-            if pointer_value.address().as_loaded_value().is_some() =>
-        {
-            crate::kernel::equality_graph::logical_pointer_read_term(pointer_value.address())
+    let (load, expected_kind) = if let Some((format, operand)) = value.written_machine() {
+        if format.format().bits() > 64 {
+            return false;
         }
-        ProgramValue::Pointer(pointer_value) => match &**pointer_value.address() {
-            AddressParts {
-                base: AddressBase::FunctionSymbolic(variable),
-                offset,
-                ..
-            } if matches!(offset.view(), OffsetView::Constant(0))
-                && matches!(
-                    pointer_value.program_type(),
-                    ProgramType::FunctionPointer(_)
-                ) =>
-            {
-                load_of(&OldMachineTerm::Variable(*variable))
+        let load = if let Some((point, address, kind)) = operand.written_read_point() {
+            Some(OldMachineTerm::read_named(point.clone(), address, kind))
+        } else {
+            operand
+                .variable()
+                .and_then(|v| load_of(&OldMachineTerm::Variable(*v)))
+        };
+        (load, LoadKind::of_type(format.program_type()))
+    } else {
+        let load = match value.pointer().filter(|pointer| !pointer.is_wide()) {
+            // Object and function pointers share the exact structural descriptor;
+            // the remaining branches adapt legacy registered names and offsets.
+            Some(pointer_value) if pointer_value.address().as_loaded_value().is_some() => {
+                crate::kernel::equality_graph::logical_pointer_read_term(pointer_value.address())
             }
-            AddressParts { offset, .. } => match offset.view() {
-                OffsetView::Int32Scaled { index: bits, .. } => bits
-                    .operand_view()
-                    .read_source()
-                    .and_then(|leaf| load_of(&leaf)),
-                _ => return false,
+            Some(pointer_value) => match &**pointer_value.address() {
+                AddressParts {
+                    base: AddressBase::FunctionSymbolic(variable),
+                    offset,
+                    ..
+                } if matches!(offset.view(), OffsetView::Constant(0))
+                    && matches!(
+                        pointer_value.program_type(),
+                        ProgramType::FunctionPointer(_)
+                    ) =>
+                {
+                    load_of(&OldMachineTerm::Variable(*variable))
+                }
+                AddressParts { offset, .. } => match offset.view() {
+                    OffsetView::Int32Scaled { index: bits, .. } => bits
+                        .operand_view()
+                        .read_source()
+                        .and_then(|leaf| load_of(&leaf)),
+                    _ => return false,
+                },
             },
-        },
-        _ => return false,
+            _ => return false,
+        };
+        (load, Some(LoadKind::Int32))
     };
     // The cell is the read only when it is a read of the cell's own kind: a
     // narrower or differently signed load stored in it holds another value
@@ -1122,7 +1145,7 @@ fn materialized_load_is_unchanged(
         return false;
     };
     let kind = *kind;
-    if !kind.reads_value(value) {
+    if Some(kind) != expected_kind {
         return false;
     }
     let right = crate::kernel::OldMachineTerm::read_named(
@@ -1496,7 +1519,9 @@ fn prepare_closing_path(
     let (value, raw_exit_state, exceptional) = match &adopted_outcome {
         FunctionOutcome::Return { value, state } => (value, state, false),
         FunctionOutcome::Throw { value, state }
-            if function.exceptional_signature().permits(&value.native()) =>
+            if function
+                .exceptional_signature()
+                .permits(value.program_type()) =>
         {
             (value, state, true)
         }
@@ -1617,7 +1642,7 @@ fn prepare_closing_path(
             &mut post_state,
             CONTRACT_EXCEPTION,
             value,
-            value.native().program_type(),
+            value.program_type(),
         );
     } else if function.return_type() != ProgramType::Void {
         bind_contract_exit_value(
@@ -2290,25 +2315,6 @@ fn contract_view_of_entry(
     entry_state
 }
 
-/// Bind the checked exit value without crossing a native representation.
-/// These are the same unqualified local rules used by the contract view before.
-fn bind_contract_exit_value(
-    state: &mut ExecutionState,
-    name: crate::kernel::BindingName,
-    value: &StoredExecutionValue,
-    ty: ProgramType,
-) {
-    state.locals.set_retained_typed_with_all_qualifiers(
-        name,
-        value.clone(),
-        ty,
-        false,
-        false,
-        false,
-        false,
-    );
-}
-
 /// Failure to prepare the goal for a declared postcondition at an outcome.
 #[derive(Debug)]
 pub(crate) enum EnsureGoalRefusal {
@@ -2595,7 +2601,7 @@ fn exceptional_goals_at_entry(
         &mut post_state,
         CONTRACT_EXCEPTION,
         value,
-        value.native().program_type(),
+        value.program_type(),
     );
     let lowering_assumptions = assumptions
         .clone()
@@ -3361,6 +3367,43 @@ mod materialized_function_load_tests {
     }
 
     #[test]
+    fn materialized_scalar_read_uses_its_selected_point_and_kind_without_export() {
+        use crate::kernel::{ExecutionValue, KernelTermExport, VerificationSession};
+
+        let _session = VerificationSession::enter();
+        let address = Address::new("retained-cell".into(), AddressOffset::constant(0));
+        let memory = SymbolicMemory::new().with_block("retained-cell", 4);
+        let point = ProgramPoint::at(&crate::kernel::intern_memory(memory.clone()));
+        let read = |kind| {
+            KernelTerm::scalar_read_descriptor(MachineIntegerType::Int32, &point, &address, kind)
+                .unwrap()
+        };
+        let selected = read(LoadKind::Int32);
+        let narrow = read(LoadKind::UInt8);
+        let changed = memory
+            .clone()
+            .store(address.clone(), crate::kernel::int32(73));
+        let facts = PureFactContext::new();
+        let exports = KernelTermExport::machine_export_count();
+        let value = ExecutionValue::Shared(selected.clone());
+        assert!(materialized_load_is_unchanged(
+            &value, &memory, &address, &facts
+        ));
+        assert!(!materialized_load_is_unchanged(
+            &value, &changed, &address, &facts
+        ));
+        assert!(!materialized_load_is_unchanged(
+            &ExecutionValue::Shared(narrow.clone()),
+            &memory,
+            &address,
+            &facts
+        ));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!selected.has_cached_machine_leaf());
+        assert!(!narrow.has_cached_machine_leaf());
+    }
+
+    #[test]
     fn canonical_function_pointer_cache_preserves_memory() {
         let address = Address::new("callback-cache".into(), AddressOffset::constant(0));
         let memory = SymbolicMemory::new().with_block("callback-cache", 16);
@@ -3372,7 +3415,10 @@ mod materialized_function_load_tests {
         );
         let facts = PureFactContext::new();
         assert!(materialized_load_is_unchanged(
-            &value, &memory, &address, &facts
+            &value.clone().into(),
+            &memory,
+            &address,
+            &facts
         ));
         let cached = memory.clone().store(address.clone(), value);
         assert!(memories_definitionally_equal(&memory, &cached, &facts));
@@ -3391,21 +3437,27 @@ mod materialized_function_load_tests {
                 .unwrap(),
         );
         assert!(!materialized_load_is_unchanged(
-            &value,
+            &value.clone().into(),
             &memory,
             &address.offset_by_bytes(8),
             &facts
         ));
         let narrow = callback_load(&memory, &address, LoadKind::UInt8);
         assert!(!materialized_load_is_unchanged(
-            &narrow, &memory, &address, &facts
+            &narrow.clone().into(),
+            &memory,
+            &address,
+            &facts
         ));
         let arbitrary = ProgramValue::typed_pointer(
             Address::symbolic_function(Variable(97_555_001)),
             ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED),
         );
         assert!(!materialized_load_is_unchanged(
-            &arbitrary, &memory, &address, &facts
+            &arbitrary.clone().into(),
+            &memory,
+            &address,
+            &facts
         ));
         let ProgramValue::Pointer(pointer_value) = value else {
             unreachable!()
@@ -3415,7 +3467,10 @@ mod materialized_function_load_tests {
             pointer_value.program_type(),
         );
         assert!(!materialized_load_is_unchanged(
-            &displaced, &memory, &address, &facts
+            &displaced.clone().into(),
+            &memory,
+            &address,
+            &facts
         ));
         let changed = memory.clone().store(address.clone(), arbitrary);
         let original = callback_load(
@@ -3425,7 +3480,10 @@ mod materialized_function_load_tests {
                 .unwrap(),
         );
         assert!(!materialized_load_is_unchanged(
-            &original, &changed, &address, &facts
+            &original.clone().into(),
+            &changed,
+            &address,
+            &facts
         ));
     }
 }
@@ -3629,6 +3687,111 @@ mod retained_contract_input_tests {
             panic!("contract result binding")
         };
         value.clone()
+    }
+
+    #[test]
+    fn exceptional_claims_bind_the_selected_throw_without_exporting_it() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new();
+        let assumptions = PureFactContext::new();
+        let function = program_function(
+            ProgramType::Void,
+            "throw_word",
+            vec![],
+            ProgramStatement::Throw(crate::kernel::program_expression::int32_literal(1)),
+        )
+        .with_int32_exceptional_outcome()
+        .with_exceptional_ensures(vec![SpecProposition::Predicate {
+            name: "thrown_word".into(),
+            arguments: vec![crate::kernel::SpecPredicateArgument::Value(
+                SpecExpression::ProgramExpression(crate::kernel::program_expression::variable(
+                    CONTRACT_EXCEPTION,
+                )),
+            )],
+            resource_state_dependent: false,
+        }]);
+        let execution = crate::kernel::prove_symbolic_program_function_execution_paths(
+            state.clone(),
+            function.clone(),
+            vec![],
+            assumptions.clone(),
+        );
+        let [path] = execution.paths() else {
+            panic!("one throw path")
+        };
+        let root = KernelTerm::machine_binary_shared(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            [Variable(996811), Variable(996812)]
+                .map(|v| KernelTerm::variable(KernelType::Program(ProgramType::Int32), v)),
+        );
+        let thrown = FunctionOutcome::Throw {
+            value: ExecutionValue::Shared(root.clone()).into(),
+            state: Box::new(state.clone()),
+        };
+        let exports = KernelTermExport::machine_export_count();
+        let prepared = prepare_function_claim_path(
+            &function,
+            path,
+            vec![],
+            false,
+            false,
+            None,
+            false,
+            None,
+            Some(&thrown),
+        )
+        .unwrap();
+        let post = prepared.post_state.unwrap();
+        let Some(LocalBinding::Object {
+            value,
+            program_type,
+            ..
+        }) = post.locals.binding(CONTRACT_EXCEPTION)
+        else {
+            panic!("exception binding")
+        };
+        assert_eq!(*program_type, ProgramType::Int32);
+        assert_eq!(value.shared(), Some(&root));
+        let goals = program_function_exceptional_ensure_goals(
+            &function,
+            0,
+            &state,
+            &[],
+            &thrown,
+            &assumptions,
+        )
+        .unwrap();
+        assert_eq!(goals.len(), 1);
+        assert_eq!(
+            goals[0].target(),
+            &FunctionContractClaimTarget::ExceptionalEnsureProposition(0)
+        );
+        let Proposition::Predicate { arguments, .. } = goals[0].proposition() else {
+            panic!("exception predicate")
+        };
+        let [Term::ExecutionState(_), Term::ProgramValue(argument)] = arguments.as_slice() else {
+            panic!("exception predicate argument")
+        };
+        assert_eq!(argument.root(), Some(&root));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
+
+        let returning = FunctionOutcome::Return {
+            value: value.clone(),
+            state: Box::new(state.clone()),
+        };
+        assert!(matches!(
+            program_function_exceptional_ensure_goals(
+                &function,
+                0,
+                &state,
+                &[],
+                &returning,
+                &assumptions
+            ),
+            Err(EnsureGoalRefusal::ExpectedThrow)
+        ));
     }
 
     #[test]

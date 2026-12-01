@@ -519,13 +519,12 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
     } = options;
     let integer_values = integer_values.unwrap_or(&no_integer_values);
     let obligation_assumptions = obligation_assumptions.unwrap_or(assumptions);
-    let native_result = fixed_state.native_result();
     let states = FixedStateLowering::for_proposition(
         proposition,
         contract_environment,
         fixed_state.pre_state,
         fixed_state.state,
-        native_result.as_deref(),
+        fixed_state.result,
     );
     let spec = crate::surface::lowering::elaborate_fixed_state_proposition_with_algebraic_and_integer_values(
         proposition,
@@ -537,7 +536,7 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
         states.current_values,
         algebraic_values.cloned().unwrap_or_default(),
         integer_values,
-        native_result.as_deref(),
+        fixed_state.result,
         fixed_state.recorded_states,
         spec_definitions,
         opaque_click_functions.cloned().unwrap_or_default(),
@@ -707,13 +706,12 @@ pub(in crate::surface) fn capture_fixed_state_retained_expression_with_guards(
     let symbolic_load_assumptions =
         (!click_function_calls.is_empty()).then(|| assumptions.clone().keep_spec_loads_symbolic());
     let assumptions = symbolic_load_assumptions.as_ref().unwrap_or(assumptions);
-    let native_result = fixed_state.native_result();
     let states = FixedStateLowering::for_expression_values(
         expression,
         contract_environment,
         fixed_state.pre_state,
         fixed_state.state,
-        native_result.as_deref(),
+        fixed_state.result,
     );
     let spec = crate::surface::lowering::elaborate_fixed_state_expression_with_algebraic_and_integer_values(
         expression,
@@ -723,7 +721,7 @@ pub(in crate::surface) fn capture_fixed_state_retained_expression_with_guards(
         states.current_values,
         algebraic_values,
         integer_values,
-        native_result.as_deref(),
+        fixed_state.result,
         fixed_state.recorded_states,
         spec_definitions,
         opaque_click_functions.clone(),
@@ -792,13 +790,12 @@ pub(in crate::surface::proof) fn capture_fixed_state_integer_expression_with_gua
     spec_definitions: SpecDefinitions<'_>,
     algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
 ) -> Result<(crate::kernel::IntegerTerm, Vec<Proposition>), String> {
-    let native_result = fixed_state.native_result();
     let states = FixedStateLowering::for_expression(
         expression,
         contract_environment,
         fixed_state.pre_state,
         fixed_state.state,
-        native_result.as_deref(),
+        fixed_state.result,
     );
     let spec =
         crate::surface::lowering::elaborate_fixed_state_integer_expression_with_integer_values(
@@ -809,7 +806,7 @@ pub(in crate::surface::proof) fn capture_fixed_state_integer_expression_with_gua
             states.current_values,
             integer_values,
             algebraic_values,
-            native_result.as_deref(),
+            fixed_state.result,
             fixed_state.recorded_states,
             spec_definitions,
             BTreeSet::new(),
@@ -882,13 +879,12 @@ pub(in crate::surface) fn capture_fixed_state_algebraic_expression_with_values(
     fixed_state: FixedStateFrame<'_>,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<SpecAlgebraicExpression, String> {
-    let native_result = fixed_state.native_result();
     let states = FixedStateLowering::for_expression_values(
         expression,
         contract_environment,
         fixed_state.pre_state,
         fixed_state.state,
-        native_result.as_deref(),
+        fixed_state.result,
     );
     crate::surface::lowering::elaborate_fixed_state_algebraic_expression(
         expression,
@@ -898,7 +894,7 @@ pub(in crate::surface) fn capture_fixed_state_algebraic_expression_with_values(
         states.current_values,
         algebraic_values,
         integer_values,
-        native_result.as_deref(),
+        fixed_state.result,
         fixed_state.recorded_states,
         spec_definitions,
         BTreeSet::new(),
@@ -971,7 +967,7 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
         contract_environment,
         pre_state,
         state,
-        result,
+        result.map(FixedStateResult::Native),
     );
     match ty {
         crate::kernel::ResourceFieldType::Program(expected) => {
@@ -981,7 +977,7 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
                 &states.entry_state,
                 states.entry_values,
                 states.current_values,
-                result,
+                result.map(FixedStateResult::Native),
                 retained_states,
                 spec_definitions,
                 BTreeSet::new(),
@@ -1036,7 +1032,7 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
                 states.current_values,
                 BTreeMap::new(),
                 &PersistentBinderMap::default(),
-                result,
+                result.map(FixedStateResult::Native),
                 retained_states,
                 spec_definitions,
                 BTreeSet::new(),
@@ -1073,7 +1069,7 @@ pub(in crate::surface) fn evaluate_program_expression_through_kernel(
         assumptions,
         contract_environment,
         state,
-        result,
+        result.map(FixedStateResult::Native),
         false,
         None,
     )
@@ -1087,7 +1083,7 @@ pub(in crate::surface) fn evaluate_resource_fragment_through_kernel(
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
     state: &ExecutionState,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
 ) -> Result<ProgramValue, String> {
     evaluate_program_expression_with_binding_policy(
         expression,
@@ -1107,7 +1103,7 @@ pub(in crate::surface) fn evaluate_resource_argument_through_kernel(
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
     state: &ExecutionState,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
 ) -> Result<ProgramValue, ClickError> {
     // Most resource fragments already carry their resolved C spelling.
     // Retain the source expression only where its `program::result` distinction
@@ -1138,7 +1134,7 @@ fn evaluate_program_expression_with_binding_policy(
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
     state: &ExecutionState,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
     logical_arguments: bool,
     original: Option<&SyntaxTerm>,
 ) -> Result<ProgramValue, ClickError> {
@@ -1347,7 +1343,7 @@ impl FixedStateLowering {
         contract_environment: ContractEnvironment<'_>,
         pre_state: &ExecutionState,
         state: &ExecutionState,
-        result: Option<&ProgramValue>,
+        result: Option<FixedStateResult<'_>>,
     ) -> Self {
         Self::for_names(
             crate::surface::lowering::contract_expression_referenced_bindings(expression),
@@ -1366,7 +1362,7 @@ impl FixedStateLowering {
         contract_environment: ContractEnvironment<'_>,
         pre_state: &ExecutionState,
         state: &ExecutionState,
-        result: Option<&ProgramValue>,
+        result: Option<FixedStateResult<'_>>,
     ) -> Self {
         Self::for_names(
             crate::surface::lowering::contract_expression_referenced_bindings(expression),
@@ -1383,7 +1379,7 @@ impl FixedStateLowering {
         contract_environment: ContractEnvironment<'_>,
         pre_state: &ExecutionState,
         state: &ExecutionState,
-        result: Option<&ProgramValue>,
+        result: Option<FixedStateResult<'_>>,
     ) -> Self {
         let mut names = BTreeSet::new();
         crate::surface::lowering::collect_click_proposition_referenced_bindings(
@@ -1402,7 +1398,7 @@ impl FixedStateLowering {
         contract_environment: ContractEnvironment<'_>,
         pre_state: &ExecutionState,
         state: &ExecutionState,
-        result: Option<&ProgramValue>,
+        result: Option<FixedStateResult<'_>>,
         preserve_place_bindings: bool,
     ) -> Self {
         let mut entry_state = pre_state.clone();
@@ -1483,8 +1479,10 @@ impl FixedStateLowering {
             }
         }
         if let Some(result) = result {
-            lowering_state =
-                lowering_state.with_local(crate::kernel::CONTRACT_RESULT, result.clone());
+            lowering_state = lowering_state.with_retained_local(
+                crate::kernel::CONTRACT_RESULT,
+                result.to_stored().into_value(),
+            );
         }
         Self {
             entry_state,

@@ -5028,7 +5028,7 @@ fn volatile_read_event_results_raise_and_lower_exactly() {
                     SourcePathStep::ReadEvent(event)
                 ]))
                 .unwrap(),
-            *value
+            value.clone().into()
         );
         let expected = match value {
             ProgramValue::Int32(term) => Proposition::condition_is(
@@ -5075,7 +5075,7 @@ fn volatile_read_event_results_follow_state_branches() {
         joined
             .region_result_value(&CodeRegionRef::Region(3))
             .unwrap(),
-        next
+        next.clone().into()
     );
     assert!(joined.read_event_naming_value(&old).is_none());
     right.record_read_event_values(3, std::iter::once(&old));
@@ -5100,13 +5100,13 @@ fn volatile_read_event_results_follow_state_branches() {
     );
     assert_eq!(
         left.region_result_value(&CodeRegionRef::Region(3)).unwrap(),
-        next
+        next.clone().into()
     );
     assert_eq!(
         ancestor
             .region_result_value(&CodeRegionRef::Region(3))
             .unwrap(),
-        old
+        old.clone().into()
     );
 }
 
@@ -8443,7 +8443,9 @@ fn narrow_symbolic_comparisons_keep_their_existing_normal_forms() {
 fn pthread_handle_words_use_c_names_and_retained_states() {
     use crate::kernel::{KernelTermImport, ThreadHandleId};
     let _session = crate::kernel::VerificationSession::enter();
-    let native = OldMachineTerm::ThreadHandle(ThreadHandleId(1008820));
+    let native = crate::kernel::KernelTerm::thread_handle(ThreadHandleId(1008820))
+        .retained_machine_leaf()
+        .unwrap();
     let root = KernelTermImport::default().machine(MachineIntegerType::UInt64, &native);
     let saved = ExecutionState::new().with_local("h", ProgramValue::UInt64(native));
     let now = saved.clone().with_local(

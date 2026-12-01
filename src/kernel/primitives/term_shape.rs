@@ -61,7 +61,7 @@ impl OldMachineTerm {
     /// for every other variant.
     pub(crate) fn as_binary(&self) -> Option<(BitvectorBinaryOp, &Self, &Self)> {
         match self {
-            Self::ThreadHandle(_) | Self::PureApplicationCount(_) => None,
+            Self::SharedLeaf(_) | Self::PureApplicationCount(_) => None,
             Self::Binary {
                 format,
                 op,
@@ -101,7 +101,7 @@ impl OldMachineTerm {
     /// conversion, or `None` for every other variant.
     pub(crate) fn as_unary(&self) -> Option<(BitvectorUnaryOp, &Self)> {
         match self {
-            Self::ThreadHandle(_) | Self::PureApplicationCount(_) => None,
+            Self::SharedLeaf(_) | Self::PureApplicationCount(_) => None,
             Self::Unary {
                 format,
                 op,
@@ -400,6 +400,17 @@ impl OldConditionTerm {
 }
 
 impl CompareRelation {
+    /// The same comparison with its operands exchanged.
+    pub(in crate::kernel) fn mirrored(self) -> Self {
+        match self {
+            Self::Equal => Self::Equal,
+            Self::LessThan => Self::GreaterThan,
+            Self::LessEqual => Self::GreaterEqual,
+            Self::GreaterThan => Self::LessThan,
+            Self::GreaterEqual => Self::LessEqual,
+        }
+    }
+
     pub(crate) fn holds<T: Ord>(self, left: T, right: T) -> bool {
         match self {
             Self::LessThan => left < right,

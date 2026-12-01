@@ -500,7 +500,7 @@ fn fixed_contract_result_is_separate_from_lexical_result_in_old_states() {
         &state,
         ProgramValueBindings::from([("result".into(), int32(3))]),
         ProgramValueBindings::from([("result".into(), int32(7))]),
-        Some(&result),
+        Some(FixedStateResult::Native(&result)),
         &retained_states,
         SpecDefinitions::new(&predicates, &functions),
         BTreeSet::new(),

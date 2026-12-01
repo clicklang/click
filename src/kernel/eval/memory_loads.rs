@@ -3142,12 +3142,12 @@ thread_local! {
     /// current function's effect states never connect to.
     static LOAD_ORIGIN_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static LOAD_VARIABLE_CACHE: std::cell::RefCell<
-        std::collections::HashMap<OldMachineTerm, (Variable, OldMachineTerm)>,
+        std::collections::HashMap<(Load, LoadKind), Variable>,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
     // The flag retains whether version selection used an observed width.
     // Such hits need no second metadata lookup; widening clears this cache.
     static SCALAR_READ_IDENTITY_CACHE: std::cell::RefCell<
-        std::collections::HashMap<OldMachineTerm, (ScalarReadComparisonIdentity, bool)>,
+        std::collections::HashMap<(Load, LoadKind), (ScalarReadComparisonIdentity, bool)>,
     > = Default::default();
     static TERM_CACHE: std::cell::RefCell<
         std::collections::HashMap<OldMachineTerm, OldMachineTerm>,
@@ -3218,7 +3218,7 @@ pub(crate) fn capture_load_variable_registry() -> LoadRegistryState {
 
 pub(crate) fn restore_load_variable_registry(state: &LoadRegistryState) {
     crate::kernel::proof::fact_keys::clear_state_operand_keys();
-    STORED_POINTER_BLOCKS.with(|cache| cache.borrow_mut().clear());
+    clear_load_canonicalization_caches();
     POINTER_READ_OBSERVATIONS
         .with(|registry| *registry.borrow_mut() = state.pointer_observations.clone());
     WIDE_LOAD_OBSERVATIONS
@@ -3236,10 +3236,7 @@ pub(crate) fn restore_load_variable_registry(state: &LoadRegistryState) {
 
 pub(crate) fn clear_load_variable_registry() {
     crate::kernel::proof::fact_keys::clear_state_operand_keys();
-    crate::kernel::proof::term_rewrite::clear_arithmetic_comparison_cache();
-    COMPARISON_FORMS.with(|cache| cache.borrow_mut().clear());
-    STORED_POINTER_BLOCKS.with(|cache| cache.borrow_mut().clear());
-    MEMORY_SHOWN_CELLS.with(|cache| cache.borrow_mut().clear());
+    clear_load_canonicalization_caches();
     POINTER_READ_OBSERVATIONS.with(|registry| registry.borrow_mut().clear());
     WIDE_LOAD_OBSERVATIONS.with(|registry| registry.borrow_mut().clear());
     crate::kernel::equality_graph::clear_logical_pointer_reads();
@@ -5008,6 +5005,17 @@ pub(crate) fn canonical_machine_condition(
     )
 }
 
+fn canonical_float_condition(view: BooleanOperandView<'_>) -> Option<StoredConditionTerm> {
+    let predicate = view.float_predicate()?;
+    Some(
+        predicate.rebuild_written(
+            predicate
+                .operands()
+                .map(|operand| canonical_term(operand.written_operand().expect("float operand"))),
+        ),
+    )
+}
+
 /// The canonical form for a condition: every operand takes its
 /// [`canonical_term`] form, so terms that are equal by definition compare
 /// identically. The comparison direction of the canonical model for
@@ -5021,16 +5029,12 @@ pub(crate) fn canonical_condition(view: BooleanOperandView<'_>) -> StoredConditi
             BooleanOperandView::Shared(_) => view.stored_field(),
         };
     }
-    if let Some(canonical) = canonical_machine_condition(view) {
+    if let Some(canonical) =
+        canonical_machine_condition(view).or_else(|| canonical_float_condition(view))
+    {
         return canonical;
     }
     StoredConditionTerm::from_native_input(match view.native().as_ref() {
-        OldConditionTerm::Float32(float_condition) => {
-            OldConditionTerm::Float32(float_condition.map_bitvector_terms(canonical_term))
-        }
-        OldConditionTerm::Float64(float_condition) => {
-            OldConditionTerm::Float64(float_condition.map_bitvector_terms(canonical_term))
-        }
         OldConditionTerm::AddressOffsetEqual(left, right) => OldConditionTerm::AddressOffsetEqual(
             Box::new(canonical_offset_term(left)),
             Box::new(canonical_offset_term(right)),
@@ -5053,7 +5057,10 @@ pub(crate) fn canonical_condition_fact(fact: &Proposition) -> Proposition {
         return fact.clone();
     }
     use crate::kernel::{PointerEquality, StoredConditionTerm};
-    if let Some(canonical) = canonical_machine_condition(condition.producer_view()) {
+    let view = condition.producer_view();
+    if let Some(canonical) =
+        canonical_machine_condition(view).or_else(|| canonical_float_condition(view))
+    {
         return Proposition::condition_is(canonical, *value);
     }
     // Canonicalize the written displacements, keeping the producer's block
@@ -5114,11 +5121,7 @@ fn select_scalar_reads_impl(
             argument_count: usize,
         },
         RebuildConditionBinary(BitvectorComparisonOp),
-        RebuildFloatCondition {
-            is_float64: bool,
-            condition: FloatCondition,
-            term_count: usize,
-        },
+        RebuildFloatCondition(FloatCondition<FloatOperandView<'a>>, usize),
         RebuildAddressOffsetEqual,
         RebuildAddressEqual {
             left_block: AddressBase,
@@ -5148,7 +5151,7 @@ fn select_scalar_reads_impl(
                     };
                 }
                 match term {
-                    OldMachineTerm::ThreadHandle(_) => term_results.push(term.clone()),
+                    OldMachineTerm::SharedLeaf(_) => term_results.push(term.clone()),
                     bits32_constant!(_)
                     | int64_constant!(_)
                     | uint64_constant!(_)
@@ -5230,47 +5233,15 @@ fn select_scalar_reads_impl(
                 tasks.push(Task::VisitTerm(right));
                 tasks.push(Task::VisitTerm(left));
             }
+            Task::VisitCondition(field)
+                if let Some(predicate) = field.producer_view().float_predicate() =>
+            {
+                tasks.push(Task::RebuildFloatCondition(predicate, term_results.len()));
+                tasks.extend(predicate.operands().rev().map(|operand| {
+                    Task::VisitTerm(operand.written_operand().expect("float operand"))
+                }));
+            }
             Task::VisitCondition(field) => match field.old_form() {
-                OldConditionTerm::Float32(float_condition) => {
-                    let term_count = match float_condition {
-                        FloatCondition::Comparison { .. } => 2,
-                        FloatCondition::Classification { .. } => 1,
-                    };
-                    tasks.push(Task::RebuildFloatCondition {
-                        is_float64: false,
-                        condition: float_condition.clone(),
-                        term_count,
-                    });
-                    match float_condition {
-                        FloatCondition::Comparison { left, right, .. } => {
-                            tasks.push(Task::VisitTerm(right));
-                            tasks.push(Task::VisitTerm(left));
-                        }
-                        FloatCondition::Classification { value, .. } => {
-                            tasks.push(Task::VisitTerm(value));
-                        }
-                    }
-                }
-                OldConditionTerm::Float64(float_condition) => {
-                    let term_count = match float_condition {
-                        FloatCondition::Comparison { .. } => 2,
-                        FloatCondition::Classification { .. } => 1,
-                    };
-                    tasks.push(Task::RebuildFloatCondition {
-                        is_float64: true,
-                        condition: float_condition.clone(),
-                        term_count,
-                    });
-                    match float_condition {
-                        FloatCondition::Comparison { left, right, .. } => {
-                            tasks.push(Task::VisitTerm(right));
-                            tasks.push(Task::VisitTerm(left));
-                        }
-                        FloatCondition::Classification { value, .. } => {
-                            tasks.push(Task::VisitTerm(value));
-                        }
-                    }
-                }
                 OldConditionTerm::AddressOffsetEqual(left, right) => {
                     tasks.push(Task::RebuildAddressOffsetEqual);
                     tasks.push(Task::VisitOffset(right));
@@ -5388,26 +5359,8 @@ fn select_scalar_reads_impl(
                     op.build_written([&left, &right].map(crate::kernel::MachineOperandView::Old)),
                 );
             }
-            Task::RebuildFloatCondition {
-                is_float64,
-                condition,
-                term_count,
-            } => {
-                let first = term_results.len() - term_count;
-                let mut index = first;
-                let rebuilt = condition.map_bitvector_terms(|_| {
-                    let term = term_results[index].clone();
-                    index += 1;
-                    term
-                });
-                term_results.truncate(first);
-                condition_results.push(crate::kernel::StoredConditionTerm::from_native_input(
-                    if is_float64 {
-                        OldConditionTerm::Float64(rebuilt)
-                    } else {
-                        OldConditionTerm::Float32(rebuilt)
-                    },
-                ));
+            Task::RebuildFloatCondition(predicate, first) => {
+                condition_results.push(predicate.rebuild_written(term_results.drain(first..)));
             }
             Task::RebuildAddressOffsetEqual => {
                 let right = offset_results.pop().expect("visited right pointer offset");
@@ -5499,7 +5452,7 @@ pub(in crate::kernel) fn operand_mentions_a_memory_load(
         return true;
     }
     if matches!(root.node(), KernelTermNode::FloatConvert { .. }) {
-        return common_float_conversion_mentions_load(root);
+        return shared_float_mentions_a_memory_load(root);
     }
     if let Some(leaf) = root.machine_conversion_leaf() {
         return term_mentions_a_memory_load(leaf);
@@ -5519,14 +5472,14 @@ pub(in crate::kernel) fn operand_mentions_a_memory_load(
             leaf.node(),
             KernelTermNode::Fold(_) | KernelTermNode::Match(_)
         ) || if matches!(leaf.node(), KernelTermNode::FloatConvert { .. }) {
-            common_float_conversion_mentions_load(leaf)
+            shared_float_mentions_a_memory_load(leaf)
         } else {
             term_mentions_a_memory_load(leaf.machine_conversion_leaf().expect("conversion leaf"))
         }
     })
 }
 
-fn common_float_conversion_mentions_load(root: &KernelTerm) -> bool {
+fn shared_float_mentions_a_memory_load(root: &KernelTerm) -> bool {
     let mut pending = vec![root];
     let mut seen = std::collections::HashSet::new();
     while let Some(term) = pending.pop() {
@@ -5546,12 +5499,27 @@ fn common_float_conversion_mentions_load(root: &KernelTerm) -> bool {
             KernelTermNode::FloatLiteral { .. }
             | KernelTermNode::MachineLiteral(_)
             | KernelTermNode::Variable(_) => {}
+            // Numeric casts can contain arbitrary machine expressions. Walk the
+            // arithmetic so opaque inputs nested inside it keep their written reads.
             KernelTermNode::FloatConvert { .. }
             | KernelTermNode::FloatNegate { .. }
-            | KernelTermNode::FloatBinary { .. } => pending.extend(term.children()),
+            | KernelTermNode::FloatBinary { .. }
+            | KernelTermNode::MachineBinary { .. }
+            | KernelTermNode::MachineUnary { .. }
+            | KernelTermNode::MachineCast { .. } => pending.extend(term.children()),
+            KernelTermNode::MachineIf { arguments } => {
+                if shared_condition_mentions_a_memory_load(&arguments[0]) {
+                    return true;
+                }
+                pending.extend(&arguments[1..]);
+            }
             _ => {
-                if let Some(view) = crate::kernel::FloatOperandView::from_shared(term) {
-                    if term_mentions_a_memory_load(view.old_form().expect("native float atom")) {
+                if let Some(view) = FloatOperandView::from_shared(term) {
+                    if view.old_form().is_none_or(term_mentions_a_memory_load) {
+                        return true;
+                    }
+                } else if let Some(input) = term.written_machine_input() {
+                    if term_mentions_a_memory_load(input) {
                         return true;
                     }
                 } else if operand_mentions_a_memory_load(crate::kernel::MachineOperandView::Shared(
@@ -5567,7 +5535,7 @@ fn common_float_conversion_mentions_load(root: &KernelTerm) -> bool {
 
 pub(in crate::kernel) fn term_mentions_a_memory_load(term: &OldMachineTerm) -> bool {
     match term {
-        OldMachineTerm::ThreadHandle(_) => false,
+        OldMachineTerm::SharedLeaf(_) => false,
         bits32_constant!(_)
         | OldMachineTerm::Variable(_)
         | int64_constant!(_)
@@ -5637,6 +5605,12 @@ fn guard_mentions_a_memory_load(view: BooleanOperandView<'_>) -> bool {
                 }
             });
         }
+        if let Some(predicate) = leaf.float_predicate() {
+            return predicate.operands().any(|operand| match operand {
+                FloatOperandView::Shared(root) => shared_float_mentions_a_memory_load(root),
+                FloatOperandView::Native(_, term) => term_mentions_a_memory_load(term),
+            });
+        }
         match leaf {
             BooleanOperandView::Native(written) => predicate_mentions_a_memory_load(written),
             BooleanOperandView::Shared(root) => match root.node() {
@@ -5670,13 +5644,6 @@ fn predicate_mentions_a_memory_load(condition: &OldConditionTerm) -> bool {
         crate::kernel::binary_bitvector_condition!(left, right) => {
             term_mentions_a_memory_load(left) || term_mentions_a_memory_load(right)
         }
-        OldConditionTerm::Float32(float_condition) | OldConditionTerm::Float64(float_condition) => {
-            let mut mentions = false;
-            float_condition.for_each_bitvector_term(|term| {
-                mentions |= term_mentions_a_memory_load(term);
-            });
-            mentions
-        }
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             offset_mentions_a_memory_load(left) || offset_mentions_a_memory_load(right)
         }
@@ -5684,6 +5651,7 @@ fn predicate_mentions_a_memory_load(condition: &OldConditionTerm) -> bool {
             offset_mentions_a_memory_load(&left.offset)
                 || offset_mentions_a_memory_load(&right.offset)
         }
+        _ => unreachable!("float predicates are inspected through their operands"),
     }
 }
 
@@ -6190,10 +6158,15 @@ fn record_wide_load_observation(term: &OldMachineTerm, variable: Variable) {
     WIDE_LOAD_OBSERVATIONS.with(|registry| {
         let mut registry = registry.borrow_mut();
         let key = (epoch, variable);
+        // Reuse only the same selection and written address. Equal load keys
+        // can name different producing sites or indexed-write derivations.
         if registry
             .get(&key)
-            .is_some_and(|(known_point, known_pointer)| {
-                *known_point == point && known_pointer == pointer.as_ref()
+            .is_some_and(|(known_point, known_address)| {
+                known_point.written_read_point() == point.written_read_point()
+                    && known_address
+                        .shared()
+                        .same_handle(pointer.address().shared())
             })
         {
             return;
@@ -6279,40 +6252,41 @@ pub(in crate::kernel) fn canonical_scalar_read(bits: &OldMachineTerm) -> OldMach
     let Some(descriptor) = ScalarReadDescriptor::from_term(bits) else {
         return bits.clone();
     };
+    let key = descriptor.lookup_key();
     if let Some((identity, typed)) =
-        SCALAR_READ_IDENTITY_CACHE.with(|cache| cache.borrow().get(bits).cloned())
+        SCALAR_READ_IDENTITY_CACHE.with(|cache| cache.borrow().get(&key).cloned())
     {
-        let OldMachineTerm::MemoryLoad(memory, pointer, kind) = identity.as_legacy_read() else {
-            unreachable!("cached scalar read identity");
-        };
         // Preserve master's intrinsic byte/halfword width on cache hits.
         if let Some(bytes) = descriptor.narrow_bytes() {
             scalar_reads::record_comparison_observation(&identity, descriptor.point(), Some(bytes));
-            read_observations::produced(identity.as_legacy_read(), bits);
-            return identity.written_at(descriptor.address());
+            return identity.publish(bits, descriptor.address());
         }
         // A conservative, untyped selection is not an observed access width.
         // Once a producer supplies the width, select its version with that
         // width instead of treating the earlier guess as an eight-byte load.
         if typed
-            || existing_read_access_width(memory.shared_memory(), pointer, *kind).is_some()
+            || existing_read_access_width(
+                identity.point.shared_memory(),
+                &identity.pointer,
+                identity.kind,
+            )
+            .is_some()
             || recorded_load_access_width(descriptor.memory(), descriptor.address()).is_none()
         {
-            read_observations::produced(identity.as_legacy_read(), bits);
-            return identity.written_at(descriptor.address());
+            return identity.publish(bits, descriptor.address());
         }
     }
     let (identity, observed_bytes) = scalar_reads::select_comparison_identity(descriptor);
     scalar_reads::record_comparison_observation(&identity, descriptor.point(), observed_bytes);
-    read_observations::produced(identity.as_legacy_read(), bits);
+    let output = identity.clone().publish(bits, descriptor.address());
     SCALAR_READ_IDENTITY_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if cache.len() >= 100_000 {
             cache.clear();
         }
-        cache.insert(bits.clone(), (identity.clone(), observed_bytes.is_some()));
+        cache.insert(key, (identity, observed_bytes.is_some()));
     });
-    identity.written_at(descriptor.address())
+    output
 }
 
 pub(crate) fn latest_scalar_read_observation(read: &OldMachineTerm) -> Option<OldMachineTerm> {
@@ -6326,35 +6300,35 @@ pub(crate) fn latest_scalar_read_observation(read: &OldMachineTerm) -> Option<Ol
 /// the difference is representational. The second return value is the form
 /// retained in the producer binding, exactly as registered under the name.
 pub(crate) fn load_variable_for_term(bits: &OldMachineTerm) -> Option<(Variable, OldMachineTerm)> {
-    let OldMachineTerm::MemoryLoad(..) = bits else {
+    let OldMachineTerm::MemoryLoad(_, cell, kind) = bits else {
         return None;
     };
+    let key = (cell.load().clone(), *kind);
     // Naming is deterministic per term, and callers ask per fact atom per
     // comparison; the version walk and canonicalization behind a cold call
     // are not free, so cache by term. Term hashing is cheap: embedded
     // states hash by interned identity.
-    if let Some(hit) = LOAD_VARIABLE_CACHE.with(|cache| cache.borrow().get(bits).cloned()) {
-        record_wide_load_observation(bits, hit.0);
-        return Some(hit);
-    }
-    crate::instrumentation::record_deterministic_work(1);
-    let (variable, _) = load_variable_for_term_uncached(bits)?;
-    // Naming may cross a cache-only state or project away unrelated cells.
-    // Its defining equation must retain the exact structural read registered
-    // under this name, rather than a second representation of that read.
-    // This does not resolve the read to a stored value or consult facts.
+    let cached = LOAD_VARIABLE_CACHE.with(|cache| cache.borrow().get(&key).copied());
+    let variable = if let Some(variable) = cached {
+        variable
+    } else {
+        crate::instrumentation::record_deterministic_work(1);
+        let (variable, _) = load_variable_for_term_uncached(bits)?;
+        LOAD_VARIABLE_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if cache.len() >= 100_000 {
+                cache.clear();
+            }
+            cache.insert(key, variable);
+        });
+        variable
+    };
+    // The registry owns the defining read. The live observation retains this
+    // producer's point even when another branch minted the same name.
     let defining_load = registered_load_term_for_variable(&variable)
         .expect("a minted load variable retains its structural read");
-    let computed = (variable, defining_load);
-    record_wide_load_observation(bits, computed.0);
-    LOAD_VARIABLE_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.len() >= 100_000 {
-            cache.clear();
-        }
-        cache.insert(bits.clone(), computed.clone());
-    });
-    Some(computed)
+    record_wide_load_observation(bits, variable);
+    Some((variable, defining_load))
 }
 
 fn has_selected_read_point(point: &ProgramPoint) -> bool {
@@ -6699,13 +6673,9 @@ pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
         ProgramType::Int64 => (LoadKind::Bits64, ProgramValue::Int64),
         ProgramType::UInt64 => (LoadKind::Bits64, ProgramValue::UInt64),
         _ if program_type.is_object_pointer() => {
-            let load = crate::kernel::OldMachineTerm::read_named(
-                read_point,
-                pointer.clone(),
-                LoadKind::Int32,
-            );
+            let key = (Load::at(read_point, pointer), LoadKind::Int32);
             return SCALAR_READ_IDENTITY_CACHE.with(|cache| {
-                let read = cache.borrow().get(&load)?.0.clone().written_at(pointer);
+                let read = cache.borrow().get(&key)?.0.clone().written_at(pointer);
                 Some(ProgramValue::Pointer(Pointer::from_read_at(
                     Address::loaded(&read).expect("cached pointer read descriptor"),
                     program_type,
@@ -6717,10 +6687,10 @@ pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
         }
         _ => return None,
     };
-    let load = crate::kernel::OldMachineTerm::read_named(read_point, pointer.clone(), kind);
+    let key = (Load::at(read_point, pointer), kind);
     crate::instrumentation::record_deterministic_work(1);
     SCALAR_READ_IDENTITY_CACHE
-        .with(|cache| cache.borrow().get(&load).cloned())
+        .with(|cache| cache.borrow().get(&key).cloned())
         .map(|(identity, _)| wrap(identity.written_at(pointer)))
 }
 
@@ -6941,6 +6911,50 @@ mod tests {
     }
 
     #[test]
+    fn restoring_wide_read_observations_recovers_each_producers_selection() {
+        for exact_first in [true, false] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let point = ExecutionState::new()
+                .begin_function_entry_memory()
+                .program_point();
+            let address = Address::symbolic(Variable(998847));
+            let read = |exact| {
+                let selected = if exact {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone().for_indexed_cell_read()
+                };
+                OldMachineTerm::read_named(selected, address.clone(), LoadKind::Bits64)
+            };
+            let selected = |name| {
+                let Some(OldMachineTerm::MemoryLoad(point, _, LoadKind::Bits64)) =
+                    latest_wide_load_observation(&name)
+                else {
+                    panic!("wide observation")
+                };
+                point.is_exact_read()
+            };
+            let empty = capture_load_variable_registry();
+            let (name, _) = load_variable_for_term(&read(exact_first)).unwrap();
+            assert_eq!(selected(name), exact_first);
+            let first = capture_load_variable_registry();
+            let (other, _) = load_variable_for_term(&read(!exact_first)).unwrap();
+            assert_eq!(other, name);
+            assert_eq!(selected(name), !exact_first);
+            let second = capture_load_variable_registry();
+            restore_load_variable_registry(&empty);
+            assert!(latest_wide_load_observation(&name).is_none());
+            let (fresh, _) = load_variable_for_term(&read(!exact_first)).unwrap();
+            assert_eq!(fresh, name);
+            assert_eq!(selected(fresh), !exact_first);
+            restore_load_variable_registry(&first);
+            assert_eq!(selected(name), exact_first);
+            restore_load_variable_registry(&second);
+            assert_eq!(selected(name), !exact_first);
+        }
+    }
+
+    #[test]
     fn exact_read_descriptors_and_comparison_identities_keep_distinct_roles() {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::new("read-api-target".into(), AddressOffset::constant(0));
@@ -6982,7 +6996,7 @@ mod tests {
         // the exact-state lowering migration. Its observation keeps the live
         // origin and access width, rather than treating that origin as identity.
         let legacy = canonical_scalar_read(&second);
-        assert_eq!(&legacy, second_identity.as_legacy_read());
+        assert_eq!(legacy, second_identity.into_legacy_read());
         let observation =
             scalar_read_observation(crate::kernel::MachineOperandView::Old(&legacy)).unwrap();
         assert_eq!(observation.origin, Some(ProgramPoint::at(&after)));
@@ -11472,6 +11486,111 @@ mod structural_read_connective_tests {
     }
 
     #[test]
+    fn stored_float_guards_select_prior_and_current_reads_without_reordering() {
+        let _session = VerificationSession::enter();
+        let address = Address::symbolic(Variable(989_040));
+        let entry = ExecutionState::new().begin_function_entry_memory();
+        let later = entry
+            .clone()
+            .with_memory(entry.memory().clone().with_block("other-float-cell", 8));
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let kind = format.load_kind();
+            let name = load_variable_for_cell(&entry.program_point(), &address, kind);
+            let prior = registered_load_term_for_variable(&name).unwrap();
+            let named = OldMachineTerm::Variable(name);
+            let current = scalar_read_for_exact_cell_at(
+                &later.program_point(),
+                &address,
+                kind,
+                format.program_type().byte_width(),
+            );
+            assert_ne!(prior, current);
+            let canonical_current = canonical_term(&current);
+            let [nan, negative_zero] = match format {
+                KernelFloatType::Float32 => [
+                    OldMachineTerm::uint32_constant(0x7fc01234),
+                    OldMachineTerm::uint32_constant(0x80000000),
+                ],
+                KernelFloatType::Float64 => [
+                    OldMachineTerm::uint64_constant(0x7ff8000000001234),
+                    OldMachineTerm::uint64_constant(0x8000000000000000),
+                ],
+            };
+            let operand = |term| KernelTermImport::for_exact_field_inputs().float(format, term);
+            let compare = |left, right| {
+                KernelTerm::float_compare(
+                    format,
+                    ComparisonOperator::LessThan,
+                    [operand(left), operand(right)],
+                )
+                .unwrap()
+            };
+            let classify = |value| {
+                KernelTerm::float_classify(format, FloatClassification::Nan, operand(value))
+                    .unwrap()
+            };
+            for (source, selected, canonical, mentions_load) in [
+                (
+                    compare(&named, &current),
+                    compare(&prior, &current),
+                    compare(&prior, &canonical_current),
+                    true,
+                ),
+                (
+                    compare(&nan, &named),
+                    compare(&nan, &prior),
+                    compare(&nan, &prior),
+                    false,
+                ),
+                (
+                    compare(&current, &negative_zero),
+                    compare(&current, &negative_zero),
+                    compare(&canonical_current, &negative_zero),
+                    true,
+                ),
+                (
+                    classify(&current),
+                    classify(&current),
+                    classify(&canonical_current),
+                    true,
+                ),
+                (classify(&nan), classify(&nan), classify(&nan), false),
+            ] {
+                assert_eq!(
+                    shared_condition_mentions_a_memory_load(&source),
+                    mentions_load
+                );
+                let guard = StoredConditionTerm::from_root(source.clone()).unwrap();
+                let nested = OldMachineTerm::If {
+                    condition: guard.clone(),
+                    then_term: Box::new(OldMachineTerm::constant(1)),
+                    else_term: Box::new(OldMachineTerm::constant(0)),
+                };
+                let OldMachineTerm::If { condition, .. } =
+                    select_graph_scalar_reads(&nested, &mut false)
+                else {
+                    panic!("expected a conditional");
+                };
+                assert_eq!(condition.root(), Some(&selected));
+
+                let fact = Proposition::condition_is(guard, false);
+                let Proposition::ConditionIs(result, false) = canonical_condition_fact(&fact)
+                else {
+                    panic!("expected the original false polarity");
+                };
+                assert_eq!(result.root(), Some(&canonical));
+                assert!(source.cached_condition_output().is_none());
+                assert!(canonical.cached_condition_output().is_none());
+
+                let written = KernelTermExport::condition(&source).unwrap();
+                let view = BooleanOperandView::Native(&written);
+                assert_eq!(guard_mentions_a_memory_load(view), mentions_load);
+                assert_eq!(canonical_condition(view).root(), Some(&canonical));
+            }
+        }
+    }
+
+    #[test]
     fn stored_predicate_read_selection_expands_names_and_keeps_selected_points() {
         use crate::kernel::{MachineOperandView, OverflowOperation};
         let _session = VerificationSession::enter();
@@ -11601,16 +11720,47 @@ mod float_conversion_load_tests {
             Address::symbolic(Variable(999977)),
             LoadKind::Int32,
         );
-        for source in [read, OldMachineTerm::Variable(Variable(999978))] {
+        for (source, mentions_load) in [
+            (read, true),
+            (OldMachineTerm::Variable(Variable(999978)), false),
+        ] {
+            let expression = OldMachineTerm::add(
+                OldMachineTerm::PureFunctionApplication {
+                    name: "opaque_integer_source".into(),
+                    arguments: vec![source],
+                },
+                OldMachineTerm::constant(1),
+            );
+            for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+                let input = KernelTermImport::for_exact_field_inputs()
+                    .machine(MachineIntegerType::Int32, &expression);
+                let converted =
+                    KernelTerm::float_convert(format, ProgramType::Int32, input).unwrap();
+                let guard = KernelTerm::float_classify(format, FloatClassification::Nan, converted)
+                    .unwrap();
+                assert_eq!(
+                    shared_condition_mentions_a_memory_load(&guard),
+                    mentions_load
+                );
+                let conditional = KernelTerm::machine_if_shared(
+                    MachineIntegerType::Int32,
+                    [
+                        guard.clone(),
+                        KernelTerm::int32_literal(0),
+                        KernelTerm::int32_literal(1),
+                    ],
+                );
+                let converted =
+                    KernelTerm::float_convert(format, ProgramType::Int32, conditional).unwrap();
+                assert_eq!(
+                    shared_float_mentions_a_memory_load(&converted),
+                    mentions_load
+                );
+                assert!(guard.cached_condition_output().is_none());
+            }
             let native = OldMachineTerm::opaque_conversion(
                 "c_float32_to_int32",
-                OldMachineTerm::opaque_conversion(
-                    "c_int32_to_float32",
-                    OldMachineTerm::PureFunctionApplication {
-                        name: "opaque_integer_source".into(),
-                        arguments: vec![source],
-                    },
-                ),
+                OldMachineTerm::opaque_conversion("c_int32_to_float32", expression),
             );
             let root = crate::kernel::KernelTermImport::default()
                 .machine(MachineIntegerType::Int32, &native);

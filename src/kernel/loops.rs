@@ -970,7 +970,7 @@ fn execute_modeled_pthread_mutex_paths(
 fn modeled_pthread_handle_store(
     state: &ExecutionState,
     slot: &ProgramValue,
-    value: ProgramValue,
+    value: ExecutionValue,
     assumptions: &PureFactContext,
     environment: &ExecutionEnvironment,
     budget: &mut ExecutionBudget,
@@ -978,7 +978,7 @@ fn modeled_pthread_handle_store(
     let statement = ProgramStatement::TypedStore {
         access_class: None,
         pointer: ProgramExpression::Value(slot.clone()),
-        value: ProgramExpression::Value(value),
+        value: ProgramExpression::Value(value.into_native()),
         value_type: ProgramType::UInt64,
         volatile: false,
         pointee_constant: false,
@@ -1171,13 +1171,14 @@ fn execute_modeled_pthread_create_paths(
                             }
                             let failure = prepared.failure();
                             let (success, handle) = prepared.success();
+                            let handle = handle.machine_root();
                             let checked_failure_value =
                                 ProgramValue::UInt64(OldMachineTerm::uint64_constant(0));
                             let slot = &path.values[0];
                             let checked_success = modeled_pthread_handle_store(
                                 success.parent(),
                                 slot,
-                                handle.program_value(),
+                                handle.clone().into(),
                                 &current,
                                 environment,
                                 budget,
@@ -1185,7 +1186,7 @@ fn execute_modeled_pthread_create_paths(
                             let checked_failure = modeled_pthread_handle_store(
                                 failure.parent(),
                                 slot,
-                                checked_failure_value,
+                                checked_failure_value.into(),
                                 &current,
                                 environment,
                                 budget,
@@ -1239,7 +1240,7 @@ fn execute_modeled_pthread_create_paths(
                                         Some(super::threads::PendingThreadCreate::new(
                                             status,
                                             output_slot.clone(),
-                                            handle.program_value(),
+                                            handle,
                                             &success,
                                             &failure,
                                         ));
@@ -1289,7 +1290,7 @@ fn execute_modeled_pthread_join_paths(
         )]);
     }
     let mut paths = Vec::new();
-    for mut path in super::functions::evaluate_program_arguments_paths(
+    for mut path in super::functions::evaluate_retained_program_arguments_paths(
         state,
         arguments,
         assumptions,
@@ -1309,10 +1310,13 @@ fn execute_modeled_pthread_join_paths(
                 FunctionOutcome::RuntimeError(error) => StatementOutcome::RuntimeError(error),
                 _ => refusal("modeled-pthread join argument did not evaluate"),
             }
-        } else if !matches!(&path.values[1], ProgramValue::Pointer(pointer) if pointer.is_null()) {
+        } else if !path.values[1]
+            .pointer()
+            .is_some_and(|pointer| pointer.is_null())
+        {
             refusal("modeled-pthread join requires a null result slot")
         } else if let Some(handle) =
-            super::threads::ThreadHandle::resolve_program_value(&path.values[0], &current)
+            super::threads::ThreadHandle::resolve_value(&path.values[0], &current)
         {
             let joined = super::threads::ThreadContext::new(state.clone()).and_then(|context| {
                 context
@@ -2275,29 +2279,14 @@ pub(super) fn guard_path_disjunction(own_facts: &[Vec<Proposition>]) -> Option<P
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LoopExitFactsMode {
-    Legacy,
     Common,
     Otherwise,
 }
 
-/// Joins the exit paths of one loop guard into the single exit the loop rule
-/// certifies.
-///
-/// A short-circuit guard such as `while (a && b)` leaves the loop by one path
-/// per conjunct: `!a`, or `a && !b`. They reach the same exit state — the
-/// loop's top state, with the invariants holding and the body's effects
-/// summarized — and differ only in what the failed guard says. Dropping any of
-/// them would export an exit the C never reaches that way (the hole S1
-/// closed), and keeping them as separate statement successors is what the
-/// `loop` tactic refused. So the rule exports their join instead: every fact
-/// all the paths state, in the order the first path stated them, followed by
-/// the disjunction of what each path states alone. A proof after the loop
-/// reasons from the disjunction by cases.
-///
-/// Obligations are the union: an obligation any exit path owes is owed by the
-/// join, which can only refuse more, never less. Keep deterministic fact
-/// order; invariant source correspondence is retained separately by clause
-/// index and never inferred from this ordering.
+/// Keep the facts every exit established, in the first exit's order.
+/// The private context for an `otherwise` proof also describes how its
+/// guard can fail. The caller drops those summaries after checking the block.
+/// Every exit's outstanding obligations and borrow evidence stay with the join.
 fn join_loop_exit_paths(
     mut exits: Vec<LoopExitFacts>,
     mode: LoopExitFactsMode,
@@ -2414,13 +2403,8 @@ fn join_loop_exit_paths(
     // `!a | (a & !b)` into the `!a | !b` a proof can name.
     let mut facts = shared;
     facts.extend(facts_every_exit_restates(&exits, &facts));
-    // A synthesized summary can help check an explicit otherwise proof.
-    // Such facts never become implicit exports under the common-facts rule.
-    let summarize = if mode == LoopExitFactsMode::Otherwise {
-        ExecutionPureFact::internal
-    } else {
-        ExecutionPureFact::new
-    };
+    // A synthesized summary is private to the `otherwise` proof.
+    let summarize = ExecutionPureFact::internal;
     let historical_disjunction = guard_path_disjunction(&own_facts);
     if let Some(disjunction) = &historical_disjunction {
         facts.push(summarize(disjunction.clone()));
@@ -2559,22 +2543,12 @@ impl LoopExitFacts {
 ///
 /// The guard-false exits stand at the loop's head state; a `break` exit
 /// stands where that path left the body. A loop has one successor, so the
-/// exits that reach one state are joined by [`join_loop_exit_paths`], which
-/// keeps what every exit states and disjoins what each states alone.
+/// exits contribute the facts each established about the common successor.
 ///
-/// Exits that reach *different* states are described the way the loop head
-/// describes an arbitrary visit (D5), by
-/// [`abstract_loop_exit_states`]: the loop's declared binders are rebound at
-/// each exit by family and argument equality, whatever the body called them;
-/// every component the exits disagree about — a binder's model, a local, a
-/// cell one exit wrote differently — becomes one fresh name; and each exit
-/// contributes, as its own disjunct, the equations pinning those fresh names
-/// to what that exit actually reached. Each disjunct is exactly what its path
-/// established about the successor, so the join is the standard weakening and
-/// nothing is assumed of an exit that did not state it. A component no binder
-/// can describe is still refused by name; dropping an exit, or picking one
-/// exit's state for all of them, would export an exit the C never reaches
-/// that way.
+/// For different exit states, [`abstract_loop_exit_states`] rebinds declared
+/// resources and gives a fresh name to each component on which exits
+/// disagree. A checked fact can then be restated about the common values.
+/// Each feasible exit contributes, including exits that establish no facts.
 #[allow(clippy::too_many_arguments)]
 fn join_loop_exits(
     head: &LoopHead,
@@ -4690,15 +4664,10 @@ fn execute_program_loop_exit_paths(
             borrow_evidence: exit.borrow_evidence().clone(),
         });
     }
-    let public_exit_mode = if exit_fact_scope.is_some() {
-        LoopExitFactsMode::Common
-    } else {
-        LoopExitFactsMode::Legacy
-    };
-    let guard_exit_mode = if exit_fact_scope.is_some() && otherwise.is_some() {
+    let guard_exit_mode = if otherwise.is_some() {
         LoopExitFactsMode::Otherwise
     } else {
-        public_exit_mode
+        LoopExitFactsMode::Common
     };
     let mut candidate_exit_entries = Vec::new();
     let mut jump_exit_entries = std::collections::BTreeMap::<_, Vec<_>>::new();
@@ -4841,6 +4810,7 @@ fn execute_program_loop_exit_paths(
         early_exit_entries.extend(candidate_exit_entries.into_iter().map(|(exit, _)| exit));
     }
     let mut guard_exits = Vec::new();
+    let mut exit_invariant_propositions = Default::default();
     if initial_may_exit {
         for (invariant_facts, invariant_obligations, invariant_propositions) in invariant_contexts {
             let condition_contexts = assume_loop_entry_truthiness(
@@ -4897,11 +4867,6 @@ fn execute_program_loop_exit_paths(
                 }
                 exits.push((facts, obligations, empty_checked_borrow_evidence_sequence()));
             }
-            // A short-circuit guard leaves the loop by one path per conjunct,
-            // all at the same exit state. Every one of them is certified, and
-            // the loop exports their join: what they all state, plus the
-            // disjunction of what each states alone. A `break` exit joins
-            // here too, on the same terms.
             let exits = exits
                 .into_iter()
                 .map(|(facts, obligations, borrow_evidence)| {
@@ -4909,48 +4874,14 @@ fn execute_program_loop_exit_paths(
                 });
             if otherwise.is_some() {
                 otherwise_exits.extend(exits.map(|exit| (exit, None)));
-                continue;
-            }
-            if exit_fact_scope.is_some() {
+            } else {
+                if guard_exits.is_empty() {
+                    exit_invariant_propositions = invariant_propositions;
+                }
                 guard_exits.extend(exits);
-                continue;
-            }
-            let exits = exits.chain(early_exit_entries.iter().cloned()).collect();
-            if let Some(path) = join_loop_exits(
-                &head,
-                body,
-                &invariant_propositions,
-                &binders,
-                exits,
-                assumptions,
-                None,
-                LoopExitFactsMode::Legacy,
-                variables,
-                budget,
-            ) {
-                paths.push(path);
             }
         }
-    } else if otherwise.is_none()
-        && exit_fact_scope.is_none()
-        && let Some(path) = join_loop_exits(
-            &head,
-            body,
-            &Default::default(),
-            &binders,
-            std::mem::take(&mut early_exit_entries),
-            assumptions,
-            None,
-            LoopExitFactsMode::Legacy,
-            variables,
-            budget,
-        )
-    {
-        // A guard that cannot be false, `while (true)`, has no guard-false
-        // exit: the successor is the join of the `break` exits alone.
-        paths.push(path);
     }
-    let had_otherwise = otherwise.is_some();
     if let Some(prove) = otherwise {
         // An otherwise block has one entry, even when different operands of
         // a short-circuit guard can make it false. Keep breaks out of this
@@ -4988,9 +4919,7 @@ fn execute_program_loop_exit_paths(
         };
         if let Some(((state, mut facts, mut obligations, evidence, _), points_index)) = false_exit {
             let proven = prove(&head.entry, &state, &facts, points_index);
-            if guard_exit_mode == LoopExitFactsMode::Otherwise {
-                facts = facts.filtered(ExecutionPureFact::is_public);
-            }
+            facts = facts.filtered(ExecutionPureFact::is_public);
             if let Some(proven) = proven {
                 facts.extend(proven);
             } else {
@@ -5002,25 +4931,22 @@ fn execute_program_loop_exit_paths(
             early_exit_entries.insert(0, (state, facts, obligations, evidence, None));
         }
     }
-    if (had_otherwise || exit_fact_scope.is_some())
-        && let Some(path) = join_loop_exits(
-            &head,
-            body,
-            &Default::default(),
-            &binders,
-            guard_exits.into_iter().chain(early_exit_entries).collect(),
-            assumptions,
-            exit_fact_scope,
-            public_exit_mode,
-            variables,
-            budget,
-        )
-    {
+    if let Some(path) = join_loop_exits(
+        &head,
+        body,
+        &exit_invariant_propositions,
+        &binders,
+        guard_exits.into_iter().chain(early_exit_entries).collect(),
+        assumptions,
+        exit_fact_scope,
+        LoopExitFactsMode::Common,
+        variables,
+        budget,
+    ) {
         paths.push(path);
     }
-    // Several checked edges to one label have one successor. Preserve
-    // their disjunction and abstract differing states by the same checked
-    // join used for break exits, then retain the label on that successor.
+    // Edges to the same label use the same join as ordinary exits.
+    // Keep the label on the joined successor.
     for (target, exits) in jump_exit_entries {
         if let Some(mut path) = join_loop_exits(
             &head,
@@ -5030,7 +4956,7 @@ fn execute_program_loop_exit_paths(
             exits,
             assumptions,
             exit_fact_scope,
-            public_exit_mode,
+            LoopExitFactsMode::Common,
             variables,
             budget,
         ) {

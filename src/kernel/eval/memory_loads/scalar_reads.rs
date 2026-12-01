@@ -13,6 +13,7 @@ use super::*;
 #[derive(Clone, Copy)]
 pub(super) struct ScalarReadDescriptor<'a> {
     term: &'a OldMachineTerm,
+    load: &'a Load,
     point: &'a ProgramPoint,
     memory: &'a SharedMemory,
     pointer: &'a Address,
@@ -21,6 +22,10 @@ pub(super) struct ScalarReadDescriptor<'a> {
 }
 
 impl<'a> ScalarReadDescriptor<'a> {
+    pub(super) fn lookup_key(&self) -> (Load, LoadKind) {
+        (self.load.clone(), self.kind)
+    }
+
     pub(super) fn memory(&self) -> &'a SharedMemory {
         self.memory
     }
@@ -44,6 +49,7 @@ impl<'a> ScalarReadDescriptor<'a> {
         };
         Some(Self {
             term,
+            load: pointer.load(),
             point: memory,
             memory: memory.shared_memory(),
             pointer,
@@ -60,29 +66,35 @@ impl<'a> ScalarReadDescriptor<'a> {
 }
 
 /// A selected read's comparison identity, distinct from the exact descriptor.
-///
-/// This transparent wrapper preserves the existing cache representation. Its
-/// term conversion is deliberately named as legacy policy: current callers
-/// still retain selected version reads, rather than their original descriptors.
-#[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct ScalarReadComparisonIdentity(OldMachineTerm);
+pub(super) struct ScalarReadComparisonIdentity {
+    pub(super) point: ProgramPoint,
+    pub(super) pointer: Box<Address>,
+    pub(super) kind: LoadKind,
+}
 
 impl ScalarReadComparisonIdentity {
-    pub(super) fn as_legacy_read(&self) -> &OldMachineTerm {
-        &self.0
+    pub(super) fn into_legacy_read(self) -> OldMachineTerm {
+        OldMachineTerm::read_named(self.point, self.pointer, self.kind)
     }
 
-    /// The cache selects a version by numeric cell. Its caller supplies the written address.
+    /// The cache selects a version for a numeric cell. Its caller owns the written address.
     pub(super) fn written_at(self, address: &Address) -> OldMachineTerm {
-        let OldMachineTerm::MemoryLoad(point, prior, kind) = &self.0 else {
-            unreachable!("a selected scalar read")
-        };
-        if prior.shared().same_written_producer(address.shared()) {
-            self.0
+        if self
+            .pointer
+            .shared()
+            .same_written_producer(address.shared())
+        {
+            self.into_legacy_read()
         } else {
-            OldMachineTerm::read_named(point.point().clone(), address.clone(), *kind)
+            OldMachineTerm::read_named(self.point, address.clone(), self.kind)
         }
+    }
+
+    pub(super) fn publish(self, producer: &OldMachineTerm, address: &Address) -> OldMachineTerm {
+        let read = self.written_at(address);
+        read_observations::produced(&read, producer);
+        read
     }
 }
 
@@ -97,6 +109,7 @@ pub(super) fn select_comparison_identity(
     let ScalarReadDescriptor {
         term: bits,
         point: _,
+        load: _,
         memory: origin,
         pointer: original_pointer,
         kind: original_kind,
@@ -148,7 +161,11 @@ pub(super) fn select_comparison_identity(
     )
     .unwrap_or_else(|| memory.into());
     (
-        ScalarReadComparisonIdentity(OldMachineTerm::read_named(version, pointer, kind)),
+        ScalarReadComparisonIdentity {
+            point: version,
+            pointer: pointer.into(),
+            kind,
+        },
         recorded_bytes,
     )
 }
@@ -160,9 +177,11 @@ pub(super) fn record_comparison_observation(
     origin: &ProgramPoint,
     observed_bytes: Option<u32>,
 ) {
-    let OldMachineTerm::MemoryLoad(memory, pointer, kind) = identity.as_legacy_read() else {
-        unreachable!("selected scalar read identity");
-    };
+    let ScalarReadComparisonIdentity {
+        point: memory,
+        pointer,
+        kind,
+    } = identity;
     // The identity is memory-named; place it where the read's own point is.
     let point = ProgramPoint::viewing(memory.shared_memory(), memory);
     let origin = ProgramPoint::viewing(origin.shared_memory(), origin);

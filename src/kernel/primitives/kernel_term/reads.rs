@@ -12,8 +12,8 @@ impl PartialEq for KernelMemoryRead {
     fn eq(&self, other: &Self) -> bool {
         match (&self.observation, &other.observation) {
             (None, None) => {
-                // Equal storage locations can carry different declarations when raised.
-                self.point.read_key() == other.point.read_key()
+                // Preserve the point and declaration the producer wrote.
+                self.point.written_read_key() == other.point.written_read_key()
                     && self.address == other.address
                     && self.address.atom().block_payload() == other.address.atom().block_payload()
             }
@@ -30,7 +30,7 @@ impl Hash for KernelMemoryRead {
             self.point.hash(state);
             address.hash(state);
         } else {
-            self.point.read_key().hash(state);
+            self.point.written_read_key().hash(state);
             self.address.hash(state);
             self.address.atom().block_payload().hash(state);
         }
@@ -135,6 +135,35 @@ impl KernelTerm {
         root
     }
 
+    /// A previously selected native read can outlive its load interner. Keep
+    /// its existing load identity when projecting a storage key in another arena.
+    pub(in crate::kernel) fn selected_read_load(&self) -> Option<&Load> {
+        match self.0.machine_leaf.0.get()? {
+            MachineLeaf::Old(OldMachineTerm::MemoryLoad(_, cell, _)) => Some(cell.load()),
+            _ => None,
+        }
+    }
+
+    /// The selected read descriptor without populating its compatibility leaf.
+    /// Compared reads can carry the producer's original spelling.
+    pub(crate) fn written_read_descriptor(&self) -> Option<(&ProgramPoint, Address, LoadKind)> {
+        let KernelTermNode::MemoryLoad {
+            point,
+            address,
+            kind,
+            ..
+        } = self.node()
+        else {
+            return None;
+        };
+        if let Some(MachineLeaf::Old(OldMachineTerm::MemoryLoad(point, address, kind))) =
+            self.0.machine_leaf.0.get()
+        {
+            return Some((point.point(), address.address().clone(), *kind));
+        }
+        Some((point, address.export().ok()?, *kind))
+    }
+
     /// Selected native read leaf for consumers still using the native atom
     /// interface. Never expands a surrounding shared arithmetic expression.
     pub(crate) fn machine_read_leaf(&self) -> Option<&OldMachineTerm> {
@@ -229,6 +258,24 @@ fn exact_address(address: &Address) -> bool {
 mod tests {
     use super::*;
     use crate::kernel::VerificationSession;
+
+    #[test]
+    fn selected_read_storage_key_keeps_the_load_across_verifications() {
+        let (root, expected) = {
+            let _session = VerificationSession::enter();
+            let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+            let read = OldMachineTerm::read_named(
+                ProgramPoint::at(&memory),
+                Address::symbolic(Variable(998895)),
+                LoadKind::UInt32,
+            );
+            let root = KernelTerm::compared_read_operand(MachineIntegerType::UInt32, &read);
+            let key = crate::kernel::execution_value::storage_keys::ScalarStorageKey::native(&read);
+            (root, key)
+        };
+        let _session = VerificationSession::enter();
+        assert_eq!(root.scalar_storage_key(), expected);
+    }
 
     #[test]
     fn pointer_read_execution_results_keep_definition_type_and_complete_payload() {

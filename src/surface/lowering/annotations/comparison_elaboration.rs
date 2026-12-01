@@ -343,14 +343,6 @@ impl Elaborator<'_> {
         right: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Result<SurfaceProposition<'static>, String> {
-        let comparison = |kind| {
-            Ok(SurfaceProposition::Comparison {
-                kind,
-                left: SurfaceTerm::Untyped(left.clone()),
-                operator,
-                right: SurfaceTerm::Untyped(right.clone()),
-            })
-        };
         // A slice is one value, not its data pointer: a slice compared with
         // a thin pointer is written on `s.as_ptr()`
         // (`design/rust-slice-values.md`, "Source compatibility").
@@ -375,8 +367,14 @@ impl Elaborator<'_> {
                 left_element, right_element
             ));
         }
+        // `x in s`: a native element and a sequence.
         if operator == ComparisonOperator::In {
-            return comparison(ComparisonKind::Sequence);
+            return Ok(SurfaceProposition::Comparison {
+                kind: ComparisonKind::Sequence,
+                left: self.native_surface_term(left.clone(), typing),
+                operator,
+                right: self.sequence_surface_term(right.clone(), typing),
+            });
         }
         let left_is_integer = self.contract_expression_is_integer(left, typing);
         let right_is_integer = self.contract_expression_is_integer(right, typing);
@@ -448,16 +446,6 @@ impl Elaborator<'_> {
             )
             || self.generic_call_returns_algebraic(left, typing)
             || self.generic_call_returns_algebraic(right, typing);
-        let equality_only = |kind, message: &str| {
-            if matches!(
-                operator,
-                ComparisonOperator::Equal | ComparisonOperator::NotEqual
-            ) {
-                comparison(kind)
-            } else {
-                Err(message.to_string())
-            }
-        };
         if has_algebraic {
             if !matches!(
                 operator,
@@ -473,10 +461,18 @@ impl Elaborator<'_> {
             });
         }
         if contract_expression_is_sequence(left) || contract_expression_is_sequence(right) {
-            return equality_only(
-                ComparisonKind::Sequence,
-                "sequences support only `==` and `!=` comparisons",
-            );
+            if !matches!(
+                operator,
+                ComparisonOperator::Equal | ComparisonOperator::NotEqual
+            ) {
+                return Err("sequences support only `==` and `!=` comparisons".to_string());
+            }
+            return Ok(SurfaceProposition::Comparison {
+                kind: ComparisonKind::Sequence,
+                left: self.sequence_surface_term(left.clone(), typing),
+                operator,
+                right: self.sequence_surface_term(right.clone(), typing),
+            });
         }
         Ok(SurfaceProposition::Comparison {
             kind: ComparisonKind::Native,
@@ -606,11 +602,43 @@ impl AnnotationLowerer<'_> {
                     let scope = self.proposition_point_scope(selector, environment)?;
                     lowered.push(self.lower_surface_proposition(body, &scope)?);
                 }
-                // A binder form binds as written and lowers the body
+                // A quantifier binds as written and lowers the body
                 // elaboration gave it.
-                SurfaceProposition::Quantified { syntax, body, .. }
-                | SurfaceProposition::Range { syntax, body, .. } => {
+                SurfaceProposition::Quantified { syntax, body, .. } => {
                     lowered.push(self.lower_elaborated_binder(syntax, body, environment)?);
+                }
+                // A range ranges over the item type elaboration chose,
+                // between its elaborated endpoints.
+                SurfaceProposition::Range {
+                    quantifier,
+                    item,
+                    item_type,
+                    start,
+                    end,
+                    body,
+                    syntax,
+                } => {
+                    let (SyntaxProposition::RangeAll {
+                        body: written_body, ..
+                    }
+                    | SyntaxProposition::RangeAny {
+                        body: written_body, ..
+                    }) = &**syntax
+                    else {
+                        unreachable!("a range elaborates from a written range");
+                    };
+                    let start = self.lower_surface_native(start, environment)?;
+                    let end = self.lower_surface_native(end, environment)?;
+                    lowered.push(self.lower_range_binder(
+                        *quantifier == crate::surface::typed_surface::Quantifier::All,
+                        item,
+                        *item_type == ProgramType::UInt64,
+                        start,
+                        end,
+                        written_body,
+                        Some(body),
+                        environment,
+                    )?);
                 }
                 SurfaceProposition::Comparison {
                     kind,
@@ -665,6 +693,37 @@ impl AnnotationLowerer<'_> {
             // As the Syntax lowering reaches an inlined application: its
             // specialized body.
             SurfaceTerm::Specialized { body } => self.lower_surface_native(body, environment),
+            // As the Syntax lowering reads a slice operation.
+            SurfaceTerm::SliceLength { slice } => Ok(SpecExpression::SliceLength(Box::new(
+                self.lower_surface_native(slice, environment)?,
+            ))),
+            SurfaceTerm::SliceData { slice } => Ok(SpecExpression::SliceData(Box::new(
+                self.lower_surface_native(slice, environment)?,
+            ))),
+            SurfaceTerm::SliceCast { slice, element } => Ok(SpecExpression::Cast(
+                Box::new(self.lower_surface_native(slice, environment)?),
+                ProgramType::SlicePointer(*element),
+            )),
+            SurfaceTerm::SliceFromRawParts { data, count } => {
+                Ok(SpecExpression::SliceFromRawParts {
+                    data: Box::new(self.lower_surface_native(data, environment)?),
+                    count: Box::new(self.lower_surface_native(count, environment)?),
+                })
+            }
+            SurfaceTerm::Requires { requirement, value } => Ok(SpecExpression::Requires {
+                requirement: Box::new(self.lower_surface_proposition(requirement, environment)?),
+                value: Box::new(self.lower_surface_native(value, environment)?),
+            }),
+            // As the Syntax lowering builds a literal chain: the base, then
+            // each addend in source order, iteratively.
+            SurfaceTerm::AddChain { base, addends } => {
+                let mut lowered = self.lower_surface_native(base, environment)?;
+                for addend in addends {
+                    let addend = self.lower_surface_native(addend, environment)?;
+                    lowered = SpecExpression::Add(Box::new(lowered), Box::new(addend));
+                }
+                Ok(lowered)
+            }
             // As the Syntax lowering reads a typed read the front end built.
             SurfaceTerm::Read {
                 pointer,
@@ -729,6 +788,8 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::IntegerIf { .. }
             | SurfaceTerm::IntegerLet { .. }
             | SurfaceTerm::IntegerMatch { .. }
+            | SurfaceTerm::SequenceLiteral { .. }
+            | SurfaceTerm::SequenceConcat { .. }
             | SurfaceTerm::IntegerContext { .. }
             | SurfaceTerm::AlgebraicConstructor { .. }
             | SurfaceTerm::AlgebraicApply { .. }
@@ -1135,6 +1196,14 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::Cast { .. }
             | SurfaceTerm::Dereference { .. }
             | SurfaceTerm::Read { .. }
+            | SurfaceTerm::SequenceLiteral { .. }
+            | SurfaceTerm::SliceLength { .. }
+            | SurfaceTerm::SliceData { .. }
+            | SurfaceTerm::SliceCast { .. }
+            | SurfaceTerm::SliceFromRawParts { .. }
+            | SurfaceTerm::Requires { .. }
+            | SurfaceTerm::AddChain { .. }
+            | SurfaceTerm::SequenceConcat { .. }
             | SurfaceTerm::NativeIf { .. }
             | SurfaceTerm::NativeLet { .. }
             | SurfaceTerm::ToMachine { .. }
@@ -1568,22 +1637,69 @@ impl AnnotationLowerer<'_> {
                 right: self.lower_surface_algebraic(right, environment)?,
             });
         }
-        let (left, right) = (left.untyped_syntax(), right.untyped_syntax());
         match kind {
             ComparisonKind::Integer => unreachable!("lowered above"),
             ComparisonKind::Algebraic => unreachable!("lowered above"),
             ComparisonKind::Sequence if operator == ComparisonOperator::In => {
                 Ok(SpecProposition::SequenceMembership {
-                    element: self.lower_contract_expression_to_spec(left, environment)?,
-                    sequence: self.lower_contract_sequence_to_spec(right, environment)?,
+                    element: self.lower_surface_native(left, environment)?,
+                    sequence: self.lower_surface_sequence(right, environment)?,
                 })
             }
             ComparisonKind::Sequence => Ok(SpecProposition::SequenceComparison {
-                left: self.lower_contract_sequence_to_spec(left, environment)?,
+                left: self.lower_surface_sequence(left, environment)?,
                 equal,
-                right: self.lower_contract_sequence_to_spec(right, environment)?,
+                right: self.lower_surface_sequence(right, environment)?,
             }),
             ComparisonKind::Native => unreachable!("lowered above"),
+        }
+    }
+
+    /// Lower an elaborated sequence, as `lower_contract_sequence_to_spec`
+    /// lowers the syntax it was elaborated from.
+    fn lower_surface_sequence(
+        &mut self,
+        term: &SurfaceTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<crate::kernel::SpecSequenceExpression, String> {
+        use crate::kernel::SpecSequenceExpression;
+        match term {
+            SurfaceTerm::SequenceLiteral { elements } => Ok(SpecSequenceExpression::Literal(
+                elements
+                    .iter()
+                    .map(|element| self.lower_surface_native(element, environment))
+                    .collect::<Result<Vec<_>, _>>()?,
+            )),
+            SurfaceTerm::SequenceConcat { left, right } => Ok(SpecSequenceExpression::Concat(
+                Box::new(self.lower_surface_sequence(left, environment)?),
+                Box::new(self.lower_surface_sequence(right, environment)?),
+            )),
+            SurfaceTerm::Old { operand } => {
+                let entry = self.entry_scope(environment)?;
+                self.lower_surface_sequence(operand, &entry)
+            }
+            SurfaceTerm::At { selector, operand } => {
+                if let Some(retained_state) = self.point_environment(selector, environment)? {
+                    return self.lower_surface_sequence(operand, &retained_state);
+                }
+                match self.resolve_visit_selector(selector, environment)? {
+                    ResolvedProgramPoint::Current => {
+                        self.lower_surface_sequence(operand, environment)
+                    }
+                    ResolvedProgramPoint::FunctionEntry => {
+                        let entry = self.entry_scope(environment)?;
+                        self.lower_surface_sequence(operand, &entry)
+                    }
+                    ResolvedProgramPoint::LoopEntry(_) => Err(
+                        "sequence states at loop entry are not in the first sequence slice"
+                            .to_string(),
+                    ),
+                }
+            }
+            SurfaceTerm::Untyped(syntax) => {
+                self.lower_contract_sequence_to_spec(syntax, environment)
+            }
+            _ => unreachable!("a sequence operand elaborates to a sequence form: {term:?}"),
         }
     }
 }
@@ -1824,7 +1940,11 @@ impl Elaborator<'_> {
     /// lowering decides; a `-` that lowering would refuse as an untyped
     /// pointer step stays `Untyped`, so lowering refuses it as before. A `+`
     /// is elaborated by `native_addition`.
-    fn native_surface_term(&self, term: SyntaxTerm, typing: &TypingEnvironment<'_>) -> SurfaceTerm {
+    pub(super) fn native_surface_term(
+        &self,
+        term: SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> SurfaceTerm {
         use ArithmeticOperator as Op;
         // A lambda application, or a `let` of a lambda or a `Prop` value,
         // is reduced first, as lowering reduces it.
@@ -1871,6 +1991,13 @@ impl Elaborator<'_> {
                 definition: Box::new(definition),
                 arguments,
             };
+        }
+        // A slice operation, as lowering reads it before any other call.
+        if let SyntaxTerm::Call { name, arguments } = &term
+            && AnnotationLowerer::is_slice_operation(name)
+            && let Some(operation) = self.slice_operation(name, arguments, typing)
+        {
+            return operation;
         }
         // An application lowering inlines, because it passes a callback or
         // returns a proposition, is its specialized body, a native term. A
@@ -2658,6 +2785,141 @@ impl Elaborator<'_> {
         })
     }
 
+    /// The Surface form of the slice operation `name(arguments)`, as
+    /// `lower_slice_operation_to_spec` reads it at the definition lowering
+    /// instantiates: a string or slice's length or data pointer, a slice
+    /// cast, a slice from raw parts, or a subslice, whose components owe its
+    /// bounds. `None` for a call lowering refuses: an unknown or
+    /// uninstantiable function, or the wrong number of arguments.
+    fn slice_operation(
+        &self,
+        name: &str,
+        arguments: &[SyntaxTerm],
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<SurfaceTerm> {
+        let definition = self.definitions.functions.get(name)?;
+        let definition = self
+            .instantiate_click_function_for_call(definition, arguments, typing)
+            .ok()?;
+        let name = super::generic_instance_source_name(definition.name());
+        let native = |term: &SyntaxTerm| Box::new(self.native_surface_term(term.clone(), typing));
+        let requires =
+            |requirement: &SyntaxProposition, value: SurfaceTerm| SurfaceTerm::Requires {
+                requirement: Box::new(self.elaborate_clause(requirement, typing).into_owned()),
+                value: Box::new(value),
+            };
+        Some(match (name, arguments) {
+            (crate::surface::RUST_STR_LEN, [slice]) => SurfaceTerm::SliceLength {
+                slice: native(slice),
+            },
+            (crate::surface::RUST_STR_AS_PTR, [slice]) => SurfaceTerm::SliceData {
+                slice: native(slice),
+            },
+            (crate::surface::RUST_STR_AS_BYTES, [slice]) => SurfaceTerm::SliceCast {
+                slice: native(slice),
+                element: crate::kernel::SliceElement::UInt8,
+            },
+            (crate::surface::RUST_STR_FROM_UTF8_UNCHECKED, [slice]) => SurfaceTerm::SliceCast {
+                slice: native(slice),
+                element: crate::kernel::SliceElement::Str,
+            },
+            (crate::surface::RUST_SLICE_LEN | crate::surface::RUST_SLICE_AS_PTR, [slice]) => {
+                let length = name == crate::surface::RUST_SLICE_LEN;
+                match slice {
+                    // A component of a subslice is the subslice's own
+                    // component, owing its bounds.
+                    SyntaxTerm::Call {
+                        name: inner,
+                        arguments: inner_arguments,
+                    } if super::generic_instance_source_name(inner)
+                        == crate::surface::RUST_SUBSLICE =>
+                    {
+                        let [slice, start, end] = inner_arguments.as_slice() else {
+                            return None;
+                        };
+                        let (requirement, data, count) = super::subslice_parts(slice, start, end);
+                        let component = if length { count } else { data };
+                        requires(&requirement, *native(&component))
+                    }
+                    slice if length => SurfaceTerm::SliceLength {
+                        slice: native(slice),
+                    },
+                    slice => SurfaceTerm::SliceData {
+                        slice: native(slice),
+                    },
+                }
+            }
+            (crate::surface::RUST_SLICE_FROM_RAW_PARTS, [data, count]) => {
+                SurfaceTerm::SliceFromRawParts {
+                    data: native(data),
+                    count: native(count),
+                }
+            }
+            (crate::surface::RUST_SUBSLICE, [slice, start, end]) => {
+                let (requirement, data, count) = super::subslice_parts(slice, start, end);
+                requires(
+                    &requirement,
+                    SurfaceTerm::SliceFromRawParts {
+                        data: native(&data),
+                        count: native(&count),
+                    },
+                )
+            }
+            _ => return None,
+        })
+    }
+
+    /// The sequence Surface form of a sequence operand, as lowering reads
+    /// it: a literal of native elements, a concatenation, or a sequence read
+    /// at the entry or at a state, elaborated in that state's scope. Any
+    /// other operand stays `Untyped`, so lowering refuses it as before.
+    fn sequence_surface_term(
+        &self,
+        term: SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> SurfaceTerm {
+        match term {
+            SyntaxTerm::SequenceLiteral(elements) => SurfaceTerm::SequenceLiteral {
+                elements: elements
+                    .into_iter()
+                    .map(|element| self.native_surface_term(element, typing))
+                    .collect(),
+            },
+            SyntaxTerm::SequenceConcat(left, right) => SurfaceTerm::SequenceConcat {
+                left: Box::new(self.sequence_surface_term(*left, typing)),
+                right: Box::new(self.sequence_surface_term(*right, typing)),
+            },
+            SyntaxTerm::Old(operand) => {
+                let entry = typing.at_entry(&self.point_inputs()).ok();
+                let operand = match &entry {
+                    Some(entry) => self.sequence_surface_term(*operand, &typing.over(&**entry)),
+                    None => self.sequence_surface_term(*operand, typing),
+                };
+                SurfaceTerm::Old {
+                    operand: Box::new(operand),
+                }
+            }
+            SyntaxTerm::At {
+                selector,
+                expression,
+            } => {
+                let scope = typing
+                    .at_point(&selector, &self.point_inputs())
+                    .ok()
+                    .flatten();
+                let operand = match &scope {
+                    Some(scope) => self.sequence_surface_term(*expression, &typing.over(&**scope)),
+                    None => self.sequence_surface_term(*expression, typing),
+                };
+                SurfaceTerm::At {
+                    selector,
+                    operand: Box::new(operand),
+                }
+            }
+            term => SurfaceTerm::Untyped(term),
+        }
+    }
+
     /// A constructor's C-valued field at its field type, as lowering reads
     /// it (`lower_algebraic_program_field`): a literal `0` at a pointer
     /// type is the typed null pointer; an integer constant at an integer
@@ -3176,11 +3438,25 @@ impl Elaborator<'_> {
         }
         if literals > 0 {
             // As lowering does: the call width is read only for a base with
-            // no pointer element type.
+            // no pointer element type. A base with neither is a chain of
+            // native additions, in source order.
             if self.contract_pointer_element_type(base, typing).is_none()
                 && !matches!(self.call_pointer_element_width(base, typing), Ok(Some(_)))
             {
-                return SurfaceTerm::Untyped(term);
+                let mut addends = Vec::with_capacity(literals);
+                let mut current = term;
+                while let SyntaxTerm::Add(inner, literal) = current {
+                    addends.push(*literal);
+                    current = *inner;
+                }
+                addends.reverse();
+                return SurfaceTerm::AddChain {
+                    base: Box::new(self.native_surface_term(current, typing)),
+                    addends: addends
+                        .into_iter()
+                        .map(|addend| self.native_surface_term(addend, typing))
+                        .collect(),
+                };
             }
         }
         let step = |pointer: &SyntaxTerm, elements: &SyntaxTerm, element_width| {

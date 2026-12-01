@@ -149,19 +149,12 @@ impl PureFactContext {
         if lookup(relation, left, right) {
             return true;
         }
-        use CompareRelation::*;
-        let reversed = match relation {
-            Equal => Equal,
-            LessThan => GreaterThan,
-            LessEqual => GreaterEqual,
-            GreaterThan => LessThan,
-            GreaterEqual => LessEqual,
-        };
+        let reversed = relation.mirrored();
         if lookup(reversed, right, left) {
             return true;
         }
         if atomic
-            && relation != Equal
+            && relation != CompareRelation::Equal
             && (self
                 .equality_graph
                 .knows_machine_order(format, relation, left, right, value)
@@ -594,6 +587,16 @@ impl SelectedFacts<'_> {
             && relation != CompareRelation::Equal
         {
             return self.decide_selected_machine_order(field, format, relation, operands, true);
+        }
+        if let Some([left, right]) = view.written_algebraic_equality() {
+            return self
+                .known_stored_condition_value(field)
+                .or_else(|| self.decide_algebraic_equality(left, right));
+        }
+        if view.float_predicate().is_some() {
+            return self
+                .known_stored_condition_value(field)
+                .or_else(|| self.decide_selected_fact_or_order(view, true));
         }
         let known = if view.overflow().is_some() {
             self.known_selected_overflow(field)

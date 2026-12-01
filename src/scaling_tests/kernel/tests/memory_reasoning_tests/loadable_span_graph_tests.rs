@@ -112,7 +112,7 @@ fn filing_a_load_condition_in_a_fork_shares_every_other_load() {
         )
     };
     let load_condition = |id: u64| {
-        OldConditionTerm::float64_compare(
+        crate::kernel::KernelFloatType::Float64.comparison(
             OldMachineTerm::read_named(
                 ProgramPoint::at(&(crate::kernel::intern_memory(SymbolicMemory::new()))),
                 Box::new(pointer(id)),

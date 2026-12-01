@@ -77,7 +77,7 @@ struct StoreReadKey {
 }
 
 impl StoreReadKey {
-    fn of(equation: &Proposition) -> Option<(Self, &Address)> {
+    fn of(equation: &Proposition) -> Option<(Self, Address)> {
         use crate::kernel::{AddressBase, LoadKind};
         let Proposition::ConditionIs(condition, true) = equation else {
             return None;
@@ -839,7 +839,7 @@ impl SurfacePropositionMap {
         };
         // A store may have chosen another owner's address through an alias.
         // The written pointer must name the exact read in the equation.
-        if source_address != address {
+        if source_address != &address {
             return false;
         }
         crate::instrumentation::record_deterministic_work(1);
@@ -975,11 +975,11 @@ impl SurfacePropositionMap {
                         for (expression, operand) in qualified.into_iter().zip(operands) {
                             if let Some(expression) = expression
                                 && let Some((_, pointer, _)) = operand.written_read_point()
-                                && !storage.qualified_load_sources.contains_key(pointer)
+                                && !storage.qualified_load_sources.contains_key(&pointer)
                             {
                                 storage.qualified_load_sources = storage
                                     .qualified_load_sources
-                                    .with_inserted(pointer.clone(), expression.clone());
+                                    .with_inserted(pointer, expression.clone());
                             }
                         }
                     }
@@ -1408,7 +1408,7 @@ mod store_source_tests {
                             point: point.clone(),
                             offset: offset.clone()
                         },
-                        &address
+                        address.clone()
                     ))
                 );
                 assert!(root.cached_condition_output().is_none());

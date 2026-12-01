@@ -37,6 +37,8 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
             for operand in operands {
                 collect_machine_operand_carriers(operand, &mut variables);
             }
+        } else if leaf.float_predicate().is_some() {
+            collect_condition_view_carriers(leaf, &mut variables);
         } else if let Some(values) = leaf.pointer_values() {
             for value in values {
                 for address in value.addresses() {
@@ -118,6 +120,9 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
             if rewrite.refusal().is_some() { return Err(()); }
             return Ok(result.kernel_operand());
         }
+        if let Some(result) = rewrite.rewrite_float_predicate(B::Shared(leaf)).or_else(|| rewrite.rewrite_algebraic_equality(B::Shared(leaf))) {
+            return Ok(result.kernel_operand());
+        }
         let native = B::Shared(leaf).native();
         let result = rewrite.condition(&native);
         if rewrite.refusal().is_some() { return Err(()); }
@@ -158,8 +163,7 @@ fn folded_boolean_call_operand(operand: KernelTerm) -> KernelTerm {
         && arguments.iter().all(|argument|
             matches!(argument.node(), KernelTermNode::Constructor(value) if value.fields.is_empty()))
     {
-        let condition = B::Shared(&operand).native().into_owned();
-        return folded_machine_condition(condition).kernel_operand();
+        return folded_stored_machine_condition(B::Shared(&operand).stored_field()).kernel_operand();
     }
     folded_shared_machine_condition(operand)
 }

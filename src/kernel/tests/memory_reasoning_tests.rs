@@ -2920,7 +2920,7 @@ fn range_fold_simplifies_empty_and_one_step_ranges() {
     let body = OldMachineTerm::add(OldMachineTerm::Variable(accumulator), x.clone());
 
     assert_eq!(
-        OldMachineTerm::range_fold(
+        crate::kernel::KernelFold::checked_machine_word(
             OldMachineTerm::constant(4),
             OldMachineTerm::constant(4),
             OldMachineTerm::constant(7),
@@ -2933,7 +2933,7 @@ fn range_fold_simplifies_empty_and_one_step_ranges() {
 
     // A concrete one-element range still unrolls once, by length.
     assert_eq!(
-        OldMachineTerm::range_fold(
+        crate::kernel::KernelFold::checked_machine_word(
             OldMachineTerm::constant(4),
             OldMachineTerm::constant(5),
             OldMachineTerm::constant(7),
@@ -2947,7 +2947,7 @@ fn range_fold_simplifies_empty_and_one_step_ranges() {
     // A symbolic pair one element apart under one value of the start is
     // opaque, because a start of `i32::MAX` makes the signed range empty.
     assert!(matches!(
-        OldMachineTerm::range_fold(
+        crate::kernel::KernelFold::checked_machine_word(
             OldMachineTerm::Variable(Variable(96)),
             OldMachineTerm::add(
                 OldMachineTerm::Variable(Variable(96)),
@@ -2966,7 +2966,7 @@ fn range_fold_simplifies_empty_and_one_step_ranges() {
     // `initial` there, so the constructor must too rather than unroll once
     // with `end == start + 1` modulo `2^32`.
     assert_eq!(
-        OldMachineTerm::range_fold(
+        crate::kernel::KernelFold::checked_machine_word(
             OldMachineTerm::constant(i32::MAX as u32),
             OldMachineTerm::constant(i32::MIN as u32),
             OldMachineTerm::constant(7),
@@ -2993,7 +2993,7 @@ fn count_shaped_range_fold_split_is_proven_equal() {
     );
     let body = OldMachineTerm::add(OldMachineTerm::Variable(accumulator), contribution);
     let count = |start: OldMachineTerm, end: OldMachineTerm| {
-        OldMachineTerm::range_fold(
+        crate::kernel::KernelFold::checked_machine_word(
             start,
             end,
             OldMachineTerm::constant(0),
@@ -3030,6 +3030,62 @@ fn count_shaped_range_fold_split_is_proven_equal() {
         &(ordered),
         &Proposition::condition_is(StoredConditionTerm::int32_equal(whole, split), true,)
     ));
+}
+
+#[test]
+fn count_fold_split_requires_an_accumulator_independent_contribution() {
+    use crate::kernel::{KernelTermImport, MachineOperandView};
+    let accumulator = Variable(101);
+    let item = Variable(102);
+    let one = OldMachineTerm::constant(1);
+    let total = OldMachineTerm::Variable(accumulator);
+    let current = OldMachineTerm::Variable(item);
+    let fold = |start, end, contribution| OldMachineTerm::RangeFold {
+        start: Box::new(OldMachineTerm::constant(start)),
+        end: Box::new(OldMachineTerm::constant(end)),
+        initial: Box::new(OldMachineTerm::constant(0)),
+        accumulator,
+        item,
+        body: Box::new(OldMachineTerm::add(total.clone(), contribution)),
+    };
+    let facts = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::int32_equal(current.clone(), one.clone()),
+        true,
+    );
+    let verify = |whole_part: OldMachineTerm, split_part: OldMachineTerm, expected| {
+        let whole = fold(0, 2, whole_part);
+        let split = OldMachineTerm::add(fold(0, 1, split_part.clone()), fold(1, 2, split_part));
+        let check = |a, b| crate::kernel::reasoning::count_fold_split_matches(a, b, &facts);
+        assert_eq!(
+            check(
+                MachineOperandView::Old(&whole),
+                MachineOperandView::Old(&split)
+            ),
+            expected
+        );
+        let [whole, split] = [&whole, &split]
+            .map(|word| KernelTermImport::default().machine(MachineIntegerType::Int32, word));
+        assert_eq!(
+            check(
+                MachineOperandView::Shared(&whole),
+                MachineOperandView::Shared(&split)
+            ),
+            expected
+        );
+    };
+    verify(current.clone(), current.clone(), true);
+    // 0..2 sums its items to 1. Two constant contributions sum to 2.
+    verify(current, one.clone(), false);
+    // acc + (acc + 1) gives 3 over 0..2, and 1 in each half.
+    let recursive = OldMachineTerm::add(total.clone(), one);
+    verify(recursive.clone(), recursive, false);
+    let call = OldMachineTerm::ClickFunctionApplication {
+        name: "contribution".into(),
+        arguments: vec![PureFunctionArgument::Value(ProgramValue::Int32(
+            total.clone(),
+        ))],
+    };
+    verify(call.clone(), call, false);
 }
 
 /// An `Integer`-carrier fold over an array cell, with the memory state the
@@ -5246,7 +5302,7 @@ fn range_fold_unrolls_concrete_ranges_of_any_length() {
     for length in [1_025u32, 2_048, 4_096] {
         let sum = (0..length).sum::<u32>();
         assert_eq!(
-            OldMachineTerm::range_fold(
+            crate::kernel::KernelFold::checked_machine_word(
                 OldMachineTerm::constant(0),
                 OldMachineTerm::constant(length),
                 OldMachineTerm::constant(0),

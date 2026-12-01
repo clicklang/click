@@ -4523,7 +4523,7 @@ impl RecordedStates {
         Some(self.read_event_region(index, event))
     }
 
-    fn region_result_value(&self, region: &CodeRegionRef) -> Result<ProgramValue, String> {
+    fn region_result_value(&self, region: &CodeRegionRef) -> Result<RetainedProgramValue, String> {
         self.region_result_value_at(region, None)
     }
 
@@ -4548,7 +4548,7 @@ impl RecordedStates {
         &self,
         region: &CodeRegionRef,
         selector: Option<&ProgramPointSelector>,
-    ) -> Result<ProgramValue, String> {
+    ) -> Result<RetainedProgramValue, String> {
         if let CodeRegionRef::Path(steps) = region
             && let Some((SourcePathStep::ReadEvent(event), parent)) = steps.split_last()
         {
@@ -4557,7 +4557,8 @@ impl RecordedStates {
                 _ => self.result_region_index(&CodeRegionRef::Path(parent.to_vec()))?,
             };
             return self
-                .read_event_native(&(index, *event))
+                .read_event_results
+                .get(&(index, *event))
                 .cloned()
                 .ok_or_else(|| {
                     format!(
@@ -4580,7 +4581,6 @@ impl RecordedStates {
             return self
                 .call_results_at(selector)
                 .and_then(|results| results.get(&index))
-                .map(RetainedProgramValue::old_form)
                 .cloned()
                 .ok_or_else(|| {
                     format!(
@@ -4590,12 +4590,13 @@ impl RecordedStates {
                     )
                 });
         }
-        if let Some(result) = self.call_result_native(&index) {
+        if let Some(result) = self.call_results.get(&index) {
             return Ok(result.clone());
         }
         if self.read_event_counts.get(&index) == Some(&1) {
             return Ok(self
-                .read_event_native(&(index, 0))
+                .read_event_results
+                .get(&(index, 0))
                 .expect("recorded read")
                 .clone());
         }
@@ -4935,7 +4936,9 @@ impl RecordedStates {
 
     /// Each recorded call's result with the source spelling that names it,
     /// `<call>.result`. Diagnostics only.
-    pub(in crate::surface) fn call_result_bindings(&self) -> Vec<(String, &ProgramValue)> {
+    pub(in crate::surface) fn call_result_bindings(
+        &self,
+    ) -> Vec<(String, &crate::kernel::ExecutionValue)> {
         let Some(layout) = self.source_layout.as_ref() else {
             return Vec::new();
         };
@@ -4948,7 +4951,7 @@ impl RecordedStates {
                         "{}.result",
                         diagnostics::describe_code_region_ref(&CodeRegionRef::Path(steps))
                     ),
-                    value.old_form(),
+                    value.value(),
                 ))
             })
             .collect()
@@ -4976,7 +4979,11 @@ impl RecordedStates {
         // A slice result is named only as the slice
         // ([`Self::call_result_naming_slice`]); its data pointer is
         // `R.as_ptr()`, never `R`.
-        matches!(self.call_result_native(&index), Some(ProgramValue::Pointer(held)) if held.address() == pointer && !held.is_wide())
+        self.call_results
+            .get(&index)?
+            .value()
+            .pointer()
+            .is_some_and(|held| held.address() == pointer && !held.is_wide())
             .then_some(CodeRegionRef::Region(index))
     }
 
@@ -4988,8 +4995,8 @@ impl RecordedStates {
     ) -> Option<(CodeRegionRef, crate::kernel::Pointer)> {
         crate::instrumentation::record_deterministic_work(1);
         let index = *self.pointer_call_results.get(data)?;
-        match self.call_result_native(&index) {
-            Some(ProgramValue::Pointer(held)) if held.address() == data && held.is_wide() => {
+        match self.call_results.get(&index)?.value().pointer() {
+            Some(held) if held.address() == data && held.is_wide() => {
                 Some((CodeRegionRef::Region(index), held.clone()))
             }
             _ => None,
@@ -5010,7 +5017,10 @@ impl RecordedStates {
                 return None;
             }
             crate::instrumentation::record_deterministic_work(1);
-            if matches!(self.call_result_native(index).map(ProgramValue::numeric_value), Some(ProgramValue::Bool(held) | crate::kernel::integer_c_value!(held)) if held == term)
+            if self
+                .call_results
+                .get(index)
+                .is_some_and(|result| result.value().matches_written_integer(term))
             {
                 return Some(CodeRegionRef::Region(*index));
             }
@@ -5316,7 +5326,7 @@ impl RecordedStates {
             }
             crate::instrumentation::record_deterministic_work(1);
             if let Some(state) = self.get_exact(selector)
-                && state.locals().holds_integer(name, term)
+                && state.locals().holds_integer(name, term.into())
             {
                 return Some((selector, name, state));
             }
@@ -5335,7 +5345,7 @@ impl RecordedStates {
             .changed_integer_holdings(self.last_locals.as_ref())
         {
             crate::instrumentation::record_deterministic_work(1);
-            let key = (crate::kernel::held_term_fingerprint(term), name.clone());
+            let key = (term.fingerprint(), name.clone());
             let named = self.value_points.get(&key).is_some_and(|earlier| {
                 earlier != selector
                     && self
@@ -6140,7 +6150,7 @@ struct SpecElaborationContext {
     /// explicit C bindings keep their source identifier and value.
     contract_result_in_scope: bool,
     /// A fixed return value, separate from all lexical bindings.
-    contract_result: Option<std::sync::Arc<SpecExpression>>,
+    contract_result: Option<RetainedProgramValue>,
     /// Preserve native address checks inside the `defined(...)` special form.
     checking_definedness: bool,
 }
@@ -8142,6 +8152,23 @@ impl<'a> FixedStateFrame<'a> {
 pub(in crate::surface) enum FixedStateResult<'a> {
     Native(&'a ProgramValue),
     Retained(&'a crate::kernel::StoredExecutionValue),
+}
+
+impl<'a> FixedStateResult<'a> {
+    fn pointer(self) -> Option<&'a crate::kernel::Pointer> {
+        match self {
+            Self::Retained(value) => value.pointer(),
+            Self::Native(ProgramValue::Pointer(pointer)) => Some(pointer),
+            Self::Native(_) => None,
+        }
+    }
+
+    fn to_stored(self) -> crate::kernel::StoredExecutionValue {
+        match self {
+            Self::Native(value) => value.clone().into(),
+            Self::Retained(value) => value.clone(),
+        }
+    }
 }
 
 /// A C function's parameters and the argument expressions bound to them,

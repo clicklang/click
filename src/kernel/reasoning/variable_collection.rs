@@ -2521,6 +2521,17 @@ pub(in crate::kernel) fn collect_boolean_bitvector_variables(
                 retained_folds::FoldVariableRead::ExpressionFree,
                 variables,
             );
+        } else if let Some(predicate) = leaf.written_float_predicate() {
+            for operand in predicate.operands() {
+                collect_bitvector_variables(
+                    operand.written_operand().expect("float operand"),
+                    variables,
+                );
+            }
+        } else if let Some(sides) = leaf.written_algebraic_equality() {
+            for side in sides {
+                collect_algebraic_term_bitvector_variables(side, variables);
+            }
         } else if let Some(predicate) = leaf.written_predicate_field() {
             collect_predicate_bitvector_variables(&predicate, variables);
         }
@@ -2767,7 +2778,7 @@ fn collect_bitvector_integer_variables_seen(
         return;
     }
     match term {
-        OldMachineTerm::ThreadHandle(_) => {}
+        OldMachineTerm::SharedLeaf(_) => {}
         OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_) => {}
         OldMachineTerm::MemoryLoad(_, pointer, _) => {
             collect_pointer_integer_variables(pointer.address(), variables, seen)
@@ -3575,7 +3586,7 @@ pub(crate) fn collect_bitvector_variables(
     variables: &mut BTreeSet<Variable>,
 ) {
     match term {
-        OldMachineTerm::ThreadHandle(_) => {}
+        OldMachineTerm::SharedLeaf(_) => {}
         OldMachineTerm::Constant { .. } => {}
         OldMachineTerm::Variable(variable) => {
             let newly_seen = variables.insert(*variable);
@@ -3676,6 +3687,30 @@ pub(crate) fn collect_bitvector_variables(
     }
 }
 
+/// Variables that can be captured by a machine callback binder, including
+/// arguments of opaque applications and the address of a registered read.
+pub(super) fn machine_capture_variables(operand: MachineOperandView<'_>) -> BTreeSet<Variable> {
+    match operand {
+        MachineOperandView::Shared(root) => retained_folds::common_variables(
+            root,
+            retained_folds::FoldVariableRead::MachineCapture,
+            &mut Default::default(),
+        )
+        .iter()
+        .copied()
+        .collect(),
+        MachineOperandView::Old(word) => {
+            let mut variables = BTreeSet::new();
+            collect_bitvector_capture_variables_seen(
+                word,
+                &mut variables,
+                &mut SeenTerms::default(),
+            );
+            variables
+        }
+    }
+}
+
 fn collect_bitvector_capture_variables_seen(
     term: &OldMachineTerm,
     variables: &mut BTreeSet<Variable>,
@@ -3685,7 +3720,7 @@ fn collect_bitvector_capture_variables_seen(
         return;
     }
     match term {
-        OldMachineTerm::ThreadHandle(_) => {}
+        OldMachineTerm::SharedLeaf(_) => {}
         OldMachineTerm::Constant { .. } => {}
         OldMachineTerm::Variable(variable) => {
             variables.insert(*variable);
@@ -3872,6 +3907,8 @@ pub(super) enum ConditionInput<'a> {
     IntegerOperands([&'a SharedIntegerTerm; 2]),
     MachineOperands([MachineOperandView<'a>; 2]),
     PointerEquality(&'a KernelTerm),
+    FloatOperand(&'a OldMachineTerm),
+    AlgebraicOperand(&'a AlgebraicTerm),
     Predicate(&'a OldConditionTerm),
     Argument(&'a PureFunctionArgument),
 }
@@ -3916,6 +3953,22 @@ pub(super) fn visit_checked_condition_inputs(
             if crate::instrumentation::checked_collection_exhausted() {
                 return Err(());
             }
+        } else if let Some(predicate) = leaf.written_float_predicate() {
+            for operand in predicate.operands() {
+                if crate::instrumentation::checked_collection_exhausted() {
+                    return Err(());
+                }
+                visit(ConditionInput::FloatOperand(
+                    operand.written_operand().expect("float operand"),
+                ));
+            }
+        } else if let Some(sides) = leaf.written_algebraic_equality() {
+            for side in sides {
+                if crate::instrumentation::checked_collection_exhausted() {
+                    return Err(());
+                }
+                visit(ConditionInput::AlgebraicOperand(side));
+            }
         } else {
             let written = leaf
                 .written_predicate_field()
@@ -3953,6 +4006,12 @@ fn collect_condition_capture_variables(
         }
         ConditionInput::PointerEquality(root) => {
             retained_pointers::collect_equality_capture_variables(root, variables, integer_seen)
+        }
+        ConditionInput::FloatOperand(value) => {
+            collect_bitvector_capture_variables_seen(value, variables, integer_seen)
+        }
+        ConditionInput::AlgebraicOperand(value) => {
+            collect_capture_variables_in_algebraic_term(value, variables, integer_seen)
         }
         ConditionInput::Predicate(value) => {
             collect_predicate_capture_variables(value, variables, integer_seen)
@@ -4925,7 +4984,7 @@ fn collect_bitvector_scope_summary(
         return IntegerScopeSummary::default();
     }
     match term {
-        OldMachineTerm::ThreadHandle(_) => IntegerScopeSummary::default(),
+        OldMachineTerm::SharedLeaf(_) => IntegerScopeSummary::default(),
         OldMachineTerm::Constant { .. } => IntegerScopeSummary::default(),
         OldMachineTerm::Variable(variable) => {
             let mut summary = IntegerScopeSummary::bitvector_variable(*variable);
@@ -5118,6 +5177,12 @@ fn collect_condition_scope_summary(
             }
             ConditionInput::PointerEquality(root) => {
                 retained_pointers::equality_scope_summary(root, summaries)
+            }
+            ConditionInput::FloatOperand(value) => {
+                collect_bitvector_scope_summary(value, summaries)
+            }
+            ConditionInput::AlgebraicOperand(value) => {
+                collect_algebraic_scope_summary(value, summaries)
             }
             ConditionInput::Predicate(value) => collect_predicate_scope_summary(value, summaries),
             ConditionInput::Argument(value) => collect_scope_summary_in_argument(value, summaries),
@@ -5595,7 +5660,7 @@ fn collect_bitvector_binder_variables_seen(
         return;
     }
     match term {
-        OldMachineTerm::ThreadHandle(_) => {}
+        OldMachineTerm::SharedLeaf(_) => {}
         OldMachineTerm::Constant { .. }
         | OldMachineTerm::Variable(_)
         | OldMachineTerm::MemoryLoad(_, _, _)
@@ -5826,6 +5891,18 @@ fn collect_condition_binder_variables(
                 );
             }
         }
+        ConditionInput::FloatOperand(value) => collect_bitvector_binder_variables_seen(
+            value,
+            integer_variables,
+            bitvector_variables,
+            integer_seen,
+        ),
+        ConditionInput::AlgebraicOperand(value) => collect_binder_variables_in_algebraic_term(
+            value,
+            integer_variables,
+            bitvector_variables,
+            integer_seen,
+        ),
         ConditionInput::Predicate(value) => collect_predicate_binder_variables(
             value,
             integer_variables,

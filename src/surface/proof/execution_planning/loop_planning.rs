@@ -718,36 +718,6 @@ impl CheckedLoopInitialization {
     }
 }
 
-// This switch lets proof migration measure the new export boundary while
-// production proofs still use the legacy loop rule.
-pub(super) fn scoped_loop_exit_facts_enabled() -> bool {
-    #[cfg(all(test, not(feature = "fast-gate")))]
-    if SCOPED_LOOP_EXIT_FACTS.with(std::cell::Cell::get) {
-        return true;
-    }
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        std::env::var_os("CLICK_SCOPED_LOOP_EXIT_FACTS").is_some_and(|value| value == "1")
-    })
-}
-
-#[cfg(all(test, not(feature = "fast-gate")))]
-thread_local! {
-    static SCOPED_LOOP_EXIT_FACTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-#[cfg(all(test, not(feature = "fast-gate")))]
-pub(in crate::surface) fn with_scoped_loop_exit_facts<T>(run: impl FnOnce() -> T) -> T {
-    struct Reset(bool);
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            SCOPED_LOOP_EXIT_FACTS.set(self.0);
-        }
-    }
-    let _reset = Reset(SCOPED_LOOP_EXIT_FACTS.replace(true));
-    run()
-}
-
 /// The written candidates are the loop's own proof statements. A nested
 /// loop has its own export boundary, and a have body proves its parent goal
 /// in a separate scope.
@@ -1013,8 +983,6 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
             .as_deref()
             .and_then(|capture| capture.nested_for_site(source.proof_site.as_ref())),
     );
-    let initial_facts = phase.facts().clone();
-    let scoped_exits = scoped_loop_exit_facts_enabled();
     let mut explicit_facts = Vec::new();
     let mut index = source
         .otherwise_source_index
@@ -1040,22 +1008,11 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
         }
         index += source_tactic_count(std::slice::from_ref(tactic));
     }
-    let facts = if scoped_exits {
-        explicit_facts
-    } else {
-        let mut introduced = phase
-            .facts()
-            .introduced_since(&initial_facts)
-            .expect("checked have extends the phase facts");
-        // A checked `have` may use a conclusion already present in the phase.
-        // The exit must still state it for the join to rebind its model.
-        let introduced_set = introduced.iter().collect::<BTreeSet<_>>();
-        explicit_facts.retain(|fact| !introduced_set.contains(fact));
-        introduced.extend(explicit_facts);
-        introduced
-    };
     Ok((
-        facts.into_iter().map(ExecutionPureFact::new).collect(),
+        explicit_facts
+            .into_iter()
+            .map(ExecutionPureFact::new)
+            .collect(),
         phase.certificate(),
     ))
 }

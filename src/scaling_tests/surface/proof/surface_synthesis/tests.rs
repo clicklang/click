@@ -1002,7 +1002,7 @@ fn narrow_comparison_spelling_scales_with_the_selected_proposition() {
 
 #[test]
 fn pthread_handle_names_ignore_unrelated_live_and_recorded_handles() {
-    use crate::kernel::{KernelTermImport, ThreadHandleId};
+    use crate::kernel::{KernelTerm, ThreadHandleId};
     let mut samples = Vec::new();
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
@@ -1011,16 +1011,19 @@ fn pthread_handle_names_ignore_unrelated_live_and_recorded_handles() {
         for id in 0..size {
             state = state.with_local(
                 format!("other_{id}"),
-                ProgramValue::UInt64(OldMachineTerm::ThreadHandle(ThreadHandleId(id))),
+                ProgramValue::UInt64(
+                    crate::kernel::KernelTerm::thread_handle(ThreadHandleId(id))
+                        .retained_machine_leaf()
+                        .unwrap(),
+                ),
             );
             points.insert(
                 ProgramPointSelector::Mark(format!("other_{id}")),
                 state.clone(),
             );
         }
-        let native = OldMachineTerm::ThreadHandle(ThreadHandleId(999002));
-        let root = KernelTermImport::default().machine(MachineIntegerType::UInt64, &native);
-        state = state.with_local("h", ProgramValue::UInt64(native));
+        let root = KernelTerm::thread_handle(ThreadHandleId(999002));
+        state = state.with_retained_local("h", root.clone().into());
         points.insert(ProgramPointSelector::Mark("created".into()), state.clone());
         let now = state.clone().with_local(
             "h",

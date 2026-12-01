@@ -9,7 +9,6 @@ use crate::kernel::*;
 use crate::kernel::{
     constant_i64, constant_u32, constant_u64, int32_constant, int64_constant, uint64_constant,
 };
-use std::borrow::Cow;
 
 /// Whether this leaf is true by direct computation alone. A negated
 /// connective can be checked here as a leaf of the caller's structural walk.
@@ -504,6 +503,17 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
         .or_else(|| integer_affine_comparison(operator, [left, right]))
         .or_else(|| integer_operation_bound_comparison(operator, [left, right]));
     }
+    let view = condition.operand_view();
+    if let Some([left, right]) = view.written_algebraic_equality() {
+        return algebraic_equality(left, right);
+    }
+    if view.float_predicate().is_some() {
+        // This rule has no float reflexivity case: a NaN is unequal to itself.
+        return None;
+    }
+    if let Some(answer) = known_int32_match_comparison_value(condition.producer_view()) {
+        return Some(answer);
+    }
     let condition = condition.try_old_form()?;
     match condition {
         OldConditionTerm::Compare {
@@ -536,9 +546,6 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
                 && let Some(equal) = conditional_int32_equality(&a, &b)
             {
                 return Some(equal);
-            }
-            if let Some(answer) = known_int32_match_comparison_value(condition) {
-                return Some(answer);
             }
             if left == right {
                 return Some(matches!(
@@ -636,54 +643,45 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
         OldConditionTerm::AddressEqual(left, right) if left == right => Some(true),
         OldConditionTerm::PointerEqual(left, right) if left == right => Some(true),
         OldConditionTerm::AddressOffsetEqual(left, right) if left == right => Some(true),
-        OldConditionTerm::AlgebraicEqual(left, right) => algebraic_equality(left, right),
-        // Float comparisons deliberately have no reflexivity rule: NaNs
-        // compare unequal even when both operands have the same identity.
         _ => None,
     }
 }
 
-fn reduce_known_int32_match_operands(
-    operands: [&OldMachineTerm; 2],
-) -> Option<[Cow<'_, OldMachineTerm>; 2]> {
-    use crate::kernel::proof::term_rewrite::TermRewrite;
-    let operands = operands.map(|operand| {
-        TermRewrite::reduce_known_int32_match(operand)
-            .map_or_else(|| Cow::Borrowed(operand), Cow::Owned)
-    });
-    operands
-        .iter()
-        .any(|operand| matches!(operand, Cow::Owned(_)))
-        .then_some(operands)
-}
-
 pub(in crate::kernel) fn reduce_known_int32_match_comparison(
     relation: CompareRelation,
-    operands: [&OldMachineTerm; 2],
+    operands: [MachineOperandView<'_>; 2],
 ) -> Option<StoredConditionTerm> {
-    let [left, right] = reduce_known_int32_match_operands(operands)?;
-    Some(StoredConditionTerm::from_written_machine_comparison(
-        MachineIntegerType::Int32,
-        relation,
-        [&left, &right],
-    ))
+    use crate::kernel::proof::term_rewrite::TermRewrite;
+    let reduced = operands.map(TermRewrite::reduce_known_int32_match);
+    if reduced.iter().all(Option::is_none) {
+        return None;
+    }
+    let operands = std::array::from_fn(|i| {
+        reduced[i]
+            .as_ref()
+            .map_or(operands[i], MachineOperandView::Shared)
+    });
+    Some(
+        StoredConditionTerm::written_machine_comparison_with_raw_reads(
+            MachineIntegerType::Int32,
+            relation,
+            operands,
+        ),
+    )
 }
 
-pub(super) fn known_int32_match_comparison_value(condition: &OldConditionTerm) -> Option<bool> {
-    let OldConditionTerm::Compare {
-        format: MachineIntegerType::Int32,
-        relation,
-        left,
-        right,
-    } = condition
-    else {
+pub(super) fn known_int32_match_comparison_value(
+    condition: BooleanOperandView<'_>,
+) -> Option<bool> {
+    let (MachineIntegerType::Int32, relation, operands) = condition.comparison()? else {
         return None;
     };
-    let [left, right] = reduce_known_int32_match_operands([left, right])?;
-    let ordering = if left == right {
+    let reduced = reduce_known_int32_match_comparison(relation, operands)?;
+    let (_, _, [left, right]) = reduced.producer_view().comparison()?;
+    let ordering = if machine_operand_syntax_cmp(left, right).is_eq() {
         std::cmp::Ordering::Equal
     } else {
-        (left.as_const()? as i32).cmp(&(right.as_const()? as i32))
+        (left.word32_constant()? as i32).cmp(&(right.word32_constant()? as i32))
     };
     Some(match relation {
         CompareRelation::Equal => ordering.is_eq(),

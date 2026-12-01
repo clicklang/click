@@ -2221,24 +2221,24 @@ impl EqualityGraph {
         )
     }
 
+    #[cfg(test)]
     pub(in crate::kernel) fn add_uint64_equality(
         &mut self,
         left: &OldMachineTerm,
         right: &OldMachineTerm,
     ) -> bool {
-        let mut may_have_pointer = false;
-        let left = prepare_machine_equality_input(left, &mut may_have_pointer);
-        let right = prepare_machine_equality_input(right, &mut may_have_pointer);
-        let mut state = self.state.lock().expect("equality graph");
-        if may_have_pointer {
-            self.register_machine_operands(&mut state, &left, &right);
-        }
-        let changed = state.terms.add_uint64_equality(&left, &right);
-        state.close(Vec::new());
-        if changed {
-            state.remember_input(inputs::Input::UInt64(left.clone(), right.clone()));
-        }
-        changed
+        self.add_uint64_equality_views(
+            MachineOperandView::Old(left),
+            MachineOperandView::Old(right),
+        )
+    }
+
+    pub(in crate::kernel) fn add_uint64_equality_views(
+        &mut self,
+        left: MachineOperandView<'_>,
+        right: MachineOperandView<'_>,
+    ) -> bool {
+        self.add_machine_equality(crate::kernel::MachineIntegerType::Int64, [left, right])
     }
 
     /// Bounds retained on any checked equivalent int32 value. Registration
@@ -2283,67 +2283,55 @@ impl EqualityGraph {
         left: crate::kernel::MachineOperandView<'_>,
         right: crate::kernel::MachineOperandView<'_>,
     ) -> bool {
-        use crate::kernel::MachineOperandView as V;
-        if let (V::Old(left), V::Old(right)) = (left, right) {
-            return self.add_int32_equality(left, right);
-        }
-        // Fixed-size leaves already have a native spelling. Preserve the
-        // direct scalar route without constructing Integer observations or
-        // exporting any shared expression.
-        let atoms = [left, right].map(|v| match v {
-            V::Old(term) => Some(std::borrow::Cow::Borrowed(term)),
-            V::Shared(_) => v
-                .literal()
-                .or_else(|| v.variable().copied().map(OldMachineTerm::Variable))
-                .map(std::borrow::Cow::Owned)
-                .or_else(|| v.read_source()),
-        });
-        if let [Some(left), Some(right)] = &atoms {
-            return self.add_int32_equality(left, right);
-        }
-
-        // Retain the scalar admission itself, rather than admitting a second
-        // Integer equality and reconstructing its scalar consequence.
-        let operands = [left, right].map(|v| v.retain(crate::kernel::MachineIntegerType::Int32));
-        let observations = operands.clone().map(crate::kernel::IntegerTerm::Machine);
-        let roots = [left, right].map(|v| {
-            crate::kernel::KernelTerm::retained_machine_operand(
-                crate::kernel::MachineIntegerType::Int32,
-                v,
-            )
-        });
-        let mut state = self.state.lock().expect("equality graph");
-        self.register_expression_operands(&mut state, [], [], observations.iter());
-        state.has_scalar_inputs = true;
-        let changed = state.terms.add_shared_word_identity(&roots[0], &roots[1]);
-        state.close(Vec::new());
-        if changed {
-            let [left, right] = operands;
-            state.remember_input(inputs::Input::Int32Operands(left, right));
-        }
-        changed
+        self.add_machine_equality(crate::kernel::MachineIntegerType::Int32, [left, right])
     }
 
-    /// Admit an already established int32 equality in this proof context.
+    #[cfg(test)]
     pub(in crate::kernel) fn add_int32_equality(
         &mut self,
         left: &OldMachineTerm,
         right: &OldMachineTerm,
     ) -> bool {
-        // See `are_int32_equal`: canonicalize outside the lock.
-        let mut may_have_pointer = false;
-        let left = &prepare_machine_equality_input(left, &mut may_have_pointer);
-        let right = &prepare_machine_equality_input(right, &mut may_have_pointer);
-        let mut state = self.state.lock().expect("equality graph");
-        if may_have_pointer {
-            self.register_int32_operands(&mut state, left, right);
-        }
-        state.has_scalar_inputs = true;
-        let changed = state.terms.add_int32_equality(left, right);
-        state.close(Vec::new());
+        self.add_int32_equality_views(
+            MachineOperandView::Old(left),
+            MachineOperandView::Old(right),
+        )
+    }
+
+    fn add_machine_equality(
+        &mut self,
+        format: crate::kernel::MachineIntegerType,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> bool {
+        let equality = inputs::MachineEquality::prepare(format, operands);
+        let changed = self.apply_machine_equality(&equality);
         if changed {
-            state.remember_input(inputs::Input::Int32(left.clone(), right.clone()));
+            self.state
+                .get_mut()
+                .expect("equality graph")
+                .remember_input(inputs::Input::Machine(equality));
         }
+        changed
+    }
+
+    fn apply_machine_equality(&self, equality: &inputs::MachineEquality) -> bool {
+        let operands = equality.views();
+        let mut state = self.state.lock().expect("equality graph");
+        let scalar = equality.format == MachineIntegerType::Int32;
+        if equality.may_have_pointer {
+            match operands {
+                [MachineOperandView::Old(a), MachineOperandView::Old(b)] if scalar => {
+                    self.register_int32_operands(&mut state, a, b);
+                }
+                _ => self.register_expression_operands(&mut state, operands, [], []),
+            }
+        }
+        state.has_scalar_inputs |= scalar;
+        let changed = state.terms.add_machine_equality(
+            crate::kernel::CarrierWidth::of_machine_type(equality.format),
+            operands,
+        );
+        state.close(Vec::new());
         changed
     }
 
@@ -2500,6 +2488,20 @@ impl EqualityGraph {
         if let Some((operator, operands)) = condition.producer_view().machine_predicate() {
             return self.add_machine_predicate(condition, operator, operands, value);
         }
+        let view = condition.producer_view();
+        if view.float_predicate().is_some() {
+            return false;
+        }
+        if let Some(operands) = view.written_algebraic_equality() {
+            if value {
+                return false;
+            }
+            let mut state = self.state.lock().expect("equality graph");
+            self.register_expression_operands(&mut state, [], operands, []);
+            let supported = state.terms.admit_algebraic_disequality(operands);
+            state.close(Vec::new());
+            return supported;
+        }
         let Some(condition) = condition.try_old_form() else {
             return false;
         };
@@ -2509,7 +2511,6 @@ impl EqualityGraph {
                 OldConditionTerm::AddressEqual(..)
                     | OldConditionTerm::PointerEqual(..)
                     | OldConditionTerm::AddressOffsetEqual(..)
-                    | OldConditionTerm::AlgebraicEqual(..)
             )
         {
             return false;
@@ -2684,6 +2685,24 @@ impl EqualityGraph {
         known
     }
 
+    pub(in crate::kernel) fn knows_algebraic_condition(
+        &self,
+        [a, b]: [&AlgebraicTerm; 2],
+        value: bool,
+    ) -> bool {
+        if value {
+            return self.are_algebraic_equal(a, b);
+        }
+        let mut state = self.state.lock().expect("equality graph");
+        if !state.terms.may_know_algebraic_disequality() {
+            return false;
+        }
+        self.register_expression_operands(&mut state, [], [a, b], []);
+        let known = state.terms.knows_algebraic_disequality([a, b]);
+        state.close(Vec::new());
+        known
+    }
+
     pub(in crate::kernel) fn knows_condition(
         &self,
         condition: &OldConditionTerm,
@@ -2703,8 +2722,10 @@ impl EqualityGraph {
         {
             return self.knows_written_machine_comparison(*format, *relation, [left, right], value);
         }
-        if value && let OldConditionTerm::AlgebraicEqual(a, b) = condition {
-            return self.are_algebraic_equal(a, b);
+        if let Some(operands) =
+            crate::kernel::BooleanOperandView::Native(condition).written_algebraic_equality()
+        {
+            return self.knows_algebraic_condition(operands, value);
         }
         let mut state = self.state.lock().expect("equality graph");
         if !state.terms.may_know_condition(condition, value) {

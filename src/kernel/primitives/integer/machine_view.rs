@@ -420,10 +420,28 @@ pub(super) fn shared_value_reading(
     })
 }
 
+/// A written scalar leaf. Its literal format belongs to the spelling, even
+/// when a parent observes it at a different machine type.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(crate) enum WrittenMachineLeaf {
+    Literal(MachineIntegerType, u128),
+    Variable(Variable),
+    ThreadHandle(ThreadHandleId),
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum MachineOperandView<'a> {
     Shared(&'a KernelTerm),
     Old(&'a OldMachineTerm),
+}
+
+impl<'a> From<&'a OldMachineTerm> for MachineOperandView<'a> {
+    fn from(value: &'a OldMachineTerm) -> Self {
+        match value {
+            OldMachineTerm::SharedLeaf(leaf) => Self::Shared(leaf.root()),
+            _ => Self::Old(value),
+        }
+    }
 }
 
 impl SharedMachineIntegerTerm {
@@ -494,7 +512,7 @@ impl SharedMachineIntegerTerm {
                 .map(MachineOperandView::Old)
                 .unwrap_or(MachineOperandView::Shared(term)),
             MachineIntegerOperand::Legacy(value)
-            | MachineIntegerOperand::ExactLegacy { value, .. } => MachineOperandView::Old(value),
+            | MachineIntegerOperand::ExactLegacy { value, .. } => value.into(),
         }
     }
 }
@@ -510,6 +528,35 @@ pub(crate) struct MachineMatchArmView<'a> {
 }
 
 impl<'a> MachineOperandView<'a> {
+    pub(crate) fn written_leaf(self) -> Option<WrittenMachineLeaf> {
+        use WrittenMachineLeaf as Leaf;
+        let written = match self {
+            Self::Shared(root) => match root.node() {
+                KernelTermNode::ThreadHandle(id) => return Some(Leaf::ThreadHandle(*id)),
+                KernelTermNode::Variable(var) => return Some(Leaf::Variable(*var)),
+                KernelTermNode::MachineLiteral(literal) => {
+                    let (format, bits) = literal.written_bits();
+                    return Some(Leaf::Literal(format, bits));
+                }
+                _ => root.retained_machine_input()?,
+            },
+            Self::Old(written) => written,
+        };
+        Some(match written {
+            OldMachineTerm::SharedLeaf(leaf) => return Self::Shared(leaf.root()).written_leaf(),
+            OldMachineTerm::Variable(var) => Leaf::Variable(*var),
+            OldMachineTerm::Constant { format, bits } => Leaf::Literal(*format, *bits),
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn thread_handle(self) -> Option<ThreadHandleId> {
+        match self.written_leaf()? {
+            WrittenMachineLeaf::ThreadHandle(id) => Some(id),
+            _ => None,
+        }
+    }
+
     /// The exact address supplied by a numeric pointer observation.
     pub(crate) fn integer_address(self) -> Option<&'a SharedAddress> {
         let native = match self {
@@ -682,20 +729,48 @@ impl<'a> MachineOperandView<'a> {
         root.retained_machine_input()
     }
 
-    pub(crate) fn integer_conversion_destination(self) -> Option<MachineIntegerType> {
-        if let Self::Shared(root) = self
-            && let KernelTermNode::IntegerToMachine { destination, .. } = root.node()
-        {
-            return Some(*destination);
+    /// Retain the guard as written, including the producer of a native input.
+    pub(crate) fn boolean_conversion(self) -> Option<(MachineIntegerType, StoredConditionTerm)> {
+        match self {
+            Self::Shared(root) => match root.node() {
+                KernelTermNode::BoolCast {
+                    destination,
+                    operand,
+                } => Some((
+                    *destination,
+                    StoredConditionTerm::from_root(operand.clone())?,
+                )),
+                _ => Self::Old(self.retained_native_input()?).boolean_conversion(),
+            },
+            Self::Old(OldMachineTerm::BoolCast { to, value }) => Some((*to, value.clone())),
+            Self::Old(_) => None,
         }
-        let value = match self {
-            Self::Old(value) => value,
-            Self::Shared(_) => self.retained_native_input()?,
+    }
+
+    /// Read the written Integer handle, including an explicitly retained argument.
+    pub(crate) fn integer_conversion(self) -> Option<(MachineIntegerType, &'a KernelTerm)> {
+        let (destination, operand) = match self {
+            Self::Shared(root) => match root.node() {
+                KernelTermNode::IntegerToMachine {
+                    destination,
+                    operand,
+                } => (*destination, operand),
+                _ => return Self::Old(self.retained_native_input()?).integer_conversion(),
+            },
+            Self::Old(OldMachineTerm::IntegerToMachine { destination, value }) => {
+                (*destination, value.root())
+            }
+            Self::Old(_) => return None,
         };
-        match value {
-            OldMachineTerm::IntegerToMachine { destination, .. } => Some(*destination),
-            _ => None,
-        }
+        Some((
+            destination,
+            crate::kernel::machine_integer::comparison::written_integer_operand_root(operand),
+        ))
+    }
+
+    pub(crate) fn integer_conversion_destination(self) -> Option<MachineIntegerType> {
+        self.integer_conversion()
+            .map(|(destination, _)| destination)
     }
 
     /// Read an in-range literal conversion for checking, without exporting
@@ -703,30 +778,9 @@ impl<'a> MachineOperandView<'a> {
     pub(crate) fn checked_literal_integer_conversion(
         self,
     ) -> Option<(MachineIntegerType, MachineIntegerConstant)> {
-        let (destination, literal) = match self {
-            Self::Shared(root) => match root.node() {
-                KernelTermNode::IntegerToMachine {
-                    destination,
-                    operand,
-                } => {
-                    let literal = match operand.node() {
-                        KernelTermNode::IntegerLiteral(literal) => literal,
-                        _ => match operand.written_argument()? {
-                            PureFunctionArgument::Integer(value) => value.as_const()?,
-                            _ => return None,
-                        },
-                    };
-                    (*destination, literal)
-                }
-                _ => {
-                    return Self::Old(self.retained_native_input()?)
-                        .checked_literal_integer_conversion();
-                }
-            },
-            Self::Old(OldMachineTerm::IntegerToMachine { value, destination }) => {
-                (*destination, value.as_const()?)
-            }
-            Self::Old(_) => return None,
+        let (destination, operand) = self.integer_conversion()?;
+        let KernelTermNode::IntegerLiteral(literal) = operand.node() else {
+            return None;
         };
         Some((
             destination,
@@ -758,13 +812,23 @@ impl<'a> MachineOperandView<'a> {
     }
 
     /// Inspect a written load, including a scalar supplied by a call argument.
-    pub(crate) fn written_read_point(self) -> Option<(&'a ProgramPoint, &'a Address, LoadKind)> {
-        if let Self::Shared(root) = self
-            && let Some(value) = root.written_machine_input()
-        {
-            return Self::Old(value).read_point();
+    pub(crate) fn written_read_point(self) -> Option<(&'a ProgramPoint, Address, LoadKind)> {
+        match self {
+            Self::Shared(root) => {
+                if let Some(input) = root
+                    .written_machine_input()
+                    .or_else(|| root.retained_machine_input())
+                {
+                    Self::Old(input).written_read_point()
+                } else {
+                    root.written_read_descriptor()
+                }
+            }
+            Self::Old(OldMachineTerm::MemoryLoad(point, address, kind)) => {
+                Some((point.point(), address.address().clone(), *kind))
+            }
+            Self::Old(_) => None,
         }
-        self.read_point()
     }
 
     pub(in crate::kernel) fn read_point(self) -> Option<(&'a ProgramPoint, &'a Address, LoadKind)> {
@@ -1074,12 +1138,6 @@ impl<'a> MachineOperandView<'a> {
     }
 
     pub(crate) fn root_width(self) -> Option<CarrierWidth> {
-        if let Self::Shared(root) = self
-            && let Some(value) = root.machine_conversion_leaf()
-        {
-            return Self::Old(value).root_width();
-        }
-
         match self {
             Self::Old(value) => crate::kernel::root_width(value),
             Self::Shared(term) => match term.node() {
@@ -1087,9 +1145,12 @@ impl<'a> MachineOperandView<'a> {
                 | KernelTermNode::MachineUnary { format, .. } => {
                     Some(CarrierWidth::of_machine_type(*format))
                 }
-                KernelTermNode::MachineCast { destination, .. } => {
+                KernelTermNode::MachineCast { destination, .. }
+                | KernelTermNode::IntegerToMachine { destination, .. }
+                | KernelTermNode::BoolCast { destination, .. } => {
                     Some(CarrierWidth::of_machine_type(*destination))
                 }
+                KernelTermNode::ThreadHandle(_) => Some(CarrierWidth::Bits64),
                 KernelTermNode::MachineLiteral(_) => crate::kernel::root_width(&self.literal()?),
                 KernelTermNode::Variable(_)
                 | KernelTermNode::FloatConvert { .. }
@@ -1097,15 +1158,35 @@ impl<'a> MachineOperandView<'a> {
                 | KernelTermNode::Fold(_)
                 | KernelTermNode::Match(_) => None,
                 KernelTermNode::MemoryLoad { kind, .. } => Some(CarrierWidth::of_load(*kind)),
-                KernelTermNode::IntegerToMachine { destination, .. } => {
-                    Some(CarrierWidth::of_machine_type(*destination))
-                }
-                _ => unreachable!("shared machine operand fragment"),
+                _ => Self::Old(term.machine_conversion_leaf()?).root_width(),
             },
         }
     }
 
     pub(crate) fn observe(self, ty: MachineIntegerType) -> Option<IntegerTerm> {
+        if let Self::Shared(term) = self
+            && !term.has_opaque_observation_boundary()
+            && matches!(
+                term.node(),
+                KernelTermNode::IntegerToMachine { .. } | KernelTermNode::BoolCast { .. }
+            )
+        {
+            // Only an exact Integer-to-128 conversion is a wide observation.
+            if ty.format().bits() == 128
+                && !matches!(term.node(), KernelTermNode::IntegerToMachine { destination, .. } if *destination == ty)
+            {
+                return None;
+            }
+            let root = if let Some((destination, written)) = self.integer_conversion() {
+                KernelTerm::integer_to_machine(destination, written.clone()).ok()?
+            } else {
+                term.clone()
+            };
+            return Some(IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(
+                ty,
+                root.with_machine_observation_type(ty),
+            )?));
+        }
         if let Self::Shared(term) = self
             && matches!(term.node(), KernelTermNode::Call { .. })
         {
@@ -1185,6 +1266,9 @@ impl<'a> MachineOperandView<'a> {
         match self {
             Self::Old(value) => Some(std::borrow::Cow::Borrowed(value)),
             Self::Shared(term) => match term.node() {
+                KernelTermNode::ThreadHandle(_) => {
+                    term.retained_machine_leaf().map(std::borrow::Cow::Owned)
+                }
                 KernelTermNode::Variable(variable) => {
                     Some(std::borrow::Cow::Owned(OldMachineTerm::Variable(*variable)))
                 }
@@ -1200,6 +1284,44 @@ impl<'a> MachineOperandView<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conversion_observations_preserve_numeric_identity_and_wide_refusals() {
+        use crate::kernel::{KernelTermExport, StoredConditionTerm, VerificationSession};
+        use MachineIntegerType as Ty;
+        let _session = VerificationSession::enter();
+        let integer: SharedIntegerTerm = IntegerTerm::Variable(Variable(990320)).into();
+        let guard = StoredConditionTerm::variable(Variable(990321));
+        for destination in [Ty::UInt8, Ty::Int32, Ty::UInt64, Ty::Int128, Ty::UInt128] {
+            for (root, written) in [
+                (
+                    KernelTerm::integer_to_machine(destination, integer.root().clone()).unwrap(),
+                    OldMachineTerm::IntegerToMachine {
+                        destination,
+                        value: integer.clone(),
+                    },
+                ),
+                (
+                    KernelTerm::bool_cast(destination, guard.kernel_operand()).unwrap(),
+                    OldMachineTerm::BoolCast {
+                        to: destination,
+                        value: guard.clone(),
+                    },
+                ),
+            ] {
+                for observation in [Ty::UInt8, Ty::Int32, Ty::UInt64, Ty::Int128, Ty::UInt128] {
+                    let expected = MachineOperandView::Old(&written).observe(observation);
+                    let exports = KernelTermExport::integer_export_count();
+                    assert_eq!(
+                        MachineOperandView::Shared(&root).observe(observation),
+                        expected
+                    );
+                    assert_eq!(KernelTermExport::integer_export_count(), exports);
+                    assert!(!root.has_cached_machine_leaf());
+                }
+            }
+        }
+    }
 
     #[test]
     fn checking_casts_preserve_native_composition_without_exporting() {

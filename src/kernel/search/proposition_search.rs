@@ -2232,6 +2232,15 @@ pub(crate) fn connected_equalities(
             }
             continue;
         }
+        if view.algebraic_equality().is_some() {
+            if value {
+                equalities.push(Proposition::condition_is(condition, true));
+            }
+            continue;
+        }
+        if view.float_predicate().is_some() {
+            continue;
+        }
         let fact = Proposition::condition_is(condition, value);
         // A registered read's defining equation is kernel metadata, not a
         // source equality. It cannot supply a new rewrite or source spelling.
@@ -2268,8 +2277,7 @@ pub(crate) fn connected_equalities(
                     | MachineIntegerType::UInt8 | MachineIntegerType::Int16 | MachineIntegerType::UInt16,
                 relation: CompareRelation::Equal, ..
             } | OldConditionTerm::Compare { format: MachineIntegerType::Int64, relation: CompareRelation::Equal, .. }
-                | OldConditionTerm::PointerEqual(..) | OldConditionTerm::AddressEqual(..) | OldConditionTerm::AddressOffsetEqual(..)
-                | OldConditionTerm::AlgebraicEqual(..), _))))
+                | OldConditionTerm::PointerEqual(..) | OldConditionTerm::AddressEqual(..) | OldConditionTerm::AddressOffsetEqual(..), _))))
         {
             equalities.push(fact);
         }

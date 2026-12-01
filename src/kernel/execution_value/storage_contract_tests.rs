@@ -53,11 +53,97 @@ fn memory_matrix(values: &[ProgramValue]) {
 }
 
 #[test]
+fn scalar_atom_keys_find_native_and_typed_entries_in_either_direction() {
+    use std::collections::{BTreeMap, HashMap};
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::UInt64;
+    let mut words = vec![
+        OldMachineTerm::constant(7),
+        OldMachineTerm::uint32_constant(7),
+        OldMachineTerm::int64_constant(-1),
+        OldMachineTerm::uint64_constant(u64::MAX),
+        OldMachineTerm::Constant {
+            format: MachineIntegerType::UInt128,
+            bits: 1 << 100,
+        },
+        OldMachineTerm::uint64_constant(7),
+        OldMachineTerm::uint64_constant(8),
+        OldMachineTerm::Variable(Variable(998801)),
+        OldMachineTerm::Variable(Variable(998802)),
+        KernelTerm::thread_handle(ThreadHandleId(7))
+            .retained_machine_leaf()
+            .unwrap(),
+        KernelTerm::thread_handle(ThreadHandleId(8))
+            .retained_machine_leaf()
+            .unwrap(),
+    ];
+    let point = ProgramPoint::at(&intern_memory(SymbolicMemory::new()));
+    for kind in [LoadKind::Int32, LoadKind::Bits64] {
+        words.push(OldMachineTerm::read_named(
+            point.clone(),
+            Box::new(Address::symbolic(Variable(998803))),
+            kind,
+        ));
+    }
+    let native = words
+        .iter()
+        .cloned()
+        .map(|v| StoredMemoryValue::from(ProgramValue::UInt64(v)))
+        .collect::<Vec<_>>();
+    let typed = words
+        .iter()
+        .map(|v| {
+            let root = KernelTermImport::for_exact_field_inputs().machine(format, v);
+            StoredMemoryValue::from(ExecutionValue::Shared(root))
+        })
+        .collect::<Vec<_>>();
+    for (insert, lookup) in [(&native, &typed), (&typed, &native)] {
+        let ordered = insert.iter().cloned().zip(0..).collect::<BTreeMap<_, _>>();
+        let hashed = insert.iter().cloned().zip(0..).collect::<HashMap<_, _>>();
+        for (i, key) in lookup.iter().enumerate() {
+            assert_eq!(ordered.get(key), Some(&i));
+            assert_eq!(hashed.get(key), Some(&i));
+            assert_eq!(hash(key), hash(&ProgramValue::UInt64(words[i].clone())));
+            for (j, other) in insert.iter().enumerate() {
+                assert_eq!(key.cmp(other), words[i].cmp(&words[j]));
+            }
+        }
+    }
+}
+
+#[test]
+fn selecting_a_shared_read_key_leaves_the_exact_read_output_cold() {
+    let _session = VerificationSession::enter();
+    let point = ExecutionState::new()
+        .begin_function_entry_memory()
+        .program_point();
+    let address = Address::symbolic(Variable(998893));
+    for kind in [LoadKind::Int32, LoadKind::UInt32, LoadKind::Bits64] {
+        let native =
+            OldMachineTerm::read_named(point.clone().for_exact_read(), address.clone(), kind);
+        let root = KernelTerm::shared_scalar_read_descriptor(
+            MachineIntegerType::UInt64,
+            &point.clone().for_indexed_cell_read(),
+            address.shared(),
+            kind,
+        );
+        assert!(!root.has_cached_machine_leaf());
+        let key = root.scalar_storage_key();
+        let supplied = storage_keys::ScalarStorageKey::native(&native);
+        assert_eq!(key.cmp(&supplied), std::cmp::Ordering::Equal);
+        assert_eq!(hash(&key), hash(&supplied));
+        assert!(!root.has_cached_machine_leaf());
+    }
+}
+
+#[test]
 fn nonnumeric_storage_keys_preserve_native_pairwise_order_and_hash_classes() {
     let _session = VerificationSession::enter();
     let mut values = vec![ProgramValue::Void];
     for word in [
-        OldMachineTerm::ThreadHandle(crate::kernel::primitives::ThreadHandleId(998696)),
+        crate::kernel::KernelTerm::thread_handle(crate::kernel::primitives::ThreadHandleId(998696))
+            .retained_machine_leaf()
+            .unwrap(),
         OldMachineTerm::Constant {
             format: MachineIntegerType::UInt8,
             bits: 2,
@@ -263,10 +349,16 @@ fn float_operation_keys_preserve_native_order_and_payloads() {
         roots.push(KernelTerm::float_convert(format, ProgramType::Int32, integer).unwrap());
         // A newly added opaque native word keeps its identity and native
         // ordering even when carried by an unsupported legacy float input.
-        roots.push(KernelTermImport::default().float(
-            format,
-            &OldMachineTerm::ThreadHandle(crate::kernel::primitives::ThreadHandleId(998696)),
-        ));
+        roots.push(
+            KernelTermImport::default().float(
+                format,
+                &crate::kernel::KernelTerm::thread_handle(
+                    crate::kernel::primitives::ThreadHandleId(998696),
+                )
+                .retained_machine_leaf()
+                .unwrap(),
+            ),
+        );
         let native = OldMachineTerm::If {
             condition: crate::kernel::StoredConditionTerm::variable(Variable(998692)),
             then_term: Box::new(OldMachineTerm::constant(1)),
@@ -456,6 +548,65 @@ fn deep_algebraic_storage_keys_use_a_small_stack() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[test]
+fn complete_word_keys_keep_numeric_carriers_provenance_and_tags() {
+    use std::collections::{BTreeMap, HashMap};
+    let _session = VerificationSession::enter();
+    let address = Address::symbolic(Variable(998755));
+    let pointer = Pointer::new(address, ProgramType::Int32Pointer);
+    let word = OldMachineTerm::uint64_constant(17);
+    let mut values = vec![ProgramValue::Void];
+    for numeric in [
+        ProgramValue::Int64(word.clone()),
+        ProgramValue::UInt64(word),
+    ] {
+        for kind in [
+            PointerIntegerKind::Exact,
+            PointerIntegerKind::Tagged,
+            PointerIntegerKind::Word { changed_bits: 0 },
+            PointerIntegerKind::Word { changed_bits: 8 },
+        ] {
+            for pointer in [
+                pointer.clone(),
+                pointer.clone().with_type(ProgramType::VoidPointer),
+                pointer
+                    .clone()
+                    .with_provenance(Address::symbolic(Variable(998756))),
+            ] {
+                values.push(ProgramValue::PointerInteger(PointerIntegerValue {
+                    numeric: Box::new(numeric.clone()),
+                    pointer: Box::new(pointer),
+                    kind: kind.clone(),
+                }));
+            }
+        }
+    }
+    let native: Vec<_> = values.iter().map(ProgramStorageKey::native).collect();
+    let retained: Vec<_> = values
+        .iter()
+        .map(|value| {
+            let root =
+                KernelTermImport::default().argument(&PureFunctionArgument::Value(value.clone()));
+            ProgramStorageKey::shared(&root)
+        })
+        .collect();
+    for (insert, probe) in [(&native, &retained), (&retained, &native)] {
+        let ordered: BTreeMap<_, _> = insert.iter().zip(&values).collect();
+        let hashed: HashMap<_, _> = insert.iter().zip(&values).collect();
+        for (i, key) in probe.iter().enumerate() {
+            assert_eq!(ordered.get(key), Some(&&values[i]));
+            assert_eq!(hashed.get(key), Some(&&values[i]));
+            for (j, other) in insert.iter().enumerate() {
+                assert_eq!(key.cmp(other), values[i].cmp(&values[j]));
+            }
+            assert_eq!(
+                hash(&StoredMemoryValue::from(values[i].clone())),
+                hash(&values[i])
+            );
+        }
+    }
 }
 
 #[test]

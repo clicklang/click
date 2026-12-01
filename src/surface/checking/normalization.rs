@@ -3,9 +3,8 @@ use crate::kernel::MachineIntegerType;
 use crate::kernel::binary_node;
 use crate::kernel::{
     BitvectorComparisonOp, BooleanOperandView, CompareRelation, IntegerComparisonOperator,
-    KernelTermNode, MachineOperandView, StoredConditionTerm,
+    KernelTerm, KernelTermNode, MachineOperandView, StoredConditionTerm, StoredMachineTerm,
 };
-use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{binary_term, unary_term};
 use crate::kernel::{
     bits32_constant, constant_u32, int64_constant, native_constant, uint64_constant,
@@ -121,10 +120,9 @@ pub(in crate::surface) fn normalized_terms_equal(left: &Term, right: &Term) -> O
         return Some(true);
     }
     match (&left, &right) {
-        (Term::Bitvector32(left), Term::Bitvector32(right)) => Some(
-            evaluate_bitvector_constant(&normalize_bitvector(left.old_form()))?
-                == evaluate_bitvector_constant(&normalize_bitvector(right.old_form()))?,
-        ),
+        (Term::Bitvector32(left), Term::Bitvector32(right)) => {
+            Some(normalized_word_constant(left)? == normalized_word_constant(right)?)
+        }
         (Term::Condition(left), Term::Condition(right)) => Some(
             normalize_condition_without_assumptions(left)?
                 == normalize_condition_without_assumptions(right)?,
@@ -133,34 +131,124 @@ pub(in crate::surface) fn normalized_terms_equal(left: &Term, right: &Term) -> O
     }
 }
 
+fn normalized_word_constant(term: &StoredMachineTerm) -> Option<u32> {
+    let normalized = normalize_stored_bitvector(term);
+    let operand = normalized.operand_view();
+    if let Some(literal) = operand.literal() {
+        return literal.constant32();
+    }
+    if let Some((_, guard)) = operand.boolean_conversion() {
+        return normalize_condition_without_assumptions(&guard).map(u32::from);
+    }
+    // These are symbolic conversions even when their carrier is a word.
+    if operand.cast().is_some() || operand.integer_conversion_destination().is_some() {
+        return None;
+    }
+    evaluate_bitvector_constant(normalized.old_form())
+}
+
+fn normalize_stored_bitvector(term: &StoredMachineTerm) -> StoredMachineTerm {
+    if let Some(normalized) = term.root().and_then(normalize_conversion) {
+        return StoredMachineTerm::from_value(normalized.into()).expect("machine conversion");
+    }
+    term.map_native(normalize_bitvector)
+}
+
+/// Normalize a chain of conversions over a scalar leaf. Other expressions
+/// have their own Surface rules for normalizing the operand first.
+fn normalize_conversion(root: &KernelTerm) -> Option<KernelTerm> {
+    use crate::kernel::{KernelTermImport, KernelType, MachineCastSpelling as Cast};
+    if let Some((_, guard)) = MachineOperandView::Shared(root).boolean_conversion() {
+        return match normalize_condition_without_assumptions(&guard) {
+            Some(value) => {
+                let KernelType::Program(carrier) = root.ty() else {
+                    return None;
+                };
+                Some(
+                    KernelTerm::int32_literal(u32::from(value)).with_machine_observation_type(
+                        MachineIntegerType::from_program_type(*carrier)?,
+                    ),
+                )
+            }
+            None => Some(root.clone()),
+        };
+    }
+    let KernelTermNode::MachineCast {
+        encoding,
+        source,
+        destination,
+        operand,
+    } = root.node()
+    else {
+        return matches!(root.node(), KernelTermNode::IntegerToMachine { .. })
+            .then(|| root.clone());
+    };
+    let normalized = match operand.node() {
+        KernelTermNode::MachineLiteral(_) | KernelTermNode::Variable(_) => operand.clone(),
+        _ => normalize_conversion(operand)?,
+    };
+    let result = if let Some(literal) = MachineOperandView::Shared(&normalized).literal() {
+        // The written constructor also handles a literal carried at another
+        // format, including the signed word returned by the low-word rule.
+        let folded = encoding.unary(*source, *destination).build(literal);
+        KernelTermImport::for_exact_field_inputs().machine(*destination, &folded)
+    } else if !normalized.is_shared_machine_operand() {
+        return None;
+    } else {
+        match encoding {
+            Cast::Generic => {
+                normalized.checking_machine_cast_preserving_sign_pairs(*source, *destination)
+            }
+            Cast::UInt32From64 => normalized.checking_low_word(),
+            _ if matches!(normalized.node(), KernelTermNode::MachineCast { encoding: inner, .. } if inner == encoding) => {
+                normalized
+            }
+            _ => KernelTerm::machine_cast_shared(
+                *encoding,
+                *source,
+                *destination,
+                normalized.with_machine_observation_type(*source),
+            ),
+        }
+    };
+    let KernelType::Program(carrier) = root.ty() else {
+        unreachable!("machine cast")
+    };
+    Some(result.with_machine_observation_type(MachineIntegerType::from_program_type(*carrier)?))
+}
+
 pub(in crate::surface) fn normalize_term(term: &Term) -> Term {
     match term {
-        term_source_0 @ Term::ProgramValue(_)
-            if let Some(value @ ProgramValue::PointerInteger(_)) =
-                term_source_0.program_value_native() =>
-        {
-            normalize_term(&Term::ProgramValue(value.numeric_value().clone().into()))
+        Term::ProgramValue(value) => {
+            use crate::kernel::{ExecutionValue, ProgramType};
+            if matches!(
+                value.value().program_type(),
+                ProgramType::Int32 | ProgramType::Int64 | ProgramType::UInt64
+            ) && let Some(root) = value.root().and_then(normalize_conversion)
+            {
+                return Term::ProgramValue(ExecutionValue::Shared(root).into());
+            }
+            match value.old_form() {
+                pointer @ ProgramValue::PointerInteger(_) => {
+                    normalize_term(&Term::ProgramValue(pointer.numeric_value().clone().into()))
+                }
+                ProgramValue::Int32(word) => {
+                    Term::ProgramValue(ProgramValue::Int32(normalize_bitvector(word)).into())
+                }
+                ProgramValue::Int64(word) => {
+                    Term::ProgramValue(ProgramValue::Int64(normalize_bitvector(word)).into())
+                }
+                ProgramValue::UInt64(word) => {
+                    Term::ProgramValue(ProgramValue::UInt64(normalize_bitvector(word)).into())
+                }
+                _ => term.clone(),
+            }
         }
+        Term::Bitvector32(value) => Term::Bitvector32(normalize_stored_bitvector(value)),
         Term::Condition(condition) => match normalize_condition_without_assumptions(condition) {
             Some(value) => Term::Condition(StoredConditionTerm::constant(value)),
             None => term.clone(),
         },
-        Term::Bitvector32(term) => Term::Bitvector32(term.map_native(normalize_bitvector)),
-        term_source_0 @ Term::ProgramValue(_)
-            if let Some(ProgramValue::Int32(term)) = term_source_0.program_value_native() =>
-        {
-            Term::ProgramValue(ProgramValue::Int32(normalize_bitvector(term)).into())
-        }
-        term_source_0 @ Term::ProgramValue(_)
-            if let Some(ProgramValue::Int64(term)) = term_source_0.program_value_native() =>
-        {
-            Term::ProgramValue(ProgramValue::Int64(normalize_bitvector(term)).into())
-        }
-        term_source_0 @ Term::ProgramValue(_)
-            if let Some(ProgramValue::UInt64(term)) = term_source_0.program_value_native() =>
-        {
-            Term::ProgramValue(ProgramValue::UInt64(normalize_bitvector(term)).into())
-        }
         _ => term.clone(),
     }
 }
@@ -276,11 +364,8 @@ fn normalize_machine_comparison(
 
 pub(in crate::surface) fn evaluate_bitvector_constant(term: &OldMachineTerm) -> Option<u32> {
     match term {
-        OldMachineTerm::ThreadHandle(_) | OldMachineTerm::PureApplicationCount(_) => None,
-        OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            ..
-        } => None,
+        OldMachineTerm::SharedLeaf(_) | OldMachineTerm::PureApplicationCount(_) => None,
+        OldMachineTerm::Cast { .. } => None,
         // Rule C1: a decided `Bool` casts to 1 or 0.
         OldMachineTerm::BoolCast { value, .. } => {
             Some(u32::from(normalize_condition_without_assumptions(value)?))
@@ -291,12 +376,6 @@ pub(in crate::surface) fn evaluate_bitvector_constant(term: &OldMachineTerm) -> 
         | int64_constant!(_)
         | uint64_constant!(_)
         | native_constant!(_, _)
-        | cast_term!(Int64From32, _)
-        | cast_term!(UInt64From32, _)
-        | cast_term!(UInt32From64, _)
-        | cast_term!(Int64FromUInt32, _)
-        | cast_term!(UInt64FromInt32, _)
-        | cast_term!(UInt64FromInt64, _)
         | crate::kernel::binary_wide_term!(..)
         | crate::kernel::unary_wide_term!(..)
         | OldMachineTerm::Float32Negate(_)
@@ -390,7 +469,7 @@ pub(in crate::surface) fn evaluate_bitvector_constant(term: &OldMachineTerm) -> 
 
 pub(in crate::surface) fn normalize_bitvector(term: &OldMachineTerm) -> OldMachineTerm {
     match term {
-        OldMachineTerm::ThreadHandle(_) => term.clone(),
+        OldMachineTerm::SharedLeaf(_) => term.clone(),
         OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_) => term.clone(),
         OldMachineTerm::IntegerToMachine { .. } => term.clone(),
         OldMachineTerm::BoolCast { value, .. } => {
@@ -463,14 +542,17 @@ pub(in crate::surface) fn normalize_bitvector(term: &OldMachineTerm) -> OldMachi
             accumulator,
             item,
             body,
-        } => OldMachineTerm::range_fold(
-            normalize_bitvector(start),
-            normalize_bitvector(end),
-            normalize_bitvector(initial),
-            *accumulator,
-            *item,
-            normalize_bitvector(body),
-        ),
+        } => {
+            let arguments = [start, end, initial, body].map(|value| normalize_bitvector(value));
+            let fold = crate::kernel::KernelFold::from_machine_parts(
+                &mut crate::kernel::KernelTermImport::for_exact_field_inputs(),
+                *accumulator,
+                *item,
+                arguments.each_ref(),
+            );
+            let result = fold.simplify_machine().unwrap_or_else(|| fold.into_term());
+            crate::kernel::KernelTermExport::machine(&result).expect("normalized machine fold")
+        }
         OldMachineTerm::PureFunctionApplication { name, arguments } => {
             OldMachineTerm::PureFunctionApplication {
                 name: name.clone(),
@@ -505,6 +587,113 @@ mod tests {
 
     mod scaling_tests {
         include!("../../scaling_tests/surface/checking/normalization/tests.rs");
+    }
+
+    #[test]
+    fn stored_cast_normalization_preserves_the_written_conversion_rule() {
+        use crate::kernel::{
+            ExecutionValue, KernelTermExport, KernelTermImport, MachineCastSpelling as Cast,
+        };
+        use MachineIntegerType as Ty;
+        use OldMachineTerm as Old;
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let word = Old::Variable(Variable(982817));
+        let widened = Old::legacy_cast(Cast::UInt64From32, Box::new(word.clone()));
+        for (spelling, from, to, operand, expected) in [
+            (
+                Cast::Int64From32,
+                Ty::Int32,
+                Ty::Int64,
+                Old::constant(u32::MAX),
+                Old::int64_constant(-1),
+            ),
+            (
+                Cast::Int64FromUInt32,
+                Ty::UInt32,
+                Ty::Int64,
+                Old::uint32_constant(u32::MAX),
+                Old::int64_constant(i64::from(u32::MAX)),
+            ),
+            (
+                Cast::UInt64FromInt32,
+                Ty::Int32,
+                Ty::UInt64,
+                Old::constant(u32::MAX),
+                Old::uint64_constant(u64::MAX),
+            ),
+            (
+                Cast::UInt64FromInt64,
+                Ty::Int64,
+                Ty::UInt64,
+                Old::int64_constant(-1),
+                Old::uint64_constant(u64::MAX),
+            ),
+            (
+                Cast::UInt32From64,
+                Ty::UInt64,
+                Ty::UInt32,
+                Old::uint64_constant(0x1_0000_0009),
+                Old::constant(9),
+            ),
+            (
+                Cast::UInt32From64,
+                Ty::UInt64,
+                Ty::UInt32,
+                widened.clone(),
+                word,
+            ),
+            (
+                Cast::Generic,
+                Ty::UInt64,
+                Ty::UInt32,
+                widened.clone(),
+                Old::cast_node(Cast::Generic, Ty::UInt64, Ty::UInt32, widened),
+            ),
+        ] {
+            let written = Old::cast_node(spelling, from, to, operand);
+            let root = KernelTermImport::for_exact_field_inputs().machine(to, &written);
+            let stored =
+                StoredMachineTerm::from_value(ExecutionValue::Shared(root.clone())).unwrap();
+            let exports = KernelTermExport::machine_export_count();
+            let normalized = normalize_stored_bitvector(&stored);
+            assert!(normalized.root().is_some());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(normalized.old_form(), &expected);
+            assert_eq!(normalize_bitvector(&written), expected);
+        }
+    }
+
+    #[test]
+    fn boolean_cast_normalization_keeps_the_word_spelling_and_selected_guard() {
+        use crate::kernel::{ExecutionValue, KernelTermExport, KernelType, VerificationSession};
+        let _session = VerificationSession::enter();
+        let flag = KernelTerm::variable(KernelType::Bool, Variable(982819));
+        for destination in [MachineIntegerType::UInt8, MachineIntegerType::Int64] {
+            for (guard, expected) in [
+                (KernelTerm::boolean_literal(false), Some(0)),
+                (KernelTerm::boolean_literal(true), Some(1)),
+                (flag.clone(), None),
+            ] {
+                let cast = KernelTerm::bool_cast(destination, guard.clone()).unwrap();
+                let field =
+                    StoredMachineTerm::from_value(ExecutionValue::Shared(cast.clone())).unwrap();
+                let exports = KernelTermExport::machine_export_count();
+                let normalized = normalize_stored_bitvector(&field);
+                let root = normalized.root().unwrap();
+                assert_eq!(root.ty(), cast.ty());
+                assert_eq!(normalized_word_constant(&field), expected);
+                match expected {
+                    Some(bits) => assert_eq!(
+                        normalized.operand_view().literal(),
+                        Some(OldMachineTerm::constant(bits))
+                    ),
+                    None => assert_eq!(root, &cast),
+                }
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                assert!(guard.cached_condition_output().is_none());
+            }
+        }
     }
 
     #[test]

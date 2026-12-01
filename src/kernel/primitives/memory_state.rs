@@ -9,8 +9,8 @@ use crate::kernel::{CompareRelation, OverflowOperation};
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{binary_term, unary_term};
 use crate::kernel::{
-    bits32_constant, constant_i64, constant_u32, constant_u64, int32_constant, int64_constant,
-    native_constant, uint32_constant, uint64_constant,
+    constant_i64, constant_u32, constant_u64, int32_constant, int64_constant, native_constant,
+    uint32_constant, uint64_constant,
 };
 use std::fmt::Write;
 
@@ -356,8 +356,8 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
             HavocIdentityTask::Bitvector(term) => {
                 crate::instrumentation::record_deterministic_work(1);
                 match term {
-                    OldMachineTerm::ThreadHandle(id) => {
-                        let _ = write!(identity, "thread-handle:{id:?};");
+                    OldMachineTerm::SharedLeaf(leaf) => {
+                        let _ = write!(identity, "thread-handle:{:?};", leaf.thread_id());
                     }
                     OldMachineTerm::PureApplicationCount(application) => {
                         let _ = write!(identity, "tpcount{};", application.id());
@@ -2244,6 +2244,48 @@ fn held_integer_term(binding: &LocalBinding) -> Option<&OldMachineTerm> {
     }
 }
 
+/// Written identity of a recorded scalar. Native compound holdings keep their
+/// existing syntax; a shared leaf contributes only its exact payload.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecordedInteger<'a> {
+    Leaf(WrittenMachineLeaf),
+    Compound(&'a OldMachineTerm),
+}
+
+impl<'a> From<&'a OldMachineTerm> for RecordedInteger<'a> {
+    fn from(value: &'a OldMachineTerm) -> Self {
+        MachineOperandView::Old(value)
+            .written_leaf()
+            .map_or(Self::Compound(value), Self::Leaf)
+    }
+}
+
+impl RecordedInteger<'_> {
+    pub(crate) fn fingerprint(self) -> u64 {
+        match self {
+            Self::Compound(term) => held_term_fingerprint(term),
+            Self::Leaf(leaf) => {
+                let mut hash = std::collections::hash_map::DefaultHasher::new();
+                leaf.hash(&mut hash);
+                hash.finish()
+            }
+        }
+    }
+}
+
+fn recorded_integer(binding: &LocalBinding) -> Option<RecordedInteger<'_>> {
+    let LocalBinding::Object { value, .. } = binding else {
+        return None;
+    };
+    if let Some(root) = value.shared() {
+        MachineIntegerType::from_program_type(value.program_type())?;
+        return MachineOperandView::Shared(root)
+            .written_leaf()
+            .map(RecordedInteger::Leaf);
+    }
+    held_integer_term(binding).map(Into::into)
+}
+
 /// The specification value a local of an abstract type holds, when it is a
 /// named value: a Rust local holding an enum, a `Vec` or a library iterator.
 fn held_algebraic_value(binding: &LocalBinding) -> Option<&AlgebraicTerm> {
@@ -2284,20 +2326,16 @@ fn held_fingerprint(binding: &LocalBinding) -> Option<u64> {
 
 fn held_term_atom(term: &OldMachineTerm, hasher: &mut impl std::hash::Hasher) {
     use std::hash::Hash;
-    std::mem::discriminant(term).hash(hasher);
-    // One variant spells every constant, so its format is part of the
-    // fingerprint, as the operators' is.
-    if let OldMachineTerm::Constant { format, .. } = term {
-        format.hash(hasher);
+    if let Some(leaf) = MachineOperandView::Old(term).written_leaf() {
+        leaf.hash(hasher);
+        return;
     }
+    std::mem::discriminant(term).hash(hasher);
     // So is a conversion's spelling: one variant spells every conversion.
     if let OldMachineTerm::Cast { spelling, .. } = term {
         spelling.hash(hasher);
     }
     match term {
-        OldMachineTerm::ThreadHandle(id) => id.hash(hasher),
-        OldMachineTerm::Variable(variable) => variable.hash(hasher),
-        bits32_constant!(value) => constant_u32(*value).hash(hasher),
         OldMachineTerm::Binary { format, op, .. } => (format, op).hash(hasher),
         OldMachineTerm::Unary { format, op, .. } => (format, op).hash(hasher),
         _ => {}
@@ -2335,11 +2373,12 @@ fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
     }
     fn atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()> {
         use KernelTermNode as N;
+        if let Some(leaf) = MachineOperandView::Shared(term).written_leaf() {
+            leaf.hash(hash);
+            return Some(());
+        }
         let zero = || Box::new(OldMachineTerm::constant(0));
         let shape = match term.node() {
-            N::ThreadHandle(id) => OldMachineTerm::ThreadHandle(*id),
-            N::MachineLiteral(value) => value.old_term(),
-            N::Variable(value) => OldMachineTerm::Variable(*value),
             N::MachineBinary {
                 format, operator, ..
             } => OldMachineTerm::Binary {
@@ -2678,12 +2717,12 @@ impl LocalEnvironment {
     pub(crate) fn changed_integer_holdings<'a>(
         &'a self,
         earlier: Option<&'a Self>,
-    ) -> Vec<(&'a BindingName, &'a OldMachineTerm)> {
+    ) -> Vec<(&'a BindingName, RecordedInteger<'a>)> {
         let changed = |name: &'a BindingName,
                        now: Option<&'a LocalBinding>,
                        before: Option<&LocalBinding>| {
-            let held = held_integer_term(now?)?;
-            (before.and_then(held_integer_term) != Some(held)).then_some((name, held))
+            let held = recorded_integer(now?)?;
+            (before.and_then(recorded_integer) != Some(held)).then_some((name, held))
         };
         match earlier {
             Some(earlier) => self
@@ -2742,10 +2781,10 @@ impl LocalEnvironment {
     pub(crate) fn holds_integer(
         &self,
         name: impl Into<BindingName>,
-        term: &OldMachineTerm,
+        term: RecordedInteger<'_>,
     ) -> bool {
         let name = self.resolve_binding(&name.into());
-        self.bindings.get(&name).and_then(held_integer_term) == Some(term)
+        self.bindings.get(&name).and_then(recorded_integer) == Some(term)
     }
 
     /// Puts back a binding read from another environment with

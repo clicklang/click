@@ -181,6 +181,41 @@ pub(crate) enum SurfaceTerm {
         then_branch: Box<SurfaceTerm>,
         else_branch: Box<SurfaceTerm>,
     },
+    /// `base + a1 + a2 + ...` of literal addends on a base with no pointer
+    /// element, in source order: native addition lowering builds
+    /// iteratively, so a long chain needs no deep stack.
+    AddChain {
+        base: Box<SurfaceTerm>,
+        addends: Vec<SurfaceTerm>,
+    },
+    /// A slice's element count, `s.len()`.
+    SliceLength { slice: Box<SurfaceTerm> },
+    /// A slice's data pointer, `s.as_ptr()`.
+    SliceData { slice: Box<SurfaceTerm> },
+    /// A slice retyped between `Str` and `Slice<uint8>`, keeping its data
+    /// pointer and count.
+    SliceCast {
+        slice: Box<SurfaceTerm>,
+        element: crate::kernel::SliceElement,
+    },
+    /// The slice of `count` elements at `data`.
+    SliceFromRawParts {
+        data: Box<SurfaceTerm>,
+        count: Box<SurfaceTerm>,
+    },
+    /// `value`, defined where `requirement` holds: a subslice's component
+    /// owes its bounds.
+    Requires {
+        requirement: Box<SurfaceProposition<'static>>,
+        value: Box<SurfaceTerm>,
+    },
+    /// `[elements]`: a sequence literal of native elements.
+    SequenceLiteral { elements: Vec<SurfaceTerm> },
+    /// `left ++ right` of two sequences.
+    SequenceConcat {
+        left: Box<SurfaceTerm>,
+        right: Box<SurfaceTerm>,
+    },
     /// `(value : Integer)`: an Integer operand in Integer context.
     IntegerContext { operand: Box<SurfaceTerm> },
     /// A typed read the front end built, of `value_type` through a native
@@ -521,6 +556,9 @@ pub(crate) enum SurfaceProposition<'s> {
         quantifier: Quantifier,
         item: super::binders::SurfaceBinder,
         item_type: super::ProgramType,
+        /// The range's endpoints, native terms.
+        start: SurfaceTerm,
+        end: SurfaceTerm,
         body: Box<SurfaceProposition<'s>>,
         syntax: SyntaxRef<'s>,
     },
@@ -567,6 +605,8 @@ impl<'s> SurfaceProposition<'s> {
                 quantifier: Quantifier,
                 item: super::binders::SurfaceBinder,
                 item_type: super::ProgramType,
+                start: SurfaceTerm,
+                end: SurfaceTerm,
                 syntax: super::SyntaxProposition,
             },
             BuildAt {
@@ -616,6 +656,8 @@ impl<'s> SurfaceProposition<'s> {
                     quantifier,
                     item,
                     item_type,
+                    start,
+                    end,
                     body,
                     syntax,
                 }) => frames.extend([
@@ -623,6 +665,8 @@ impl<'s> SurfaceProposition<'s> {
                         quantifier,
                         item,
                         item_type,
+                        start,
+                        end,
                         syntax: syntax.into_owned(),
                     },
                     Frame::Visit(*body),
@@ -705,6 +749,8 @@ impl<'s> SurfaceProposition<'s> {
                     quantifier,
                     item,
                     item_type,
+                    start,
+                    end,
                     syntax,
                 } => {
                     let body = Box::new(built.pop().expect("owned range body"));
@@ -712,6 +758,8 @@ impl<'s> SurfaceProposition<'s> {
                         quantifier,
                         item,
                         item_type,
+                        start,
+                        end,
                         body,
                         syntax: std::borrow::Cow::Owned(syntax),
                     });
@@ -814,6 +862,8 @@ impl<'s> SurfaceProposition<'s> {
                         quantifier,
                         item,
                         item_type,
+                        start,
+                        end,
                         body,
                         ..
                     },
@@ -821,6 +871,8 @@ impl<'s> SurfaceProposition<'s> {
                         quantifier: context_quantifier,
                         item: context_item,
                         item_type: context_item_type,
+                        start: context_start,
+                        end: context_end,
                         body: context_body,
                         ..
                     },
@@ -828,6 +880,8 @@ impl<'s> SurfaceProposition<'s> {
                     && item == context_item
                     && item_type == context_item_type =>
                 {
+                    terms.push((start, context_start));
+                    terms.push((end, context_end));
                     pending.push((body, context_body));
                 }
                 (
@@ -1347,6 +1401,77 @@ where
                 value_type: context_value_type,
             },
         ) if value_type == context_value_type => pair(pointer, context_pointer),
+        (
+            T::SliceLength { slice },
+            T::SliceLength {
+                slice: context_slice,
+            },
+        )
+        | (
+            T::SliceData { slice },
+            T::SliceData {
+                slice: context_slice,
+            },
+        ) => pair(slice, context_slice),
+        (
+            T::SliceCast { slice, element },
+            T::SliceCast {
+                slice: context_slice,
+                element: context_element,
+            },
+        ) if element == context_element => pair(slice, context_slice),
+        (
+            T::SliceFromRawParts { data, count },
+            T::SliceFromRawParts {
+                data: context_data,
+                count: context_count,
+            },
+        ) => {
+            pair(data, context_data);
+            pair(count, context_count);
+        }
+        (
+            T::Requires { requirement, value },
+            T::Requires {
+                requirement: context_requirement,
+                value: context_value,
+            },
+        ) => {
+            pair(value, context_value);
+            propositions.push((requirement, context_requirement));
+        }
+        (
+            T::AddChain { base, addends },
+            T::AddChain {
+                base: context_base,
+                addends: context_addends,
+            },
+        ) if addends.len() == context_addends.len() => {
+            pair(base, context_base);
+            for (addend, context_addend) in addends.iter().zip(context_addends) {
+                pair(addend, context_addend);
+            }
+        }
+        (
+            T::SequenceLiteral { elements },
+            T::SequenceLiteral {
+                elements: context_elements,
+            },
+        ) if elements.len() == context_elements.len() => {
+            for (element, context_element) in elements.iter().zip(context_elements) {
+                pair(element, context_element);
+            }
+        }
+        (
+            T::SequenceConcat { left, right },
+            T::SequenceConcat {
+                left: context_left,
+                right: context_right,
+            },
+        ) => {
+            pair(left, context_left);
+            pair(right, context_right);
+        }
         (
             T::Read {
                 pointer,

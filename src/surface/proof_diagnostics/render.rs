@@ -161,6 +161,30 @@ impl MemoryStateLabels {
         }
     }
 
+    pub(crate) fn source_retained_result(&mut self, value: &crate::kernel::StoredExecutionValue) {
+        if let Some((format, word)) = value.written_machine() {
+            let widened = word
+                .narrow_widening32_operand()
+                .map_or(word, |(_, child)| child);
+            if let Some(variable) = widened.variable() {
+                self.source_type(*variable, format.program_type());
+            }
+            if let Some(variable) = word.variable() {
+                self.name_result_variable(*variable);
+            }
+        } else {
+            self.source_result(&value.native());
+        }
+    }
+
+    fn name_result_variable(&mut self, variable: Variable) {
+        if crate::kernel::registered_load_for_variable(&variable).is_none()
+            && crate::kernel::model_fields::model_field_surface(variable).is_none()
+        {
+            self.source_name(variable, "result".into());
+        }
+    }
+
     /// Names the value a function outcome returns `result`, the one spelling
     /// an `ensures` clause has for it, where nothing else spells it: a name
     /// already registered, a read (`old(g[0])`), a model field, or an
@@ -169,11 +193,8 @@ impl MemoryStateLabels {
     pub(crate) fn source_result(&mut self, value: &crate::kernel::ProgramValue) {
         self.source_value_type(value);
         match value {
-            crate::kernel::arithmetic_c_value!(OldMachineTerm::Variable(variable))
-                if crate::kernel::registered_load_for_variable(variable).is_none()
-                    && crate::kernel::model_fields::model_field_surface(*variable).is_none() =>
-            {
-                self.source_name(*variable, "result".into());
+            crate::kernel::arithmetic_c_value!(OldMachineTerm::Variable(variable)) => {
+                self.name_result_variable(*variable);
             }
             crate::kernel::ProgramValue::Pointer(pointer) => {
                 // A reference result's carrier is the address of `result`.
@@ -2065,7 +2086,7 @@ impl Renderer<'_> {
         }
         match term {
             Term::Condition(c) => self.condition_operand(c.producer_view()),
-            Term::Bitvector32(v) => self.bitvector(v.old_form()),
+            Term::Bitvector32(v) => self.bitvector_operand(v.operand_view()),
             Term::Integer(i) => self.integer(i.old_form()),
             Term::PointerOffset(o) => self.offset(o.old_form(), 0),
             Term::ProgramValue(v) => self.cvalue(v.old_form()),
@@ -2293,20 +2314,21 @@ impl Renderer<'_> {
         // capture or evaluation refusal most often names, so print the
         // operation instead of a placeholder.
         if let Some((format, operation, operands)) = view.overflow() {
-            let [a, b] = operands.map(MachineOperandView::written_predicate_operand);
-            self.overflow_condition_bv(&a, &b, format.name(), operation.program_symbol());
+            self.overflow_condition_bv(operands, format.name(), operation.program_symbol());
             return;
         }
         let view = crate::surface::diagnostics::written_predicate_view(view);
         if let Some((format, relation, operands)) = view.comparison() {
-            let [a, b] = operands.map(MachineOperandView::written_predicate_operand);
             let operator = BitvectorComparisonOp::Compare(format, relation);
             let symbol = if relation == CompareRelation::Equal {
                 "="
             } else {
                 relation.program_symbol()
             };
-            self.binary_condition_bv(&a, &b, &format!("{} {symbol}", operator.operand_type()));
+            self.binary_condition_bv(
+                operands.map(Self::written_machine_view),
+                &format!("{} {symbol}", operator.operand_type()),
+            );
             return;
         }
         match view.native().as_ref() {
@@ -2346,14 +2368,26 @@ impl Renderer<'_> {
             _ => self.push("condition(<bounded operation>)"),
         }
     }
-    fn binary_condition_bv(&mut self, a: &OldMachineTerm, b: &OldMachineTerm, label: &str) {
+    /// A predicate may carry an explicit machine argument whose program wrapper
+    /// determines its written literal or variable spelling.
+    fn written_machine_view(operand: MachineOperandView<'_>) -> MachineOperandView<'_> {
+        match operand {
+            MachineOperandView::Shared(root) if let Some(value) = root.written_machine_input() => {
+                MachineOperandView::Old(value)
+            }
+            other => other,
+        }
+    }
+    fn binary_condition_bv(&mut self, [a, b]: [MachineOperandView<'_>; 2], label: &str) {
         // Equality shares one 32-bit kernel form between signed and unsigned
         // C values. Retained type metadata disambiguates a returned value
         // even when it has no source name.
         let unsigned_equality = label == "int32 ="
-            && [a, b].iter().any(|value| {
-                matches!(value, OldMachineTerm::Variable(variable)
-                if self.labels.source_types.get(variable) == Some(&crate::kernel::ProgramType::UInt32))
+            && [a, b].into_iter().any(|value| {
+                value.variable().is_some_and(|variable| {
+                    self.labels.source_types.get(variable)
+                        == Some(&crate::kernel::ProgramType::UInt32)
+                })
             });
         self.push(if unsigned_equality { "uint32 =" } else { label });
         self.push("(");
@@ -2363,27 +2397,29 @@ impl Renderer<'_> {
         self.comparison_bitvector(b, signed);
         self.push(")");
     }
-    fn comparison_bitvector(&mut self, value: &OldMachineTerm, signed: bool) {
-        if signed && let bits32_constant!(value) = value {
-            self.fmt(format_args!("{}", constant_u32(*value) as i32));
+    fn comparison_bitvector(&mut self, value: MachineOperandView<'_>, signed: bool) {
+        if signed
+            && let Some(literal) = value.literal()
+            && let Some(bits) = literal.constant32()
+        {
+            self.fmt(format_args!("{}", bits as i32));
         } else {
-            self.bitvector(value);
+            self.bitvector_operand(value);
         }
     }
     fn overflow_condition_bv(
         &mut self,
-        a: &OldMachineTerm,
-        b: &OldMachineTerm,
+        [a, b]: [MachineOperandView<'_>; 2],
         width: &str,
         operator: &str,
     ) {
         self.push(width);
         self.push(" overflow(");
-        self.bitvector(a);
+        self.bitvector_operand(a);
         self.push(" ");
         self.push(operator);
         self.push(" ");
-        self.bitvector(b);
+        self.bitvector_operand(b);
         self.push(")");
     }
     fn integer(&mut self, i: &IntegerTerm) {
@@ -2541,15 +2577,32 @@ impl Renderer<'_> {
     }
 
     fn bitvector(&mut self, v: &OldMachineTerm) {
+        self.bitvector_operand(MachineOperandView::Old(v));
+    }
+
+    fn bitvector_operand(&mut self, operand: MachineOperandView<'_>) {
         if self.truncated || !self.visit() || self.depth >= MAX_DEPTH {
             self.truncated = true;
             return;
         }
         self.depth += 1;
+        let operand = Self::written_machine_view(operand);
+        if let Some((spelling, _, destination, child)) = operand.cast() {
+            self.push(if spelling == MachineCastSpelling::Generic {
+                destination.name()
+            } else {
+                spelling.name()
+            });
+            self.push("(");
+            self.bitvector_operand(child);
+            self.push(")");
+            self.depth -= 1;
+            return;
+        }
         // Rule C1: a specification `Bool` travels as its cast to `uint8`,
         // which reads as the `Bool` itself.
-        if let OldMachineTerm::BoolCast { to, value } = v {
-            if *to == crate::kernel::MachineIntegerType::UInt8 {
+        if let Some((to, value)) = operand.boolean_conversion() {
+            if to == crate::kernel::MachineIntegerType::UInt8 {
                 self.condition_operand(value.producer_view());
             } else {
                 self.push("(");
@@ -2559,6 +2612,8 @@ impl Renderer<'_> {
             self.depth -= 1;
             return;
         }
+        let written = operand.written_predicate_operand();
+        let v = written.as_ref();
         if let OldMachineTerm::MemoryLoad(retained_state, pointer, kind) = v {
             // `memory` prints its own memory label.
             if self.trace_facts {
@@ -2700,19 +2755,6 @@ impl Renderer<'_> {
             OldMachineTerm::IntegerAddress(pointer, _) => {
                 self.push("address(");
                 self.pointer(pointer);
-                self.push(")");
-            }
-            OldMachineTerm::Cast {
-                spelling: MachineCastSpelling::Generic,
-                value,
-                to: destination,
-                ..
-            } => {
-                // A signed byte read renders as the conversion of the byte's
-                // unsigned read, which is what it is.
-                self.push(&format!("{destination:?}").to_ascii_lowercase());
-                self.push("(");
-                self.bitvector(value);
                 self.push(")");
             }
             _ => self.push("bitvector(<bounded opaque operation>)"),
