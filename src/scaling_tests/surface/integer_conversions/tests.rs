@@ -23,7 +23,9 @@ fn explicit_integer_order_laws_scale_with_related_and_unrelated_facts() {
             }
             source.push_str("ensures a + c <= b + d by { ");
             for _ in 0..size {
-                source.push_str("have a + c <= b + d by { apply(integer::add_le(a, b, c, d)); } ");
+                source.push_str(
+                    "have a + c <= b + d by { apply(integer::add_le(a, b, c, d)); close(); } ",
+                );
             }
             source.push_str("close(); } }");
             let (checked, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -420,8 +422,8 @@ fn divisor_sign_applications_scale_with_explicit_steps_and_surrounding_facts() {
             }
             source.push_str("ensures truncating_quotient(n,d) == -truncating_quotient(n,-d) by { ");
             for _ in 0..size {
-                source.push_str("have truncating_quotient(n,d) == -truncating_quotient(n,-d) by { apply(integer::quotient_negate_divisor(n,d)); } ");
-                source.push_str("have truncating_remainder(n,d) == truncating_remainder(n,-d) by { apply(integer::remainder_negate_divisor(n,d)); } ");
+                source.push_str("have truncating_quotient(n,d) == -truncating_quotient(n,-d) by { apply(integer::quotient_negate_divisor(n,d)); close(); } ");
+                source.push_str("have truncating_remainder(n,d) == truncating_remainder(n,-d) by { apply(integer::remainder_negate_divisor(n,d)); close(); } ");
             }
             source.push_str("close(); } }");
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
