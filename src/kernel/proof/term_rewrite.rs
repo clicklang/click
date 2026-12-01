@@ -6734,7 +6734,12 @@ impl<'a> TermRewrite<'a> {
                 [true, false]
                     .into_iter()
                     .find(|value| {
-                        graph.knows_written_machine_comparison(format, relation, operands, *value)
+                        graph.knows_machine_comparison(
+                            format,
+                            relation,
+                            operands.map(MachineOperandView::Old),
+                            *value,
+                        )
                     })
                     .or_else(|| {
                         if relation != CompareRelation::Equal
@@ -7535,9 +7540,9 @@ impl<'a> TermRewrite<'a> {
         let graph = self.equality_graph?;
         let known = match format {
             MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
-                graph.are_int32_equal(&left, &right)
+                graph.are_int32_equal(operands[0], operands[1])
             }
-            MachineIntegerType::Int64 => graph.are_uint64_equal(&left, &right),
+            MachineIntegerType::Int64 => graph.are_uint64_equal(operands[0], operands[1]),
             _ => false,
         };
         known.then(|| StoredConditionTerm::constant(true))

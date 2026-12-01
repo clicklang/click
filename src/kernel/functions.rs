@@ -15246,7 +15246,9 @@ fn resource_body_fact_is_established(
             .into_iter()
             .chain(variables.into_iter().map(OldMachineTerm::Variable));
         for endpoint in endpoints {
-            for (alias, evidence) in established.exact_uint64_equalities(&endpoint) {
+            for (alias, evidence) in established
+                .exact_uint64_equalities(crate::kernel::MachineOperandView::Old(&endpoint))
+            {
                 crate::instrumentation::record_deterministic_work(1);
                 let equality = Proposition::condition_is(
                     StoredConditionTerm::from_written_machine_comparison(

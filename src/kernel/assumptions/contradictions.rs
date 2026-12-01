@@ -338,10 +338,12 @@ impl Contradictions {
             }
             V::Shared(_) => (Key::new(endpoint), self.endpoints.key(endpoint)),
         };
-        if graph_key != key {
-            self.union(&graph_key, &key);
+        if graph_key == key {
+            return key;
         }
-        key
+        // The two spellings now name one class. Continue from its root
+        // instead of looking up the spelling that the union just absorbed.
+        self.union(&graph_key, &key)
     }
 
     fn find(&self, term: &Key) -> Key {
@@ -357,11 +359,11 @@ impl Contradictions {
         self.size.get(root).copied().unwrap_or(1)
     }
 
-    fn union(&mut self, left: &Key, right: &Key) {
+    fn union(&mut self, left: &Key, right: &Key) -> Key {
         let left = self.find(left);
         let right = self.find(right);
         if left == right {
-            return;
+            return left;
         }
         let (root, merged) = if self.class_size(&left) >= self.class_size(&right) {
             (left, right)
@@ -375,6 +377,7 @@ impl Contradictions {
             .without_key(&merged)
             .with_inserted(root.clone(), size);
         self.move_edges(&merged, &root);
+        root
     }
 
     /// Refiles every edge at `merged` under `root`, which absorbed it.

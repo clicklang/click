@@ -1097,7 +1097,7 @@ impl PureFactContext {
         }
         let (mut lower, mut upper) = self
             .equality_graph
-            .signed_int32_interval_view(term)
+            .signed_int32_interval(term)
             .unwrap_or((i64::from(i32::MIN), i64::from(i32::MAX)));
         if lower != i64::from(i32::MIN) && upper != i64::from(i32::MAX) {
             return Some((lower, upper));
