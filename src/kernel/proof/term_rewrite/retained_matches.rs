@@ -447,17 +447,23 @@ mod tests {
             });
             assert_eq!(actual, expected);
 
-            let term = Term::Bitvector32(
-                StoredMachineTerm::from_value(ExecutionValue::Shared(matched.clone())).unwrap(),
-            );
-            let exports = KernelTermExport::machine_export_count();
-            let mut rewrite = TermRewrite::empty();
-            let Term::Bitvector32(output) = rewrite.term(&term) else {
-                panic!("machine result")
-            };
-            assert_eq!(rewrite.refusal(), None);
-            assert_eq!(output.root(), Some(expected.as_ref().unwrap_or(&matched)));
-            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            let value = ExecutionValue::Shared(matched.clone());
+            for term in [
+                Term::Bitvector32(StoredMachineTerm::from_value(value.clone()).unwrap()),
+                Term::ProgramValue(value.into()),
+            ] {
+                let exports = KernelTermExport::machine_export_count();
+                let mut rewrite = TermRewrite::empty();
+                let output = rewrite.term(&term);
+                assert_eq!(rewrite.refusal(), None);
+                let root = match &output {
+                    Term::Bitvector32(value) => value.root(),
+                    Term::ProgramValue(value) => value.root(),
+                    _ => panic!("machine result"),
+                };
+                assert_eq!(root, Some(expected.as_ref().unwrap_or(&matched)));
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+            }
         }
     }
 

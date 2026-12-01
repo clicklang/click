@@ -795,8 +795,22 @@ fn collect_numeric_program_carriers(root: &KernelTerm, variables: &mut CarrierVa
     }
 }
 
+fn stored_machine_call_or_match(value: &ExecutionValue) -> Option<&KernelTerm> {
+    value.shared().filter(|root| {
+        root.is_shared_machine_operand()
+            && matches!(
+                root.node(),
+                KernelTermNode::Match(_) | KernelTermNode::MachineWordCall { .. }
+            )
+    })
+}
+
 fn collect_stored_program_carriers(value: &StoredProgramValue, variables: &mut CarrierVariables) {
-    if let Some(root) = stored_numeric_root(value.value()) {
+    if let Some(root) = stored_machine_call_or_match(value.value()) {
+        if variables.visit() {
+            collect_machine_operand_carriers(MachineOperandView::Shared(root), variables);
+        }
+    } else if let Some(root) = stored_numeric_root(value.value()) {
         collect_numeric_program_carriers(root, variables);
     } else {
         collect_program_value_carriers(value.old_form(), variables);
@@ -804,12 +818,7 @@ fn collect_stored_program_carriers(value: &StoredProgramValue, variables: &mut C
 }
 
 fn collect_stored_machine_carriers(value: &StoredMachineTerm, variables: &mut CarrierVariables) {
-    if let Some(root) = value.root()
-        && matches!(
-            root.node(),
-            KernelTermNode::Match(_) | KernelTermNode::MachineWordCall { .. }
-        )
-    {
+    if let Some(root) = stored_machine_call_or_match(value.value()) {
         collect_machine_operand_carriers(MachineOperandView::Shared(root), variables);
     } else if let Some(root) = stored_numeric_root(value.value()) {
         collect_numeric_carriers(std::slice::from_ref(root), variables);
@@ -4463,29 +4472,32 @@ impl<'a> TermRewrite<'a> {
         if self.checked_work_exhausted() {
             return exhausted_term(term);
         }
+        let stored = match term {
+            Term::Bitvector32(value) => stored_machine_call_or_match(value.value()),
+            Term::ProgramValue(value) => stored_machine_call_or_match(value.value()),
+            _ => None,
+        };
+        if let Some(root) = stored {
+            let Some(result) = self.shared_machine_operand(root) else {
+                if self.refusal_status().is_none() {
+                    self.unsupported_integer_scope = true;
+                }
+                return exhausted_term(term);
+            };
+            if self.checked_work_exhausted() {
+                return exhausted_term(term);
+            }
+            let result = ExecutionValue::Shared(result);
+            return match term {
+                Term::Bitvector32(_) => Term::Bitvector32(
+                    StoredMachineTerm::from_value(result).expect("rewritten machine result"),
+                ),
+                Term::ProgramValue(_) => Term::ProgramValue(result.into()),
+                _ => unreachable!("stored machine result"),
+            };
+        }
         let result = match term {
             Term::Algebraic(v) => Term::Algebraic(self.algebraic(v.old_form()).into()),
-            Term::Bitvector32(v)
-                if v.root().is_some_and(|root| {
-                    root.is_shared_machine_operand()
-                        && matches!(
-                            root.node(),
-                            KernelTermNode::Match(_) | KernelTermNode::MachineWordCall { .. }
-                        )
-                }) =>
-            {
-                let root = v.root().expect("stored machine operand");
-                let Some(result) = self.shared_machine_operand(root) else {
-                    if self.refusal_status().is_none() {
-                        self.unsupported_integer_scope = true;
-                    }
-                    return exhausted_term(term);
-                };
-                Term::Bitvector32(
-                    StoredMachineTerm::from_value(ExecutionValue::Shared(result))
-                        .expect("rewritten machine result"),
-                )
-            }
             Term::Bitvector32(v) => Term::Bitvector32(v.map_native(|word| self.bits(word))),
             Term::Integer(v) => Term::Integer(self.stored_integer(v)),
             Term::ProgramValue(v) => Term::ProgramValue(self.value(v.old_form()).into()),
