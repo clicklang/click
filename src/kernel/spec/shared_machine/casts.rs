@@ -2,7 +2,11 @@
 use super::*;
 use crate::kernel::MachineCastSpelling as E;
 
-pub(in crate::kernel::spec) fn cast(
+pub(in crate::kernel::spec) fn cast(value: &SpecValue, target: ProgramType) -> Option<KernelTerm> {
+    cast_in_evaluation(value, target, true)
+}
+
+pub(in crate::kernel::spec) fn cast_in_evaluation(
     value: &SpecValue,
     target: ProgramType,
     retain_other_results: bool,

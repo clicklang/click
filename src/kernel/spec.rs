@@ -6732,7 +6732,7 @@ fn evaluate_spec_add_chain_paths_in(
                             .get_or_insert(RuntimeError::TypeMismatch);
                         continue;
                     }
-                    if let Some(value) = shared_machine::cast(
+                    if let Some(value) = shared_machine::cast_in_evaluation(
                         &path.value,
                         *target,
                         !budget.machine_result_production_disabled,
@@ -9604,7 +9604,7 @@ fn evaluate_spec_scalar_unary_paths_retaining_type_in(
             continue;
         }
         if let Some(target) = retained_type
-            && let Some(value) = shared_machine::cast(
+            && let Some(value) = shared_machine::cast_in_evaluation(
                 &path.value,
                 target,
                 !budget.machine_result_production_disabled,
