@@ -610,11 +610,18 @@ impl<'s> SurfaceProposition<'s> {
     /// needs no deep stack.
     #[cfg(debug_assertions)]
     pub(crate) fn refines(&self, lowering_context: &SurfaceProposition<'_>) -> bool {
-        let term_refines = |stored: &SurfaceTerm, context: &SurfaceTerm| {
-            matches!(context, SurfaceTerm::Untyped(_)) || stored == context
-        };
         let mut pending = vec![(self, lowering_context)];
-        while let Some((stored, context)) = pending.pop() {
+        let mut terms: Vec<(&SurfaceTerm, &SurfaceTerm)> = Vec::new();
+        loop {
+            if let Some((stored, context)) = terms.pop() {
+                if !refines_term(stored, context, &mut terms, &mut pending) {
+                    return false;
+                }
+                continue;
+            }
+            let Some((stored, context)) = pending.pop() else {
+                return true;
+            };
             match (stored, context) {
                 (_, SurfaceProposition::Untyped(_)) => {}
                 (SurfaceProposition::And(a, b), SurfaceProposition::And(c, d))
@@ -638,13 +645,11 @@ impl<'s> SurfaceProposition<'s> {
                         right: context_right,
                     },
                 ) => {
-                    if kind != context_kind
-                        || operator != context_operator
-                        || !term_refines(left, context_left)
-                        || !term_refines(right, context_right)
-                    {
+                    if kind != context_kind || operator != context_operator {
                         return false;
                     }
+                    terms.push((left, context_left));
+                    terms.push((right, context_right));
                 }
                 (
                     SurfaceProposition::Quantified {
@@ -703,7 +708,10 @@ impl<'s> SurfaceProposition<'s> {
                         value: context_value,
                         body: context_body,
                     },
-                ) if name == context_name && value == context_value => {
+                ) if name == context_name => {
+                    if !let_value_refines(value, context_value, &mut terms) {
+                        return false;
+                    }
                     pending.push((body, context_body));
                 }
                 (stored, context) => {
@@ -713,7 +721,6 @@ impl<'s> SurfaceProposition<'s> {
                 }
             }
         }
-        true
     }
 
     /// This proposition with each binder form read as written, as the
@@ -897,4 +904,358 @@ pub(crate) fn print_comparison(
 #[cfg(test)]
 mod scaling_tests {
     include!("../scaling_tests/surface/typed_surface.rs");
+}
+
+/// Whether a let's stored value refines the lowering context's: the same
+/// kind, its terms queued on `terms`.
+fn let_value_refines<'a>(
+    stored: &'a SurfaceLetValue,
+    context: &'a SurfaceLetValue,
+    terms: &mut Vec<(&'a SurfaceTerm, &'a SurfaceTerm)>,
+) -> bool {
+    match (stored, context) {
+        (SurfaceLetValue::Integer(stored), SurfaceLetValue::Integer(context)) => {
+            terms.push((stored, context));
+            true
+        }
+        (
+            SurfaceLetValue::Native { term, click_type },
+            SurfaceLetValue::Native {
+                term: context_term,
+                click_type: context_click_type,
+            },
+        ) if click_type == context_click_type => {
+            terms.push((term, context_term));
+            true
+        }
+        (stored, context) => stored == context,
+    }
+}
+
+/// Whether the stored term refines the lowering context's at this node:
+/// the context leaves it `Untyped`, or both are the same form with the same
+/// non-term parts. Its subterms are queued on `terms`, and its clauses on
+/// `propositions`.
+fn refines_term<'a, 'c>(
+    stored: &'a SurfaceTerm,
+    context: &'a SurfaceTerm,
+    terms: &mut Vec<(&'a SurfaceTerm, &'a SurfaceTerm)>,
+    propositions: &mut Vec<(&'a SurfaceProposition<'a>, &'a SurfaceProposition<'c>)>,
+) -> bool
+where
+    'a: 'c,
+{
+    use SurfaceTerm as T;
+    if matches!(context, T::Untyped(_)) || stored == context {
+        return true;
+    }
+    let mut pair =
+        |stored: &'a SurfaceTerm, context: &'a SurfaceTerm| terms.push((stored, context));
+    match (stored, context) {
+        (
+            T::Binary {
+                op,
+                kind,
+                left,
+                right,
+            },
+            T::Binary {
+                op: context_op,
+                kind: context_kind,
+                left: context_left,
+                right: context_right,
+            },
+        ) if op == context_op && kind == context_kind => {
+            pair(left, context_left);
+            pair(right, context_right);
+        }
+        (
+            T::Truncating {
+                remainder,
+                left,
+                right,
+            },
+            T::Truncating {
+                remainder: context_remainder,
+                left: context_left,
+                right: context_right,
+            },
+        ) if remainder == context_remainder => {
+            pair(left, context_left);
+            pair(right, context_right);
+        }
+        (
+            T::Negate { kind, operand },
+            T::Negate {
+                kind: context_kind,
+                operand: context_operand,
+            },
+        ) if kind == context_kind => pair(operand, context_operand),
+        (
+            T::BitwiseNot { operand },
+            T::BitwiseNot {
+                operand: context_operand,
+            },
+        )
+        | (
+            T::ToNat { operand },
+            T::ToNat {
+                operand: context_operand,
+            },
+        )
+        | (
+            T::Old { operand },
+            T::Old {
+                operand: context_operand,
+            },
+        )
+        | (
+            T::Specialized { body: operand },
+            T::Specialized {
+                body: context_operand,
+            },
+        ) => pair(operand, context_operand),
+        (
+            T::PointerStep {
+                pointer,
+                elements,
+                element_width,
+                backward,
+            },
+            T::PointerStep {
+                pointer: context_pointer,
+                elements: context_elements,
+                element_width: context_element_width,
+                backward: context_backward,
+            },
+        ) if element_width == context_element_width && backward == context_backward => {
+            pair(pointer, context_pointer);
+            pair(elements, context_elements);
+        }
+        (
+            T::Element {
+                array,
+                index,
+                element,
+            },
+            T::Element {
+                array: context_array,
+                index: context_index,
+                element: context_element,
+            },
+        ) if array == context_array && element == context_element => pair(index, context_index),
+        (
+            T::Cast {
+                operand,
+                target_type,
+                integer_mode,
+            },
+            T::Cast {
+                operand: context_operand,
+                target_type: context_target_type,
+                integer_mode: context_integer_mode,
+            },
+        ) if target_type == context_target_type && integer_mode == context_integer_mode => {
+            pair(operand, context_operand)
+        }
+        (
+            T::EnumValue { enum_type, value },
+            T::EnumValue {
+                enum_type: context_enum_type,
+                value: context_value,
+            },
+        ) if enum_type == context_enum_type => pair(value, context_value),
+        (
+            T::Dereference {
+                pointer,
+                value_type,
+            },
+            T::Dereference {
+                pointer: context_pointer,
+                value_type: context_value_type,
+            },
+        ) if value_type == context_value_type => pair(pointer, context_pointer),
+        (
+            T::ToInteger { operand, native },
+            T::ToInteger {
+                operand: context_operand,
+                native: context_native,
+            },
+        ) if native == context_native => pair(operand, context_operand),
+        (
+            T::ToMachine {
+                operand,
+                destination,
+            },
+            T::ToMachine {
+                operand: context_operand,
+                destination: context_destination,
+            },
+        ) if destination == context_destination => pair(operand, context_operand),
+        (
+            T::At { selector, operand },
+            T::At {
+                selector: context_selector,
+                operand: context_operand,
+            },
+        ) if selector == context_selector => pair(operand, context_operand),
+        (
+            T::Apply {
+                definition,
+                arguments,
+            },
+            T::Apply {
+                definition: context_definition,
+                arguments: context_arguments,
+            },
+        )
+        | (
+            T::AlgebraicApply {
+                definition,
+                arguments,
+            },
+            T::AlgebraicApply {
+                definition: context_definition,
+                arguments: context_arguments,
+            },
+        )
+        | (
+            T::NativeApply {
+                definition,
+                arguments,
+            },
+            T::NativeApply {
+                definition: context_definition,
+                arguments: context_arguments,
+            },
+        ) if definition == context_definition && arguments.len() == context_arguments.len() => {
+            for (argument, context_argument) in arguments.iter().zip(context_arguments) {
+                match (argument, context_argument) {
+                    (_, SurfaceArgument::Untyped(_)) => {}
+                    (SurfaceArgument::Integer(argument), SurfaceArgument::Integer(context)) => {
+                        pair(argument, context)
+                    }
+                    _ => return false,
+                }
+            }
+        }
+        (
+            T::AlgebraicConstructor {
+                algebraic_type,
+                variant,
+                fields,
+            },
+            T::AlgebraicConstructor {
+                algebraic_type: context_algebraic_type,
+                variant: context_variant,
+                fields: context_fields,
+            },
+        ) if algebraic_type == context_algebraic_type
+            && variant == context_variant
+            && fields.len() == context_fields.len() =>
+        {
+            for (field, context_field) in fields.iter().zip(context_fields) {
+                match (field, context_field) {
+                    (SurfaceField::Integer(field), SurfaceField::Integer(context))
+                    | (SurfaceField::Algebraic(field), SurfaceField::Algebraic(context)) => {
+                        pair(field, context)
+                    }
+                    (field, context) if field == context => {}
+                    _ => return false,
+                }
+            }
+        }
+        (
+            T::IntegerLet { name, value, body },
+            T::IntegerLet {
+                name: context_name,
+                value: context_value,
+                body: context_body,
+            },
+        )
+        | (
+            T::AlgebraicLet { name, value, body },
+            T::AlgebraicLet {
+                name: context_name,
+                value: context_value,
+                body: context_body,
+            },
+        ) if name == context_name => {
+            if !let_value_refines(value, context_value, terms) {
+                return false;
+            }
+            terms.push((body, context_body));
+        }
+        (
+            T::NativeLet {
+                name,
+                click_type,
+                value,
+                body,
+            },
+            T::NativeLet {
+                name: context_name,
+                click_type: context_click_type,
+                value: context_value,
+                body: context_body,
+            },
+        ) if name == context_name && click_type == context_click_type => {
+            if !let_value_refines(value, context_value, terms) {
+                return false;
+            }
+            terms.push((body, context_body));
+        }
+        (
+            T::IntegerMatch { scrutinee, arms },
+            T::IntegerMatch {
+                scrutinee: context_scrutinee,
+                arms: context_arms,
+            },
+        )
+        | (
+            T::AlgebraicMatch { scrutinee, arms },
+            T::AlgebraicMatch {
+                scrutinee: context_scrutinee,
+                arms: context_arms,
+            },
+        ) if arms.len() == context_arms.len() => {
+            for (arm, context_arm) in arms.iter().zip(context_arms) {
+                if arm.variant != context_arm.variant || arm.bindings != context_arm.bindings {
+                    return false;
+                }
+                pair(&arm.body, &context_arm.body);
+            }
+            pair(scrutinee, context_scrutinee);
+        }
+        (
+            T::IntegerIf {
+                condition,
+                then_branch,
+                else_branch,
+            },
+            T::IntegerIf {
+                condition: context_condition,
+                then_branch: context_then,
+                else_branch: context_else,
+            },
+        )
+        | (
+            T::AlgebraicIf {
+                condition,
+                then_branch,
+                else_branch,
+            },
+            T::AlgebraicIf {
+                condition: context_condition,
+                then_branch: context_then,
+                else_branch: context_else,
+            },
+        ) => {
+            pair(then_branch, context_then);
+            pair(else_branch, context_else);
+            propositions.push((condition, context_condition));
+        }
+        _ => return false,
+    }
+    true
 }
