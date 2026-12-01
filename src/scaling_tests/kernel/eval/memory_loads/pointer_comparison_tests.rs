@@ -179,17 +179,19 @@ fn algebraic_read_comparison_forms_scale_with_selected_observations() {
                 )
             })
             .collect();
-        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            for (index, goal) in (0..).zip(&goals) {
-                assert_eq!(
-                    comparison_form(goal),
-                    Some(Proposition::condition_is(
-                        crate::kernel::StoredConditionTerm::algebraic_equal(&stored(index), &stored(index)),
-                        true,
-                    ))
-                );
-            }
+        let expected: Vec<_> = (0..selected)
+            .map(|index| {
+                let value = stored(index);
+                Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::algebraic_equal(&value, &value),
+                    true,
+                )
+            })
+            .collect();
+        let (resolved, work) = crate::instrumentation::measure_deterministic_work(|| {
+            goals.iter().map(comparison_form).collect::<Option<Vec<_>>>()
         });
+        assert_eq!(resolved.as_ref(), Some(&expected));
         work
     }
     let costs = [4, 8, 16, 32].map(|n| work(n, 0));

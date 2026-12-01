@@ -1559,6 +1559,11 @@ enum ConditionIdentity<'a> {
 pub(crate) enum AtomicConditionKey {
     Written(OldConditionTerm),
     MachinePredicate(BitvectorComparisonOp, Box<[OldMachineTerm; 2]>),
+    FloatPredicate(
+        KernelFloatType,
+        FloatCondition<crate::kernel::execution_value::storage_keys::ScalarStorageKey>,
+    ),
+    AlgebraicEquality([crate::kernel::execution_value::storage_keys::AlgebraicStorageKey; 2]),
     IntegerComparison(IntegerComparisonOperator, [SharedIntegerTerm; 2]),
     Constant(bool),
     Variable(Variable),
@@ -1569,6 +1574,16 @@ impl AtomicConditionKey {
     fn identity(&self) -> ConditionIdentity<'_> {
         match self {
             Self::Written(term) => term.identity(),
+            Self::AlgebraicEquality([left, right]) => {
+                ConditionIdentity::AlgebraicEqual(left, right)
+            }
+            Self::FloatPredicate(format, predicate) => {
+                let predicate = predicate.map_operands(|operand| operand);
+                match format {
+                    KernelFloatType::Float32 => ConditionIdentity::Float32(predicate),
+                    KernelFloatType::Float64 => ConditionIdentity::Float64(predicate),
+                }
+            }
             Self::MachinePredicate(operator, operands) => {
                 let [left, right] = operands.as_ref();
                 match *operator {

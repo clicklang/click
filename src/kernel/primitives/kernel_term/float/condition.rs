@@ -105,18 +105,23 @@ impl KernelFloatType {
 
 impl KernelTerm {
     /// Keep written scalar syntax and operand order in the condition index.
-    pub(in crate::kernel::primitives) fn with_float_condition_identity<R>(
-        &self,
-        read: impl FnOnce(ConditionIdentity<'_>) -> R,
-    ) -> R {
-        let (format, predicate) = self
-            .read_float_condition(|root| Ok(root.scalar_storage_key()))
-            .expect("stored float predicate");
-        let predicate = predicate.map_operands(|key| key);
-        read(match format {
-            KernelFloatType::Float32 => ConditionIdentity::Float32(predicate),
-            KernelFloatType::Float64 => ConditionIdentity::Float64(predicate),
-        })
+    pub(in crate::kernel) fn value_predicate_key(&self) -> Option<AtomicConditionKey> {
+        match self.node() {
+            KernelTermNode::AlgebraicEqual { arguments } => {
+                Some(AtomicConditionKey::AlgebraicEquality(
+                    arguments
+                        .each_ref()
+                        .map(crate::kernel::execution_value::storage_keys::algebraic_for_root),
+                ))
+            }
+            KernelTermNode::FloatCompare { .. } | KernelTermNode::FloatClassify { .. } => {
+                let (format, predicate) = self
+                    .read_float_condition(|root| Ok(root.scalar_storage_key()))
+                    .ok()?;
+                Some(AtomicConditionKey::FloatPredicate(format, predicate))
+            }
+            _ => None,
+        }
     }
 
     fn read_float_condition<'a, T>(

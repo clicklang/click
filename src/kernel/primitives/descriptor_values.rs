@@ -1751,15 +1751,13 @@ impl StoredConditionTerm {
             KernelTermNode::Call { .. } => read(ConditionIdentity::BoolApplication(
                 root.condition_storage_key().call_identity().id,
             )),
-            KernelTermNode::FloatCompare { .. } | KernelTermNode::FloatClassify { .. } => {
-                root.with_float_condition_identity(read)
-            }
-            KernelTermNode::AlgebraicEqual { arguments } => {
-                let [left, right] = arguments
-                    .each_ref()
-                    .map(crate::kernel::execution_value::storage_keys::algebraic_for_root);
-                read(ConditionIdentity::AlgebraicEqual(&left, &right))
-            }
+            KernelTermNode::FloatCompare { .. }
+            | KernelTermNode::FloatClassify { .. }
+            | KernelTermNode::AlgebraicEqual { .. } => read(
+                root.value_predicate_key()
+                    .expect("value predicate")
+                    .identity(),
+            ),
             KernelTermNode::IntegerCompare { .. } => {
                 let (operator, [left, right]) =
                     crate::kernel::machine_integer::comparison::integer_comparison_field(root)
