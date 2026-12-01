@@ -5773,7 +5773,12 @@ impl RecordedStates {
         }
         for selector in changed {
             match (self.get(&selector), other.get(&selector)) {
-                (Some(left), Some(right)) if left == right => {
+                (Some(left), Some(right))
+                    if ancestor.last_memory.as_ref().map_or_else(
+                        || left == right,
+                        |base| left.eq_with_memories_from(right, base),
+                    ) =>
+                {
                     common.insert(selector.clone(), left.clone());
                     if let (Some(left), Some(right)) = (
                         self.call_result_snapshots.get(&selector),
