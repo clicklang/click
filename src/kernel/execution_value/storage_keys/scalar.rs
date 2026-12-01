@@ -433,8 +433,11 @@ impl ScalarStorageKey {
                 address,
                 kind,
             } => {
-                let cell = address.export().expect("retained read address");
-                ScalarShape::Atom(ScalarAtom::Read(Load::at(point.clone(), &cell), *kind))
+                let load = root.selected_read_load().cloned().unwrap_or_else(|| {
+                    let cell = address.export().expect("retained read address");
+                    Load::at(point.clone(), &cell)
+                });
+                ScalarShape::Atom(ScalarAtom::Read(load, *kind))
             }
             KernelTermNode::IntegerAddress { address, .. } => {
                 ScalarShape::Address(AddressKey::shared(address))
