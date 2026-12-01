@@ -259,7 +259,7 @@ pub(crate) fn range_domain_query(proposition: &Proposition) -> Option<OverflowQu
     })
 }
 
-fn written_nonoverflow(
+pub(in crate::kernel) fn written_nonoverflow(
     proposition: &Proposition,
 ) -> Option<(MachineIntegerType, Operation, [MachineOperandView<'_>; 2])> {
     use crate::kernel::BooleanOperandView;
