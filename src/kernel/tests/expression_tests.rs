@@ -1119,6 +1119,150 @@ fn symbolic_float_conversions_remain_typed_and_float_to_integer_is_guarded() {
 }
 
 #[test]
+fn symbolic_float_cast_bounds_retain_the_operand_and_refute_nan() {
+    use crate::kernel::ComparisonOperator::{GreaterEqual, GreaterThan, LessEqual, LessThan};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let variable = Variable(994_401);
+    for (format, source, lower, upper) in [
+        (
+            KernelFloatType::Float32,
+            OldMachineTerm::float32_negate(OldMachineTerm::Variable(variable)),
+            0xbf80_0000,
+            0x4f80_0000,
+        ),
+        (
+            KernelFloatType::Float64,
+            OldMachineTerm::float64_negate(OldMachineTerm::Variable(variable)),
+            0xbff0_0000_0000_0000,
+            0x41f0_0000_0000_0000,
+        ),
+    ] {
+        let expression = crate::kernel::program_expression::cast(
+            ProgramExpression::Value(format.value(source)),
+            ProgramType::UInt32,
+        );
+        let facts = PureFactContext::new();
+        let paths = evaluate_program_expression_paths(
+            &ExecutionState::new(),
+            &expression,
+            &facts,
+            &mut ExecutionBudget::default(),
+        )
+        .unwrap();
+        let [path] = paths.as_slice() else {
+            panic!("one cast path")
+        };
+        let [lower_bound, upper_bound] = path.obligations.as_slice() else {
+            panic!("two ordered cast bounds")
+        };
+        for (bound, expected_op, cutoff, opposite_op) in [
+            (lower_bound, GreaterThan, lower, LessEqual),
+            (upper_bound, LessThan, upper, GreaterEqual),
+        ] {
+            let Proposition::ConditionIs(condition, true) = bound.proposition() else {
+                panic!("positive cast bound")
+            };
+            let (actual_format, operator, [left, right]) =
+                condition.operand_view().float_comparison().unwrap();
+            assert_eq!(
+                (actual_format, operator, right.literal_bits()),
+                (format, expected_op, Some(cutoff))
+            );
+            let FloatOperandView::Shared(operand) = left else {
+                panic!("retained cast operand")
+            };
+            assert_eq!(left.negate().unwrap().variable(), Some(variable));
+            let nan = KernelTerm::float_classify(format, FloatClassification::Nan, operand.clone())
+                .unwrap();
+            let opposite = left.evaluated_comparison(opposite_op, right).unwrap();
+            let unordered_or_in_range = facts
+                .clone()
+                .assume_condition_field(StoredConditionTerm::from_root(opposite).unwrap(), false);
+            assert_eq!(bound.known_undefined_behavior(&unordered_or_in_range), None);
+            let nan_facts = unordered_or_in_range
+                .assume_condition_field(StoredConditionTerm::from_root(nan).unwrap(), true);
+            assert_eq!(
+                bound.known_undefined_behavior(&nan_facts),
+                Some(UndefinedBehavior::FloatToIntegerOutOfRange)
+            );
+        }
+    }
+}
+
+#[test]
+fn float_cast_bounds_retain_each_read_declaration() {
+    use crate::kernel::{LocalBindingId, LocalFunctionId, LocalStorageInstance};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+    let declarations = [
+        ("first", ProgramType::Float32),
+        ("second", ProgramType::Float64),
+    ];
+    for (format, order) in [
+        (KernelFloatType::Float32, declarations),
+        (KernelFloatType::Float64, [declarations[1], declarations[0]]),
+    ] {
+        let paths = order.map(|(name, ty)| {
+            let owner = LocalFunctionId::new(None, "float_cast_read".into());
+            owner.record_declaration_spelling(name, false);
+            let binding = LocalBindingId::new(owner, false, 0, Some(name.into()));
+            binding.initialize_program_type(ty);
+            let address = Address::new(
+                AddressBase::AutomaticLocal {
+                    binding,
+                    instance: LocalStorageInstance::Implicit,
+                },
+                AddressOffset::constant(0),
+            );
+            let read = OldMachineTerm::read_named(point.clone(), address, format.load_kind());
+            let expression = crate::kernel::program_expression::cast(
+                ProgramExpression::Value(format.value(read)),
+                ProgramType::UInt32,
+            );
+            evaluate_program_expression_paths(
+                &ExecutionState::new(),
+                &expression,
+                &PureFactContext::new(),
+                &mut ExecutionBudget::default(),
+            )
+            .unwrap()
+        });
+        for (paths, (name, ty)) in paths.iter().zip(order) {
+            let [path] = paths.as_slice() else {
+                panic!("one cast path")
+            };
+            assert_eq!(path.obligations.len(), 2);
+            for bound in &path.obligations {
+                let Proposition::ConditionIs(condition, true) = bound.proposition() else {
+                    panic!("positive cast bound");
+                };
+                let (_, _, [FloatOperandView::Shared(source), _]) =
+                    condition.operand_view().float_comparison().unwrap()
+                else {
+                    panic!("shared float source")
+                };
+                let Some(
+                    ProgramValue::Float32(OldMachineTerm::MemoryLoad(at, cell, kind))
+                    | ProgramValue::Float64(OldMachineTerm::MemoryLoad(at, cell, kind)),
+                ) = source.float_native_value()
+                else {
+                    panic!("float read")
+                };
+                let AddressBase::AutomaticLocal { binding, .. } = &cell.base else {
+                    panic!("local read")
+                };
+                assert_eq!(at.read_version_id(), point.read_version_id());
+                assert_eq!(*kind, format.load_kind());
+                assert_eq!(binding.spelling(), Some(name));
+                assert_eq!(binding.program_type(), Some(ty));
+            }
+        }
+    }
+}
+
+#[test]
 fn signed_add_overflow_is_native_undefined_behavior() {
     let state = ExecutionState::new();
     let theorem = prove_program_expression_evaluation(

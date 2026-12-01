@@ -2657,7 +2657,13 @@ impl Pointer {
         memory: &SharedMemory,
         cell: &Address,
     ) -> Self {
-        Self::from_read_at(pointer, program_type, memory, None, cell)
+        Self::from_read_at(
+            pointer,
+            program_type,
+            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
+            cell,
+        )
     }
 
     /// The slice a read of the slice cell `cell` at `point` decodes to
@@ -2710,7 +2716,7 @@ impl Pointer {
         pointer: Address,
         program_type: ProgramType,
         memory: &SharedMemory,
-        site: Option<&ProgramPoint>,
+        site: &ProgramPoint,
         cell: &Address,
     ) -> Self {
         let value = Self::new(pointer, program_type);
@@ -2739,13 +2745,7 @@ impl Pointer {
     ) -> Self {
         if point.read_version_id().is_none() {
             let address = Address::loaded_source_value_at(&point, cell);
-            return Self::from_read_at(
-                address,
-                program_type,
-                point.shared_memory(),
-                Some(&point),
-                cell,
-            );
+            return Self::from_read_at(address, program_type, point.shared_memory(), &point, cell);
         }
         // One load per cell at one version point, whatever type decodes
         // it: the category and pointee type are the term's.

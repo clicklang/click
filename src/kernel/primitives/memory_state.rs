@@ -9104,7 +9104,7 @@ impl SymbolicMemory {
     /// is named by the cell's version ([`Address::version_read`]).
     pub(in crate::kernel) fn symbolic_pointer_version_load(
         &self,
-        site: Option<&ProgramPoint>,
+        site: &ProgramPoint,
         pointer: &Address,
         value_type: ProgramType,
     ) -> ProgramValue {
@@ -9153,12 +9153,12 @@ impl SymbolicMemory {
         // cell producer. Keep its defining state and address even when a
         // resource argument evaluator does not retain a C load's fact stream.
         crate::kernel::equality_graph::EqualityGraph::default()
-            .register_pointer_read_definition_at(&value, &retained_state, Some(site), pointer);
+            .register_pointer_read_definition_at(&value, &retained_state, site, pointer);
         ProgramValue::Pointer(Pointer::from_read_at(
             value,
             value_type,
             &retained_state,
-            Some(site),
+            site,
             pointer,
         ))
     }

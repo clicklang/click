@@ -4667,7 +4667,12 @@ impl PureFactContext {
         memory: &SharedMemory,
         address: &Address,
     ) {
-        self.register_pointer_read_at(value, memory, None, address);
+        self.register_pointer_read_at(
+            value,
+            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
+            address,
+        );
     }
 
     /// [`Self::register_pointer_read`] of a read made at `site`, when the
@@ -4676,7 +4681,7 @@ impl PureFactContext {
         &self,
         value: &Address,
         memory: &SharedMemory,
-        site: Option<&ProgramPoint>,
+        site: &ProgramPoint,
         address: &Address,
     ) {
         self.equality_graph
@@ -4692,7 +4697,7 @@ impl PureFactContext {
         &self,
         value: &Address,
         memory: &SharedMemory,
-        site: Option<&ProgramPoint>,
+        site: &ProgramPoint,
         address: &Address,
     ) {
         self.register_pointer_read_at(value, memory, site, address);
@@ -4702,7 +4707,7 @@ impl PureFactContext {
     fn register_cached_pointer_read_value(
         &self,
         memory: &SharedMemory,
-        site: Option<&ProgramPoint>,
+        site: &ProgramPoint,
         address: &Address,
     ) {
         let start = crate::kernel::prelude::canonical_load_projection_source(memory, address)
@@ -4726,7 +4731,7 @@ impl PureFactContext {
     fn register_pointer_read_source(
         &self,
         memory: &SharedMemory,
-        site: Option<&ProgramPoint>,
+        site: &ProgramPoint,
         address: &Address,
     ) {
         if let Some(source) = self.pointer_read_source(memory, address) {
@@ -4797,7 +4802,7 @@ impl PureFactContext {
         value: &Address,
     ) {
         let memory = point.shared_memory();
-        let site = Some(point);
+        let site = point;
         let key = (memory.arena_id(), address.clone());
         let definitions = self
             .equality_graph
@@ -11538,33 +11543,10 @@ impl ProofObligation {
         if let Some(truth) = field.producer_view().constant() {
             return (!truth).then_some(UndefinedBehavior::FloatToIntegerOutOfRange);
         }
-        let condition = field.try_old_form()?;
-        if let Some(truth) = facts.known_condition_value(condition) {
+        if let Some(truth) = facts.known_stored_condition_value(field) {
             return (!truth).then_some(UndefinedBehavior::FloatToIntegerOutOfRange);
         }
-        let compare: fn(OldMachineTerm, OldMachineTerm, ComparisonOperator) -> StoredConditionTerm;
-        let classify: fn(OldMachineTerm, FloatClassification) -> StoredConditionTerm;
-        let comparison = match condition {
-            OldConditionTerm::Float32(comparison) => {
-                compare = OldConditionTerm::float32_compare;
-                classify = OldConditionTerm::float32_classification;
-                comparison
-            }
-            OldConditionTerm::Float64(comparison) => {
-                compare = OldConditionTerm::float64_compare;
-                classify = OldConditionTerm::float64_classification;
-                comparison
-            }
-            _ => return None,
-        };
-        let FloatCondition::Comparison {
-            operator,
-            left,
-            right,
-        } = comparison
-        else {
-            return None;
-        };
+        let (_, operator, [left, right]) = field.producer_view().float_comparison()?;
         use ComparisonOperator as Op;
         let (opposite, strict) = match operator {
             Op::LessThan => (Op::GreaterEqual, true),
@@ -11573,25 +11555,19 @@ impl ProofObligation {
             Op::GreaterEqual => (Op::LessThan, false),
             _ => return None,
         };
-        let holds = |op| {
-            facts.known_stored_condition_value(&compare(*left.clone(), *right.clone(), op))
-                == Some(true)
+        let known = |root| {
+            let condition = StoredConditionTerm::from_root(root).expect("float predicate");
+            facts.known_stored_condition_value(&condition)
         };
-        // An ordered comparison is false on NaN. A positive opposite
-        // comparison (or equality at a strict endpoint) also refutes it.
+        let holds = |op| left.evaluated_comparison(op, right).and_then(known) == Some(true);
+        let classification = |kind| known(left.evaluated_classification(kind));
+        // Positive evidence of the opposite order refutes the bound. Its
+        // absence says nothing about an unordered operand.
         (holds(opposite)
             || strict && holds(Op::Equal)
-            || facts.known_stored_condition_value(&classify(
-                *left.clone(),
-                FloatClassification::Finite,
-            )) == Some(false)
-            || facts
-                .known_stored_condition_value(&classify(*left.clone(), FloatClassification::Nan))
-                == Some(true)
-            || facts.known_stored_condition_value(&classify(
-                *left.clone(),
-                FloatClassification::Infinite,
-            )) == Some(true))
+            || classification(FloatClassification::Finite) == Some(false)
+            || classification(FloatClassification::Nan) == Some(true)
+            || classification(FloatClassification::Infinite) == Some(true))
         .then_some(UndefinedBehavior::FloatToIntegerOutOfRange)
     }
 
@@ -11756,12 +11732,7 @@ impl ExecutionPureFact {
             return;
         }
         if let Some((value, point, address)) = self.checked_pointer_read.as_deref() {
-            context.register_checked_pointer_read_at(
-                value,
-                point.shared_memory(),
-                Some(point),
-                address,
-            );
+            context.register_checked_pointer_read_at(value, point.shared_memory(), point, address);
         }
         if self.is_logical_read_equation() {
             match self.proposition() {
@@ -11808,7 +11779,7 @@ impl ExecutionPureFact {
             context.register_checked_pointer_read_at(
                 value,
                 memory.shared_memory(),
-                Some(memory),
+                memory,
                 address,
             );
             if let Some((observed_point, observed_address)) = observed_pointer_read {

@@ -168,16 +168,6 @@ const BASELINE: &[(&str, Form, usize)] = &[
         Form::UnplacedPoint,
         1,
     ),
-    (
-        "src/kernel/primitives/program_point.rs",
-        Form::UnplacedPoint,
-        1,
-    ),
-    (
-        "src/kernel/primitives/term_operations.rs",
-        Form::UnplacedPoint,
-        3,
-    ),
     // Point-creating installs in proof and lowering code. Only C execution
     // creates program points; these are the exceptions, each a state that
     // stands where the code does: function-entry setup (`proof.rs`), a call's

@@ -189,12 +189,7 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
             if let ExpressionOutcome::Value(value) = &mut path.outcome {
                 *value = retained_cell_conversion(
                     value,
-                    complete_loaded_word(
-                        value.native().into_owned(),
-                        memory,
-                        Some(point),
-                        &address,
-                    ),
+                    complete_loaded_word(value.native().into_owned(), memory, point, &address),
                 );
             }
         }
@@ -506,7 +501,7 @@ pub(in crate::kernel) fn evaluate_indexed_read(
     // The selected entry supplies the numeric bits. A complete load still
     // carries the pointer representation of the observed cell.
     let value = if entry_word {
-        complete_loaded_word(value, origin.memory(), Some(origin), &pointer)
+        complete_loaded_word(value, origin.memory(), origin, &pointer)
     } else {
         value
     };
@@ -580,12 +575,7 @@ fn exact_logical_read_value(
         let bits = crate::kernel::OldMachineTerm::read_named(point.clone(), pointer.clone(), kind);
         ProgramValue::from_bitvector_term(value_type, bits)?
     };
-    Some(complete_loaded_word(
-        value,
-        point.memory(),
-        Some(&point),
-        pointer,
-    ))
+    Some(complete_loaded_word(value, point.memory(), &point, pointer))
 }
 
 fn float_read_term(
@@ -709,7 +699,7 @@ fn evaluate_logical_memory_load_paths_unbridged(
                 path.outcome = ExpressionOutcome::Value(value);
             }
             if let ExpressionOutcome::Value(value) = &mut path.outcome {
-                *value = complete_loaded_word(value.clone(), memory, Some(read.site), &pointer);
+                *value = complete_loaded_word(value.clone(), memory, read.site, &pointer);
             }
             path.facts
                 .retain(|fact| !is_load_variable_defining_fact(fact.proposition()));
@@ -784,10 +774,7 @@ fn evaluate_logical_memory_load_paths_unbridged(
         .into_iter()
         .map(|value| ExpressionPath {
             outcome: ExpressionOutcome::Value(complete_loaded_word(
-                value,
-                memory,
-                Some(read.site),
-                &pointer,
+                value, memory, read.site, &pointer,
             )),
             facts: facts.clone(),
             obligations: obligations.clone(),
@@ -2408,7 +2395,7 @@ fn canonicalized_pointer_value_from_int_cell(
     } else if copied_prefix {
         Address::loaded_value_read_at(
             &crate::kernel::intern_memory_ref(memory).unchanged_bytes_source(),
-            Some(site),
+            site,
             pointer,
         )
     } else if let Some((state, _)) = prefix_read.as_ref().filter(|(_, cell)| cell == pointer) {
@@ -2424,7 +2411,7 @@ fn canonicalized_pointer_value_from_int_cell(
         loaded.clone(),
         value_type,
         &crate::kernel::intern_memory_ref(memory),
-        Some(site),
+        site,
         pointer,
     );
     if purpose == LoadPurpose::Program
@@ -2438,7 +2425,7 @@ fn canonicalized_pointer_value_from_int_cell(
         let ProgramValue::Pointer(before) =
             // The same read, one store edge back.
             previous.symbolic_pointer_version_load(
-                Some(&boundary.point),
+                &boundary.point,
                 &boundary.defining_address,
                 value_type,
             )
@@ -2482,14 +2469,14 @@ fn canonicalized_pointer_value_from_int_cell(
                     assumptions.register_pointer_read_at(
                         &loaded,
                         &read.defining_memory,
-                        Some(&read.point),
+                        &read.point,
                         &read.defining_address,
                     )
                 }
                 _ => assumptions.register_pointer_read_at(
                     &loaded,
                     memory.shared_memory(),
-                    Some(memory),
+                    memory,
                     address,
                 ),
             }
@@ -2683,7 +2670,7 @@ fn symbolic_index_run_load(
 fn complete_loaded_word(
     value: ProgramValue,
     memory: &SymbolicMemory,
-    site: Option<&ProgramPoint>,
+    site: &ProgramPoint,
     address: &Address,
 ) -> ProgramValue {
     if !WordRepresentationScope::keeps_representation() {
@@ -2768,7 +2755,7 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
     if let Some(value @ ProgramValue::PointerInteger(_)) = memory.known_value(&address)
         && value_type.accepts(&value)
     {
-        return Some((complete_loaded_word(value, memory, Some(site), &address)).into());
+        return Some((complete_loaded_word(value, memory, site, &address)).into());
     }
     if WordRepresentationScope::keeps_representation()
         && matches!(value_type, ProgramType::Int64 | ProgramType::UInt64)
@@ -2776,14 +2763,14 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
             crate::kernel::memory_history::complete_pointer_carrier_read_value(
                 &Address::loaded_value_read_at(
                     &crate::kernel::intern_memory_ref(memory),
-                    Some(site),
+                    site,
                     &address,
                 ),
                 assumptions,
             )
         && value_type.accepts(&value)
     {
-        return Some((complete_loaded_word(value, memory, Some(site), &address)).into());
+        return Some((complete_loaded_word(value, memory, site, &address)).into());
     }
     // A logical pointer read names the cell's version, whatever pointer the
     // cell holds (`docs/internals/raise-lower-principle.md`).
@@ -2801,7 +2788,7 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
             stored.clone(),
             Address::loaded_value_read_at(
                 &crate::kernel::intern_memory_ref(memory),
-                Some(site),
+                site,
                 &address,
             ),
         ));
@@ -2828,7 +2815,7 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
     }
     let value = if names_version {
         record_load_access_width(memory, &address, value_type.byte_width());
-        memory.symbolic_pointer_version_load(read.naming, &address, value_type)
+        memory.symbolic_pointer_version_load(read.site, &address, value_type)
     } else {
         symbolic_load_value(memory, &placed(), &address, value_type)?
     };
@@ -2863,15 +2850,13 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
         ProgramValue::Int64(bits @ OldMachineTerm::MemoryLoad(_, _, _)) => {
             let read = canonical_scalar_read(bits);
             return Some(
-                (complete_loaded_word(ProgramValue::Int64(read), memory, Some(site), &address))
-                    .into(),
+                (complete_loaded_word(ProgramValue::Int64(read), memory, site, &address)).into(),
             );
         }
         ProgramValue::UInt64(bits @ OldMachineTerm::MemoryLoad(_, _, _)) => {
             let read = canonical_scalar_read(bits);
             return Some(
-                (complete_loaded_word(ProgramValue::UInt64(read), memory, Some(site), &address))
-                    .into(),
+                (complete_loaded_word(ProgramValue::UInt64(read), memory, site, &address)).into(),
             );
         }
         ProgramValue::Int128(bits @ OldMachineTerm::MemoryLoad(_, _, _)) => {
@@ -2885,7 +2870,7 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
         _ => {}
     }
     let ProgramValue::Pointer(pointer_value) = &value else {
-        return Some((complete_loaded_word(value, memory, Some(site), &address)).into());
+        return Some((complete_loaded_word(value, memory, site, &address)).into());
     };
     // The read keeps its version name. The equality graph relates it to the
     // pointer stored there whenever a query names the read and memory alone
@@ -2906,7 +2891,7 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
         // place, so a read through an alias of the address reaches it.
         let raw = Address::loaded_value_read_at(
             &crate::kernel::intern_memory_ref(memory),
-            Some(site),
+            site,
             &address,
         );
         if raw != *pointer_value.address() {
@@ -2926,7 +2911,7 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
         pointer_value.address().clone(),
         value_type,
         &crate::kernel::intern_memory_ref(memory),
-        Some(site),
+        site,
         &address,
     );
     // A logical or specification read keeps its term; recovery belongs to
@@ -2948,7 +2933,7 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
             pointer.clone(),
             Address::loaded_value_read_at(
                 &crate::kernel::intern_memory_ref(memory),
-                Some(site),
+                site,
                 &address,
             ),
         ));
@@ -2978,7 +2963,7 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
                 Address::symbolic(fresh),
                 value_type,
                 &retained_state,
-                Some(site),
+                site,
                 &address,
             )))
             .into(),
@@ -6725,7 +6710,7 @@ pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
                     Address::loaded(&read).expect("cached pointer read descriptor"),
                     program_type,
                     at.shared_memory(),
-                    Some(at),
+                    at,
                     pointer,
                 )))
             });
@@ -6762,7 +6747,7 @@ pub(in crate::kernel) fn symbolic_storage_cell_value(
             value,
             program_type,
             &crate::kernel::intern_memory(memory.clone()),
-            Some(site),
+            site,
             pointer,
         )));
     }
