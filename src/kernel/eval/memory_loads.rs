@@ -73,15 +73,27 @@ impl MemoryLoadAliasCache {
 
 /// Where a memory read is made and which points it answers to. Each field
 /// has one meaning (`design/point-named-reads.md`, "Plan").
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub(crate) struct ReadContext<'a> {
     /// Where the read is made. It places the read and names nothing.
-    pub(crate) site: Option<&'a ProgramPoint>,
+    pub(crate) site: &'a ProgramPoint,
     /// The point whose recorded versions may name the read.
     pub(crate) naming: Option<&'a ProgramPoint>,
     /// The path point a program read's obligations attach to; none for a
     /// specification query, whose obligations are only looked up.
     pub(crate) step: Option<&'a ProgramPoint>,
+}
+
+impl<'a> ReadContext<'a> {
+    /// A read made at `site`, named by no point's versions, with no step to
+    /// attach obligations to: a specification query.
+    pub(crate) fn at(site: &'a ProgramPoint) -> Self {
+        Self {
+            site,
+            naming: None,
+            step: None,
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -167,7 +179,7 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
         source,
         byte_order,
         ReadContext {
-            site: Some(point),
+            site: point,
             naming: origin,
             step: Some(point),
         },
@@ -247,6 +259,7 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
 /// one-term spec load rule already governs the non-symbolic spec path in
 /// `crate::kernel::spec`; this is the same rule on the symbolic one.
 pub(in crate::kernel) fn evaluate_spec_memory_load_paths(
+    site: &ProgramPoint,
     memory: &SymbolicMemory,
     pointer: Address,
     value_type: ProgramType,
@@ -277,6 +290,9 @@ pub(in crate::kernel) fn evaluate_spec_memory_load_paths(
         // A specification load denotes a state's cell, not a C access;
         // it has no byte view of a wider cell.
         None,
+        // A specification read is a query: it is placed at `site`, named by
+        // no point's versions, and attaches no obligations to a step.
+        ReadContext::at(site),
     )
 }
 
@@ -298,7 +314,7 @@ pub(in crate::kernel) fn evaluate_logical_memory_load_paths(
         facts,
         obligations,
         assumptions,
-        None,
+        ReadContext::at(&ProgramPoint::of_memory(memory)),
     )
 }
 
@@ -327,7 +343,13 @@ pub(in crate::kernel) fn evaluate_logical_memory_load_paths_at(
         facts,
         obligations,
         assumptions,
-        origin,
+        // The read is made at `point` whatever its type; only the types
+        // above may be named by its versions.
+        ReadContext {
+            site: point,
+            naming: origin,
+            step: origin,
+        },
     )
 }
 
@@ -338,7 +360,7 @@ fn evaluate_logical_memory_load_paths_in_view(
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    origin: Option<&ProgramPoint>,
+    read: ReadContext<'_>,
 ) -> Vec<ExpressionPath> {
     let mut paths = evaluate_logical_memory_load_paths_unbridged(
         memory,
@@ -347,7 +369,7 @@ fn evaluate_logical_memory_load_paths_in_view(
         facts,
         obligations,
         assumptions,
-        origin,
+        read,
     );
     retain_indexed_scalar_cell_value(memory, &pointer, value_type, assumptions, &mut paths);
     #[cfg(test)]
@@ -629,17 +651,13 @@ fn evaluate_logical_memory_load_paths_unbridged(
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    origin: Option<&ProgramPoint>,
+    read: ReadContext<'_>,
 ) -> Vec<ExpressionPath> {
     let symbolic_value = |facts: &mut ExecutionFacts| {
-        point_named_symbolic_read(origin, &pointer, value_type).or_else(|| {
+        point_named_symbolic_read(read.naming, &pointer, value_type).or_else(|| {
             canonicalized_symbolic_load_value_with_identity(
                 memory,
-                ReadContext {
-                    site: origin,
-                    naming: origin,
-                    step: origin,
-                },
+                read,
                 &pointer,
                 value_type,
                 facts,
@@ -675,11 +693,7 @@ fn evaluate_logical_memory_load_paths_unbridged(
             &mut MemoryLoadAliasCache::default(),
             None,
             None,
-            ReadContext {
-                site: origin,
-                naming: origin,
-                step: origin,
-            },
+            read,
         );
         let mut paths: Vec<_> = paths
             .into_iter()
@@ -694,7 +708,7 @@ fn evaluate_logical_memory_load_paths_unbridged(
                 path.outcome = ExpressionOutcome::Value(value);
             }
             if let ExpressionOutcome::Value(value) = &mut path.outcome {
-                *value = complete_loaded_word(value.clone(), memory, origin, &pointer);
+                *value = complete_loaded_word(value.clone(), memory, Some(read.site), &pointer);
             }
             path.facts
                 .retain(|fact| !is_load_variable_defining_fact(fact.proposition()));
@@ -738,7 +752,7 @@ fn evaluate_logical_memory_load_paths_unbridged(
                         assumptions,
                         None,
                         LoadPurpose::Logical,
-                        origin,
+                        Some(read.site),
                     )
                     .or_else(|| value_type.read_cell(&stored))
                     .inspect(|value| {
@@ -746,7 +760,7 @@ fn evaluate_logical_memory_load_paths_unbridged(
                             record_pointer_read_observation(value.address(), memory, &pointer);
                             let current = Address::canonical_read(
                                 &crate::kernel::intern_memory_ref(memory),
-                                origin,
+                                Some(read.site),
                                 &pointer,
                             );
                             if complete_pointer {
@@ -769,7 +783,10 @@ fn evaluate_logical_memory_load_paths_unbridged(
         .into_iter()
         .map(|value| ExpressionPath {
             outcome: ExpressionOutcome::Value(complete_loaded_word(
-                value, memory, origin, &pointer,
+                value,
+                memory,
+                Some(read.site),
+                &pointer,
             )),
             facts: facts.clone(),
             obligations: obligations.clone(),
@@ -1027,6 +1044,7 @@ fn evaluate_memory_load_paths_with_alias_cache(
     alias_cache: &mut MemoryLoadAliasCache,
     source: Option<&LoadSourceId>,
     byte_order: Option<ByteOrder>,
+    read: ReadContext<'_>,
 ) -> Vec<ExpressionPath> {
     evaluate_retained_memory_load_paths_with_alias_cache(
         memory,
@@ -1040,7 +1058,7 @@ fn evaluate_memory_load_paths_with_alias_cache(
         alias_cache,
         source,
         byte_order,
-        ReadContext::default(),
+        read,
     )
     .into_iter()
     .map(ExecutionValuePath::into_native)
@@ -1187,9 +1205,10 @@ fn evaluate_retained_memory_load_case(
                     canonicalized_retained_symbolic_load_value_with_identity(
                         memory,
                         // An alias-selected read and a logical pointer read
-                        // are named at the read's site.
+                        // are named at the point the read's obligations
+                        // attach to.
                         ReadContext {
-                            naming: site,
+                            naming: read.step,
                             ..read
                         },
                         &pointer,
@@ -1231,7 +1250,7 @@ fn evaluate_retained_memory_load_case(
     for source in candidates {
         let Some(theorem) = prove_program_condition_fact_transport(
             &source,
-            &ProgramPoint::read_at_optional(&crate::kernel::intern_memory_ref(memory), site),
+            &ProgramPoint::read_at(&crate::kernel::intern_memory_ref(memory), site),
             assumptions,
         ) else {
             continue;
@@ -1445,7 +1464,7 @@ fn evaluate_retained_memory_load_case(
             assumptions,
             source,
             purpose,
-            site,
+            Some(site),
         ) {
             return vec![ExpressionPath {
                 outcome: ExpressionOutcome::Value(value.into()),
@@ -1539,7 +1558,7 @@ fn evaluate_retained_memory_load_case(
             assumptions,
             source,
             purpose,
-            site,
+            Some(site),
         ) {
             return vec![ExpressionPath {
                 outcome: ExpressionOutcome::Value(value.into()),
@@ -1854,7 +1873,7 @@ fn evaluate_retained_memory_load_case(
                 assumptions,
                 source,
                 purpose,
-                site,
+                Some(site),
             ) {
                 ExpressionOutcome::Value(value.into())
             } else if let Some(value) = value_type.read_cell(&stored_value.native()) {
@@ -2006,7 +2025,11 @@ fn evaluate_retained_memory_load_case(
             assumptions,
             source,
             purpose,
-            origin,
+            ReadContext {
+                site,
+                naming: origin,
+                step: origin,
+            },
         ) {
             return vec![ExpressionPath {
                 outcome: ExpressionOutcome::Value(value),
@@ -2129,7 +2152,11 @@ fn evaluate_retained_memory_load_case(
         assumptions,
         source,
         purpose,
-        origin,
+        ReadContext {
+            site,
+            naming: origin,
+            step: origin,
+        },
     ) {
         return vec![ExpressionPath {
             outcome: ExpressionOutcome::Value(value),
@@ -2218,8 +2245,9 @@ fn cell_value_recorded_on_path(
     assumptions: &PureFactContext,
     source: Option<&LoadSourceId>,
     purpose: LoadPurpose,
-    origin: Option<&ProgramPoint>,
+    read: ReadContext<'_>,
 ) -> Option<ExecutionValue> {
+    let origin = read.naming;
     if purpose != LoadPurpose::Program {
         return None;
     }
@@ -2263,11 +2291,9 @@ fn cell_value_recorded_on_path(
         }
         return canonicalized_retained_symbolic_load_value_with_identity(
             entry.memory(),
-            ReadContext {
-                site: origin,
-                naming: origin,
-                step: origin,
-            },
+            // The walk found the entry state; the read is placed as walked
+            // from the read's site.
+            read,
             pointer,
             value_type,
             facts,
@@ -2640,7 +2666,7 @@ fn symbolic_index_run_load(
     canonicalized_symbolic_load_value_with_identity(
         run.reading_source().memory(),
         ReadContext {
-            site: Some(run.reading_source()),
+            site: run.reading_source(),
             naming: Some(run.reading_source()),
             step: Some(run.reading_source()),
         },
@@ -2718,12 +2744,7 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
     purpose: LoadPurpose,
 ) -> Option<ExecutionValue> {
     let site = read.site;
-    // An optional site is placed explicitly until the shared pointer chain
-    // requires one.
-    let placed = || {
-        site.cloned()
-            .unwrap_or_else(|| ProgramPoint::unplaced(&crate::kernel::intern_memory_ref(memory)))
-    };
+    let placed = || site.clone();
     // A slice read keeps the address it was written with and names the
     // read, whatever slice the cell holds (`design/rust-slice-values.md`,
     // step 2b-ii-b).
@@ -2746,7 +2767,7 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
     if let Some(value @ ProgramValue::PointerInteger(_)) = memory.known_value(&address)
         && value_type.accepts(&value)
     {
-        return Some((complete_loaded_word(value, memory, site, &address)).into());
+        return Some((complete_loaded_word(value, memory, Some(site), &address)).into());
     }
     if WordRepresentationScope::keeps_representation()
         && matches!(value_type, ProgramType::Int64 | ProgramType::UInt64)
@@ -2754,14 +2775,14 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
             crate::kernel::memory_history::complete_pointer_carrier_read_value(
                 &Address::loaded_value_read_at(
                     &crate::kernel::intern_memory_ref(memory),
-                    site,
+                    Some(site),
                     &address,
                 ),
                 assumptions,
             )
         && value_type.accepts(&value)
     {
-        return Some((complete_loaded_word(value, memory, site, &address)).into());
+        return Some((complete_loaded_word(value, memory, Some(site), &address)).into());
     }
     // A logical pointer read names the cell's version, whatever pointer the
     // cell holds (`docs/internals/raise-lower-principle.md`).
@@ -2779,7 +2800,7 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
             stored.clone(),
             Address::loaded_value_read_at(
                 &crate::kernel::intern_memory_ref(memory),
-                site,
+                Some(site),
                 &address,
             ),
         ));
@@ -2841,13 +2862,15 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
         ProgramValue::Int64(bits @ OldMachineTerm::MemoryLoad(_, _, _)) => {
             let read = canonical_scalar_read(bits);
             return Some(
-                (complete_loaded_word(ProgramValue::Int64(read), memory, site, &address)).into(),
+                (complete_loaded_word(ProgramValue::Int64(read), memory, Some(site), &address))
+                    .into(),
             );
         }
         ProgramValue::UInt64(bits @ OldMachineTerm::MemoryLoad(_, _, _)) => {
             let read = canonical_scalar_read(bits);
             return Some(
-                (complete_loaded_word(ProgramValue::UInt64(read), memory, site, &address)).into(),
+                (complete_loaded_word(ProgramValue::UInt64(read), memory, Some(site), &address))
+                    .into(),
             );
         }
         ProgramValue::Int128(bits @ OldMachineTerm::MemoryLoad(_, _, _)) => {
@@ -2861,7 +2884,7 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
         _ => {}
     }
     let ProgramValue::Pointer(pointer_value) = &value else {
-        return Some((complete_loaded_word(value, memory, site, &address)).into());
+        return Some((complete_loaded_word(value, memory, Some(site), &address)).into());
     };
     // The read keeps its version name. The equality graph relates it to the
     // pointer stored there whenever a query names the read and memory alone
@@ -2882,7 +2905,7 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
         // place, so a read through an alias of the address reaches it.
         let raw = Address::loaded_value_read_at(
             &crate::kernel::intern_memory_ref(memory),
-            site,
+            Some(site),
             &address,
         );
         if raw != *pointer_value.address() {
@@ -2902,7 +2925,7 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
         pointer_value.address().clone(),
         value_type,
         &crate::kernel::intern_memory_ref(memory),
-        site,
+        Some(site),
         &address,
     );
     // A logical or specification read keeps its term; recovery belongs to
@@ -2924,7 +2947,7 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
             pointer.clone(),
             Address::loaded_value_read_at(
                 &crate::kernel::intern_memory_ref(memory),
-                site,
+                Some(site),
                 &address,
             ),
         ));
@@ -2941,7 +2964,7 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
     {
         let retained_state = crate::kernel::intern_memory_ref(memory);
         let bits = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::read_at_optional(&retained_state, site),
+            ProgramPoint::read_at(&retained_state, site),
             address.clone(),
             LoadKind::Int32,
         );
@@ -2954,7 +2977,7 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
                 Address::symbolic(fresh),
                 value_type,
                 &retained_state,
-                site,
+                Some(site),
                 &address,
             )))
             .into(),
@@ -7812,7 +7835,7 @@ mod tests {
         let mut facts = ExecutionFacts::new();
         let value = canonicalized_symbolic_load_value_with_identity(
             &base,
-            ReadContext::default(),
+            ReadContext::at(&ProgramPoint::of_memory(&base)),
             &address,
             ProgramType::Int32,
             &mut facts,
@@ -8086,6 +8109,7 @@ mod tests {
                 wide: false,
             });
         let paths = evaluate_spec_memory_load_paths(
+            &ProgramPoint::of_memory(&memory),
             &memory,
             cell,
             value_type,
@@ -8148,6 +8172,7 @@ mod tests {
                         )
                     } else {
                         evaluate_spec_memory_load_paths(
+                            &ProgramPoint::of_memory(&memory),
                             &memory,
                             cell.clone(),
                             value_type,
@@ -8298,6 +8323,7 @@ mod tests {
                     )
                 } else {
                     evaluate_spec_memory_load_paths(
+                        &ProgramPoint::of_memory(&memory),
                         &memory,
                         cell.clone(),
                         value_type,
@@ -8463,6 +8489,7 @@ mod tests {
             &mut cache,
             None,
             None,
+            ReadContext::at(&ProgramPoint::of_memory(&current)),
         );
         let [distinct_path] = distinct_paths.as_slice() else {
             panic!("the decided distinct load should have one path");
@@ -8493,6 +8520,7 @@ mod tests {
             &mut cache,
             None,
             None,
+            ReadContext::at(&ProgramPoint::of_memory(&current)),
         );
         let [aliasing_path] = aliasing_paths.as_slice() else {
             panic!("the decided aliasing load should have one path");
@@ -9314,6 +9342,7 @@ mod tests {
         };
         let context = view(8);
         let paths = evaluate_spec_memory_load_paths(
+            &ProgramPoint::of_memory(&memory),
             &memory,
             field.clone(),
             ProgramType::Int32Pointer,
@@ -9376,7 +9405,7 @@ mod tests {
             let mut facts = ExecutionFacts::new();
             let ProgramValue::Pointer(value) = canonicalized_symbolic_load_value_with_identity(
                 memory,
-                ReadContext::default(),
+                ReadContext::at(&ProgramPoint::of_memory(memory)),
                 &field,
                 ProgramType::Int32Pointer,
                 &mut facts,
@@ -9490,7 +9519,7 @@ mod tests {
         let read = |memory: &SymbolicMemory| {
             canonicalized_symbolic_load_value_with_identity(
                 memory,
-                ReadContext::default(),
+                ReadContext::at(&ProgramPoint::of_memory(memory)),
                 &field,
                 ProgramType::UInt64,
                 &mut ExecutionFacts::new(),
@@ -9972,7 +10001,7 @@ mod tests {
             let uncached_read = |facts: &PureFactContext| {
                 canonicalized_symbolic_load_value_with_identity(
                     &memory,
-                    ReadContext::default(),
+                    ReadContext::at(&ProgramPoint::of_memory(&memory)),
                     &slot,
                     ProgramType::Int32Pointer,
                     &mut ExecutionFacts::new(),

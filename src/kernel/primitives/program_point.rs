@@ -1919,7 +1919,7 @@ impl ProgramPoint {
     /// memory's log, are a point of their own after that one, so the point
     /// handed out holds the memory it names. The log determines the
     /// successor even when the steps return to the predecessor's contents.
-    pub(super) fn of_state(memory: &SymbolicMemory, path: &PathLink) -> Self {
+    pub(crate) fn of_state(memory: &SymbolicMemory, path: &PathLink) -> Self {
         assert!(
             memory.pending_steps.is_none(),
             "a state with staged steps is read before its atomic region completes"
