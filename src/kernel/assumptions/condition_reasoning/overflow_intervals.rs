@@ -230,10 +230,14 @@ impl PureFactContext {
                 MachineOperandView::Old(&minus_one),
             );
         }
-        if [dividend, divisor]
-            .iter()
-            .flatten()
-            .any(|literal| literal.constant32().is_some())
+        if dividend
+            .as_ref()
+            .and_then(OldMachineTerm::constant32)
+            .is_some_and(|word| word != i32::MIN as u32)
+            || divisor
+                .as_ref()
+                .and_then(OldMachineTerm::constant32)
+                .is_some_and(|word| word != u32::MAX)
         {
             return Some(false);
         }
@@ -1387,6 +1391,24 @@ mod tests {
             None
         );
         assert!(!operand.has_boxed_operand());
+    }
+
+    #[test]
+    fn unsigned_spellings_of_signed_division_endpoints_leave_the_overflow_pair_possible() {
+        use MachineOperandView::Old;
+        let context = PureFactContext::new();
+        let variable = OldMachineTerm::Variable(Variable(95203));
+        let unsigned = OldMachineTerm::uint32_constant;
+        for (left, right, expected) in [
+            (variable.clone(), unsigned(u32::MAX), None),
+            (unsigned(i32::MIN as u32), variable.clone(), None),
+            (variable.clone(), unsigned(u32::MAX - 1), Some(false)),
+            (unsigned(i32::MIN as u32 + 1), variable, Some(false)),
+        ] {
+            assert_eq!(context.decide_division_overflow(
+                MachineIntegerType::Int32, [Old(&left), Old(&right)],
+            ), expected);
+        }
     }
 
     #[test]
