@@ -1943,7 +1943,8 @@ A box of a scalar, `Box<u32>` or `Box<u64>`, is the address of its value,
 a `uint32*` or `uint64*`. `Box::new(x)` copies `x`, a constant or a local,
 into a new allocation through the library's `Box::new<u32>`, `*b` reads and
 writes it, and its drop frees it through `Box::drop<u32>`. A sidecar names
-its pieces, `allocation(b, sizeof(u64))` and `*b`.
+its type resource as for a box of a struct, `Box<u64>(b)`, the library's
+`type Box<T>` at `u64`, and prints it back that way.
 [`design/charon-trial/scalar-boxes`](https://github.com/clicklang/click/blob/master/design/charon-trial/scalar-boxes/scalar.click)
 verifies making, reading and writing one, passing and returning a
 `Box<u64>` by value, and matching on an `Option<Box<u32>>`.

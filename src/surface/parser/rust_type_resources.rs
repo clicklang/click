@@ -67,7 +67,10 @@ fn written_type_resource(
         .iter()
         .map(|(token, _)| token.clone())
         .collect::<Vec<_>>();
-    let record = path_type_name(&path).filter(|name| struct_layouts.contains_key(name))?;
+    // A box of a crate struct, or of a scalar, `Box<u64>`.
+    let record = path_type_name(&path).filter(|name| {
+        struct_layouts.contains_key(name) || super::rust_syntax::rust_scalar_type(name).is_some()
+    })?;
     // `>` once for a box, twice (or one `>>`) for an option of one.
     match (optional, token(at)) {
         (false, Some(Token::GreaterThan)) => at += 1,
