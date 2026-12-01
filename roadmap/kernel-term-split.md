@@ -654,6 +654,11 @@ their retained comparisons directly as shared Boolean roots. The guard tests
 cover arithmetic depths through 1,024 and require zero machine exports.
 [PR 4830](https://github.com/clicklang/click/pull/4830)
 
+Surface raising and fact-stability checks recognize signed 32-bit fold
+equalities from borrowed operands. Both accept a fold on either side of
+the equality, including one inside an immediate addition.
+[PR 4831](https://github.com/clicklang/click/pull/4831)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
