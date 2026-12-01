@@ -171,14 +171,6 @@ impl ExecutionValue {
             return Self::Shared(root);
         }
         if let crate::kernel::integer_c_value!(term) = &value {
-            // Scalar leaves have no expression prefix to retain. Keep their
-            // existing cheap reading, including condition truth values.
-            if matches!(
-                term,
-                OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_)
-            ) {
-                return Self::Native(value);
-            }
             let format = MachineIntegerType::from_program_type(value.program_type()).unwrap();
             if let Some(root) = KernelTermImport::default().machine_arithmetic(format, term) {
                 return Self::Shared(root);

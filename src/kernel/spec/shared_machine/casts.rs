@@ -45,6 +45,57 @@ pub(in crate::kernel::spec) fn cast_in_evaluation(
         .or_else(|| cast_wide(value, target))
 }
 
+/// Execution's modulo conversion folds its source at the written width before
+/// building the destination. Checked Boolean conversions have no range debt.
+pub(in crate::kernel) fn execution_machine_cast(
+    value: &SpecValue,
+    destination: MachineIntegerType,
+    mode: IntegerCastMode,
+) -> Option<KernelTerm> {
+    if destination.format().bits() > 64 {
+        return None;
+    }
+    let target = destination.program_type();
+    if value.program_type() == ProgramType::Bool
+        && matches!(
+            mode,
+            IntegerCastMode::Standard
+                | IntegerCastMode::CConversion
+                | IntegerCastMode::ResultConversion
+                | IntegerCastMode::Modulo
+        )
+    {
+        return cast_in_evaluation(value, target, false);
+    }
+    if !matches!(
+        mode,
+        IntegerCastMode::Modulo | IntegerCastMode::CConversion | IntegerCastMode::ResultConversion
+    ) {
+        return None;
+    }
+    let (source, operand) = value.machine()?;
+    if source.format().bits() > 64 {
+        return None;
+    }
+    // Rust and C++20 fold a literal before applying the word conversion.
+    // C applies the conversion table directly, including its literal spelling.
+    if mode == IntegerCastMode::Modulo
+        && let Some(constant) = operand
+            .literal()
+            .and_then(|word| source.constant_from_term(&word))
+    {
+        let word = destination.constant_term(constant.convert_modulo(destination.format()))?;
+        return Some(KernelTermImport::for_exact_field_inputs().machine(destination, &word));
+    }
+    if source == destination {
+        return value
+            .shared()
+            .filter(|root| root.is_shared_machine_operand())
+            .cloned();
+    }
+    cast_operand(operand, source, destination)
+}
+
 /// Float-producing conversions preserve shared operands. Float-to-integer
 /// conversion keeps the existing finite/range-obligation producer boundary.
 fn float_producing_cast(value: &SpecValue, target: ProgramType) -> Option<KernelTerm> {

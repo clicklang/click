@@ -1728,7 +1728,7 @@ fn comparison_identity<'a>(
         format,
         relation,
         [left, right].map(MachineOperandView::Old),
-        |term| term.literal().and_then(|literal| literal.constant32()),
+        |term| term.written_word32(),
     );
     let [left, right] = sides.map(|side| match side {
         FactOperand::Term(MachineOperandView::Old(term)) => ComparisonSide::Term(term),
