@@ -1106,6 +1106,29 @@ impl<'a> MachineOperandView<'a> {
 
     pub(crate) fn observe(self, ty: MachineIntegerType) -> Option<IntegerTerm> {
         if let Self::Shared(term) = self
+            && !term.has_opaque_observation_boundary()
+            && matches!(
+                term.node(),
+                KernelTermNode::IntegerToMachine { .. } | KernelTermNode::BoolCast { .. }
+            )
+        {
+            // Only an exact Integer-to-128 conversion is a wide observation.
+            if ty.format().bits() == 128
+                && !matches!(term.node(), KernelTermNode::IntegerToMachine { destination, .. } if *destination == ty)
+            {
+                return None;
+            }
+            let root = if let Some((destination, written)) = self.integer_conversion() {
+                KernelTerm::integer_to_machine(destination, written.clone()).ok()?
+            } else {
+                term.clone()
+            };
+            return Some(IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(
+                ty,
+                root.with_machine_observation_type(ty),
+            )?));
+        }
+        if let Self::Shared(term) = self
             && matches!(term.node(), KernelTermNode::Call { .. })
         {
             // The bounded native 128-bit profile does not admit call roots.
@@ -1199,6 +1222,44 @@ impl<'a> MachineOperandView<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conversion_observations_preserve_numeric_identity_and_wide_refusals() {
+        use crate::kernel::{KernelTermExport, StoredConditionTerm, VerificationSession};
+        use MachineIntegerType as Ty;
+        let _session = VerificationSession::enter();
+        let integer: SharedIntegerTerm = IntegerTerm::Variable(Variable(990320)).into();
+        let guard = StoredConditionTerm::variable(Variable(990321));
+        for destination in [Ty::UInt8, Ty::Int32, Ty::UInt64, Ty::Int128, Ty::UInt128] {
+            for (root, written) in [
+                (
+                    KernelTerm::integer_to_machine(destination, integer.root().clone()).unwrap(),
+                    OldMachineTerm::IntegerToMachine {
+                        destination,
+                        value: integer.clone(),
+                    },
+                ),
+                (
+                    KernelTerm::bool_cast(destination, guard.kernel_operand()).unwrap(),
+                    OldMachineTerm::BoolCast {
+                        to: destination,
+                        value: guard.clone(),
+                    },
+                ),
+            ] {
+                for observation in [Ty::UInt8, Ty::Int32, Ty::UInt64, Ty::Int128, Ty::UInt128] {
+                    let expected = MachineOperandView::Old(&written).observe(observation);
+                    let exports = KernelTermExport::integer_export_count();
+                    assert_eq!(
+                        MachineOperandView::Shared(&root).observe(observation),
+                        expected
+                    );
+                    assert_eq!(KernelTermExport::integer_export_count(), exports);
+                    assert!(!root.has_cached_machine_leaf());
+                }
+            }
+        }
+    }
 
     #[test]
     fn checking_casts_preserve_native_composition_without_exporting() {
