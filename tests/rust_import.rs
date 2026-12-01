@@ -4931,6 +4931,44 @@ fn charon_struct_local_drop_needs_the_resource_its_glue_consumes() {
     );
 }
 
+const GENERIC_ALIGNMENT_SIDECAR: &str =
+    include_str!("../design/charon-trial/generic-alignment/align.click");
+
+// An abstract type's alignment is its `alignof(T)` term: a generic function
+// requiring `aligned(value, alignof(T))` is verified once, each caller proves
+// the alignment at its own type, and a generic claim that the alignment is
+// one number is refused.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust generic alignment fixture"]
+fn charon_generic_alignment_is_each_instances_own() {
+    let p = Project::from_fixture("design/charon-trial/generic-alignment");
+    fs::write(p.root.join("borrow.click"), GENERIC_ALIGNMENT_SIDECAR).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(GENERIC_ALIGNMENT_SIDECAR, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    for claim in [
+        "    ensures alignof(T) == 4u64;",
+        "    ensures aligned(value, 4);",
+    ] {
+        let invalid = GENERIC_ALIGNMENT_SIDECAR.replacen(
+            "    ensures result == *value;\n",
+            &format!("    ensures result == *value;\n{claim}\n"),
+            1,
+        );
+        assert_ne!(invalid, GENERIC_ALIGNMENT_SIDECAR);
+        let error = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
+            .err()
+            .expect("a claim that an abstract alignment is one number must fail");
+        let rendered = format!("{error:?} {error}");
+        let rendered = click::languages::rust::names::display_rust_names(&rendered);
+        assert!(
+            rendered.contains("alignment::peek.ensures_1"),
+            "{claim}: {rendered}"
+        );
+    }
+}
+
 const SCALAR_BOX_SIDECAR: &str = include_str!("../design/charon-trial/scalar-boxes/scalar.click");
 
 // A box of a scalar is the address of its value: made, read, written,

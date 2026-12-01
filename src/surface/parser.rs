@@ -9944,14 +9944,21 @@ impl Parser {
             self.expect(Token::Comma)?;
             let alignment = match self.next() {
                 // `alignof(type)`: the type's alignment, a number for every
-                // type a contract names but an abstract one.
+                // type a contract names but an abstract one, whose alignment
+                // is its `alignof(T)` term.
                 Some(Token::Ident(word))
                     if word == "alignof" && self.peek() == Some(&Token::LParen) =>
                 {
                     self.position += 1;
                     let alignment = self.parse_alignof_operand()?;
                     self.expect(Token::RParen)?;
-                    alignment
+                    match alignment {
+                        Alignment::Bytes(bytes) => bytes,
+                        Alignment::Of(parameter) => {
+                            self.expect(Token::RParen)?;
+                            return Ok(aligned_to_term(pointer, parameter.align_term()));
+                        }
+                    }
                 }
                 Some(Token::Number(alignment)) if alignment.is_power_of_two() => alignment,
                 Some(token) => {
@@ -10005,6 +10012,7 @@ impl Parser {
                     "address"
                         | "byte_offset"
                         | "sizeof"
+                        | "alignof"
                         | "float32_from_bits"
                         | "float64_from_bits"
                 )
@@ -15007,14 +15015,16 @@ impl Parser {
     }
 
     /// The alignment of the type `alignof(...)` names, after its `(`: a
-    /// struct's layout alignment or a scalar's ABI alignment. An abstract
-    /// type's alignment is no number and is refused.
-    fn parse_alignof_operand(&mut self) -> Result<u32, ClickError> {
+    /// struct's layout alignment or a scalar's ABI alignment, a number; or,
+    /// for an abstract type, the type itself, whose alignment is its
+    /// `alignof(T)` term (`design/abstract-types.md`).
+    fn parse_alignof_operand(&mut self) -> Result<Alignment, ClickError> {
         let struct_alignment = |parser: &Self, name: &str| {
             parser
                 .struct_layouts
                 .get(name)
                 .map(crate::languages::interface::RecordLayout::alignment_bytes)
+                .map(Alignment::Bytes)
                 .ok_or_else(|| parser.error(format!("unknown struct declaration `{name}`")))
         };
         if self.peek_ident() == Some("struct") {
@@ -15030,13 +15040,13 @@ impl Parser {
         if let InterfaceType::Parameter(parameter) = parsed_type.interface_type
             && parameter.has_abstract_size()
         {
-            return Err(self.error(
-                "the alignment of an abstract type is not one number; name a concrete type",
-            ));
+            return Ok(Alignment::Of(parameter));
         }
         match &parsed_type.struct_name {
             Some(name) if !parsed_type.struct_pointer => struct_alignment(self, name),
-            _ => Ok(parsed_type.interface_type.abi_alignment_bytes()),
+            _ => Ok(Alignment::Bytes(
+                parsed_type.interface_type.abi_alignment_bytes(),
+            )),
         }
     }
 
@@ -17538,6 +17548,20 @@ impl Parser {
             return self.parse_contract_sequence_literal();
         }
 
+        // `alignof(type)`: a number, or an abstract type's `alignof(T)` term.
+        if self.peek_ident() == Some("alignof") && self.peek_next() == Some(&Token::LParen) {
+            self.position += 2;
+            let alignment = self.parse_alignof_operand()?;
+            self.expect(Token::RParen)?;
+            let term = match alignment {
+                Alignment::Bytes(bytes) => OldMachineTerm::uint64_constant(u64::from(bytes)),
+                Alignment::Of(parameter) => parameter.align_term(),
+            };
+            return Ok(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                ProgramValue::UInt64(term),
+            )));
+        }
+
         if self.peek_ident() == Some("sizeof") && self.peek_next() == Some(&Token::LParen) {
             self.position += 2;
             let bytes = if self.peek_ident() == Some("struct") {
@@ -19707,6 +19731,39 @@ fn source_nesting_error_message(
 
 /// `aligned(p, n)` is sugar for `address(p) & (n - 1) == 0`; the kernel
 /// decides that shape from the pointer's formation.
+/// An alignment `alignof(...)` names: a number, or an abstract type's, which
+/// is its `alignof(T)` term.
+enum Alignment {
+    Bytes(u32),
+    Of(crate::kernel::TypeParameterName),
+}
+
+/// `aligned(p, alignof(T))` for an abstract `T`: `(p as uint64) &
+/// (alignof(T) - 1) == 0`, the comparison `aligned(p, n)` is, at the term.
+fn aligned_to_term(pointer: ProgramExpression, alignment: OldMachineTerm) -> SyntaxProposition {
+    let SyntaxProposition::Comparison {
+        left: SyntaxTerm::BitwiseAnd(address, _),
+        operator,
+        right,
+    } = aligned_proposition(pointer, 1)
+    else {
+        unreachable!("an alignment is a masked comparison")
+    };
+    let mask = SyntaxTerm::Subtract(
+        Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+            ProgramValue::UInt64(alignment),
+        ))),
+        Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+            ProgramValue::UInt64(OldMachineTerm::uint64_constant(1)),
+        ))),
+    );
+    SyntaxProposition::Comparison {
+        left: SyntaxTerm::BitwiseAnd(address, Box::new(mask)),
+        operator,
+        right,
+    }
+}
+
 fn aligned_proposition(pointer: ProgramExpression, alignment: u64) -> SyntaxProposition {
     let uint64 = |value: u64| {
         SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt64(

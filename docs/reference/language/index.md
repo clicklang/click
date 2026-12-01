@@ -1899,7 +1899,13 @@ a nonempty `viewable` proposition or memory resource, or its own retained
 establish that its base has object provenance.
 
 `aligned(pointer, n)` states that the pointer's address is a multiple of `n`,
-a power of two. It is sugar for `(address(pointer) & (n - 1)) == 0`. Click
+a power of two. It is sugar for `(address(pointer) & (n - 1)) == 0`.
+`alignof(type)` is a number for every type but an abstract one, a generic
+function's or resource's `T`, whose alignment is the term `alignof(T)`: each
+instance reads it as its type argument's alignment, as `sizeof(T)` is its
+size, so `aligned(p, alignof(T))` is `(address(p) & (alignof(T) - 1)) == 0`
+and holds at an instance that has `aligned(p, 4)` for `T = u32`
+(`design/abstract-types.md`). Click
 decides it from how the pointer was formed, never from its pointee type: a
 successful heap allocation is 16-byte aligned; a declared local's block is
 aligned for its type from its declaration, a struct local's for its
