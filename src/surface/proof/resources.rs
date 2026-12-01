@@ -4553,7 +4553,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 &contained,
                 parameter_binding,
                 &post_state,
-                Some(FixedStateResult::Retained(value)),
+                Some(FixedStateResult::Retained(&value)),
                 pure_facts.assumptions(),
             )?;
             // The constructor's owned-child slots determine witness height,
@@ -4707,7 +4707,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 resource,
                 parameter_binding,
                 &post_state,
-                Some(FixedStateResult::Retained(value)),
+                Some(FixedStateResult::Retained(&value)),
                 pure_facts.assumptions(),
             )?;
             // Move only the selected principal views. A whole group can reuse
@@ -4836,7 +4836,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 resource,
                 parameter_binding,
                 &post_state,
-                Some(FixedStateResult::Retained(value)),
+                Some(FixedStateResult::Retained(&value)),
                 pure_facts.assumptions(),
             )?;
             let assumptions = pure_facts.assumptions();
@@ -4885,7 +4885,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 resource,
                 parameter_binding,
                 &post_state,
-                Some(FixedStateResult::Retained(value)),
+                Some(FixedStateResult::Retained(&value)),
                 pure_facts.assumptions(),
             )?;
             let resources = post_state
@@ -4914,7 +4914,7 @@ fn fold_composite_resources_on_outcome_with_facts(
             resource,
             parameter_binding,
             &post_state,
-            Some(FixedStateResult::Retained(value)),
+            Some(FixedStateResult::Retained(&value)),
             pure_facts.assumptions(),
         )?);
         outcome = FunctionOutcome::Return {
