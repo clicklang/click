@@ -19,7 +19,7 @@ fn a_named_slice_ignores_unrelated_slices_and_facts() {
             let variable = Variable(965_000 + index);
             others.push(named_slice(bytes(), variable));
             context = context.assume_condition_field(
-                OldConditionTerm::uint64_equal(
+                StoredConditionTerm::uint64_equal(
                     OldMachineTerm::Variable(variable.element_count()),
                     OldMachineTerm::uint64_constant(index),
                 ),
@@ -28,7 +28,7 @@ fn a_named_slice_ignores_unrelated_slices_and_facts() {
         }
         let variable = Variable(964_900);
         let context = context.assume_condition_field(
-            OldConditionTerm::uint64_equal(
+            StoredConditionTerm::uint64_equal(
                 OldMachineTerm::Variable(variable.element_count()),
                 OldMachineTerm::uint64_constant(7),
             ),
@@ -38,7 +38,7 @@ fn a_named_slice_ignores_unrelated_slices_and_facts() {
             let slice = named_slice(bytes(), variable);
             let count = slice.len().expect("a named slice has a count").clone();
             let decided = context.decide_boolean_operand(
-                OldConditionTerm::uint64_equal(count, OldMachineTerm::uint64_constant(7))
+                StoredConditionTerm::uint64_equal(count, OldMachineTerm::uint64_constant(7))
                     .producer_view(),
             );
             (slice, decided)

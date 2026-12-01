@@ -11413,12 +11413,16 @@ pub(super) fn program_value_comparison_proposition(
         let right = program_value_uint64_term(right)?;
         let condition = match operator {
             ComparisonOperator::Equal | ComparisonOperator::NotEqual => {
-                OldConditionTerm::uint64_equal(left, right)
+                StoredConditionTerm::uint64_equal(left, right)
             }
-            ComparisonOperator::LessThan => OldConditionTerm::uint64_less_than(left, right),
-            ComparisonOperator::LessEqual => OldConditionTerm::uint64_less_equal(left, right),
-            ComparisonOperator::GreaterThan => OldConditionTerm::uint64_greater_than(left, right),
-            ComparisonOperator::GreaterEqual => OldConditionTerm::uint64_greater_equal(left, right),
+            ComparisonOperator::LessThan => StoredConditionTerm::uint64_less_than(left, right),
+            ComparisonOperator::LessEqual => StoredConditionTerm::uint64_less_equal(left, right),
+            ComparisonOperator::GreaterThan => {
+                StoredConditionTerm::uint64_greater_than(left, right)
+            }
+            ComparisonOperator::GreaterEqual => {
+                StoredConditionTerm::uint64_greater_equal(left, right)
+            }
         };
         return Some(Proposition::condition_is(
             condition,
@@ -11430,7 +11434,7 @@ pub(super) fn program_value_comparison_proposition(
         let right = program_value_int64_term(right)?;
         let condition = match operator {
             ComparisonOperator::Equal | ComparisonOperator::NotEqual => {
-                OldConditionTerm::int64_equal(left, right)
+                StoredConditionTerm::int64_equal(left, right)
             }
             ComparisonOperator::LessThan => {
                 crate::kernel::StoredConditionTerm::int64_signed_less_than(left, right)
@@ -11467,7 +11471,7 @@ pub(super) fn program_value_comparison_proposition(
             ComparisonOperator::GreaterEqual => (CompareRelation::GreaterEqual, true),
         };
         return Some(Proposition::condition_is(
-            OldConditionTerm::machine_compare(format, relation, a, b),
+            StoredConditionTerm::machine_compare(format, relation, a, b),
             value,
         ));
     }

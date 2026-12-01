@@ -578,11 +578,11 @@ fn bounded_unsigned_native_indices_project_only_with_full_width_evidence() {
     let wide = |n| AddressOffset::scaled_int64_node(n, 4, true);
     let projected = OldMachineTerm::uint32_from_64(last(native.clone()));
     let query = wide(last(alias.clone()));
-    let bound = OldConditionTerm::uint64_less_equal(
+    let bound = StoredConditionTerm::uint64_less_equal(
         last(native.clone()),
         OldMachineTerm::uint64_constant(1_073_741_822),
     );
-    let equality = OldConditionTerm::uint64_equal(alias.clone(), native.clone());
+    let equality = StoredConditionTerm::uint64_equal(alias.clone(), native.clone());
     let project = |facts: &PureFactContext| {
         crate::kernel::reasoning::element_index_from_offset_with_facts(&query, 4, facts)
     };
@@ -619,7 +619,7 @@ fn bounded_unsigned_native_indices_project_only_with_full_width_evidence() {
             .assume_condition_field(equality.clone(), true);
         for i in 0..count {
             facts = facts.assume_condition_field(
-                OldConditionTerm::uint64_less_equal(
+                StoredConditionTerm::uint64_less_equal(
                     OldMachineTerm::Variable(Variable(984_000 + i)),
                     OldMachineTerm::uint64_constant(7),
                 ),

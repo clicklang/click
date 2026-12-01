@@ -3061,7 +3061,7 @@ fn branch_interface_comparisons_retain_exact_shared_source_authority() {
         ] {
             for truth in [false, true] {
                 let source = Proposition::condition_is(
-                    OldConditionTerm::machine_compare(
+                    StoredConditionTerm::machine_compare(
                         format,
                         relation,
                         expression.clone(),

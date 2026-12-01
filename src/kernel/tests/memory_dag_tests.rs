@@ -3930,7 +3930,7 @@ fn numeric_address_byte_gaps_preserve_cache_and_read_history() {
     let q = Address::symbolic(Variable(970_102));
     for shift in [0, 4, 8, 16] {
         let premise = Proposition::condition_is(
-            OldConditionTerm::uint64_equal(
+            StoredConditionTerm::uint64_equal(
                 OldMachineTerm::integer_address(q.clone()),
                 OldMachineTerm::integer_address(p.offset_by_bytes(shift)),
             ),
@@ -3996,7 +3996,7 @@ fn anchored_byte_separation_checks_full_width_and_scope() {
     assert!(!check(&PureFactContext::new(), 8));
     assert!(!check(&PureFactContext::new(), 8));
     let overlapping = context.assume_condition_field(
-        OldConditionTerm::uint64_equal(
+        StoredConditionTerm::uint64_equal(
             OldMachineTerm::integer_address(q.clone()),
             OldMachineTerm::integer_address(p.offset_by_bytes(4)),
         ),
@@ -4012,9 +4012,9 @@ fn numeric_address_connectivity_forks_and_invalidates_an_overlapping_cell() {
     let q = Address::symbolic(Variable(970_152));
     let word = OldMachineTerm::Variable(Variable(970_153));
     let q_is_word =
-        OldConditionTerm::uint64_equal(OldMachineTerm::integer_address(q.clone()), word.clone());
+        StoredConditionTerm::uint64_equal(OldMachineTerm::integer_address(q.clone()), word.clone());
     let p_is_word =
-        OldConditionTerm::uint64_equal(OldMachineTerm::integer_address(p.clone()), word);
+        StoredConditionTerm::uint64_equal(OldMachineTerm::integer_address(p.clone()), word);
     let shared = PureFactContext::new().assume_condition_field(p_is_word, true);
     let negative = shared
         .clone()
@@ -4042,7 +4042,7 @@ fn owned_byte_separation_survives_an_unknown_numeric_displacement() {
             .unchecked_with_fact(ResourceFact::own_memory(memory_range(q.clone(), 0, 2))),
     );
     let address = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::uint64_equal(
+        StoredConditionTerm::uint64_equal(
             OldMachineTerm::integer_address(q.clone()),
             OldMachineTerm::Binary {
                 format: MachineIntegerType::UInt64,

@@ -5439,7 +5439,7 @@ mod tests {
         );
         let alignment = Proposition::condition_is(OldConditionTerm::pointer_aligned(next, 8), true);
         let goal = Proposition::condition_is(
-            OldConditionTerm::uint64_equal(
+            crate::kernel::StoredConditionTerm::uint64_equal(
                 address,
                 OldMachineTerm::uint64_bitwise_and(raw, OldMachineTerm::uint64_constant(!1)),
             ),

@@ -198,7 +198,7 @@ impl PureFactContext {
         use MachineOperandView as V;
         if let (V::Old(a), V::Old(b)) = (left, right) {
             return self.decide_from_order_rules(
-                OldConditionTerm::machine_compare(
+                StoredConditionTerm::machine_compare(
                     format,
                     CompareRelation::Equal,
                     a.clone(),
@@ -497,7 +497,7 @@ impl PureFactContext {
                     bitvector_equality_after_additive_cancellation(&left, &right)
                 {
                     return self.decide_boolean_operand(
-                        OldConditionTerm::machine_compare(
+                        StoredConditionTerm::machine_compare(
                             *format,
                             CompareRelation::Equal,
                             left,
@@ -2946,7 +2946,7 @@ impl PureFactContext {
             .map(|operand| operand.operand_view());
         let strict = view.relation == Relation::Less;
         let equal = |a: V<'_>, b: V<'_>| match (a, b) {
-            (V::Old(a), V::Old(b)) => OldConditionTerm::int64_equal(a.clone(), b.clone()),
+            (V::Old(a), V::Old(b)) => StoredConditionTerm::int64_equal(a.clone(), b.clone()),
             _ => NativeComparisonView {
                 format,
                 relation: Relation::Equal,
@@ -3246,7 +3246,7 @@ mod slice_index_tests {
         let n = OldMachineTerm::Variable(Variable(998191));
         let wide = OldMachineTerm::uint64_add(n.clone(), OldMachineTerm::uint64_constant(2));
         let context = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::uint64_less_equal(wide, OldMachineTerm::uint64_constant(20)),
+            StoredConditionTerm::uint64_less_equal(wide, OldMachineTerm::uint64_constant(20)),
             true,
         );
         let add = |a, b| OldMachineTerm::Binary {
@@ -3318,7 +3318,7 @@ mod slice_index_tests {
                         let context = if bounded {
                             PureFactContext::new()
                                 .assume_condition_field(
-                                    OldConditionTerm::machine_compare(
+                                    StoredConditionTerm::machine_compare(
                                         format,
                                         CompareRelation::LessEqual,
                                         wide.clone(),
@@ -3327,7 +3327,7 @@ mod slice_index_tests {
                                     true,
                                 )
                                 .assume_condition_field(
-                                    OldConditionTerm::machine_compare(
+                                    StoredConditionTerm::machine_compare(
                                         format,
                                         CompareRelation::LessEqual,
                                         constant(20),
@@ -3488,8 +3488,8 @@ mod slice_index_tests {
         type Order = fn(OldMachineTerm, OldMachineTerm) -> StoredConditionTerm;
         let kinds: [(Order, Order); 2] = [
             (
-                OldConditionTerm::uint64_less_than,
-                OldConditionTerm::uint64_less_equal,
+                StoredConditionTerm::uint64_less_than,
+                StoredConditionTerm::uint64_less_equal,
             ),
             (
                 crate::kernel::StoredConditionTerm::int64_signed_less_than,
@@ -3548,7 +3548,10 @@ mod slice_index_tests {
             // `<=` with a held disequality is strict.
             let distinct = PureFactContext::new()
                 .assume_condition_field(le(a.clone(), b.clone()), true)
-                .assume_condition_field(OldConditionTerm::int64_equal(a.clone(), b.clone()), false);
+                .assume_condition_field(
+                    StoredConditionTerm::int64_equal(a.clone(), b.clone()),
+                    false,
+                );
             assert_eq!(
                 distinct.decide_boolean_operand(lt(a.clone(), b.clone()).producer_view()),
                 Some(true)
@@ -3570,13 +3573,19 @@ mod slice_index_tests {
         let u = OldMachineTerm::uint64_constant;
         let unsigned = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::uint64_less_than(a.clone(), b.clone()),
+                StoredConditionTerm::uint64_less_than(a.clone(), b.clone()),
                 true,
             )
-            .assume_condition_field(OldConditionTerm::uint64_less_equal(b.clone(), u(10)), true)
-            .assume_condition_field(OldConditionTerm::uint64_less_equal(u(5), a.clone()), true);
-        let lt = OldConditionTerm::uint64_less_than;
-        let le = OldConditionTerm::uint64_less_equal;
+            .assume_condition_field(
+                StoredConditionTerm::uint64_less_equal(b.clone(), u(10)),
+                true,
+            )
+            .assume_condition_field(
+                StoredConditionTerm::uint64_less_equal(u(5), a.clone()),
+                true,
+            );
+        let lt = StoredConditionTerm::uint64_less_than;
+        let le = StoredConditionTerm::uint64_less_equal;
         assert_eq!(
             unsigned.decide_boolean_operand(lt(a.clone(), u(10)).producer_view()),
             Some(true)
@@ -3662,14 +3671,14 @@ mod slice_index_tests {
         let value = OldMachineTerm::Variable(Variable(991003));
         let context = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::uint64_less_than(
+                StoredConditionTerm::uint64_less_than(
                     OldMachineTerm::uint64_constant(0),
                     value.clone(),
                 ),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::uint64_less_equal(
+                StoredConditionTerm::uint64_less_equal(
                     value.clone(),
                     OldMachineTerm::uint64_constant(i32::MAX as u64),
                 ),
@@ -4198,7 +4207,7 @@ mod memory_order_view_tests {
                 false,
             ),
             (
-                vec![OldConditionTerm::uint64_equal(
+                vec![StoredConditionTerm::uint64_equal(
                     wide,
                     OldMachineTerm::uint64_constant(0x1_0000_0007),
                 )],

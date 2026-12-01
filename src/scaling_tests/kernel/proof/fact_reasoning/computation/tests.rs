@@ -456,7 +456,7 @@ fn stored_byte_order_uses_only_the_exact_cells() {
         .with_block(other.base.clone(), 256);
     let order = |memory: &SymbolicMemory, left_address, right_address| {
         Proposition::condition_is(
-            OldConditionTerm::machine_compare(
+            StoredConditionTerm::machine_compare(
                 format,
                 CompareRelation::LessThan,
                 read(memory, left_address),

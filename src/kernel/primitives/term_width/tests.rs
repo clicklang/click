@@ -256,7 +256,7 @@ fn order_chains_decide_alike_at_every_width() {
             |n| OldMachineTerm::int64_constant(n as i64),
         ),
         (
-            OldConditionTerm::uint64_less_than,
+            StoredConditionTerm::uint64_less_than,
             OldMachineTerm::uint64_constant,
         ),
     ];

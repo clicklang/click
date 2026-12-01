@@ -8277,7 +8277,7 @@ impl PureFactContext {
             && let Some((left, right)) = bitvector_equality_after_additive_cancellation(left, right)
         {
             self = self.assume_stored_condition(
-                OldConditionTerm::machine_compare(*format, CompareRelation::Equal, left, right),
+                StoredConditionTerm::machine_compare(*format, CompareRelation::Equal, left, right),
                 value,
                 None,
             );
@@ -8345,7 +8345,7 @@ impl PureFactContext {
             condition_reasoning::uint64_upper_bound_below_sign_bit(condition, value)
         {
             let term = term.clone();
-            let sign_bit_clear = OldConditionTerm::uint64_less_equal(
+            let sign_bit_clear = StoredConditionTerm::uint64_less_equal(
                 term.clone(),
                 OldMachineTerm::uint64_constant(i32::MAX as u64),
             );
@@ -11130,7 +11130,7 @@ impl ProofObligation {
         ]
         .into_iter()
         .any(|(relation, endpoint)| {
-            facts.known_stored_condition_value(&OldConditionTerm::machine_compare(
+            facts.known_stored_condition_value(&StoredConditionTerm::machine_compare(
                 width,
                 relation,
                 (**divisor).clone(),
@@ -13556,8 +13556,12 @@ mod integer_observation_tests {
             ] {
                 for truth in [false, true] {
                     let _session = crate::kernel::VerificationSession::enter();
-                    let source =
-                        OldConditionTerm::machine_compare(ty, relation, word(994301), word(994302));
+                    let source = StoredConditionTerm::machine_compare(
+                        ty,
+                        relation,
+                        word(994301),
+                        word(994302),
+                    );
                     let source = Proposition::condition_is(source, truth);
                     let readings = integer_observations_of_native_comparison(&source);
                     assert!(!readings.is_empty(), "{ty:?} {relation:?}");
@@ -13968,7 +13972,7 @@ mod annotated_numeric_pointer_condition_tests {
         let address = |p: Address| {
             OldMachineTerm::object_pointer_address(p, Some(CAccessClass::Scalar(CScalarClass::Int)))
         };
-        let source = OldConditionTerm::uint64_equal(address(p.clone()), address(q.clone()));
+        let source = StoredConditionTerm::uint64_equal(address(p.clone()), address(q.clone()));
         let target =
             crate::kernel::eval::program_pointer_comparison_condition(p.clone(), q.clone());
         for value in [false, true] {

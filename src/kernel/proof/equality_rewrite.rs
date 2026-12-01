@@ -85,7 +85,7 @@ fn rebuild_goal_machine_comparison(
             right,
         } = rebuilt
     {
-        return OldConditionTerm::int64_equal(*left, *right);
+        return StoredConditionTerm::int64_equal(*left, *right);
     }
     rebuilt.into()
 }
@@ -2879,7 +2879,12 @@ mod tests {
                 true,
             );
             let equality = Proposition::condition_is(
-                OldConditionTerm::machine_compare(ty, CompareRelation::Equal, x.clone(), y.clone()),
+                StoredConditionTerm::machine_compare(
+                    ty,
+                    CompareRelation::Equal,
+                    x.clone(),
+                    y.clone(),
+                ),
                 true,
             );
             let facts = PureFactStore::default().with_fact(equality.clone());
@@ -4807,7 +4812,7 @@ mod wide_bound_equality_reader_tests {
         assert!(rewrite_atomic_proposition_by_exact_equality(&goal, &narrow).is_err());
         let high = OldMachineTerm::uint64_constant(1 << 33);
         let full =
-            Proposition::condition_is(OldConditionTerm::uint64_equal(end, high.clone()), true);
+            Proposition::condition_is(StoredConditionTerm::uint64_equal(end, high.clone()), true);
         let rewritten = rewrite_atomic_proposition_by_exact_equality(&goal, &full).unwrap();
         let (_, range) = rewritten.memory_containment().unwrap();
         assert_eq!(range.kind(), wide.kind());
@@ -4827,12 +4832,12 @@ mod numeric_address_annotation_tests {
             OldMachineTerm::object_pointer_address(pointer.clone(), Some(class.clone()))
         };
         let equality = Proposition::condition_is(
-            OldConditionTerm::uint64_equal(observed(&p), observed(&q)),
+            StoredConditionTerm::uint64_equal(observed(&p), observed(&q)),
             true,
         );
         let mask = |pointer: &Address| {
             Proposition::condition_is(
-                OldConditionTerm::uint64_equal(
+                StoredConditionTerm::uint64_equal(
                     OldMachineTerm::uint64_bitwise_and(
                         observed(pointer),
                         OldMachineTerm::uint64_constant(1),
@@ -4857,7 +4862,7 @@ mod numeric_address_annotation_tests {
             expected
         );
         let nested = Proposition::condition_is(
-            OldConditionTerm::uint64_equal(
+            StoredConditionTerm::uint64_equal(
                 observed(&p),
                 OldMachineTerm::uint64_add(
                     observed(&q),

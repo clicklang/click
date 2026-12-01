@@ -1118,13 +1118,13 @@ fn machine_readings_of_selected_integer_facts_ignore_ambient_facts() {
             true,
         );
         let range = Proposition::condition_is(
-            OldConditionTerm::uint64_less_equal(r.clone(), n.clone()),
+            StoredConditionTerm::uint64_less_equal(r.clone(), n.clone()),
             true,
         );
         let equality = integer_equality(difference, observe(n.clone()));
         let word = OldMachineTerm::uint64_subtract(n.clone(), r.clone());
         let goal =
-            Proposition::condition_is(OldConditionTerm::uint64_less_than(word, n.clone()), true);
+            Proposition::condition_is(StoredConditionTerm::uint64_less_than(word, n.clone()), true);
         let mut facts = PureFactStore::default().with_fact(equality.clone());
         for index in 0..size {
             facts = facts.with_fact(Proposition::Predicate {
@@ -1154,7 +1154,7 @@ fn machine_readings_of_selected_integer_facts_ignore_ambient_facts() {
                 assert_eq!(
                     rewritten.proposition(),
                     &Proposition::condition_is(
-                        OldConditionTerm::uint64_less_than(n.clone(), n.clone()),
+                        StoredConditionTerm::uint64_less_than(n.clone(), n.clone()),
                         true,
                     )
                 );
@@ -1196,13 +1196,13 @@ fn modular_integer_rewrite_work_tracks_the_cited_expression() {
         let cited = integer_equality(exact, observe(target.clone()));
         let facts = PureFactStore::default().with_fact(cited.clone());
         let goal =
-            Proposition::condition_is(OldConditionTerm::uint64_less_than(word, n.clone()), true);
+            Proposition::condition_is(StoredConditionTerm::uint64_less_than(word, n.clone()), true);
         let (checked, work) = crate::instrumentation::measure_deterministic_work(|| {
             facts.check_equality_rewrite(&goal, &cited)
         });
         assert_eq!(
             checked.unwrap().proposition(),
-            &Proposition::condition_is(OldConditionTerm::uint64_less_than(target, n), true,)
+            &Proposition::condition_is(StoredConditionTerm::uint64_less_than(target, n), true,)
         );
         samples.push(work);
     }

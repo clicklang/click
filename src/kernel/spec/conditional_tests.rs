@@ -246,7 +246,7 @@ fn conditional_evaluation_keeps_guarded_domains_and_ignores_ambient_truth() {
     assert_eq!(retained.value.observe(), native.value.observe());
     assert_eq!(retained.obligations, native.obligations);
     assert!(!retained.obligations.is_empty());
-    let condition = OldConditionTerm::machine_compare(
+    let condition = StoredConditionTerm::machine_compare(
         MachineIntegerType::Int32,
         CompareRelation::GreaterThan,
         OldMachineTerm::Variable(Variable(998130)),

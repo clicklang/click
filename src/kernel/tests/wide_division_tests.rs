@@ -569,7 +569,7 @@ fn native_divisor_equal(ty: MachineIntegerType, constant: i64) -> StoredConditio
             OldMachineTerm::constant(constant as i32 as u32),
         ),
         MachineIntegerType::Int64 => {
-            OldConditionTerm::int64_equal(divisor, OldMachineTerm::int64_constant(constant))
+            StoredConditionTerm::int64_equal(divisor, OldMachineTerm::int64_constant(constant))
         }
         _ => unreachable!(),
     }

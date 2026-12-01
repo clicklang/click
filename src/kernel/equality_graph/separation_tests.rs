@@ -15,7 +15,7 @@ fn separate(a: &Address, b: &Address) -> Proposition {
 }
 
 fn numeric(a: &Address, b: &Address) -> crate::kernel::StoredConditionTerm {
-    OldConditionTerm::uint64_equal(
+    StoredConditionTerm::uint64_equal(
         OldMachineTerm::integer_address(a.clone()),
         OldMachineTerm::integer_address(b.clone()),
     )

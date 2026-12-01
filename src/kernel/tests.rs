@@ -147,14 +147,14 @@ pub(in crate::kernel) fn explicit_frame_between(
         (ProgramValue::Int32(a), ProgramValue::Int32(b)) => {
             StoredConditionTerm::int32_equal(a.clone(), b.clone())
         }
-        (ProgramValue::UInt8(a), ProgramValue::UInt8(b)) => OldConditionTerm::machine_compare(
+        (ProgramValue::UInt8(a), ProgramValue::UInt8(b)) => StoredConditionTerm::machine_compare(
             MachineIntegerType::UInt8,
             CompareRelation::Equal,
             a.clone(),
             b.clone(),
         ),
         (ProgramValue::UInt64(a), ProgramValue::UInt64(b)) => {
-            OldConditionTerm::uint64_equal(a.clone(), b.clone())
+            StoredConditionTerm::uint64_equal(a.clone(), b.clone())
         }
         other => panic!("unsupported test observation: {other:?}"),
     };

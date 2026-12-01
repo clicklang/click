@@ -10687,7 +10687,7 @@ pub(in crate::kernel) fn memory_range_is_proven_empty(
     if let Some((start, end)) = range.wide_bounds() {
         return start == end
             || assumptions.decide_boolean_operand(
-                OldConditionTerm::uint64_equal(start.clone(), end.clone()).producer_view(),
+                StoredConditionTerm::uint64_equal(start.clone(), end.clone()).producer_view(),
             ) == Some(true);
     }
     assumptions.int32_values_known_equal(range.start(), range.end())
@@ -12133,7 +12133,7 @@ pub(in crate::kernel) fn wide_respelling_no_wrap_condition(
     count: &OldMachineTerm,
     factor: u64,
 ) -> crate::kernel::StoredConditionTerm {
-    OldConditionTerm::uint64_less_equal(
+    StoredConditionTerm::uint64_less_equal(
         count.clone(),
         OldMachineTerm::uint64_constant(u64::MAX / factor),
     )
@@ -12187,7 +12187,7 @@ pub(in crate::kernel) fn pointer_formation_in_range(
     }
     let width = range.element_width();
     let nonempty = match range.wide_bounds() {
-        Some((start, end)) => OldConditionTerm::uint64_less_than(start.clone(), end.clone()),
+        Some((start, end)) => StoredConditionTerm::uint64_less_than(start.clone(), end.clone()),
         None => StoredConditionTerm::signed_less_than(range.start().clone(), range.end().clone()),
     };
     // Re-spell only checked nonnegative endpoints. This does not
@@ -12970,7 +12970,7 @@ pub(in crate::kernel) fn wide_memory_ranges_proven_overlapping(
     };
     let below = |lower: &OldMachineTerm, upper: &OldMachineTerm| {
         assumptions.decide_boolean_operand(
-            OldConditionTerm::uint64_less_than(lower.clone(), upper.clone()).producer_view(),
+            StoredConditionTerm::uint64_less_than(lower.clone(), upper.clone()).producer_view(),
         ) == Some(true)
     };
     below(&left_start, &left_end)
@@ -15273,7 +15273,7 @@ mod shared_wide_bound_tests {
         );
         let empty = PureFactContext::new();
         let complete = empty.clone().assume_condition_field(
-            OldConditionTerm::uint64_less_equal(
+            StoredConditionTerm::uint64_less_equal(
                 length.clone(),
                 OldMachineTerm::uint64_constant(i32::MAX as u64 - 1),
             ),

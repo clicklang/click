@@ -140,7 +140,7 @@ fn checked_wide_to_int_narrowing_requires_each_representability_bound() {
         value.clone(),
         OldMachineTerm::int64_constant(i64::from(i32::MAX)),
     );
-    let unsigned_upper = OldConditionTerm::uint64_less_equal(
+    let unsigned_upper = StoredConditionTerm::uint64_less_equal(
         value.clone(),
         OldMachineTerm::uint64_constant(i32::MAX as u64),
     );
@@ -272,11 +272,14 @@ fn wide_equality_bounds_keep_width_sign_and_exact_premises() {
         OldMachineTerm::int64_constant(0),
     );
     let unsigned_bound =
-        OldConditionTerm::uint64_less_equal(x.clone(), OldMachineTerm::uint64_constant(0));
+        StoredConditionTerm::uint64_less_equal(x.clone(), OldMachineTerm::uint64_constant(0));
     let facts = PureFactContext::new()
-        .assume_condition_field(OldConditionTerm::uint64_equal(x.clone(), y.clone()), true)
         .assume_condition_field(
-            OldConditionTerm::uint64_equal(y, OldMachineTerm::uint64_constant(u64::MAX)),
+            StoredConditionTerm::uint64_equal(x.clone(), y.clone()),
+            true,
+        )
+        .assume_condition_field(
+            StoredConditionTerm::uint64_equal(y, OldMachineTerm::uint64_constant(u64::MAX)),
             true,
         );
     assert_eq!(
@@ -1145,7 +1148,7 @@ fn wide_shift_counts_are_checked_before_narrowing() {
                         (
                             ProgramValue::UInt64(count_term.clone()),
                             ProgramType::UInt64,
-                            OldConditionTerm::uint64_equal(
+                            StoredConditionTerm::uint64_equal(
                                 count_term.clone(),
                                 OldMachineTerm::uint64_constant(count_value_bits),
                             ),
@@ -1154,7 +1157,7 @@ fn wide_shift_counts_are_checked_before_narrowing() {
                         (
                             ProgramValue::Int64(count_term.clone()),
                             ProgramType::Int64,
-                            OldConditionTerm::int64_equal(
+                            StoredConditionTerm::int64_equal(
                                 count_term.clone(),
                                 OldMachineTerm::int64_constant(count_value_bits as i64),
                             ),
@@ -1572,7 +1575,7 @@ fn explicit_wide_integer_pointer_cast_accepts_only_proven_null_without_origin() 
             let mut assumptions = PureFactContext::new();
             if let Some(known) = known_value {
                 assumptions = assumptions.assume_condition_field(
-                    OldConditionTerm::uint64_equal(
+                    StoredConditionTerm::uint64_equal(
                         word.clone(),
                         OldMachineTerm::uint64_constant(known),
                     ),
@@ -2514,7 +2517,7 @@ fn uint64_pointer_index_bounds_use_the_full_value() {
         crate::kernel::program_expression::variable("index"),
     );
     let assumptions = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::uint64_equal(index, OldMachineTerm::uint64_constant(0x1_0000_0003)),
+        StoredConditionTerm::uint64_equal(index, OldMachineTerm::uint64_constant(0x1_0000_0003)),
         true,
     );
     let mut budget = ExecutionBudget::for_program_expression(&expression);
@@ -4798,7 +4801,7 @@ fn widened_index_bounds_use_the_full_unsigned_value() {
     assert!(!high.uint64_index_fits_int32(&wide));
     assert_eq!(
         high.decide_boolean_operand(
-            OldConditionTerm::uint64_greater_than(
+            StoredConditionTerm::uint64_greater_than(
                 wide,
                 OldMachineTerm::uint64_constant(i32::MAX as u64)
             )
@@ -4874,7 +4877,7 @@ fn tag_clearing_lowering_keeps_the_written_word_under_bounds() {
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::uint64_equal(
+            StoredConditionTerm::uint64_equal(
                 OldMachineTerm::uint64_bitwise_and(
                     word.clone(),
                     OldMachineTerm::uint64_constant(1),
@@ -4973,7 +4976,7 @@ fn unsigned_division_reports_its_domain_even_when_already_known() {
     let _session = crate::kernel::VerificationSession::enter();
     let left = OldMachineTerm::Variable(Variable(991_601));
     let right = OldMachineTerm::Variable(Variable(991_602));
-    let zero = OldConditionTerm::machine_compare(
+    let zero = StoredConditionTerm::machine_compare(
         MachineIntegerType::UInt32,
         crate::kernel::CompareRelation::Equal,
         right.clone(),

@@ -3308,7 +3308,7 @@ mod shared_order_pipeline_tests {
                 for bound in [0, 1, 7] {
                     let bound = OldMachineTerm::constant(bound);
                     for relation in [CompareRelation::LessThan, CompareRelation::LessEqual] {
-                        let native = OldConditionTerm::machine_compare(
+                        let native = StoredConditionTerm::machine_compare(
                             format,
                             relation,
                             term.clone(),
@@ -3642,7 +3642,7 @@ mod shared_equality_dispatch_tests {
                 // Export only after checking the fresh shared input. A native
                 // first run would populate the compatibility cache and hide
                 // a conversion in the shared decision route.
-                let native = OldConditionTerm::machine_compare(
+                let native = StoredConditionTerm::machine_compare(
                     ty,
                     CompareRelation::Equal,
                     KernelTermExport::machine(&left).unwrap(),
@@ -3901,7 +3901,7 @@ mod wide_observation_tag_regression {
             )
         };
         let source =
-            Proposition::condition_is(OldConditionTerm::uint64_equal(x.clone(), tagged), true);
+            Proposition::condition_is(StoredConditionTerm::uint64_equal(x.clone(), tagged), true);
         let parent = PureFactContext::new();
         let branch = parent.clone().assume_proposition(source.clone());
         let goal = crate::kernel::IntegerComparisonOperator::Equal

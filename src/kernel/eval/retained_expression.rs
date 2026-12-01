@@ -1313,7 +1313,7 @@ mod tests {
             OldMachineTerm::uint64_constant(1),
         ));
         let clear = empty.clone().assume_condition_field(
-            OldConditionTerm::uint64_equal(
+            StoredConditionTerm::uint64_equal(
                 OldMachineTerm::uint64_bitwise_and(word, OldMachineTerm::uint64_constant(1)),
                 OldMachineTerm::uint64_constant(0),
             ),

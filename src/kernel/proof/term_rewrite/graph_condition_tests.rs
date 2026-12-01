@@ -135,8 +135,8 @@ fn stored_pointer_words_supply_order_guards_and_graph_operands() {
     assert_eq!(
         TermRewrite::conditional_guards(&goal),
         [
-            OldConditionTerm::uint64_less_equal(a.clone(), b.clone()),
-            OldConditionTerm::uint64_less_than(a.clone(), b.clone()),
+            StoredConditionTerm::uint64_less_equal(a.clone(), b.clone()),
+            StoredConditionTerm::uint64_less_than(a.clone(), b.clone()),
         ]
         .map(StoredConditionTerm::from)
     );

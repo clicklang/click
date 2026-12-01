@@ -31,7 +31,7 @@ fn newly_closed_word32_rewrite_visits_each_shared_node_once() {
                 true,
             );
             let equality = Proposition::condition_is(
-                OldConditionTerm::machine_compare(
+                crate::kernel::StoredConditionTerm::machine_compare(
                     format,
                     CompareRelation::Equal,
                     variable.clone(),
@@ -76,7 +76,7 @@ fn newly_closed_word32_rewrite_ignores_unrelated_facts() {
                 crate::kernel::machine_integer::range::constant_word(format, &n.into()).unwrap()
             };
             let equality = Proposition::condition_is(
-                OldConditionTerm::machine_compare(
+                crate::kernel::StoredConditionTerm::machine_compare(
                     format,
                     CompareRelation::Equal,
                     variable.clone(),

@@ -501,7 +501,12 @@ mod tests {
             CompareRelation::LessEqual,
         ] {
             let native = Proposition::condition_is(
-                OldConditionTerm::machine_compare(format, relation, native.clone(), limit.clone()),
+                StoredConditionTerm::machine_compare(
+                    format,
+                    relation,
+                    native.clone(),
+                    limit.clone(),
+                ),
                 true,
             );
             let exports = KernelTermExport::machine_export_count();

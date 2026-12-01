@@ -1674,7 +1674,7 @@ fn program_function_contract_entry_facts(
                 assumptions,
                 ContractEntryFactOrigin::Span,
                 Proposition::condition_is(
-                    OldConditionTerm::uint64_less_equal(
+                    StoredConditionTerm::uint64_less_equal(
                         length.clone(),
                         OldMachineTerm::uint64_constant(i64::MAX as u64 / u64::from(width)),
                     ),

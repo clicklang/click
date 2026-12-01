@@ -157,7 +157,7 @@ pub(in crate::kernel) fn narrowed_cast_identity(
             }
             .into()
         } else {
-            OldConditionTerm::uint64_less_equal(
+            StoredConditionTerm::uint64_less_equal(
                 v.clone(),
                 OldMachineTerm::uint64_constant(b as u64),
             )

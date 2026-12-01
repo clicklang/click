@@ -67,7 +67,7 @@ fn a_literal_span_is_checked_in_the_selected_memory() {
 
     let wide = OldMachineTerm::Variable(Variable(92_003));
     let facts = facts.assume_condition_field(
-        OldConditionTerm::uint64_less_equal(wide.clone(), OldMachineTerm::uint64_constant(3)),
+        StoredConditionTerm::uint64_less_equal(wide.clone(), OldMachineTerm::uint64_constant(3)),
         true,
     );
     assert!(facts.proves_native_memory_loadable(&memory, &Default::default(), &pointer, &wide));

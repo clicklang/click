@@ -201,7 +201,7 @@ pub(super) fn normalized_contradiction_condition(
             right,
         } => {
             let (left, right) = ordered(left.as_ref(), right.as_ref());
-            OldConditionTerm::machine_compare(*format, CompareRelation::Equal, left, right)
+            StoredConditionTerm::machine_compare(*format, CompareRelation::Equal, left, right)
         }
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             let (left, right) = ordered(left.as_ref(), right.as_ref());
@@ -5642,7 +5642,7 @@ mod annotated_alignment_conflict_tests {
         assert_eq!(
             aligned,
             Proposition::condition_is(
-                OldConditionTerm::uint64_equal(masked_address.clone(), zero.clone()),
+                StoredConditionTerm::uint64_equal(masked_address.clone(), zero.clone()),
                 true
             ),
         );
@@ -6011,7 +6011,7 @@ mod shared_wide_order_evidence_tests {
             OldMachineTerm::uint64_constant(1),
         );
         let source =
-            Proposition::condition_is(OldConditionTerm::uint64_equal(x.clone(), tagged), true);
+            Proposition::condition_is(StoredConditionTerm::uint64_equal(x.clone(), tagged), true);
         let context = SelectedFacts::from_propositions(&[source]);
         let next = OldMachineTerm::uint64_add(x.clone(), OldMachineTerm::uint64_constant(1));
         let roots = [&x, &next].map(|term| {
@@ -6087,7 +6087,7 @@ mod shared_wide_order_evidence_tests {
                 let observe = |t: &SharedMachineIntegerTerm| IntegerTerm::Machine(t.clone());
                 let first = Proposition::condition_is(
                     if mixed {
-                        OldConditionTerm::machine_compare(
+                        StoredConditionTerm::machine_compare(
                             ty,
                             CompareRelation::LessEqual,
                             native(987001),
@@ -6276,7 +6276,7 @@ mod shared_wide_order_evidence_tests {
             let a = OldMachineTerm::Variable(Variable(987011));
             let b = OldMachineTerm::Variable(Variable(987012));
             let first = Proposition::condition_is(
-                OldConditionTerm::machine_compare(
+                StoredConditionTerm::machine_compare(
                     ty,
                     CompareRelation::LessEqual,
                     a.clone(),

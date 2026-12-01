@@ -105,7 +105,7 @@ fn complete_read_domains_use_numeric_storage_classes_without_scanning_other_clas
         let _session = crate::kernel::VerificationSession::enter();
         let mut facts = PureFactContext::new();
         let equal = |a: Address, b: Address| {
-            OldConditionTerm::uint64_equal(
+            StoredConditionTerm::uint64_equal(
                 OldMachineTerm::integer_address(a),
                 OldMachineTerm::integer_address(b),
             )

@@ -228,10 +228,10 @@ impl super::StoredConditionTerm {
                 StoredConditionTerm::int32_equal(word.clone(), OldMachineTerm::constant(0))
             }
             ProgramValue::Int64(word) => {
-                OldConditionTerm::int64_equal(word.clone(), OldMachineTerm::int64_constant(0))
+                StoredConditionTerm::int64_equal(word.clone(), OldMachineTerm::int64_constant(0))
             }
             ProgramValue::UInt64(word) => {
-                OldConditionTerm::uint64_equal(word.clone(), OldMachineTerm::uint64_constant(0))
+                StoredConditionTerm::uint64_equal(word.clone(), OldMachineTerm::uint64_constant(0))
             }
             value @ (ProgramValue::Int128(word) | ProgramValue::UInt128(word)) => {
                 let source = MachineIntegerType::from_program_type(value.program_type())?;

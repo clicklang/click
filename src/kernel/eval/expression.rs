@@ -1059,7 +1059,7 @@ fn cast_program_value_to_type_with_integer_origin(
             {
                 if term.uint64_as_const() == Some(0)
                     || assumptions.decide_boolean_operand(
-                        OldConditionTerm::uint64_equal(
+                        StoredConditionTerm::uint64_equal(
                             term.clone(),
                             OldMachineTerm::uint64_constant(0),
                         )
@@ -2102,7 +2102,7 @@ fn evaluate_program_cast_paths(
                     {
                         bits.uint64_as_const() != Some(0)
                             && effective_assumptions.decide_boolean_operand(
-                                OldConditionTerm::uint64_equal(
+                                StoredConditionTerm::uint64_equal(
                                     bits.clone(),
                                     OldMachineTerm::uint64_constant(0),
                                 )
@@ -2273,7 +2273,7 @@ fn evaluate_program_cast_paths(
                         return Ok(value);
                     };
                     if effective_assumptions.decide_boolean_operand(
-                        OldConditionTerm::uint64_equal(
+                        StoredConditionTerm::uint64_equal(
                             bits.clone(),
                             OldMachineTerm::uint64_constant(0),
                         )
@@ -3493,7 +3493,7 @@ fn record_call_output_read(
         };
         comparison
     } else {
-        OldConditionTerm::machine_compare(format, CompareRelation::Equal, read, bits)
+        StoredConditionTerm::machine_compare(format, CompareRelation::Equal, read, bits)
     };
     facts.push(ExecutionPureFact {
         logical_read_equation: true,
@@ -4675,7 +4675,7 @@ pub(in crate::kernel) fn program_truthiness_paths(
             }
         }
         ProgramValue::Int64(bits) => {
-            let is_zero = OldConditionTerm::int64_equal(bits, OldMachineTerm::int64_constant(0));
+            let is_zero = StoredConditionTerm::int64_equal(bits, OldMachineTerm::int64_constant(0));
             match decide_stored_with_facts(assumptions, &facts, &is_zero) {
                 Some(is_zero) => vec![TruthinessPath {
                     is_true: !is_zero,
@@ -4705,7 +4705,8 @@ pub(in crate::kernel) fn program_truthiness_paths(
             }
         }
         ProgramValue::UInt64(bits) => {
-            let is_zero = OldConditionTerm::uint64_equal(bits, OldMachineTerm::uint64_constant(0));
+            let is_zero =
+                StoredConditionTerm::uint64_equal(bits, OldMachineTerm::uint64_constant(0));
             match decide_stored_with_facts(assumptions, &facts, &is_zero) {
                 Some(is_zero) => vec![TruthinessPath {
                     is_true: !is_zero,
@@ -5009,7 +5010,7 @@ mod pointer_integer_tests {
         );
         let variable = OldMachineTerm::Variable(Variable(991_003));
         let context = context.assume_condition_field(
-            OldConditionTerm::uint64_equal(
+            StoredConditionTerm::uint64_equal(
                 variable.clone(),
                 program_value_bitvector_term(&member_word).unwrap(),
             ),
@@ -5150,7 +5151,7 @@ mod packed_word_contract_tests {
     fn complete_word_narrowing_uses_its_numeric_equality() {
         let bits = OldMachineTerm::Variable(Variable(997_020));
         let context = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::uint64_equal(bits.clone(), OldMachineTerm::uint64_constant(41)),
+            StoredConditionTerm::uint64_equal(bits.clone(), OldMachineTerm::uint64_constant(41)),
             true,
         );
         let word = ProgramValue::UInt64(bits).complete_word(Address::symbolic(Variable(997_021)));

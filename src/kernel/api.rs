@@ -181,7 +181,7 @@ pub(crate) fn program_bool_cast_range_facts(value: &ProgramValue) -> Option<Vec<
         let (zero, one) = (constant(0)?, constant(1)?);
         let compare = |relation, constant: &OldMachineTerm| {
             Proposition::condition_is(
-                OldConditionTerm::machine_compare(*to, relation, cast.clone(), constant.clone()),
+                StoredConditionTerm::machine_compare(*to, relation, cast.clone(), constant.clone()),
                 true,
             )
         };
@@ -215,9 +215,9 @@ pub(crate) fn program_bool_cast_range_facts(value: &ProgramValue) -> Option<Vec<
         Proposition::condition_is(
             if wide {
                 if to.format().is_signed() {
-                    OldConditionTerm::int64_equal(cast.clone(), constant.clone())
+                    StoredConditionTerm::int64_equal(cast.clone(), constant.clone())
                 } else {
-                    OldConditionTerm::uint64_equal(cast.clone(), constant.clone())
+                    StoredConditionTerm::uint64_equal(cast.clone(), constant.clone())
                 }
             } else {
                 StoredConditionTerm::int32_equal(cast.clone(), constant.clone())
@@ -8653,11 +8653,11 @@ fn prove_unsigned_pack_u16_in_order_to_integer(
                 low.clone(),
                 OldMachineTerm::uint64_shift_left(high.clone(), OldMachineTerm::int64_constant(16)),
             ),
-            OldConditionTerm::uint64_less_equal(
+            StoredConditionTerm::uint64_less_equal(
                 low.clone(),
                 OldMachineTerm::uint64_constant(65535),
             ),
-            OldConditionTerm::uint64_less_equal(
+            StoredConditionTerm::uint64_less_equal(
                 high.clone(),
                 OldMachineTerm::uint64_constant(65535),
             ),
@@ -8794,15 +8794,18 @@ fn prove_uint64_unpack_uint16_word(
     implication(
         [
             Proposition::condition_is(
-                OldConditionTerm::uint64_less_equal(low, OldMachineTerm::uint64_constant(65535)),
+                StoredConditionTerm::uint64_less_equal(low, OldMachineTerm::uint64_constant(65535)),
                 true,
             ),
             Proposition::condition_is(
-                OldConditionTerm::uint64_less_equal(high, OldMachineTerm::uint64_constant(65535)),
+                StoredConditionTerm::uint64_less_equal(
+                    high,
+                    OldMachineTerm::uint64_constant(65535),
+                ),
                 true,
             ),
         ],
-        Proposition::condition_is(OldConditionTerm::uint64_equal(extracted, exact), true),
+        Proposition::condition_is(StoredConditionTerm::uint64_equal(extracted, exact), true),
     )
 }
 
@@ -8840,7 +8843,7 @@ pub fn prove_uint64_integer_bridge(
     let a = observe(left.clone());
     let b = observe(right.clone());
     let native_nonzero = Proposition::condition_is(
-        OldConditionTerm::uint64_equal(right.clone(), OldMachineTerm::uint64_constant(0)),
+        StoredConditionTerm::uint64_equal(right.clone(), OldMachineTerm::uint64_constant(0)),
         false,
     );
     let integer_nonzero = Proposition::condition_is(

@@ -95,7 +95,7 @@ fn pointer_integer_round_trips_ignore_unrelated_facts() {
         let mut context = PureFactContext::new();
         for index in 0..size {
             context = context.assume_condition_field(
-                OldConditionTerm::uint64_equal(
+                StoredConditionTerm::uint64_equal(
                     OldMachineTerm::Variable(Variable(993_000 + index)),
                     OldMachineTerm::uint64_constant(index),
                 ),

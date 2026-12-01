@@ -139,8 +139,12 @@ fn common_call_sources_preserve_identity_polarity_and_branch_authority() {
         let bound =
             crate::kernel::machine_integer::range::constant_word(format, &7.into()).unwrap();
         for relation in [CompareRelation::Equal, CompareRelation::LessThan] {
-            let written =
-                OldConditionTerm::machine_compare(format, relation, native.clone(), bound.clone());
+            let written = StoredConditionTerm::machine_compare(
+                format,
+                relation,
+                native.clone(),
+                bound.clone(),
+            );
             let shared = observed_call_condition(format, relation, &root, &bound);
             for (source, query) in [(&written, &shared), (&shared, &written)] {
                 for truth in [false, true] {

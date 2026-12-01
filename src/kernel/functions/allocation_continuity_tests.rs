@@ -512,10 +512,16 @@ fn a_contract_uint64_allocation_size_needs_the_no_wrap_decision() {
         OldMachineTerm::uint64_multiply(count.clone(), OldMachineTerm::uint64_constant(4));
     let unbounded = PureFactContext::new();
     let bounded = [
-        OldConditionTerm::uint64_greater_than(count.clone(), OldMachineTerm::uint64_constant(0)),
-        OldConditionTerm::uint64_less_equal(count.clone(), OldMachineTerm::uint64_constant(1000)),
-        OldConditionTerm::uint64_greater_than(other.clone(), OldMachineTerm::uint64_constant(0)),
-        OldConditionTerm::uint64_less_equal(other.clone(), OldMachineTerm::uint64_constant(1000)),
+        StoredConditionTerm::uint64_greater_than(count.clone(), OldMachineTerm::uint64_constant(0)),
+        StoredConditionTerm::uint64_less_equal(
+            count.clone(),
+            OldMachineTerm::uint64_constant(1000),
+        ),
+        StoredConditionTerm::uint64_greater_than(other.clone(), OldMachineTerm::uint64_constant(0)),
+        StoredConditionTerm::uint64_less_equal(
+            other.clone(),
+            OldMachineTerm::uint64_constant(1000),
+        ),
     ]
     .into_iter()
     .fold(PureFactContext::new(), |context, condition| {

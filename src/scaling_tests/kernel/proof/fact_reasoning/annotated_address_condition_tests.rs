@@ -12,7 +12,7 @@ fn annotated_condition_lookup_and_selected_normalization_skip_unrelated_facts() 
         let mut premises = vec![source.clone()];
         premises.extend((0..size).map(|index| {
             Proposition::condition_is(
-                OldConditionTerm::uint64_equal(
+                StoredConditionTerm::uint64_equal(
                     OldMachineTerm::Variable(Variable(982_000 + index)),
                     OldMachineTerm::uint64_constant(index),
                 ),
@@ -31,7 +31,10 @@ fn annotated_condition_lookup_and_selected_normalization_skip_unrelated_facts() 
         for index in 0..size {
             let address = |id| OldMachineTerm::integer_address(Address::symbolic(Variable(id)));
             premises.push(wrapped(Proposition::condition_is(
-                OldConditionTerm::uint64_equal(address(984_000 + index), address(985_000 + index)),
+                StoredConditionTerm::uint64_equal(
+                    address(984_000 + index),
+                    address(985_000 + index),
+                ),
                 true,
             )));
         }

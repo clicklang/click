@@ -27,7 +27,7 @@ fn rewrite_observation(
         true,
     );
     let equality = Proposition::condition_is(
-        OldConditionTerm::machine_compare(
+        crate::kernel::StoredConditionTerm::machine_compare(
             format,
             CompareRelation::Equal,
             variable.clone(),
@@ -214,7 +214,7 @@ fn selected_word32_literal_goal(format: MachineIntegerType, literal: u32) -> Pro
             format,
             relation: CompareRelation::LessEqual,
             left: Box::new(OldMachineTerm::If {
-                condition: OldConditionTerm::machine_compare(
+                condition: crate::kernel::StoredConditionTerm::machine_compare(
                     format,
                     CompareRelation::Equal,
                     variable.clone(),
@@ -231,7 +231,7 @@ fn selected_word32_literal_goal(format: MachineIntegerType, literal: u32) -> Pro
 
 fn selected_word32_literal_equality(format: MachineIntegerType) -> Proposition {
     Proposition::condition_is(
-        OldConditionTerm::machine_compare(
+        crate::kernel::StoredConditionTerm::machine_compare(
             format,
             CompareRelation::Equal,
             OldMachineTerm::Variable(Variable(992599)),

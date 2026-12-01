@@ -26,7 +26,7 @@ fn packed(value: &OldMachineTerm, parent: &Address) -> OldMachineTerm {
     }
 }
 fn fact(a: OldMachineTerm, b: OldMachineTerm) -> Proposition {
-    Proposition::condition_is(OldConditionTerm::uint64_equal(a, b), true)
+    Proposition::condition_is(StoredConditionTerm::uint64_equal(a, b), true)
 }
 fn alias(a: &Address, b: &Address) -> Proposition {
     Proposition::condition_is(OldConditionTerm::address_equal(a.clone(), b.clone()), true)
@@ -48,7 +48,7 @@ fn integer_address_coordinates_join_word_classes_and_follow_scoped_equalities() 
     let decoded = Address::from_integer_address(bits.clone());
     let equation = fact(bits.clone(), raw_address(&pointer));
     let goal = Proposition::condition_is(
-        OldConditionTerm::uint64_equal(raw_address(&decoded), raw_address(&pointer)),
+        StoredConditionTerm::uint64_equal(raw_address(&decoded), raw_address(&pointer)),
         true,
     );
     let base = PureFactContext::new();
@@ -404,7 +404,7 @@ fn machine_observation_cast_round_trip_is_congruent_inside_arithmetic() {
             left: left.into(),
             right: OldMachineTerm::Variable(Variable(989802)).into(),
         };
-        let goal = crate::kernel::OldConditionTerm::machine_compare(
+        let goal = crate::kernel::StoredConditionTerm::machine_compare(
             format,
             CompareRelation::Equal,
             parent(round_trip),
@@ -434,10 +434,14 @@ fn machine_observation_round_trip_keeps_equality_scope_and_format() {
             destination: format,
             value: IntegerTerm::Machine(SharedMachineIntegerTerm::intern(format, x.clone())).into(),
         };
-        let goal =
-            OldConditionTerm::machine_compare(format, CompareRelation::Equal, converted, y.clone());
+        let goal = StoredConditionTerm::machine_compare(
+            format,
+            CompareRelation::Equal,
+            converted,
+            y.clone(),
+        );
         let edge = Proposition::condition_is(
-            OldConditionTerm::machine_compare(format, CompareRelation::Equal, x, y),
+            StoredConditionTerm::machine_compare(format, CompareRelation::Equal, x, y),
             true,
         );
         let parent = PureFactContext::new();

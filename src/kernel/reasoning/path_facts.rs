@@ -2877,7 +2877,7 @@ mod native_observation_guard_tests {
                 CompareRelation::LessThan,
                 CompareRelation::GreaterEqual,
             ] {
-                let native = OldConditionTerm::machine_compare(
+                let native = StoredConditionTerm::machine_compare(
                     format,
                     relation,
                     expression.clone(),
@@ -2963,10 +2963,10 @@ mod native_observation_guard_tests {
                 StoredConditionTerm::int32_equal(value.clone(), OldMachineTerm::constant(0))
             }
             MachineIntegerType::Int64 => {
-                OldConditionTerm::int64_equal(value.clone(), OldMachineTerm::int64_constant(0))
+                StoredConditionTerm::int64_equal(value.clone(), OldMachineTerm::int64_constant(0))
             }
             MachineIntegerType::UInt64 => {
-                OldConditionTerm::uint64_equal(value.clone(), OldMachineTerm::uint64_constant(0))
+                StoredConditionTerm::uint64_equal(value.clone(), OldMachineTerm::uint64_constant(0))
             }
             _ => unreachable!(),
         };
@@ -3056,7 +3056,7 @@ mod native_observation_guard_tests {
             let goal =
                 crate::kernel::IntegerComparisonOperator::Equal.condition(a.clone(), b.clone());
             let opposite = crate::kernel::IntegerComparisonOperator::NotEqual.condition(a, b);
-            let source = OldConditionTerm::machine_compare(
+            let source = StoredConditionTerm::machine_compare(
                 ty,
                 CompareRelation::Equal,
                 OldMachineTerm::logical_machine_binary(

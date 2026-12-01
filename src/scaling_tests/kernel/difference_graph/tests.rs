@@ -75,14 +75,14 @@ fn unsigned_work_is_flat_beside_values_bounded_by_its_hub() {
         });
         assert_eq!(answer, Some(false));
         let (answer, widened) = graph_work(|| {
-            graph.decide_stored(&OldConditionTerm::uint64_less_than(
+            graph.decide_stored(&StoredConditionTerm::uint64_less_than(
                 OldMachineTerm::uint64_from_32(i.clone()),
                 OldMachineTerm::uint64_constant(1000),
             ))
         });
         assert_eq!(answer, Some(true));
         let (answer, masked) = graph_work(|| {
-            graph.decide_stored(&OldConditionTerm::uint64_less_than(
+            graph.decide_stored(&StoredConditionTerm::uint64_less_than(
                 OldMachineTerm::uint64_from_32(OldMachineTerm::Binary {
                     format: crate::kernel::MachineIntegerType::UInt32,
                     op: crate::kernel::MachineBinaryOp::BitwiseAnd,
@@ -412,7 +412,7 @@ fn retained_rounding_bounds_follow_the_dividend_chain_linearly() {
             );
         }
         let facts = graph(&[(
-            OldConditionTerm::uint64_less_than(OldMachineTerm::uint64_constant(0), divisor),
+            StoredConditionTerm::uint64_less_than(OldMachineTerm::uint64_constant(0), divisor),
             true,
         )]);
         let condition = crate::kernel::machine_integer::comparison::condition_for_operand_views(
@@ -439,7 +439,7 @@ fn retained_conditional_sum_bounds_preserve_native_intervals() {
     use crate::kernel::machine_integer::comparison::retained_arithmetic_comparison;
     let mut costs = Vec::new();
     for size in [16, 32, 64] {
-        let guard = OldConditionTerm::uint64_less_than(
+        let guard = StoredConditionTerm::uint64_less_than(
             variable(1_019_001),
             OldMachineTerm::uint64_constant(10),
         );
@@ -453,7 +453,10 @@ fn retained_conditional_sum_bounds_preserve_native_intervals() {
             sum = OldMachineTerm::uint64_add(sum, choice.clone());
         }
         let bound = |limit| {
-            OldConditionTerm::uint64_less_equal(sum.clone(), OldMachineTerm::uint64_constant(limit))
+            StoredConditionTerm::uint64_less_equal(
+                sum.clone(),
+                OldMachineTerm::uint64_constant(limit),
+            )
         };
         let native = bound(size);
         let retained = retained_arithmetic_comparison(native.old_form()).unwrap();

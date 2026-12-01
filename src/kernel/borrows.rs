@@ -3515,7 +3515,7 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
                         let same = |left: &OldMachineTerm, right: &OldMachineTerm| {
                             left == right
                                 || assumptions.decide_boolean_operand(
-                                    crate::kernel::OldConditionTerm::uint64_equal(
+                                    crate::kernel::StoredConditionTerm::uint64_equal(
                                         left.clone(),
                                         right.clone(),
                                     )

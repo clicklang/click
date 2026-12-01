@@ -95,7 +95,7 @@ fn constructed_normalization_omits_only_proven_empty_ranges() {
         end.clone(),
     ));
     let equal = |left, right| {
-        OldConditionTerm::machine_compare(
+        StoredConditionTerm::machine_compare(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             left,

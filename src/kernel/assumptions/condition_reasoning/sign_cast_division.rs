@@ -359,7 +359,7 @@ mod tests {
                         CompareRelation::GreaterThan,
                         CompareRelation::GreaterEqual,
                     ] {
-                        let native = OldConditionTerm::machine_compare(
+                        let native = StoredConditionTerm::machine_compare(
                             format,
                             relation,
                             left.clone(),
@@ -582,7 +582,7 @@ mod tests {
                     sigma(source, n.clone()),
                     sigma(source, d.clone()),
                 );
-                let equality = OldConditionTerm::machine_compare(
+                let equality = StoredConditionTerm::machine_compare(
                     other(source),
                     crate::kernel::CompareRelation::Equal,
                     cast,

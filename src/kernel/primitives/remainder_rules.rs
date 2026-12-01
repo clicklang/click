@@ -1,7 +1,7 @@
 //! Local Euclidean remainder identities for machine integers. Every signed
 //! identity carries nonnegative, non-wrapping guards; uint64 divisors are
 //! checked at their full width.
-use super::{OldConditionTerm as C, OldMachineTerm as B, StoredConditionTerm};
+use super::{OldMachineTerm as B, StoredConditionTerm};
 use crate::kernel::MachineBinaryOp;
 #[cfg(test)]
 use crate::kernel::binary_node;
@@ -190,7 +190,7 @@ impl B {
                     unreachable!("matched above")
                 };
                 Some((
-                    vec![C::uint64_less_equal(
+                    vec![StoredConditionTerm::uint64_less_equal(
                         d.as_ref().clone(),
                         original.as_ref().clone(),
                     )],
@@ -203,7 +203,10 @@ impl B {
                 left: n,
                 right: d,
             } => Some((
-                vec![C::uint64_less_than(n.as_ref().clone(), d.as_ref().clone())],
+                vec![StoredConditionTerm::uint64_less_than(
+                    n.as_ref().clone(),
+                    d.as_ref().clone(),
+                )],
                 n.as_ref().clone(),
             )),
             binary_term!(Int32, Remainder, _, d) if d.as_const() == Some(1) => {
@@ -242,7 +245,7 @@ impl B {
                     && other_d.uint64_as_const() == Some(k as u64)
                 {
                     return Some((
-                        vec![C::uint64_less_equal(
+                        vec![StoredConditionTerm::uint64_less_equal(
                             original.as_ref().clone(),
                             B::uint64_constant(i32::MAX as u64),
                         )],
@@ -322,7 +325,7 @@ mod tests {
                                 CompareRelation::LessThan,
                                 CompareRelation::Equal,
                             ] {
-                                let native = C::machine_compare(
+                                let native = crate::kernel::StoredConditionTerm::machine_compare(
                                     MachineIntegerType::Int32,
                                     relation,
                                     left.clone(),
@@ -449,7 +452,8 @@ mod tests {
             B::uint64_remainder(n.clone(), wide_d),
         ));
         let input = B::remainder(complete, B::constant(4));
-        let guard = C::uint64_less_equal(n.clone(), B::uint64_constant(i32::MAX as u64));
+        let guard =
+            StoredConditionTerm::uint64_less_equal(n.clone(), B::uint64_constant(i32::MAX as u64));
         assert_eq!(
             TermRewrite::for_decided_guards(&HashMap::new(), &HashMap::new()).bits(&input),
             input

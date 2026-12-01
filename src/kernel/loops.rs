@@ -10166,7 +10166,7 @@ fn range_bounds_refusal(
         RangeIndexKind::UInt64 => {
             let offset = offset.operand_view().int64_constant()?.max(0);
             let room = u64::try_from((width - offset) / element_width.max(1)).ok()?;
-            let inside = proves(OldConditionTerm::uint64_less_equal(
+            let inside = proves(StoredConditionTerm::uint64_less_equal(
                 end.clone(),
                 OldMachineTerm::uint64_constant(room),
             ));

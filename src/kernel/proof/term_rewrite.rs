@@ -1621,7 +1621,7 @@ pub(in crate::kernel::proof) fn folded_machine_condition(
             relation: CompareRelation::Equal,
             left,
             right,
-        } => OldConditionTerm::machine_compare(format, CompareRelation::Equal, *left, *right),
+        } => StoredConditionTerm::machine_compare(format, CompareRelation::Equal, *left, *right),
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int32,
             relation: CompareRelation::LessThan,
@@ -6804,7 +6804,7 @@ impl<'a> TermRewrite<'a> {
                     // directly written zero-address comparison, then consume
                     // only the selected conditions for that relation.
                     self.changed = true;
-                    let canonical = OldConditionTerm::int64_equal(left, right);
+                    let canonical = StoredConditionTerm::int64_equal(left, right);
                     let cited = match canonical.try_old_form() {
                         Some(written) => self.cited_condition_value(written),
                         None => self.cited_logical_value(&canonical),
@@ -7048,8 +7048,8 @@ impl<'a> TermRewrite<'a> {
         {
             return false;
         }
-        let le = OldConditionTerm::uint64_less_equal(a.clone(), b.clone());
-        let lt = OldConditionTerm::uint64_less_than(a.clone(), b.clone());
+        let le = StoredConditionTerm::uint64_less_equal(a.clone(), b.clone());
+        let lt = StoredConditionTerm::uint64_less_than(a.clone(), b.clone());
         let proved =
             self.exact_guard_value(&le) == Some(true) && self.exact_guard_value(&lt) == Some(false);
         if let Some(conditions) = &mut self.collected_conditions {
@@ -7135,7 +7135,7 @@ impl<'a> TermRewrite<'a> {
             && matches!(left.as_ref(), OldMachineTerm::Constant { .. })
             && matches!(right.as_ref(), OldMachineTerm::Constant { .. })
         {
-            return OldConditionTerm::machine_compare(
+            return StoredConditionTerm::machine_compare(
                 *format,
                 *relation,
                 left.as_ref().clone(),
@@ -8149,7 +8149,7 @@ mod tests {
         );
         for limit in [i32::MAX as u64, i32::MAX as u64 + 1] {
             let conditions = HashMap::from([(
-                OldConditionTerm::uint64_less_equal(
+                StoredConditionTerm::uint64_less_equal(
                     native.clone(),
                     OldMachineTerm::uint64_constant(limit),
                 )
@@ -9426,13 +9426,15 @@ mod tests {
         });
         let facts = HashMap::from([
             (
-                OldConditionTerm::uint64_less_equal(a.clone(), b.clone())
+                StoredConditionTerm::uint64_less_equal(a.clone(), b.clone())
                     .old_form()
                     .clone(),
                 true,
             ),
             (
-                OldConditionTerm::uint64_less_than(a, b).old_form().clone(),
+                StoredConditionTerm::uint64_less_than(a, b)
+                    .old_form()
+                    .clone(),
                 false,
             ),
         ]);

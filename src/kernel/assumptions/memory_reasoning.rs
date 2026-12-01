@@ -545,7 +545,7 @@ impl PureFactContext {
                 .uint64_as_const()
                 .is_some_and(|count| count <= u64::from(held))
                 || self.decide_boolean_operand(
-                    OldConditionTerm::uint64_less_equal(
+                    StoredConditionTerm::uint64_less_equal(
                         bytes.clone(),
                         OldMachineTerm::uint64_constant(u64::from(held)),
                     )
@@ -572,7 +572,7 @@ impl PureFactContext {
                 source_base == base
                     && (source_bytes.old_form() == bytes
                         || self.decide_boolean_operand(
-                            OldConditionTerm::uint64_less_equal(
+                            StoredConditionTerm::uint64_less_equal(
                                 bytes.clone(),
                                 source_bytes.old_form().clone(),
                             )
@@ -711,7 +711,7 @@ impl PureFactContext {
                 .producer_view(),
             ) == Some(true)
             && self.decide_boolean_operand(
-                OldConditionTerm::uint64_less_equal(end.as_ref().clone(), held.clone())
+                StoredConditionTerm::uint64_less_equal(end.as_ref().clone(), held.clone())
                     .producer_view(),
             ) == Some(true)
     }
@@ -858,7 +858,7 @@ impl PureFactContext {
                         .producer_view(),
                     ) == Some(true)
                     && self.decide_boolean_operand(
-                        OldConditionTerm::uint64_less_equal(elements.clone(), limit)
+                        StoredConditionTerm::uint64_less_equal(elements.clone(), limit)
                             .producer_view(),
                     ) == Some(true)
             })
@@ -4850,7 +4850,7 @@ impl PureFactContext {
             self.decide_boolean_operand(condition.producer_view()) == Some(true)
         };
         let exact = || {
-            holds(OldConditionTerm::uint64_less_equal(
+            holds(StoredConditionTerm::uint64_less_equal(
                 count.clone(),
                 OldMachineTerm::uint64_constant((i64::MAX / stride) as u64),
             ))
@@ -4868,7 +4868,7 @@ impl PureFactContext {
                 return false;
             };
             let bound = OldMachineTerm::uint64_constant(last.div_ceil(stride as u64));
-            return exact() && holds(OldConditionTerm::uint64_less_equal(bound, count.clone()));
+            return exact() && holds(StoredConditionTerm::uint64_less_equal(bound, count.clone()));
         }
         let Some(element) = crate::kernel::reasoning::scaled_element_offset(&offset) else {
             return false;
@@ -6727,7 +6727,7 @@ mod shared_range_index_tests {
             crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int32, &narrow);
         let empty = PureFactContext::new();
         let bounded = empty.clone().assume_condition_field(
-            OldConditionTerm::uint64_less_equal(
+            StoredConditionTerm::uint64_less_equal(
                 wide.clone(),
                 OldMachineTerm::uint64_constant(i32::MAX as u64 - 1),
             ),

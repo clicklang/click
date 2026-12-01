@@ -190,7 +190,7 @@ fn retained_block_bounds_require_the_full_index_and_preserve_missing_bounds() {
                 OldMachineTerm::int64_constant(n)
             };
             let context = root.clone().assume_condition_field(
-                OldConditionTerm::machine_compare(
+                StoredConditionTerm::machine_compare(
                     ty,
                     CompareRelation::Equal,
                     variable.clone(),
@@ -357,13 +357,13 @@ fn widened_index_order_keeps_its_common_format_with_separate_bounds() {
     let bounds = [
         StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), i.clone()),
         StoredConditionTerm::signed_less_than(i, OldMachineTerm::constant(10)),
-        OldConditionTerm::machine_compare(
+        StoredConditionTerm::machine_compare(
             T::UInt64,
             CompareRelation::LessEqual,
             OldMachineTerm::uint64_constant(10),
             n.clone(),
         ),
-        OldConditionTerm::machine_compare(
+        StoredConditionTerm::machine_compare(
             T::UInt64,
             CompareRelation::LessEqual,
             n,
