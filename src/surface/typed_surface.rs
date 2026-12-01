@@ -534,6 +534,11 @@ pub(crate) enum SurfaceProposition<'s> {
         class: crate::kernel::effective_type::CAccessClass,
         pointer: SurfaceTerm,
     },
+    /// A termination atom inside a `termination by` proof, resolved to the
+    /// predicate it names.
+    TerminationAtom {
+        predicate: String,
+    },
     /// `held(mutex)` of a native mutex pointer.
     MutexHeld {
         mutex: SurfaceTerm,
@@ -730,6 +735,9 @@ impl<'s> SurfaceProposition<'s> {
                 }
                 Frame::Visit(SurfaceProposition::MutexHeld { mutex }) => {
                     built.push(SurfaceProposition::MutexHeld { mutex });
+                }
+                Frame::Visit(SurfaceProposition::TerminationAtom { predicate }) => {
+                    built.push(SurfaceProposition::TerminationAtom { predicate });
                 }
                 Frame::Visit(SurfaceProposition::LittleEndian) => {
                     built.push(SurfaceProposition::LittleEndian);

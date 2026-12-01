@@ -409,8 +409,10 @@ reads them as the Syntax lowering does; any other operand stays `Untyped`.
 A predicate call of a `Prop` function elaborates to its specialized body, as
 a proposition value; `held(m)`, `little_endian()` and `same_allocation(a, b)`
 elaborate to `SurfaceProposition::MutexHeld`, `LittleEndian` and
-`SameAllocation` over native operands. A termination atom, a contract or user
-predicate, and a call lowering refuses stay `Untyped`.
+`SameAllocation` over native operands. A contract or user
+predicate, and a call lowering refuses stay `Untyped`. A termination atom in
+a `termination by` proof elaborates to `SurfaceProposition::TerminationAtom`,
+resolved in the proof's termination scope to the predicate it names.
 `separate(a, b)`, `contains(a, b)` and `viewable(r)` elaborate to
 `SurfaceProposition::Separate`, `Contains` and `ResourceViewable` over
 `SurfaceResource` subjects: `at(p, r)` elaborated in that point's scope, a

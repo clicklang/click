@@ -565,6 +565,14 @@ impl AnnotationLowerer<'_> {
                         self.lower_surface_native(operand, &checked_environment)?,
                     ));
                 }
+                // As the Syntax lowering reads a termination atom.
+                SurfaceProposition::TerminationAtom { predicate } => {
+                    lowered.push(SpecProposition::Predicate {
+                        name: predicate.clone(),
+                        arguments: vec![],
+                        resource_state_dependent: false,
+                    })
+                }
                 // As the Syntax lowering reads the built-in predicates.
                 SurfaceProposition::MutexHeld { mutex } => {
                     lowered.push(SpecProposition::MutexHeld(Box::new(
@@ -2772,8 +2780,8 @@ impl Elaborator<'_> {
             let body = lambdas::specialize_call(&definition, arguments).ok()??;
             return self.elaborate_proposition_value(&body, typing);
         }
-        if crate::kernel::TerminationAtomKind::from_spelling(name).is_some() {
-            return None;
+        if let Some(kind) = crate::kernel::TerminationAtomKind::from_spelling(name) {
+            return self.termination_atom(kind, arguments);
         }
         match (name, arguments) {
             ("held", [mutex]) => Some(SurfaceProposition::MutexHeld {
@@ -2786,6 +2794,32 @@ impl Elaborator<'_> {
             }),
             _ => None,
         }
+    }
+
+    /// The termination atom of `kind` applied to `arguments`, resolved in the
+    /// `termination by` proof's scope to the predicate it names. `None`
+    /// outside such a proof or for invalid arguments, which lowering refuses.
+    fn termination_atom(
+        &self,
+        kind: crate::kernel::TerminationAtomKind,
+        arguments: &[SyntaxTerm],
+    ) -> Option<SurfaceProposition<'static>> {
+        let scope = self.definitions.termination_scope?;
+        let function = match (kind, arguments) {
+            (crate::kernel::TerminationAtomKind::Callbacks, []) => "",
+            (_, [SyntaxTerm::Binding(name)])
+                if kind != crate::kernel::TerminationAtomKind::Callbacks =>
+            {
+                name
+            }
+            _ => return None,
+        };
+        let function = self.definitions.termination_function_key(function).ok()?;
+        let crate::kernel::Proposition::Predicate { name, .. } = scope.atom(kind, function).ok()?
+        else {
+            unreachable!("a termination atom is a predicate");
+        };
+        Some(SurfaceProposition::TerminationAtom { predicate: name })
     }
 
     /// A resource subject as lowering reads it, its C operands native
