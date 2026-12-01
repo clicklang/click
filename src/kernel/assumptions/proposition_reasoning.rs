@@ -1931,14 +1931,11 @@ impl SelectedFacts<'_> {
         }
         if let AtomicPropositionDerivationEvidence::BitvectorEqualityPath(path) = evidence {
             let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::Equal,
-                    left,
-                    right,
-                },
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                CompareRelation::Equal,
+                [left, right],
                 true,
-            )) = proposition.old_condition()
+            )) = proposition.written_machine_comparison()
             else {
                 return false;
             };
@@ -2085,14 +2082,11 @@ impl SelectedFacts<'_> {
         }
         if let AtomicPropositionDerivationEvidence::Int32IncrementUpperBound(step) = evidence {
             let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left: incremented,
-                    right: upper,
-                },
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                [incremented, upper],
                 true,
-            )) = proposition.old_condition()
+            )) = proposition.written_machine_comparison()
             else {
                 return false;
             };
@@ -2108,14 +2102,11 @@ impl SelectedFacts<'_> {
             evidence
         {
             let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left: incremented,
-                    right: goal_upper,
-                },
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                [incremented, goal_upper],
                 true,
-            )) = proposition.old_condition()
+            )) = proposition.written_machine_comparison()
             else {
                 return false;
             };
@@ -2124,7 +2115,7 @@ impl SelectedFacts<'_> {
             };
             let premise_upper = step.upper_view().literal();
             let (Some(int32_constant!(premise_bits)), bits32_constant!(goal_bits)) =
-                (premise_upper.as_ref(), goal_upper.as_ref())
+                (premise_upper.as_ref(), goal_upper)
             else {
                 return false;
             };
@@ -2136,14 +2127,11 @@ impl SelectedFacts<'_> {
         if let AtomicPropositionDerivationEvidence::Int32IncrementStrictlyIncreases(step) = evidence
         {
             let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left: base,
-                    right: incremented,
-                },
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                [base, incremented],
                 true,
-            )) = proposition.old_condition()
+            )) = proposition.written_machine_comparison()
             else {
                 return false;
             };
@@ -2167,24 +2155,17 @@ impl SelectedFacts<'_> {
                 && self.checks_exact_order_step(step);
         }
         if let AtomicPropositionDerivationEvidence::Int32OnePlusStrictlyIncreases(step) = evidence {
-            let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left: value,
-                    right: sum,
-                },
-                true,
-            )) = proposition.old_condition()
+            let Some((MachineIntegerType::Int32, CompareRelation::LessThan, [value, sum], true)) =
+                proposition.written_machine_comparison()
             else {
                 return false;
             };
-            let binary_term!(Int32, Add, left, right) = sum.as_ref() else {
+            let binary_term!(Int32, Add, left, right) = sum else {
                 return false;
             };
             let int_max = OldMachineTerm::constant(i32::MAX as u32);
             return left.as_ref() == &OldMachineTerm::constant(1)
-                && right.as_ref() == value.as_ref()
+                && right.as_ref() == value
                 && step.lower_is(value)
                 && step.upper_is(&int_max)
                 && step.strict
@@ -2221,14 +2202,11 @@ impl SelectedFacts<'_> {
         }
         if let AtomicPropositionDerivationEvidence::Int32IncrementLowerBound(bounds) = evidence {
             let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left: lower,
-                    right: incremented,
-                },
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                [lower, incremented],
                 true,
-            )) = proposition.old_condition()
+            )) = proposition.written_machine_comparison()
             else {
                 return false;
             };
@@ -2241,14 +2219,11 @@ impl SelectedFacts<'_> {
             evidence
         {
             let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterEqual,
-                    left: incremented,
-                    right: lower,
-                },
+                MachineIntegerType::Int32,
+                CompareRelation::GreaterEqual,
+                [incremented, lower],
                 true,
-            )) = proposition.old_condition()
+            )) = proposition.written_machine_comparison()
             else {
                 return false;
             };
@@ -2261,14 +2236,11 @@ impl SelectedFacts<'_> {
             evidence
         {
             let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterThan,
-                    left: incremented,
-                    right: lower,
-                },
+                MachineIntegerType::Int32,
+                CompareRelation::GreaterThan,
+                [incremented, lower],
                 true,
-            )) = proposition.old_condition()
+            )) = proposition.written_machine_comparison()
             else {
                 return false;
             };
@@ -2282,14 +2254,11 @@ impl SelectedFacts<'_> {
         ) = evidence
         {
             let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterThan,
-                    left: incremented,
-                    right: lower,
-                },
+                MachineIntegerType::Int32,
+                CompareRelation::GreaterThan,
+                [incremented, lower],
                 true,
-            )) = proposition.old_condition()
+            )) = proposition.written_machine_comparison()
             else {
                 return false;
             };
@@ -2301,14 +2270,11 @@ impl SelectedFacts<'_> {
         if let AtomicPropositionDerivationEvidence::Int32IncrementPreservesOrder(bounds) = evidence
         {
             let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left: incremented_lower,
-                    right: incremented_value,
-                },
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                [incremented_lower, incremented_value],
                 true,
-            )) = proposition.old_condition()
+            )) = proposition.written_machine_comparison()
             else {
                 return false;
             };
@@ -2321,59 +2287,28 @@ impl SelectedFacts<'_> {
             return self.checks_increment_bounds(bounds, &lower, &value);
         }
         if let AtomicPropositionDerivationEvidence::Int32PositiveIsNonnegative(step) = evidence {
-            let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left: lower,
-                    right: value,
-                }
-                | OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterEqual,
-                    left: value,
-                    right: lower,
-                },
-                true,
-            )) = proposition.old_condition()
+            let Some(
+                (MachineIntegerType::Int32, CompareRelation::LessEqual, [lower, value], true)
+                | (MachineIntegerType::Int32, CompareRelation::GreaterEqual, [value, lower], true),
+            ) = proposition.written_machine_comparison()
             else {
                 return false;
             };
-            return lower.as_ref() == &OldMachineTerm::constant(0)
+            return lower == &OldMachineTerm::constant(0)
                 && step.lower_is(&OldMachineTerm::constant(0))
                 && step.upper_is(value)
                 && step.strict
                 && self.checks_exact_order_step(step);
         }
         if let AtomicPropositionDerivationEvidence::Int32SuccessorLeImpliesLt(step) = evidence {
-            let (lower, value) = match proposition {
-                condition_source @ Proposition::ConditionIs(_, true)
-                    if let Some(
-                        (
-                            OldConditionTerm::Compare {
-                                format: MachineIntegerType::Int32,
-                                relation: CompareRelation::LessThan,
-                                left: lower,
-                                right: value,
-                            },
-                            true,
-                        )
-                        | (
-                            OldConditionTerm::Compare {
-                                format: MachineIntegerType::Int32,
-                                relation: CompareRelation::GreaterThan,
-                                left: value,
-                                right: lower,
-                            },
-                            true,
-                        ),
-                    ) = condition_source.old_condition() =>
-                {
-                    (lower, value)
-                }
-                _ => return false,
+            let Some(
+                (MachineIntegerType::Int32, CompareRelation::LessThan, [lower, value], true)
+                | (MachineIntegerType::Int32, CompareRelation::GreaterThan, [value, lower], true),
+            ) = proposition.written_machine_comparison()
+            else {
+                return false;
             };
-            let bits32_constant!(lower_bits) = lower.as_ref() else {
+            let bits32_constant!(lower_bits) = lower else {
                 return false;
             };
             let Some(successor_bits) = (constant_u32(*lower_bits) as i32).checked_add(1) else {
@@ -2388,20 +2323,17 @@ impl SelectedFacts<'_> {
             evidence
         {
             let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left: goal_lower,
-                    right: value,
-                },
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                [goal_lower, value],
                 true,
-            )) = proposition.old_condition()
+            )) = proposition.written_machine_comparison()
             else {
                 return false;
             };
             let premise_lower = step.lower_view().literal();
             let (int32_constant!(goal_bits), Some(bits32_constant!(premise_bits))) =
-                (goal_lower.as_ref(), premise_lower.as_ref())
+                (goal_lower, premise_lower.as_ref())
             else {
                 return false;
             };
@@ -2414,18 +2346,15 @@ impl SelectedFacts<'_> {
             evidence
         {
             let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterEqual,
-                    left: value,
-                    right: lower,
-                },
+                MachineIntegerType::Int32,
+                CompareRelation::GreaterEqual,
+                [value, lower],
                 true,
-            )) = proposition.old_condition()
+            )) = proposition.written_machine_comparison()
             else {
                 return false;
             };
-            let bits32_constant!(lower_bits) = lower.as_ref() else {
+            let bits32_constant!(lower_bits) = lower else {
                 return false;
             };
             let Some(upper_bits) = (constant_u32(*lower_bits) as i32).checked_add(1) else {
@@ -2436,32 +2365,32 @@ impl SelectedFacts<'_> {
                 && step.upper_is(value)
                 && !step.strict
                 && matches!(
-                    &step.premise, condition_source_0 @ Proposition::ConditionIs(
-                        _,
+                    step.premise.written_machine_comparison(),
+                    Some((
+                        MachineIntegerType::Int32,
+                        CompareRelation::LessThan,
+                        [premise_value, premise_upper],
                         false,
-                    ) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare { format: MachineIntegerType::Int32, relation: CompareRelation::LessThan, left: premise_value, right: premise_upper }, _)) if (premise_value.as_ref() == value.as_ref()
-                        && step.lower_is(premise_upper.as_ref()))))
+                    )) if premise_value == value && step.lower_is(premise_upper)
+                )
                 && self.checks_exact_order_step(step);
         }
         if let AtomicPropositionDerivationEvidence::Int32PositivePredecessorIsNonnegative(step) =
             evidence
         {
             let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left: lower,
-                    right: predecessor,
-                },
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                [lower, predecessor],
                 true,
-            )) = proposition.old_condition()
+            )) = proposition.written_machine_comparison()
             else {
                 return false;
             };
             let Some(value) = exact_predecessor_base(predecessor) else {
                 return false;
             };
-            return lower.as_ref() == &OldMachineTerm::constant(0)
+            return lower == &OldMachineTerm::constant(0)
                 && step.lower_is(&OldMachineTerm::constant(0))
                 && step.upper_is(&value)
                 && step.strict
@@ -2472,21 +2401,18 @@ impl SelectedFacts<'_> {
         ) = evidence
         {
             let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left: predecessor,
-                    right: value,
-                },
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                [predecessor, value],
                 true,
-            )) = proposition.old_condition()
+            )) = proposition.written_machine_comparison()
             else {
                 return false;
             };
             let Some(base) = exact_predecessor_base(predecessor) else {
                 return false;
             };
-            return base == **value
+            return base == *value
                 && step.lower_is(&OldMachineTerm::constant(0))
                 && step.upper_is(&base)
                 && step.strict
@@ -2496,14 +2422,11 @@ impl SelectedFacts<'_> {
             evidence
         {
             let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left: predecessor,
-                    right: upper,
-                },
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                [predecessor, upper],
                 true,
-            )) = proposition.old_condition()
+            )) = proposition.written_machine_comparison()
             else {
                 return false;
             };
@@ -2523,54 +2446,45 @@ impl SelectedFacts<'_> {
             evidence
         {
             let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left: lower,
-                    right: predecessor,
-                },
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                [lower, predecessor],
                 true,
-            )) = proposition.old_condition()
+            )) = proposition.written_machine_comparison()
             else {
                 return false;
             };
             let Some(value) = exact_predecessor_base(predecessor) else {
                 return false;
             };
-            return lower.as_ref() == &OldMachineTerm::constant(0)
+            return lower == &OldMachineTerm::constant(0)
                 && self.checks_one_le_evidence(source, &value);
         }
         if let AtomicPropositionDerivationEvidence::Int32OneLePredecessorStrictlyDecreases(source) =
             evidence
         {
             let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left: predecessor,
-                    right: value,
-                },
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                [predecessor, value],
                 true,
-            )) = proposition.old_condition()
+            )) = proposition.written_machine_comparison()
             else {
                 return false;
             };
             let Some(base) = exact_predecessor_base(predecessor) else {
                 return false;
             };
-            return base == **value && self.checks_one_le_evidence(source, &base);
+            return base == *value && self.checks_one_le_evidence(source, &base);
         }
         if let AtomicPropositionDerivationEvidence::Int32EqualOnePredecessorIsZero(path) = evidence
         {
             let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::Equal,
-                    left,
-                    right,
-                },
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                CompareRelation::Equal,
+                [left, right],
                 true,
-            )) = proposition.old_condition()
+            )) = proposition.written_machine_comparison()
             else {
                 return false;
             };
@@ -2586,14 +2500,11 @@ impl SelectedFacts<'_> {
         if let AtomicPropositionDerivationEvidence::Int32PinnedConstantEquality(evidence) = evidence
         {
             let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::Equal,
-                    left,
-                    right,
-                },
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                CompareRelation::Equal,
+                [left, right],
                 true,
-            )) = proposition.old_condition()
+            )) = proposition.written_machine_comparison()
             else {
                 return false;
             };
@@ -2603,25 +2514,16 @@ impl SelectedFacts<'_> {
             evidence
         {
             let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::Equal,
-                    left,
-                    right,
-                },
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                CompareRelation::Equal,
+                [left, right],
                 true,
-            )) = proposition.old_condition()
+            )) = proposition.written_machine_comparison()
             else {
                 return false;
             };
-            let less_equal = StoredConditionTerm::signed_less_equal(
-                left.as_ref().clone(),
-                right.as_ref().clone(),
-            );
-            let less_than = StoredConditionTerm::signed_less_than(
-                left.as_ref().clone(),
-                right.as_ref().clone(),
-            );
+            let less_equal = StoredConditionTerm::signed_less_equal(left.clone(), right.clone());
+            let less_than = StoredConditionTerm::signed_less_than(left.clone(), right.clone());
             return evidence.less_equal == Proposition::condition_is(less_equal, true)
                 && evidence.not_less_than == Proposition::condition_is(less_than, false)
                 && self.contains_assumed_exact(&evidence.less_equal)
@@ -2631,25 +2533,18 @@ impl SelectedFacts<'_> {
             evidence
         {
             let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::Equal,
-                    left,
-                    right,
-                },
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                CompareRelation::Equal,
+                [left, right],
                 true,
-            )) = proposition.old_condition()
+            )) = proposition.written_machine_comparison()
             else {
                 return false;
             };
-            let greater_equal = StoredConditionTerm::signed_greater_equal(
-                left.as_ref().clone(),
-                right.as_ref().clone(),
-            );
-            let greater_than = StoredConditionTerm::signed_greater_than(
-                left.as_ref().clone(),
-                right.as_ref().clone(),
-            );
+            let greater_equal =
+                StoredConditionTerm::signed_greater_equal(left.clone(), right.clone());
+            let greater_than =
+                StoredConditionTerm::signed_greater_than(left.clone(), right.clone());
             return evidence.greater_equal == Proposition::condition_is(greater_equal, true)
                 && evidence.not_greater_than == Proposition::condition_is(greater_than, false)
                 && self.contains_assumed_exact(&evidence.greater_equal)
@@ -2657,27 +2552,17 @@ impl SelectedFacts<'_> {
         }
         if let AtomicPropositionDerivationEvidence::Int32LeAndNeqImpliesStrict(evidence) = evidence
         {
-            let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left,
-                    right,
-                },
-                true,
-            )) = proposition.old_condition()
+            let Some((MachineIntegerType::Int32, CompareRelation::LessThan, [left, right], true)) =
+                proposition.written_machine_comparison()
             else {
                 return false;
             };
             let less_equal = Proposition::condition_is(
-                StoredConditionTerm::signed_less_equal(
-                    left.as_ref().clone(),
-                    right.as_ref().clone(),
-                ),
+                StoredConditionTerm::signed_less_equal(left.clone(), right.clone()),
                 true,
             );
             let not_equal = Proposition::condition_is(
-                StoredConditionTerm::int32_equal(left.as_ref().clone(), right.as_ref().clone()),
+                StoredConditionTerm::int32_equal(left.clone(), right.clone()),
                 false,
             );
             return evidence.less_equal == less_equal
