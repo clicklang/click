@@ -4283,13 +4283,17 @@ fn synthesize_overflow_proposition(
     };
     let raise = |operand: crate::kernel::MachineOperandView<'_>| match operand {
         crate::kernel::MachineOperandView::Shared(root) => {
-            // A literal retains its written carrier independently of the
-            // predicate format, including unsigned words in signed guards.
-            if let Some(literal) = operand.literal() {
-                synthesize_surface_bitvector(&literal, parameter_binding, state, bound_variables)
-            } else {
-                raise_kernel_term(root, parameter_binding, state, bound_variables)
+            // The predicate can read a literal at a different format than it
+            // was written, such as an unsigned word in a signed guard.
+            if let crate::kernel::KernelTermNode::MachineLiteral(literal) = root.node()
+                && let written @ OldMachineTerm::Constant { format, .. } = literal.old_term()
+                && root.ty() != &crate::kernel::KernelType::Program(format.program_type())
+            {
+                return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                    format.value_from_term(written),
+                )));
             }
+            raise_kernel_term(root, parameter_binding, state, bound_variables)
         }
         crate::kernel::MachineOperandView::Old(term) => {
             synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)

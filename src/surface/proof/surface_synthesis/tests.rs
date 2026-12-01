@@ -7530,6 +7530,26 @@ fn shared_boolean_raising_preserves_overflow_and_algebraic_spelling() {
         raised_bool,
         Some(proposition_bool_value(SyntaxProposition::Not(Box::new(defined))).unwrap())
     );
+    let literal = OldMachineTerm::int64_constant(23);
+    let state_with_local =
+        ExecutionState::new().with_local("named_literal", ProgramValue::Int64(literal.clone()));
+    let guard = StoredConditionTerm::written_overflow(
+        MachineIntegerType::Int64,
+        OverflowOperation::Add,
+        [&literal, &word].map(MachineOperandView::Old),
+    );
+    let defined = synthesize_surface_atomic_proposition(
+        &Proposition::condition_is(guard, false),
+        ParameterBinding::default(),
+        &state_with_local,
+        &names,
+    )
+    .expect("written definedness with a wide literal");
+    let expected_literal =
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Int64(literal)));
+    assert!(
+        matches!(&defined, SyntaxProposition::Defined { expression: SyntaxTerm::Add(left, _) } if **left == expected_literal)
+    );
     let mut constructor =
         KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
     constructor.node = AlgebraicTermNode::Constructor {
