@@ -5902,7 +5902,7 @@ mod spec_carrier_substitution_binder_tests {
     use super::*;
 
     fn int32_value(variable: Variable) -> SpecExpression {
-        SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(variable)))
+        SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(variable)))
     }
 
     fn fold_body(item: Variable, source: Variable) -> SpecIntegerExpression {
@@ -5924,7 +5924,7 @@ mod spec_carrier_substitution_binder_tests {
             value: Box::new(SpecIntegerExpression::RangeFold {
                 index: SpecIntegerRangeFoldIndex::Int32 {
                     start: Box::new(int32_value(source)),
-                    end: Box::new(SpecExpression::Value(ProgramValue::Int32(
+                    end: Box::new(SpecExpression::value(ProgramValue::Int32(
                         OldMachineTerm::constant(8),
                     ))),
                 },
@@ -6004,7 +6004,7 @@ mod spec_carrier_substitution_binder_tests {
         };
         assert_eq!(
             *start,
-            SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(5)))
+            SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(5)))
         );
         let SpecIntegerExpression::Add(bound_item, machine_source) = *body else {
             panic!("the fold body changed shape")
@@ -6066,7 +6066,7 @@ mod spec_carrier_substitution_binder_tests {
             body: Box::new(SpecProposition::Comparison {
                 left: int32_value(source),
                 operator: ComparisonOperator::Equal,
-                right: SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(8))),
+                right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(8))),
             }),
         };
         let rewritten = substitute_bitvector_variable_in_spec_proposition(
@@ -8508,8 +8508,8 @@ fn substitute_pointer_variable_in_spec_expression(
                 destination: *destination,
             }
         }
-        SpecExpression::Value(value) => SpecExpression::Value(
-            substitute_pointer_variable_in_program_value(value, from, to),
+        SpecExpression::Value(value) => SpecExpression::value(
+            PointerSubstitution { from, to }.stored_program_value(value.value()),
         ),
         SpecExpression::AlgebraicMatch { scrutinee, arms } => SpecExpression::AlgebraicMatch {
             scrutinee: Box::new(substitute_pointer_variable_in_spec_algebraic_expression(
@@ -9434,7 +9434,7 @@ mod machine_integer_pointer_substitution_tests {
         );
 
         let spec = SpecProposition::IntegerComparison {
-            left: SpecIntegerExpression::FromMachine(Box::new(SpecExpression::Value(
+            left: SpecIntegerExpression::FromMachine(Box::new(SpecExpression::value(
                 ProgramValue::UInt64(bits),
             ))),
             operator: IntegerComparisonOperator::Equal,
@@ -9451,7 +9451,7 @@ mod machine_integer_pointer_substitution_tests {
         };
         assert_eq!(
             *value,
-            SpecExpression::Value(ProgramValue::UInt64(OldMachineTerm::IntegerAddress(
+            SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::IntegerAddress(
                 Box::new(expected),
                 crate::kernel::AddressObjectClass::NONE,
             )))

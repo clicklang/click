@@ -285,7 +285,7 @@ fn wide_call_identity_casts_keep_the_native_type_refusal() {
                     let mut expression = if shared {
                         SpecExpression::ProgramExpression(ProgramExpression::Variable("x".into()))
                     } else {
-                        SpecExpression::Value(native.clone())
+                        SpecExpression::value(native.clone())
                     };
                     for _ in 0..count {
                         expression = SpecExpression::Cast(Box::new(expression), target);
@@ -348,7 +348,7 @@ fn produced_paths(expression: &SpecExpression, legacy: bool) -> Vec<SpecExpressi
 #[test]
 fn actual_call_producers_keep_all_integer_types_and_nested_arguments() {
     let _session = VerificationSession::enter();
-    let input = SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(Variable(
+    let input = SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(Variable(
         995830,
     ))));
     for format in FORMATS
@@ -457,7 +457,7 @@ fn actual_call_native_handoff_retains_nested_call_arguments() {
 fn actual_call_arithmetic_keeps_native_values_and_definedness() {
     let _session = VerificationSession::enter();
     let call = call_expression(MachineIntegerType::Int32, vec![]);
-    let one = SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(1)));
+    let one = SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(1)));
     for expression in [
         SpecExpression::Add(Box::new(call.clone()), Box::new(one.clone())),
         SpecExpression::Divide(Box::new(one.clone()), Box::new(call.clone())),
@@ -599,7 +599,7 @@ fn pointer_call_producers_retain_nested_arguments_and_native_metadata() {
             })),
             result_object_class: Some(class.clone()),
         };
-        let expression = call(call(SpecExpression::Value(ProgramValue::Pointer(pointer))));
+        let expression = call(call(SpecExpression::value(ProgramValue::Pointer(pointer))));
         let retained = produced_paths(&expression, false);
         let native = produced_paths(&expression, true);
         assert_eq!(retained.len(), 1, "mode={mode} null={null}");
@@ -817,7 +817,7 @@ fn boolean_composition_producers_preserve_casts_and_comparison_rules() {
         let cast = cast(&combined, target.program_type()).unwrap();
         assert!(matches!(cast.node(), KernelTermNode::BoolCast { .. }));
         let expression = SpecExpression::Cast(
-            Box::new(SpecExpression::Value(native.clone())),
+            Box::new(SpecExpression::value(native.clone())),
             target.program_type(),
         );
         assert_eq!(
@@ -858,7 +858,7 @@ fn cold_native_array_argument_retains_the_entry_point_across_local_stores() {
     let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
     let argument = SpecPureFunctionArgument::ArrayRef {
         point: Some(SpecPoint::Current),
-        pointer: SpecExpression::Value(ProgramValue::typed_pointer(
+        pointer: SpecExpression::value(ProgramValue::typed_pointer(
             pointer,
             ProgramType::Int32Pointer,
         )),
@@ -1223,7 +1223,7 @@ fn pure_function_array_keeps_its_selected_point_without_an_indexed_version() {
     let array = Address::symbolic(Variable(1013811));
     let argument = SpecPureFunctionArgument::ArrayRef {
         point: Some(SpecPoint::Current),
-        pointer: SpecExpression::Value(ProgramValue::typed_pointer(
+        pointer: SpecExpression::value(ProgramValue::typed_pointer(
             array.clone(),
             ProgramType::Int32Pointer,
         )),
@@ -1277,7 +1277,7 @@ fn declared_predicate_array_keeps_its_selected_point_without_an_indexed_version(
     let array = Address::symbolic(Variable(1013810));
     let arguments = [SpecPredicateArgument::ArrayRef {
         point: SpecPoint::Current,
-        pointer: SpecExpression::Value(ProgramValue::typed_pointer(
+        pointer: SpecExpression::value(ProgramValue::typed_pointer(
             array.clone(),
             ProgramType::Int32Pointer,
         )),
@@ -1323,7 +1323,7 @@ fn declared_predicate_array_names_its_entry_point_after_local_calls() {
     let local = Address::new("local:callee-write".into(), AddressOffset::constant(0));
     let arguments = [SpecPredicateArgument::ArrayRef {
         point: SpecPoint::Current,
-        pointer: SpecExpression::Value(ProgramValue::typed_pointer(
+        pointer: SpecExpression::value(ProgramValue::typed_pointer(
             array.clone(),
             ProgramType::Int32Pointer,
         )),

@@ -62,7 +62,7 @@ fn logical_fields_are_bounded_and_do_not_grant_pointer_access() {
         samples.push(work);
         let ordinary = SpecExpression::MemoryLoad {
             point: SpecPoint::Current,
-            pointer: Box::new(SpecExpression::Value(ProgramValue::pointer(slot.clone()))),
+            pointer: Box::new(SpecExpression::value(ProgramValue::pointer(slot.clone()))),
             value_type: ProgramType::Int32,
             exact: false,
         };
@@ -77,7 +77,7 @@ fn logical_fields_are_bounded_and_do_not_grant_pointer_access() {
         ));
         let forged = SpecExpression::AggregateFieldValue {
             parameter: "input".into(),
-            pointer: Box::new(SpecExpression::Value(ProgramValue::pointer(slot.clone()))),
+            pointer: Box::new(SpecExpression::value(ProgramValue::pointer(slot.clone()))),
             value_type: ProgramType::Int32,
         };
         assert!(evaluate(&forged).is_empty());

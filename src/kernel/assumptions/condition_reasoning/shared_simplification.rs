@@ -41,9 +41,7 @@ impl PureFactContext {
             let retain = |root: KernelTerm| V::Shared(&root).retain(format);
             let node =
                 |value: &S| KernelTerm::retained_machine_operand(value.ty(), value.operand_view());
-            let result = if let Some(bits) =
-                facts.equality_graph.direct_scalar_constant_view(operand)
-            {
+            let result = if let Some(bits) = facts.equality_graph.direct_scalar_constant(operand) {
                 S::intern(format, OldMachineTerm::constant(bits))
             } else if let Some(native) = root.machine_conversion_leaf() {
                 S::intern(format, facts.simplify_bitvector_under_assumptions(native))

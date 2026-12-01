@@ -406,7 +406,7 @@ mod tests {
     use super::*;
 
     fn int(value: u32) -> SpecExpression {
-        SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(value)))
+        SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(value)))
     }
 
     fn comparison(left: SpecExpression, right: SpecExpression) -> SpecProposition {
@@ -432,9 +432,8 @@ mod tests {
             SpecNode::Proposition(&tree),
             WalkBudget::Unmetered,
             |node| {
-                if let SpecNode::Expression(SpecExpression::Value(ProgramValue::Int32(bits))) = node
-                {
-                    values.push(bits.as_const().unwrap());
+                if let SpecNode::Expression(SpecExpression::Value(value)) = node {
+                    values.push(value.int32_word().unwrap().word32_constant().unwrap());
                 }
                 Visit::<()>::Descend
             },
@@ -456,9 +455,11 @@ mod tests {
             WalkBudget::Unmetered,
             |node| match node {
                 SpecNode::Proposition(SpecProposition::Comparison {
-                    left: SpecExpression::Value(ProgramValue::Int32(bits)),
+                    left: SpecExpression::Value(value),
                     ..
-                }) if bits.as_const() == Some(1) => Visit::Skip,
+                }) if value.int32_word().and_then(|word| word.word32_constant()) == Some(1) => {
+                    Visit::Skip
+                }
                 SpecNode::Expression(_) => {
                     seen += 1;
                     if seen == 2 {

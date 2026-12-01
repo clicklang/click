@@ -5,7 +5,7 @@ pub(in crate::surface) fn evaluate_contract_expression_with_environment(
     array_refs: &ClickArrayRefs,
     pre_state: &ExecutionState,
     post_state: &ExecutionState,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
     assumptions: &PureFactContext,
     expression: &SyntaxTerm,
     spec_definitions: SpecDefinitions<'_>,
@@ -16,7 +16,7 @@ pub(in crate::surface) fn evaluate_contract_expression_with_environment(
         expression,
         assumptions,
         ContractEnvironment::new(parameter_values, array_refs),
-        FixedStateFrame::new(pre_state, post_state, result, recorded_states),
+        FixedStateFrame::from_result(pre_state, post_state, result, recorded_states),
         spec_definitions,
         opaque_click_functions,
     )

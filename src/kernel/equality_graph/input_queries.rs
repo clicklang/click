@@ -80,13 +80,6 @@ impl EqualityGraph {
 
     pub(in crate::kernel) fn exact_uint64_equalities(
         &self,
-        term: &OldMachineTerm,
-    ) -> impl Iterator<Item = (&OldMachineTerm, &StoredConditionTerm)> {
-        self.exact_uint64_equalities_view(crate::kernel::MachineOperandView::Old(term))
-    }
-
-    pub(in crate::kernel) fn exact_uint64_equalities_view(
-        &self,
         term: crate::kernel::MachineOperandView<'_>,
     ) -> impl Iterator<Item = (&OldMachineTerm, &StoredConditionTerm)> {
         self.admitted
@@ -116,7 +109,7 @@ impl EqualityGraph {
 impl EqualityGraph {
     pub(in crate::kernel) fn recorded_uint64_equals(
         &self,
-        term: &OldMachineTerm,
+        term: MachineOperandView<'_>,
     ) -> Vec<(OldMachineTerm, StoredConditionTerm)> {
         let exact = self
             .admitted
@@ -124,7 +117,7 @@ impl EqualityGraph {
             .get(
                 &crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey::for_format(
                     MachineIntegerType::UInt64,
-                    crate::kernel::MachineOperandView::Old(term),
+                    term,
                 ),
             )
             .map(|neighbors| {
@@ -171,20 +164,13 @@ impl EqualityGraph {
 }
 
 impl EqualityGraph {
-    pub(in crate::kernel) fn exact_literal_sources(
+    pub(in crate::kernel) fn exact_literal_sources<'a>(
         &self,
-        term: &OldMachineTerm,
+        term: impl Into<MachineOperandView<'a>>,
     ) -> Option<&crate::persistent::PersistentMap<crate::kernel::StoredConditionTerm, i64>> {
-        self.exact_literal_sources_view(crate::kernel::MachineOperandView::Old(term))
-    }
-
-    pub(in crate::kernel) fn exact_literal_sources_view(
-        &self,
-        term: crate::kernel::MachineOperandView<'_>,
-    ) -> Option<&crate::persistent::PersistentMap<crate::kernel::StoredConditionTerm, i64>> {
-        self.admitted
-            .exact_constant_equalities
-            .get(&crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey::new(term))
+        self.admitted.exact_constant_equalities.get(
+            &crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey::new(term.into()),
+        )
     }
 }
 
@@ -199,9 +185,11 @@ impl EqualityGraph {
                 .pointer_alias_endpoints_by_object
                 .contains_key(&bucket)
             || parameter_partition_variable(&bucket).is_some_and(|variable| {
-                self.exact_uint64_equalities(&OldMachineTerm::Variable(variable))
-                    .next()
-                    .is_some()
+                self.exact_uint64_equalities(MachineOperandView::Old(&OldMachineTerm::Variable(
+                    variable,
+                )))
+                .next()
+                .is_some()
             })
     }
 

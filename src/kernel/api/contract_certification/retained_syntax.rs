@@ -671,6 +671,7 @@ mod tests {
                 .with_declared_object_class(Some(CAccessClass::Scalar(CScalarClass::Short))),
             base,
         ];
+        let exports = KernelTermExport::machine_export_count();
         for a in &values {
             for b in &values {
                 let expected = Comparison::default().pointer_value(a, b);
@@ -691,6 +692,7 @@ mod tests {
                 }
             }
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         // Shared bounds must not acquire the numeric identity shortcut.
         assert!(!Comparison::default().pointer_value(&values[5], &values[5]));
     }

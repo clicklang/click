@@ -7,12 +7,12 @@ pub(crate) fn prove_uint32_from_le_bytes(pointer: Pointer) -> Result<Theorem, St
         return Err("uint32_from_le_bytes requires a uint32 pointer".into());
     }
     let state = ExecutionState::new();
-    let base = SpecExpression::Value(ProgramValue::Pointer(pointer.clone()));
+    let base = SpecExpression::value(ProgramValue::Pointer(pointer.clone()));
     let view = SpecProposition::MemoryLoadable {
         point: SpecPoint::Current,
         base: base.clone(),
-        start: SpecExpression::Value(ProgramValue::Int32(0u32.into())),
-        end: SpecExpression::Value(ProgramValue::Int32(1u32.into())),
+        start: SpecExpression::value(ProgramValue::Int32(0u32.into())),
+        end: SpecExpression::value(ProgramValue::Int32(1u32.into())),
         element_width: 4,
     };
     let endian = Proposition::Predicate {
@@ -57,7 +57,7 @@ pub(crate) fn prove_uint32_from_le_bytes(pointer: Pointer) -> Result<Theorem, St
                 point: SpecPoint::Current,
                 pointer: Box::new(SpecExpression::PointerOffset {
                     pointer: Box::new(bytes.clone()),
-                    elements: Box::new(SpecExpression::Value(ProgramValue::Int32(index.into()))),
+                    elements: Box::new(SpecExpression::value(ProgramValue::Int32(index.into()))),
                     byte_width: 1,
                 }),
                 value_type: ProgramType::UInt8,
@@ -72,7 +72,7 @@ pub(crate) fn prove_uint32_from_le_bytes(pointer: Pointer) -> Result<Theorem, St
             Box::new(packed),
             Box::new(SpecExpression::ShiftLeft(
                 Box::new(byte(index)),
-                Box::new(SpecExpression::Value(ProgramValue::UInt32(
+                Box::new(SpecExpression::value(ProgramValue::UInt32(
                     (index * 8).into(),
                 ))),
             )),
