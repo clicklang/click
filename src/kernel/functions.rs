@@ -5815,11 +5815,13 @@ struct PreparedVerifiedFunctionCall<'a> {
 fn source_load_state_for_proposition(
     proposition: &Proposition,
 ) -> ExecutionResult<Option<MemoryStateIdentity>> {
+    use crate::kernel::MachineOperandView as Operand;
+
     const MAX_NODES: usize = 4096;
     enum Work<'a> {
         Proposition(&'a Proposition),
         Condition(&'a crate::kernel::StoredConditionTerm),
-        Bitvector(&'a OldMachineTerm),
+        Machine(Operand<'a>),
     }
     let mut work = vec![Work::Proposition(proposition)];
     let mut visited = 0usize;
@@ -5851,55 +5853,69 @@ fn source_load_state_for_proposition(
             Work::Proposition(_) => return Ok(None),
             Work::Condition(condition) => {
                 let view = condition.producer_view();
-                if view.machine_arguments().is_some() {
-                    let crate::kernel::binary_bitvector_condition!(left, right) =
-                        condition.old_form()
-                    else {
-                        return Ok(None);
-                    };
-                    work.push(Work::Bitvector(right));
-                    work.push(Work::Bitvector(left));
+                if let Some((_, [left, right])) = view.machine_arguments() {
+                    work.push(Work::Machine(right));
+                    work.push(Work::Machine(left));
                 } else if view.constant().is_none() && view.variable().is_none() {
                     return Ok(None);
                 }
             }
-            Work::Bitvector(bits32_constant!(_))
-            | Work::Bitvector(int64_constant!(_))
-            | Work::Bitvector(uint64_constant!(_)) => {}
-            Work::Bitvector(OldMachineTerm::Variable(variable)) => {
-                if crate::kernel::is_load_variable(variable) {
+            Work::Machine(operand) => {
+                let operand = match operand {
+                    Operand::Shared(root) => {
+                        root.written_machine_input().map_or(operand, Operand::Old)
+                    }
+                    Operand::Old(_) => operand,
+                };
+                let identity = if let Some(variable) = operand.variable() {
+                    if !crate::kernel::is_load_variable(variable) {
+                        continue;
+                    }
                     let Some((origin, _)) =
                         crate::kernel::registered_load_origin_for_variable(variable)
                     else {
                         return Ok(None);
                     };
-                    let identity = MemoryStateIdentity::of(origin.memory());
-                    if memory_identity.is_some_and(|known| known != identity) {
-                        return Ok(None);
-                    }
-                    memory_identity = Some(identity);
-                }
-            }
-            Work::Bitvector(term @ OldMachineTerm::MemoryLoad(..)) => {
-                let read = crate::kernel::eval::scalar_read_observation(
-                    crate::kernel::MachineOperandView::Old(term),
-                )
-                .expect("structural read observation");
-                let origin = read.origin.unwrap_or(read.point);
-                let identity = MemoryStateIdentity::of(origin.memory());
+                    MemoryStateIdentity::of(origin.memory())
+                } else if operand.read_point().is_some() {
+                    // This source classifier uses the origin of the written
+                    // read descriptor, even when a shared read has another
+                    // observation attached to its root.
+                    let descriptor = operand.read_source().expect("structural read descriptor");
+                    let read =
+                        crate::kernel::eval::scalar_read_observation(Operand::Old(&descriptor))
+                            .expect("structural read observation");
+                    MemoryStateIdentity::of(read.origin.unwrap_or(read.point).memory())
+                } else if let Some((
+                    MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                    _,
+                    [left, right],
+                )) = operand.binary()
+                {
+                    work.push(Work::Machine(right));
+                    work.push(Work::Machine(left));
+                    continue;
+                } else if let Some((
+                    MachineIntegerType::Int32,
+                    crate::kernel::MachineUnaryOp::BitwiseNot,
+                    body,
+                )) = operand.unary()
+                {
+                    work.push(Work::Machine(body));
+                    continue;
+                } else if matches!(
+                    operand.literal(),
+                    Some(bits32_constant!(_) | int64_constant!(_) | uint64_constant!(_))
+                ) {
+                    continue;
+                } else {
+                    return Ok(None);
+                };
                 if memory_identity.is_some_and(|known| known != identity) {
                     return Ok(None);
                 }
                 memory_identity = Some(identity);
             }
-            Work::Bitvector(crate::kernel::binary_bitvector32_term!(left, right)) => {
-                work.push(Work::Bitvector(right));
-                work.push(Work::Bitvector(left));
-            }
-            Work::Bitvector(unary_term!(Int32, BitwiseNot, body)) => {
-                work.push(Work::Bitvector(body));
-            }
-            Work::Bitvector(_) => return Ok(None),
         }
     }
     Ok(memory_identity)
