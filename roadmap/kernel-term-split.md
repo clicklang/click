@@ -617,6 +617,13 @@ premise and its signed relation. Closed arithmetic still evaluates at its
 written width. The old `Compare` and `Overflows` variants remain in step 6.
 [PR 4815](https://github.com/clicklang/click/pull/4815)
 
+All ten machine integer formats now use `StoredConditionTerm::machine_compare`.
+The four unsigned 64-bit orders and both 64-bit equality spellings enter there
+or through their width-specific stored constructors. Unsigned 64-bit checks
+share the mask and endpoint rules. The general constructor on
+`OldConditionTerm` and all its callers have been retired.
+[PR 4816](https://github.com/clicklang/click/pull/4816)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
