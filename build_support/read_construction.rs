@@ -57,7 +57,7 @@ impl Form {
             Self::Bits64 => "`LoadKind::Bits64` spellings",
             Self::PointerWordRead => "`legacy_pointer_word_read(..)` calls",
             Self::UnplacedPoint => {
-                "`ProgramPoint::unplaced(..)`, `canonical_form_of_load(..)` and `memory_read(..)` calls"
+                "`ProgramPoint::unplaced(..)`, `ProgramPoint::of_memory(..)`, `canonical_form_of_load(..)` and `memory_read(..)` calls"
             }
             Self::ProofPointInstall => {
                 "point-creating memory installs (`with_memory`, `set_memory`, ...)"
@@ -162,6 +162,27 @@ const BASELINE: &[(&str, Form, usize)] = &[
         1,
     ),
     ("src/kernel/assumptions.rs", Form::UnplacedPoint, 1),
+    ("src/kernel/functions.rs", Form::UnplacedPoint, 1),
+    (
+        "src/kernel/functions/composite_expansion.rs",
+        Form::UnplacedPoint,
+        1,
+    ),
+    (
+        "src/kernel/primitives/kernel_term/pointers.rs",
+        Form::UnplacedPoint,
+        1,
+    ),
+    (
+        "src/kernel/primitives/memory_state.rs",
+        Form::UnplacedPoint,
+        1,
+    ),
+    (
+        "src/surface/lowering/annotations.rs",
+        Form::UnplacedPoint,
+        2,
+    ),
     ("src/kernel/eval/memory_loads.rs", Form::UnplacedPoint, 7),
     ("src/kernel/memory_history.rs", Form::UnplacedPoint, 2),
     ("src/kernel/primitives/load.rs", Form::UnplacedPoint, 1),
@@ -334,7 +355,8 @@ impl<'ast> Visit<'ast> for Counter {
                     self.add(Form::PointerWordRead)
                 }
                 [.., owner, last]
-                    if *last == "unplaced" && (*owner == "ProgramPoint" || *owner == "Self") =>
+                    if (*last == "unplaced" || *last == "of_memory")
+                        && (*owner == "ProgramPoint" || *owner == "Self") =>
                 {
                     self.add(Form::UnplacedPoint)
                 }

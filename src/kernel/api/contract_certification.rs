@@ -2036,7 +2036,7 @@ fn program_function_contract_entry_facts(
             &entry_resources,
             required,
             function.composite_resource_definitions(),
-            entry_state.memory(),
+            &entry_state.program_point(),
             &assumptions,
         )
         .or_else(|| {
@@ -2824,13 +2824,13 @@ pub(in crate::kernel) fn resource_contexts_definitionally_equal_with_definitions
         })
     };
     let definitionally_covers =
-        |available: &ResourceContext, required: &ResourceContext, memory: &SymbolicMemory| {
+        |available: &ResourceContext, required: &ResourceContext, at: &ProgramPoint| {
             required.facts().iter().all(|fact| {
                 expose_composite_resource_fact(
                     available,
                     fact,
                     composite_resource_definitions,
-                    memory,
+                    at,
                     assumptions,
                 )
                 .is_some()
@@ -2858,10 +2858,10 @@ pub(in crate::kernel) fn resource_contexts_definitionally_equal_with_definitions
                     left,
                     right,
                     composite_resource_definitions,
-                    left_memory,
+                    left_point,
                     assumptions,
-                ) || (definitionally_covers(left, right, left_memory)
-                    && definitionally_covers(right, left, left_memory))
+                ) || (definitionally_covers(left, right, left_point)
+                    && definitionally_covers(right, left, left_point))
             },
         )
     {

@@ -497,13 +497,13 @@ pub fn program_function_outcomes_definitionally_equal(
                 left_state.resources(),
                 right_state.resources(),
                 function.composite_resource_definitions(),
-                left_state.memory(),
+                &left_state.program_point(),
                 assumptions,
             ) || resource_context_definitionally_contains(
                 right_state.resources(),
                 left_state.resources(),
                 function.composite_resource_definitions(),
-                left_state.memory(),
+                &left_state.program_point(),
                 assumptions,
             ) || resource_contexts_definitionally_equal(
                 function,
@@ -1895,7 +1895,7 @@ fn function_claim_holds_on_prepared_path(
                                     required_resources,
                                     required,
                                     function.composite_resource_definitions(),
-                                    entry_state.memory(),
+                                    &entry_state.program_point(),
                                     assumptions,
                                 )
                             }

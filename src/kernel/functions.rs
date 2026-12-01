@@ -522,7 +522,7 @@ fn bounded_contract_resource_frontier(resources: &ResourceContext) -> String {
 fn population_transfer_frontier<'a>(
     facts: impl Iterator<Item = &'a ResourceFact>,
     definitions: &[CompositeResourceDefinition],
-    memory: &SymbolicMemory,
+    at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> Result<Vec<ResourceFact>, RuntimeError> {
     enum Work {
@@ -580,7 +580,7 @@ fn population_transfer_frontier<'a>(
                     &singleton,
                     &fact,
                     std::slice::from_ref(definition),
-                    &crate::kernel::ProgramPoint::of_memory(memory),
+                    at,
                     assumptions,
                 )
                 .ok_or_else(|| {
@@ -710,8 +710,12 @@ pub(super) fn transfer_population_call_facts<'a>(
         ));
     };
     let mut transferred_anchors = BTreeSet::new();
-    let frontier =
-        population_transfer_frontier(facts, definitions, validation_state.memory(), assumptions)?;
+    let frontier = population_transfer_frontier(
+        facts,
+        definitions,
+        &validation_state.program_point(),
+        assumptions,
+    )?;
     for fact in &frontier {
         if let Some((base, _)) = fact.allocation() {
             // A returned allocation can name the same storage through the
@@ -8596,7 +8600,7 @@ pub(in crate::kernel) fn argument_direct_composite_ranges(
     expand_composites_for_frame(
         &ResourceContext::new_with_equalities(&assumptions).unchecked_with_fact(fact.clone()),
         definitions,
-        &SymbolicMemory::new(),
+        &ProgramPoint::of_memory(&SymbolicMemory::new()),
         &assumptions,
     )
     .map(|expanded| owned_memory_ranges_of(&expanded))
@@ -8609,7 +8613,7 @@ pub(in crate::kernel) fn argument_direct_composite_ranges(
 fn expand_composites_for_frame(
     context: &ResourceContext,
     definitions: &[CompositeResourceDefinition],
-    memory: &SymbolicMemory,
+    at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> Option<ResourceContext> {
     enum Visit {
@@ -8656,7 +8660,7 @@ fn expand_composites_for_frame(
             &expanded,
             &head,
             std::slice::from_ref(definition),
-            &crate::kernel::ProgramPoint::of_memory(memory),
+            at,
             assumptions,
         )?;
         let opaque = next.contains_exact_representation(&head);
@@ -8828,7 +8832,7 @@ fn open_unmatched_instance_body(
         expand_composites_for_frame(
             &body_resources,
             definitions,
-            evaluation.memory(),
+            &evaluation.program_point(),
             &evaluation_assumptions,
         )?
     } else {
@@ -10391,6 +10395,9 @@ fn apply_verified_heap_allocation_delta(
     output_state: &ExecutionState,
 ) -> Result<VerifiedAllocationDelta, VerifiedAllocationDeltaError> {
     let mut memory = output_state.memory.clone();
+    // The output resources are expanded at the call's output point, so
+    // whether they expose an allocation is asked there too.
+    let output_point = output_state.program_point();
     let mut effects = Vec::new();
     let mut retired_allocations = Vec::new();
     let mut continued_tokens = Vec::new();
@@ -10497,7 +10504,7 @@ fn apply_verified_heap_allocation_delta(
                 &output,
                 fact,
                 interface.composite_resource_definitions(),
-                &memory,
+                &output_point,
                 &allocation_assumptions,
             )
             .is_some()
@@ -11118,7 +11125,7 @@ fn candidate_planning_resources(
     caller_resources: &ResourceContext,
     requirements: &[CheckedResourceFact],
     definitions: &[CompositeResourceDefinition],
-    memory: &SymbolicMemory,
+    at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> ResourceContext {
     let supported = |resources: &ResourceContext, requirement: &CheckedResourceFact| {
@@ -11165,15 +11172,9 @@ fn candidate_planning_resources(
             .into_iter()
             .find_map(|composite| {
                 crate::instrumentation::record_deterministic_work(1);
-                expand_composite_resource_fact(
-                    &resources,
-                    &composite,
-                    definitions,
-                    &crate::kernel::ProgramPoint::of_memory(memory),
-                    assumptions,
-                )
-                .filter(|expanded| supported(expanded, requirement))
-                .map(|expanded| (expanded, composite))
+                expand_composite_resource_fact(&resources, &composite, definitions, at, assumptions)
+                    .filter(|expanded| supported(expanded, requirement))
+                    .map(|expanded| (expanded, composite))
             });
         if let Some((opened, selected)) = opened {
             call_supplier_selection::record(selected);
@@ -12729,7 +12730,7 @@ fn prepare_contract_resource_transfer_unexplained(
             caller_state.resources(),
             &stable_requirements,
             interface.composite_resource_definitions(),
-            caller_state.memory(),
+            &caller_state.program_point(),
             assumptions,
         )
     } else {
@@ -17425,7 +17426,7 @@ pub(super) fn expose_composite_resource_fact(
     context: &ResourceContext,
     target: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
-    memory: &SymbolicMemory,
+    at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> Option<ResourceContext> {
     // Exposure unfolds composites until the target is held. A memory target
@@ -17468,13 +17469,8 @@ pub(super) fn expose_composite_resource_fact(
                 .sort_by_key(|composite| !composite_names_pointer_base(composite, required.base()));
         }
         for composite in &composites {
-            let expanded = expand_composite_resource_fact(
-                &context,
-                composite,
-                definitions,
-                &crate::kernel::ProgramPoint::of_memory(memory),
-                assumptions,
-            )?;
+            let expanded =
+                expand_composite_resource_fact(&context, composite, definitions, at, assumptions)?;
             if expanded == context {
                 continue;
             }
@@ -18154,20 +18150,16 @@ pub(super) fn resource_context_definitionally_contains(
     available: &ResourceContext,
     required: &ResourceContext,
     definitions: &[CompositeResourceDefinition],
-    memory: &SymbolicMemory,
+    at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> bool {
     let mut remaining = available.clone();
     let mut required = required.facts().to_vec();
     required.sort_by_key(resource_fact_transfer_priority);
     for fact in &required {
-        let Some(next) = consume_resource_fact_definitionally(
-            &remaining,
-            fact,
-            definitions,
-            &crate::kernel::ProgramPoint::of_memory(memory),
-            assumptions,
-        ) else {
+        let Some(next) =
+            consume_resource_fact_definitionally(&remaining, fact, definitions, at, assumptions)
+        else {
             return false;
         };
         remaining = next;
@@ -18179,11 +18171,11 @@ pub(super) fn resource_contexts_definitionally_equivalent_by_consumption(
     left: &ResourceContext,
     right: &ResourceContext,
     definitions: &[CompositeResourceDefinition],
-    memory: &SymbolicMemory,
+    at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> bool {
-    resource_context_definitionally_contains(left, right, definitions, memory, assumptions)
-        && resource_context_definitionally_contains(right, left, definitions, memory, assumptions)
+    resource_context_definitionally_contains(left, right, definitions, at, assumptions)
+        && resource_context_definitionally_contains(right, left, definitions, at, assumptions)
 }
 
 pub(crate) fn evaluate_function_resource_context(
@@ -21497,7 +21489,7 @@ fn unreturned_allocation_from_projection(
                     &returned_resources,
                     allocation,
                     function.composite_resource_definitions(),
-                    actual_state.memory(),
+                    &actual_state.program_point(),
                     assumptions,
                 )
                 .is_none()

@@ -2164,12 +2164,13 @@ fn composite_exposure_finds_held_cells_by_structure_near_linearly() {
                 ));
             }
             let target = ResourceFact::view_memory(memory_range(pointer(size - 1), 0, 1));
+            let at = ProgramPoint::starting_at(&SymbolicMemory::new());
             let (exposed, work) = crate::instrumentation::measure_deterministic_work(|| {
                 crate::kernel::functions::expose_composite_resource_fact(
                     &context,
                     &target,
                     std::slice::from_ref(&definition),
-                    &SymbolicMemory::new(),
+                    &at,
                     &assumptions,
                 )
             });
