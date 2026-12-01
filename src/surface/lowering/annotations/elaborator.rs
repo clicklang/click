@@ -306,9 +306,10 @@ impl Elaborator<'_> {
                 .retained_states?
                 .region_result_value_at(region, typing.call_result_point())
                 .ok()?
+                .value()
+                .pointer()
             {
-                ProgramValue::Pointer(pointer) if pointer.is_wide() => match pointer.program_type()
-                {
+                Some(pointer) if pointer.is_wide() => match pointer.program_type() {
                     ProgramType::SlicePointer(element) => {
                         Some(ClickType::Program(InterfaceType::Slice(element)))
                     }
@@ -500,9 +501,9 @@ impl Elaborator<'_> {
                     .retained_states?
                     .region_result_value_at(region, typing.call_result_point())
                     .ok()?
+                    .program_type()
                 {
-                    ProgramValue::Parameter(term) => {
-                        let enum_type = crate::kernel::TypeParameterName::of(&term.algebraic_type);
+                    ProgramType::Parameter(enum_type) => {
                         crate::surface::holds_spec_value(enum_type).then_some(enum_type)
                     }
                     _ => None,
@@ -624,10 +625,10 @@ impl Elaborator<'_> {
                         .region_result_value_at(region, typing.call_result_point())
                         .ok()
                 }) {
-                    Some(ProgramValue::Pointer(pointer)) => {
-                        pointee_less_pointer_spelling(pointer.program_type())
+                    Some(value) => {
+                        pointee_less_pointer_spelling(value.value().pointer()?.program_type())
                     }
-                    _ => None,
+                    None => None,
                 }
             }
             _ => match self.contract_expression_click_type(operand, typing) {
@@ -715,9 +716,11 @@ impl Elaborator<'_> {
                     .retained_states?
                     .region_result_value_at(region, typing.call_result_point())
                     .ok()?
+                    .value()
+                    .pointer()
                 {
-                    ProgramValue::Pointer(pointer) => pointer.program_type().pointee_type(),
-                    _ => None,
+                    Some(pointer) => pointer.program_type().pointee_type(),
+                    None => None,
                 }
             }
             SyntaxTerm::ProgramBinding(name) => self.named_pointee_element_type(name, typing),
@@ -854,14 +857,13 @@ impl Elaborator<'_> {
     ) -> Option<u32> {
         match expression {
             SyntaxTerm::RegionResult(region) => {
-                let ProgramValue::Pointer(pointer) = self
+                let value = self
                     .retained_states?
                     .region_result_value_at(region, typing.call_result_point())
-                    .ok()?
-                else {
-                    return None;
-                };
-                self.definitions.pointer_element_width(&pointer).ok()
+                    .ok()?;
+                self.definitions
+                    .pointer_element_width(value.value().pointer()?)
+                    .ok()
             }
             SyntaxTerm::ProgramBinding(name) => self.program_expression_array_element_width(
                 &ProgramExpression::Variable((name.clone()).into()),

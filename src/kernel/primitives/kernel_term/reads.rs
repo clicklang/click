@@ -135,6 +135,25 @@ impl KernelTerm {
         root
     }
 
+    /// The selected read descriptor without populating its compatibility leaf.
+    /// Compared reads can carry the producer's original spelling.
+    pub(crate) fn written_read_descriptor(&self) -> Option<(&ProgramPoint, Address, LoadKind)> {
+        let KernelTermNode::MemoryLoad {
+            point,
+            address,
+            kind,
+        } = self.node()
+        else {
+            return None;
+        };
+        if let Some(MachineLeaf::Old(OldMachineTerm::MemoryLoad(point, address, kind))) =
+            self.0.machine_leaf.0.get()
+        {
+            return Some((point.point(), address.address().clone(), *kind));
+        }
+        Some((point, address.export().ok()?, *kind))
+    }
+
     /// Selected native read leaf for consumers still using the native atom
     /// interface. Never expands a surrounding shared arithmetic expression.
     pub(crate) fn machine_read_leaf(&self) -> Option<&OldMachineTerm> {

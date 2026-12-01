@@ -165,7 +165,7 @@ fn returned_proof_uses_argument_image_even_with_retained_private_storage() {
             ContractEnvironment::new(&values, &arrays),
             &entry,
             &entry,
-            Some(&result),
+            Some(FixedStateResult::Native(&result)),
             false,
         );
         assert_eq!(selected.entry_values.get("input_0"), values.get("input_0"));

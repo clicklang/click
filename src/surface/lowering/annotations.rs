@@ -2508,12 +2508,13 @@ fn fixed_state_elaboration<'a>(
     entry_state: &'a ExecutionState,
     entry_values: ProgramValueBindings,
     current_values: ProgramValueBindings,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
     retained_states: &'a RecordedStates,
     spec_definitions: SpecDefinitions<'a>,
     _opaque_click_functions: BTreeSet<String>,
     parameter_pointer_element_widths: BTreeMap<String, u32>,
 ) -> (AnnotationLowerer<'a>, SpecElaborationContext) {
+    let result = result.map(|value| RetainedProgramValue::from(value.to_stored().into_value()));
     let lowerer = AnnotationLowerer {
         capture_referenced_names: None,
         source_bindings: None,
@@ -2522,21 +2523,19 @@ fn fixed_state_elaboration<'a>(
         spec_definitions,
         entry_state,
         result_type: result
-            .map(ProgramValue::program_type)
+            .as_ref()
+            .map(|value| value.program_type())
             .unwrap_or(ProgramType::Int32),
         entry_values: entry_values.into(),
         aggregate_parameters: Default::default(),
         program_parameter_types: Default::default(),
         parameter_pointer_structs: Default::default(),
         click_parameter_types: Default::default(),
-        result_pointer_struct: result.and_then(|result| match result {
-            // The result's struct, as its pointer value carries it, where
-            // the fixed state gives the value and its type.
-            ProgramValue::Pointer(pointer) => match crate::surface::PointerElement::of(pointer) {
+        result_pointer_struct: result.as_ref().and_then(|value| {
+            match crate::surface::PointerElement::of(value.value().pointer()?) {
                 crate::surface::PointerElement::Struct(name) => Some(name),
                 _ => None,
-            },
-            _ => None,
+            }
         }),
         local_type_state: None,
         global_declarations: None,
@@ -2571,9 +2570,7 @@ fn fixed_state_elaboration<'a>(
         array_points: bound_array_memories.into_iter().collect(),
         ..SpecElaborationContext::default()
     };
-    context.contract_result = result
-        .cloned()
-        .map(|value| std::sync::Arc::new(SpecExpression::Value(value)));
+    context.contract_result = result;
     context.contract_result_in_scope = context.contract_result.is_some();
     (lowerer, context)
 }
@@ -2593,7 +2590,7 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     current_values: ProgramValueBindings,
     algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
     retained_states: &RecordedStates,
     spec_definitions: SpecDefinitions<'_>,
     opaque_click_functions: BTreeSet<String>,
@@ -2696,7 +2693,7 @@ pub(in crate::surface) fn elaborate_fixed_state_algebraic_expression(
     current_values: ProgramValueBindings,
     algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
     retained_states: &RecordedStates,
     spec_definitions: SpecDefinitions<'_>,
     opaque_click_functions: BTreeSet<String>,
@@ -2744,7 +2741,7 @@ pub(in crate::surface) fn elaborate_fixed_state_integer_expression(
         current_values,
         &PersistentBinderMap::default(),
         BTreeMap::new(),
-        result,
+        result.map(FixedStateResult::Native),
         retained_states,
         spec_definitions,
         opaque_click_functions,
@@ -2766,7 +2763,7 @@ pub(in crate::surface) fn elaborate_fixed_state_integer_expression_with_integer_
     current_values: ProgramValueBindings,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
     retained_states: &RecordedStates,
     spec_definitions: SpecDefinitions<'_>,
     opaque_click_functions: BTreeSet<String>,
@@ -2892,7 +2889,7 @@ pub(in crate::surface) fn elaborate_fixed_state_expression(
     entry_state: &ExecutionState,
     entry_values: ProgramValueBindings,
     current_values: ProgramValueBindings,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
     retained_states: &RecordedStates,
     spec_definitions: SpecDefinitions<'_>,
     opaque_click_functions: BTreeSet<String>,
@@ -2921,7 +2918,7 @@ pub(in crate::surface) fn elaborate_fixed_state_expression_with_algebraic_values
     entry_values: ProgramValueBindings,
     current_values: ProgramValueBindings,
     algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
     retained_states: &RecordedStates,
     spec_definitions: SpecDefinitions<'_>,
     opaque_click_functions: BTreeSet<String>,
@@ -2952,7 +2949,7 @@ pub(in crate::surface) fn elaborate_fixed_state_expression_with_algebraic_and_in
     current_values: ProgramValueBindings,
     algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
     retained_states: &RecordedStates,
     spec_definitions: SpecDefinitions<'_>,
     opaque_click_functions: BTreeSet<String>,
@@ -7245,7 +7242,8 @@ impl AnnotationLowerer<'_> {
                     .ok_or("`.result` names a region of a function body being executed")?;
                 Ok(SpecExpression::Value(
                     retained_states
-                        .region_result_value_at(region, environment.call_result_point.as_ref())?,
+                        .region_result_value_at(region, environment.call_result_point.as_ref())?
+                        .into_native_compat(),
                 ))
             }
             SyntaxTerm::RegionParameter { region, name } => {
@@ -9011,7 +9009,9 @@ impl AnnotationLowerer<'_> {
         if super::resource_lowering::array_field_elements(value_type).is_some() {
             return Err("read an element of the aggregate result array field".into());
         }
-        let pointer = retained_states.region_result_value(region)?;
+        let pointer = retained_states
+            .region_result_value(region)?
+            .into_native_compat();
         let read = SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad {
             pointer: Box::new(crate::kernel::program_expression::pointer_offset_bytes(
                 ProgramExpression::Value(pointer),
@@ -9477,7 +9477,7 @@ impl AnnotationLowerer<'_> {
         if name == crate::kernel::CONTRACT_RESULT
             && let Some(value) = &environment.contract_result
         {
-            return Ok(value.as_ref().clone());
+            return Ok(SpecExpression::Value(value.clone().into_native_compat()));
         }
         // `program::name` is the binding the program resolves at the point
         // read: a live local that hides a parameter of that spelling, such

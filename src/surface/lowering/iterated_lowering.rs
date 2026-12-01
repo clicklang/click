@@ -450,7 +450,7 @@ pub(in crate::surface) fn lower_iterated_clause_with_values(
     parameters: &[crate::languages::interface::ImportedParameter],
     values: &ProgramValueBindings,
     state: &ExecutionState,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
     assumptions: &PureFactContext,
 ) -> Result<ResourceFact, ClickError> {
     let shape = iterated_clause_shape(clause).map_err(ClickError::new)?;
@@ -505,7 +505,7 @@ fn lower_iterated_shape(
     element_width: u32,
     environment: ContractEnvironment<'_>,
     state: &ExecutionState,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
     assumptions: &PureFactContext,
 ) -> Result<crate::kernel::IteratedMemory, ClickError> {
     let guard = shape.guard.as_ref().ok_or_else(|| {

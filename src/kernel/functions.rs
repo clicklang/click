@@ -1812,7 +1812,7 @@ pub(super) fn construct_program_function_resource(
     state: &ExecutionState,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
-    result: &ProgramValue,
+    result: &(impl Clone + Into<crate::kernel::StoredExecutionValue>),
     constructed: &ResourceFact,
     assumptions: &PureFactContext,
 ) -> ExecutionResult<Result<ExecutionState, RuntimeError>> {
@@ -17573,15 +17573,17 @@ pub(super) fn function_return_resources_definitionally_established(
     // Preserve checked body consumption evidence when reconstructing the exit.
     post_state.population_effects = return_state.population_effects.clone();
     if exceptional {
-        post_state.locals.set_typed(
+        bind_contract_exit_value(
+            &mut post_state,
             CONTRACT_EXCEPTION,
-            value.clone().into_native(),
-            value.native().program_type(),
+            value,
+            value.program_type(),
         );
     } else if function.return_type() != ProgramType::Void {
-        post_state.locals.set_typed(
+        bind_contract_exit_value(
+            &mut post_state,
             CONTRACT_RESULT,
-            value.clone().into_native(),
+            value,
             function.return_type(),
         );
     }
@@ -21789,7 +21791,7 @@ pub(in crate::kernel) fn function_exit_memory(
 pub(crate) fn unreturned_allocation_with_checked_returned_resources(
     caller_state: &ExecutionState,
     state: &ExecutionState,
-    value: &ProgramValue,
+    value: &StoredExecutionValue,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
     returned_resources: &ResourceContext,
@@ -21873,7 +21875,7 @@ pub(crate) fn unreturned_allocation_with_checked_returned_resources(
 pub(crate) fn unreturned_allocation_at_function_exit(
     caller_state: &ExecutionState,
     state: &ExecutionState,
-    value: &ProgramValue,
+    value: &StoredExecutionValue,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
     assumptions: &PureFactContext,
@@ -22135,11 +22137,7 @@ fn function_outcome_from_body_with_resource_transfer(
     };
 
     if exceptional {
-        state.locals.set_typed(
-            CONTRACT_EXCEPTION,
-            value.clone().into_native(),
-            value.native().program_type(),
-        );
+        bind_contract_exit_value(&mut state, CONTRACT_EXCEPTION, &value, value.program_type());
     } else if function.return_type() != ProgramType::Void {
         set_function_result(&mut state, function, value.clone());
     }
