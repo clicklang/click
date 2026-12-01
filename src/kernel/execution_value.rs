@@ -550,11 +550,20 @@ impl std::hash::Hash for StoredMemoryValue {
             );
             return std::hash::Hash::hash(&storage_keys::ScalarAtom::written(leaf), state);
         }
-        if let StoredProgramPayload::Value(ExecutionValue::Native(
-            value @ (crate::kernel::integer_c_value!(OldMachineTerm::MemoryLoad(..))),
-        )) = &self.0.value
+        if let StoredProgramPayload::Machine {
+            carrier,
+            written: WrittenMachineProducer::Read(_, cell, kind),
+            ..
+        } = &self.0.value
         {
-            return std::hash::Hash::hash(value, state);
+            std::hash::Hash::hash(
+                &isize::from(storage_keys::scalar_carrier_rank(carrier.program_type())),
+                state,
+            );
+            return std::hash::Hash::hash(
+                &storage_keys::ScalarAtom::Read(cell.load().clone(), *kind),
+                state,
+            );
         }
         // Historical memory IDs include the complete C pointer word's raw hash.
         let complete_word = match self.value() {
@@ -1243,75 +1252,135 @@ struct RetainedProgramData {
     key: std::sync::OnceLock<ProgramStorageKey>,
 }
 
-/// Machine leaves carry their exact C carrier and written bits separately.
+/// Keep each selected producer beside its exact C carrier. An explicit
+/// compatibility read reconstructs the word from this value's own fields.
 #[derive(Debug)]
 enum StoredProgramPayload {
-    MachineLeaf {
+    Machine {
         carrier: MachineIntegerType,
-        written: WrittenMachineLeaf,
+        written: WrittenMachineProducer,
         output: std::sync::OnceLock<ExecutionValue>,
     },
     Value(ExecutionValue),
 }
 
-impl StoredProgramPayload {
-    fn new(value: ExecutionValue) -> Self {
-        if let ExecutionValue::Native(native @ (crate::kernel::integer_c_value!(word))) = &value
-            && let Some(written) = MachineOperandView::Old(word).written_leaf()
-        {
-            return Self::MachineLeaf {
-                carrier: MachineIntegerType::from_program_type(native.program_type())
-                    .expect("machine carrier"),
-                written,
-                output: Default::default(),
-            };
-        }
-        Self::Value(value)
-    }
+#[derive(Debug)]
+enum WrittenMachineProducer {
+    Leaf(WrittenMachineLeaf),
+    Read(ReadPoint, LoadCell, LoadKind),
+    Address(Box<Address>, AddressObjectClass),
+    Count(SharedPureApplication),
+}
 
-    fn leaf_output(carrier: MachineIntegerType, written: WrittenMachineLeaf) -> ExecutionValue {
-        let word = match written {
-            WrittenMachineLeaf::Literal(format, bits) => OldMachineTerm::Constant { format, bits },
-            WrittenMachineLeaf::Variable(variable) => OldMachineTerm::Variable(variable),
-            WrittenMachineLeaf::ThreadHandle(id) => KernelTerm::thread_handle(id).retained_machine_leaf().expect("thread handle"),
+impl WrittenMachineProducer {
+    fn output(&self, carrier: MachineIntegerType) -> ExecutionValue {
+        let word = match self {
+            Self::Leaf(WrittenMachineLeaf::Literal(format, bits)) => OldMachineTerm::Constant {
+                format: *format,
+                bits: *bits,
+            },
+            Self::Leaf(WrittenMachineLeaf::Variable(variable)) => {
+                OldMachineTerm::Variable(*variable)
+            }
+            Self::Leaf(WrittenMachineLeaf::ThreadHandle(id)) => KernelTerm::thread_handle(*id)
+                .retained_machine_leaf()
+                .expect("thread handle"),
+            Self::Read(point, cell, kind) => {
+                OldMachineTerm::MemoryLoad(point.clone(), cell.clone(), *kind)
+            }
+            Self::Address(address, class) => {
+                OldMachineTerm::IntegerAddress(address.clone(), class.clone())
+            }
+            Self::Count(application) => OldMachineTerm::PureApplicationCount(application.clone()),
         };
         wrap_exact_machine_value(carrier, word).into()
     }
 
+    fn key(&self) -> storage_keys::ScalarStorageKey {
+        use storage_keys::{ScalarAtom, ScalarStorageKey};
+        match self {
+            Self::Leaf(leaf) => ScalarStorageKey::written_leaf(*leaf),
+            Self::Read(_, cell, kind) => {
+                ScalarStorageKey::from_atom(ScalarAtom::Read(cell.load().clone(), *kind))
+            }
+            Self::Address(address, _) => ScalarStorageKey::integer_address(address),
+            Self::Count(application) => {
+                ScalarStorageKey::from_atom(ScalarAtom::ApplicationCount(application.identity()))
+            }
+        }
+    }
+}
+
+impl StoredProgramPayload {
+    fn new(value: ExecutionValue) -> Self {
+        let ExecutionValue::Native(native) = value else {
+            return Self::Value(value);
+        };
+        let program_type = native.program_type();
+        let (crate::kernel::integer_c_value!(word)) = native else {
+            return Self::Value(native.into());
+        };
+        let carrier = MachineIntegerType::from_program_type(program_type).expect("machine carrier");
+        let written = match word {
+            OldMachineTerm::MemoryLoad(point, cell, kind) => {
+                WrittenMachineProducer::Read(point, cell, kind)
+            }
+            OldMachineTerm::IntegerAddress(address, class) => {
+                WrittenMachineProducer::Address(address, class)
+            }
+            OldMachineTerm::PureApplicationCount(application) => {
+                WrittenMachineProducer::Count(application)
+            }
+            other => match MachineOperandView::Old(&other).written_leaf() {
+                Some(leaf) => WrittenMachineProducer::Leaf(leaf),
+                None => return Self::Value(wrap_exact_machine_value(carrier, other).into()),
+            },
+        };
+        Self::Machine {
+            carrier,
+            written,
+            output: Default::default(),
+        }
+    }
+
     fn value(&self) -> &ExecutionValue {
         match self {
-            Self::MachineLeaf {
+            Self::Machine {
                 carrier,
                 written,
                 output,
-            } => output.get_or_init(|| Self::leaf_output(*carrier, *written)),
+            } => output.get_or_init(|| written.output(*carrier)),
             Self::Value(value) => value,
         }
     }
 
     fn into_value(self) -> ExecutionValue {
         match self {
-            Self::MachineLeaf {
+            Self::Machine {
                 carrier,
                 written,
                 output,
             } => output
                 .into_inner()
-                .unwrap_or_else(|| Self::leaf_output(carrier, written)),
+                .unwrap_or_else(|| written.output(carrier)),
             Self::Value(value) => value,
         }
     }
 
     fn root(&self) -> Option<&KernelTerm> {
         match self {
-            Self::MachineLeaf { .. } => None,
+            Self::Machine { .. } => None,
             Self::Value(value) => value.shared(),
         }
     }
 
     fn written_leaf(&self) -> Option<WrittenMachineLeaf> {
         match self {
-            Self::MachineLeaf { written, .. } => Some(*written),
+            Self::Machine {
+                written: WrittenMachineProducer::Leaf(leaf),
+                ..
+            } => Some(*leaf),
+            Self::Machine { .. } => None,
             Self::Value(ExecutionValue::Shared(root)) => {
                 MachineOperandView::Shared(root).written_leaf()
             }
@@ -1321,7 +1390,7 @@ impl StoredProgramPayload {
 
     fn program_type(&self) -> ProgramType {
         match self {
-            Self::MachineLeaf { carrier, .. } => carrier.program_type(),
+            Self::Machine { carrier, .. } => carrier.program_type(),
             Self::Value(value) => value.program_type(),
         }
     }
@@ -1335,12 +1404,9 @@ impl StoredProgramPayload {
 
     fn key(&self) -> ProgramStorageKey {
         match self {
-            Self::MachineLeaf {
+            Self::Machine {
                 carrier, written, ..
-            } => ProgramStorageKey::Scalar(
-                carrier.program_type(),
-                storage_keys::ScalarStorageKey::written_leaf(*written),
-            ),
+            } => ProgramStorageKey::Scalar(carrier.program_type(), written.key()),
             Self::Value(value) => ProgramStorageKey::for_value(value),
         }
     }

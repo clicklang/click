@@ -133,6 +133,14 @@ impl ScalarStorageKey {
         Self::new(ScalarShape::Atom(ScalarAtom::written(leaf)))
     }
 
+    pub(in crate::kernel) fn from_atom(atom: ScalarAtom) -> Self {
+        Self::new(ScalarShape::Atom(atom))
+    }
+
+    pub(in crate::kernel) fn integer_address(address: &Address) -> Self {
+        Self::new(ScalarShape::Address(AddressKey::native(address)))
+    }
+
     pub(super) fn atom(&self) -> Option<&ScalarAtom> {
         match &self.0.shape {
             ScalarShape::Atom(word) => Some(word),
@@ -217,7 +225,7 @@ impl ScalarStorageKey {
                     pending.extend(arms.iter().rev().map(|arm| Task::Term(&arm.body)));
                 }
                 Task::Term(OldMachineTerm::IntegerAddress(address, _)) => {
-                    values.push(Self::new(ScalarShape::Address(AddressKey::native(address))));
+                    values.push(Self::integer_address(address));
                 }
                 Task::Term(OldMachineTerm::IntegerToMachine { value, destination }) => {
                     values.push(Self::new(ScalarShape::IntegerConversion(
