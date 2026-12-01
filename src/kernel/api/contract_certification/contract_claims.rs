@@ -3198,7 +3198,7 @@ mod checked_proposition_index_tests {
         // must not make an entry-dependent resource term evaluable during
         // certification setup.
         let body_fact = Proposition::condition_is(
-            OldConditionTerm::signed_less_than(
+            StoredConditionTerm::signed_less_than(
                 OldMachineTerm::Variable(Variable(93_001)),
                 OldMachineTerm::constant(8),
             ),

@@ -72,11 +72,11 @@ fn first_ownership_queries_use_produced_indexes_and_direct_symbolic_bounds() {
                 if bounded {
                     facts = facts
                         .assume_condition_field(
-                            OldConditionTerm::signed_less_equal(1u32.into(), endpoint.clone()),
+                            StoredConditionTerm::signed_less_equal(1u32.into(), endpoint.clone()),
                             true,
                         )
                         .assume_condition_field(
-                            OldConditionTerm::signed_less_equal(endpoint.clone(), 4u32.into()),
+                            StoredConditionTerm::signed_less_equal(endpoint.clone(), 4u32.into()),
                             true,
                         );
                 }
@@ -94,7 +94,7 @@ fn first_ownership_queries_use_produced_indexes_and_direct_symbolic_bounds() {
                     // become a query-time traversal of its incident facts.
                     if bounded {
                         facts = facts.assume_condition_field(
-                            OldConditionTerm::signed_less_equal(
+                            StoredConditionTerm::signed_less_equal(
                                 endpoint.clone(),
                                 (index + 100).into(),
                             ),
@@ -249,11 +249,11 @@ fn symbolic_boundaries_are_bounded_as_owners_aliases_and_explicit_frames_grow() 
             };
             let mut facts = PureFactContext::new()
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(1u32.into(), n.clone()),
+                    StoredConditionTerm::signed_less_equal(1u32.into(), n.clone()),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(n.clone(), 8u32.into()),
+                    StoredConditionTerm::signed_less_equal(n.clone(), 8u32.into()),
                     true,
                 );
             let held = span(0u32.into(), n.clone());
@@ -490,7 +490,7 @@ fn symbolic_endpoint_refusal_does_not_follow_a_growing_order_chain() {
         let mut facts = PureFactContext::new();
         for index in 0..count {
             facts = facts.assume_condition_field(
-                OldConditionTerm::signed_less_equal(variable(index), variable(index + 1)),
+                StoredConditionTerm::signed_less_equal(variable(index), variable(index + 1)),
                 true,
             );
         }

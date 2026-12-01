@@ -130,8 +130,8 @@ fn origin_load_equality_retains_singleton_index_bounds() {
         Box::new(right_pointer),
         crate::kernel::LoadKind::Int32,
     );
-    let lower = OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone());
-    let upper = OldConditionTerm::signed_less_than(index, OldMachineTerm::constant(1));
+    let lower = StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone());
+    let upper = StoredConditionTerm::signed_less_than(index, OldMachineTerm::constant(1));
     let assumptions = PureFactContext::new()
         .assume_condition_field(lower, true)
         .assume_condition_field(upper, true);
@@ -535,8 +535,8 @@ fn retained_common_base_store_hop_uses_a_stated_endpoint_order() {
     let write_index = OldMachineTerm::Variable(Variable(110));
     let middle = OldMachineTerm::Variable(Variable(111));
     let read_index = OldMachineTerm::Variable(Variable(112));
-    let first = OldConditionTerm::signed_less_than(write_index.clone(), middle.clone());
-    let second = OldConditionTerm::signed_less_equal(middle, read_index.clone());
+    let first = StoredConditionTerm::signed_less_than(write_index.clone(), middle.clone());
+    let second = StoredConditionTerm::signed_less_equal(middle, read_index.clone());
     let assumptions = PureFactContext::new()
         .assume_condition_field(first.clone(), true)
         .assume_condition_field(second.clone(), true);
@@ -556,7 +556,7 @@ fn retained_common_base_store_hop_uses_a_stated_endpoint_order() {
         .is_none(),
         "byte-gap checking does not derive the endpoint order"
     );
-    let endpoint = OldConditionTerm::signed_less_than(write_index.clone(), read_index.clone());
+    let endpoint = StoredConditionTerm::signed_less_than(write_index.clone(), read_index.clone());
     let assumptions = assumptions.assume_condition_field(endpoint.clone(), true);
     let evidence = memory_load_equality_evidence_at(
         &crate::kernel::intern_memory_ref(&after),
@@ -844,12 +844,12 @@ fn separated_range_store_hop_retains_symbolic_membership_bounds() {
     let write_index = OldMachineTerm::Variable(Variable(122));
     let load_index = OldMachineTerm::Variable(Variable(123));
     let zero_le_write =
-        OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), write_index.clone());
+        StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), write_index.clone());
     let write_lt_three =
-        OldConditionTerm::signed_less_than(write_index.clone(), OldMachineTerm::constant(3));
+        StoredConditionTerm::signed_less_than(write_index.clone(), OldMachineTerm::constant(3));
     let zero_le_load =
-        OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), load_index.clone());
-    let load_lt_write_successor = OldConditionTerm::signed_less_than(
+        StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), load_index.clone());
+    let load_lt_write_successor = StoredConditionTerm::signed_less_than(
         load_index.clone(),
         OldMachineTerm::add(write_index.clone(), OldMachineTerm::constant(1)),
     );
@@ -1528,7 +1528,8 @@ fn call_havoc_retains_exact_separation_and_positive_offset_steps() {
         left: Box::new(Resource::Memory(memory_range(owner.clone(), 0, 4))),
         right: Box::new(Resource::Memory(memory_range(data.clone(), 0, 16))),
     };
-    let lower_bound = OldConditionTerm::signed_less_equal(OldMachineTerm::constant(1), len.clone());
+    let lower_bound =
+        StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(1), len.clone());
     let assumptions = PureFactContext::new()
         .assume_proposition(separation.clone())
         .assume_condition_field(lower_bound.clone(), true);
@@ -1662,11 +1663,14 @@ fn loadable_bound_check_bridges_len_forms_across_block_and_prune_edges() {
             wide: false,
         })
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), len_at_entry.clone()),
+            StoredConditionTerm::signed_less_equal(
+                OldMachineTerm::constant(0),
+                len_at_entry.clone(),
+            ),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(len_at_entry, OldMachineTerm::constant(8)),
+            StoredConditionTerm::signed_less_than(len_at_entry, OldMachineTerm::constant(8)),
             true,
         );
 
@@ -2027,7 +2031,7 @@ fn a_symbolic_store_requires_the_current_paths_separation_order() {
     // its load, which only a crossed store edge keeps at the base state.
     let base = SymbolicMemory::new().with_block("arg-memory", 64);
     let ordered = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::signed_less_than(index.clone(), length.clone()),
+        StoredConditionTerm::signed_less_than(index.clone(), length.clone()),
         true,
     );
 
@@ -2077,11 +2081,11 @@ fn direct_strict_order_is_an_indexed_lookup() {
     let c = OldMachineTerm::Variable(Variable(91_103));
     let context = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(a.clone(), b.clone()),
+            StoredConditionTerm::signed_less_than(a.clone(), b.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(b.clone(), c.clone()),
+            StoredConditionTerm::signed_less_equal(b.clone(), c.clone()),
             true,
         );
     assert!(context.direct_strict_order_recorded(&a, &b));

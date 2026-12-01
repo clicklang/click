@@ -10,7 +10,7 @@ fn rust_shifts_are_fact_stable_and_do_not_scan_ambient_facts() {
         let mut base = PureFactContext::new();
         for index in 0..size {
             base = base.assume_condition_field(
-                OldConditionTerm::signed_less_than(
+                StoredConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(700_000 + index)),
                     1000u32.into(),
                 ),

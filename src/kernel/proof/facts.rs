@@ -3793,7 +3793,7 @@ mod integer_equality_fact_index_tests {
             right: Box::new(range("b")),
         };
         let bound = Proposition::condition_is(
-            OldConditionTerm::signed_less_equal(
+            StoredConditionTerm::signed_less_equal(
                 OldMachineTerm::constant(0),
                 OldMachineTerm::Variable(Variable(210_000)),
             ),
@@ -5071,7 +5071,7 @@ mod quantified_conjunct_projection_tests {
     }
     fn at_most(var: u64, bound: u32) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::signed_less_equal(
+            StoredConditionTerm::signed_less_equal(
                 OldMachineTerm::Variable(Variable(var)),
                 OldMachineTerm::constant(bound),
             ),

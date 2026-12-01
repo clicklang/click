@@ -283,7 +283,7 @@ mod tests {
         let first = bound(xy.clone(), 7);
         let second = bound(product(xy.clone(), variable(994702)), 8);
         let third = bound(product(xy.clone(), xy), 9);
-        let native = OldConditionTerm::signed_less_equal(
+        let native = StoredConditionTerm::signed_less_equal(
             OldMachineTerm::Variable(Variable(994700)),
             OldMachineTerm::constant(10),
         );
@@ -355,7 +355,7 @@ mod tests {
     fn selected_premises_preserve_the_admitted_condition_handle() {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = Variable(994799);
-        let condition = OldConditionTerm::signed_less_equal(
+        let condition = StoredConditionTerm::signed_less_equal(
             OldMachineTerm::Variable(variable),
             OldMachineTerm::constant(10),
         );

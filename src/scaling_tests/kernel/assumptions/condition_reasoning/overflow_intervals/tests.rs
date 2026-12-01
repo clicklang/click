@@ -14,11 +14,11 @@ fn equal_value_interval_queries_scale_with_delta_and_skip_unrelated_facts() {
             let root = OldMachineTerm::Variable(Variable(200_000 + size * 10));
             let mut facts = PureFactContext::new()
                 .assume_condition_field(
-                    OldConditionTerm::signed_greater_equal(root.clone(), 0u32.into()),
+                    StoredConditionTerm::signed_greater_equal(root.clone(), 0u32.into()),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(root.clone(), 100u32.into()),
+                    StoredConditionTerm::signed_less_equal(root.clone(), 100u32.into()),
                     true,
                 );
             PureFactContext::reset_signed_interval_fallback_fact_visits();
@@ -27,7 +27,7 @@ fn equal_value_interval_queries_scale_with_delta_and_skip_unrelated_facts() {
                 let unrelated = OldMachineTerm::Variable(Variable(400_000 + size * 10 + index));
                 facts = facts
                     .assume_condition_field(
-                        OldConditionTerm::signed_less_equal(unrelated, 1000u32.into()),
+                        StoredConditionTerm::signed_less_equal(unrelated, 1000u32.into()),
                         true,
                     )
                     .assume_condition_field(
@@ -57,25 +57,25 @@ fn order_chain_interval_requires_explicit_endpoint_bound() {
             let a = OldMachineTerm::Variable(Variable(97_000 + 2 * index));
             let b = OldMachineTerm::Variable(Variable(97_001 + 2 * index));
             assumptions = assumptions
-                .assume_condition_field(OldConditionTerm::signed_less_equal(a, b.clone()), true)
+                .assume_condition_field(StoredConditionTerm::signed_less_equal(a, b.clone()), true)
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_than(b, OldMachineTerm::constant(50)),
+                    StoredConditionTerm::signed_less_than(b, OldMachineTerm::constant(50)),
                     true,
                 );
         }
         let link = |index: u64| OldMachineTerm::Variable(Variable(98_000 + index));
         assumptions = assumptions.assume_condition_field(
-            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), link(0)),
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), link(0)),
             true,
         );
         for index in 0..length {
             assumptions = assumptions.assume_condition_field(
-                OldConditionTerm::signed_less_equal(link(index), link(index + 1)),
+                StoredConditionTerm::signed_less_equal(link(index), link(index + 1)),
                 true,
             );
         }
         assumptions = assumptions.assume_condition_field(
-            OldConditionTerm::signed_less_than(link(length), OldMachineTerm::constant(1000)),
+            StoredConditionTerm::signed_less_than(link(length), OldMachineTerm::constant(1000)),
             true,
         );
         (assumptions, link(0))
@@ -87,7 +87,7 @@ fn order_chain_interval_requires_explicit_endpoint_bound() {
         });
         assert_eq!(bound, Some((0, i64::from(i32::MAX))));
         let explicit = assumptions.assume_condition_field(
-            OldConditionTerm::signed_less_than(start.clone(), OldMachineTerm::constant(1000)),
+            StoredConditionTerm::signed_less_than(start.clone(), OldMachineTerm::constant(1000)),
             true,
         );
         let (bound, explicit_work) =
@@ -646,11 +646,11 @@ fn signed_ranges_keep_shared_prefixes_and_memoize_refusals() {
             let x = OldMachineTerm::Variable(Variable(994601));
             let mut facts = PureFactContext::new()
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), x.clone()),
+                    StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), x.clone()),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(x.clone(), OldMachineTerm::constant(1)),
+                    StoredConditionTerm::signed_less_equal(x.clone(), OldMachineTerm::constant(1)),
                     true,
                 );
             for i in 0..ambient {

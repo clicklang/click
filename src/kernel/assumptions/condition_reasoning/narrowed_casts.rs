@@ -89,7 +89,7 @@ pub(in crate::kernel) fn narrowed_cast_identity(
             }
             .into()
         } else {
-            OldConditionTerm::signed_greater_equal(v.clone(), word(b))
+            StoredConditionTerm::signed_greater_equal(v.clone(), word(b))
         }
     };
     let signed_le = |v: &OldMachineTerm, b: i64| {
@@ -102,7 +102,7 @@ pub(in crate::kernel) fn narrowed_cast_identity(
             }
             .into()
         } else {
-            OldConditionTerm::signed_less_equal(v.clone(), word(b))
+            StoredConditionTerm::signed_less_equal(v.clone(), word(b))
         }
     };
     let unsigned_le = |v: &OldMachineTerm, b: i64| match v.as_const() {
@@ -405,11 +405,11 @@ mod tests {
         );
         let is_x = OldConditionTerm::equal(byte.clone(), x.clone());
         let at_least_zero =
-            OldConditionTerm::signed_greater_equal(x.clone(), OldMachineTerm::constant(0));
+            StoredConditionTerm::signed_greater_equal(x.clone(), OldMachineTerm::constant(0));
         let at_most_255 =
-            OldConditionTerm::signed_less_equal(x.clone(), OldMachineTerm::constant(255));
+            StoredConditionTerm::signed_less_equal(x.clone(), OldMachineTerm::constant(255));
         let at_most_256 =
-            OldConditionTerm::signed_less_equal(x.clone(), OldMachineTerm::constant(256));
+            StoredConditionTerm::signed_less_equal(x.clone(), OldMachineTerm::constant(256));
         let bounded = PureFactContext::new()
             .assume_condition_field(at_least_zero.clone(), true)
             .assume_condition_field(at_most_255, true);
@@ -466,11 +466,14 @@ mod tests {
         let bounded = |upper: u32| {
             PureFactContext::new()
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), y.clone()),
+                    StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), y.clone()),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(y.clone(), OldMachineTerm::constant(upper)),
+                    StoredConditionTerm::signed_less_equal(
+                        y.clone(),
+                        OldMachineTerm::constant(upper),
+                    ),
                     true,
                 )
                 .assume_condition_field(OldConditionTerm::equal(result.clone(), byte.clone()), true)
@@ -521,14 +524,14 @@ mod tests {
         let within = |lower: i32, upper: i32| {
             PureFactContext::new()
                 .assume_condition_field(
-                    OldConditionTerm::signed_greater_equal(
+                    StoredConditionTerm::signed_greater_equal(
                         x.clone(),
                         OldMachineTerm::constant(lower as u32),
                     ),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(
+                    StoredConditionTerm::signed_less_equal(
                         x.clone(),
                         OldMachineTerm::constant(upper as u32),
                     ),
@@ -554,11 +557,12 @@ mod tests {
             OldMachineTerm::machine_integer_cast(Ty::Int32, Ty::Int16, x.clone()),
         );
         let goal = Proposition::condition_is(OldConditionTerm::equal(short, x.clone()), true);
-        let lower = OldConditionTerm::signed_greater_equal(
+        let lower = StoredConditionTerm::signed_greater_equal(
             x.clone(),
             OldMachineTerm::constant(-32768i32 as u32),
         );
-        let upper = OldConditionTerm::signed_less_equal(x.clone(), OldMachineTerm::constant(32767));
+        let upper =
+            StoredConditionTerm::signed_less_equal(x.clone(), OldMachineTerm::constant(32767));
         let guards = crate::kernel::proof::term_rewrite::TermRewrite::conditional_guards(&goal);
         assert!(guards.contains(&lower) && guards.contains(&upper));
         let rewrite = |conditions: &std::collections::HashMap<OldConditionTerm, bool>| {

@@ -206,11 +206,11 @@ fn retained_tag_side_facts_use_exact_bounds_without_changing_the_word() {
     let bounded = empty
         .clone()
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), tag.clone()),
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), tag.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(tag.clone(), OldMachineTerm::constant(1)),
+            StoredConditionTerm::signed_less_equal(tag.clone(), OldMachineTerm::constant(1)),
             true,
         );
     let clear = empty.clone().assume_condition_field(

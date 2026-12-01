@@ -8,7 +8,7 @@ fn certified_fact_merge_work(
     let prefix: ExecutionFacts = (0..prefix_size)
         .map(|i| {
             ExecutionPureFact::new(Proposition::condition_is(
-                OldConditionTerm::signed_less_equal(
+                StoredConditionTerm::signed_less_equal(
                     OldMachineTerm::Variable(Variable(if related {
                         1025100
                     } else {

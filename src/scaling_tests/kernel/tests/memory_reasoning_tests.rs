@@ -591,7 +591,7 @@ fn bounded_unsigned_native_indices_project_only_with_full_width_evidence() {
     assert_eq!(project(&bounded), None);
     let equal_only = PureFactContext::new().assume_condition_field(equality.clone(), true);
     assert_eq!(project(&equal_only), None);
-    let low_bound = OldConditionTerm::signed_less_equal(
+    let low_bound = StoredConditionTerm::signed_less_equal(
         projected.clone(),
         OldMachineTerm::constant(1_073_741_822),
     );

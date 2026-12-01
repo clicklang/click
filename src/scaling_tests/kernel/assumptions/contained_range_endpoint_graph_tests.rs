@@ -39,11 +39,11 @@ fn recorded_order_fact_graph_matches_scale_without_fact_index() {
         let upper = variable(9_330_011);
         let mut context = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(endpoint(0), upper.clone()),
+                StoredConditionTerm::signed_less_equal(endpoint(0), upper.clone()),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_than(lower.clone(), endpoint(0)),
+                StoredConditionTerm::signed_less_than(lower.clone(), endpoint(0)),
                 true,
             );
         for index in 0..size {
@@ -127,8 +127,8 @@ fn retained_memory_bound_sources_keep_written_direction_and_branch_isolation() {
     let _session = crate::kernel::VerificationSession::enter();
     let lower = endpoint(9_331_101);
     let upper = variable(9_331_102);
-    let reversed = OldConditionTerm::signed_greater_equal(upper.clone(), lower.clone());
-    let source = OldConditionTerm::signed_less_than(lower.clone(), upper.clone());
+    let reversed = StoredConditionTerm::signed_greater_equal(upper.clone(), lower.clone());
+    let source = StoredConditionTerm::signed_less_than(lower.clone(), upper.clone());
     let parent = PureFactContext::new().assume_condition_field(reversed, true);
     assert!(
         recorded_less_equal_candidates(&lower, &upper, &parent)

@@ -910,7 +910,7 @@ mod tests {
         let lower = OldMachineTerm::Variable(Variable(998_302));
         let upper = OldMachineTerm::Variable(Variable(998_303));
         let equal = OldConditionTerm::equal(named.clone(), lower.clone());
-        let bound = OldConditionTerm::signed_less_than(lower.clone(), upper.clone());
+        let bound = StoredConditionTerm::signed_less_than(lower.clone(), upper.clone());
         for facts in [
             [equal.clone(), bound.clone()],
             [bound.clone(), equal.clone()],
@@ -921,14 +921,17 @@ mod tests {
             }
             for index in [named.clone(), read.clone()] {
                 assert_eq!(
-                    graph.decide_stored(&OldConditionTerm::signed_less_equal(
+                    graph.decide_stored(&StoredConditionTerm::signed_less_equal(
                         lower.clone(),
                         index.clone()
                     )),
                     Some(true)
                 );
                 assert_eq!(
-                    graph.decide_stored(&OldConditionTerm::signed_less_than(index, upper.clone())),
+                    graph.decide_stored(&StoredConditionTerm::signed_less_than(
+                        index,
+                        upper.clone()
+                    )),
                     Some(true)
                 );
             }
@@ -949,11 +952,11 @@ mod tests {
                 LoadKind::Int32,
             );
             assert_eq!(
-                graph.decide_stored(&OldConditionTerm::signed_less_than(other, upper.clone())),
+                graph.decide_stored(&StoredConditionTerm::signed_less_than(other, upper.clone())),
                 None
             );
             assert_eq!(
-                graph.decide_stored(&OldConditionTerm::signed_less_than(
+                graph.decide_stored(&StoredConditionTerm::signed_less_than(
                     read.clone(),
                     lower.clone()
                 )),
@@ -1052,11 +1055,11 @@ mod tests {
         let x = OldMachineTerm::Variable(Variable(997811));
         let mut graph = DifferenceGraph::new();
         graph.assume_stored_condition(
-            &OldConditionTerm::signed_less_equal(2.into(), x.clone()),
+            &StoredConditionTerm::signed_less_equal(2.into(), x.clone()),
             true,
         );
         graph.assume_stored_condition(
-            &OldConditionTerm::signed_less_equal(x.clone(), 4.into()),
+            &StoredConditionTerm::signed_less_equal(x.clone(), 4.into()),
             true,
         );
         let mut cases = Vec::new();

@@ -770,7 +770,7 @@ mod tests {
         for format in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
             let opaque = OldMachineTerm::bool_cast_stored(
                 format,
-                OldConditionTerm::signed_less_than(
+                StoredConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(990020)),
                     OldMachineTerm::constant(0),
                 ),

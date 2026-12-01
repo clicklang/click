@@ -295,19 +295,19 @@ fn split_formation_fixture() -> (
     let i = OldMachineTerm::Variable(Variable(930_603));
     let facts = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(0u32.into(), from.clone()),
+            StoredConditionTerm::signed_less_than(0u32.into(), from.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(from.clone(), i.clone()),
+            StoredConditionTerm::signed_less_equal(from.clone(), i.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(i.clone(), to.clone()),
+            StoredConditionTerm::signed_less_than(i.clone(), to.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(to.clone(), 8u32.into()),
+            StoredConditionTerm::signed_less_equal(to.clone(), 8u32.into()),
             true,
         );
     let position = p.address().offset_by_elements(i, 4);

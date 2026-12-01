@@ -63,11 +63,11 @@ fn check_changing_context_prefixes(bounded: bool) {
         if bounded {
             let base = OldMachineTerm::Variable(Variable(998301));
             graph.assume_stored_condition(
-                &OldConditionTerm::signed_less_equal(0u32.into(), base.clone()),
+                &StoredConditionTerm::signed_less_equal(0u32.into(), base.clone()),
                 true,
             );
             graph.assume_stored_condition(
-                &OldConditionTerm::signed_less_equal(base, 10u32.into()),
+                &StoredConditionTerm::signed_less_equal(base, 10u32.into()),
                 true,
             );
         }

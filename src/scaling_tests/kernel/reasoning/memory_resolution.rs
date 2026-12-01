@@ -440,11 +440,11 @@ fn a_byte_product_comparison_ignores_unrelated_bounded_indices() {
         let bounds = |context: PureFactContext, id| {
             context
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), scalar(id)),
+                    StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), scalar(id)),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_than(scalar(id), OldMachineTerm::constant(4)),
+                    StoredConditionTerm::signed_less_than(scalar(id), OldMachineTerm::constant(4)),
                     true,
                 )
         };

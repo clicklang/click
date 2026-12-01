@@ -206,14 +206,14 @@ fn arithmetic_evaluation_domains_do_not_force_unrelated_stated_facts() {
             if mode == 1 {
                 context = context
                     .assume_condition_field(
-                        OldConditionTerm::signed_less_equal(
+                        StoredConditionTerm::signed_less_equal(
                             OldMachineTerm::constant(0),
                             index.clone(),
                         ),
                         true,
                     )
                     .assume_condition_field(
-                        OldConditionTerm::signed_less_equal(
+                        StoredConditionTerm::signed_less_equal(
                             index.clone(),
                             OldMachineTerm::constant(64),
                         ),

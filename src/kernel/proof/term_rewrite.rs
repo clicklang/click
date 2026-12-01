@@ -1627,25 +1627,25 @@ pub(in crate::kernel::proof) fn folded_machine_condition(
             relation: CompareRelation::LessThan,
             left,
             right,
-        } => OldConditionTerm::signed_less_than(*left, *right),
+        } => StoredConditionTerm::signed_less_than(*left, *right),
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int32,
             relation: CompareRelation::LessEqual,
             left,
             right,
-        } => OldConditionTerm::signed_less_equal(*left, *right),
+        } => StoredConditionTerm::signed_less_equal(*left, *right),
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int32,
             relation: CompareRelation::GreaterThan,
             left,
             right,
-        } => OldConditionTerm::signed_greater_than(*left, *right),
+        } => StoredConditionTerm::signed_greater_than(*left, *right),
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int32,
             relation: CompareRelation::GreaterEqual,
             left,
             right,
-        } => OldConditionTerm::signed_greater_equal(*left, *right),
+        } => StoredConditionTerm::signed_greater_equal(*left, *right),
         condition => StoredConditionTerm::from_native_input(condition),
     }
 }

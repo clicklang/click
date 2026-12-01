@@ -89,7 +89,7 @@ fn uint64_truncation_certificates_require_full_width_bounds() {
         true,
     );
     let goal = Proposition::condition_is(
-        OldConditionTerm::signed_less_than(low_i.clone(), low_n.clone()),
+        StoredConditionTerm::signed_less_than(low_i.clone(), low_n.clone()),
         true,
     );
     let mut samples = Vec::new();
@@ -144,8 +144,8 @@ fn uint64_truncation_certificates_require_full_width_bounds() {
     );
     let facts = crate::kernel::proof::PureFactStore::from_ordered(std::slice::from_ref(&bound));
     for goal in [
-        OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), low_i.clone()),
-        OldConditionTerm::signed_less_equal(low_i, OldMachineTerm::constant(1000)),
+        StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), low_i.clone()),
+        StoredConditionTerm::signed_less_equal(low_i, OldMachineTerm::constant(1000)),
     ] {
         // Lower-bound certificates need the explicit signed-range guard.
         let signed_bound = Proposition::condition_is(

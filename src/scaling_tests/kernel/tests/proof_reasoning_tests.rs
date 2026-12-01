@@ -16,11 +16,14 @@ fn nested_solve_derivations_keep_rule_temporaries_off_the_recursive_stack() {
                 let variable = Variable(98_000);
                 let value = OldMachineTerm::Variable(variable);
                 let positive = Proposition::condition_is(
-                    OldConditionTerm::signed_less_than(OldMachineTerm::constant(0), value.clone()),
+                    StoredConditionTerm::signed_less_than(
+                        OldMachineTerm::constant(0),
+                        value.clone(),
+                    ),
                     true,
                 );
                 let nonnegative = Proposition::condition_is(
-                    OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), value),
+                    StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), value),
                     true,
                 );
                 // Keep real quantified/atomic work below the connective spine.
@@ -270,7 +273,7 @@ fn exact_contradiction_lookup_scales_near_linearly() {
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_than(contradiction_left, contradiction_right),
+                    StoredConditionTerm::signed_less_than(contradiction_left, contradiction_right),
                     true,
                 );
             let (inconsistent, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -299,7 +302,7 @@ fn known_scalar_queries_have_bounded_work_beside_growing_classes() {
             context =
                 context.assume_condition_field(OldConditionTerm::equal(var(i), var(i + 1)), true);
             context = context.assume_condition_field(
-                OldConditionTerm::signed_less_than(
+                StoredConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(992_000 + i)),
                     OldMachineTerm::constant(i as u32),
                 ),
@@ -343,7 +346,7 @@ fn exact_signed_constant_is_a_keyed_lookup_among_unrelated_facts() {
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_than(pinned.clone(), other.clone()),
+                    StoredConditionTerm::signed_less_than(pinned.clone(), other.clone()),
                     true,
                 )
                 .assume_condition_field(OldConditionTerm::equal(unpinned.clone(), other), false);
@@ -400,7 +403,7 @@ fn increment_upper_bound_direct_lookup_ignores_unrelated_order_facts() {
             let mut assumptions = PureFactContext::new();
             for index in 0..size {
                 assumptions = assumptions.assume_condition_field(
-                    OldConditionTerm::signed_less_than(
+                    StoredConditionTerm::signed_less_than(
                         OldMachineTerm::Variable(Variable(207_300 + index as u64)),
                         OldMachineTerm::Variable(Variable(207_400 + index as u64)),
                     ),
@@ -408,7 +411,7 @@ fn increment_upper_bound_direct_lookup_ignores_unrelated_order_facts() {
                 );
             }
             assumptions = assumptions.assume_condition_field(
-                OldConditionTerm::signed_less_than(value.clone(), upper.clone()),
+                StoredConditionTerm::signed_less_than(value.clone(), upper.clone()),
                 true,
             );
             // Measure the direct rule, not construction or other atomic arms.
@@ -441,7 +444,7 @@ fn structured_obligation_emission_scales_flat_in_unrelated_facts() {
             let mut assumptions = PureFactContext::new();
             for index in 0..size {
                 assumptions = assumptions.assume_condition_field(
-                    OldConditionTerm::signed_less_equal(
+                    StoredConditionTerm::signed_less_equal(
                         OldMachineTerm::Variable(Variable(96_100 + index as u64)),
                         OldMachineTerm::constant(1_000),
                     ),
@@ -450,14 +453,14 @@ fn structured_obligation_emission_scales_flat_in_unrelated_facts() {
             }
             let structured = Proposition::Implies(
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::signed_less_than(
+                    StoredConditionTerm::signed_less_than(
                         OldMachineTerm::Variable(Variable(96_001)),
                         OldMachineTerm::constant(10),
                     ),
                     true,
                 )),
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::signed_less_than(
+                    StoredConditionTerm::signed_less_than(
                         OldMachineTerm::Variable(Variable(96_002)),
                         OldMachineTerm::constant(10),
                     ),
@@ -495,12 +498,12 @@ fn order_path_decision_scales_flat_in_unrelated_propositions() {
             let c = OldMachineTerm::Variable(Variable(97_103));
             let mut assumptions = PureFactContext::new()
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(a.clone(), b.clone()),
+                    StoredConditionTerm::signed_less_equal(a.clone(), b.clone()),
                     true,
                 )
-                .assume_condition_field(OldConditionTerm::signed_less_equal(b, c.clone()), true);
+                .assume_condition_field(StoredConditionTerm::signed_less_equal(b, c.clone()), true);
             for index in 0..size {
-                let guard = OldConditionTerm::signed_less_than(
+                let guard = StoredConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(97_200 + index as u64)),
                     OldMachineTerm::constant(10),
                 );
@@ -509,7 +512,7 @@ fn order_path_decision_scales_flat_in_unrelated_propositions() {
                     .assume_proposition(Proposition::Implies(
                         Box::new(Proposition::condition_is(guard, true)),
                         Box::new(Proposition::condition_is(
-                            OldConditionTerm::signed_less_equal(
+                            StoredConditionTerm::signed_less_equal(
                                 OldMachineTerm::Variable(Variable(97_400 + index as u64)),
                                 OldMachineTerm::Variable(Variable(97_600 + index as u64)),
                             ),
@@ -517,7 +520,8 @@ fn order_path_decision_scales_flat_in_unrelated_propositions() {
                         )),
                     ));
             }
-            let goal = Proposition::condition_is(OldConditionTerm::signed_less_equal(a, c), true);
+            let goal =
+                Proposition::condition_is(StoredConditionTerm::signed_less_equal(a, c), true);
             let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
                 crate::kernel::search::ProofSearch::proves(&(assumptions), &goal)
             });
@@ -703,7 +707,7 @@ fn consistent_order_context_scales_near_linearly() {
             let mut assumptions = PureFactContext::new();
             for index in 0..size {
                 assumptions = assumptions.assume_condition_field(
-                    OldConditionTerm::signed_less_than(
+                    StoredConditionTerm::signed_less_than(
                         OldMachineTerm::Variable(Variable(95_000 + index as u64)),
                         OldMachineTerm::Variable(Variable(96_000 + index as u64)),
                     ),
@@ -739,7 +743,7 @@ fn fixed_overflow_decision_scales_near_linearly_with_unrelated_order_facts() {
             let mut assumptions = PureFactContext::new();
             for index in 0..size {
                 assumptions = assumptions.assume_condition_field(
-                    OldConditionTerm::signed_less_equal(
+                    StoredConditionTerm::signed_less_equal(
                         OldMachineTerm::Variable(Variable(94_100 + index as u64)),
                         OldMachineTerm::constant(1_000),
                     ),
@@ -749,14 +753,17 @@ fn fixed_overflow_decision_scales_near_linearly_with_unrelated_order_facts() {
             for term in [x.clone(), y.clone()] {
                 assumptions = assumptions
                     .assume_condition_field(
-                        OldConditionTerm::signed_greater_equal(
+                        StoredConditionTerm::signed_greater_equal(
                             term.clone(),
                             OldMachineTerm::constant(0),
                         ),
                         true,
                     )
                     .assume_condition_field(
-                        OldConditionTerm::signed_less_equal(term, OldMachineTerm::constant(1_000)),
+                        StoredConditionTerm::signed_less_equal(
+                            term,
+                            OldMachineTerm::constant(1_000),
+                        ),
                         true,
                     );
             }
@@ -786,11 +793,14 @@ fn increment_chain_add_work_does_not_grow_with_earlier_increments() {
     let base = OldMachineTerm::Variable(Variable(95_001));
     let bounded = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_greater_equal(base.clone(), OldMachineTerm::constant(0)),
+            StoredConditionTerm::signed_greater_equal(base.clone(), OldMachineTerm::constant(0)),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(base.clone(), OldMachineTerm::constant(1_000_000)),
+            StoredConditionTerm::signed_less_equal(
+                base.clone(),
+                OldMachineTerm::constant(1_000_000),
+            ),
             true,
         );
     let state = ExecutionState::new();
@@ -861,14 +871,14 @@ fn quantified_fact_query_scales_near_linearly_with_unrelated_quantified_facts() 
                 Proposition::Implies(
                     Box::new(Proposition::And(
                         Box::new(Proposition::condition_is(
-                            OldConditionTerm::signed_less_equal(
+                            StoredConditionTerm::signed_less_equal(
                                 OldMachineTerm::constant(0),
                                 OldMachineTerm::Variable(fact_index),
                             ),
                             true,
                         )),
                         Box::new(Proposition::condition_is(
-                            OldConditionTerm::signed_less_than(
+                            StoredConditionTerm::signed_less_than(
                                 OldMachineTerm::Variable(fact_index),
                                 length.clone(),
                             ),
@@ -901,7 +911,7 @@ fn quantified_fact_query_scales_near_linearly_with_unrelated_quantified_facts() 
                     unrelated_index,
                     Proposition::Implies(
                         Box::new(Proposition::condition_is(
-                            OldConditionTerm::signed_less_equal(
+                            StoredConditionTerm::signed_less_equal(
                                 OldMachineTerm::constant(0),
                                 OldMachineTerm::Variable(unrelated_index),
                             ),
@@ -925,14 +935,14 @@ fn quantified_fact_query_scales_near_linearly_with_unrelated_quantified_facts() 
             }
             assumptions = assumptions
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(
+                    StoredConditionTerm::signed_less_equal(
                         OldMachineTerm::constant(0),
                         OldMachineTerm::Variable(target_index),
                     ),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_than(
+                    StoredConditionTerm::signed_less_than(
                         OldMachineTerm::Variable(target_index),
                         length,
                     ),
@@ -971,7 +981,7 @@ fn long_order_path_decision_scales_near_linearly_with_path_length() {
             let mut assumptions = PureFactContext::new();
             for index in 0..size {
                 assumptions = assumptions.assume_condition_field(
-                    OldConditionTerm::signed_less_than(
+                    StoredConditionTerm::signed_less_than(
                         OldMachineTerm::Variable(Variable(96_000 + index as u64)),
                         OldMachineTerm::Variable(Variable(96_001 + index as u64)),
                     ),
@@ -980,7 +990,7 @@ fn long_order_path_decision_scales_near_linearly_with_path_length() {
             }
             let (decision, work) = crate::instrumentation::measure_deterministic_work(|| {
                 assumptions.decide_boolean_operand(
-                    OldConditionTerm::signed_less_than(
+                    StoredConditionTerm::signed_less_than(
                         OldMachineTerm::Variable(Variable(96_000)),
                         OldMachineTerm::Variable(Variable(96_000 + size as u64)),
                     )
@@ -1021,7 +1031,7 @@ fn theory_capable_order_endpoints_scale_near_linearly() {
                     crate::kernel::LoadKind::Int32,
                 );
                 assumptions = assumptions.assume_condition_field(
-                    OldConditionTerm::signed_less_than(
+                    StoredConditionTerm::signed_less_than(
                         load,
                         OldMachineTerm::constant(index as u32),
                     ),
@@ -1061,7 +1071,7 @@ fn direct_constant_lookup_ignores_unrelated_condition_facts() {
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(var(200_000 + index), 4u32.into()),
+                    StoredConditionTerm::signed_less_equal(var(200_000 + index), 4u32.into()),
                     true,
                 );
         }
@@ -1164,7 +1174,7 @@ fn guarded_implication_lookup_is_keyed_by_consequent_operands() {
         );
         let bound = |value: u32| {
             Proposition::condition_is(
-                OldConditionTerm::signed_less_than(
+                StoredConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(97_900)),
                     OldMachineTerm::constant(value),
                 ),
@@ -1981,7 +1991,7 @@ fn related_order_chain(n: usize) -> (PureFactContext, Vec<(StoredConditionTerm, 
     let mut facts = PureFactContext::new();
     for index in 0..n {
         facts = facts.assume_condition_field(
-            OldConditionTerm::signed_less_than(
+            StoredConditionTerm::signed_less_than(
                 related_variable(index),
                 related_variable(index + 1),
             ),
@@ -1999,14 +2009,14 @@ fn related_order_chain(n: usize) -> (PureFactContext, Vec<(StoredConditionTerm, 
     let reversed = (n <= crate::kernel::difference_graph::EDGE_LIMIT).then_some(false);
     let queries = vec![
         (
-            OldConditionTerm::signed_less_than(first.clone(), last.clone()),
+            StoredConditionTerm::signed_less_than(first.clone(), last.clone()),
             Some(true),
         ),
         (
-            OldConditionTerm::signed_less_than(last.clone(), first),
+            StoredConditionTerm::signed_less_than(last.clone(), first),
             reversed,
         ),
-        (OldConditionTerm::signed_less_than(last, other), None),
+        (StoredConditionTerm::signed_less_than(last, other), None),
     ];
     (facts, queries)
 }
@@ -2018,7 +2028,7 @@ fn related_order_cycle(n: usize) -> (PureFactContext, Vec<(StoredConditionTerm, 
     for index in 0..=n {
         let next = if index == n { 0 } else { index + 1 };
         facts = facts.assume_condition_field(
-            OldConditionTerm::signed_less_equal(related_variable(index), related_variable(next)),
+            StoredConditionTerm::signed_less_equal(related_variable(index), related_variable(next)),
             true,
         );
     }
@@ -2029,14 +2039,14 @@ fn related_order_cycle(n: usize) -> (PureFactContext, Vec<(StoredConditionTerm, 
     );
     let queries = vec![
         (
-            OldConditionTerm::signed_less_equal(last.clone(), first.clone()),
+            StoredConditionTerm::signed_less_equal(last.clone(), first.clone()),
             Some(true),
         ),
         (
-            OldConditionTerm::signed_less_than(first, last.clone()),
+            StoredConditionTerm::signed_less_than(first, last.clone()),
             Some(false),
         ),
-        (OldConditionTerm::signed_less_than(last, other), None),
+        (StoredConditionTerm::signed_less_than(last, other), None),
     ];
     (facts, queries)
 }
@@ -2063,18 +2073,18 @@ fn related_equality_classes(
         related_variable(10 + 2 * (n - 1)),
         related_variable(11 + 2 * (n - 1)),
     );
-    facts = facts.assume_condition_field(OldConditionTerm::signed_less_than(a, b), true);
+    facts = facts.assume_condition_field(StoredConditionTerm::signed_less_than(a, b), true);
     let other = related_variable(10 + 2 * n);
     let queries = vec![
         (
-            OldConditionTerm::signed_less_than(x.clone(), y.clone()),
+            StoredConditionTerm::signed_less_than(x.clone(), y.clone()),
             Some(true),
         ),
         (
-            OldConditionTerm::signed_less_equal(y.clone(), x.clone()),
+            StoredConditionTerm::signed_less_equal(y.clone(), x.clone()),
             Some(false),
         ),
-        (OldConditionTerm::signed_less_than(y, other), None),
+        (StoredConditionTerm::signed_less_than(y, other), None),
     ];
     (facts, queries)
 }
@@ -2090,7 +2100,7 @@ fn related_sum_order_chain(
     let mut facts = PureFactContext::new();
     for index in 0..n {
         facts = facts.assume_condition_field(
-            OldConditionTerm::signed_less_than(sum(index), sum(index + 1)),
+            StoredConditionTerm::signed_less_than(sum(index), sum(index + 1)),
             true,
         );
     }
@@ -2098,9 +2108,12 @@ fn related_sum_order_chain(
     // proved; past it the query is left undecided.
     let chained = (n <= crate::kernel::difference_graph::EDGE_LIMIT).then_some(true);
     let queries = vec![
-        (OldConditionTerm::signed_less_than(sum(0), sum(n)), chained),
         (
-            OldConditionTerm::signed_less_than(sum(0), related_variable(10_000)),
+            StoredConditionTerm::signed_less_than(sum(0), sum(n)),
+            chained,
+        ),
+        (
+            StoredConditionTerm::signed_less_than(sum(0), related_variable(10_000)),
             None,
         ),
     ];
@@ -2132,7 +2145,7 @@ fn related_disequal_classes(
     facts = facts.assume_condition_field(OldConditionTerm::equal(a, b), false);
     let queries = vec![
         (OldConditionTerm::equal(x.clone(), y.clone()), Some(false)),
-        (OldConditionTerm::signed_less_than(x, y), None),
+        (StoredConditionTerm::signed_less_than(x, y), None),
     ];
     (facts, queries)
 }
@@ -2206,15 +2219,15 @@ fn direct_compound_interval_ignores_unrelated_facts() {
     for size in [16u64, 64, 256] {
         let mut facts = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::signed_less_than(x.clone(), variable(1)),
+                StoredConditionTerm::signed_less_than(x.clone(), variable(1)),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(x.clone(), OldMachineTerm::constant(5)),
+                StoredConditionTerm::signed_less_equal(x.clone(), OldMachineTerm::constant(5)),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_greater_than(
+                StoredConditionTerm::signed_greater_than(
                     x.clone(),
                     OldMachineTerm::constant(i32::MIN as u32),
                 ),
@@ -2222,7 +2235,7 @@ fn direct_compound_interval_ignores_unrelated_facts() {
             );
         for index in 0..size {
             facts = facts.assume_condition_field(
-                OldConditionTerm::signed_less_than(
+                StoredConditionTerm::signed_less_than(
                     variable(100 + index),
                     OldMachineTerm::constant(1000),
                 ),

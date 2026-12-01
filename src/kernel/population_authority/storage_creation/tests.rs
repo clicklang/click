@@ -866,10 +866,7 @@ fn opaque_symbolic_batch_has_one_checked_exchange_and_current_custody() {
     // compose with unit exchanges, covered by the separate numerical test.
     let quantity = OldMachineTerm::Variable(Variable(940_120));
     let assumptions = PureFactContext::new().assume_condition_field(
-        crate::kernel::OldConditionTerm::signed_greater_equal(
-            quantity.clone(),
-            OldMachineTerm::constant(0),
-        ),
+        StoredConditionTerm::signed_greater_equal(quantity.clone(), OldMachineTerm::constant(0)),
         true,
     );
     let held = CreationEvents::new()
@@ -937,10 +934,7 @@ fn opaque_symbolic_batch_call_custody_roundtrips_independently_of_authority() {
     let description = member_description(AddressBase::ExternalArgument);
     let quantity = OldMachineTerm::Variable(Variable(940_130));
     let assumptions = PureFactContext::new().assume_condition_field(
-        crate::kernel::OldConditionTerm::signed_greater_equal(
-            quantity.clone(),
-            OldMachineTerm::constant(0),
-        ),
+        StoredConditionTerm::signed_greater_equal(quantity.clone(), OldMachineTerm::constant(0)),
         true,
     );
     let entry = CreationEvents::new()
@@ -1078,7 +1072,10 @@ fn opaque_symbolic_birth_returns_exact_batch_without_moving_framed_population() 
     let quantity = OldMachineTerm::Variable(Variable(940_133));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_greater_equal(quantity.clone(), OldMachineTerm::constant(0)),
+            StoredConditionTerm::signed_greater_equal(
+                quantity.clone(),
+                OldMachineTerm::constant(0),
+            ),
             true,
         )
         .assume_condition_field(
@@ -2271,10 +2268,7 @@ fn imported_symbolic_retirement_requires_spent_custody_and_global_zero() {
     let quantity = OldMachineTerm::Variable(Variable(980_210));
     let total = OldMachineTerm::Variable(Variable(980_211));
     let assumptions = PureFactContext::new().assume_condition_field(
-        crate::kernel::OldConditionTerm::signed_greater_equal(
-            quantity.clone(),
-            OldMachineTerm::constant(0),
-        ),
+        StoredConditionTerm::signed_greater_equal(quantity.clone(), OldMachineTerm::constant(0)),
         true,
     );
     let held = CreationEvents::new()
@@ -2895,7 +2889,7 @@ mod wildcard_scope_tests {
             .unwrap();
         let count = entry.observe_symbolic(&scope).unwrap().entry_count;
         let bounds = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::signed_greater_equal(
+            StoredConditionTerm::signed_greater_equal(
                 OldMachineTerm::constant(i32::MAX as u32 - 3),
                 count,
             ),
@@ -3013,7 +3007,7 @@ mod wildcard_scope_tests {
         assert!(birth(&entry, &member, &PureFactContext::new()).is_err());
         let counter = OldMachineTerm::Variable(Variable(960_720));
         let counter_bound = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::signed_less_than(
+            StoredConditionTerm::signed_less_than(
                 counter.clone(),
                 OldMachineTerm::constant(i32::MAX as u32),
             ),
@@ -3275,14 +3269,14 @@ mod wildcard_scope_tests {
         let quantity = OldMachineTerm::Variable(Variable::allocate_fresh().unwrap());
         let facts = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::signed_greater_equal(
+                StoredConditionTerm::signed_greater_equal(
                     quantity.clone(),
                     OldMachineTerm::constant(0),
                 ),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(
+                StoredConditionTerm::signed_less_equal(
                     quantity.clone(),
                     OldMachineTerm::constant(i32::MAX as u32),
                 ),
@@ -3351,10 +3345,7 @@ fn retired_symbolic_batch_receipt_survives_helper_return_without_live_rights() {
     let description = member_description(AddressBase::ExternalArgument);
     let quantity = OldMachineTerm::Variable(Variable(980_220));
     let assumptions = PureFactContext::new().assume_condition_field(
-        crate::kernel::OldConditionTerm::signed_greater_equal(
-            quantity.clone(),
-            OldMachineTerm::constant(0),
-        ),
+        StoredConditionTerm::signed_greater_equal(quantity.clone(), OldMachineTerm::constant(0)),
         true,
     );
     let entry = CreationEvents::new()
@@ -3731,7 +3722,7 @@ fn authority_contract_entry_retains_only_authenticated_member_bounds() {
         let lower_bound = Proposition::condition_is(
             // `states` is an exact lookup. Match the count evaluator's
             // canonical orientation, rather than asking it to prove `1 <= n`.
-            OldConditionTerm::signed_greater_equal(count.clone(), OldMachineTerm::constant(1)),
+            StoredConditionTerm::signed_greater_equal(count.clone(), OldMachineTerm::constant(1)),
             true,
         );
         assert_eq!(entry.states(&lower_bound), tracked_quantity == 1);
@@ -4018,11 +4009,17 @@ fn exact_symbolic_birth_does_not_infer_custody_from_bounds() {
         .unwrap();
     let bounds = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_greater_equal(quantity.clone(), OldMachineTerm::constant(0)),
+            StoredConditionTerm::signed_greater_equal(
+                quantity.clone(),
+                OldMachineTerm::constant(0),
+            ),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_greater_equal(OldMachineTerm::constant(10), quantity.clone()),
+            StoredConditionTerm::signed_greater_equal(
+                OldMachineTerm::constant(10),
+                quantity.clone(),
+            ),
             true,
         );
     let first = entry

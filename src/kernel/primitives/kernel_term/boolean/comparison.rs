@@ -230,6 +230,65 @@ mod tests {
     }
 
     #[test]
+    fn signed_word_orders_read_unsigned_literals_as_bits_and_retain_reflexive_premises() {
+        let _session = crate::kernel::VerificationSession::enter();
+        type Order = fn(OldMachineTerm, OldMachineTerm) -> StoredConditionTerm;
+        let orders: [(CompareRelation, Order); 4] = [
+            (
+                CompareRelation::LessThan,
+                StoredConditionTerm::signed_less_than,
+            ),
+            (
+                CompareRelation::LessEqual,
+                StoredConditionTerm::signed_less_equal,
+            ),
+            (
+                CompareRelation::GreaterThan,
+                StoredConditionTerm::signed_greater_than,
+            ),
+            (
+                CompareRelation::GreaterEqual,
+                StoredConditionTerm::signed_greater_equal,
+            ),
+        ];
+        let x = OldMachineTerm::Variable(Variable(971_110));
+        for (relation, compare) in orders {
+            let minimum = OldMachineTerm::uint32_constant(i32::MIN as u32);
+            let closed = compare(minimum.clone(), OldMachineTerm::constant(1));
+            assert_eq!(
+                closed.operand_view().constant(),
+                Some(relation.holds(i32::MIN, 1))
+            );
+            let sum = OldMachineTerm::Binary {
+                format: MachineIntegerType::Int32,
+                op: MachineBinaryOp::Add,
+                left: Box::new(OldMachineTerm::constant(2)),
+                right: Box::new(OldMachineTerm::constant(3)),
+            };
+            assert_eq!(
+                compare(sum, OldMachineTerm::constant(4))
+                    .operand_view()
+                    .constant(),
+                Some(relation.holds(5, 4))
+            );
+            let mixed = compare(x.clone(), minimum);
+            let (ty, actual, [left, right]) = mixed.producer_view().comparison().unwrap();
+            assert_eq!((ty, actual), (MachineIntegerType::Int32, relation));
+            assert_eq!(left.variable(), Some(&Variable(971_110)));
+            assert_eq!(
+                right.literal(),
+                Some(OldMachineTerm::constant(i32::MIN as u32))
+            );
+            assert!(
+                compare(x.clone(), x.clone())
+                    .producer_view()
+                    .comparison()
+                    .is_some()
+            );
+        }
+    }
+
+    #[test]
     fn retained_comparison_constructors_match_native_reductions() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in crate::kernel::machine_integer::FORMATS {

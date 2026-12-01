@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::StoredConditionTerm;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 #[test]
@@ -26,19 +27,19 @@ fn balanced_unit_sum_domain_uses_only_indexed_related_bounds() {
                 false,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_than(
+                StoredConditionTerm::signed_less_than(
                     a.clone(),
                     OldMachineTerm::constant(i32::MAX as u32),
                 ),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_greater_equal(b.clone(), OldMachineTerm::constant(1)),
+                StoredConditionTerm::signed_greater_equal(b.clone(), OldMachineTerm::constant(1)),
                 true,
             );
         for i in 0..n {
             facts = facts.assume_condition_field(
-                OldConditionTerm::signed_less_equal(
+                StoredConditionTerm::signed_less_equal(
                     OldMachineTerm::Variable(Variable(1000 + i)),
                     OldMachineTerm::constant(100),
                 ),
@@ -50,7 +51,7 @@ fn balanced_unit_sum_domain_uses_only_indexed_related_bounds() {
         assert!(valid);
         // Removing the old domain must fail without searching the frame.
         let missing_old = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::signed_less_than(
+            StoredConditionTerm::signed_less_than(
                 a.clone(),
                 OldMachineTerm::constant(i32::MAX as u32),
             ),
@@ -835,11 +836,11 @@ fn branch_fact_availability_is_exact_and_independent_of_ambient_history() {
     use crate::kernel::OldConditionTerm;
     let x = OldMachineTerm::Variable(Variable(910_000));
     let strong = Proposition::condition_is(
-        OldConditionTerm::signed_greater_than(x.clone(), OldMachineTerm::constant(0)),
+        StoredConditionTerm::signed_greater_than(x.clone(), OldMachineTerm::constant(0)),
         true,
     );
     let weak = Proposition::condition_is(
-        OldConditionTerm::signed_greater_equal(x.clone(), OldMachineTerm::constant(0)),
+        StoredConditionTerm::signed_greater_equal(x.clone(), OldMachineTerm::constant(0)),
         true,
     );
     let reflexive = Proposition::condition_is(
@@ -856,7 +857,7 @@ fn branch_fact_availability_is_exact_and_independent_of_ambient_history() {
         let mut facts = PureFactStore::default().with_fact(strong.clone());
         for index in 0..size {
             facts = facts.with_fact(Proposition::condition_is(
-                OldConditionTerm::signed_less_than(
+                StoredConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(920_000 + index)),
                     OldMachineTerm::constant(100),
                 ),

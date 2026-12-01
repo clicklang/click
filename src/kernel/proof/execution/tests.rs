@@ -56,6 +56,7 @@ fn balanced_unit_sum_domain_requires_all_three_original_domains() {
 }
 
 use super::*;
+use crate::kernel::StoredConditionTerm;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 // These operation tests also exercise kernel proposition search explicitly.
 use crate::kernel::{
@@ -1019,10 +1020,7 @@ fn return_argument_facts_require_an_ordinary_positive_or_viewed_resource() {
     use crate::kernel::{ComparisonOperator, SpecExpression, SpecProposition, program_parameter};
     let value = ProgramValue::Int32(OldMachineTerm::Variable(Variable(42)));
     let fact = Proposition::condition_is(
-        crate::kernel::OldConditionTerm::signed_less_equal(
-            1.into(),
-            OldMachineTerm::Variable(Variable(42)),
-        ),
+        StoredConditionTerm::signed_less_equal(1.into(), OldMachineTerm::Variable(Variable(42))),
         true,
     );
     let definition = CompositeResourceDefinition::new(
@@ -2069,17 +2067,11 @@ fn checked_composite_events_reject_forged_resources_facts_memory_and_definitions
     .expect("the exact folded-to-body representation change should check");
     let variable = OldMachineTerm::Variable(Variable(400));
     let strong = Proposition::condition_is(
-        crate::kernel::OldConditionTerm::signed_greater_than(
-            variable.clone(),
-            OldMachineTerm::constant(0),
-        ),
+        StoredConditionTerm::signed_greater_than(variable.clone(), OldMachineTerm::constant(0)),
         true,
     );
     let weak = Proposition::condition_is(
-        crate::kernel::OldConditionTerm::signed_greater_equal(
-            variable,
-            OldMachineTerm::constant(0),
-        ),
+        StoredConditionTerm::signed_greater_equal(variable, OldMachineTerm::constant(0)),
         true,
     );
     let premise = facts.with_fact(strong);
@@ -2373,11 +2365,11 @@ fn branch_split_obligations_require_evidence_on_each_named_arm() {
     let condition = ProgramExpression::Value(int32(1));
     let x = OldMachineTerm::Variable(Variable(930_000));
     let strong = Proposition::condition_is(
-        OldConditionTerm::signed_greater_than(x.clone(), OldMachineTerm::constant(0)),
+        StoredConditionTerm::signed_greater_than(x.clone(), OldMachineTerm::constant(0)),
         true,
     );
     let required = Proposition::condition_is(
-        OldConditionTerm::signed_greater_equal(x, OldMachineTerm::constant(0)),
+        StoredConditionTerm::signed_greater_equal(x, OldMachineTerm::constant(0)),
         true,
     );
     let root = PureFactStore::default().with_fact(strong);
@@ -2523,11 +2515,11 @@ fn interface_assertion_requires_an_available_proof_not_derivability() {
         right: SpecExpression::Value(int32(0)),
     };
     let goal = Proposition::condition_is(
-        OldConditionTerm::signed_greater_equal(term.clone(), OldMachineTerm::constant(0)),
+        StoredConditionTerm::signed_greater_equal(term.clone(), OldMachineTerm::constant(0)),
         true,
     );
     let facts = PureFactStore::default().with_fact(Proposition::condition_is(
-        OldConditionTerm::signed_greater_than(term, OldMachineTerm::constant(0)),
+        StoredConditionTerm::signed_greater_than(term, OldMachineTerm::constant(0)),
         true,
     ));
     assert!(
@@ -2841,7 +2833,7 @@ fn interface_branch_constructs_resources_and_rejects_unproved_facts() {
     );
 
     let forged_fact = Proposition::condition_is(
-        crate::kernel::OldConditionTerm::signed_less_than(
+        StoredConditionTerm::signed_less_than(
             OldMachineTerm::constant(1),
             OldMachineTerm::constant(0),
         ),

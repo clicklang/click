@@ -355,8 +355,8 @@ fn widened_index_order_keeps_its_common_format_with_separate_bounds() {
         n.clone(),
     );
     let bounds = [
-        OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), i.clone()),
-        OldConditionTerm::signed_less_than(i, OldMachineTerm::constant(10)),
+        StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), i.clone()),
+        StoredConditionTerm::signed_less_than(i, OldMachineTerm::constant(10)),
         OldConditionTerm::machine_compare(
             T::UInt64,
             CompareRelation::LessEqual,

@@ -2616,7 +2616,7 @@ pub(super) fn ranking_nonnegative_proposition(value: &RankingMeasureValue) -> Pr
     Proposition::condition_is(
         match value {
             RankingMeasureValue::Machine(term) => {
-                OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), term.clone())
+                StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), term.clone())
             }
             // A signed 64-bit reading owes its lower bound as an int32 does.
             RankingMeasureValue::Signed64(term) => {
@@ -2655,7 +2655,7 @@ pub(super) fn ranking_decrease_proposition(
     Ok(Proposition::condition_is(
         match (post, pre) {
             (RankingMeasureValue::Machine(post), RankingMeasureValue::Machine(pre)) => {
-                OldConditionTerm::signed_less_than(post.clone(), pre.clone())
+                StoredConditionTerm::signed_less_than(post.clone(), pre.clone())
             }
             // Unsigned descent compares the two wrapped values C computes.
             // Strict `<` on the naturals below 2^32 (or 2^64) is well founded,
@@ -3289,10 +3289,12 @@ fn ranking_measure_condition_term(
         let machine_type = RankingMachineTerm::common_type(&left, &right);
         let (left, right) = (left.convert(machine_type), right.convert(machine_type));
         Ok(match (machine_type, relation) {
-            (Int32, Relation::Less) => OldConditionTerm::signed_less_than(left, right),
-            (Int32, Relation::LessEqual) => OldConditionTerm::signed_less_equal(left, right),
-            (Int32, Relation::Greater) => OldConditionTerm::signed_greater_than(left, right),
-            (Int32, Relation::GreaterEqual) => OldConditionTerm::signed_greater_equal(left, right),
+            (Int32, Relation::Less) => StoredConditionTerm::signed_less_than(left, right),
+            (Int32, Relation::LessEqual) => StoredConditionTerm::signed_less_equal(left, right),
+            (Int32, Relation::Greater) => StoredConditionTerm::signed_greater_than(left, right),
+            (Int32, Relation::GreaterEqual) => {
+                StoredConditionTerm::signed_greater_equal(left, right)
+            }
             (UInt32, Relation::Less) => OldConditionTerm::unsigned_less_than(left, right),
             (UInt32, Relation::LessEqual) => OldConditionTerm::unsigned_less_equal(left, right),
             (UInt32, Relation::Greater) => OldConditionTerm::unsigned_less_than(right, left),
@@ -5482,7 +5484,7 @@ mod ranking_member_tests {
             assert_eq!(
                 obligation.proposition(),
                 &Proposition::condition_is(
-                    OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), post),
+                    StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), post),
                     true,
                 )
             );
@@ -5496,7 +5498,7 @@ mod ranking_member_tests {
         }
 
         let pivot_first = Proposition::condition_is(
-            OldConditionTerm::signed_less_than(post_outer.clone(), outer.clone()),
+            StoredConditionTerm::signed_less_than(post_outer.clone(), outer.clone()),
             true,
         );
         let pivot_second = Proposition::And(
@@ -5505,7 +5507,7 @@ mod ranking_member_tests {
                 true,
             )),
             Box::new(Proposition::condition_is(
-                OldConditionTerm::signed_less_than(post_inner, inner),
+                StoredConditionTerm::signed_less_than(post_inner, inner),
                 true,
             )),
         );
@@ -5538,7 +5540,7 @@ mod ranking_member_tests {
         assert_eq!(obligations.len(), 2);
         assert_eq!(
             obligations[1].proposition(),
-            &Proposition::condition_is(OldConditionTerm::signed_less_than(post, value), true)
+            &Proposition::condition_is(StoredConditionTerm::signed_less_than(post, value), true)
         );
     }
 
@@ -5602,14 +5604,14 @@ mod ranking_member_tests {
         assert_eq!(
             resolved(obligations[0].proposition()),
             Proposition::condition_is(
-                OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), post.clone()),
+                StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), post.clone()),
                 true,
             ),
             "the nonnegativity member reads the back-edge state"
         );
         assert_eq!(
             resolved(obligations[1].proposition()),
-            Proposition::condition_is(OldConditionTerm::signed_less_than(post, value), true),
+            Proposition::condition_is(StoredConditionTerm::signed_less_than(post, value), true),
             "the decrease member compares the back edge against the iteration entry"
         );
         // A pure component has no source spelling of its own once lowered, so
@@ -5729,7 +5731,7 @@ mod ranking_member_tests {
         assert_eq!(
             obligations[0].proposition(),
             &Proposition::condition_is(
-                OldConditionTerm::signed_less_equal(
+                StoredConditionTerm::signed_less_equal(
                     OldMachineTerm::constant(0),
                     post_outer.clone()
                 ),
@@ -5747,7 +5749,7 @@ mod ranking_member_tests {
             )
         );
         let pivot_first = Proposition::condition_is(
-            OldConditionTerm::signed_less_than(post_outer.clone(), outer.clone()),
+            StoredConditionTerm::signed_less_than(post_outer.clone(), outer.clone()),
             true,
         );
         let pivot_second = Proposition::And(
@@ -5950,7 +5952,7 @@ mod ranking_member_tests {
         assert_eq!(
             members[0],
             Proposition::condition_is(
-                OldConditionTerm::signed_less_equal(
+                StoredConditionTerm::signed_less_equal(
                     OldMachineTerm::constant(0),
                     OldMachineTerm::machine_integer_cast(
                         MachineIntegerType::UInt8,
@@ -6030,14 +6032,14 @@ mod ranking_member_tests {
     #[test]
     fn structural_path_refuses_an_obligation_no_exact_route_settles() {
         let left = Proposition::condition_is(
-            OldConditionTerm::signed_less_equal(
+            StoredConditionTerm::signed_less_equal(
                 OldMachineTerm::constant(0),
                 OldMachineTerm::Variable(Variable(1)),
             ),
             true,
         );
         let right = Proposition::condition_is(
-            OldConditionTerm::signed_less_equal(
+            StoredConditionTerm::signed_less_equal(
                 OldMachineTerm::constant(0),
                 OldMachineTerm::Variable(Variable(2)),
             ),

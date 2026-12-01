@@ -250,6 +250,7 @@ fn anchor_shift_is_small(anchor: &AddressOffset) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::StoredConditionTerm;
     use crate::kernel::{OffsetTree, OldConditionTerm, ProgramValue, SymbolicMemory, Variable};
 
     fn variable(id: u64) -> OldMachineTerm {
@@ -354,11 +355,14 @@ mod tests {
             ),
             PureFactContext::new()
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
+                    StoredConditionTerm::signed_less_equal(
+                        OldMachineTerm::constant(0),
+                        index.clone(),
+                    ),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_than(index, OldMachineTerm::constant(3)),
+                    StoredConditionTerm::signed_less_than(index, OldMachineTerm::constant(3)),
                     true,
                 ),
             PureFactContext::new().assume_condition_field(

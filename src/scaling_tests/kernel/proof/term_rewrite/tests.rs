@@ -1053,7 +1053,7 @@ fn native_unsigned_offset_projection_checks_full_width_bounds_and_scopes() {
     for (condition, truth) in [
         (bound.clone(), false),
         (
-            OldConditionTerm::signed_less_equal(
+            StoredConditionTerm::signed_less_equal(
                 OldMachineTerm::uint32_from_64(index.clone()),
                 OldMachineTerm::constant(1_073_741_823),
             ),

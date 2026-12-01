@@ -235,13 +235,13 @@ pub(super) fn normalized_contradiction_condition(
             relation: CompareRelation::GreaterThan,
             left,
             right,
-        } => OldConditionTerm::signed_less_than(right.as_ref().clone(), left.as_ref().clone()),
+        } => StoredConditionTerm::signed_less_than(right.as_ref().clone(), left.as_ref().clone()),
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int32,
             relation: CompareRelation::GreaterEqual,
             left,
             right,
-        } => OldConditionTerm::signed_less_equal(right.as_ref().clone(), left.as_ref().clone()),
+        } => StoredConditionTerm::signed_less_equal(right.as_ref().clone(), left.as_ref().clone()),
         _ => return None,
     })
 }
@@ -1141,7 +1141,7 @@ impl PureFactContext {
             return false;
         };
         let le_holds = |x: &OldMachineTerm, y: &OldMachineTerm| {
-            let condition = OldConditionTerm::signed_less_equal(x.clone(), y.clone());
+            let condition = StoredConditionTerm::signed_less_equal(x.clone(), y.clone());
             self.decide_boolean_operand(condition.producer_view()) == Some(true)
                 || self.condition_facts.stored_value(&condition) == Some(true)
         };
@@ -1336,11 +1336,11 @@ impl SelectedFacts<'_> {
                 CompareRelation::Equal,
                 [left, right],
             )) => {
-                let less_equal = OldConditionTerm::signed_less_equal(
+                let less_equal = StoredConditionTerm::signed_less_equal(
                     left.as_ref().clone(),
                     right.as_ref().clone(),
                 );
-                let less_than = OldConditionTerm::signed_less_than(
+                let less_than = StoredConditionTerm::signed_less_than(
                     left.as_ref().clone(),
                     right.as_ref().clone(),
                 );
@@ -1365,11 +1365,11 @@ impl SelectedFacts<'_> {
                 CompareRelation::Equal,
                 [left, right],
             )) => {
-                let greater_equal = OldConditionTerm::signed_greater_equal(
+                let greater_equal = StoredConditionTerm::signed_greater_equal(
                     left.as_ref().clone(),
                     right.as_ref().clone(),
                 );
-                let greater_than = OldConditionTerm::signed_greater_than(
+                let greater_than = StoredConditionTerm::signed_greater_than(
                     left.as_ref().clone(),
                     right.as_ref().clone(),
                 );
@@ -1391,7 +1391,7 @@ impl SelectedFacts<'_> {
         let le_and_neq_strict_evidence = match written_machine {
             Some((MachineIntegerType::Int32, CompareRelation::LessThan, [left, right])) => {
                 let less_equal = Proposition::condition_is(
-                    OldConditionTerm::signed_less_equal(
+                    StoredConditionTerm::signed_less_equal(
                         left.as_ref().clone(),
                         right.as_ref().clone(),
                     ),
@@ -1651,7 +1651,7 @@ impl SelectedFacts<'_> {
                         .and_then(|upper| {
                             let upper = OldMachineTerm::constant(upper as u32);
                             let premise = Proposition::condition_is(
-                                OldConditionTerm::signed_less_than(
+                                StoredConditionTerm::signed_less_than(
                                     value.as_ref().clone(),
                                     upper.clone(),
                                 ),
@@ -2623,10 +2623,14 @@ impl SelectedFacts<'_> {
             else {
                 return false;
             };
-            let less_equal =
-                OldConditionTerm::signed_less_equal(left.as_ref().clone(), right.as_ref().clone());
-            let less_than =
-                OldConditionTerm::signed_less_than(left.as_ref().clone(), right.as_ref().clone());
+            let less_equal = StoredConditionTerm::signed_less_equal(
+                left.as_ref().clone(),
+                right.as_ref().clone(),
+            );
+            let less_than = StoredConditionTerm::signed_less_than(
+                left.as_ref().clone(),
+                right.as_ref().clone(),
+            );
             return evidence.less_equal == Proposition::condition_is(less_equal, true)
                 && evidence.not_less_than == Proposition::condition_is(less_than, false)
                 && self.contains_assumed_exact(&evidence.less_equal)
@@ -2647,11 +2651,11 @@ impl SelectedFacts<'_> {
             else {
                 return false;
             };
-            let greater_equal = OldConditionTerm::signed_greater_equal(
+            let greater_equal = StoredConditionTerm::signed_greater_equal(
                 left.as_ref().clone(),
                 right.as_ref().clone(),
             );
-            let greater_than = OldConditionTerm::signed_greater_than(
+            let greater_than = StoredConditionTerm::signed_greater_than(
                 left.as_ref().clone(),
                 right.as_ref().clone(),
             );
@@ -2675,7 +2679,10 @@ impl SelectedFacts<'_> {
                 return false;
             };
             let less_equal = Proposition::condition_is(
-                OldConditionTerm::signed_less_equal(left.as_ref().clone(), right.as_ref().clone()),
+                StoredConditionTerm::signed_less_equal(
+                    left.as_ref().clone(),
+                    right.as_ref().clone(),
+                ),
                 true,
             );
             let not_equal = Proposition::condition_is(
@@ -2932,11 +2939,11 @@ impl PureFactContext {
         let candidates = if strict {
             [
                 (
-                    OldConditionTerm::signed_less_than(lower.clone(), upper.clone()),
+                    StoredConditionTerm::signed_less_than(lower.clone(), upper.clone()),
                     true,
                 ),
                 (
-                    OldConditionTerm::signed_less_equal(upper.clone(), lower.clone()),
+                    StoredConditionTerm::signed_less_equal(upper.clone(), lower.clone()),
                     false,
                 ),
                 (
@@ -2961,11 +2968,11 @@ impl PureFactContext {
         } else {
             [
                 (
-                    OldConditionTerm::signed_less_equal(lower.clone(), upper.clone()),
+                    StoredConditionTerm::signed_less_equal(lower.clone(), upper.clone()),
                     true,
                 ),
                 (
-                    OldConditionTerm::signed_less_than(upper.clone(), lower.clone()),
+                    StoredConditionTerm::signed_less_than(upper.clone(), lower.clone()),
                     false,
                 ),
                 (
@@ -5529,7 +5536,7 @@ mod constant_prefix_certificate_tests {
     #[test]
     fn order_path_checks_normalized_constant_prefix_and_live_premise() {
         let upper = OldMachineTerm::Variable(Variable(999_481));
-        let premise = OldConditionTerm::signed_less_equal(2u32.into(), upper.clone());
+        let premise = StoredConditionTerm::signed_less_equal(2u32.into(), upper.clone());
         let context = PureFactContext::new().assume_condition_field(premise.clone(), true);
         let path = context
             .exact_signed_order_path_evidence(&1u32.into(), &upper, true)
@@ -5786,15 +5793,15 @@ mod comparison_operand_order_tests {
             Proposition::condition_is(OldConditionTerm::equal(value.clone(), x.clone()), true);
         let bound_alias =
             Proposition::condition_is(OldConditionTerm::equal(bound.clone(), limit.clone()), true);
-        let fact = OldConditionTerm::signed_less_equal(value, limit);
+        let fact = StoredConditionTerm::signed_less_equal(value, limit);
         let parent = PureFactContext::new().assume_condition_field(fact.clone(), true);
         let child = parent
             .clone()
             .assume_proposition(value_alias.clone())
             .assume_proposition(bound_alias.clone());
         for goal in [
-            OldConditionTerm::signed_less_equal(x.clone(), bound.clone()),
-            OldConditionTerm::signed_greater_equal(bound.clone(), x.clone()),
+            StoredConditionTerm::signed_less_equal(x.clone(), bound.clone()),
+            StoredConditionTerm::signed_greater_equal(bound.clone(), x.clone()),
         ] {
             assert!(child.stored_condition_matches(&fact, goal.producer_view()));
             assert!(!parent.stored_condition_matches(&fact, goal.producer_view()));
@@ -6204,7 +6211,7 @@ mod shared_wide_order_evidence_tests {
         let facts = PureFactStore::from_ordered(&[
             source,
             Proposition::condition_is(
-                OldConditionTerm::signed_greater_equal(measure.clone(), 0u32.into()),
+                StoredConditionTerm::signed_greater_equal(measure.clone(), 0u32.into()),
                 true,
             ),
         ]);

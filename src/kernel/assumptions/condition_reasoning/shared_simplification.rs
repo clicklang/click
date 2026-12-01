@@ -296,14 +296,14 @@ mod tests {
         let bounded = empty
             .clone()
             .assume_condition_field(
-                OldConditionTerm::signed_greater_equal(
+                StoredConditionTerm::signed_greater_equal(
                     x.clone(),
                     OldMachineTerm::constant((-128i32) as u32),
                 ),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(x, OldMachineTerm::constant(127)),
+                StoredConditionTerm::signed_less_equal(x, OldMachineTerm::constant(127)),
                 true,
             );
         let compound = cases[1].clone();

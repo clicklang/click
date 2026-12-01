@@ -20,11 +20,11 @@ fn narrowed_cast_identity_work_is_independent_of_unrelated_facts() {
     for unrelated in [4u32, 64, 1024] {
         let mut context = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::signed_greater_equal(x.clone(), OldMachineTerm::constant(0)),
+                StoredConditionTerm::signed_greater_equal(x.clone(), OldMachineTerm::constant(0)),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(x.clone(), OldMachineTerm::constant(255)),
+                StoredConditionTerm::signed_less_equal(x.clone(), OldMachineTerm::constant(255)),
                 true,
             );
         for index in 0..unrelated {

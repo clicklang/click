@@ -1,6 +1,7 @@
 use super::*;
 use crate::kernel::MachineBinaryOp;
 use crate::kernel::MachineIntegerType;
+use crate::kernel::StoredConditionTerm;
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
 use crate::kernel::{CompareRelation, OverflowOperation};
@@ -36,11 +37,11 @@ fn plus(term: &OldMachineTerm, value: i32) -> OldMachineTerm {
 }
 
 fn lt(a: &OldMachineTerm, b: &OldMachineTerm) -> crate::kernel::StoredConditionTerm {
-    OldConditionTerm::signed_less_than(a.clone(), b.clone())
+    StoredConditionTerm::signed_less_than(a.clone(), b.clone())
 }
 
 fn le(a: &OldMachineTerm, b: &OldMachineTerm) -> crate::kernel::StoredConditionTerm {
-    OldConditionTerm::signed_less_equal(a.clone(), b.clone())
+    StoredConditionTerm::signed_less_equal(a.clone(), b.clone())
 }
 
 fn add_overflows(a: &OldMachineTerm, b: &OldMachineTerm) -> OldConditionTerm {

@@ -303,11 +303,11 @@ mod tests {
     }
 
     fn signed_nonnegative(value: OldMachineTerm) -> StoredConditionTerm {
-        OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), value)
+        StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), value)
     }
 
     fn signed_positive(value: OldMachineTerm) -> StoredConditionTerm {
-        OldConditionTerm::signed_less_than(OldMachineTerm::constant(0), value)
+        StoredConditionTerm::signed_less_than(OldMachineTerm::constant(0), value)
     }
 
     #[test]

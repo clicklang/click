@@ -495,7 +495,7 @@ fn shared_bound_source_selection_uses_existing_index_across_branches() {
         let term = OldMachineTerm::add(word(189141), word(189142));
         let zero = OldMachineTerm::constant(0);
         let source = Proposition::condition_is(
-            OldConditionTerm::signed_less_equal(zero.clone(), term.clone()),
+            StoredConditionTerm::signed_less_equal(zero.clone(), term.clone()),
             true,
         );
         let root = KernelTermImport::default()
@@ -512,7 +512,7 @@ fn shared_bound_source_selection_uses_existing_index_across_branches() {
         let mut child = PureFactContext::new();
         for n in 0..size {
             child = child.assume_condition_field(
-                OldConditionTerm::signed_less_equal(zero.clone(), word(189150 + n)),
+                StoredConditionTerm::signed_less_equal(zero.clone(), word(189150 + n)),
                 true,
             );
         }

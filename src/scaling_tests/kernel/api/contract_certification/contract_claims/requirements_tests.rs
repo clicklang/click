@@ -16,7 +16,7 @@ fn claim_requirements_use_indexed_facts_and_scale_with_their_output() {
                 OldMachineTerm::Variable(Variable(993_000 + index)),
             ] {
                 facts = facts.with_kernel_checked_fact(Proposition::condition_is(
-                    OldConditionTerm::signed_less_than(
+                    StoredConditionTerm::signed_less_than(
                         left,
                         OldMachineTerm::constant(1000 + index as u32),
                     ),

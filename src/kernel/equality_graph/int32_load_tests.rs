@@ -348,8 +348,8 @@ fn a_late_zero_index_alias_transfers_an_admitted_read_order() {
         &base.offset_by_elements(OldMachineTerm::add(index.clone(), 1u32.into()), 4),
         4,
     );
-    let known = OldConditionTerm::signed_less_than(next.clone(), indexed);
-    let target = OldConditionTerm::signed_less_than(next, direct);
+    let known = StoredConditionTerm::signed_less_than(next.clone(), indexed);
+    let target = StoredConditionTerm::signed_less_than(next, direct);
     let root = PureFactContext::new().assume_condition_field(known, true);
     assert_eq!(root.decide_boolean_operand(target.producer_view()), None);
     let zero = Proposition::condition_is(OldConditionTerm::equal(index, 0u32.into()), true);

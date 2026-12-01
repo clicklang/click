@@ -12627,11 +12627,14 @@ mod initialization_record_tests {
         let bounded = |high: u32| {
             PureFactContext::new()
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
+                    StoredConditionTerm::signed_less_equal(
+                        OldMachineTerm::constant(0),
+                        index.clone(),
+                    ),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(
+                    StoredConditionTerm::signed_less_equal(
                         index.clone(),
                         OldMachineTerm::constant(high),
                     ),
@@ -12646,11 +12649,17 @@ mod initialization_record_tests {
     fn index_between(index: &OldMachineTerm, low: u32, high: u32) -> PureFactContext {
         PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(OldMachineTerm::constant(low), index.clone()),
+                StoredConditionTerm::signed_less_equal(
+                    OldMachineTerm::constant(low),
+                    index.clone(),
+                ),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(index.clone(), OldMachineTerm::constant(high)),
+                StoredConditionTerm::signed_less_equal(
+                    index.clone(),
+                    OldMachineTerm::constant(high),
+                ),
                 true,
             )
     }

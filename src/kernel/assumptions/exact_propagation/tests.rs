@@ -365,7 +365,7 @@ fn exact_propagation_uses_only_intrinsic_literal_and_reflexive_truths() {
     let result = atom("result");
     for guard in [
         OldConditionTerm::equal(x.clone(), x.clone()),
-        OldConditionTerm::signed_less_equal(
+        StoredConditionTerm::signed_less_equal(
             OldMachineTerm::constant(0),
             OldMachineTerm::constant(7),
         ),
@@ -396,14 +396,14 @@ fn exact_propagation_matches_native_observation_guards_at_both_polarities() {
     let observed = IntegerTerm::from_machine(MachineIntegerType::Int32, x.clone()).unwrap();
     let integer = crate::kernel::IntegerComparisonOperator::LessEqual
         .condition(IntegerTerm::constant_i64(0), observed.clone());
-    let native = OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), x.clone());
+    let native = StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), x.clone());
     let result = atom("result");
     for (integer, native) in [
         (integer, native),
         (
             crate::kernel::IntegerComparisonOperator::GreaterEqual
                 .condition(observed, IntegerTerm::constant_i64(0)),
-            OldConditionTerm::signed_greater_equal(x, OldMachineTerm::constant(0)),
+            StoredConditionTerm::signed_greater_equal(x, OldMachineTerm::constant(0)),
         ),
     ] {
         for truth in [true, false] {
@@ -445,7 +445,7 @@ fn exact_propagation_matches_value_preserving_observation_conversions() {
         true,
     );
     let fact = Proposition::condition_is(
-        OldConditionTerm::signed_less_than(x.clone(), y.clone()),
+        StoredConditionTerm::signed_less_than(x.clone(), y.clone()),
         true,
     );
     let result = atom("converted_result");
@@ -483,7 +483,7 @@ fn exact_propagation_matches_retained_and_native_arithmetic_operands() {
         true,
     );
     let native = Proposition::condition_is(
-        OldConditionTerm::signed_less_than(
+        StoredConditionTerm::signed_less_than(
             variable(782040),
             OldMachineTerm::machine_binary(
                 M::Int32,
@@ -505,7 +505,7 @@ fn exact_propagation_matches_retained_and_native_arithmetic_operands() {
         assert!(ctx.contains_assumed_exact(&native));
     }
     let different = Proposition::condition_is(
-        OldConditionTerm::signed_less_than(
+        StoredConditionTerm::signed_less_than(
             variable(782040),
             OldMachineTerm::machine_binary(
                 M::Int32,
