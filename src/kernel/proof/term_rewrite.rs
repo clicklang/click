@@ -1383,6 +1383,18 @@ fn collect_condition_carriers(condition: &OldConditionTerm, variables: &mut Carr
 }
 
 fn collect_predicate_carriers(condition: &OldConditionTerm, variables: &mut CarrierVariables) {
+    if let Some(predicate) = BooleanOperandView::Native(condition).float_predicate() {
+        for operand in predicate.operands() {
+            collect_bitvector_carriers(
+                operand.written_operand().expect("float operand"),
+                variables,
+            );
+            if variables.exhausted() {
+                break;
+            }
+        }
+        return;
+    }
     match condition {
         OldConditionTerm::PointerEqual(left, right) => {
             collect_complete_pointer_carriers(left.shared(), variables);
@@ -1407,13 +1419,6 @@ fn collect_predicate_carriers(condition: &OldConditionTerm, variables: &mut Carr
             }
             collect_bitvector_carriers(right, variables);
         }
-        OldConditionTerm::Float32(float_condition) | OldConditionTerm::Float64(float_condition) => {
-            float_condition.for_each_bitvector_term(|term| {
-                if !variables.exhausted() {
-                    collect_bitvector_carriers(term, variables);
-                }
-            });
-        }
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             collect_pointer_offset_carriers(left, variables);
             if variables.exhausted() {
@@ -1428,6 +1433,7 @@ fn collect_predicate_carriers(condition: &OldConditionTerm, variables: &mut Carr
             }
             collect_pointer_carriers(right, variables);
         }
+        _ => unreachable!("float predicates are visited above"),
     }
 }
 
@@ -1586,6 +1592,9 @@ fn collect_bitvector_carriers(term: &OldMachineTerm, variables: &mut CarrierVari
 pub(in crate::kernel::proof) fn folded_stored_machine_condition(
     guard: StoredConditionTerm,
 ) -> StoredConditionTerm {
+    if guard.operand_view().float_predicate().is_some() {
+        return guard;
+    }
     if let Some(native) = guard.available_written() {
         return folded_machine_condition(native.clone());
     }
@@ -2612,6 +2621,7 @@ impl<'a> TermRewrite<'a> {
         } else {
             let rewritten = self
                 .rewrite_stored_machine_comparison(condition)
+                .or_else(|| self.rewrite_float_predicate(condition.operand_view()))
                 .or_else(|| self.rewrite_stored_overflow(condition.producer_view()))
                 .unwrap_or_else(|| self.condition(condition.old_form()));
             if preserve {
@@ -4261,6 +4271,9 @@ impl<'a> TermRewrite<'a> {
                 let condition = self.rewrite_written_field(condition);
                 if self.checked_work_exhausted() {
                     return exhausted_proposition();
+                }
+                if condition.operand_view().float_predicate().is_some() {
+                    return Proposition::condition_is(condition, *value);
                 }
                 // Keep the truth polarity form used by ordinary lowering.
                 // A rewrite can introduce an outer Bool negation.
@@ -6781,6 +6794,7 @@ impl<'a> TermRewrite<'a> {
             return self.rewrite_machine_comparison(format, relation, [&left, &right]);
         }
         self.rewrite_stored_machine_comparison(field)
+            .or_else(|| self.rewrite_float_predicate(field.operand_view()))
             .or_else(|| self.rewrite_stored_overflow(view))
             .unwrap_or_else(|| self.condition(&field.written_for_condition_match()))
     }
@@ -6804,6 +6818,60 @@ impl<'a> TermRewrite<'a> {
             return Some(to.stored_field());
         }
         Some(self.rewrite_machine_comparison(format, relation, operands))
+    }
+
+    fn rewrite_float_predicate(
+        &mut self,
+        view: BooleanOperandView<'_>,
+    ) -> Option<StoredConditionTerm> {
+        let predicate = view.written_float_predicate()?;
+        let view = super::fact_keys::written_float_condition(view);
+        if !self.begin_condition_view_visit(view) {
+            return Some(StoredConditionTerm::constant(false));
+        }
+        // The graph has no float predicate truth nodes. Only the selected
+        // premise indexes can decide this occurrence.
+        let cited = self
+            .conditions
+            .filter(|facts| !facts.is_empty())
+            .and_then(|facts| view.cited_float_value(facts))
+            .or_else(|| {
+                self.logical_conditions
+                    .filter(|facts| !facts.is_empty())?
+                    .get(&view.stored_field())
+                    .copied()
+            });
+        if let Some(truth) = cited {
+            return Some(StoredConditionTerm::constant(truth));
+        }
+        if let Some((from, to)) = self.condition_exact
+            && view.syntax_equal(from)
+        {
+            self.changed = true;
+            return Some(to.stored_field());
+        }
+        let mut import = KernelTermImport::for_exact_field_inputs();
+        let root = predicate.try_rewrite(|operand| {
+            let written = operand.written_operand().expect("float operand");
+            // An explicit replacement can keep the same native value while
+            // changing the read site or declaration needed by the next proof.
+            let previously_changed = std::mem::take(&mut self.changed);
+            let mapped = self.bits(written);
+            let operand_changed = self.changed;
+            self.changed |= previously_changed;
+            if self.checked_work_exhausted() {
+                return None;
+            }
+            Some(if !operand_changed && &mapped == written {
+                operand.predicate_operand()
+            } else {
+                import.float(operand.format(), &mapped)
+            })
+        });
+        Some(root.map_or_else(
+            || StoredConditionTerm::constant(false),
+            |root| StoredConditionTerm::from_root(root).expect("float predicate is Boolean"),
+        ))
     }
 
     fn rewrite_stored_overflow(
@@ -6851,6 +6919,9 @@ impl<'a> TermRewrite<'a> {
     }
 
     pub(crate) fn condition(&mut self, v: &OldConditionTerm) -> StoredConditionTerm {
+        if let Some(result) = self.rewrite_float_predicate(BooleanOperandView::Native(v)) {
+            return result;
+        }
         self.reserve_condition_variables_once(v);
         if !self.begin_condition_visit() {
             return StoredConditionTerm::constant(false);
@@ -6871,12 +6942,6 @@ impl<'a> TermRewrite<'a> {
                 Box::new(self.algebraic(a)),
                 Box::new(self.algebraic(b)),
             ),
-            OldConditionTerm::Float32(condition) => {
-                OldConditionTerm::Float32(condition.map_bitvector_terms(|b| self.bits(b)))
-            }
-            OldConditionTerm::Float64(condition) => {
-                OldConditionTerm::Float64(condition.map_bitvector_terms(|b| self.bits(b)))
-            }
             OldConditionTerm::PointerEqual(a, b) => {
                 let [left, right] = self.rewrite_pointer_operands((**a).clone(), (**b).clone());
                 if renaming() {
@@ -6903,6 +6968,7 @@ impl<'a> TermRewrite<'a> {
             } => {
                 return self.rewrite_machine_comparison(*format, *relation, [left, right]);
             }
+            _ => unreachable!("float predicates are rewritten above"),
         };
         self.finish_condition(StoredConditionTerm::from_native_input(result))
     }
@@ -8078,7 +8144,8 @@ impl<'a> TermRewrite<'a> {
                     conditions.push(value.clone());
                 }
                 let value = self
-                    .rewrite_stored_overflow(value.producer_view())
+                    .rewrite_float_predicate(value.operand_view())
+                    .or_else(|| self.rewrite_stored_overflow(value.producer_view()))
                     .unwrap_or_else(|| self.condition(value.old_form()));
                 if self.integer_exact.is_some() {
                     OldMachineTerm::BoolCast { to: *to, value }
