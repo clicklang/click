@@ -106,7 +106,7 @@ pub(in crate::kernel) fn declared_uint32_read_representation(
         StoredConditionTerm::written_machine_comparison_with_raw_reads(
             MachineIntegerType::UInt32,
             CompareRelation::Equal,
-            [&value, &assembled],
+            [&value, &assembled].map(MachineOperandView::Old),
         ),
         true,
     ))

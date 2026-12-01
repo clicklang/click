@@ -10252,7 +10252,6 @@ fn allocation_continuity(
             AllocationContinuity::CrossKind
         };
     }
-    let (input_bytes, output_bytes) = (input_size.bytes(), output_size.bytes());
     if pointers_proven_equal_for_memory_resolution(input_base, output_base, assumptions) {
         let format = match input_size.kind() {
             AllocationSizeKind::Int32 => MachineIntegerType::Int32,
@@ -10265,24 +10264,22 @@ fn allocation_continuity(
         ) {
             return AllocationContinuity::Same;
         }
-        let condition = OldConditionTerm::Compare {
+        let condition = StoredConditionTerm::written_machine_comparison_with_raw_reads(
             format,
-            relation: CompareRelation::Equal,
-            left: Box::new(input_bytes.clone()),
-            right: Box::new(output_bytes.clone()),
-        };
+            CompareRelation::Equal,
+            [input_size.byte_operand(), output_size.byte_operand()],
+        );
         // Two allocation sizes at one base are the same allocation, a
         // refuted one, or an undecided pair. The refutation uses the exact
-        // fact index and the frozen condition checker on the bare condition;
-        // anything else stays undecided and travels on as a condition the
-        // consumer must settle.
+        // fact index and the frozen condition checker on the bare condition.
+        // An undecided pair admits retirement without asserting a free.
         if required_obligation_is_exactly_discharged(
             assumptions,
             &Proposition::condition_is(condition.clone(), false),
         ) {
             AllocationContinuity::Inconsistent
         } else {
-            AllocationContinuity::Undecided(condition.into())
+            AllocationContinuity::Undecided(condition)
         }
     } else if pointers_proven_distinct_for_memory_resolution(input_base, output_base, assumptions) {
         AllocationContinuity::Distinct
@@ -15947,15 +15944,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             let ProgramValue::Int32(quantity) = value else {
                 return Err("instance body quantity must have type int32".into());
             };
-            let fact = Proposition::condition_is(
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterEqual,
-                    left: Box::new(quantity),
-                    right: Box::new(OldMachineTerm::constant(0)),
-                },
-                true,
-            );
+            let fact = resource_quantity_nonnegativity(MachineOperandView::Old(&quantity));
             opening_assumptions = opening_assumptions.assume_proposition(fact.clone());
             opening_facts.push(fact);
         }
@@ -20890,6 +20879,20 @@ fn evaluate_declared_quantity(
     )
 }
 
+fn resource_quantity_nonnegativity(quantity: MachineOperandView<'_>) -> Proposition {
+    Proposition::condition_is(
+        StoredConditionTerm::written_machine_comparison_with_raw_reads(
+            MachineIntegerType::Int32,
+            CompareRelation::GreaterEqual,
+            [
+                quantity,
+                MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            ],
+        ),
+        true,
+    )
+}
+
 /// Lowers the nonnegativity conditions implicit in quantified resource
 /// requirements. A function may assume these at its own entry just as it may
 /// assume its ordinary `requires`; call sites still use
@@ -20961,15 +20964,7 @@ pub(crate) fn quantified_resource_requirement_assumptions(
             Ok(quantity) => quantity,
             Err(error) => return Ok(Err(error)),
         };
-        propositions.push(Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterEqual,
-                left: Box::new(quantity.old_form().clone()),
-                right: Box::new(OldMachineTerm::constant(0)),
-            },
-            true,
-        ));
+        propositions.push(resource_quantity_nonnegativity(quantity.operand_view()));
     }
     Ok(Ok(propositions))
 }

@@ -6536,7 +6536,7 @@ fn record_load_variable_defining_fact_with_source_and_pointer(
             StoredConditionTerm::written_machine_comparison_with_raw_reads(
                 format,
                 CompareRelation::Equal,
-                [&OldMachineTerm::Variable(variable), read.as_ref()],
+                [&OldMachineTerm::Variable(variable), read.as_ref()].map(MachineOperandView::Old),
             ),
             true,
         )

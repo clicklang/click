@@ -816,6 +816,11 @@ read descriptors in stored comparisons. Binding checks and transport read
 those operands directly, preserving declaration metadata and selected points.
 [PR 4874](https://github.com/clicklang/click/pull/4874)
 
+Stored machine decisions read the written operands for graph queries and memo
+lookup. Unresolved comparisons still reach the compatibility checker, and
+cited decisions preserve their premise spelling.
+[PR 4875](https://github.com/clicklang/click/pull/4875)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

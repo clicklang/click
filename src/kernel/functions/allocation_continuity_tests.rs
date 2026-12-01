@@ -64,10 +64,47 @@ fn continuity_refuses_allocation_sizes_of_different_formats() {
         ),
         AllocationSizeKind::UInt64,
     );
+    let AllocationContinuity::Undecided(field) =
+        allocation_continuity(&base, &wide, &base, &other_wide, &assumptions)
+    else {
+        panic!("symbolic sizes are undecided");
+    };
+    let (operator, operands) = field.written_machine_predicate_operands().unwrap();
+    assert!(field.root().is_some());
     assert!(matches!(
-        allocation_continuity(&base, &wide, &base, &other_wide, &assumptions),
-        AllocationContinuity::Undecided(field) if matches!(field.producer_view().comparison(), Some((MachineIntegerType::UInt64, CompareRelation::Equal, _))),
+        operator,
+        BitvectorComparisonOp::Compare(MachineIntegerType::UInt64, CompareRelation::Equal)
     ));
+    assert_eq!(operands, [wide.bytes(), other_wide.bytes()]);
+    let unequal = assumptions.clone().assume_condition(
+        OldConditionTerm::Compare {
+            format: MachineIntegerType::UInt64,
+            relation: CompareRelation::Equal,
+            left: Box::new(wide.bytes().clone()),
+            right: Box::new(other_wide.bytes().clone()),
+        },
+        false,
+    );
+    assert_eq!(
+        allocation_continuity(&base, &wide, &base, &other_wide, &unequal),
+        AllocationContinuity::Inconsistent,
+    );
+    let wide_constant = |bytes| {
+        AllocationSize::new(
+            OldMachineTerm::uint64_constant(bytes),
+            AllocationSizeKind::UInt64,
+        )
+    };
+    assert_eq!(
+        allocation_continuity(
+            &base,
+            &wide_constant(16),
+            &base,
+            &wide_constant((1u64 << 32) + 16),
+            &assumptions,
+        ),
+        AllocationContinuity::Inconsistent,
+    );
 }
 
 #[test]
