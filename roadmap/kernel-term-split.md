@@ -830,6 +830,12 @@ read descriptors and supported arithmetic operands survive composition
 into guards.
 [PR 4878](https://github.com/clicklang/click/pull/4878)
 
+Loop exits, required path conditions and Surface normalization now read
+stored comparison operands. The loop check preserves recorded answers,
+trusted graph equality and pinned constants. Surface normalization retains
+the written machine width and signedness.
+[PR 4879](https://github.com/clicklang/click/pull/4879)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
