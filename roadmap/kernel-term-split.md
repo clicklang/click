@@ -786,6 +786,10 @@ Path fact admission, loop pruning, selected fact replay, and transport
 read stored overflow operands and preserve the written premise scope.
 [PR 4868](https://github.com/clicklang/click/pull/4868)
 
+Selected comparison replay, checked rewrite presentation, and receipt matching
+read the original machine operands and preserve the authorized memory read.
+[PR 4869](https://github.com/clicklang/click/pull/4869)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
