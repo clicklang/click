@@ -140,6 +140,12 @@ pub(crate) enum SurfaceTerm {
         variant: String,
         fields: Vec<SurfaceField>,
     },
+    /// A name bound to an algebraic value of `algebraic_type`, which
+    /// lowering reads among the algebraic bindings.
+    AlgebraicName {
+        name: String,
+        algebraic_type: super::AlgebraicTypeApplication,
+    },
     /// `match scrutinee { arms }` of algebraic arm bodies: the scrutinee an
     /// algebraic term, and each arm's body elaborated with its bindings at
     /// the types of its variant's fields.

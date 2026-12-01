@@ -477,7 +477,10 @@ decision lowering made from typing is elaboration's. A `match` whose arms an
 Integer `match` would type elaborates to `SurfaceTerm::AlgebraicMatch`, each
 arm's body an algebraic term; lowering takes the result type from the first
 arm, and a match of a rigid result over a constructor is the arm it selects,
-as the Syntax lowering does. Every other algebraic term stays `Untyped`.
+as the Syntax lowering does. A name bound to an algebraic value whose type
+is known here elaborates to `SurfaceTerm::AlgebraicName`, which lowering
+reads among the algebraic bindings. Every other algebraic term stays
+`Untyped`.
 A value claimed as a proposition elaborates as lowering reads it
 (`elaborate_proposition_value`): a lambda application is its reduction, a
 written `true` or `false` is `SurfaceProposition::Truth`, a call of a

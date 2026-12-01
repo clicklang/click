@@ -618,6 +618,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicConstructor { .. }
             | SurfaceTerm::AlgebraicApply { .. }
             | SurfaceTerm::AlgebraicMatch { .. }
+            | SurfaceTerm::AlgebraicName { .. }
             | SurfaceTerm::EnumValue { .. } => {
                 unreachable!(
                     "a native operand is never an Integer literal, binder or conversion: {term:?}"
@@ -988,6 +989,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicConstructor { .. }
             | SurfaceTerm::AlgebraicApply { .. }
             | SurfaceTerm::AlgebraicMatch { .. }
+            | SurfaceTerm::AlgebraicName { .. }
             | SurfaceTerm::EnumValue { .. }
             | SurfaceTerm::Cast { .. }
             | SurfaceTerm::NativeLet { .. }
@@ -1068,6 +1070,14 @@ impl AnnotationLowerer<'_> {
                     self.lower_surface_native(value, environment)?,
                 )),
             });
+        }
+        // As the Syntax lowering reads a name among the algebraic bindings.
+        if let SurfaceTerm::AlgebraicName { name, .. } = term {
+            return environment
+                .algebraic_values
+                .get(name)
+                .cloned()
+                .ok_or_else(|| format!("`{name}` is not an algebraic binding in this scope"));
         }
         // As the Syntax lowering applies a function returning an algebraic
         // value.
@@ -2183,6 +2193,21 @@ impl Elaborator<'_> {
             return SurfaceTerm::EnumValue {
                 enum_type,
                 value: Box::new(self.native_surface_term(term, typing)),
+            };
+        }
+        // A Click binder, or a C-variable spelling of one, whose algebraic
+        // type is known here: lowering reads it among the algebraic
+        // bindings or refuses it.
+        if let SyntaxTerm::Binding(name)
+        | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            crate::kernel::BindingName::Named(name),
+        )) = &term
+            && let Some(ClickType::Algebraic(algebraic_type)) =
+                typing.algebraic_binding_click_type(name)
+        {
+            return SurfaceTerm::AlgebraicName {
+                name: name.clone(),
+                algebraic_type,
             };
         }
         if let SyntaxTerm::Call { name, arguments } = &term
