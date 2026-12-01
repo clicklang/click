@@ -395,6 +395,24 @@ mod tests {
                 &names,
             )
             .unwrap();
+            if let KernelType::Program(ty) = &matched.result_type
+                && let Some(format) = MachineIntegerType::from_program_type(*ty)
+            {
+                let value = format
+                    .value_from_term(matched.export_machine(&mut Default::default()).unwrap());
+                let source = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(*ty)]);
+                let state = ExecutionState::new()
+                    .with_local("payload", ProgramValue::Parameter(Box::new(source)));
+                let raised =
+                    synthesize_surface_value(&value, ParameterBinding::default(), &state).unwrap();
+                let SyntaxTerm::AlgebraicMatch { arms, .. } = raised else {
+                    panic!("written match")
+                };
+                let SyntaxTerm::AlgebraicMatch { arms: expected, .. } = &result else {
+                    panic!("written match")
+                };
+                assert_eq!(&arms, expected);
+            }
             let SyntaxTerm::AlgebraicMatch { scrutinee, arms } = result else {
                 panic!()
             };

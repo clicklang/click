@@ -1448,6 +1448,13 @@ pub(in crate::surface) fn synthesize_surface_value(
             state,
             &BTreeMap::new(),
         ),
+        crate::kernel::integer_c_value!(word)
+            if matches!(word, OldMachineTerm::AlgebraicMatch { .. }) =>
+        {
+            let format = MachineIntegerType::from_program_type(value.program_type())?;
+            let root = crate::kernel::KernelTermImport::default().machine(format, word);
+            raise_kernel_term(&root, parameter_binding, state, &BTreeMap::new())
+        }
         ProgramValue::Int32(term) | ProgramValue::UInt32(term) => {
             synthesize_surface_bitvector(term, parameter_binding, state, &BTreeMap::new())
         }
