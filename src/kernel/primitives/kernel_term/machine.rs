@@ -19,6 +19,12 @@ impl KernelTerm {
         )
     }
 
+    /// Preserve this producer's typed root through a still-native field.
+    pub(crate) fn retained_machine_leaf(&self) -> Option<OldMachineTerm> {
+        matches!(self.node(), KernelTermNode::ThreadHandle(_))
+            .then(|| OldMachineTerm::SharedLeaf(SharedMachineLeaf(self.clone())))
+    }
+
     pub(crate) fn int32_literal(bits: u32) -> Self {
         Self::intern(
             KernelType::Program(ProgramType::Int32),
@@ -121,13 +127,6 @@ impl KernelTerm {
     /// mathematical integer conversion. The surrounding machine DAG is never
     /// exported; conversion Integer payloads stay shared.
     pub(crate) fn machine_conversion_leaf(&self) -> Option<&OldMachineTerm> {
-        if let KernelTermNode::ThreadHandle(id) = self.node() {
-            return Some(
-                self.0
-                    .machine_leaf
-                    .get_or_init(|| OldMachineTerm::ThreadHandle(*id)),
-            );
-        }
         if let KernelTermNode::IntegerAddress {
             address,
             object_class,
@@ -696,6 +695,9 @@ impl KernelTermImport {
     ) -> Option<KernelTerm> {
         use KernelMachineLiteral as Literal;
         use OldMachineTerm as Old;
+        if let Old::SharedLeaf(leaf) = term {
+            return Some(leaf.root().with_machine_observation_type(result));
+        }
         if matches!(term, Old::MemoryLoad(..))
             || matches!(term, Old::Variable(v) if crate::kernel::registered_load_kind_for_variable(v).is_some())
         {
@@ -710,7 +712,7 @@ impl KernelTermImport {
             }
             Old::RangeFold { .. } => {
                 return Some(
-                    KernelFold::import_machine(self, term)?
+                    KernelFold::import_machine_in(self, term)?
                         .into_term()
                         .with_machine_observation_type(result),
                 );
@@ -777,7 +779,6 @@ impl KernelTermImport {
                     operand: self.machine_arithmetic(source, operand)?,
                 }
             }
-            Old::ThreadHandle(id) => KernelTermNode::ThreadHandle(*id),
             Old::Variable(value) => KernelTermNode::Variable(*value),
             Old::Constant { format, bits } => {
                 KernelTermNode::MachineLiteral(Literal::from_term_bits(*format, *bits))
@@ -866,14 +867,14 @@ impl KernelTermImport {
             return conversion;
         }
         let node = match term {
-            Old::ThreadHandle(id) => Node::ThreadHandle(*id),
+            Old::SharedLeaf(leaf) => return leaf.root().with_machine_observation_type(result),
             Old::AlgebraicMatch { .. } => {
                 return KernelMatch::import_machine(self, result, term)
                     .expect("machine match")
                     .into_term();
             }
             Old::RangeFold { .. } => {
-                return KernelFold::import_machine(self, term)
+                return KernelFold::import_machine_in(self, term)
                     .expect("machine fold")
                     .into_term()
                     .with_machine_observation_type(result);
@@ -1007,7 +1008,7 @@ impl KernelTermExport {
                 Box::new(address.export()?),
                 AddressObjectClass::new(object_class.clone()),
             ),
-            Node::ThreadHandle(id) => Old::ThreadHandle(*id),
+            Node::ThreadHandle(_) => term.retained_machine_leaf().expect("typed leaf"),
             Node::MachineLiteral(value) => value.old_term(),
             Node::Variable(variable) => Old::Variable(*variable),
             Node::MemoryLoad {

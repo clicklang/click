@@ -2523,7 +2523,7 @@ fn hash_memory_blind_bitvector<H: std::hash::Hasher>(term: &OldMachineTerm, hash
         std::hash::Hash::hash(spelling, hasher);
     }
     match term {
-        OldMachineTerm::ThreadHandle(id) => std::hash::Hash::hash(id, hasher),
+        OldMachineTerm::SharedLeaf(leaf) => std::hash::Hash::hash(leaf, hasher),
         OldMachineTerm::Cast {
             spelling: MachineCastSpelling::Generic,
             value,
@@ -2772,7 +2772,7 @@ fn collect_bitvector_memory_load_keys(
     keys: &mut BTreeSet<(AddressBase, u64)>,
 ) {
     match term {
-        OldMachineTerm::ThreadHandle(_) => {}
+        OldMachineTerm::SharedLeaf(_) => {}
         bits32_constant!(_)
         | OldMachineTerm::Variable(_)
         | int64_constant!(_)
@@ -3145,7 +3145,7 @@ fn collect_bitvector_memory_loads_with_width(
     seen_integers: &mut BTreeSet<u64>,
 ) -> Result<(), String> {
     match term {
-        OldMachineTerm::ThreadHandle(_) => Ok(()),
+        OldMachineTerm::SharedLeaf(_) => Ok(()),
         OldMachineTerm::Cast {
             spelling: MachineCastSpelling::Generic,
             value,

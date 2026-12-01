@@ -1469,7 +1469,7 @@ fn collect_bitvector_carriers(term: &OldMachineTerm, variables: &mut CarrierVari
         return;
     }
     match term {
-        OldMachineTerm::ThreadHandle(_) => {}
+        OldMachineTerm::SharedLeaf(_) => {}
         OldMachineTerm::Constant { .. } => {}
         OldMachineTerm::Variable(variable) => {
             collect_machine_variable_carriers(*variable, variables)
@@ -7603,7 +7603,7 @@ impl<'a> TermRewrite<'a> {
             let view = MachineOperandView::Old(native);
             match shared.node() {
                 KernelTermNode::ThreadHandle(id) => {
-                    if *native != OldMachineTerm::ThreadHandle(*id) {
+                    if view.thread_handle() != Some(*id) {
                         return false;
                     }
                 }
@@ -7900,7 +7900,7 @@ impl<'a> TermRewrite<'a> {
                 }
             }
 
-            OldMachineTerm::ThreadHandle(_)
+            OldMachineTerm::SharedLeaf(_)
             | OldMachineTerm::Constant { .. }
             | OldMachineTerm::Variable(_) => v.clone(),
             cast_term!(UInt32From64, v) => {
@@ -7932,58 +7932,20 @@ impl<'a> TermRewrite<'a> {
                     else_term: Box::new(else_term),
                 }
             }
-            OldMachineTerm::RangeFold {
-                start,
-                end,
-                initial,
-                accumulator,
-                item,
-                body,
-            } => {
-                self.reserve_bitvector_scope_variables(v);
-                if self.checked_work_exhausted() {
-                    return OldMachineTerm::constant(0);
-                }
-                let start = self.bits(start);
-                if self.checked_work_exhausted() {
-                    return OldMachineTerm::constant(0);
-                }
-                let end = self.bits(end);
-                if self.checked_work_exhausted() {
-                    return OldMachineTerm::constant(0);
-                }
-                let initial = self.bits(initial);
-                if self.checked_work_exhausted() {
-                    return OldMachineTerm::constant(0);
-                }
-                let saved_scope_id = self.scope_id;
-                let saved_shadowed = self.integer_shadowed;
-                let mut changes = Vec::new();
-                let Some(accumulator) = self.rewrite_program_binder(*accumulator, &mut changes)
-                else {
-                    self.restore_scope(&changes, saved_scope_id, saved_shadowed);
-                    return OldMachineTerm::constant(0);
-                };
-                let Some(item) = self.rewrite_program_binder(*item, &mut changes) else {
-                    self.restore_scope(&changes, saved_scope_id, saved_shadowed);
-                    return OldMachineTerm::constant(0);
-                };
-                let body = if self.conditions.is_some() {
-                    body.clone()
-                } else {
-                    Box::new(self.bits(body))
-                };
-                self.restore_scope(&changes, saved_scope_id, saved_shadowed);
-                if self.checked_work_exhausted() {
-                    return OldMachineTerm::constant(0);
-                }
-                OldMachineTerm::RangeFold {
-                    start: Box::new(start),
-                    end: Box::new(end),
-                    initial: Box::new(initial),
-                    accumulator,
-                    item,
-                    body,
+            OldMachineTerm::RangeFold { .. } => {
+                let fold = KernelFold::import_machine_in(
+                    &mut KernelTermImport::for_exact_field_inputs(),
+                    v,
+                )
+                .expect("machine range fold");
+                match self.retained_fold_in(&fold) {
+                    Ok(fold) => fold.export_machine().expect("rewritten machine range fold"),
+                    Err(refusal) => {
+                        if refusal == RewriteRefusal::UnsupportedScope {
+                            self.unsupported_integer_scope = true;
+                        }
+                        return OldMachineTerm::constant(0);
+                    }
                 }
             }
             OldMachineTerm::PureFunctionApplication { name, arguments } => {

@@ -4832,7 +4832,7 @@ pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> boo
         }
         match node {
             Node::Term(term, depth) => match term {
-                OldMachineTerm::ThreadHandle(_) => {}
+                OldMachineTerm::SharedLeaf(_) => {}
                 bits32_constant!(_)
                 | OldMachineTerm::Variable(_)
                 | int64_constant!(_)
@@ -5366,7 +5366,7 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
                 #[cfg(test)]
                 ATOMIC_CANONICALIZATION_TERM_VISITS.with(|visits| visits.set(visits.get() + 1));
                 match term {
-                    OldMachineTerm::ThreadHandle(_) => results.push(term.clone()),
+                    OldMachineTerm::SharedLeaf(_) => results.push(term.clone()),
                     bits32_constant!(_)
                     | OldMachineTerm::Variable(_)
                     | int64_constant!(_)
@@ -6308,7 +6308,7 @@ fn collect_operand_read_points(
 
 fn collect_bitvector_read_points(term: &OldMachineTerm, points: &mut Vec<ProgramPoint>) {
     match term {
-        OldMachineTerm::ThreadHandle(_) => {}
+        OldMachineTerm::SharedLeaf(_) => {}
         OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_) => {}
         OldMachineTerm::IntegerAddress(_, _) => {}
         OldMachineTerm::MemoryLoad(point, _, _) => {
@@ -6683,7 +6683,7 @@ fn transport_framed_atomic_bitvector(
         return None;
     }
     Some(match term {
-        OldMachineTerm::ThreadHandle(_) => term.clone(),
+        OldMachineTerm::SharedLeaf(_) => term.clone(),
         OldMachineTerm::Constant { .. } => term.clone(),
         OldMachineTerm::IntegerAddress(_, _) => term.clone(),
         OldMachineTerm::Variable(variable) => {
@@ -6968,7 +6968,7 @@ fn normalize_exact_memory_loads_in_bitvector_iterative(
                     continue;
                 }
                 match term {
-                    OldMachineTerm::ThreadHandle(_) => results.push(term),
+                    OldMachineTerm::SharedLeaf(_) => results.push(term),
                     OldMachineTerm::Cast {
                         spelling: MachineCastSpelling::Generic,
                         value,
