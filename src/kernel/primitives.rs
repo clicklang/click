@@ -4330,25 +4330,6 @@ impl<T> FloatCondition<T> {
     }
 }
 
-impl FloatCondition {
-    pub(crate) fn for_each_bitvector_term(&self, mut visit: impl FnMut(&OldMachineTerm)) {
-        match self {
-            Self::Comparison { left, right, .. } => {
-                visit(left);
-                visit(right);
-            }
-            Self::Classification { value, .. } => visit(value),
-        }
-    }
-
-    pub(crate) fn map_bitvector_terms(
-        &self,
-        mut map: impl FnMut(&OldMachineTerm) -> OldMachineTerm,
-    ) -> Self {
-        self.map_operands(|operand| Box::new(map(operand)))
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum UpdateOperator {
     Add,

@@ -543,17 +543,6 @@ fn written_machine_comparison(
     ))
 }
 
-impl FloatCondition {
-    fn has_only_literals_and_variables(&self) -> bool {
-        match self {
-            Self::Comparison { left, right, .. } => {
-                is_literal_or_variable(left) && is_literal_or_variable(right)
-            }
-            Self::Classification { value, .. } => is_literal_or_variable(value),
-        }
-    }
-}
-
 fn is_written_scalar_atom(word: &OldMachineTerm) -> bool {
     match word {
         OldMachineTerm::Variable(_) => true,
