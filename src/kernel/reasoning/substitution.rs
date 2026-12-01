@@ -76,6 +76,14 @@ trait VariableSubstitution {
         rewritten
     }
 
+    fn stored_cell(&self, cell: &StoredMemoryValue) -> StoredMemoryValue {
+        if cell.value().shared().is_some() && cell.value().machine().is_some() {
+            return StoredMemoryValue::from(self.stored_program_value(cell.value()))
+                .with_observed(cell.is_observed());
+        }
+        cell.with_native_value(self.program_value(cell.native()))
+    }
+
     fn program_expression(&self, expression: &ProgramExpression) -> ProgramExpression;
     fn memory(&self, memory: &SymbolicMemory) -> SymbolicMemory;
     fn algebraic_term(&self, term: &AlgebraicTerm) -> AlgebraicTerm;
@@ -236,7 +244,15 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
             {
                 KernelTerm::boolean_cast(*destination, condition)
             }
-            _ => return word.map_native(|term| self.bitvector(term)),
+            _ => {
+                let source = OldMachineTerm::Variable(self.from);
+                let mut rewrite =
+                    crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, self.to);
+                let Some(rewritten) = rewrite.shared_machine_operand(root) else {
+                    return word.map_native(|term| self.bitvector(term));
+                };
+                rewritten
+            }
         };
         StoredMachineTerm::from_root(rewritten.with_machine_observation_type(format))
             .expect("stored machine conversion")
@@ -1013,7 +1029,7 @@ fn walk_resource<S: VariableSubstitution + ?Sized>(resource: &Resource, s: &S) -
         }
         Resource::Memory(range) => Resource::Memory(walk_memory_range(range, s)),
         Resource::Iterated(iterated) => Resource::iterated(
-            iterated.map_terms(|term| s.bitvector(term), |pointer| s.pointer(pointer)),
+            iterated.map_terms(|term| s.stored_word(term), |pointer| s.pointer(pointer)),
         ),
         Resource::Composite { name, arguments } => Resource::Composite {
             name: name.clone(),
@@ -4371,7 +4387,9 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_term(
             substitute_bitvector_variable_in_stored_offset(offset, from, to),
         ),
         Term::ProgramValue(value) => Term::ProgramValue(
-            substitute_bitvector_variable_in_program_value(value.old_form(), from, to).into(),
+            BitvectorSubstitution::new(from, to)
+                .stored_program_value(value.value())
+                .into(),
         ),
         Term::Sequence(sequence) => Term::Sequence(substitute_bitvector_variable_in_sequence(
             sequence, from, to,
@@ -7490,6 +7508,12 @@ fn substitute_bitvector_variable_in_memory_contents(
                 substitute_bitvector_variable_in_program_value(value, from, to),
             )
         },
+        |pointer, cell| {
+            (
+                substitution.pointer(pointer),
+                substitution.stored_cell(cell),
+            )
+        },
         |run| run_slot_named_by_load_variable(run, from),
     ));
     let mut result = SymbolicMemory {
@@ -7520,11 +7544,7 @@ fn substitute_bitvector_variable_in_memory_contents(
                             substitute_bitvector_variable_in_pointer(pointer, from, to),
                             *program_type,
                         ),
-                        value.with_native_value(substitute_bitvector_variable_in_program_value(
-                            value.native(),
-                            from,
-                            to,
-                        )),
+                        substitution.stored_cell(value),
                     )
                 })
                 .collect(),
@@ -7770,7 +7790,9 @@ fn substitute_pointer_variable_in_term(term: &Term, from: Variable, to: &Address
         }
         Term::Bitvector32(_) | Term::PointerOffset(_) => term.clone(),
         Term::ProgramValue(value) => Term::ProgramValue(
-            substitute_pointer_variable_in_program_value(value.old_form(), from, to).into(),
+            PointerSubstitution { from, to }
+                .stored_program_value(value.value())
+                .into(),
         ),
         Term::Sequence(sequence) => {
             Term::Sequence(substitute_pointer_variable_in_sequence(sequence, from, to))
@@ -8169,6 +8191,7 @@ pub(crate) fn substitute_pointer_variable_in_memory(
     from: Variable,
     to: &Address,
 ) -> SymbolicMemory {
+    let substitution = PointerSubstitution { from, to };
     let mut result = SymbolicMemory {
         construction: None,
         pending_steps: None,
@@ -8191,6 +8214,12 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                     substitute_pointer_variable_in_program_value(value, from, to),
                 )
             },
+            |pointer, cell| {
+                (
+                    substitution.pointer(pointer),
+                    substitution.stored_cell(cell),
+                )
+            },
             |_| None,
         )),
         union_cells: std::sync::Arc::new(
@@ -8203,11 +8232,7 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                             substitute_pointer_variable_in_pointer(pointer, from, to),
                             *program_type,
                         ),
-                        value.with_native_value(substitute_pointer_variable_in_program_value(
-                            value.native(),
-                            from,
-                            to,
-                        )),
+                        substitution.stored_cell(value),
                     )
                 })
                 .collect(),
@@ -11581,4 +11606,52 @@ fn collect_bound_variables_from_both_integer_comparison_operands_without_export(
             "{op:?}"
         );
     }
+}
+
+#[test]
+fn term_substitution_keeps_shared_word_and_program_value_operands() {
+    use crate::kernel::{KernelTermExport, MachineBinaryOp};
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let [from, other, to] = [Variable(991_930), Variable(991_931), Variable(991_932)];
+    let leaf = |v| KernelTermImport::default().machine(format, &OldMachineTerm::Variable(v));
+    let root =
+        KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [leaf(from), leaf(other)]);
+    let value = ExecutionValue::Shared(root);
+    let source = [
+        Term::Bitvector32(StoredMachineTerm::from_value(value.clone()).unwrap()),
+        Term::ProgramValue(value.clone().into()),
+    ];
+    let expected =
+        KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [leaf(to), leaf(other)]);
+    let exports = KernelTermExport::machine_export_count();
+    for term in source {
+        let rewritten =
+            substitute_bitvector_variable_in_term(&term, from, &OldMachineTerm::Variable(to));
+        let root = match &rewritten {
+            Term::Bitvector32(word) => word.root(),
+            Term::ProgramValue(word) => word.root(),
+            _ => panic!("expected machine carrier"),
+        };
+        assert_eq!(root, Some(&expected));
+    }
+    let address = Address::symbolic(Variable(991_933));
+    let key = (address.clone(), ProgramType::Int32);
+    let cell = StoredMemoryValue::observed(value);
+    let mut memory = SymbolicMemory::new();
+    std::sync::Arc::make_mut(&mut memory.cells).insert_retained(address.clone(), cell.clone());
+    std::sync::Arc::make_mut(&mut memory.union_cells).insert(key.clone(), cell);
+    let rewritten = substitute_bitvector_variable_in_memory_contents(
+        &memory,
+        from,
+        &OldMachineTerm::Variable(to),
+    );
+    assert_eq!(
+        rewritten.cells.get_retained(&address).unwrap().shared(),
+        Some(&expected)
+    );
+    let union = rewritten.union_cells.get(&key).unwrap();
+    assert!(union.is_observed());
+    assert_eq!(union.value().shared(), Some(&expected));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
