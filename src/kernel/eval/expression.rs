@@ -293,10 +293,20 @@ pub(in crate::kernel) fn add_narrow_integer_range_execution_pure_facts(
     assumptions: &PureFactContext,
     value: &ProgramValue,
 ) {
+    add_bool_cast_range_facts(facts, assumptions, || {
+        crate::kernel::program_bool_cast_range_facts(value)
+    });
+}
+
+fn add_bool_cast_range_facts(
+    facts: &mut ExecutionFacts,
+    assumptions: &PureFactContext,
+    range: impl FnOnce() -> Option<Vec<Proposition>>,
+) {
     if SPECIFICATION_READS.with(|depth| depth.get() > 0) {
         return;
     }
-    let Some(range_facts) = crate::kernel::program_bool_cast_range_facts(value) else {
+    let Some(range_facts) = range() else {
         return;
     };
     for proposition in range_facts {
@@ -3427,6 +3437,17 @@ fn add_retained_local_range_facts(
 ) {
     if let Some(root) = value.shared()
         && root.requires_stored_boolean()
+        && root.cached_condition_output().is_none()
+    {
+        return add_bool_cast_range_facts(facts, assumptions, || {
+            crate::kernel::bool_cast_range_facts(&KernelTerm::boolean_cast(
+                MachineIntegerType::Int32,
+                root.clone(),
+            ))
+        });
+    }
+    if let Some(root) = value.shared()
+        && root.requires_stored_boolean()
     {
         let word = root.boolean_value().expect("logical Boolean");
         return add_narrow_integer_range_execution_pure_facts(facts, assumptions, &word);
@@ -3435,15 +3456,12 @@ fn add_retained_local_range_facts(
         return add_narrow_integer_range_execution_pure_facts(facts, assumptions, native);
     }
     if let Some(root) = value.shared()
-        && matches!(root.node(), KernelTermNode::BoolCast { .. })
-        && let Some(format) = MachineIntegerType::from_program_type(value.program_type())
+        && MachineIntegerType::from_program_type(value.program_type())
+            .is_some_and(|ty| ty.format().bits() <= 64)
     {
-        let native = format.value_from_term(
-            root.machine_conversion_leaf()
-                .expect("Boolean cast")
-                .clone(),
-        );
-        add_narrow_integer_range_execution_pure_facts(facts, assumptions, &native);
+        add_bool_cast_range_facts(facts, assumptions, || {
+            crate::kernel::bool_cast_range_facts(root)
+        });
     }
 }
 

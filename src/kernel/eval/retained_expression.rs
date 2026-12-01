@@ -1808,24 +1808,57 @@ mod tests {
     #[test]
     fn retained_local_bool_cast_keeps_its_original_range_facts() {
         let _session = crate::kernel::VerificationSession::enter();
+        use crate::kernel::{CompareRelation as R, MachineIntegerConstant, StoredConditionTerm};
+        use MachineIntegerType as T;
         for format in [
-            MachineIntegerType::UInt8,
-            MachineIntegerType::Int16,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
+            T::Int8,
+            T::UInt8,
+            T::Int16,
+            T::UInt16,
+            T::Int32,
+            T::UInt32,
+            T::Int64,
+            T::UInt64,
         ] {
-            let term = OldMachineTerm::bool_cast_stored(
-                format,
-                crate::kernel::StoredConditionTerm::variable(Variable(998325)),
-            );
-            let expected =
-                crate::kernel::program_bool_cast_range_facts(&format.value_from_term(term.clone()))
+            let guard = StoredConditionTerm::variable(Variable(998325));
+            let root = KernelTerm::bool_cast(format, guard.kernel_operand()).unwrap();
+            let word = OldMachineTerm::bool_cast_stored(format, guard);
+            let width = format.format().bits();
+            let literal_format = if width == 32 { T::Int32 } else { format };
+            let comparison_format = if width == 64 {
+                T::Int64
+            } else {
+                literal_format
+            };
+            let compare = |relation, bits| {
+                let endpoint = literal_format
+                    .constant_term(MachineIntegerConstant::from_term_bits(
+                        literal_format.format(),
+                        bits,
+                    ))
                     .unwrap();
-            let root = KernelTermImport::default().machine(format, &term);
+                Proposition::condition_is(
+                    StoredConditionTerm::machine_compare(
+                        comparison_format,
+                        relation,
+                        word.clone(),
+                        endpoint,
+                    ),
+                    true,
+                )
+            };
+            let mut expected = Vec::new();
+            if width < 64 {
+                expected.extend([compare(R::GreaterEqual, 0), compare(R::LessEqual, 1)]);
+            }
+            expected.push(Proposition::Or(
+                Box::new(compare(R::Equal, 0)),
+                Box::new(compare(R::Equal, 1)),
+            ));
             let mut state = ExecutionState::new();
             state.locals.set_retained_typed_with_all_qualifiers(
                 "flag",
-                ExecutionValue::from(root),
+                ExecutionValue::from(root.clone()),
                 format.program_type(),
                 false,
                 false,
@@ -1840,6 +1873,10 @@ mod tests {
                 &mut ExecutionBudget::new(),
             )
             .unwrap();
+            assert!(
+                !root.has_cached_machine_leaf(),
+                "{format:?} reboxed the cast"
+            );
             let actual = paths[0]
                 .facts
                 .iter()

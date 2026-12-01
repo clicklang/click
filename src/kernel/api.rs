@@ -157,89 +157,68 @@ pub fn bool_value(byte: impl Into<OldMachineTerm>) -> ProgramValue {
 /// that is a cast states its own. `None` for a constant, which has nothing
 /// left to state, and for every other value.
 pub(crate) fn program_bool_cast_range_facts(value: &ProgramValue) -> Option<Vec<Proposition>> {
-    let cast = match value.numeric_value() {
+    let word = match value.numeric_value() {
         ProgramValue::Bool(word) => {
-            word.bool_cast_operand()?;
-            OldMachineTerm::bool_word_as(MachineIntegerType::Int32, word)
+            let (_, guard) = MachineOperandView::Old(word).boolean_conversion()?;
+            return bool_cast_range_facts(&KernelTerm::boolean_cast(
+                MachineIntegerType::Int32,
+                guard.kernel_operand(),
+            ));
         }
-        crate::kernel::integer64_c_value!(term) if term.bool_cast_operand().is_some() => {
-            term.clone()
-        }
+        crate::kernel::integer64_c_value!(word) => word,
         _ => return None,
     };
-    let OldMachineTerm::BoolCast { to, .. } = &cast else {
+    let (destination, guard) = MachineOperandView::Old(word).boolean_conversion()?;
+    bool_cast_range_facts(&KernelTerm::bool_cast(destination, guard.kernel_operand()).ok()?)
+}
+
+pub(in crate::kernel) fn bool_cast_range_facts(cast: &KernelTerm) -> Option<Vec<Proposition>> {
+    use crate::kernel::{CompareRelation as R, MachineIntegerType as T};
+    let KernelTermNode::BoolCast { destination, .. } = cast.node() else {
         return None;
     };
-    // An 8- or 16-bit cast states its range in its own format.
-    if to.format().bits() < 32 {
-        let constant = |value| {
-            to.constant_term(crate::kernel::MachineIntegerConstant::from_unsigned(
-                to.format(),
-                value,
-            )?)
-        };
-        let (zero, one) = (constant(0)?, constant(1)?);
-        let compare = |relation, constant: &OldMachineTerm| {
-            Proposition::condition_is(
-                StoredConditionTerm::machine_compare(*to, relation, cast.clone(), constant.clone()),
-                true,
-            )
-        };
-        use crate::kernel::CompareRelation as R;
-        return Some(vec![
-            compare(R::GreaterEqual, &zero),
-            compare(R::LessEqual, &one),
-            Proposition::Or(
-                Box::new(compare(R::Equal, &zero)),
-                Box::new(compare(R::Equal, &one)),
-            ),
-        ]);
-    }
-    let wide = to.format().bits() == 64;
-    let (zero, one) = if wide {
-        if to.format().is_signed() {
-            (
-                OldMachineTerm::int64_constant(0),
-                OldMachineTerm::int64_constant(1),
-            )
-        } else {
-            (
-                OldMachineTerm::uint64_constant(0),
-                OldMachineTerm::uint64_constant(1),
-            )
-        }
-    } else {
-        (OldMachineTerm::constant(0), OldMachineTerm::constant(1))
+    let width = destination.format().bits();
+    let literal_format = match width {
+        8 | 16 | 64 => *destination,
+        _ => T::Int32,
     };
-    let equals = |constant: &OldMachineTerm| {
+    let comparison_format = if width == 64 {
+        T::Int64
+    } else {
+        literal_format
+    };
+    let compare = |relation, bits| {
+        let literal = literal_format
+            .constant_term(crate::kernel::MachineIntegerConstant::from_term_bits(
+                literal_format.format(),
+                bits,
+            ))
+            .expect("Boolean range endpoint");
         Proposition::condition_is(
-            if wide {
-                if to.format().is_signed() {
-                    StoredConditionTerm::int64_equal(cast.clone(), constant.clone())
-                } else {
-                    StoredConditionTerm::uint64_equal(cast.clone(), constant.clone())
-                }
-            } else {
-                StoredConditionTerm::int32_equal(cast.clone(), constant.clone())
-            },
+            StoredConditionTerm::written_machine_comparison(
+                comparison_format,
+                relation,
+                [
+                    MachineOperandView::Shared(cast),
+                    MachineOperandView::Old(&literal),
+                ],
+            ),
             true,
         )
     };
-    let disjunction = Proposition::Or(Box::new(equals(&zero)), Box::new(equals(&one)));
-    if wide {
-        return Some(vec![disjunction]);
-    }
-    Some(vec![
-        Proposition::condition_is(
-            StoredConditionTerm::signed_greater_equal(cast.clone(), zero),
-            true,
-        ),
-        Proposition::condition_is(
-            StoredConditionTerm::signed_less_equal(cast.clone(), one),
-            true,
-        ),
-        disjunction,
-    ])
+    let disjunction = Proposition::Or(
+        Box::new(compare(R::Equal, 0)),
+        Box::new(compare(R::Equal, 1)),
+    );
+    Some(if width == 64 {
+        vec![disjunction]
+    } else {
+        vec![
+            compare(R::GreaterEqual, 0),
+            compare(R::LessEqual, 1),
+            disjunction,
+        ]
+    })
 }
 
 /// The range `[lower, upper]` every value of a narrow C integer type lies
