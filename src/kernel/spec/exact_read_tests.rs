@@ -99,7 +99,11 @@ fn an_exact_pointer_read_has_its_own_read_as_provenance() {
     };
     assert_eq!(
         ordinary.address(),
-        &Address::canonical_read(&state, None, &cell)
+        &Address::canonical_read(
+            &state,
+            &crate::kernel::ProgramPoint::starting_at((&state).memory()),
+            &cell
+        )
     );
     assert_ne!(ordinary.address(), exact.address());
 }

@@ -1373,11 +1373,7 @@ fn write_program_lvalue_paths_for_initialization(
                     Pointer::from_point_read(version, value_type, &written_pointer)
                 } else {
                     Pointer::new(
-                        Address::canonical_read(
-                            point.shared_memory(),
-                            Some(&point),
-                            &written_pointer,
-                        ),
+                        Address::canonical_read(point.shared_memory(), &point, &written_pointer),
                         value_type,
                     )
                 };
