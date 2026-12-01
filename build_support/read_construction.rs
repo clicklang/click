@@ -161,7 +161,7 @@ const BASELINE: &[(&str, Form, usize)] = &[
         Form::UnplacedPoint,
         1,
     ),
-    ("src/kernel/eval/memory_loads.rs", Form::UnplacedPoint, 7),
+    ("src/kernel/eval/memory_loads.rs", Form::UnplacedPoint, 5),
     ("src/kernel/memory_history.rs", Form::UnplacedPoint, 2),
     ("src/kernel/primitives/load.rs", Form::UnplacedPoint, 1),
     (

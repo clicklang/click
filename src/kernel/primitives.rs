@@ -2647,7 +2647,9 @@ impl Pointer {
     }
 
     /// A complete pointer read owns an opaque domain independently of its
-    /// numeric address. Both bounds and origin cover all eight bytes.
+    /// numeric address. Both bounds and origin cover all eight bytes. Only
+    /// tests build one without the point it is read at.
+    #[cfg(test)]
     pub(in crate::kernel) fn from_read(
         pointer: Address,
         program_type: ProgramType,
