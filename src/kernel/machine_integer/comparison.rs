@@ -1730,10 +1730,20 @@ fn narrow_promotion_preserves_literal_signedness() {
 /// spelling: [`narrow_comparison_as_int32`], unless it folds to a constant.
 /// Each index files it inside its own adjuster, so assuming, forgetting and
 /// rebuilding a fact agree.
-pub(crate) fn narrow_fact_widening(condition: &OldConditionTerm) -> Option<OldConditionTerm> {
-    narrow_comparison_as_int32(condition.into())?
-        .try_old_form()
-        .cloned()
+pub(crate) fn narrow_fact_widening(
+    condition: BooleanOperandView<'_>,
+) -> Option<StoredConditionTerm> {
+    let (format, relation, operands) = condition.comparison()?;
+    if format.format().bits() >= 32 {
+        return None;
+    }
+    let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+    let widened = widen_written_narrow_comparison(format, relation, [&left, &right]);
+    widened
+        .producer_view()
+        .comparison()
+        .is_some()
+        .then_some(widened)
 }
 
 /// The native 8- or 16-bit comparison a promoted `int32` comparison of

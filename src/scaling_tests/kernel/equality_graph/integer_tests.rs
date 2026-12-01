@@ -100,21 +100,22 @@ fn retained_call_argument_congruence_is_linear_cold_and_constant_warm() {
             )
         };
         let query = crate::kernel::machine_integer::comparison::narrow_fact_widening(
-            bound(exact.clone()).old_form(),
+            bound(exact.clone()).producer_view(),
         )
         .unwrap();
+        let query = query.old_form();
         let exports = KernelTermExport::machine_export_count();
         let (graph, cold) = crate::instrumentation::measure_deterministic_work(|| {
             let observed =
                 SharedMachineIntegerTerm::observe_shared(M::UInt64, root.clone()).unwrap();
             let mut graph = EqualityGraph::default();
             graph.add_condition(&bound(observed), true);
-            assert!(graph.knows_condition(&query, true));
+            assert!(graph.knows_condition(query, true));
             graph
         });
         let (_, warm) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..8 {
-                assert!(graph.knows_condition(&query, true));
+                assert!(graph.knows_condition(query, true));
             }
         });
         assert_eq!(exact.shared_operand(), Some(&root));
