@@ -17,9 +17,11 @@ int32 first(int32* p, int32 n, int32 a, int32 b) {
 } by {
     have contains(memory(p[0..n]), memory(p[a..b])) by {
         apply(separation::contains_subrange(p, 0, n, a, b));
+        close();
     }
     have viewable(p[a..b]) by {
         apply(separation::viewable_restrict(memory(p[0..n]), memory(p[a..b])));
+        close();
     }
     step();
     close();
