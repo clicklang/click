@@ -84,22 +84,29 @@ fn retained_conditional_joins_reuse_the_guard_in_both_polarities() {
     let exports = KernelTermExport::float_export_count();
     for ty in [KernelType::Bool, KernelType::Program(ProgramType::Int32)] {
         let left = KernelTerm::variable(ty.clone(), Variable(10993755));
-        let right = KernelTerm::variable(ty, Variable(10993756));
+        let right = KernelTerm::variable(ty.clone(), Variable(10993756));
         let negated = Proposition::Not(Box::new(condition.clone()));
         for (proposition, arms) in [(&condition, [&right, &left]), (&negated, [&left, &right])] {
-            let value = SpecValue::conditional(
-                proposition,
-                &left.clone().into(),
-                &right.clone().into(),
-                true,
-            )
-            .unwrap()
-            .unwrap();
-            let root = value.shared().unwrap();
-            assert_eq!(
-                root.children(),
-                &[guard.clone(), arms[0].clone(), arms[1].clone()]
-            );
+            let modes: &[bool] = if ty == KernelType::Bool {
+                &[true]
+            } else {
+                &[true, false]
+            };
+            for &retain in modes {
+                let value = SpecValue::conditional(
+                    proposition,
+                    &left.clone().into(),
+                    &right.clone().into(),
+                    retain,
+                )
+                .unwrap()
+                .unwrap();
+                let root = value.shared().unwrap();
+                assert_eq!(
+                    root.children(),
+                    &[guard.clone(), arms[0].clone(), arms[1].clone()]
+                );
+            }
         }
     }
     assert_eq!(KernelTermExport::float_export_count(), exports);

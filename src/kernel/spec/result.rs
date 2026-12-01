@@ -62,20 +62,55 @@ impl SpecValue {
         {
             return Err(ExecutionLimit::MixedBoolArms);
         }
-        if !retain {
-            return Ok(conditional_spec_value(
-                proposition,
-                then_value.clone().into_native(),
-                else_value.clone().into_native(),
-            )
-            .map(Self::Native));
-        }
         // Native equality selects the complete left payload, including pointer
         // declaration metadata omitted from equality.
         let same_native_value = || {
             use crate::kernel::execution_value::storage_keys::ProgramStorageKey;
             ProgramStorageKey::for_value(then_value) == ProgramStorageKey::for_value(else_value)
         };
+        if let (Some((left_format, left)), Some((right_format, right))) =
+            (then_value.machine(), else_value.machine())
+        {
+            let Some(format) = conditional_machine_format(left_format, right_format) else {
+                return Ok(None);
+            };
+            if !retain && left_format == right_format && same_native_value() {
+                return Ok(Some(then_value.clone()));
+            }
+            let Some((condition, expected)) = conditional_guard(proposition) else {
+                return Ok((then_value == else_value).then(|| then_value.clone()));
+            };
+            let left = KernelTerm::retained_machine_operand(format, left);
+            let right = KernelTerm::retained_machine_operand(format, right);
+            let (left, right) = if expected {
+                (left, right)
+            } else {
+                (right, left)
+            };
+            let condition = condition.kernel_operand();
+            let result = match condition.node() {
+                KernelTermNode::BoolLiteral(true) => left,
+                KernelTermNode::BoolLiteral(false) => right,
+                _ if !preserve_equal_arms
+                    && crate::kernel::shared_machine_syntax_equal(&left, &right) =>
+                {
+                    left
+                }
+                _ => KernelTerm::machine_if_shared(format, [condition, left, right]),
+            };
+            return Ok(Some(Self::Shared(result)));
+        }
+        if !retain {
+            let left = then_value.clone().into_native();
+            let right = else_value.clone().into_native();
+            return Ok(if left == right {
+                Some(Self::Native(left))
+            } else if let (ProgramValue::Bool(yes), ProgramValue::Bool(no)) = (left, right) {
+                native_boolean_conditional(proposition, &yes, &no).map(Self::Native)
+            } else {
+                None
+            });
+        }
         if is_bool(then_value) && is_bool(else_value) {
             let logical_value = |value: &Self| match value {
                 Self::Native(value) => matches!(value, ProgramValue::Bool(_)),
@@ -126,35 +161,6 @@ impl SpecValue {
             return Ok(left
                 .syntax_equal(right)
                 .then(|| then_value.clone().retain_float_result()));
-        }
-        if let (Some((left_format, left)), Some((right_format, right))) =
-            (then_value.machine(), else_value.machine())
-        {
-            let Some(format) = conditional_machine_format(left_format, right_format) else {
-                return Ok(None);
-            };
-            let Some((condition, expected)) = conditional_guard(proposition) else {
-                return Ok((then_value == else_value).then(|| then_value.clone()));
-            };
-            let left = KernelTerm::retained_machine_operand(format, left);
-            let right = KernelTerm::retained_machine_operand(format, right);
-            let (left, right) = if expected {
-                (left, right)
-            } else {
-                (right, left)
-            };
-            let condition = condition.kernel_operand();
-            let result = match condition.node() {
-                KernelTermNode::BoolLiteral(true) => left,
-                KernelTermNode::BoolLiteral(false) => right,
-                _ if !preserve_equal_arms
-                    && crate::kernel::shared_machine_syntax_equal(&left, &right) =>
-                {
-                    left
-                }
-                _ => KernelTerm::machine_if_shared(format, [condition, left, right]),
-            };
-            return Ok(Some(Self::Shared(result)));
         }
         Ok(same_native_value().then(|| {
             then_value

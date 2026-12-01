@@ -1,0 +1,155 @@
+//! Normalize selected machine operands without expanding a shared conditional.
+use super::*;
+use crate::kernel::{KernelTermImport, KernelType, MachineCastSpelling as Cast};
+
+fn format(root: &KernelTerm) -> MachineIntegerType {
+    let KernelType::Program(carrier) = root.ty() else {
+        unreachable!("machine operand")
+    };
+    MachineIntegerType::from_program_type(*carrier).expect("machine operand")
+}
+
+pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
+    use KernelTermNode as N;
+    if !matches!(
+        root.node(),
+        N::MachineIf { .. }
+            | N::MachineCast { .. }
+            | N::BoolCast { .. }
+            | N::IntegerToMachine { .. }
+    ) {
+        return None;
+    }
+    enum Work<'a> {
+        Visit(&'a KernelTerm),
+        Selected(&'a KernelTerm, &'a KernelTerm),
+        Both(&'a KernelTerm, &'a [KernelTerm; 3]),
+        Cast(
+            &'a KernelTerm,
+            Cast,
+            MachineIntegerType,
+            MachineIntegerType,
+            &'a KernelTerm,
+        ),
+    }
+    let mut values = crate::id_hash::U64Map::<KernelTerm>::default();
+    let mut pending = vec![Work::Visit(root)];
+    while let Some(work) = pending.pop() {
+        let (term, value) = match work {
+            Work::Visit(term) => {
+                if values.contains_key(&term.id()) {
+                    continue;
+                }
+                crate::instrumentation::record_deterministic_work(1);
+                let value = match term.node() {
+                    N::MachineIf { arguments } => {
+                        let [guard, yes, no] = arguments;
+                        let guard = StoredConditionTerm::from_root(guard.clone())
+                            .expect("machine conditional guard");
+                        if let Some(truth) = normalize_condition_without_assumptions(&guard) {
+                            let selected = if truth { yes } else { no };
+                            pending.extend([Work::Selected(term, selected), Work::Visit(selected)]);
+                        } else {
+                            pending.extend([
+                                Work::Both(term, arguments),
+                                Work::Visit(no),
+                                Work::Visit(yes),
+                            ]);
+                        }
+                        continue;
+                    }
+                    N::MachineCast {
+                        encoding,
+                        source,
+                        destination,
+                        operand,
+                    } => {
+                        pending.extend([
+                            Work::Cast(term, *encoding, *source, *destination, operand),
+                            Work::Visit(operand),
+                        ]);
+                        continue;
+                    }
+                    N::BoolCast { operand, .. } => {
+                        let guard = StoredConditionTerm::from_root(operand.clone())
+                            .expect("Boolean cast operand");
+                        match normalize_condition_without_assumptions(&guard) {
+                            Some(truth) => KernelTerm::int32_literal(u32::from(truth))
+                                .with_machine_observation_type(format(term)),
+                            None => term.clone(),
+                        }
+                    }
+                    N::IntegerToMachine { .. } | N::Variable(_) | N::MachineLiteral(_) => {
+                        term.clone()
+                    }
+                    _ => {
+                        // Other operations have their own Surface normalization rules.
+                        let field =
+                            StoredMachineTerm::from_root(term.clone()).expect("machine operand");
+                        KernelTermImport::for_exact_field_inputs()
+                            .machine(format(term), &normalize_bitvector(field.old_form()))
+                    }
+                };
+                (term, value)
+            }
+            Work::Selected(term, child) => (
+                term,
+                values[&child.id()].with_machine_observation_type(format(term)),
+            ),
+            Work::Both(term, [guard, yes, no]) => {
+                let (yes, no) = (&values[&yes.id()], &values[&no.id()]);
+                let carrier = format(term);
+                // Descriptor equality compares written word syntax, including opaque inputs.
+                let stored = |root: &KernelTerm| {
+                    StoredMachineTerm::from_root(root.clone()).expect("machine arm")
+                };
+                let value = if yes == no || stored(yes) == stored(no) {
+                    yes.with_machine_observation_type(carrier)
+                } else {
+                    KernelTerm::machine_if_shared(carrier, [guard.clone(), yes.clone(), no.clone()])
+                };
+                (term, value)
+            }
+            Work::Cast(term, encoding, source, destination, operand) => {
+                let value = cast(encoding, source, destination, &values[&operand.id()]);
+                (term, value.with_machine_observation_type(format(term)))
+            }
+        };
+        values.insert(term.id(), value);
+    }
+    values.remove(&root.id())
+}
+
+fn cast(
+    encoding: Cast,
+    source: MachineIntegerType,
+    destination: MachineIntegerType,
+    normalized: &KernelTerm,
+) -> KernelTerm {
+    let fold = |word| {
+        let folded = encoding.unary(source, destination).build(word);
+        KernelTermImport::for_exact_field_inputs().machine(destination, &folded)
+    };
+    if let Some(literal) = MachineOperandView::Shared(normalized).literal() {
+        return fold(literal);
+    }
+    if !normalized.is_shared_machine_operand() {
+        let field = StoredMachineTerm::from_root(normalized.clone()).expect("machine operand");
+        return fold(field.old_form().clone());
+    }
+    match encoding {
+        Cast::Generic => {
+            normalized.checking_machine_cast_preserving_sign_pairs(source, destination)
+        }
+        Cast::UInt32From64 => normalized.checking_low_word(),
+        _ if matches!(normalized.node(), KernelTermNode::MachineCast { encoding: inner, .. } if *inner == encoding) => {
+            normalized.clone()
+        }
+        _ => KernelTerm::machine_cast_shared(
+            encoding,
+            source,
+            destination,
+            normalized.with_machine_observation_type(source),
+        ),
+    }
+}
