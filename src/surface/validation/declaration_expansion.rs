@@ -788,6 +788,8 @@ fn load_library_modules(modules: &[(&str, &str)]) -> Result<Vec<LibraryModule>, 
 #[cfg(test)]
 fn load_standard_library(modules: &[(&str, &str)]) -> Result<ClickFile, ClickError> {
     let mut file = empty_library_file()?;
+    file.algebraic_type_definitions
+        .extend(crate::surface::tuples::definitions());
     for module in load_library_modules(modules)? {
         append_library_module(&mut file, module.file);
     }
