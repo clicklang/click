@@ -117,7 +117,7 @@ impl OverflowQueryView {
             format,
             operation,
             operands: operands.map(|operand| match operand {
-                MachineOperandView::Old(term) => ComparisonOperand::Constant(term.clone()),
+                MachineOperandView::Old(term) => ComparisonOperand::Owned(term.clone()),
                 MachineOperandView::Shared(_) => {
                     ComparisonOperand::Observation(operand.retain(format))
                 }
@@ -126,11 +126,7 @@ impl OverflowQueryView {
         })
     }
     pub(crate) fn operation_kind(&self) -> crate::kernel::OverflowOperation {
-        match self.operation {
-            Operation::Add => crate::kernel::OverflowOperation::Add,
-            Operation::Subtract => crate::kernel::OverflowOperation::Subtract,
-            Operation::Multiply => crate::kernel::OverflowOperation::Multiply,
-        }
+        self.operation.overflow_kind()
     }
 
     pub(crate) fn bounds(&self) -> [Proposition; 2] {
@@ -182,7 +178,7 @@ pub(crate) fn overflow_query_of_integer_bound(
                         .then_some(ComparisonOperand::Observation(widened))
                 }
                 IntegerTerm::Constant(value) => {
-                    range::constant_word(ty, value).map(ComparisonOperand::Constant)
+                    range::constant_word(ty, value).map(ComparisonOperand::Owned)
                 }
                 _ => None,
             }
@@ -263,7 +259,7 @@ pub(crate) fn range_domain_query(proposition: &Proposition) -> Option<OverflowQu
     })
 }
 
-fn written_nonoverflow(
+pub(in crate::kernel) fn written_nonoverflow(
     proposition: &Proposition,
 ) -> Option<(MachineIntegerType, Operation, [MachineOperandView<'_>; 2])> {
     use crate::kernel::BooleanOperandView;
@@ -276,11 +272,7 @@ fn written_nonoverflow(
         .and_then(|root| root.cached_condition_output())
         .map(BooleanOperandView::Native)
         .unwrap_or_else(|| condition.operand_view());
-    let (format, operation, operands) = view.overflow()?;
-    let operation = Operation::from_overflow(operation)?;
-    if !representation::has_overflow_test(format) {
-        return None;
-    }
+    let (format, operation, operands) = representation::overflow_operation(view)?;
     // Opaque operands retain their written producer or read scope. Some,
     // including conversions of opaque Integer arguments, cannot be retained
     // by the shared machine observation store.

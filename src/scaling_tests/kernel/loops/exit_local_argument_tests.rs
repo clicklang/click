@@ -83,7 +83,7 @@ fn exit_argument_checks_reuse_the_checked_path_context() {
     let _session = crate::kernel::VerificationSession::enter();
     let fact = |id, value| {
         Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::Variable(Variable(id)),
                 OldMachineTerm::constant(value),
             ),

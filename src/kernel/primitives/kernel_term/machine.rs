@@ -991,7 +991,13 @@ impl KernelTermExport {
                 point,
                 address,
                 kind,
-            } => Old::read_named(point.clone(), address.export()?, *kind),
+            } => {
+                if let Some(MachineLeaf::Old(value)) = term.0.machine_leaf.0.get() {
+                    value.clone()
+                } else {
+                    Old::read_named(point.clone(), address.export()?, *kind)
+                }
+            }
             Node::BoolCast {
                 destination,
                 operand,

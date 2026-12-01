@@ -19,17 +19,17 @@ mod ordered_range_access_tests {
             .collect::<Vec<_>>();
         let end = OldMachineTerm::Variable(Variable(9_750_000));
         let mut context = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), indices[0].clone()),
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), indices[0].clone()),
             true,
         );
         for pair in indices.windows(2) {
             context = context.assume_condition_field(
-                OldConditionTerm::signed_less_than(pair[0].clone(), pair[1].clone()),
+                StoredConditionTerm::signed_less_than(pair[0].clone(), pair[1].clone()),
                 true,
             );
         }
         context = context.assume_condition_field(
-            OldConditionTerm::signed_less_than(indices[size].clone(), end.clone()),
+            StoredConditionTerm::signed_less_than(indices[size].clone(), end.clone()),
             true,
         );
         let base = Address::new("ordered-range-access".into(), AddressOffset::constant(0));
@@ -395,7 +395,7 @@ fn byte_range_containment_expands_constant_stride_arithmetic() {
     // read as an offset — once something pins the sum out of the wrapped
     // reading.
     let index_is_nonnegative = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::signed_less_equal(
+        StoredConditionTerm::signed_less_equal(
             OldMachineTerm::constant(0),
             pointer.offset.native_scaled_values_for_output()[0].clone(),
         ),
@@ -530,12 +530,12 @@ fn wide_offset_branches_publish_full_width_index_facts() {
                     .unwrap();
                     let element = target / stride;
                     let condition = if unsigned {
-                        OldConditionTerm::uint64_equal(
+                        StoredConditionTerm::uint64_equal(
                             index.clone(),
                             OldMachineTerm::uint64_constant(element as u64),
                         )
                     } else {
-                        OldConditionTerm::int64_equal(
+                        StoredConditionTerm::int64_equal(
                             index.clone(),
                             OldMachineTerm::int64_constant(element),
                         )
@@ -662,7 +662,8 @@ fn an_index_disequality_needs_the_folds_to_be_sums() {
         false,
     )
     .expect("two undecided offsets");
-    let single_index_fact = Proposition::condition_is(OldConditionTerm::equal(i, k), false);
+    let single_index_fact =
+        Proposition::condition_is(StoredConditionTerm::int32_equal(i, k), false);
     assert!(
         facts
             .iter()
@@ -688,7 +689,7 @@ fn a_sixty_four_bit_displacement_is_exact_only_where_a_fact_pins_it() {
     };
 
     let low_word_is_minus_one = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::equal(value.clone(), OldMachineTerm::constant(0xFFFF_FFFF)),
+        StoredConditionTerm::int32_equal(value.clone(), OldMachineTerm::constant(0xFFFF_FFFF)),
         true,
     );
     // A thirty-two-bit fact says nothing about a sixty-four-bit value, so
@@ -731,8 +732,8 @@ fn byte_pointer_distinctness_uses_byte_scaled_indices() {
     let base = Address::new("byte-buffer".into(), AddressOffset::constant(0));
     let left = base.offset_by_elements(i.clone(), 1);
     let right = base.offset_by_elements(j.clone(), 1);
-    let assumptions =
-        PureFactContext::new().assume_condition_field(OldConditionTerm::equal(i, j), false);
+    let assumptions = PureFactContext::new()
+        .assume_condition_field(StoredConditionTerm::int32_equal(i, j), false);
 
     assert!(pointers_proven_distinct_for_memory_resolution(
         &left,
@@ -751,8 +752,10 @@ fn byte_store_does_not_change_a_proven_distinct_byte_load() {
     crate::kernel::eval::declare_load_access_width(&read, 1);
     let before = SymbolicMemory::new();
     let after = before.clone().store(written.clone(), uint8(7));
-    let assumptions = PureFactContext::new()
-        .assume_condition_field(OldConditionTerm::equal(i.clone(), j.clone()), false);
+    let assumptions = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::int32_equal(i.clone(), j.clone()),
+        false,
+    );
     let assumptions = explicit_signed_elements(base, ProgramType::UInt8, i, j, assumptions);
     let (_, _, equality) = explicit_frame(&before, &after, &read, ProgramType::UInt8, &assumptions)
         .expect("distinct byte cells have an explicit frame");
@@ -787,11 +790,11 @@ fn byte_pointer_access_is_contained_by_a_byte_range() {
     let pointer = base.offset_by_elements(index.clone(), 1);
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_greater_equal(index.clone(), OldMachineTerm::constant(0)),
+            StoredConditionTerm::signed_greater_equal(index.clone(), OldMachineTerm::constant(0)),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(index, length.clone()),
+            StoredConditionTerm::signed_less_than(index, length.clone()),
             true,
         );
 
@@ -832,13 +835,13 @@ fn structural_range_offset_precedes_proof_aware_pointer_resolution() {
 fn safe_positive_subtraction_is_below_its_base() {
     let x = OldMachineTerm::Variable(Variable(87));
     let assumptions = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::signed_greater_equal(x.clone(), OldMachineTerm::constant(1)),
+        StoredConditionTerm::signed_greater_equal(x.clone(), OldMachineTerm::constant(1)),
         true,
     );
 
     assert_eq!(
         assumptions.decide_boolean_operand(
-            OldConditionTerm::signed_less_than(
+            StoredConditionTerm::signed_less_than(
                 OldMachineTerm::subtract(x.clone(), OldMachineTerm::constant(1)),
                 x,
             )
@@ -858,14 +861,14 @@ fn mutable_frame_proves_unwritten_load_equal_across_stack_locals() {
         .store(SymbolicMemory::local_pointer("i"), int32(i_bits.clone()));
     let first_cell = Address::new("p".into(), AddressOffset::constant(0));
     let assumptions = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::signed_greater_equal(i_bits, OldMachineTerm::constant(1)),
+        StoredConditionTerm::signed_greater_equal(i_bits, OldMachineTerm::constant(1)),
         true,
     );
 
     assert!(crate::kernel::search::ProofSearch::proves(
         &(assumptions),
         &Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::read_named(
                     ProgramPoint::at(&(crate::kernel::intern_memory(loop_exit_memory))),
                     Box::new(first_cell.clone()),
@@ -899,7 +902,7 @@ fn mutable_frame_transports_load_across_certified_effect_chain() {
     assert!(crate::kernel::search::ProofSearch::proves(
         &(assumptions),
         &Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::read_named(
                     ProgramPoint::at(&(crate::kernel::intern_memory(after))),
                     Box::new(preserved.clone()),
@@ -1058,7 +1061,7 @@ fn unrelated_external_cell_store_preserves_memory_load_with_stack_temporary() {
     assert!(crate::kernel::search::ProofSearch::proves(
         &(PureFactContext::new()),
         &Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::read_named(
                     ProgramPoint::at(&(crate::kernel::intern_memory(current_memory))),
                     Box::new(p1.clone()),
@@ -1092,10 +1095,13 @@ fn target_directed_transport_preserves_one_old_load_form() {
         crate::kernel::LoadKind::Int32,
     );
     let source = Proposition::condition_is(
-        OldConditionTerm::equal(old_load.clone(), old_load.clone()),
+        StoredConditionTerm::int32_equal(old_load.clone(), old_load.clone()),
         true,
     );
-    let target = Proposition::condition_is(OldConditionTerm::equal(current_load, old_load), true);
+    let target = Proposition::condition_is(
+        StoredConditionTerm::int32_equal(current_load, old_load),
+        true,
+    );
 
     let theorem =
         prove_program_condition_fact_target_transport(&source, &target, &PureFactContext::new())
@@ -1125,7 +1131,7 @@ fn exact_separation_resolves_contained_symbolic_ranges_without_general_search() 
             right: Box::new(Resource::Memory(data_range.clone())),
         })
         .assume_proposition(Proposition::condition_is(
-            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(2), length.clone()),
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(2), length.clone()),
             true,
         ));
     let owner_field = memory_range(owner.offset_by_int32_elements(2.into()), 0, 1);
@@ -1155,7 +1161,7 @@ fn exact_separation_resolves_contained_symbolic_ranges_without_general_search() 
             true,
         ))
         .assume_proposition(Proposition::condition_is(
-            OldConditionTerm::signed_less_than(OldMachineTerm::constant(1), length),
+            StoredConditionTerm::signed_less_than(OldMachineTerm::constant(1), length),
             true,
         ));
     let owner_len_field = memory_range(owner.offset_by_int32_elements(1.into()), 0, 1);
@@ -1207,7 +1213,10 @@ fn direct_resource_match_uses_exact_field_load_equalities() {
             ),
             true,
         )
-        .assume_condition_field(OldConditionTerm::equal(loaded_length, named_length), true);
+        .assume_condition_field(
+            StoredConditionTerm::int32_equal(loaded_length, named_length),
+            true,
+        );
     assert!(resources_directly_match(&loaded, &named, &assumptions));
 }
 
@@ -1243,7 +1252,7 @@ fn memory_range_endpoint_match_uses_graph_loads_in_one_state() {
     let left = resource(load(&before, a.clone()));
     let right = resource(load(&before, b.clone()));
     let later = resource(load(&after, b.clone()));
-    let premise = OldConditionTerm::equal(a, b);
+    let premise = StoredConditionTerm::int32_equal(a, b);
     let parent = PureFactContext::new();
     let branch = parent.clone().assume_condition_field(premise.clone(), true);
     let _scope = branch.enter_id_scope();
@@ -1314,7 +1323,7 @@ fn memory_separation_candidates_ignore_unrelated_propositions() {
         });
     for index in 0..128 {
         assumptions = assumptions.assume_proposition(Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::Variable(Variable(93_000 + index)),
                 OldMachineTerm::constant(index as u32),
             ),
@@ -1354,14 +1363,14 @@ fn explicit_range_alias_bounds_stay_on_the_shallow_candidate_path() {
                     right: Box::new(Resource::Memory(right_range.clone())),
                 })
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(
+                    StoredConditionTerm::signed_less_equal(
                         OldMachineTerm::constant(0),
                         index.clone(),
                     ),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_than(index.clone(), end.clone()),
+                    StoredConditionTerm::signed_less_than(index.clone(), end.clone()),
                     true,
                 );
             for fact in 0..unrelated {
@@ -1453,10 +1462,13 @@ fn equivalent_memory_load_order_facts_can_be_inconsistent() {
     );
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(old_p0.clone(), stack_p0.clone()),
+            StoredConditionTerm::signed_less_than(old_p0.clone(), stack_p0.clone()),
             true,
         )
-        .assume_condition_field(OldConditionTerm::signed_less_than(stack_p0, old_p0), true);
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_than(stack_p0, old_p0),
+            true,
+        );
 
     assert!(crate::kernel::search::ProofSearch::proves(
         &(assumptions),
@@ -1495,8 +1507,11 @@ fn equivalent_condition_facts_with_different_truth_values_are_inconsistent() {
         crate::kernel::LoadKind::Int32,
     );
     let assumptions = PureFactContext::new()
-        .assume_condition_field(OldConditionTerm::signed_less_than(left_a, right_a), true)
-        .assume_condition_field(OldConditionTerm::signed_less_than(left_b, right_b), false);
+        .assume_condition_field(StoredConditionTerm::signed_less_than(left_a, right_a), true)
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_than(left_b, right_b),
+            false,
+        );
 
     assert!(crate::kernel::search::ProofSearch::proves(
         &(assumptions),
@@ -1531,11 +1546,11 @@ fn disjoint_range_proves_mutable_frame_cell_distinct() {
     );
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(i_bits.clone(), i_plus_one.clone()),
+            StoredConditionTerm::signed_less_than(i_bits.clone(), i_plus_one.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(j_bits.clone(), j_plus_one.clone()),
+            StoredConditionTerm::signed_less_than(j_bits.clone(), j_plus_one.clone()),
             true,
         )
         .assume_proposition(Proposition::ResourceSeparate {
@@ -1554,7 +1569,7 @@ fn disjoint_range_proves_mutable_frame_cell_distinct() {
     assert!(crate::kernel::search::ProofSearch::proves(
         &(assumptions),
         &Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::read_named(
                     ProgramPoint::at(&(crate::kernel::intern_memory(after_memory))),
                     Box::new(read_cell.clone()),
@@ -1589,11 +1604,11 @@ fn disjoint_ranges_frame_metadata_across_symbolic_index_store() {
     let after_memory = before_memory.clone().store(written_cell.clone(), int32(7));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(index, capacity.clone()),
+            StoredConditionTerm::signed_less_than(index, capacity.clone()),
             true,
         )
         .assume_proposition(Proposition::ResourceSeparate {
@@ -1612,7 +1627,7 @@ fn disjoint_ranges_frame_metadata_across_symbolic_index_store() {
     assert!(crate::kernel::search::ProofSearch::proves(
         &(assumptions),
         &Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::read_named(
                     ProgramPoint::at(&(crate::kernel::intern_memory(after_memory))),
                     Box::new(metadata_cell.clone()),
@@ -1672,11 +1687,11 @@ fn equivalent_field_derived_bases_frame_symbolic_index_store() {
         .store(written_cell.clone(), int32(7));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(index.clone(), capacity.clone()),
+            StoredConditionTerm::signed_less_than(index.clone(), capacity.clone()),
             true,
         )
         .assume_proposition(Proposition::ResourceSeparate {
@@ -1740,16 +1755,16 @@ fn equivalent_field_derived_bases_frame_symbolic_index_store() {
     let next = OldMachineTerm::add(index.clone(), 1u32.into());
     let bounds = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(0u32.into(), index.clone()),
+            StoredConditionTerm::signed_less_equal(0u32.into(), index.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(index.clone(), capacity.clone()),
+            StoredConditionTerm::signed_less_than(index.clone(), capacity.clone()),
             true,
         );
     for condition in [
-        OldConditionTerm::signed_less_equal(index.clone(), next.clone()),
-        OldConditionTerm::signed_less_equal(next.clone(), capacity.clone()),
+        StoredConditionTerm::signed_less_equal(index.clone(), next.clone()),
+        StoredConditionTerm::signed_less_equal(next.clone(), capacity.clone()),
     ] {
         let fact = Proposition::condition_is(condition, true);
         assert!(
@@ -1870,7 +1885,7 @@ fn direct_transport_composes_framed_loads_inside_an_indexed_address() {
     let terminator_cell = data.offset_by_int32_elements(length.clone());
     let after = before.clone().store(written_cell.clone(), int32(7));
     let fact = Proposition::condition_is(
-        OldConditionTerm::equal(
+        StoredConditionTerm::int32_equal(
             OldMachineTerm::read_named(
                 ProgramPoint::at(&(crate::kernel::intern_memory(before.clone()))),
                 Box::new(terminator_cell),
@@ -1881,7 +1896,7 @@ fn direct_transport_composes_framed_loads_inside_an_indexed_address() {
         true,
     );
     let assumptions = PureFactContext::new()
-        .assume_condition_field(OldConditionTerm::signed_less_than(index, length), true)
+        .assume_condition_field(StoredConditionTerm::signed_less_than(index, length), true)
         .assume_proposition(Proposition::ResourceSeparate {
             left: Box::new(Resource::Memory(MemoryRange::new(
                 owner,
@@ -2115,7 +2130,7 @@ fn explicit_separation_contains_one_element_under_a_positive_length() {
     let data_range = MemoryRange::new(data, OldMachineTerm::constant(0), length.clone());
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(OldMachineTerm::constant(0), length),
+            StoredConditionTerm::signed_less_than(OldMachineTerm::constant(0), length),
             true,
         )
         .assume_proposition(Proposition::ResourceSeparate {
@@ -2152,7 +2167,7 @@ fn direct_separation_contains_zero_under_a_constant_lower_bound() {
     let length = OldMachineTerm::Variable(Variable(106));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(2), length.clone()),
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(2), length.clone()),
             true,
         )
         .assume_proposition(Proposition::ResourceSeparate {
@@ -2285,7 +2300,7 @@ fn bounded_separation_uses_order_fact_across_equivalent_states() {
     let owned_data_range = MemoryRange::new(data.clone(), OldMachineTerm::constant(0), query_cap);
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(fact_len, fact_cap),
+            StoredConditionTerm::signed_less_equal(fact_len, fact_cap),
             true,
         )
         .assume_proposition(Proposition::ResourceSeparate {
@@ -2309,7 +2324,7 @@ fn memory_load_equality_does_not_ignore_loop_havoc_identity() {
     let after = before.clone().with_block("havoc:0", 0);
     let pointer = Address::new("arg-memory".into(), AddressOffset::constant(0));
     let equality = Proposition::condition_is(
-        OldConditionTerm::equal(
+        StoredConditionTerm::int32_equal(
             OldMachineTerm::read_named(
                 ProgramPoint::at(&(crate::kernel::intern_memory(after))),
                 Box::new(pointer.clone()),
@@ -2345,7 +2360,7 @@ fn atomic_condition_fact_transport_ignores_distinct_materialized_cell() {
         ProgramValue::Int32(OldMachineTerm::constant(9)),
     );
     let fact = Proposition::condition_is(
-        OldConditionTerm::equal(
+        StoredConditionTerm::int32_equal(
             OldMachineTerm::read_named(
                 ProgramPoint::at(&(crate::kernel::intern_memory(before.clone()))),
                 Box::new(preserved.clone()),
@@ -2367,7 +2382,7 @@ fn atomic_condition_fact_transport_ignores_distinct_materialized_cell() {
         &Proposition::Implies(
             Box::new(fact),
             Box::new(Proposition::condition_is(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::read_named(
                         ProgramPoint::at(&(crate::kernel::intern_memory(after))),
                         Box::new(preserved),
@@ -2465,11 +2480,11 @@ fn memory_load_equality_combines_equal_pointer_base_and_zero_index() {
             true,
         ))
         .assume_proposition(Proposition::condition_is(
-            OldConditionTerm::equal(pos_load, OldMachineTerm::constant(0)),
+            StoredConditionTerm::int32_equal(pos_load, OldMachineTerm::constant(0)),
             true,
         ));
     let target = Proposition::condition_is(
-        OldConditionTerm::equal(
+        StoredConditionTerm::int32_equal(
             OldMachineTerm::read_named(
                 ProgramPoint::at(&(crate::kernel::intern_memory(memory.clone()))),
                 Box::new(indexed),
@@ -2503,7 +2518,7 @@ fn pointer_offset_equality_combines_equal_base_and_zero_index() {
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::equal(index.clone(), OldMachineTerm::constant(0)),
+            StoredConditionTerm::int32_equal(index.clone(), OldMachineTerm::constant(0)),
             true,
         );
 
@@ -2571,7 +2586,7 @@ fn a_struct_field_offset_at_a_constant_is_decided_by_its_index() {
     let at_twelve = OldConditionTerm::address_offset_equal(field, AddressOffset::constant(12));
     for (value, decided) in [(true, true), (false, false)] {
         let assumptions = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::equal(index.clone(), OldMachineTerm::constant(1)),
+            StoredConditionTerm::int32_equal(index.clone(), OldMachineTerm::constant(1)),
             value,
         );
         assert_eq!(
@@ -2612,7 +2627,7 @@ fn condition_fact_transport_preserves_arithmetic_structure() {
     let after = before.clone().with_block("local:value", 4);
     let stable = Address::new("stable".into(), AddressOffset::constant(0));
     let fact = Proposition::condition_is(
-        OldConditionTerm::equal(
+        StoredConditionTerm::int32_equal(
             OldMachineTerm::add(
                 OldMachineTerm::read_named(
                     ProgramPoint::at(&(crate::kernel::intern_memory(before))),
@@ -2637,7 +2652,7 @@ fn condition_fact_transport_preserves_arithmetic_structure() {
         &Proposition::Implies(
             Box::new(fact),
             Box::new(Proposition::condition_is(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::add(
                         OldMachineTerm::read_named(
                             ProgramPoint::at(&(crate::kernel::intern_memory(after))),
@@ -2770,11 +2785,14 @@ fn additive_equality_cancellation_feeds_range_contradictions() {
     let index = OldMachineTerm::Variable(Variable(92));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::equal(OldMachineTerm::add(base.clone(), index.clone()), base),
+            StoredConditionTerm::int32_equal(
+                OldMachineTerm::add(base.clone(), index.clone()),
+                base,
+            ),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_greater_equal(index, OldMachineTerm::constant(1)),
+            StoredConditionTerm::signed_greater_equal(index, OldMachineTerm::constant(1)),
             true,
         );
 
@@ -2786,13 +2804,16 @@ fn equality_facts_close_signed_order_contradiction_cycles() {
     let left = OldMachineTerm::Variable(Variable(193));
     let right = OldMachineTerm::Variable(Variable(194));
     let assumptions = PureFactContext::new()
-        .assume_condition_field(OldConditionTerm::equal(left.clone(), right.clone()), true)
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(left, OldMachineTerm::constant(1)),
+            StoredConditionTerm::int32_equal(left.clone(), right.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_greater_equal(right, OldMachineTerm::constant(1)),
+            StoredConditionTerm::signed_less_than(left, OldMachineTerm::constant(1)),
+            true,
+        )
+        .assume_condition_field(
+            StoredConditionTerm::signed_greater_equal(right, OldMachineTerm::constant(1)),
             true,
         );
 
@@ -2808,11 +2829,11 @@ fn an_assumed_upper_bound_does_not_split_inside_kernel_search() {
     // Holds strictly below the bound (by the quantified fact) and at it (by
     // reflexivity); neither half's justification covers the other.
     let goal = Proposition::condition_is(
-        OldConditionTerm::signed_less_equal(index.clone(), bound.clone()),
+        StoredConditionTerm::signed_less_equal(index.clone(), bound.clone()),
         true,
     );
     let context = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::signed_less_than(
+        StoredConditionTerm::signed_less_than(
             index.clone(),
             OldMachineTerm::add(bound.clone(), OldMachineTerm::constant(1)),
         ),
@@ -2826,20 +2847,20 @@ fn an_assumed_upper_bound_does_not_split_inside_kernel_search() {
 fn equality_to_constant_feeds_signed_order_decisions() {
     let value = OldMachineTerm::Variable(Variable(93));
     let assumptions = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::equal(value.clone(), OldMachineTerm::constant(1)),
+        StoredConditionTerm::int32_equal(value.clone(), OldMachineTerm::constant(1)),
         true,
     );
 
     assert_eq!(
         assumptions.decide_boolean_operand(
-            OldConditionTerm::signed_less_than(OldMachineTerm::constant(0), value.clone(),)
+            StoredConditionTerm::signed_less_than(OldMachineTerm::constant(0), value.clone(),)
                 .producer_view()
         ),
         Some(true)
     );
     assert_eq!(
         assumptions.decide_boolean_operand(
-            OldConditionTerm::signed_greater_equal(value, OldMachineTerm::constant(1),)
+            StoredConditionTerm::signed_greater_equal(value, OldMachineTerm::constant(1),)
                 .producer_view()
         ),
         Some(true)
@@ -2921,7 +2942,7 @@ fn count_shaped_range_fold_split_is_proven_equal() {
     let accumulator = Variable(101);
     let item = Variable(102);
     let contribution = OldMachineTerm::if_then_else_stored(
-        OldConditionTerm::equal(OldMachineTerm::Variable(item), x),
+        StoredConditionTerm::int32_equal(OldMachineTerm::Variable(item), x),
         OldMachineTerm::constant(1),
         OldMachineTerm::constant(0),
     );
@@ -2948,15 +2969,21 @@ fn count_shaped_range_fold_split_is_proven_equal() {
     // so the rule must not fire on unconstrained bounds.
     assert!(!crate::kernel::search::ProofSearch::proves(
         &(PureFactContext::new()),
-        &Proposition::condition_is(OldConditionTerm::equal(whole.clone(), split.clone()), true,)
+        &Proposition::condition_is(
+            StoredConditionTerm::int32_equal(whole.clone(), split.clone()),
+            true,
+        )
     ));
 
     let ordered = PureFactContext::new()
-        .assume_condition_field(OldConditionTerm::signed_less_equal(lo, mid.clone()), true)
-        .assume_condition_field(OldConditionTerm::signed_less_equal(mid, hi), true);
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_equal(lo, mid.clone()),
+            true,
+        )
+        .assume_condition_field(StoredConditionTerm::signed_less_equal(mid, hi), true);
     assert!(crate::kernel::search::ProofSearch::proves(
         &(ordered),
-        &Proposition::condition_is(OldConditionTerm::equal(whole, split), true,)
+        &Proposition::condition_is(StoredConditionTerm::int32_equal(whole, split), true,)
     ));
 }
 
@@ -3015,7 +3042,8 @@ fn integer_range_fold_endpoints_are_congruent_under_an_equality() {
         &goal
     ));
     assert!(crate::kernel::search::ProofSearch::proves(
-        &(PureFactContext::new().assume_condition_field(OldConditionTerm::equal(a, b), true)),
+        &(PureFactContext::new()
+            .assume_condition_field(StoredConditionTerm::int32_equal(a, b), true)),
         &goal
     ));
 }
@@ -3085,7 +3113,7 @@ fn integer_range_fold_endpoint_congruence_rejects_a_free_binder_occurrence() {
     let free = fold(&b, Variable(145));
 
     let assumptions = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::equal(a.value().clone(), b.value().clone()),
+        StoredConditionTerm::int32_equal(a.value().clone(), b.value().clone()),
         true,
     );
     assert!(!crate::kernel::search::ProofSearch::proves(
@@ -3117,7 +3145,7 @@ fn integer_range_fold_endpoint_congruence_requires_one_memory_state() {
     let a = OldMachineTerm::Variable(Variable(131));
     let b = OldMachineTerm::Variable(Variable(132));
     let assumptions = PureFactContext::new()
-        .assume_condition_field(OldConditionTerm::equal(a.clone(), b.clone()), true);
+        .assume_condition_field(StoredConditionTerm::int32_equal(a.clone(), b.clone()), true);
 
     // Equal endpoints and the same body shape, but the two bodies read
     // different states of the same array. The fold values may genuinely
@@ -3218,7 +3246,7 @@ fn symbolic_store_invalidates_only_possible_aliasing_cells() {
     assert_eq!(aliased.known_value(&concrete_cell), None);
 
     let distinct_assumptions = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::equal(i_bits, OldMachineTerm::constant(1)),
+        StoredConditionTerm::int32_equal(i_bits, OldMachineTerm::constant(1)),
         false,
     );
     let distinct = memory
@@ -3255,8 +3283,10 @@ fn a_wide_store_does_not_spare_a_narrow_cell_a_ladder_separates() {
         .with_block("array", 16)
         .store(cell.clone(), int32(5));
     // The ladder's premise, and the only one: the two element indices differ.
-    let indices_differ = PureFactContext::new()
-        .assume_condition_field(OldConditionTerm::equal(i.clone(), j.clone()), false);
+    let indices_differ = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::int32_equal(i.clone(), j.clone()),
+        false,
+    );
 
     // A four-byte store at a different element misses a four-byte cell: one
     // element of gap clears both accesses whichever way the ladder runs.
@@ -3275,7 +3305,7 @@ fn a_wide_store_does_not_spare_a_narrow_cell_a_ladder_separates() {
     // With the direction fixed the gap is decided: the store is the *lower*
     // access, so its eight bytes have to fit, and they do not.
     let store_below = indices_differ.clone().assume_condition_field(
-        OldConditionTerm::signed_less_than(j.clone(), i.clone()),
+        StoredConditionTerm::signed_less_than(j.clone(), i.clone()),
         true,
     );
     assert_eq!(
@@ -3288,7 +3318,7 @@ fn a_wide_store_does_not_spare_a_narrow_cell_a_ladder_separates() {
     // The other direction puts the *cell* below, and an access extending away
     // from the gap cannot close it, so the eight-byte store is separate.
     let store_above = indices_differ.assume_condition_field(
-        OldConditionTerm::signed_less_than(i.clone(), j.clone()),
+        StoredConditionTerm::signed_less_than(i.clone(), j.clone()),
         true,
     );
     assert_eq!(
@@ -3576,7 +3606,7 @@ fn memory_resolution_alias_check_uses_explicit_separation() {
             .into_iter()
             .fold(PureFactContext::new(), |assumptions, index| {
                 assumptions.assume_condition_field(
-                    OldConditionTerm::signed_less_equal(
+                    StoredConditionTerm::signed_less_equal(
                         OldMachineTerm::constant(0),
                         OldMachineTerm::Variable(Variable(index)),
                     ),
@@ -4036,11 +4066,11 @@ fn memory_resolution_uses_compact_resource_composition_with_shallow_equalities()
     let assumptions = PureFactContext::new()
         .assume_proposition(composition)
         .assume_condition_field(
-            OldConditionTerm::equal(query_left_index.clone(), member_left_index),
+            StoredConditionTerm::int32_equal(query_left_index.clone(), member_left_index),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::equal(query_right_index.clone(), member_right_index),
+            StoredConditionTerm::int32_equal(query_right_index.clone(), member_right_index),
             true,
         );
     let query_left = pointer(query_left_index);
@@ -4083,14 +4113,20 @@ fn memory_resolution_uses_compact_composition_for_dependent_indexed_range() {
     let absolute = OldMachineTerm::add(start.clone(), index);
     let assumptions = PureFactContext::new()
         .assume_proposition(composition)
-        .assume_condition_field(OldConditionTerm::equal(query_arena.clone(), arena), true)
-        .assume_condition_field(OldConditionTerm::equal(query_data.clone(), data), true)
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(start, absolute.clone()),
+            StoredConditionTerm::int32_equal(query_arena.clone(), arena),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(absolute.clone(), end),
+            StoredConditionTerm::int32_equal(query_data.clone(), data),
+            true,
+        )
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_equal(start, absolute.clone()),
+            true,
+        )
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_than(absolute.clone(), end),
             true,
         );
 
@@ -4126,11 +4162,11 @@ fn compact_composition_projects_symbolic_separation_without_pair_facts() {
     let assumptions = PureFactContext::new()
         .assume_proposition(composition)
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(1), len.clone()),
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(1), len.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(
+            StoredConditionTerm::signed_less_equal(
                 OldMachineTerm::add(len.clone(), OldMachineTerm::constant(1)),
                 cap.clone(),
             ),
@@ -4208,14 +4244,17 @@ fn memory_resolution_alias_check_uses_exact_transitive_range_bounds() {
             ))),
         })
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(index.clone(), length.clone()),
+            StoredConditionTerm::signed_less_than(index.clone(), length.clone()),
             true,
         )
-        .assume_condition_field(OldConditionTerm::signed_less_than(length, capacity), true);
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_than(length, capacity),
+            true,
+        );
 
     assert!(pointers_proven_distinct_for_memory_resolution(
         &owner.offset_by_int32_elements(OldMachineTerm::constant(1)),
@@ -4236,7 +4275,7 @@ fn memory_resolution_alias_check_uses_exact_transitive_range_bounds() {
             false,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(
+            StoredConditionTerm::signed_less_than(
                 incremented.clone(),
                 OldMachineTerm::Variable(Variable(96)),
             ),
@@ -4289,8 +4328,11 @@ fn memory_resolution_alias_check_uses_strict_indices_across_equal_loaded_bases()
         ),
     );
     let assumptions = PureFactContext::new()
-        .assume_condition_field(OldConditionTerm::equal(data_after, data_before), true)
-        .assume_condition_field(OldConditionTerm::signed_less_than(index, length), true);
+        .assume_condition_field(
+            StoredConditionTerm::int32_equal(data_after, data_before),
+            true,
+        )
+        .assume_condition_field(StoredConditionTerm::signed_less_than(index, length), true);
 
     assert!(pointers_proven_distinct_for_memory_resolution(
         &indexed,
@@ -4336,7 +4378,7 @@ fn memory_resolution_alias_check_transports_unchanged_field_loads() {
         AddressOffset::scale_int32(data_after, 4),
     );
     let assumptions = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::equal(zero_index, OldMachineTerm::constant(0)),
+        StoredConditionTerm::int32_equal(zero_index, OldMachineTerm::constant(0)),
         true,
     );
 
@@ -4404,14 +4446,17 @@ fn memory_resolution_separation_transports_unchanged_range_base_loads() {
             ))),
         })
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(index.clone(), length.clone()),
+            StoredConditionTerm::signed_less_than(index.clone(), length.clone()),
             true,
         )
-        .assume_condition_field(OldConditionTerm::signed_less_than(length, capacity), true);
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_than(length, capacity),
+            true,
+        );
 
     assert!(pointers_proven_distinct_for_memory_resolution(
         &owner,
@@ -4458,21 +4503,24 @@ fn incremented_materialized_index_transports_its_nonnegative_bound() {
     let upper = OldMachineTerm::Variable(Variable(932));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), old_len.clone()),
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), old_len.clone()),
             true,
         )
-        .assume_condition_field(OldConditionTerm::signed_less_than(old_len, upper), true);
+        .assume_condition_field(StoredConditionTerm::signed_less_than(old_len, upper), true);
 
     assert_eq!(
         assumptions.decide_boolean_operand(
-            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), incremented.clone(),)
-                .producer_view()
+            StoredConditionTerm::signed_less_equal(
+                OldMachineTerm::constant(0),
+                incremented.clone(),
+            )
+            .producer_view()
         ),
         Some(true)
     );
     assert_eq!(
         assumptions.decide_boolean_operand(
-            OldConditionTerm::signed_less_than(OldMachineTerm::constant(0), incremented,)
+            StoredConditionTerm::signed_less_than(OldMachineTerm::constant(0), incremented,)
                 .producer_view()
         ),
         Some(true)
@@ -4514,7 +4562,7 @@ fn assumptions_resolve_materialized_symbolic_memory_load_aliases() {
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(k),
                     OldMachineTerm::constant(index as u32),
                 ),
@@ -4524,7 +4572,7 @@ fn assumptions_resolve_materialized_symbolic_memory_load_aliases() {
         assert!(crate::kernel::search::ProofSearch::proves(
             &(assumptions),
             &Proposition::condition_is(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::read_named(
                         ProgramPoint::at(&(crate::kernel::intern_memory(base_memory.clone()))),
                         Box::new(pointer),
@@ -4574,16 +4622,16 @@ fn assumptions_reject_forall_based_on_a_shadowed_materialized_load_index() {
     let body = Proposition::Implies(
         Box::new(Proposition::And(
             Box::new(Proposition::condition_is(
-                OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), k_bits.clone()),
+                StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), k_bits.clone()),
                 true,
             )),
             Box::new(Proposition::condition_is(
-                OldConditionTerm::signed_less_than(k_bits.clone(), OldMachineTerm::constant(3)),
+                StoredConditionTerm::signed_less_than(k_bits.clone(), OldMachineTerm::constant(3)),
                 true,
             )),
         )),
         Box::new(Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::read_named(
                     ProgramPoint::at(&(crate::kernel::intern_memory(base_memory))),
                     Box::new(src_pointers[1].clone()),
@@ -4608,7 +4656,7 @@ fn assumptions_reject_forall_based_on_a_shadowed_materialized_load_index() {
         )),
         Box::new(Proposition::Implies(
             Box::new(Proposition::condition_is(
-                OldConditionTerm::equal(k_bits.clone(), OldMachineTerm::constant(0)),
+                StoredConditionTerm::int32_equal(k_bits.clone(), OldMachineTerm::constant(0)),
                 false,
             )),
             Box::new(Proposition::Implies(
@@ -4621,7 +4669,7 @@ fn assumptions_reject_forall_based_on_a_shadowed_materialized_load_index() {
                 )),
                 Box::new(Proposition::Implies(
                     Box::new(Proposition::condition_is(
-                        OldConditionTerm::equal(k_bits, OldMachineTerm::constant(1)),
+                        StoredConditionTerm::int32_equal(k_bits, OldMachineTerm::constant(1)),
                         true,
                     )),
                     Box::new(crate::kernel::quantifiers::test_forall(
@@ -4673,11 +4721,11 @@ fn assumptions_reject_forall_based_on_a_shadowed_prefix_index() {
     let body = Proposition::Implies(
         Box::new(Proposition::And(
             Box::new(Proposition::condition_is(
-                OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), k_bits.clone()),
+                StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), k_bits.clone()),
                 true,
             )),
             Box::new(Proposition::condition_is(
-                OldConditionTerm::signed_less_than(
+                StoredConditionTerm::signed_less_than(
                     k_bits.clone(),
                     binary_node!(
                         Int32,
@@ -4690,7 +4738,7 @@ fn assumptions_reject_forall_based_on_a_shadowed_prefix_index() {
             )),
         )),
         Box::new(Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::read_named(
                     ProgramPoint::at(&(crate::kernel::intern_memory(base_memory))),
                     Box::new(src_pointers[1].clone()),
@@ -4707,7 +4755,7 @@ fn assumptions_reject_forall_based_on_a_shadowed_prefix_index() {
     );
     let proposition = Proposition::Implies(
         Box::new(Proposition::condition_is(
-            OldConditionTerm::equal(i_bits.clone(), OldMachineTerm::constant(1)),
+            StoredConditionTerm::int32_equal(i_bits.clone(), OldMachineTerm::constant(1)),
             true,
         )),
         Box::new(Proposition::Implies(
@@ -4720,7 +4768,7 @@ fn assumptions_reject_forall_based_on_a_shadowed_prefix_index() {
             )),
             Box::new(Proposition::Implies(
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::equal(k_bits, i_bits),
+                    StoredConditionTerm::int32_equal(k_bits, i_bits),
                     true,
                 )),
                 Box::new(crate::kernel::quantifiers::test_forall(
@@ -4754,7 +4802,7 @@ fn added_composition_carrier_keeps_state_premise_work_bounded() {
     let before = SymbolicMemory::new().with_block("arena", 64);
     let after = before.clone().store(neighbor, int32(7));
     let premise = Proposition::condition_is(
-        OldConditionTerm::signed_less_equal(
+        StoredConditionTerm::signed_less_equal(
             OldMachineTerm::constant(0),
             OldMachineTerm::read_named(
                 ProgramPoint::at(&(crate::kernel::intern_memory(after))),
@@ -4765,7 +4813,7 @@ fn added_composition_carrier_keeps_state_premise_work_bounded() {
         true,
     );
     let recorded = Proposition::condition_is(
-        OldConditionTerm::signed_less_equal(
+        StoredConditionTerm::signed_less_equal(
             OldMachineTerm::constant(0),
             OldMachineTerm::read_named(
                 ProgramPoint::at(&(crate::kernel::intern_memory(before))),
@@ -4932,15 +4980,15 @@ fn wrapped_index_sum_does_not_decide_pointer_offsets_equal() {
     let scaled = |value: &OldMachineTerm| AddressOffset::scaled_int32_node(value.clone(), 4);
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::equal(i.clone(), OldMachineTerm::constant(i32::MAX as u32)),
+            StoredConditionTerm::int32_equal(i.clone(), OldMachineTerm::constant(i32::MAX as u32)),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::equal(j.clone(), OldMachineTerm::constant(1)),
+            StoredConditionTerm::int32_equal(j.clone(), OldMachineTerm::constant(1)),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::equal(k.clone(), OldMachineTerm::constant(i32::MIN as u32)),
+            StoredConditionTerm::int32_equal(k.clone(), OldMachineTerm::constant(i32::MIN as u32)),
             true,
         );
     let sum = AddressOffset::raw_add(scaled(&i), scaled(&j));
@@ -4957,7 +5005,7 @@ fn wrapped_index_sum_does_not_decide_pointer_offsets_equal() {
     let base = OldMachineTerm::Variable(Variable(93_405));
     let with_base = |offset: AddressOffset| AddressOffset::raw_add(scaled(&base), offset);
     let k_is_two = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::equal(k.clone(), OldMachineTerm::constant(2)),
+        StoredConditionTerm::int32_equal(k.clone(), OldMachineTerm::constant(2)),
         true,
     );
     assert_eq!(
@@ -4971,7 +5019,7 @@ fn wrapped_index_sum_does_not_decide_pointer_offsets_equal() {
         Some(true)
     );
     let k_is_three = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::equal(k.clone(), OldMachineTerm::constant(3)),
+        StoredConditionTerm::int32_equal(k.clone(), OldMachineTerm::constant(3)),
         true,
     );
     assert_eq!(
@@ -4988,7 +5036,7 @@ fn wrapped_index_sum_does_not_decide_pointer_offsets_equal() {
     // Single scaled terms are exact, so equal indices still give equal offsets.
     let m = OldMachineTerm::Variable(Variable(93_404));
     let same = PureFactContext::new()
-        .assume_condition_field(OldConditionTerm::equal(i.clone(), m.clone()), true);
+        .assume_condition_field(StoredConditionTerm::int32_equal(i.clone(), m.clone()), true);
     assert_eq!(
         same.decide_boolean_operand(
             OldConditionTerm::address_offset_equal(scaled(&i), scaled(&m)).producer_view()
@@ -5013,14 +5061,14 @@ fn quantified_load_witness_does_not_certify_loadability_in_a_freed_state() {
         Proposition::Implies(
             Box::new(Proposition::And(
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::signed_greater_equal(
+                    StoredConditionTerm::signed_greater_equal(
                         OldMachineTerm::Variable(k),
                         OldMachineTerm::constant(0),
                     ),
                     true,
                 )),
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::signed_less_than(
+                    StoredConditionTerm::signed_less_than(
                         OldMachineTerm::Variable(k),
                         OldMachineTerm::constant(1),
                     ),
@@ -5028,7 +5076,7 @@ fn quantified_load_witness_does_not_certify_loadability_in_a_freed_state() {
                 )),
             )),
             Box::new(Proposition::condition_is(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::read_named(
                         ProgramPoint::at(&(crate::kernel::intern_memory(live.clone()))),
                         Box::new(base.offset_by_int32_elements(OldMachineTerm::Variable(k))),
@@ -5043,11 +5091,11 @@ fn quantified_load_witness_does_not_certify_loadability_in_a_freed_state() {
     let assumptions = PureFactContext::new()
         .assume_proposition(witness)
         .assume_condition_field(
-            OldConditionTerm::signed_greater_equal(j.clone(), OldMachineTerm::constant(0)),
+            StoredConditionTerm::signed_greater_equal(j.clone(), OldMachineTerm::constant(0)),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(j.clone(), OldMachineTerm::constant(1)),
+            StoredConditionTerm::signed_less_than(j.clone(), OldMachineTerm::constant(1)),
             true,
         );
     let cell = base.offset_by_int32_elements(j);
@@ -5402,19 +5450,22 @@ mod wrapped_assumed_span_is_refused {
                 wide: false,
             })
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(
+                StoredConditionTerm::signed_less_equal(
                     OldMachineTerm::constant(0),
                     count_term.clone(),
                 ),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_than(OldMachineTerm::constant(1), count_term.clone()),
+                StoredConditionTerm::signed_less_than(
+                    OldMachineTerm::constant(1),
+                    count_term.clone(),
+                ),
                 true,
             );
         if bounded {
             assumptions = assumptions.assume_condition_field(
-                OldConditionTerm::signed_less_equal(
+                StoredConditionTerm::signed_less_equal(
                     count_term,
                     OldMachineTerm::constant(crate::kernel::memory_range_element_count_limit(4)),
                 ),
@@ -5474,7 +5525,7 @@ mod wrapped_assumed_span_is_refused {
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(symbolic_end, OldMachineTerm::constant(16)),
+                StoredConditionTerm::signed_less_equal(symbolic_end, OldMachineTerm::constant(16)),
                 true,
             );
         assert!(
@@ -5617,7 +5668,7 @@ mod wrapped_assumed_span_is_refused {
                 wide: false,
             })
             .assume_condition_field(
-                OldConditionTerm::signed_less_than(
+                StoredConditionTerm::signed_less_than(
                     OldMachineTerm::constant(1),
                     OldMachineTerm::Variable(count),
                 ),
@@ -5661,11 +5712,14 @@ mod stated_range_guard_derivation {
             crate::kernel::stated_loadable_span_guards(&int32_range_loadable(count.clone())),
             vec![
                 Proposition::condition_is(
-                    OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), count.clone()),
+                    StoredConditionTerm::signed_less_equal(
+                        OldMachineTerm::constant(0),
+                        count.clone()
+                    ),
                     true,
                 ),
                 Proposition::condition_is(
-                    OldConditionTerm::signed_less_equal(
+                    StoredConditionTerm::signed_less_equal(
                         count,
                         OldMachineTerm::constant(crate::kernel::memory_range_element_count_limit(
                             4
@@ -5769,7 +5823,7 @@ mod stated_range_guard_derivation {
             panic!("symbolic endpoints carry guards");
         };
         let count = binary_node!(Int32, Subtract, Box::new(end), Box::new(start));
-        let fits = OldConditionTerm::unsigned_less_equal(
+        let fits = StoredConditionTerm::unsigned_less_equal(
             OldMachineTerm::sign_cast32(
                 MachineIntegerType::Int32,
                 MachineIntegerType::UInt32,
@@ -5801,7 +5855,7 @@ mod stated_range_guard_derivation {
         assert_eq!(
             crate::kernel::stated_loadable_span_guards(&range),
             vec![Proposition::condition_is(
-                OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), count),
+                StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), count),
                 true,
             )]
         );
@@ -5918,11 +5972,11 @@ fn a_stated_ranges_span_facts_bound_its_outside_conclusion() {
     let count = OldMachineTerm::Variable(Variable(93_941));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), count.clone()),
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), count.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(
+            StoredConditionTerm::signed_less_equal(
                 count.clone(),
                 OldMachineTerm::constant(crate::kernel::memory_range_element_count_limit(4)),
             ),
@@ -6015,7 +6069,7 @@ mod membership_needs_an_unwrapped_difference {
 
     fn index_is_nonnegative(index: &OldMachineTerm) -> PureFactContext {
         PureFactContext::new().assume_condition_field(
-            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
             true,
         )
     }
@@ -6434,7 +6488,7 @@ fn symbolic_run_load_selection_checks_aliases_holes_and_width() {
             None
         );
         let exact = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::equal(index, OldMachineTerm::constant(3)),
+            StoredConditionTerm::int32_equal(index, OldMachineTerm::constant(3)),
             true,
         );
         assert_eq!(
@@ -6484,7 +6538,10 @@ fn symbolic_run_load_selection_checks_aliases_holes_and_width() {
         let wide_index = OldMachineTerm::Variable(Variable(601_103));
         let wide_read = base.with_offset(AddressOffset::scale_int64(wide_index.clone(), 4, true));
         let wide_exact = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::uint64_equal(wide_index.clone(), OldMachineTerm::uint64_constant(3)),
+            StoredConditionTerm::uint64_equal(
+                wide_index.clone(),
+                OldMachineTerm::uint64_constant(3),
+            ),
             true,
         );
         assert_eq!(
@@ -6498,7 +6555,7 @@ fn symbolic_run_load_selection_checks_aliases_holes_and_width() {
         let signed_read =
             base.with_offset(AddressOffset::scale_int64(wide_index.clone(), 4, false));
         let signed_exact = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::int64_equal(wide_index.clone(), OldMachineTerm::int64_constant(3)),
+            StoredConditionTerm::int64_equal(wide_index.clone(), OldMachineTerm::int64_constant(3)),
             true,
         );
         assert_eq!(
@@ -6510,7 +6567,7 @@ fn symbolic_run_load_selection_checks_aliases_holes_and_width() {
             Some(int32(9))
         );
         let high_word = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::uint64_equal(
+            StoredConditionTerm::uint64_equal(
                 wide_index.clone(),
                 OldMachineTerm::uint64_constant((1 << 32) + 3),
             ),
@@ -6525,7 +6582,7 @@ fn symbolic_run_load_selection_checks_aliases_holes_and_width() {
             None
         );
         let low_word_only = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::equal(wide_index, OldMachineTerm::constant(3)),
+            StoredConditionTerm::int32_equal(wide_index, OldMachineTerm::constant(3)),
             true,
         );
         assert_eq!(
@@ -6632,19 +6689,19 @@ fn a_store_through_one_parameter_forgets_another_unless_ownership_separates_them
         OldMachineTerm::Variable(Variable(98_007)),
     )])
     .assume_condition_field(
-        OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), i.clone()),
+        StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), i.clone()),
         true,
     )
     .assume_condition_field(
-        OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), j.clone()),
+        StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), j.clone()),
         true,
     )
     .assume_condition_field(
-        OldConditionTerm::signed_less_than(i, OldMachineTerm::Variable(Variable(98_007))),
+        StoredConditionTerm::signed_less_than(i, OldMachineTerm::Variable(Variable(98_007))),
         true,
     )
     .assume_condition_field(
-        OldConditionTerm::signed_less_than(j, OldMachineTerm::Variable(Variable(98_007))),
+        StoredConditionTerm::signed_less_than(j, OldMachineTerm::Variable(Variable(98_007))),
         true,
     );
     assert!(
@@ -6725,10 +6782,10 @@ fn symbolic_zero_based_membership_requires_index_and_byte_span_bounds() {
     let end = OldMachineTerm::Variable(Variable(94_002));
     let pointer = base.offset_by_int32_elements(index.clone());
     let range = memory_range(base.clone(), 0, end.clone());
-    let lower = OldConditionTerm::signed_less_equal(0.into(), index.clone());
-    let upper = OldConditionTerm::signed_less_than(index.clone(), end.clone());
-    let span_lower = OldConditionTerm::signed_less_equal(0.into(), end.clone());
-    let span_upper = OldConditionTerm::signed_less_equal(end.clone(), 1_073_741_823.into());
+    let lower = StoredConditionTerm::signed_less_equal(0.into(), index.clone());
+    let upper = StoredConditionTerm::signed_less_than(index.clone(), end.clone());
+    let span_lower = StoredConditionTerm::signed_less_equal(0.into(), end.clone());
+    let span_upper = StoredConditionTerm::signed_less_equal(end.clone(), 1_073_741_823.into());
     let bounds = [lower, upper, span_lower, span_upper];
     let context = |omit: Option<usize>| {
         bounds
@@ -6794,11 +6851,11 @@ fn a_byte_range_narrows_by_its_endpoints() {
             wide: false,
         })
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), k.clone()),
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), k.clone()),
             true,
         );
     let bounded = held.clone().assume_condition_field(
-        OldConditionTerm::signed_less_equal(k.clone(), n.clone()),
+        StoredConditionTerm::signed_less_equal(k.clone(), n.clone()),
         true,
     );
     assert!(bounded.proves_memory_loadable(&memory, &Default::default(), &base, &k));
@@ -6829,7 +6886,7 @@ mod loadable_span_graph_tests {
             bytes: (range_bytes.clone()).into(),
             wide: false,
         };
-        let premise = OldConditionTerm::equal(var(9_320_001), var(9_320_002));
+        let premise = StoredConditionTerm::int32_equal(var(9_320_001), var(9_320_002));
         let parent = PureFactContext::new().assume_proposition(fact);
         let branch = parent.clone().assume_condition_field(premise.clone(), true);
         let _scope = branch.enter_id_scope();
@@ -6888,10 +6945,10 @@ fn explicit_separation_frames_accesses_with_different_element_widths() {
             right: Box::new(Resource::Memory(data_range)),
         })
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(0u32.into(), i.clone()),
+            StoredConditionTerm::signed_less_equal(0u32.into(), i.clone()),
             true,
         )
-        .assume_condition_field(OldConditionTerm::signed_less_than(i.clone(), n), true);
+        .assume_condition_field(StoredConditionTerm::signed_less_than(i.clone(), n), true);
     let cell = MemoryRange::new(data.offset_by_int32_elements(i), 0u32.into(), 1u32.into());
     assert!(
         facts.memory_ranges_proven_disjoint_by_explicit_separation_for_memory_resolution(
@@ -7017,11 +7074,14 @@ fn a_cached_parameter_partition_does_not_hide_aliases_or_wide_cells() {
     let read_alias = assumptions
         .clone()
         .assume_condition_field(
-            OldConditionTerm::equal(OldMachineTerm::Variable(Variable(990_001)), read.clone()),
+            StoredConditionTerm::int32_equal(
+                OldMachineTerm::Variable(Variable(990_001)),
+                read.clone(),
+            ),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::equal(read, OldMachineTerm::Variable(Variable(990_002))),
+            StoredConditionTerm::int32_equal(read, OldMachineTerm::Variable(Variable(990_002))),
             true,
         );
     assert!(read_alias.parameter_store_partition(&p, 4).is_none());
@@ -7081,7 +7141,7 @@ fn a_checked_parameter_partition_refuses_an_indexed_address_alias() {
             .is_some()
     );
     let aliased = context.clone().assume_condition_field(
-        OldConditionTerm::uint64_equal(
+        StoredConditionTerm::uint64_equal(
             OldMachineTerm::integer_address(write.clone()),
             OldMachineTerm::integer_address(q),
         ),
@@ -7133,14 +7193,14 @@ fn a_parameter_partition_follows_transitive_interior_address_aliases() {
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::uint64_equal(
+                StoredConditionTerm::uint64_equal(
                     OldMachineTerm::integer_address(write.clone()),
                     OldMachineTerm::integer_address(foreign.clone()),
                 ),
                 true,
             ),
         original.clone().assume_condition_field(
-            OldConditionTerm::uint64_equal(
+            StoredConditionTerm::uint64_equal(
                 OldMachineTerm::IntegerAddress(
                     Box::new(write.clone()),
                     crate::kernel::AddressObjectClass::NONE,
@@ -7184,7 +7244,7 @@ fn a_parameter_partition_detects_exact_edges_reachable_through_numeric_aliases()
                 crate::kernel::AddressObjectClass::NONE,
             )
         };
-        OldConditionTerm::uint64_equal(word(left), word(right))
+        StoredConditionTerm::uint64_equal(word(left), word(right))
     };
     let numeric = [
         equal(&p, &parameter(991_015)),
@@ -7272,12 +7332,12 @@ fn a_parameter_partition_detects_only_reachable_raw_coordinates() {
                 crate::kernel::AddressObjectClass::NONE,
             )
         };
-        OldConditionTerm::uint64_equal(word(left), word(right))
+        StoredConditionTerm::uint64_equal(word(left), word(right))
     };
     let numeric = equal(&foreign, &q);
     let second_width = equal(&other_width, &Address::symbolic(Variable(991_035)));
     let raw =
-        OldConditionTerm::uint64_equal(coordinate.clone(), OldMachineTerm::Variable(raw_peer));
+        StoredConditionTerm::uint64_equal(coordinate.clone(), OldMachineTerm::Variable(raw_peer));
     let bridge = equal(&p, &foreign);
     let resources = ResourceContext::new()
         .unchecked_with_fact(own_memory_fact(p.clone(), 0, 1))
@@ -7348,7 +7408,7 @@ fn a_parameter_partition_updates_populated_components_across_forks() {
                 crate::kernel::AddressObjectClass::NONE,
             )
         };
-        OldConditionTerm::uint64_equal(word(left), word(right))
+        StoredConditionTerm::uint64_equal(word(left), word(right))
     };
     let separate = PureFactContext::new()
         .assume_proposition(Proposition::ResourceComposition(resources.clone()))
@@ -7705,7 +7765,7 @@ fn existential_obligation_ignores_unrelated_facts() {
             Variable(var),
             sort,
             Proposition::condition_is(
-                OldConditionTerm::signed_less_than(
+                StoredConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(var)),
                     OldMachineTerm::constant(9),
                 ),

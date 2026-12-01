@@ -13,6 +13,7 @@ use crate::kernel::{
 enum Word64Equality {
     Constant(bool),
     Null(Box<Address>),
+    Alignment(StoredConditionTerm),
     Words(Box<OldMachineTerm>, Box<OldMachineTerm>),
 }
 
@@ -30,18 +31,18 @@ fn written_alignment(masked: MachineOperandView<'_>) -> Option<(&Address, u64)> 
     })
 }
 
-fn word64_alignment<'a>(
-    left: &'a OldMachineTerm,
-    right: &'a OldMachineTerm,
-) -> Option<(&'a Address, u64)> {
-    let masked = if right.bitvector64_as_const() == Some(0) {
+fn word64_alignment([left, right]: [MachineOperandView<'_>; 2]) -> Option<(&Address, u64)> {
+    let zero = |word: MachineOperandView<'_>| {
+        word.uint64_constant() == Some(0) || word.int64_constant() == Some(0)
+    };
+    let masked = if zero(right) {
         left
-    } else if left.bitvector64_as_const() == Some(0) {
+    } else if zero(left) {
         right
     } else {
         return None;
     };
-    written_alignment(MachineOperandView::Old(masked))
+    written_alignment(masked)
 }
 
 fn distinct_word64_equality(left: OldMachineTerm, right: OldMachineTerm) -> Word64Equality {
@@ -54,28 +55,15 @@ fn distinct_word64_equality(left: OldMachineTerm, right: OldMachineTerm) -> Word
     if let (Some(a), Some(b)) = (left.bitvector64_as_const(), right.bitvector64_as_const()) {
         return Word64Equality::Constant(a == b);
     }
-    let words = match word64_alignment(&left, &right) {
-        Some((address, alignment)) => alignment_words(address, alignment),
-        None => [left, right],
-    };
-    let [left, right] = words.map(Box::new);
-    Word64Equality::Words(left, right)
-}
-
-// Alignment names the low address bits independently of the object's class.
-fn alignment_words(pointer: &Address, alignment: u64) -> [OldMachineTerm; 2] {
-    [
-        OldMachineTerm::Binary {
-            format: MachineIntegerType::UInt64,
-            op: MachineBinaryOp::BitwiseAnd,
-            left: Box::new(OldMachineTerm::IntegerAddress(
-                Box::new(pointer.clone()),
-                AddressObjectClass::NONE,
-            )),
-            right: Box::new(OldMachineTerm::uint64_constant(alignment - 1)),
-        },
-        OldMachineTerm::uint64_constant(0),
-    ]
+    if let Some((address, alignment)) =
+        word64_alignment([&left, &right].map(MachineOperandView::Old))
+    {
+        let root = KernelTerm::word64_pointer_alignment(address, alignment);
+        return Word64Equality::Alignment(
+            StoredConditionTerm::from_root(root).expect("alignment is Boolean"),
+        );
+    }
+    Word64Equality::Words(Box::new(left), Box::new(right))
 }
 
 impl IntegerTerm {
@@ -117,12 +105,33 @@ impl StoredConditionTerm {
         if let Some(sides) = self.integer_alignment_sides() {
             return IntegerTerm::pointer_alignment(sides);
         }
-        let (MachineIntegerType::Int64, CompareRelation::Equal, _) =
+        let (MachineIntegerType::Int64, CompareRelation::Equal, operands) =
             self.producer_view().comparison()?
         else {
             return None;
         };
-        self.written_numeric_comparison()?.as_pointer_alignment()
+        word64_alignment(operands)
+    }
+
+    /// Construct the comparison at its written machine format, including each width's reductions.
+    pub(crate) fn machine_compare(
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+    ) -> Self {
+        use MachineIntegerType as Ty;
+        match format {
+            Ty::Int8 | Ty::UInt8 | Ty::Int16 | Ty::UInt16 | Ty::Int128 | Ty::UInt128 => {
+                Self::shared_machine_comparison(format, relation, left, right)
+            }
+            Ty::Int32 | Ty::UInt32 => Self::word32_compare(format, relation, left, right),
+            Ty::Int64 | Ty::UInt64 if relation == CompareRelation::Equal => {
+                Self::int64_equal(left, right)
+            }
+            Ty::Int64 => Self::signed_word64_order(relation, left, right),
+            Ty::UInt64 => Self::unsigned_word64_order(relation, left, right),
+        }
     }
 
     fn signed_word64_order(
@@ -134,12 +143,7 @@ impl StoredConditionTerm {
         {
             return Self::constant(value);
         }
-        Self::from_native_input(OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation,
-            left: Box::new(left),
-            right: Box::new(right),
-        })
+        Self::written_word_comparison(MachineIntegerType::Int64, relation, &left, &right)
     }
 
     pub(crate) fn int64_signed_less_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
@@ -156,6 +160,137 @@ impl StoredConditionTerm {
 
     pub(crate) fn int64_signed_greater_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
         Self::signed_word64_order(CompareRelation::GreaterEqual, left, right)
+    }
+
+    pub(super) fn word32_compare(
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+    ) -> Self {
+        let (left, right) = (left.into_word32(), right.into_word32());
+        if format == MachineIntegerType::UInt32
+            && relation != CompareRelation::Equal
+            && let bits32_constant!(bound) = &right
+            && let Some(truth) = relation.holds_for_unsigned_upper_bound(
+                MachineOperandView::Old(&left).unsigned32_upper_bound(),
+                constant_u32(*bound),
+            )
+        {
+            return Self::constant(truth);
+        }
+        if let (Some(a), Some(b)) = (left.as_const(), right.as_const()) {
+            return Self::constant(if format == MachineIntegerType::Int32 {
+                relation.holds(a as i32, b as i32)
+            } else {
+                relation.holds(a, b)
+            });
+        }
+        if format == MachineIntegerType::Int32 && relation != CompareRelation::Equal {
+            return Self::shared_machine_comparison(format, relation, left, right);
+        }
+        // The mask and closed-expression rules above have run. Keep any
+        // remaining comparison in its written direction and equality format.
+        Self::written_word_comparison(format, relation, &left, &right)
+    }
+
+    pub(in crate::kernel) fn signed_less_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+        Self::word32_compare(
+            MachineIntegerType::Int32,
+            CompareRelation::LessThan,
+            left,
+            right,
+        )
+    }
+
+    pub(in crate::kernel) fn signed_less_equal(
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+    ) -> Self {
+        Self::word32_compare(
+            MachineIntegerType::Int32,
+            CompareRelation::LessEqual,
+            left,
+            right,
+        )
+    }
+
+    pub(in crate::kernel) fn signed_greater_than(
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+    ) -> Self {
+        Self::word32_compare(
+            MachineIntegerType::Int32,
+            CompareRelation::GreaterThan,
+            left,
+            right,
+        )
+    }
+
+    pub(in crate::kernel) fn signed_greater_equal(
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+    ) -> Self {
+        Self::word32_compare(
+            MachineIntegerType::Int32,
+            CompareRelation::GreaterEqual,
+            left,
+            right,
+        )
+    }
+
+    pub(in crate::kernel) fn int32_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+        Self::word32_compare(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            left,
+            right,
+        )
+    }
+
+    pub(crate) fn uint32_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+        Self::word32_compare(
+            MachineIntegerType::UInt32,
+            CompareRelation::Equal,
+            left,
+            right,
+        )
+    }
+
+    pub(crate) fn unsigned_less_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+        Self::word32_compare(
+            MachineIntegerType::UInt32,
+            CompareRelation::LessThan,
+            left,
+            right,
+        )
+    }
+
+    pub(crate) fn unsigned_less_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+        Self::word32_compare(
+            MachineIntegerType::UInt32,
+            CompareRelation::LessEqual,
+            left,
+            right,
+        )
+    }
+
+    pub(crate) fn unsigned_greater_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+        Self::word32_compare(
+            MachineIntegerType::UInt32,
+            CompareRelation::GreaterThan,
+            left,
+            right,
+        )
+    }
+
+    pub(crate) fn unsigned_greater_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+        Self::word32_compare(
+            MachineIntegerType::UInt32,
+            CompareRelation::GreaterEqual,
+            left,
+            right,
+        )
     }
 
     /// Fold two literal words and retain the written operands of a symbolic comparison.
@@ -202,6 +337,7 @@ impl StoredConditionTerm {
                 Word64Equality::Null(address) => {
                     return Self::address_equal(&address, &Address::null());
                 }
+                Word64Equality::Alignment(condition) => return condition,
                 Word64Equality::Words(left, right) => [*left, *right],
             }
         };
@@ -579,12 +715,6 @@ impl OldMachineTerm {
         crate::kernel::MachineOperandView::Old(self).int64_width_interval()
     }
 
-    // Local structural bounds only: do not search assumptions or traverse an
-    // unrelated expression tree to establish a shift-count bound.
-    fn unsigned32_upper_bound(&self) -> u32 {
-        crate::kernel::MachineOperandView::Old(self).unsigned32_upper_bound()
-    }
-
     pub(crate) fn opaque_conversion(name: impl Into<String>, value: Self) -> Self {
         Self::rebuild_pure_application(name.into(), vec![value])
     }
@@ -695,19 +825,6 @@ impl OldMachineTerm {
             },
             Self::RangeFold { .. } => None,
         }
-    }
-
-    pub(in crate::kernel) fn subtract_one_base(&self) -> Option<Self> {
-        match self {
-            binary_term!(Int32, Subtract, left, right) if right.as_ref() == &Self::constant(1) => {
-                Some(left.as_ref().clone())
-            }
-            _ => None,
-        }
-    }
-
-    pub(in crate::kernel) fn is_subtract_one(&self) -> bool {
-        self.subtract_one_base().is_some()
     }
 
     pub(in crate::kernel) fn add_const_base(&self, value: u32) -> Option<Self> {
@@ -2819,49 +2936,6 @@ impl OldConditionTerm {
         }
     }
 
-    /// The comparison `left REL right` at `format`, through the folding
-    /// constructor of its width (`signed_less_than`, `uint64_less_than`,
-    /// ...). An 8- or 16-bit comparison is a native comparison of its own
-    /// format ([`StoredConditionTerm::machine_compare`]).
-    pub(crate) fn machine_compare(
-        format: MachineIntegerType,
-        relation: CompareRelation,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        use CompareRelation as R;
-        use MachineIntegerType as Ty;
-        match (format, relation) {
-            (
-                Ty::Int8 | Ty::Int16 | Ty::UInt8 | Ty::UInt16 | Ty::Int128 | Ty::UInt128,
-                relation,
-            ) => StoredConditionTerm::machine_compare(format, relation, left, right),
-            (Ty::Int32, R::LessThan) => Self::signed_less_than(left, right),
-            (Ty::Int32, R::LessEqual) => Self::signed_less_equal(left, right),
-            (Ty::Int32, R::GreaterThan) => Self::signed_greater_than(left, right),
-            (Ty::Int32, R::GreaterEqual) => Self::signed_greater_equal(left, right),
-            (Ty::Int32, R::Equal) => Self::equal(left, right),
-            (Ty::UInt32, R::Equal) => Self::uint32_equal(left, right),
-            (Ty::UInt32, R::LessThan) => Self::unsigned_less_than(left, right),
-            (Ty::UInt32, R::LessEqual) => Self::unsigned_less_equal(left, right),
-            (Ty::UInt32, R::GreaterThan) => Self::unsigned_greater_than(left, right),
-            (Ty::UInt32, R::GreaterEqual) => Self::unsigned_greater_equal(left, right),
-            (Ty::Int64, R::LessThan) => StoredConditionTerm::int64_signed_less_than(left, right),
-            (Ty::Int64, R::LessEqual) => StoredConditionTerm::int64_signed_less_equal(left, right),
-            (Ty::Int64, R::GreaterThan) => {
-                StoredConditionTerm::int64_signed_greater_than(left, right)
-            }
-            (Ty::Int64, R::GreaterEqual) => {
-                StoredConditionTerm::int64_signed_greater_equal(left, right)
-            }
-            (Ty::Int64 | Ty::UInt64, R::Equal) => Self::int64_equal(left, right),
-            (Ty::UInt64, R::LessThan) => Self::uint64_less_than(left, right),
-            (Ty::UInt64, R::LessEqual) => Self::uint64_less_equal(left, right),
-            (Ty::UInt64, R::GreaterThan) => Self::uint64_greater_than(left, right),
-            (Ty::UInt64, R::GreaterEqual) => Self::uint64_greater_equal(left, right),
-        }
-    }
-
     /// Checked full-width guards for truncated index bounds and order.
     /// Order requires the upper endpoint to fit in the signed word range;
     /// low-word equality follows from exact full-width equality.
@@ -2892,7 +2966,7 @@ impl OldConditionTerm {
         } = self
         {
             return Some([
-                Self::int64_equal(wide(a)?, wide(b)?),
+                StoredConditionTerm::int64_equal(wide(a)?, wide(b)?),
                 StoredConditionTerm::constant(true),
             ]);
         }
@@ -2926,7 +3000,10 @@ impl OldConditionTerm {
         if !strict && a.as_const() == Some(0) {
             let b = wide(b)?;
             return Some([
-                Self::uint64_less_equal(b, OldMachineTerm::uint64_constant(i32::MAX as u64)),
+                StoredConditionTerm::uint64_less_equal(
+                    b,
+                    OldMachineTerm::uint64_constant(i32::MAX as u64),
+                ),
                 StoredConditionTerm::constant(true),
             ]);
         }
@@ -2936,18 +3013,24 @@ impl OldConditionTerm {
             && limit <= i32::MAX as u32
         {
             return Some([
-                Self::uint64_less_equal(a.clone(), OldMachineTerm::uint64_constant(limit as u64)),
+                StoredConditionTerm::uint64_less_equal(
+                    a.clone(),
+                    OldMachineTerm::uint64_constant(limit as u64),
+                ),
                 StoredConditionTerm::constant(true),
             ]);
         }
         let b = wide(b)?;
         Some([
             if strict {
-                Self::uint64_less_than(a.clone(), b.clone())
+                StoredConditionTerm::uint64_less_than(a.clone(), b.clone())
             } else {
-                Self::uint64_less_equal(a.clone(), b.clone())
+                StoredConditionTerm::uint64_less_equal(a.clone(), b.clone())
             },
-            Self::uint64_less_equal(b.clone(), OldMachineTerm::uint64_constant(i32::MAX as u64)),
+            StoredConditionTerm::uint64_less_equal(
+                b.clone(),
+                OldMachineTerm::uint64_constant(i32::MAX as u64),
+            ),
         ])
     }
 }
@@ -3115,99 +3198,74 @@ impl AddressOffset {
     }
 }
 
+impl StoredConditionTerm {
+    pub(crate) fn int64_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+        if left == right {
+            return Self::constant(true);
+        }
+        match distinct_word64_equality(left, right) {
+            Word64Equality::Constant(value) => Self::constant(value),
+            Word64Equality::Null(address) => {
+                OldConditionTerm::address_equal(*address, Address::null())
+            }
+            Word64Equality::Alignment(condition) => condition,
+            Word64Equality::Words(left, right) => Self::written_word_comparison(
+                MachineIntegerType::Int64,
+                CompareRelation::Equal,
+                &left,
+                &right,
+            ),
+        }
+    }
+
+    /// 64-bit equality reads no sign, so it is [`Self::int64_equal`].
+    pub(crate) fn uint64_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+        Self::int64_equal(left, right)
+    }
+
+    fn unsigned_word64_order(
+        relation: CompareRelation,
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+    ) -> Self {
+        let b = right.uint64_as_const();
+        if relation.proved_by_unsigned_word64_mask(MachineOperandView::Old(&left), b) {
+            return Self::constant(true);
+        }
+        let a = left.uint64_as_const();
+        if let (Some(a), Some(b)) = (a, b) {
+            return Self::constant(relation.holds(a, b));
+        }
+        if let Some(truth) = relation.unsigned_word64_endpoint(a, b) {
+            return Self::constant(truth);
+        }
+        Self::written_word_comparison(MachineIntegerType::UInt64, relation, &left, &right)
+    }
+
+    pub(crate) fn uint64_less_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+        Self::unsigned_word64_order(CompareRelation::LessThan, left, right)
+    }
+
+    pub(crate) fn uint64_less_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+        Self::unsigned_word64_order(CompareRelation::LessEqual, left, right)
+    }
+
+    pub(crate) fn uint64_greater_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+        Self::unsigned_word64_order(CompareRelation::GreaterThan, left, right)
+    }
+
+    pub(crate) fn uint64_greater_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+        Self::unsigned_word64_order(CompareRelation::GreaterEqual, left, right)
+    }
+}
+
 impl OldConditionTerm {
-    pub(crate) fn uint64_less_than(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        // A value masked by a constant is bounded by that mask, so a tag
-        // read `word & m` is below any bound above `m`.
-        if let (
-            OldMachineTerm::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::BitwiseAnd,
-                left: masked_left,
-                right: masked_right,
-            },
-            Some(bound),
-        ) = (&left, right.uint64_as_const())
-            && let Some(mask) = masked_left
-                .uint64_as_const()
-                .or_else(|| masked_right.uint64_as_const())
-            && mask < bound
-        {
-            return StoredConditionTerm::constant(true);
-        }
-        // No unsigned value is below zero: `x < 0u` is the C test an
-        // unsigned bounds check `x >= 0 && x < n` negates.
-        match (left.uint64_as_const(), right.uint64_as_const()) {
-            (Some(left), Some(right)) => StoredConditionTerm::constant(left < right),
-            (_, Some(0)) | (Some(u64::MAX), _) => StoredConditionTerm::constant(false),
-            _ => StoredConditionTerm::from_native_input(Self::Compare {
-                format: MachineIntegerType::UInt64,
-                relation: CompareRelation::LessThan,
-                left: Box::new(left),
-                right: Box::new(right),
-            }),
-        }
-    }
-
-    pub(crate) fn uint64_less_equal(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        match (left.uint64_as_const(), right.uint64_as_const()) {
-            (Some(left), Some(right)) => StoredConditionTerm::constant(left <= right),
-            // Zero is the least unsigned 64-bit value and `u64::MAX` the
-            // greatest.
-            (Some(0), _) | (_, Some(u64::MAX)) => StoredConditionTerm::constant(true),
-            _ => StoredConditionTerm::from_native_input(Self::Compare {
-                format: MachineIntegerType::UInt64,
-                relation: CompareRelation::LessEqual,
-                left: Box::new(left),
-                right: Box::new(right),
-            }),
-        }
-    }
-
-    pub(crate) fn uint64_greater_than(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        match (left.uint64_as_const(), right.uint64_as_const()) {
-            (Some(left), Some(right)) => StoredConditionTerm::constant(left > right),
-            (Some(0), _) | (_, Some(u64::MAX)) => StoredConditionTerm::constant(false),
-            _ => StoredConditionTerm::from_native_input(Self::Compare {
-                format: MachineIntegerType::UInt64,
-                relation: CompareRelation::GreaterThan,
-                left: Box::new(left),
-                right: Box::new(right),
-            }),
-        }
-    }
-
-    pub(crate) fn uint64_greater_equal(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        match (left.uint64_as_const(), right.uint64_as_const()) {
-            (Some(left), Some(right)) => StoredConditionTerm::constant(left >= right),
-            (_, Some(0)) | (Some(u64::MAX), _) => StoredConditionTerm::constant(true),
-            _ => StoredConditionTerm::from_native_input(Self::Compare {
-                format: MachineIntegerType::UInt64,
-                relation: CompareRelation::GreaterEqual,
-                left: Box::new(left),
-                right: Box::new(right),
-            }),
-        }
-    }
-
     /// The pointer condition that decides an address comparison. Equal
     /// pointers have equal addresses, and an address is zero exactly when its
     /// pointer is null. Equal addresses do not make equal pointers (a pointer
     /// one past an object may have the next object's address), so this only
     /// decides the comparison and never replaces it as a fact
-    /// (`OldConditionTerm::int64_equal`). Any other address-versus-integer
+    /// (`StoredConditionTerm::int64_equal`). Any other address-versus-integer
     /// comparison stays undecided: an integer with no pointer origin never
     /// proves or refutes identity with an allocation.
     pub(crate) fn address_equality_as_pointer_equality(
@@ -3275,7 +3333,7 @@ impl OldConditionTerm {
     /// `aligned(pointer, alignment)`; `alignment` must be a power of two.
     pub(crate) fn pointer_aligned(pointer: Address, alignment: u64) -> StoredConditionTerm {
         debug_assert!(alignment.is_power_of_two());
-        Self::uint64_equal(
+        StoredConditionTerm::uint64_equal(
             OldMachineTerm::uint64_bitwise_and(
                 OldMachineTerm::IntegerAddress(
                     Box::new(pointer),
@@ -3297,201 +3355,9 @@ impl OldConditionTerm {
             right,
         } = self
         {
-            return word64_alignment(left, right);
+            return word64_alignment([left.as_ref(), right.as_ref()].map(MachineOperandView::Old));
         }
         None
-    }
-
-    pub(crate) fn int64_equal(left: OldMachineTerm, right: OldMachineTerm) -> StoredConditionTerm {
-        if left == right {
-            return StoredConditionTerm::constant(true);
-        }
-        match distinct_word64_equality(left, right) {
-            Word64Equality::Constant(value) => StoredConditionTerm::constant(value),
-            Word64Equality::Null(address) => Self::address_equal(*address, Address::null()),
-            Word64Equality::Words(left, right) => {
-                StoredConditionTerm::from_native_input(Self::Compare {
-                    format: MachineIntegerType::Int64,
-                    relation: CompareRelation::Equal,
-                    left,
-                    right,
-                })
-            }
-        }
-    }
-
-    /// 64-bit equality reads no sign, so it is [`Self::int64_equal`].
-    pub(crate) fn uint64_equal(left: OldMachineTerm, right: OldMachineTerm) -> StoredConditionTerm {
-        Self::int64_equal(left, right)
-    }
-
-    /// The `uint32` order `left < right`: a native comparison at `uint32`.
-    /// A value whose unsigned bound (a constant, a constant mask) lies below
-    /// a constant bound decides it.
-    pub(crate) fn unsigned_less_than(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        let (left, right) = (left.into_word32(), right.into_word32());
-        if let bits32_constant!(bound) = &right
-            && left.unsigned32_upper_bound() < constant_u32(*bound)
-        {
-            return StoredConditionTerm::constant(true);
-        }
-        Self::uint32_compare(CompareRelation::LessThan, left, right)
-    }
-
-    pub(crate) fn unsigned_less_equal(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        let (left, right) = (left.into_word32(), right.into_word32());
-        if let bits32_constant!(bound) = &right
-            && left.unsigned32_upper_bound() <= constant_u32(*bound)
-        {
-            return StoredConditionTerm::constant(true);
-        }
-        Self::uint32_compare(CompareRelation::LessEqual, left, right)
-    }
-
-    pub(crate) fn unsigned_greater_than(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        let (left, right) = (left.into_word32(), right.into_word32());
-        if let bits32_constant!(bound) = &right
-            && left.unsigned32_upper_bound() <= constant_u32(*bound)
-        {
-            return StoredConditionTerm::constant(false);
-        }
-        Self::uint32_compare(CompareRelation::GreaterThan, left, right)
-    }
-
-    pub(crate) fn unsigned_greater_equal(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        let (left, right) = (left.into_word32(), right.into_word32());
-        if let bits32_constant!(bound) = &right
-            && left.unsigned32_upper_bound() < constant_u32(*bound)
-        {
-            return StoredConditionTerm::constant(false);
-        }
-        Self::uint32_compare(CompareRelation::GreaterEqual, left, right)
-    }
-
-    /// The `uint32` order node, folded when both operands are constants.
-    fn uint32_compare(
-        relation: CompareRelation,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        match (left.as_const(), right.as_const()) {
-            (Some(left), Some(right)) => StoredConditionTerm::constant(relation.holds(left, right)),
-            _ => StoredConditionTerm::from_native_input(Self::Compare {
-                format: MachineIntegerType::UInt32,
-                relation,
-                left: Box::new(left),
-                right: Box::new(right),
-            }),
-        }
-    }
-
-    pub(in crate::kernel) fn signed_less_than(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        let (left, right) = (left.into_word32(), right.into_word32());
-        match (left.as_const(), right.as_const()) {
-            (Some(left), Some(right)) => {
-                StoredConditionTerm::constant((left as i32) < (right as i32))
-            }
-            _ => StoredConditionTerm::from_native_input(Self::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left: Box::new(left),
-                right: Box::new(right),
-            }),
-        }
-    }
-
-    pub(in crate::kernel) fn signed_less_equal(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        let (left, right) = (left.into_word32(), right.into_word32());
-        match (left.as_const(), right.as_const()) {
-            (Some(left), Some(right)) => {
-                StoredConditionTerm::constant((left as i32) <= (right as i32))
-            }
-            _ => StoredConditionTerm::from_native_input(Self::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left: Box::new(left),
-                right: Box::new(right),
-            }),
-        }
-    }
-
-    pub(in crate::kernel) fn signed_greater_than(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        let (left, right) = (left.into_word32(), right.into_word32());
-        match (left.as_const(), right.as_const()) {
-            (Some(left), Some(right)) => {
-                StoredConditionTerm::constant((left as i32) > (right as i32))
-            }
-            _ => StoredConditionTerm::from_native_input(Self::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterThan,
-                left: Box::new(left),
-                right: Box::new(right),
-            }),
-        }
-    }
-
-    pub(in crate::kernel) fn signed_greater_equal(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        let (left, right) = (left.into_word32(), right.into_word32());
-        match (left.as_const(), right.as_const()) {
-            (Some(left), Some(right)) => {
-                StoredConditionTerm::constant((left as i32) >= (right as i32))
-            }
-            _ => StoredConditionTerm::from_native_input(Self::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterEqual,
-                left: Box::new(left),
-                right: Box::new(right),
-            }),
-        }
-    }
-
-    pub(in crate::kernel) fn equal(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        let (left, right) = (left.into_word32(), right.into_word32());
-        match (left.as_const(), right.as_const()) {
-            (Some(left), Some(right)) => StoredConditionTerm::constant(left == right),
-            _ => StoredConditionTerm::from_native_input(Self::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(left),
-                right: Box::new(right),
-            }),
-        }
-    }
-
-    /// The equality of two `uint32` values, a `uint32` term as written. It
-    /// is the same fact as the `int32` equality of the same bits at the
-    /// fact-identity and lookup-key level only (rule K6,
-    /// [`OldConditionTerm::comparison_fact`]).
-    pub(crate) fn uint32_equal(left: OldMachineTerm, right: OldMachineTerm) -> StoredConditionTerm {
-        let (left, right) = (left.into_word32(), right.into_word32());
-        Self::uint32_compare(CompareRelation::Equal, left, right)
     }
 
     pub(in crate::kernel) fn address_offset_equal(
@@ -3527,7 +3393,7 @@ impl OldConditionTerm {
             left.equality_kind(&right),
             PointerEqualityKind::IntegerAddress
         ) {
-            return Self::uint64_equal(
+            return StoredConditionTerm::uint64_equal(
                 OldMachineTerm::integer_address(left.into_pointer()),
                 OldMachineTerm::integer_address(right.into_pointer()),
             );
@@ -4358,7 +4224,7 @@ impl LValue {
         match &self.storage {
             LValueStorage::Local { name } => {
                 let pointer = state.locals.slot(name)?.clone();
-                state.memory.has_block(&pointer.base).then_some(pointer)
+                state.at.memory.has_block(&pointer.base).then_some(pointer)
             }
             LValueStorage::Memory { pointer } => Some(pointer.clone()),
         }
@@ -5962,7 +5828,7 @@ mod connective_walk_tests {
     fn a_decided_connective_does_not_ask_its_right_side() {
         let side = |name: u64| {
             Proposition::condition_is(
-                OldConditionTerm::signed_less_than(
+                StoredConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(name)),
                     OldMachineTerm::constant(0),
                 ),

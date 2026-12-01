@@ -34,11 +34,14 @@ fn a_value_of_an_abstract_type_lives_in_an_allocation_of_its_size() {
     // and at most `PTRDIFF_MAX`.
     let facts = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::uint64_greater_than(size.clone(), OldMachineTerm::uint64_constant(0)),
+            StoredConditionTerm::uint64_greater_than(
+                size.clone(),
+                OldMachineTerm::uint64_constant(0),
+            ),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::uint64_less_equal(
+            StoredConditionTerm::uint64_less_equal(
                 size.clone(),
                 OldMachineTerm::uint64_constant(i64::MAX as u64),
             ),

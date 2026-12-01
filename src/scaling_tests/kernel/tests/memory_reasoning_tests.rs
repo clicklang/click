@@ -165,7 +165,7 @@ fn memory_range_endpoint_graph_matching_scales_without_fact_index() {
         let mut assumptions = PureFactContext::new();
         for index in 0..size {
             assumptions = assumptions.assume_condition_field(
-                OldConditionTerm::equal(variable(index), variable(index + 1)),
+                StoredConditionTerm::int32_equal(variable(index), variable(index + 1)),
                 true,
             );
         }
@@ -511,7 +511,7 @@ fn shifted_constant_view_spans_match_without_ambient_search() {
             let mut context = PureFactContext::new().assume_proposition(source(bytes.clone()));
             for offset in 0..size {
                 context = context.assume_condition_field(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(Variable(9_319_100 + offset)),
                         OldMachineTerm::constant(offset as u32),
                     ),
@@ -578,11 +578,11 @@ fn bounded_unsigned_native_indices_project_only_with_full_width_evidence() {
     let wide = |n| AddressOffset::scaled_int64_node(n, 4, true);
     let projected = OldMachineTerm::uint32_from_64(last(native.clone()));
     let query = wide(last(alias.clone()));
-    let bound = OldConditionTerm::uint64_less_equal(
+    let bound = StoredConditionTerm::uint64_less_equal(
         last(native.clone()),
         OldMachineTerm::uint64_constant(1_073_741_822),
     );
-    let equality = OldConditionTerm::uint64_equal(alias.clone(), native.clone());
+    let equality = StoredConditionTerm::uint64_equal(alias.clone(), native.clone());
     let project = |facts: &PureFactContext| {
         crate::kernel::reasoning::element_index_from_offset_with_facts(&query, 4, facts)
     };
@@ -591,7 +591,7 @@ fn bounded_unsigned_native_indices_project_only_with_full_width_evidence() {
     assert_eq!(project(&bounded), None);
     let equal_only = PureFactContext::new().assume_condition_field(equality.clone(), true);
     assert_eq!(project(&equal_only), None);
-    let low_bound = OldConditionTerm::signed_less_equal(
+    let low_bound = StoredConditionTerm::signed_less_equal(
         projected.clone(),
         OldMachineTerm::constant(1_073_741_822),
     );
@@ -619,7 +619,7 @@ fn bounded_unsigned_native_indices_project_only_with_full_width_evidence() {
             .assume_condition_field(equality.clone(), true);
         for i in 0..count {
             facts = facts.assume_condition_field(
-                OldConditionTerm::uint64_less_equal(
+                StoredConditionTerm::uint64_less_equal(
                     OldMachineTerm::Variable(Variable(984_000 + i)),
                     OldMachineTerm::uint64_constant(7),
                 ),

@@ -23,7 +23,7 @@ int32 pick(int32 a, int32 b) {
     if old(a) > old(b) {
         step_until(function.exit);
         have old(a) >= old(b);
-        if old(a) >= old(b) {
+        if old(a) >= old(b) ensuring {} then {
             have result == a;
         } else {
             have result == b;

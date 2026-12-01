@@ -1727,11 +1727,11 @@ fn a_byte_product_offset_is_its_element_offset_only_where_it_does_not_wrap() {
     };
     let bounded = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(index.clone(), OldMachineTerm::constant(4)),
+            StoredConditionTerm::signed_less_than(index.clone(), OldMachineTerm::constant(4)),
             true,
         );
     for product in [
@@ -1755,9 +1755,10 @@ fn a_byte_product_offset_is_its_element_offset_only_where_it_does_not_wrap() {
             Some(true),
             "an unbounded product may wrap"
         );
-        let apart = bounded
-            .clone()
-            .assume_condition_field(OldConditionTerm::equal(index.clone(), other.clone()), false);
+        let apart = bounded.clone().assume_condition_field(
+            StoredConditionTerm::int32_equal(index.clone(), other.clone()),
+            false,
+        );
         assert_eq!(
             pointer_offsets_equal_for_memory_resolution(&bytes(product), &elements(&other), &apart),
             Some(false)
@@ -1774,7 +1775,7 @@ fn indexed_field_offsets_use_exact_displacements() {
         AddressOffset::scale_int32(index.clone(), 4),
     );
     let assumptions = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::equal(index.clone(), OldMachineTerm::constant(1)),
+        StoredConditionTerm::int32_equal(index.clone(), OldMachineTerm::constant(1)),
         true,
     );
     let concrete = AddressOffset::constant(8);
@@ -1787,7 +1788,7 @@ fn indexed_field_offsets_use_exact_displacements() {
         Some(true)
     );
     let boundary = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::equal(index, OldMachineTerm::constant(i32::MAX as u32)),
+        StoredConditionTerm::int32_equal(index, OldMachineTerm::constant(i32::MAX as u32)),
         true,
     );
     // Adding the field offset happens after sign extension: it must not
@@ -1816,7 +1817,7 @@ fn a_constant_index_outside_the_recorded_bounds_is_a_different_offset() {
     let index = OldMachineTerm::Variable(Variable(851));
     let scaled = AddressOffset::scale_int32(index.clone(), 4);
     let at_least_one = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::signed_less_equal(OldMachineTerm::constant(1), index.clone()),
+        StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(1), index.clone()),
         true,
     );
     for constant in [0, -4] {
@@ -1862,7 +1863,7 @@ fn memory_resolution_uses_graph_offset_congruence_in_branch_scope() {
     };
     let named = AddressOffset::variable(Variable(91_100));
     let named_fact = OldConditionTerm::address_offset_equal(offset(2), named.clone());
-    let scalar_fact = OldConditionTerm::equal(scalar(1), scalar(2));
+    let scalar_fact = StoredConditionTerm::int32_equal(scalar(1), scalar(2));
     let parent = PureFactContext::new().assume_condition_field(named_fact.clone(), true);
     let branch = parent
         .clone()
@@ -1952,7 +1953,7 @@ fn memory_resolution_graph_offsets_keep_load_states_distinct() {
     let right = AddressOffset::scale_int32(loaded(&before, scalar(2)), 4);
     let changed = AddressOffset::scale_int32(loaded(&after, scalar(2)), 4);
     let context = PureFactContext::new()
-        .assume_condition_field(OldConditionTerm::equal(scalar(1), scalar(2)), true);
+        .assume_condition_field(StoredConditionTerm::int32_equal(scalar(1), scalar(2)), true);
     assert_eq!(
         pointer_offsets_equal_for_memory_resolution(&left, &right, &context),
         Some(true)
@@ -5318,21 +5319,25 @@ fn offset_resolution_does_not_promote_wrapped_index_equality() {
     let other = scaled(k.clone());
     let index_sum = OldMachineTerm::add(i.clone(), j.clone());
     let assumptions = PureFactContext::new()
-        .assume_condition_field(OldConditionTerm::equal(index_sum.clone(), k.clone()), true)
         .assume_condition_field(
-            OldConditionTerm::equal(i.clone(), OldMachineTerm::constant(i32::MAX as u32)),
+            StoredConditionTerm::int32_equal(index_sum.clone(), k.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::equal(j.clone(), OldMachineTerm::constant(1)),
+            StoredConditionTerm::int32_equal(i.clone(), OldMachineTerm::constant(i32::MAX as u32)),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::equal(k.clone(), OldMachineTerm::constant(i32::MIN as u32)),
+            StoredConditionTerm::int32_equal(j.clone(), OldMachineTerm::constant(1)),
+            true,
+        )
+        .assume_condition_field(
+            StoredConditionTerm::int32_equal(k.clone(), OldMachineTerm::constant(i32::MIN as u32)),
             true,
         );
     assert_eq!(
-        assumptions.decide_boolean_operand(OldConditionTerm::equal(index_sum, k).producer_view()),
+        assumptions
+            .decide_boolean_operand(StoredConditionTerm::int32_equal(index_sum, k).producer_view()),
         Some(true)
     );
     assert_ne!(
@@ -5354,20 +5359,20 @@ fn offset_resolution_accepts_exact_index_equalities_at_each_width() {
     let j = OldMachineTerm::Variable(Variable(90_012));
     let k = OldMachineTerm::Variable(Variable(90_013));
     let index_sum = OldMachineTerm::add(i.clone(), j.clone());
-    let fact = OldConditionTerm::equal(index_sum, k.clone());
+    let fact = StoredConditionTerm::int32_equal(index_sum, k.clone());
     let symbolic = PureFactContext::new().assume_condition_field(fact.clone(), true);
     let exact = symbolic
         .clone()
         .assume_condition_field(
-            OldConditionTerm::equal(i.clone(), OldMachineTerm::constant(2)),
+            StoredConditionTerm::int32_equal(i.clone(), OldMachineTerm::constant(2)),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::equal(j.clone(), OldMachineTerm::constant(3)),
+            StoredConditionTerm::int32_equal(j.clone(), OldMachineTerm::constant(3)),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::equal(k.clone(), OldMachineTerm::constant(5)),
+            StoredConditionTerm::int32_equal(k.clone(), OldMachineTerm::constant(5)),
             true,
         );
     for width in [1, 4, 8] {
@@ -5446,7 +5451,10 @@ fn mixed_index_offsets_require_exact_observations_and_matching_strides() {
         None
     );
     let truncated = empty.assume_condition_field(
-        OldConditionTerm::equal(OldMachineTerm::uint32_from_64(wide.clone()), narrow.clone()),
+        StoredConditionTerm::int32_equal(
+            OldMachineTerm::uint32_from_64(wide.clone()),
+            narrow.clone(),
+        ),
         true,
     );
     assert_ne!(
@@ -5552,8 +5560,9 @@ mod retained_endpoint_tests {
         let contexts = [
             PureFactContext::new(),
             PureFactContext::new()
-                .assume_condition_field(OldConditionTerm::equal(x, y.clone()), true),
-            PureFactContext::new().assume_condition_field(OldConditionTerm::equal(y, zero), true),
+                .assume_condition_field(StoredConditionTerm::int32_equal(x, y.clone()), true),
+            PureFactContext::new()
+                .assume_condition_field(StoredConditionTerm::int32_equal(y, zero), true),
         ];
         for context in contexts {
             let _scope = context.enter_id_scope();

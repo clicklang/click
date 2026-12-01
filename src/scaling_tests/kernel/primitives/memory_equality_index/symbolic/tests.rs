@@ -87,11 +87,11 @@ fn symbolic_byte_read_consumer_refuses_ambiguous_suppliers_without_search() {
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(0u32.into(), m.clone()),
+            StoredConditionTerm::signed_less_equal(0u32.into(), m.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(m.clone(), n.clone()),
+            StoredConditionTerm::signed_less_equal(m.clone(), n.clone()),
             true,
         );
     let mut samples = Vec::new();

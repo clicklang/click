@@ -57,11 +57,11 @@ fn borrowed_range_frame_is_indexed_full_width_and_authority_scoped() {
         let context = PureFactContext::new()
             .assume_proposition(authority.clone())
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(0u32.into(), count.clone()),
+                StoredConditionTerm::signed_less_equal(0u32.into(), count.clone()),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(count.clone(), 536870911u32.into()),
+                StoredConditionTerm::signed_less_equal(count.clone(), 536870911u32.into()),
                 true,
             );
         let bare =

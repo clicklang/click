@@ -891,6 +891,8 @@ operand that originally supplied its type context.
 
 Write `if P { ... } else { ... }` or
 `if P ensuring { ... } then { ... } else { ... }`.
+In an execution proof, `ensuring` requests a shared continuation.
+`ensuring {} then` requests a join without exporting assertions.
 A C `branch` has labeled arms in a block:
 `branch { true => { ... } false => { ... } }`.
 Its optional join interface precedes that block:

@@ -479,6 +479,7 @@ fn pure_identity_fixture() -> PureTheoremContext {
         array_refs: BTreeMap::new(),
         requires: Vec::new(),
         surface_requirements: SurfacePropositionMap::default(),
+        native_parameter_types: Default::default(),
     }
 }
 
@@ -1492,6 +1493,7 @@ fn proof_failure_preserves_ancestor_and_selected_lineage() {
         array_refs: BTreeMap::new(),
         requires: vec![goal.clone()],
         surface_requirements: SurfacePropositionMap::default(),
+        native_parameter_types: Default::default(),
     };
     let predicate_environment = PredicateEnvironment::new(&[]);
     let click_function_environment = ClickFunctionEnvironment::new(&[]);
@@ -1540,6 +1542,7 @@ fn branch_identity_is_stable_across_fork_refinement_and_closure() {
         array_refs: BTreeMap::new(),
         requires: Vec::new(),
         surface_requirements: SurfacePropositionMap::default(),
+        native_parameter_types: Default::default(),
     };
     let predicate_environment = PredicateEnvironment::new(&[]);
     let click_function_environment = ClickFunctionEnvironment::new(&[]);
@@ -1606,6 +1609,7 @@ fn certificate_suffix_requires_an_exact_shared_ancestor() {
         array_refs: BTreeMap::new(),
         requires: Vec::new(),
         surface_requirements: SurfacePropositionMap::default(),
+        native_parameter_types: Default::default(),
     };
     let predicate_environment = PredicateEnvironment::new(&[]);
     let click_function_environment = ClickFunctionEnvironment::new(&[]);
@@ -1681,6 +1685,7 @@ fn have_scope_publishes_only_a_completed_checked_body() {
         array_refs: BTreeMap::new(),
         requires: Vec::new(),
         surface_requirements: SurfacePropositionMap::default(),
+        native_parameter_types: Default::default(),
     };
     let kernel = lower_pure_theorem_proposition(
         "have",
@@ -1779,6 +1784,7 @@ fn pure_have_presentation_root(surface: SyntaxProposition) -> Proof<'static> {
         array_refs: BTreeMap::new(),
         requires: Vec::new(),
         surface_requirements: SurfacePropositionMap::default(),
+        native_parameter_types: Default::default(),
     }));
     let kernel = lower_pure_theorem_proposition(
         "reported have",
@@ -2155,6 +2161,7 @@ fn smart_have_scope_and_explicit_step_scale_with_local_output() {
             array_refs: BTreeMap::new(),
             requires: requires.clone(),
             surface_requirements: SurfacePropositionMap::default(),
+            native_parameter_types: Default::default(),
         };
         let root = Proof::for_pure_goal(
             "smart have scaling",
@@ -2390,6 +2397,7 @@ fn persistent_fact_lookup_scales_logarithmically() {
             array_refs: BTreeMap::new(),
             requires,
             surface_requirements: SurfacePropositionMap::default(),
+            native_parameter_types: Default::default(),
         };
         let proof = Proof::for_pure_goal(
             "scaling",
@@ -2697,6 +2705,7 @@ fn proposition_unfold_uses_indexed_facts_and_persistent_local_state() {
         array_refs: BTreeMap::new(),
         requires: Vec::new(),
         surface_requirements: SurfacePropositionMap::default(),
+        native_parameter_types: Default::default(),
     };
     let lower = |surface: &SyntaxProposition| {
         lower_pure_theorem_proposition(
@@ -3221,6 +3230,7 @@ fn proof_if_fork_and_join_work_is_logarithmic_in_unrelated_facts() {
             array_refs: BTreeMap::new(),
             requires,
             surface_requirements: SurfacePropositionMap::default(),
+            native_parameter_types: Default::default(),
         };
         let goal = lower_pure_theorem_proposition(
             "branch scaling",
@@ -3832,6 +3842,7 @@ fn pure_rewrite_uses_indexed_equality_availability_without_changing_facts() {
         array_refs: BTreeMap::new(),
         requires: Vec::new(),
         surface_requirements: SurfacePropositionMap::default(),
+        native_parameter_types: Default::default(),
     };
     let kernel_equality = lower_pure_theorem_proposition(
         "persistent rewrite",
@@ -3992,6 +4003,7 @@ fn surface_rewrite_retains_structural_successor_and_scales() {
         array_refs: BTreeMap::new(),
         requires: Vec::new(),
         surface_requirements: SurfacePropositionMap::default(),
+        native_parameter_types: Default::default(),
     };
     let lower = |surface: &SyntaxProposition| {
         lower_pure_theorem_proposition(
@@ -4032,6 +4044,7 @@ fn surface_rewrite_retains_structural_successor_and_scales() {
             integer_values: PersistentBinderMap::default(),
             requires: requires.clone(),
             surface_requirements: surface_requirements.clone(),
+            native_parameter_types: Default::default(),
             ..base_context.clone()
         };
         let root = Proof::for_pure_surface_goal(
@@ -4100,6 +4113,7 @@ fn apply_fact_uses_selected_implication_and_alpha_equivalent_antecedent() {
         array_refs: BTreeMap::new(),
         requires: Vec::new(),
         surface_requirements: SurfacePropositionMap::default(),
+        native_parameter_types: Default::default(),
     };
     let target = lower_pure_theorem_proposition(
         "indexed implication application",
@@ -6392,6 +6406,7 @@ fn pure_signed_order_solve_builds_its_certificate_with_logarithmic_local_updates
             array_refs: BTreeMap::new(),
             requires: requires.clone(),
             surface_requirements: surface_requirements.clone(),
+            native_parameter_types: Default::default(),
         };
         let root = Proof::for_pure_goal(
             "persistent signed-order solve",
@@ -6436,6 +6451,7 @@ fn pure_signed_order_solve_builds_its_certificate_with_logarithmic_local_updates
             array_refs: BTreeMap::new(),
             requires: exact_requires.clone(),
             surface_requirements: surface_requirements.clone(),
+            native_parameter_types: Default::default(),
         };
         let exact_root = Proof::for_pure_goal(
             "source-stable persistent signed-order have",
@@ -6531,6 +6547,7 @@ fn pure_equality_refinement_solve_applies_one_rewrite_with_logarithmic_local_upd
             array_refs: BTreeMap::new(),
             requires: requires.clone(),
             surface_requirements: surface_requirements.clone(),
+            native_parameter_types: Default::default(),
         };
         let root = Proof::for_pure_goal(
             "persistent equality-refinement solve",
@@ -7557,6 +7574,7 @@ fn check_fixed_state_single_premise_arithmetic_solves(sizes: &[u32], labels: Opt
                 array_refs: BTreeMap::new(),
                 requires: facts.clone(),
                 surface_requirements: surface_propositions.clone(),
+                native_parameter_types: Default::default(),
             };
             let pure_root = Proof::for_pure_goal(
                 "persistent restricted increment-bound solve",
@@ -7880,6 +7898,7 @@ fn increment_bound_family_retains_two_indexed_theorem_premises() {
                 array_refs: BTreeMap::new(),
                 requires: facts.clone(),
                 surface_requirements: surface_propositions.clone(),
+                native_parameter_types: Default::default(),
             };
             let pure_root = Proof::for_pure_goal(
                 "persistent restricted increment-bound-family solve",
@@ -8002,6 +8021,7 @@ fn increment_bound_family_retains_two_indexed_theorem_premises() {
             array_refs: BTreeMap::new(),
             requires: facts.clone(),
             surface_requirements: strict_surface_propositions.clone(),
+            native_parameter_types: Default::default(),
         };
         let pure_root = Proof::for_pure_goal(
             "persistent restricted strict increment-bound solve",
@@ -8173,6 +8193,7 @@ fn le_and_not_lt_equality_solve_retains_one_indexed_arithmetic_step() {
             array_refs: BTreeMap::new(),
             requires: pure_facts.clone(),
             surface_requirements: surface_propositions.clone(),
+            native_parameter_types: Default::default(),
         };
         let pure_root = Proof::for_pure_goal(
             "persistent restricted <=/not-< equality solve",
@@ -8597,6 +8618,7 @@ fn symbolic_arithmetic_definedness_retains_two_indexed_theorem_premises() {
                 array_refs: BTreeMap::new(),
                 requires: facts.clone(),
                 surface_requirements: surface_propositions.clone(),
+                native_parameter_types: Default::default(),
             };
             let pure_root = Proof::for_pure_goal(
                 "persistent restricted symbolic arithmetic solve",
@@ -9139,6 +9161,7 @@ fn predecessor_solves_retain_indexed_named_rule_premises() {
                 array_refs: BTreeMap::new(),
                 requires: facts.clone(),
                 surface_requirements: surface_propositions.clone(),
+                native_parameter_types: Default::default(),
             };
             let pure_root = Proof::for_pure_goal(
                 "persistent restricted predecessor solve",
@@ -9257,6 +9280,7 @@ fn pure_apply_search_instantiates_requirements_and_retains_its_successor() {
             array_refs: BTreeMap::new(),
             requires: requires.clone(),
             surface_requirements: SurfacePropositionMap::default(),
+            native_parameter_types: Default::default(),
         };
         let goal = Proposition::And(
             Box::new(kernel_conclusion.clone()),
@@ -9418,6 +9442,7 @@ fn pure_apply_using_selects_a_checked_conjunct_without_accepting_disjunctions() 
         array_refs: BTreeMap::new(),
         requires: vec![kernel_selected],
         surface_requirements: SurfacePropositionMap::default(),
+        native_parameter_types: Default::default(),
     };
     let root = Proof::for_pure_goal(
         "checked conjunct theorem application",

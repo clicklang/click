@@ -16,7 +16,7 @@ pub(super) fn word(id: u64) -> OldMachineTerm {
 
 /// `x > 0` over the `int32` word `x`.
 pub(super) fn positive(id: u64) -> StoredConditionTerm {
-    OldConditionTerm::signed_greater_than(word(id), OldMachineTerm::constant(0))
+    StoredConditionTerm::signed_greater_than(word(id), OldMachineTerm::constant(0))
 }
 
 /// The application `name(x)` of a `-> Bool` function to the `int32` word `x`.
@@ -441,7 +441,7 @@ fn applications_to_equal_arguments_are_congruent() {
         None
     );
     let equal_arguments =
-        context.assume_condition_field(OldConditionTerm::equal(word(50), word(51)), true);
+        context.assume_condition_field(StoredConditionTerm::int32_equal(word(50), word(51)), true);
     assert_eq!(
         equal_arguments.decide_boolean_operand(
             StoredConditionTerm::boolean_equal_raw(left.clone(), right.clone()).operand_view()
@@ -542,7 +542,7 @@ pub(super) fn cast(condition: impl Into<StoredConditionTerm>) -> OldMachineTerm 
 }
 
 fn word_equal(left: OldMachineTerm, right: OldMachineTerm) -> StoredConditionTerm {
-    OldConditionTerm::equal(left, right)
+    StoredConditionTerm::int32_equal(left, right)
 }
 
 /// Rule C1 links a cast with its `Bool` both ways: the constant the cast's

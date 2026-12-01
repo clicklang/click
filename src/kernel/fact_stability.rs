@@ -82,19 +82,21 @@ pub(crate) fn same_up_to_binders(left: &Proposition, right: &Proposition) -> boo
         || (has_retained_machine_fold_comparison(left)
             && has_retained_machine_fold_comparison(right)
             && crate::kernel::proof::propositions_are_alpha_equal(left, right))
-        || same_native_int32_fold_equality(left, right)
+        || same_int32_fold_equality(left, right)
 }
 
-fn same_native_int32_fold_equality(left: &Proposition, right: &Proposition) -> bool {
-    use crate::kernel::machine_integer::comparison::native_int32_fold_equality;
-    let (Some((left_condition, left_truth)), Some((right_condition, right_truth))) =
-        (left.old_condition(), right.old_condition())
+fn same_int32_fold_equality(left: &Proposition, right: &Proposition) -> bool {
+    use crate::kernel::machine_integer::comparison::int32_fold_equality;
+    let (
+        Proposition::ConditionIs(left_condition, left_truth),
+        Proposition::ConditionIs(right_condition, right_truth),
+    ) = (left, right)
     else {
         return false;
     };
     left_truth == right_truth
-        && native_int32_fold_equality(left_condition).is_some()
-        && native_int32_fold_equality(right_condition).is_some()
+        && int32_fold_equality(left_condition.producer_view()).is_some()
+        && int32_fold_equality(right_condition.producer_view()).is_some()
         && crate::kernel::proof::propositions_are_alpha_equal(left, right)
 }
 

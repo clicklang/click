@@ -95,7 +95,7 @@ fn constructed_normalization_omits_only_proven_empty_ranges() {
         end.clone(),
     ));
     let equal = |left, right| {
-        OldConditionTerm::machine_compare(
+        StoredConditionTerm::machine_compare(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             left,
@@ -110,7 +110,7 @@ fn constructed_normalization_omits_only_proven_empty_ranges() {
             facts
                 .assume_condition_field(equal(end.clone(), adjacent), true)
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(0u32.into(), unrelated),
+                    StoredConditionTerm::signed_less_equal(0u32.into(), unrelated),
                     true,
                 )
         });

@@ -271,7 +271,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                     if let Some(clause) = loop_clause {
                         let (preservation_tactics, first_generated_tactic_index) =
                             if let Some(tactics) = explicit_tactics {
-                                (tactics.to_vec(), tactics.len())
+                                (tactics.to_vec(), None)
                             } else {
                                 let planned = plan_automatic_loop_preservation_body(
                                     loop_index,
@@ -303,8 +303,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                                     .collect::<Vec<_>>();
                                 let first_generated_tactic_index = tactics.len();
                                 tactics.extend(body_certificate.to_proof_tactics().iter().cloned());
-                                tactics.push(ProofTactic::Solve);
-                                (tactics, first_generated_tactic_index)
+                                (tactics, Some(first_generated_tactic_index))
                             };
                         let mut path_capture = multiple_entries
                             .then(|| {

@@ -107,12 +107,16 @@ pub(in crate::surface) fn comparison_proposition(
         };
         let condition = match operator {
             ComparisonOperator::Equal | ComparisonOperator::NotEqual => {
-                OldConditionTerm::uint64_equal(left, right)
+                StoredConditionTerm::uint64_equal(left, right)
             }
-            ComparisonOperator::LessThan => OldConditionTerm::uint64_less_than(left, right),
-            ComparisonOperator::LessEqual => OldConditionTerm::uint64_less_equal(left, right),
-            ComparisonOperator::GreaterThan => OldConditionTerm::uint64_greater_than(left, right),
-            ComparisonOperator::GreaterEqual => OldConditionTerm::uint64_greater_equal(left, right),
+            ComparisonOperator::LessThan => StoredConditionTerm::uint64_less_than(left, right),
+            ComparisonOperator::LessEqual => StoredConditionTerm::uint64_less_equal(left, right),
+            ComparisonOperator::GreaterThan => {
+                StoredConditionTerm::uint64_greater_than(left, right)
+            }
+            ComparisonOperator::GreaterEqual => {
+                StoredConditionTerm::uint64_greater_equal(left, right)
+            }
             ComparisonOperator::In => {
                 return Err(ClickError::new("membership is not a scalar comparison"));
             }
@@ -129,7 +133,7 @@ pub(in crate::surface) fn comparison_proposition(
         };
         let condition = match operator {
             ComparisonOperator::Equal | ComparisonOperator::NotEqual => {
-                OldConditionTerm::int64_equal(left, right)
+                StoredConditionTerm::int64_equal(left, right)
             }
             ComparisonOperator::LessThan => {
                 crate::kernel::StoredConditionTerm::int64_signed_less_than(left, right)

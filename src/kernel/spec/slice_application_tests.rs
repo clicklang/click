@@ -108,7 +108,7 @@ fn rewriting_a_count_rewrites_its_application() {
     );
     let fact = |id| {
         Proposition::condition_is(
-            OldConditionTerm::uint64_equal(count(id), OldMachineTerm::uint64_constant(7)),
+            StoredConditionTerm::uint64_equal(count(id), OldMachineTerm::uint64_constant(7)),
             true,
         )
     };

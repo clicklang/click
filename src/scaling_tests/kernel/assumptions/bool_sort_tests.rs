@@ -113,11 +113,14 @@ fn rule_c1_links_cost_constant_work_per_cast() {
                 );
                 context = context
                     .assume_condition_field(
-                        OldConditionTerm::equal(word(521_000 + link), cast),
+                        StoredConditionTerm::int32_equal(word(521_000 + link), cast),
                         true,
                     )
                     .assume_condition_field(
-                        OldConditionTerm::equal(word(521_000 + link), OldMachineTerm::constant(0)),
+                        StoredConditionTerm::int32_equal(
+                            word(521_000 + link),
+                            OldMachineTerm::constant(0),
+                        ),
                         true,
                     );
             }

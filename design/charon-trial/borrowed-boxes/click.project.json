@@ -12,7 +12,10 @@
         "roots": [
           "borrowed_boxes::read",
           "borrowed_boxes::bump",
-          "borrowed_boxes::owner"
+          "borrowed_boxes::owner",
+          "borrowed_boxes::clear",
+          "borrowed_boxes::set",
+          "borrowed_boxes::cleared"
         ],
         "files": [
           "borrowed.rs"

@@ -100,7 +100,7 @@ impl WorkerCompletion {
             entry_partition: None,
             plan,
             outputs,
-            memory: post_state.memory.clone(),
+            memory: post_state.memory().clone(),
             point: post_state.program_point(),
             effects,
             facts,
@@ -233,7 +233,7 @@ impl PendingThreadCreate {
                 status,
                 handle_slot,
                 handle_value,
-                success_memory: success.memory.clone(),
+                success_memory: success.memory().clone(),
                 success_point: success.program_point(),
                 success: PendingCreateAuthority::from_state(success),
                 failure: PendingCreateAuthority::from_state(failure),
@@ -756,7 +756,7 @@ mod handle_tests {
         assert_eq!(KernelTermExport::machine(&shared).unwrap(), native);
         assert_eq!(native.as_machine_constant(), None);
         for number in [0, 42, 43] {
-            let equality = OldConditionTerm::uint64_equal(
+            let equality = crate::kernel::StoredConditionTerm::uint64_equal(
                 native.clone(),
                 OldMachineTerm::uint64_constant(number),
             );
@@ -792,7 +792,10 @@ mod handle_tests {
         let value = ProgramValue::UInt64(alias.clone());
         let equality = |handle| {
             Proposition::condition_is(
-                OldConditionTerm::uint64_equal(alias.clone(), OldMachineTerm::ThreadHandle(handle)),
+                crate::kernel::StoredConditionTerm::uint64_equal(
+                    alias.clone(),
+                    OldMachineTerm::ThreadHandle(handle),
+                ),
                 true,
             )
         };

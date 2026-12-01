@@ -94,14 +94,14 @@ fn atom_memory_condition_miss_does_not_scan_open_fact_family() {
         let mut context = PureFactContext::new();
         for index in 0..size {
             context = context.assume_condition_field(
-                OldConditionTerm::signed_less_than(
+                StoredConditionTerm::signed_less_than(
                     OldMachineTerm::add(term(740_000 + index * 2), OldMachineTerm::constant(1)),
                     term(740_001 + index * 2),
                 ),
                 true,
             );
         }
-        let query = OldConditionTerm::signed_less_than(term(750_000), term(750_001));
+        let query = StoredConditionTerm::signed_less_than(term(750_000), term(750_001));
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..4 {
                 assert!(
@@ -427,7 +427,7 @@ fn numeric_comparison_view_queries_do_not_scan_supports() {
         let mut context = PureFactContext::new();
         let view = Proposition::Or(
             Box::new(Proposition::condition_is(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(880000)),
                     OldMachineTerm::constant(i32::MIN as u32),
                 ),

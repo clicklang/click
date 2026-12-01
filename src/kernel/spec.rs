@@ -5837,7 +5837,7 @@ fn lower_spec_memory_loadable_at_state_in(
                             guards
                         };
                         let ordered = Proposition::condition_is(
-                            OldConditionTerm::signed_less_equal(
+                            StoredConditionTerm::signed_less_equal(
                                 range_start.clone(),
                                 range_end.clone(),
                             ),
@@ -7249,7 +7249,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
             // the contract retains the value from entry, never its permission.
             // Contract validation separately refuses current reads of fields
             // modified by the body, as for ordinary by-value parameter claims.
-            let selected = if state.memory.has_block(&slot.base) {
+            let selected = if state.memory().has_block(&slot.base) {
                 state
             } else {
                 entry
@@ -9049,15 +9049,17 @@ fn evaluate_spec_pure_function_argument_paths_in(
             pointer,
             element_type,
         } => {
+            // A function that reads no memory reads its arrays at no state.
             let source = match source {
-                SpecPoint::Current => state.program_point(),
-                SpecPoint::FunctionEntry | SpecPoint::LoopEntry => {
+                None => None,
+                Some(SpecPoint::Current) => Some(state.program_point()),
+                Some(SpecPoint::FunctionEntry | SpecPoint::LoopEntry) => {
                     let Some(entry) = loop_entry_state else {
                         return Ok(Vec::new());
                     };
-                    entry.program_point()
+                    Some(entry.program_point())
                 }
-                SpecPoint::At(point) => point.clone(),
+                Some(SpecPoint::At(point)) => Some(point.clone()),
             };
             Ok(evaluate_spec_expression_paths_with_algebraic_bindings_in(
                 scope,
@@ -9069,7 +9071,9 @@ fn evaluate_spec_pure_function_argument_paths_in(
             .map(|path| {
                 // Preserve the existing selected state; retain the pointer
                 // expression separately from its native descriptor reading.
-                let version = array_ref_argument_point(&source, &path.value.native());
+                let version = source
+                    .as_ref()
+                    .map(|source| array_ref_argument_point(source, &path.value.native()));
                 let value = if budget.machine_result_production_disabled
                     || !path.value.program_type().is_pointer()
                 {
@@ -10936,7 +10940,7 @@ fn compound_spec_value_condition(proposition: &Proposition) -> Option<(StoredCon
             word,
             OldMachineTerm::if_then_else_stored,
         );
-        OldConditionTerm::equal(value, word(true))
+        StoredConditionTerm::int32_equal(value, word(true))
     })
 }
 
@@ -11413,12 +11417,16 @@ pub(super) fn program_value_comparison_proposition(
         let right = program_value_uint64_term(right)?;
         let condition = match operator {
             ComparisonOperator::Equal | ComparisonOperator::NotEqual => {
-                OldConditionTerm::uint64_equal(left, right)
+                StoredConditionTerm::uint64_equal(left, right)
             }
-            ComparisonOperator::LessThan => OldConditionTerm::uint64_less_than(left, right),
-            ComparisonOperator::LessEqual => OldConditionTerm::uint64_less_equal(left, right),
-            ComparisonOperator::GreaterThan => OldConditionTerm::uint64_greater_than(left, right),
-            ComparisonOperator::GreaterEqual => OldConditionTerm::uint64_greater_equal(left, right),
+            ComparisonOperator::LessThan => StoredConditionTerm::uint64_less_than(left, right),
+            ComparisonOperator::LessEqual => StoredConditionTerm::uint64_less_equal(left, right),
+            ComparisonOperator::GreaterThan => {
+                StoredConditionTerm::uint64_greater_than(left, right)
+            }
+            ComparisonOperator::GreaterEqual => {
+                StoredConditionTerm::uint64_greater_equal(left, right)
+            }
         };
         return Some(Proposition::condition_is(
             condition,
@@ -11430,7 +11438,7 @@ pub(super) fn program_value_comparison_proposition(
         let right = program_value_int64_term(right)?;
         let condition = match operator {
             ComparisonOperator::Equal | ComparisonOperator::NotEqual => {
-                OldConditionTerm::int64_equal(left, right)
+                StoredConditionTerm::int64_equal(left, right)
             }
             ComparisonOperator::LessThan => {
                 crate::kernel::StoredConditionTerm::int64_signed_less_than(left, right)
@@ -11467,7 +11475,7 @@ pub(super) fn program_value_comparison_proposition(
             ComparisonOperator::GreaterEqual => (CompareRelation::GreaterEqual, true),
         };
         return Some(Proposition::condition_is(
-            OldConditionTerm::machine_compare(format, relation, a, b),
+            StoredConditionTerm::machine_compare(format, relation, a, b),
             value,
         ));
     }
@@ -11487,41 +11495,41 @@ pub(super) fn program_value_comparison_proposition(
     let (condition, value) = match operator {
         ComparisonOperator::Equal | ComparisonOperator::NotEqual => (
             if unsigned {
-                OldConditionTerm::uint32_equal(left, right)
+                StoredConditionTerm::uint32_equal(left, right)
             } else {
-                OldConditionTerm::equal(left, right)
+                StoredConditionTerm::int32_equal(left, right)
             },
             matches!(operator, ComparisonOperator::Equal),
         ),
         ComparisonOperator::LessThan => (
             if unsigned {
-                OldConditionTerm::unsigned_less_than(left, right)
+                StoredConditionTerm::unsigned_less_than(left, right)
             } else {
-                OldConditionTerm::signed_less_than(left, right)
+                StoredConditionTerm::signed_less_than(left, right)
             },
             true,
         ),
         ComparisonOperator::LessEqual => (
             if unsigned {
-                OldConditionTerm::unsigned_less_equal(left, right)
+                StoredConditionTerm::unsigned_less_equal(left, right)
             } else {
-                OldConditionTerm::signed_less_equal(left, right)
+                StoredConditionTerm::signed_less_equal(left, right)
             },
             true,
         ),
         ComparisonOperator::GreaterThan => (
             if unsigned {
-                OldConditionTerm::unsigned_greater_than(left, right)
+                StoredConditionTerm::unsigned_greater_than(left, right)
             } else {
-                OldConditionTerm::signed_greater_than(left, right)
+                StoredConditionTerm::signed_greater_than(left, right)
             },
             true,
         ),
         ComparisonOperator::GreaterEqual => (
             if unsigned {
-                OldConditionTerm::unsigned_greater_equal(left, right)
+                StoredConditionTerm::unsigned_greater_equal(left, right)
             } else {
-                OldConditionTerm::signed_greater_equal(left, right)
+                StoredConditionTerm::signed_greater_equal(left, right)
             },
             true,
         ),

@@ -1,6 +1,24 @@
 //! Reconstruct the existing native comparison constructors over retained words.
 use super::*;
 
+impl KernelMachineLiteral {
+    pub(in crate::kernel) fn compare_at(
+        &self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        right: &Self,
+    ) -> Option<bool> {
+        if let (Some(a), Some(b)) = (self.constant_at(format), right.constant_at(format)) {
+            return Some(a.compare(relation, b));
+        }
+        // Equality reads either signedness as a 64-bit word.
+        if relation == CompareRelation::Equal && format.format().bits() == 64 {
+            return Some(self.signed64()? == right.signed64()?);
+        }
+        None
+    }
+}
+
 impl KernelTerm {
     pub(crate) fn boolean_comparison_raw(
         format: MachineIntegerType,
@@ -31,15 +49,8 @@ impl KernelTerm {
         };
         let literals = arguments.each_ref().map(Self::machine_literal);
         if let [Some(left), Some(right)] = &literals {
-            if let (Some(a), Some(b)) = (left.constant_at(format), right.constant_at(format)) {
-                return Self::boolean_literal(a.compare(relation, b));
-            }
-            // Equality reads any pair of 64-bit patterns at either signedness.
-            if relation == R::Equal
-                && format.format().bits() == 64
-                && let (Some(a), Some(b)) = (left.signed64(), right.signed64())
-            {
-                return Self::boolean_literal(a == b);
+            if let Some(value) = left.compare_at(format, relation, right) {
+                return Self::boolean_literal(value);
             }
             // Keep the written carriers when a typed read fails. The raw
             // comparison observes both operands at its stored format.
@@ -60,14 +71,7 @@ impl KernelTerm {
             && let Some(bound) = views[1].word32_constant()
         {
             let upper = views[0].unsigned32_upper_bound();
-            let folded = match relation {
-                R::LessThan if upper < bound => Some(true),
-                R::LessEqual if upper <= bound => Some(true),
-                R::GreaterThan if upper <= bound => Some(false),
-                R::GreaterEqual if upper < bound => Some(false),
-                _ => None,
-            };
-            if let Some(value) = folded {
+            if let Some(value) = relation.holds_for_unsigned_upper_bound(upper, bound) {
                 return Self::boolean_literal(value);
             }
         }
@@ -83,24 +87,10 @@ impl KernelTerm {
         }
         if format == T::UInt64 && relation != R::Equal {
             let [left, right] = views.map(|view| view.uint64_constant());
-            if relation == R::LessThan
-                && let Some(bound) = right
-                && let Some((T::UInt64, MachineBinaryOp::BitwiseAnd, operands)) = views[0].binary()
-                && let Some(mask) = operands[0]
-                    .uint64_constant()
-                    .or_else(|| operands[1].uint64_constant())
-                && mask < bound
-            {
+            if relation.proved_by_unsigned_word64_mask(views[0], right) {
                 return Self::boolean_literal(true);
             }
-            let folded = match relation {
-                R::LessThan if right == Some(0) || left == Some(u64::MAX) => Some(false),
-                R::LessEqual if left == Some(0) || right == Some(u64::MAX) => Some(true),
-                R::GreaterThan if left == Some(0) || right == Some(u64::MAX) => Some(false),
-                R::GreaterEqual if right == Some(0) || left == Some(u64::MAX) => Some(true),
-                _ => None,
-            };
-            if let Some(value) = folded {
+            if let Some(value) = relation.unsigned_word64_endpoint(left, right) {
                 return Self::boolean_literal(value);
             }
         }
@@ -130,30 +120,35 @@ impl KernelTerm {
                     if let Some((pointer, alignment)) =
                         word.pointer_alignment(MachineOperandView::integer_address)
                     {
-                        let pointer = Self::numeric_address_term(
-                            T::UInt64,
+                        return Self::word64_pointer_alignment(
                             &pointer.export().expect("written alignment address"),
-                            AddressObjectClass::NONE,
-                        );
-                        let literal = |result: T, bits: u64| {
-                            KernelMachineLiteral::UInt64(bits).guard_operand(result)
-                        };
-                        let masked = Self::machine_binary_shared_as(
-                            T::Int64,
-                            T::UInt64,
-                            MachineBinaryOp::BitwiseAnd,
-                            [pointer, literal(T::UInt64, alignment - 1)],
-                        );
-                        return Self::boolean_comparison_raw(
-                            T::Int64,
-                            R::Equal,
-                            [masked, literal(T::Int64, 0)],
+                            alignment,
                         );
                     }
                 }
             }
         }
         Self::boolean_comparison_raw(stored_format, relation, arguments)
+    }
+
+    pub(in crate::kernel::primitives) fn word64_pointer_alignment(
+        pointer: &Address,
+        alignment: u64,
+    ) -> Self {
+        use MachineIntegerType as T;
+        let pointer = Self::numeric_address_term(T::UInt64, pointer, AddressObjectClass::NONE);
+        let literal = |format, bits| KernelMachineLiteral::UInt64(bits).guard_operand(format);
+        let masked = Self::machine_binary_shared_as(
+            T::Int64,
+            T::UInt64,
+            MachineBinaryOp::BitwiseAnd,
+            [pointer, literal(T::UInt64, alignment - 1)],
+        );
+        Self::boolean_comparison_raw(
+            T::Int64,
+            CompareRelation::Equal,
+            [masked, literal(T::Int64, 0)],
+        )
     }
 }
 
@@ -230,6 +225,97 @@ mod tests {
     }
 
     #[test]
+    fn signed_word_orders_read_unsigned_literals_as_bits_and_retain_reflexive_premises() {
+        let _session = crate::kernel::VerificationSession::enter();
+        type Order = fn(OldMachineTerm, OldMachineTerm) -> StoredConditionTerm;
+        let orders: [(CompareRelation, Order); 4] = [
+            (
+                CompareRelation::LessThan,
+                StoredConditionTerm::signed_less_than,
+            ),
+            (
+                CompareRelation::LessEqual,
+                StoredConditionTerm::signed_less_equal,
+            ),
+            (
+                CompareRelation::GreaterThan,
+                StoredConditionTerm::signed_greater_than,
+            ),
+            (
+                CompareRelation::GreaterEqual,
+                StoredConditionTerm::signed_greater_equal,
+            ),
+        ];
+        let x = OldMachineTerm::Variable(Variable(971_110));
+        for (relation, compare) in orders {
+            let minimum = OldMachineTerm::uint32_constant(i32::MIN as u32);
+            let closed = compare(minimum.clone(), OldMachineTerm::constant(1));
+            assert_eq!(
+                closed.operand_view().constant(),
+                Some(relation.holds(i32::MIN, 1))
+            );
+            let sum = OldMachineTerm::Binary {
+                format: MachineIntegerType::Int32,
+                op: MachineBinaryOp::Add,
+                left: Box::new(OldMachineTerm::constant(2)),
+                right: Box::new(OldMachineTerm::constant(3)),
+            };
+            assert_eq!(
+                compare(sum, OldMachineTerm::constant(4))
+                    .operand_view()
+                    .constant(),
+                Some(relation.holds(5, 4))
+            );
+            let mixed = compare(x.clone(), minimum);
+            assert!(mixed.available_written().is_none());
+            let (ty, actual, [left, right]) = mixed.producer_view().comparison().unwrap();
+            assert_eq!((ty, actual), (MachineIntegerType::Int32, relation));
+            assert_eq!(left.variable(), Some(&Variable(971_110)));
+            assert_eq!(
+                right.literal(),
+                Some(OldMachineTerm::constant(i32::MIN as u32))
+            );
+            assert!(
+                compare(x.clone(), x.clone())
+                    .producer_view()
+                    .comparison()
+                    .is_some()
+            );
+        }
+    }
+
+    #[test]
+    fn unsigned_word_orders_keep_mask_boundaries_and_equality_keeps_its_format() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let x = OldMachineTerm::Variable(Variable(971_111));
+        let masked = OldMachineTerm::bitwise_and(x.clone(), OldMachineTerm::uint32_constant(255));
+        let bound = |bits| OldMachineTerm::uint32_constant(bits);
+        let below = StoredConditionTerm::unsigned_less_than(masked.clone(), bound(256));
+        assert_eq!(below.operand_view().constant(), Some(true));
+        let above = StoredConditionTerm::unsigned_greater_than(masked.clone(), bound(255));
+        assert_eq!(above.operand_view().constant(), Some(false));
+        let boundary = StoredConditionTerm::unsigned_less_than(masked, bound(255));
+        assert!(boundary.available_written().is_none());
+        let (format, relation, _) = boundary.producer_view().comparison().unwrap();
+        assert_eq!(
+            (format, relation),
+            (MachineIntegerType::UInt32, CompareRelation::LessThan)
+        );
+        let signed = StoredConditionTerm::int32_equal(x.clone(), bound(u32::MAX));
+        let unsigned = StoredConditionTerm::uint32_equal(x, bound(u32::MAX));
+        for (condition, expected) in [
+            (&signed, MachineIntegerType::Int32),
+            (&unsigned, MachineIntegerType::UInt32),
+        ] {
+            assert!(condition.available_written().is_none());
+            let (format, relation, [_, right]) = condition.producer_view().comparison().unwrap();
+            assert_eq!((format, relation), (expected, CompareRelation::Equal));
+            assert_eq!(right.literal(), Some(OldMachineTerm::constant(u32::MAX)));
+        }
+        assert_eq!(signed, unsigned);
+    }
+
+    #[test]
     fn retained_comparison_constructors_match_native_reductions() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in crate::kernel::machine_integer::FORMATS {
@@ -268,12 +354,17 @@ mod tests {
             ] {
                 for left in &values {
                     for right in &values {
-                        let expected = OldConditionTerm::machine_compare(
+                        let expected = StoredConditionTerm::machine_compare(
                             format,
                             relation,
                             left.clone(),
                             right.clone(),
                         );
+                        if format.format().bits() == 64
+                            && expected.producer_view().comparison().is_some()
+                        {
+                            assert!(expected.root().is_some(), "{format:?} {relation:?}");
+                        }
                         let mut import = KernelTermImport::default();
                         let arguments =
                             [import.machine(format, left), import.machine(format, right)];
@@ -379,6 +470,33 @@ mod tests {
     }
 
     #[test]
+    fn unsigned_word64_mask_proves_only_a_strictly_larger_bound() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = OldMachineTerm::Variable(Variable(971_115));
+        let mask = OldMachineTerm::uint64_constant(7);
+        for (left, right) in [(variable.clone(), mask.clone()), (mask.clone(), variable)] {
+            let masked = OldMachineTerm::Binary {
+                format: MachineIntegerType::UInt64,
+                op: MachineBinaryOp::BitwiseAnd,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+            let strict = StoredConditionTerm::uint64_less_than(masked.clone(), mask.clone());
+            let (format, relation, _) = strict.producer_view().comparison().unwrap();
+            assert_eq!(
+                (format, relation),
+                (MachineIntegerType::UInt64, CompareRelation::LessThan)
+            );
+            assert_eq!(
+                StoredConditionTerm::uint64_less_than(masked, OldMachineTerm::uint64_constant(8))
+                    .producer_view()
+                    .constant(),
+                Some(true)
+            );
+        }
+    }
+
+    #[test]
     fn retained_comparison_constructors_preserve_address_and_mask_rules() {
         let _session = crate::kernel::VerificationSession::enter();
         let address = OldMachineTerm::IntegerAddress(
@@ -406,7 +524,7 @@ mod tests {
             ] {
                 for left in &values {
                     for right in &values {
-                        let expected = OldConditionTerm::machine_compare(
+                        let expected = StoredConditionTerm::machine_compare(
                             format,
                             relation,
                             left.clone(),

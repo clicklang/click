@@ -246,7 +246,7 @@ fn conditional_evaluation_keeps_guarded_domains_and_ignores_ambient_truth() {
     assert_eq!(retained.value.observe(), native.value.observe());
     assert_eq!(retained.obligations, native.obligations);
     assert!(!retained.obligations.is_empty());
-    let condition = OldConditionTerm::machine_compare(
+    let condition = StoredConditionTerm::machine_compare(
         MachineIntegerType::Int32,
         CompareRelation::GreaterThan,
         OldMachineTerm::Variable(Variable(998130)),
@@ -274,7 +274,7 @@ mod scaling_tests {
 fn independent_opaque_call_guard_imports_have_the_same_observation() {
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::Int32;
-    let guard = OldConditionTerm::equal(
+    let guard = StoredConditionTerm::int32_equal(
         OldMachineTerm::ClickFunctionApplication {
             name: "flag".into(),
             arguments: vec![],
@@ -317,7 +317,7 @@ fn exact_rewrites_keep_opaque_conditional_observation_identity() {
         true,
     );
     let unrelated = Proposition::condition_is(
-        OldConditionTerm::equal(
+        StoredConditionTerm::int32_equal(
             OldMachineTerm::Variable(Variable(998207)),
             OldMachineTerm::constant(99),
         ),

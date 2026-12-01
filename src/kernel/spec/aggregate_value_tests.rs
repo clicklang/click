@@ -276,7 +276,7 @@ fn logical_pointer_field_uses_current_pointee_memory() {
     };
     let state = entry.clone().with_memory(
         entry
-            .memory
+            .memory()
             .clone()
             .without_local_block(&slot.base)
             .store(pointee.clone(), int32(7)),
@@ -300,7 +300,7 @@ fn logical_pointer_field_uses_current_pointee_memory() {
     assert!(paths[0].obligations.is_empty());
     let ended = state
         .clone()
-        .with_memory(state.memory.clone().without_local_block(&pointee.base));
+        .with_memory(state.memory().clone().without_local_block(&pointee.base));
     let paths = evaluate(&ended);
     assert_eq!(paths.len(), 1);
     assert!(paths[0].obligations.is_empty());

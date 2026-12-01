@@ -52,7 +52,10 @@ fn cited_graph_decides_stored_pointer_equations_at_either_polarity() {
         }
         let empty = EqualityGraph::default();
         let mut negative = EqualityGraph::default();
-        assert!(negative.add_condition(&written, false));
+        assert!(negative.add_condition(
+            &StoredConditionTerm::from_native_input(written.clone()),
+            false
+        ));
         let facts = HashMap::new();
         let direct = HashMap::from([(written.flipped(), false)]);
         for truth in [true, false] {
@@ -135,8 +138,8 @@ fn stored_pointer_words_supply_order_guards_and_graph_operands() {
     assert_eq!(
         TermRewrite::conditional_guards(&goal),
         [
-            OldConditionTerm::uint64_less_equal(a.clone(), b.clone()),
-            OldConditionTerm::uint64_less_than(a.clone(), b.clone()),
+            StoredConditionTerm::uint64_less_equal(a.clone(), b.clone()),
+            StoredConditionTerm::uint64_less_than(a.clone(), b.clone()),
         ]
         .map(StoredConditionTerm::from)
     );
@@ -197,7 +200,7 @@ fn graph_condition_reduction_preserves_all_binder_bodies() {
 fn check_binder_bodies(scalar: bool) {
     let guard = || {
         if scalar {
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::Variable(Variable(51)),
                 OldMachineTerm::Variable(Variable(52)),
             )
@@ -305,19 +308,22 @@ fn int32_graph_conditions_do_not_cross_sorts_or_admit_disequality() {
     let b = OldMachineTerm::Variable(Variable(82));
     let c = OldMachineTerm::Variable(Variable(83));
     let context = PureFactContext::new()
-        .assume_condition_field(OldConditionTerm::equal(a.clone(), b.clone()), true)
-        .assume_condition_field(OldConditionTerm::equal(b.clone(), c.clone()), false);
+        .assume_condition_field(StoredConditionTerm::int32_equal(a.clone(), b.clone()), true)
+        .assume_condition_field(
+            StoredConditionTerm::int32_equal(b.clone(), c.clone()),
+            false,
+        );
     let empty = HashMap::new();
     let mut rewrite = TermRewrite::for_conditions_with_graph(&empty, &context.equality_graph);
     assert_eq!(
         rewrite
-            .condition(OldConditionTerm::equal(a.clone(), b.clone()).old_form())
+            .condition(StoredConditionTerm::int32_equal(a.clone(), b.clone()).old_form())
             .operand_view()
             .constant(),
         Some(true)
     );
     for condition in [
-        OldConditionTerm::equal(b.clone(), c),
+        StoredConditionTerm::int32_equal(b.clone(), c),
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int64,
             relation: CompareRelation::Equal,

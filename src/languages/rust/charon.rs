@@ -289,6 +289,18 @@ fn qualified_record_name(name: &a::Name, krate: &str) -> Result<String, String> 
     }
     Ok(super::names::qualified_name(segments))
 }
+/// The type argument a box's library functions are instantiated at: a crate
+/// struct's name, or a scalar's Rust name, `Box::new<u32>`.
+fn boxed_type_name(pointee: &Type) -> String {
+    match pointee {
+        Type::Record { name } => name.clone(),
+        other => other
+            .scalar_name()
+            .expect("a box holds a crate struct or a scalar")
+            .to_string(),
+    }
+}
+
 impl Adapter<'_> {
     /// A function declared in an `extern` block: its name, its scalar
     /// parameters by position, since Charon keeps no names for a foreign
@@ -472,23 +484,13 @@ impl Adapter<'_> {
     /// The library's `Box` function `method`, `Box::new` or `Box::drop`, at
     /// the crate struct `record`: its instance `Box::new<R>`, declared so the
     /// import calls it under the library's contract.
-    pub(super) fn box_library_function(&self, method: &str, record: &str) -> String {
-        let function = super::standard_library::box_function(method, record);
+    pub(super) fn box_library_function(&self, method: &str, pointee: &Type) -> String {
+        let function = super::standard_library::box_function(method, &boxed_type_name(pointee));
         let boxed = Type::Box {
-            pointee: Box::new(Type::Record {
-                name: record.to_string(),
-            }),
+            pointee: Box::new(pointee.clone()),
         };
         let (parameters, return_type) = if method == super::standard_library::BOX_NEW {
-            (
-                vec![(
-                    "x",
-                    Type::Record {
-                        name: record.to_string(),
-                    },
-                )],
-                boxed,
-            )
+            (vec![("x", pointee.clone())], boxed)
         } else {
             (vec![("b", boxed)], Type::Unit)
         };
@@ -1329,6 +1331,7 @@ impl Adapter<'_> {
     fn boxable(&self, ty: &a::Ty) -> bool {
         matches!(ty.kind(), a::TyKind::Adt(p)
             if self.records.contains_key(&p.id) || self.generic_records.contains_key(&p.id))
+            || matches!(ty.kind(), a::TyKind::Scalar(_))
     }
     /// The crate struct a `Box<R>` or an `Option<Box<R>>` holds.
     fn boxed_record<'t>(&self, ty: &'t a::Ty) -> Option<&'t a::Ty> {
@@ -2595,28 +2598,30 @@ impl BodyAdapter<'_, '_> {
                 let (Type::Box { pointee } | Type::OptionBox { pointee }) = place_type else {
                     unreachable!()
                 };
-                let Type::Record { name } = *pointee else {
-                    return Err(unsupported("box of a non-record"));
-                };
-                let record = self
-                    .adapter
-                    .boxed_record(&place.ty)
-                    .ok_or_else(|| unsupported("box of a non-record"))?;
-                let drop_contents = match self.adapter.drop_glue_of(record)? {
-                    Some(_) => true,
-                    None if self.adapter.record_has_drop_glue(record)? => {
-                        return Err(unsupported("box of a record with a destructor"));
+                // A scalar has no glue: its box frees the allocation alone.
+                let drop_contents = if matches!(*pointee, Type::Record { .. }) {
+                    let record = self
+                        .adapter
+                        .boxed_record(&place.ty)
+                        .ok_or_else(|| unsupported("box of a non-record"))?;
+                    match self.adapter.drop_glue_of(record)? {
+                        Some(_) => true,
+                        None if self.adapter.record_has_drop_glue(record)? => {
+                            return Err(unsupported("box of a record with a destructor"));
+                        }
+                        None => false,
                     }
-                    None => false,
+                } else {
+                    false
                 };
                 let a::PlaceKind::Local(local) = place.kind else {
                     return Err(unsupported("partial box drop"));
                 };
                 self.adapter
-                    .box_library_function(super::standard_library::BOX_DROP, &name);
+                    .box_library_function(super::standard_library::BOX_DROP, &pointee);
                 T::BoxFree {
                     local: self.local(local)?,
-                    record: name,
+                    record: boxed_type_name(&pointee),
                     drop_contents,
                     optional,
                     target: target.index(),
@@ -2714,14 +2719,11 @@ impl BodyAdapter<'_, '_> {
                     else {
                         return Err(unsupported("`Box` drop operand"));
                     };
-                    let Type::Record { name } = *pointee else {
-                        return Err(unsupported("box of a non-record"));
-                    };
                     self.adapter
-                        .box_library_function(super::standard_library::BOX_DROP, &name);
+                        .box_library_function(super::standard_library::BOX_DROP, &pointee);
                     return Ok(T::BoxFree {
                         local: self.local(*local)?,
-                        record: name,
+                        record: boxed_type_name(&pointee),
                         drop_contents: false,
                         optional: false,
                         target: target.index(),
@@ -2736,40 +2738,53 @@ impl BodyAdapter<'_, '_> {
                     .ok_or_else(|| unsupported("missing call definition"))?;
                 // `Box::new(value)` of a record moves it into a new allocation.
                 if callee.item_meta.diagnostic_item.as_deref() == Some("box_new") {
-                    let [a::Operand::Move(source)] = call.args.as_slice() else {
+                    let [operand] = call.args.as_slice() else {
                         return Err(unsupported("Box::new operand"));
                     };
-                    let (a::PlaceKind::Local(source_local), a::PlaceKind::Local(destination)) =
-                        (&source.kind, &call.dest.kind)
-                    else {
-                        return Err(unsupported("projected Box::new operand or destination"));
+                    let a::PlaceKind::Local(destination) = &call.dest.kind else {
+                        return Err(unsupported("projected Box::new destination"));
                     };
-                    let Type::Record { name } = self.adapter.ty(&source.ty)? else {
-                        return Err(unsupported("Box::new of a non-record"));
+                    let pointee = match self.adapter.ty(&call.dest.ty)? {
+                        Type::Box { pointee } => *pointee,
+                        _ => return Err(unsupported("Box::new destination type")),
                     };
-                    if self.adapter.ty(&call.dest.ty)?
-                        != (Type::Box {
-                            pointee: Box::new(Type::Record { name: name.clone() }),
-                        })
-                    {
-                        return Err(unsupported("Box::new destination type"));
-                    }
-                    // The library's `Box::new<R>`, whose contract is the box.
+                    // The library's `Box::new<T>`, whose contract is the box.
                     let function = self
                         .adapter
-                        .box_library_function(super::standard_library::BOX_NEW, &name);
-                    let source_local = self.local(*source_local)?;
+                        .box_library_function(super::standard_library::BOX_NEW, &pointee);
+                    // A struct moves into the box from its local; a scalar is
+                    // a value, `Box::new(0u32)`.
+                    let (argument, owned_arguments) = match (&pointee, operand) {
+                        (Type::Record { name }, a::Operand::Move(source)) => {
+                            let a::PlaceKind::Local(source_local) = &source.kind else {
+                                return Err(unsupported("projected Box::new operand"));
+                            };
+                            let source_local = self.local(*source_local)?;
+                            (
+                                E::Local {
+                                    name: source_local.clone(),
+                                },
+                                vec![out::OwnedArgument {
+                                    index: 0,
+                                    local: Some(source_local),
+                                    record: name.clone(),
+                                    moved: true,
+                                }],
+                            )
+                        }
+                        (scalar, operand) if scalar.is_scalar() => {
+                            (self.operand(operand)?, Vec::new())
+                        }
+                        _ => {
+                            return Err(unsupported(
+                                "Box::new of a value that is not a struct or a scalar",
+                            ));
+                        }
+                    };
                     return Ok(T::Call {
                         function: function.into(),
-                        arguments: vec![E::Local {
-                            name: source_local.clone(),
-                        }],
-                        owned_arguments: vec![out::OwnedArgument {
-                            index: 0,
-                            local: Some(source_local),
-                            record: name,
-                            moved: true,
-                        }],
+                        arguments: vec![argument],
+                        owned_arguments,
                         destination: Some(self.local(*destination)?),
                         target: target.index(),
                         result: None,
@@ -3422,18 +3437,6 @@ pub(super) fn decode_crate(
                 return Err(located(
                     "Rust reference/aggregate returns are not supported".into(),
                 ));
-            }
-            // A reference to a box is a `struct S**`; one to an option of a
-            // box, whose drop and store through it the importer does not
-            // lower yet, is not supported.
-            let boxed_option = |ty: &a::Ty| -> bool {
-                matches!(adapter.ty(ty), Ok(Type::Reference { pointee, .. })
-                    if matches!(*pointee, Type::OptionBox { .. }))
-            };
-            if boxed_option(&f.signature.output) || f.signature.inputs.iter().any(boxed_option) {
-                return Err(located(unsupported(
-                    "reference to an option of a box parameter or result",
-                )));
             }
             // A `safe fn` in an `unsafe extern "C"` block is a declaration
             // without a body, whose calls a sidecar `extern fn` contract states.

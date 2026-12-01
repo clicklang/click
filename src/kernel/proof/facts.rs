@@ -2065,7 +2065,7 @@ impl PureFactStore {
     /// checks its operands through the common across-effect load authority.
     fn available_definedness_bound(&self, required: &Proposition) -> bool {
         use crate::kernel::machine_integer::definedness::{
-            defined_formats, overflow_query_of_integer_bound,
+            defined_formats, overflow_query_of_integer_bound, written_nonoverflow,
         };
         let Some(query) = overflow_query_of_integer_bound(required, defined_formats()) else {
             return false;
@@ -2082,27 +2082,18 @@ impl PureFactStore {
                 if crate::instrumentation::deadline_exceeded_with_work(1) {
                     return false;
                 }
-                let Some((
-                    OldConditionTerm::Overflows {
-                        format,
-                        op,
-                        left,
-                        right,
-                    },
-                    false,
-                )) = candidate.as_ref().old_condition()
-                else {
+                let Some((format, operation, operands)) = written_nonoverflow(candidate) else {
                     return false;
                 };
-                *format == query.format
-                    && *op == query.operation_kind()
-                    && [left.as_ref(), right.as_ref()]
+                format == query.format
+                    && operation == query.operation
+                    && operands
                         .into_iter()
                         .zip(&query.operands)
                         .all(|(source, operand)| {
                             self.assumptions.operands_equal_modulo_origin_unchanged(
                                 query.format,
-                                MachineOperandView::Old(source),
+                                source,
                                 operand.operand_view(),
                             )
                         })
@@ -2983,7 +2974,10 @@ fn bitvector_equality_atom_key(term: &OldMachineTerm) -> Option<BitvectorEqualit
                         element_type,
                     } => {
                         2u8.hash(&mut hasher);
-                        memory.read_key().hash(&mut hasher);
+                        memory
+                            .as_ref()
+                            .map(ProgramPoint::read_key)
+                            .hash(&mut hasher);
                         pointer.hash(&mut hasher);
                         element_type.hash(&mut hasher);
                     }
@@ -3621,7 +3615,7 @@ mod integer_equality_fact_index_tests {
         let alias =
             Proposition::condition_is(OldConditionTerm::address_equal(read.clone(), target), true);
         let goal = Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::read_named(
                     ProgramPoint::at(&(crate::kernel::intern_memory(SymbolicMemory::new()))),
                     Box::new(read.offset_by_bytes(4)),
@@ -3793,7 +3787,7 @@ mod integer_equality_fact_index_tests {
             right: Box::new(range("b")),
         };
         let bound = Proposition::condition_is(
-            OldConditionTerm::signed_less_equal(
+            StoredConditionTerm::signed_less_equal(
                 OldMachineTerm::constant(0),
                 OldMachineTerm::Variable(Variable(210_000)),
             ),
@@ -4596,7 +4590,7 @@ mod retained_root_context_tests {
             let inputs = (0..size)
                 .map(|index| {
                     Proposition::condition_is(
-                        OldConditionTerm::equal(
+                        StoredConditionTerm::int32_equal(
                             OldMachineTerm::Variable(Variable(970_000 + u64::from(index))),
                             OldMachineTerm::constant(index),
                         ),
@@ -5031,7 +5025,7 @@ mod integer_witness_freshness_tests {
         };
         let facts = PureFactStore::from_ordered(&[
             Proposition::condition_is(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(load),
                     OldMachineTerm::constant(0),
                 ),
@@ -5062,7 +5056,7 @@ mod quantified_conjunct_projection_tests {
 
     fn equals(var: u64, constant: u32) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::Variable(Variable(var)),
                 OldMachineTerm::constant(constant),
             ),
@@ -5071,7 +5065,7 @@ mod quantified_conjunct_projection_tests {
     }
     fn at_most(var: u64, bound: u32) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::signed_less_equal(
+            StoredConditionTerm::signed_less_equal(
                 OldMachineTerm::Variable(Variable(var)),
                 OldMachineTerm::constant(bound),
             ),

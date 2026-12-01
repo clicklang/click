@@ -86,7 +86,7 @@ fn scalar_sources_preserve_truth_and_format() {
         index.literal_equality(view),
         Some(&(ordinary.clone(), false))
     );
-    let wide = OldConditionTerm::int64_equal(term, OldMachineTerm::int64_constant(7));
+    let wide = StoredConditionTerm::int64_equal(term, OldMachineTerm::int64_constant(7));
     let mut index = CheckedScalarFacts::default();
     index.adjust(&wide, true);
     assert!(index.literals.is_empty());

@@ -403,7 +403,9 @@ fn old_collect_spec_integer_bound_argument(
             pointer,
             ..
         } => {
-            old_collect_spec_memory_bound_identities(memory, variables, integer_seen);
+            if let Some(memory) = memory {
+                old_collect_spec_memory_bound_identities(memory, variables, integer_seen);
+            }
             old_collect_spec_integer_bound_expression(pointer, variables, integer_seen);
         }
     }
@@ -799,7 +801,9 @@ fn old_collect_spec_function_argument_bitvector_variables(
             pointer,
             ..
         } => {
-            old_collect_spec_memory_bitvector_variables(memory, variables);
+            if let Some(memory) = memory {
+                old_collect_spec_memory_bitvector_variables(memory, variables);
+            }
             old_collect_spec_expression_bitvector_variables(pointer, variables);
         }
     }

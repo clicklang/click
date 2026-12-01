@@ -245,6 +245,7 @@ pub(in crate::surface) fn prove(
         array_refs: Default::default(),
         requires: vec![],
         surface_requirements: Default::default(),
+        native_parameter_types: Default::default(),
     };
     let definitions = definitions.with_termination_scope(&scope, tactic_names, source_names);
     let root =

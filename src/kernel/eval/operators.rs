@@ -81,9 +81,8 @@ fn split_on_undefined_behavior(
         }],
         Some(false) => defined(facts, obligations),
         None => {
-            if let Some(requirement) = undefined
-                .try_old_form()
-                .and_then(conditional_signed_overflow_requirement)
+            if let Some(requirement) =
+                conditional_signed_overflow_requirement(undefined.producer_view())
             {
                 let mut obligations = obligations;
                 obligations.push(requirement);
@@ -109,29 +108,61 @@ fn split_on_undefined_behavior(
 /// Keep the undecided overflow check on the value path of a conditional
 /// operand. A caller that evaluates a branch will prefix its requirement
 /// with the branch facts before merging the paths.
-fn conditional_signed_overflow_requirement(overflow: &OldConditionTerm) -> Option<ProofObligation> {
+fn conditional_signed_overflow_requirement(
+    overflow: crate::kernel::BooleanOperandView<'_>,
+) -> Option<ProofObligation> {
     if !IN_CONDITIONAL_OPERAND.get() {
         return None;
     }
-    let OldConditionTerm::Overflows {
-        format,
-        op,
-        left,
-        right,
-    } = overflow
-    else {
-        return None;
-    };
-    let operation = match op {
+    let (format, operation, [left, right]) = overflow.overflow()?;
+    let op = match operation {
         OverflowOperation::Add => MachineBinaryOp::Add,
         OverflowOperation::Multiply => MachineBinaryOp::Multiply,
         _ => return None,
     };
-    let goal = Proposition::signed_arithmetic_domain(*format, operation, left, right);
+    let goal = Proposition::signed_arithmetic_domain_views(format, op, left, right);
     let mut obligation = ProofObligation::verification_condition(goal)
         .with_context("signed overflow in a conditional operand must be ruled out");
     obligation.signed_arithmetic_bound = true;
     Some(obligation)
+}
+
+#[cfg(test)]
+#[test]
+fn conditional_overflow_obligations_keep_the_shared_arithmetic_operands() {
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelTermImport, MachineOperandView};
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let x = OldMachineTerm::Variable(Variable(994732));
+    let product = OldMachineTerm::multiply(x.clone(), x.clone());
+    let roots = [&product, &x].map(|term| {
+        KernelTermImport::default()
+            .machine_arithmetic(format, term)
+            .unwrap()
+    });
+    for (operation, op) in [
+        (OverflowOperation::Add, MachineBinaryOp::Add),
+        (OverflowOperation::Multiply, MachineBinaryOp::Multiply),
+    ] {
+        let source = StoredConditionTerm::from_root(KernelTerm::boolean_overflow_raw(
+            format,
+            operation,
+            roots.clone(),
+        ))
+        .unwrap();
+        assert!(conditional_signed_overflow_requirement(source.producer_view()).is_none());
+        let before = KernelTermExport::machine_export_count();
+        let obligation = evaluate_conditional_operand(|| {
+            conditional_signed_overflow_requirement(source.producer_view())
+        })
+        .unwrap();
+        let [left, right] = roots.each_ref().map(MachineOperandView::Shared);
+        let expected = Proposition::signed_arithmetic_domain_views(format, op, left, right);
+        assert_eq!(obligation.proposition, expected);
+        assert!(obligation.signed_arithmetic_bound);
+        assert!(source.available_written().is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+    }
 }
 
 /// Publish arithmetic branch evidence using ordinary propositions. The old
@@ -143,35 +174,23 @@ fn add_arithmetic_branch_fact(
     value: bool,
 ) -> Option<()> {
     let condition = condition.into();
-    if let Some(OldConditionTerm::Overflows {
-        format,
-        op,
-        left,
-        right,
-    }) = condition.try_old_form()
-    {
-        let domain = match op {
-            OverflowOperation::Add | OverflowOperation::Subtract | OverflowOperation::Multiply => {
-                let op = match op {
-                    OverflowOperation::Add => MachineBinaryOp::Add,
-                    OverflowOperation::Subtract => MachineBinaryOp::Subtract,
-                    _ => MachineBinaryOp::Multiply,
-                };
-                Some(Proposition::signed_arithmetic_domain(
-                    *format, op, left, right,
+    if let Some((format, op, [left, right])) = condition.producer_view().overflow() {
+        let domain =
+            if let Some(operation) = crate::kernel::machine_integer::Operation::from_overflow(op) {
+                Some(Proposition::signed_arithmetic_domain_views(
+                    format,
+                    crate::kernel::machine_integer::representation::machine_binary_op_of(operation),
+                    left,
+                    right,
                 ))
-            }
-            OverflowOperation::ShiftLeft => Some(Proposition::condition_is(
-                OldConditionTerm::signed_shift_result_fits(
-                    *format,
-                    *left.clone(),
-                    *right.clone(),
-                    false,
-                ),
-                true,
-            )),
-            _ => None,
-        };
+            } else if op == OverflowOperation::ShiftLeft {
+                Some(Proposition::condition_is(
+                    StoredConditionTerm::signed_shift_result_fits_views(format, left, right, false),
+                    true,
+                ))
+            } else {
+                None
+            };
         if let Some(domain) = domain {
             return add_path_fact(
                 facts,
@@ -1032,29 +1051,29 @@ fn apply_program_wide_comparison(
             crate::kernel::StoredConditionTerm::int64_signed_greater_equal(left, right)
         }
         (ScalarWidth::UInt64, ComparisonOperator::LessThan) => {
-            OldConditionTerm::uint64_less_than(left, right)
+            StoredConditionTerm::uint64_less_than(left, right)
         }
         (ScalarWidth::UInt64, ComparisonOperator::LessEqual) => {
-            OldConditionTerm::uint64_less_equal(left, right)
+            StoredConditionTerm::uint64_less_equal(left, right)
         }
         (ScalarWidth::UInt64, ComparisonOperator::GreaterThan) => {
-            OldConditionTerm::uint64_greater_than(left, right)
+            StoredConditionTerm::uint64_greater_than(left, right)
         }
         (ScalarWidth::UInt64, ComparisonOperator::GreaterEqual) => {
-            OldConditionTerm::uint64_greater_equal(left, right)
+            StoredConditionTerm::uint64_greater_equal(left, right)
         }
         (ScalarWidth::Int64 | ScalarWidth::UInt64, ComparisonOperator::Equal) => {
             if matches!(width, ScalarWidth::Int64) {
-                OldConditionTerm::int64_equal(left, right)
+                StoredConditionTerm::int64_equal(left, right)
             } else {
-                OldConditionTerm::uint64_equal(left, right)
+                StoredConditionTerm::uint64_equal(left, right)
             }
         }
         (ScalarWidth::Int64 | ScalarWidth::UInt64, ComparisonOperator::NotEqual) => {
             let equal = if matches!(width, ScalarWidth::Int64) {
-                OldConditionTerm::int64_equal(left, right)
+                StoredConditionTerm::int64_equal(left, right)
             } else {
-                OldConditionTerm::uint64_equal(left, right)
+                StoredConditionTerm::uint64_equal(left, right)
             };
             return condition_as_program_int32_not_paths(equal, facts, obligations, assumptions);
         }
@@ -1662,7 +1681,7 @@ pub(in crate::kernel) fn apply_program_remainder(
 }
 
 fn word_low_bits_clear(word: &OldMachineTerm, mask: u64, assumptions: &PureFactContext) -> bool {
-    let clear = OldConditionTerm::uint64_equal(
+    let clear = StoredConditionTerm::uint64_equal(
         OldMachineTerm::uint64_bitwise_and(word.clone(), OldMachineTerm::uint64_constant(mask)),
         OldMachineTerm::uint64_constant(0),
     );
@@ -1728,7 +1747,7 @@ fn bounded_uint64_tag_equation(
                     continue;
                 }
             }
-            return Some(OldConditionTerm::uint64_equal(
+            return Some(StoredConditionTerm::uint64_equal(
                 value.clone(),
                 OldMachineTerm::uint64_bitwise_and(
                     word.as_ref().clone(),
@@ -2202,10 +2221,10 @@ pub(in crate::kernel) fn pointer_order_condition(
     operator: ComparisonOperator,
 ) -> StoredConditionTerm {
     match operator {
-        ComparisonOperator::LessThan => OldConditionTerm::signed_less_than(left, right),
-        ComparisonOperator::LessEqual => OldConditionTerm::signed_less_equal(left, right),
-        ComparisonOperator::GreaterThan => OldConditionTerm::signed_greater_than(left, right),
-        ComparisonOperator::GreaterEqual => OldConditionTerm::signed_greater_equal(left, right),
+        ComparisonOperator::LessThan => StoredConditionTerm::signed_less_than(left, right),
+        ComparisonOperator::LessEqual => StoredConditionTerm::signed_less_equal(left, right),
+        ComparisonOperator::GreaterThan => StoredConditionTerm::signed_greater_than(left, right),
+        ComparisonOperator::GreaterEqual => StoredConditionTerm::signed_greater_equal(left, right),
         ComparisonOperator::Equal | ComparisonOperator::NotEqual => {
             unreachable!("pointer order condition received equality operator")
         }
@@ -2218,10 +2237,12 @@ fn uint32_order_condition(
     operator: ComparisonOperator,
 ) -> StoredConditionTerm {
     match operator {
-        ComparisonOperator::LessThan => OldConditionTerm::unsigned_less_than(left, right),
-        ComparisonOperator::LessEqual => OldConditionTerm::unsigned_less_equal(left, right),
-        ComparisonOperator::GreaterThan => OldConditionTerm::unsigned_greater_than(left, right),
-        ComparisonOperator::GreaterEqual => OldConditionTerm::unsigned_greater_equal(left, right),
+        ComparisonOperator::LessThan => StoredConditionTerm::unsigned_less_than(left, right),
+        ComparisonOperator::LessEqual => StoredConditionTerm::unsigned_less_equal(left, right),
+        ComparisonOperator::GreaterThan => StoredConditionTerm::unsigned_greater_than(left, right),
+        ComparisonOperator::GreaterEqual => {
+            StoredConditionTerm::unsigned_greater_equal(left, right)
+        }
         ComparisonOperator::Equal | ComparisonOperator::NotEqual => {
             unreachable!("uint32 order condition received equality operator")
         }
@@ -2359,11 +2380,12 @@ fn pointer_has_object_provenance_evidence(
             && decide(pointer_object_identity_condition(pointer, range.base()))
             && decide(match range.wide_bounds() {
                 Some((start, end)) => {
-                    OldConditionTerm::uint64_less_than(start.clone(), end.clone())
+                    StoredConditionTerm::uint64_less_than(start.clone(), end.clone())
                 }
-                None => {
-                    OldConditionTerm::signed_less_than(range.start().clone(), range.end().clone())
-                }
+                None => StoredConditionTerm::signed_less_than(
+                    range.start().clone(),
+                    range.end().clone(),
+                ),
             })
     };
     state
@@ -2389,12 +2411,12 @@ fn pointer_has_object_provenance_evidence(
                 };
                 // A wide fact's count is an unsigned 64-bit term.
                 let positive = if *wide {
-                    OldConditionTerm::uint64_less_than(
+                    StoredConditionTerm::uint64_less_than(
                         OldMachineTerm::constant(0),
                         bytes.old_form().clone(),
                     )
                 } else {
-                    OldConditionTerm::signed_greater_than(
+                    StoredConditionTerm::signed_greater_than(
                         bytes.old_form().clone(),
                         OldMachineTerm::constant(0),
                     )
@@ -2443,7 +2465,7 @@ fn pointer_subtraction_same_array(left: &Pointer, right: &Pointer) -> SameArray 
                 // the same subobject only if both parts agree.
                 return SameArray::When(vec![
                     OldConditionTerm::address_equal(left.start().clone(), right.start().clone()),
-                    OldConditionTerm::equal(left.width().clone(), right.width().clone()),
+                    StoredConditionTerm::int32_equal(left.width().clone(), right.width().clone()),
                 ]);
             }
             SameArray::When(vec![OldConditionTerm::address_equal(
@@ -2854,7 +2876,7 @@ pub(in crate::kernel) fn apply_program_subtract(
             // pointer formation and object-bound checks.
             let guard = if unsigned {
                 PointerFormationGuard {
-                    condition: OldConditionTerm::uint64_less_equal(
+                    condition: StoredConditionTerm::uint64_less_equal(
                         offset.clone(),
                         OldMachineTerm::uint64_constant(i64::MAX as u64),
                     ),
@@ -3043,9 +3065,9 @@ fn pointer_offset_by_elements_paths(
     };
     let zero = Proposition::condition_is(
         if wide {
-            OldConditionTerm::int64_equal(offset.clone(), zero_term)
+            StoredConditionTerm::int64_equal(offset.clone(), zero_term)
         } else {
-            OldConditionTerm::equal(offset.clone(), zero_term)
+            StoredConditionTerm::int32_equal(offset.clone(), zero_term)
         },
         true,
     );
@@ -3613,7 +3635,7 @@ fn address_base_bounds(
     ) {
         if offset < 0 || offset > i64::from(size) {
             return Some(vec![PointerFormationGuard {
-                condition: OldConditionTerm::signed_less_equal(
+                condition: StoredConditionTerm::signed_less_equal(
                     OldMachineTerm::constant(1),
                     OldMachineTerm::constant(0),
                 ),
@@ -3809,7 +3831,7 @@ fn wide_element_block_bounds(
     if let OffsetView::Constant(bytes) = offset.view() {
         let bytes = u64::try_from(bytes).ok()?;
         let (count, bound) = crate::kernel::reasoning::uint64_size_in_elements(size.bytes(), bytes);
-        return Some(vec![guard(OldConditionTerm::uint64_less_equal(
+        return Some(vec![guard(StoredConditionTerm::uint64_less_equal(
             bound,
             count.clone(),
         ))]);
@@ -4402,9 +4424,8 @@ pub(in crate::kernel) fn apply_program_int32_add(
             obligations,
         }],
         None => {
-            if let Some(requirement) = overflow
-                .try_old_form()
-                .and_then(conditional_signed_overflow_requirement)
+            if let Some(requirement) =
+                conditional_signed_overflow_requirement(overflow.producer_view())
             {
                 let mut obligations = obligations;
                 obligations.push(requirement);
@@ -4534,7 +4555,7 @@ fn apply_program_int32_division_like(
     result: fn(OldMachineTerm, OldMachineTerm) -> OldMachineTerm,
 ) -> Vec<ExpressionPath> {
     let zero = OldMachineTerm::constant(0);
-    let divides_by_zero = OldConditionTerm::equal(right.clone(), zero);
+    let divides_by_zero = StoredConditionTerm::int32_equal(right.clone(), zero);
     match division_domains::decide_zero(&right, &divides_by_zero, assumptions, &facts) {
         Some(true) => {
             return vec![ExpressionPath {
@@ -4637,7 +4658,7 @@ fn apply_program_int64_division_like(
     assumptions: &PureFactContext,
     result: fn(OldMachineTerm, OldMachineTerm) -> OldMachineTerm,
 ) -> Vec<ExpressionPath> {
-    let zero = OldConditionTerm::int64_equal(right.clone(), OldMachineTerm::int64_constant(0));
+    let zero = StoredConditionTerm::int64_equal(right.clone(), OldMachineTerm::int64_constant(0));
     match division_domains::decide_zero(&right, &zero, assumptions, &facts) {
         Some(true) => {
             return vec![ExpressionPath {
@@ -4710,7 +4731,7 @@ fn apply_program_unsigned_division_like(
         _ => unreachable!("unsigned division width"),
     };
     let equals = |left, right| {
-        OldConditionTerm::machine_compare(width.format(), CompareRelation::Equal, left, right)
+        StoredConditionTerm::machine_compare(width.format(), CompareRelation::Equal, left, right)
     };
     let zero_divisor = equals(right.clone(), zero.clone());
     let already_guarded = !facts.is_empty()
@@ -5044,7 +5065,10 @@ fn apply_program_int64_with_valid_shift_count(
         OldMachineTerm::int64_from_32(right)
     };
     let invalid_count = if unsigned_count {
-        OldConditionTerm::uint64_greater_equal(count.clone(), OldMachineTerm::uint64_constant(64))
+        StoredConditionTerm::uint64_greater_equal(
+            count.clone(),
+            OldMachineTerm::uint64_constant(64),
+        )
     } else {
         crate::kernel::StoredConditionTerm::int64_signed_less_than(
             count.clone(),
@@ -5198,7 +5222,7 @@ fn apply_program_int64_shift_left_nonnegative(
     ) {
         StoredConditionTerm::constant(true)
     } else {
-        OldConditionTerm::signed_shift_result_fits(
+        StoredConditionTerm::signed_shift_result_fits(
             MachineIntegerType::Int64,
             left.clone(),
             right.clone(),
@@ -5294,7 +5318,7 @@ fn apply_program_int32_with_valid_shift_count(
         );
     }
     let negative_count =
-        OldConditionTerm::signed_less_than(right.clone(), OldMachineTerm::constant(0));
+        StoredConditionTerm::signed_less_than(right.clone(), OldMachineTerm::constant(0));
     match decide_stored_with_facts(assumptions, &facts, &negative_count) {
         Some(true) => {
             return vec![ExpressionPath {
@@ -5402,7 +5426,10 @@ fn apply_program_int32_with_nonnegative_wide_shift_count(
     apply_valid_count: ValidShiftCountEvaluator,
 ) -> Vec<ExpressionPath> {
     let too_large_count = if unsigned_count {
-        OldConditionTerm::uint64_greater_equal(right.clone(), OldMachineTerm::uint64_constant(32))
+        StoredConditionTerm::uint64_greater_equal(
+            right.clone(),
+            OldMachineTerm::uint64_constant(32),
+        )
     } else {
         crate::kernel::StoredConditionTerm::int64_signed_greater_equal(
             right.clone(),
@@ -5438,9 +5465,9 @@ fn apply_program_int32_with_nonnegative_shift_count(
     apply_valid_count: ValidShiftCountEvaluator,
 ) -> Vec<ExpressionPath> {
     let too_large_count = if unsigned_count {
-        OldConditionTerm::unsigned_greater_equal(right.clone(), OldMachineTerm::constant(32))
+        StoredConditionTerm::unsigned_greater_equal(right.clone(), OldMachineTerm::constant(32))
     } else {
-        OldConditionTerm::signed_greater_equal(right.clone(), OldMachineTerm::constant(32))
+        StoredConditionTerm::signed_greater_equal(right.clone(), OldMachineTerm::constant(32))
     };
     split_on_undefined_behavior(
         too_large_count,
@@ -5463,7 +5490,7 @@ fn apply_program_int32_shift_left_valid_count(
     unsigned_count: bool,
 ) -> Vec<ExpressionPath> {
     let negative_left =
-        OldConditionTerm::signed_less_than(left.clone(), OldMachineTerm::constant(0));
+        StoredConditionTerm::signed_less_than(left.clone(), OldMachineTerm::constant(0));
     match decide_stored_with_facts(assumptions, &facts, &negative_left) {
         Some(true) => {
             return vec![ExpressionPath {
@@ -5527,7 +5554,7 @@ fn apply_program_int32_shift_left_nonnegative(
     ) {
         StoredConditionTerm::constant(true)
     } else {
-        OldConditionTerm::signed_shift_result_fits(
+        StoredConditionTerm::signed_shift_result_fits(
             MachineIntegerType::Int32,
             left.clone(),
             right.clone(),
@@ -5861,9 +5888,9 @@ fn apply_program_equality(
             return Vec::new();
         };
         let condition = if matches!(width, ScalarWidth::Int64) {
-            OldConditionTerm::int64_equal(left, right)
+            StoredConditionTerm::int64_equal(left, right)
         } else {
-            OldConditionTerm::uint64_equal(left, right)
+            StoredConditionTerm::uint64_equal(left, right)
         };
         return condition_as_program_int32_paths_valued(
             condition,
@@ -5935,7 +5962,7 @@ fn apply_program_equality(
                 return Vec::new();
             };
             condition_as_program_int32_paths_valued(
-                OldConditionTerm::uint32_equal(left, right),
+                StoredConditionTerm::uint32_equal(left, right),
                 facts,
                 obligations,
                 assumptions,
@@ -5954,7 +5981,7 @@ fn apply_program_equality(
                 return Vec::new();
             };
             condition_as_program_int32_paths_valued(
-                OldConditionTerm::equal(left, right),
+                StoredConditionTerm::int32_equal(left, right),
                 facts,
                 obligations,
                 assumptions,
@@ -6415,7 +6442,7 @@ fn pointer_at_block_end_condition(
             (offset == i64::from(size)).then_some(StoredConditionTerm::constant(true))
         }
         _ => match byte_offset_from_pointer_offset(&displacement) {
-            Some(offset) => Some(OldConditionTerm::equal(offset, size)),
+            Some(offset) => Some(StoredConditionTerm::int32_equal(offset, size)),
             None => Some(StoredConditionTerm::constant(true)),
         },
     }
@@ -6431,7 +6458,10 @@ fn pointer_at_object_start_condition(pointer: &Address) -> Option<StoredConditio
         Some(0) => Some(StoredConditionTerm::constant(true)),
         Some(_) => None,
         None => match byte_offset_from_pointer_offset(&displacement) {
-            Some(offset) => Some(OldConditionTerm::equal(offset, OldMachineTerm::constant(0))),
+            Some(offset) => Some(StoredConditionTerm::int32_equal(
+                offset,
+                OldMachineTerm::constant(0),
+            )),
             None => Some(StoredConditionTerm::constant(true)),
         },
     }
@@ -6458,7 +6488,7 @@ pub(in crate::kernel) fn program_pointer_comparison_condition(
     if left == Address::null() || right == Address::null() {
         return pointer_equality_condition(left, right);
     }
-    OldConditionTerm::uint64_equal(
+    StoredConditionTerm::uint64_equal(
         OldMachineTerm::integer_address(left),
         OldMachineTerm::integer_address(right),
     )
@@ -6861,7 +6891,7 @@ mod word_tag_tests {
     fn checked_word_tag_addition_retains_the_carrier_and_numeric_addition() {
         let _session = crate::kernel::VerificationSession::enter();
         let (bits, value) = word();
-        let clear = OldConditionTerm::uint64_equal(
+        let clear = StoredConditionTerm::uint64_equal(
             OldMachineTerm::uint64_bitwise_and(bits.clone(), OldMachineTerm::uint64_constant(1)),
             OldMachineTerm::uint64_constant(0),
         );
@@ -6907,8 +6937,8 @@ mod word_tag_tests {
     fn tag_clearing_equations_require_bounds_and_no_carry() {
         let word = OldMachineTerm::Variable(Variable(997_090));
         let tag = OldMachineTerm::Variable(Variable(997_091));
-        let lower = OldConditionTerm::signed_less_equal(0u32.into(), tag.clone());
-        let upper = OldConditionTerm::signed_less_equal(tag.clone(), 1u32.into());
+        let lower = StoredConditionTerm::signed_less_equal(0u32.into(), tag.clone());
+        let upper = StoredConditionTerm::signed_less_equal(tag.clone(), 1u32.into());
         let empty = PureFactContext::new();
         let nonnegative = empty.clone().assume_condition_field(lower, true);
         let bounded = nonnegative
@@ -6935,7 +6965,7 @@ mod word_tag_tests {
         let added = OldMachineTerm::uint64_add(word.clone(), OldMachineTerm::uint64_constant(1));
         assert!(bounded_uint64_tag_equation(&masked(added.clone(), !3), &empty).is_none());
         let clear = empty.assume_condition_field(
-            OldConditionTerm::uint64_equal(masked(word, 1), OldMachineTerm::uint64_constant(0)),
+            StoredConditionTerm::uint64_equal(masked(word, 1), OldMachineTerm::uint64_constant(0)),
             true,
         );
         assert!(bounded_uint64_tag_equation(&masked(added, !3), &clear).is_some());

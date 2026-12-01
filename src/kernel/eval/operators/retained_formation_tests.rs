@@ -190,7 +190,7 @@ fn retained_block_bounds_require_the_full_index_and_preserve_missing_bounds() {
                 OldMachineTerm::int64_constant(n)
             };
             let context = root.clone().assume_condition_field(
-                OldConditionTerm::machine_compare(
+                StoredConditionTerm::machine_compare(
                     ty,
                     CompareRelation::Equal,
                     variable.clone(),
@@ -266,7 +266,7 @@ fn wide_block_bounds_keep_signed_extension_and_opaque_offset_refusals() {
     assert_eq!(KernelTermExport::machine_export_count(), exports);
     for n in [-1, 0, 16, 17] {
         let context = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::equal(index.clone(), OldMachineTerm::constant(n as u32)),
+            StoredConditionTerm::int32_equal(index.clone(), OldMachineTerm::constant(n as u32)),
             true,
         );
         assert_eq!(
@@ -355,15 +355,15 @@ fn widened_index_order_keeps_its_common_format_with_separate_bounds() {
         n.clone(),
     );
     let bounds = [
-        OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), i.clone()),
-        OldConditionTerm::signed_less_than(i, OldMachineTerm::constant(10)),
-        OldConditionTerm::machine_compare(
+        StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), i.clone()),
+        StoredConditionTerm::signed_less_than(i, OldMachineTerm::constant(10)),
+        StoredConditionTerm::machine_compare(
             T::UInt64,
             CompareRelation::LessEqual,
             OldMachineTerm::uint64_constant(10),
             n.clone(),
         ),
-        OldConditionTerm::machine_compare(
+        StoredConditionTerm::machine_compare(
             T::UInt64,
             CompareRelation::LessEqual,
             n,

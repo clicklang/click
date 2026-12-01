@@ -204,7 +204,7 @@ fn private_owner_projection_does_not_republish_discarded_pairings() {
         let mut assumptions = PureFactContext::new();
         for index in 0..size {
             assumptions = assumptions.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(93_800 + index as u64)),
                     OldMachineTerm::constant(index as u32),
                 ),
@@ -1164,14 +1164,14 @@ fn parameter_validity_still_refuses_related_overlaps() {
     // the two roots, and the endpoints then decide the overlap.
     let pinned = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::Variable(Variable(other)),
                 OldMachineTerm::constant(7),
             ),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::Variable(Variable(target)),
                 OldMachineTerm::constant(7),
             ),
@@ -1792,7 +1792,7 @@ fn framed_store_beside_instances(state: &ExecutionState, kept: &[Address]) -> (u
             None => assumptions.clone(),
         };
         state
-            .memory
+            .memory()
             .clone()
             .without_possible_aliasing_cells(&write, 4, &assumptions)
     });
@@ -1919,11 +1919,11 @@ fn shared_view_offset_alias_lookup_is_indexed_and_preserves_occurrences() {
     let facts = PureFactContext::new()
         .assume_condition(address_equal(alias.clone(), displaced), true)
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(0u32.into(), index.clone()),
+            StoredConditionTerm::signed_less_equal(0u32.into(), index.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(
+            StoredConditionTerm::signed_less_equal(
                 OldMachineTerm::add(index, 4u32.into()),
                 16u32.into(),
             ),
@@ -2313,7 +2313,7 @@ fn footprint_composition_does_not_decide_every_alias_pair() {
                 997_000 + index - 1
             };
             facts.assume_condition_field(
-                OldConditionTerm::signed_less_than(
+                StoredConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(below)),
                     OldMachineTerm::Variable(Variable(997_000 + index)),
                 ),
@@ -2759,14 +2759,14 @@ fn respelling_a_wide_struct_range_is_logarithmic_in_unrelated_and_same_block_ran
     let index = OldMachineTerm::Variable(Variable(1 << 42));
     let bounded = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::uint64_less_equal(
+            StoredConditionTerm::uint64_less_equal(
                 count(TARGET_HEAP),
                 OldMachineTerm::uint64_constant(100),
             ),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::uint64_less_than(index.clone(), count(TARGET_HEAP)),
+            StoredConditionTerm::uint64_less_than(index.clone(), count(TARGET_HEAP)),
             true,
         );
     let unbounded = PureFactContext::new();

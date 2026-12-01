@@ -681,6 +681,9 @@ fn checked_driver_refusal(
     claim_labels: &[String],
     decline: Decline,
 ) -> ClickError {
+    if matches!(decline, Decline::TerminalIfContinuation(_)) {
+        return super::checked_drivers::terminal_if_continuation_error();
+    }
     if matches!(decline, Decline::TerminalMatchContinuation(_)) {
         return super::checked_drivers::terminal_match_continuation_error();
     }

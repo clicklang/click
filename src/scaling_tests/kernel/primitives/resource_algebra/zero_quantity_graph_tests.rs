@@ -35,11 +35,13 @@ fn zero_ownership_graph_queries_scale_without_fact_index() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut context = PureFactContext::new();
         for index in 0..size {
-            context = context
-                .assume_condition_field(OldConditionTerm::equal(var(index), var(index + 1)), true);
+            context = context.assume_condition_field(
+                StoredConditionTerm::int32_equal(var(index), var(index + 1)),
+                true,
+            );
         }
         context = context.assume_condition_field(
-            OldConditionTerm::equal(var(size), OldMachineTerm::constant(0)),
+            StoredConditionTerm::int32_equal(var(size), OldMachineTerm::constant(0)),
             true,
         );
         let empty = ResourceContext::new();

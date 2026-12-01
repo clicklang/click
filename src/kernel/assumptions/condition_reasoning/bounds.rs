@@ -68,8 +68,8 @@ impl OrderKind {
     ) -> crate::kernel::StoredConditionTerm {
         match (self, strict) {
             (Self::Signed32, _) => order_condition(lower, upper, strict),
-            (Self::Unsigned32, true) => OldConditionTerm::unsigned_less_than(lower, upper),
-            (Self::Unsigned32, false) => OldConditionTerm::unsigned_less_equal(lower, upper),
+            (Self::Unsigned32, true) => StoredConditionTerm::unsigned_less_than(lower, upper),
+            (Self::Unsigned32, false) => StoredConditionTerm::unsigned_less_equal(lower, upper),
         }
     }
 }
@@ -287,6 +287,7 @@ impl PureFactContext {
 
     /// Whether a recorded upper bound of `left` lies at or below `right`, so
     /// `left <= right`.
+    #[cfg(test)]
     pub(in crate::kernel) fn has_upper_bound_at_or_below(
         &self,
         left: &OldMachineTerm,
@@ -659,6 +660,7 @@ impl PureFactContext {
 
     /// Whether a recorded lower bound of `left` lies at or above `right`, so
     /// `left >= right`.
+    #[cfg(test)]
     pub(in crate::kernel) fn has_lower_bound_at_or_above(
         &self,
         left: &OldMachineTerm,
@@ -1102,11 +1104,17 @@ mod shared_bound_tests {
         let operand = SharedMachineIntegerTerm::from_shared(ty, root).unwrap();
         let facts = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::equal(OldMachineTerm::Variable(a), OldMachineTerm::constant(1)),
+                StoredConditionTerm::int32_equal(
+                    OldMachineTerm::Variable(a),
+                    OldMachineTerm::constant(1),
+                ),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::equal(OldMachineTerm::Variable(b), OldMachineTerm::constant(2)),
+                StoredConditionTerm::int32_equal(
+                    OldMachineTerm::Variable(b),
+                    OldMachineTerm::constant(2),
+                ),
                 true,
             );
         for (limit, expected) in [(4, true), (3, false)] {
@@ -1192,7 +1200,7 @@ mod shared_bound_tests {
             }
             if op == Op::Subtract {
                 let excluded = parent.clone().assume_condition_field(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(variable),
                         OldMachineTerm::constant(i32::MIN as u32),
                     ),
@@ -1207,12 +1215,12 @@ mod shared_bound_tests {
             let endpoint = if op == Op::Add { i32::MAX } else { i32::MIN };
             let safe = parent.clone().assume_condition_field(
                 if op == Op::Add {
-                    OldConditionTerm::signed_less_than(
+                    StoredConditionTerm::signed_less_than(
                         OldMachineTerm::Variable(variable),
                         OldMachineTerm::constant(endpoint as u32),
                     )
                 } else {
-                    OldConditionTerm::signed_greater_than(
+                    StoredConditionTerm::signed_greater_than(
                         OldMachineTerm::Variable(variable),
                         OldMachineTerm::constant(endpoint as u32),
                     )
@@ -1225,7 +1233,7 @@ mod shared_bound_tests {
             );
             assert!(!term.has_boxed_operand());
             let overflowing = parent.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(variable),
                     OldMachineTerm::constant(endpoint as u32),
                 ),
@@ -1311,11 +1319,11 @@ mod shared_offset_bound_consumers {
         let sub = shifted(MachineBinaryOp::Subtract);
         let parent = PureFactContext::new();
         let upper_only = parent.clone().assume_condition_field(
-            OldConditionTerm::signed_less_equal(written.clone(), OldMachineTerm::constant(10)),
+            StoredConditionTerm::signed_less_equal(written.clone(), OldMachineTerm::constant(10)),
             true,
         );
         let bounded = upper_only.clone().assume_condition_field(
-            OldConditionTerm::signed_greater_equal(written, OldMachineTerm::constant(0)),
+            StoredConditionTerm::signed_greater_equal(written, OldMachineTerm::constant(0)),
             true,
         );
         let eight = OldMachineTerm::constant(8);

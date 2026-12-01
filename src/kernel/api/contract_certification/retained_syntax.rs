@@ -545,7 +545,8 @@ impl Comparison {
                 },
             ) => {
                 at == bt
-                    && am.read_key() == bm.read_key()
+                    && am.as_ref().map(ProgramPoint::read_key)
+                        == bm.as_ref().map(ProgramPoint::read_key)
                     && self.argument(&A::Value(ap.clone()), &A::Value(bp.clone()))
             }
             (A::Algebraic(a), A::Algebraic(b)) => self.algebraic(a, b),
@@ -722,7 +723,9 @@ mod tests {
         let root = KernelTerm::shared_pointer_value(pointer.shared().clone());
         let shared = |memory: &SymbolicMemory| {
             KernelTerm::shared_array_reference(
-                crate::kernel::ProgramPoint::at(&crate::kernel::intern_memory_ref(memory)),
+                Some(crate::kernel::ProgramPoint::at(
+                    &crate::kernel::intern_memory_ref(memory),
+                )),
                 root.clone(),
                 ProgramType::Int32,
             )
@@ -731,7 +734,7 @@ mod tests {
         for (memory, expected) in [(&memory, true), (&changed, false)] {
             let b = shared(memory);
             let native = A::ArrayRef {
-                point: crate::kernel::ProgramPoint::of_memory(memory),
+                point: Some(crate::kernel::ProgramPoint::of_memory(memory)),
                 pointer: ProgramValue::Pointer(pointer.clone()),
                 element_type: ProgramType::Int32,
             };
@@ -1253,7 +1256,7 @@ mod tests {
             )
         };
         let captured = |retained_state: &SymbolicMemory, address| A::ArrayRef {
-            point: ProgramPoint::of_memory(retained_state),
+            point: Some(ProgramPoint::of_memory(retained_state)),
             pointer: ProgramValue::Pointer(address),
             element_type: ProgramType::Int32,
         };

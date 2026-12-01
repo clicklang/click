@@ -359,7 +359,7 @@ fn allocation_size_continuity_uses_graph_with_state_scope() {
     let output_size = size(load(&before, b.clone()));
     let later_size = size(load(&after, b.clone()));
     let base = external_pointer(930_012);
-    let premise = OldConditionTerm::equal(a, b);
+    let premise = StoredConditionTerm::int32_equal(a, b);
     let parent = PureFactContext::new();
     let branch = parent.clone().assume_condition_field(premise.clone(), true);
     let _scope = branch.enter_id_scope();
@@ -512,10 +512,16 @@ fn a_contract_uint64_allocation_size_needs_the_no_wrap_decision() {
         OldMachineTerm::uint64_multiply(count.clone(), OldMachineTerm::uint64_constant(4));
     let unbounded = PureFactContext::new();
     let bounded = [
-        OldConditionTerm::uint64_greater_than(count.clone(), OldMachineTerm::uint64_constant(0)),
-        OldConditionTerm::uint64_less_equal(count.clone(), OldMachineTerm::uint64_constant(1000)),
-        OldConditionTerm::uint64_greater_than(other.clone(), OldMachineTerm::uint64_constant(0)),
-        OldConditionTerm::uint64_less_equal(other.clone(), OldMachineTerm::uint64_constant(1000)),
+        StoredConditionTerm::uint64_greater_than(count.clone(), OldMachineTerm::uint64_constant(0)),
+        StoredConditionTerm::uint64_less_equal(
+            count.clone(),
+            OldMachineTerm::uint64_constant(1000),
+        ),
+        StoredConditionTerm::uint64_greater_than(other.clone(), OldMachineTerm::uint64_constant(0)),
+        StoredConditionTerm::uint64_less_equal(
+            other.clone(),
+            OldMachineTerm::uint64_constant(1000),
+        ),
     ]
     .into_iter()
     .fold(PureFactContext::new(), |context, condition| {

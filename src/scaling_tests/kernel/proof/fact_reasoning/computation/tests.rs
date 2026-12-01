@@ -456,7 +456,7 @@ fn stored_byte_order_uses_only_the_exact_cells() {
         .with_block(other.base.clone(), 256);
     let order = |memory: &SymbolicMemory, left_address, right_address| {
         Proposition::condition_is(
-            OldConditionTerm::machine_compare(
+            StoredConditionTerm::machine_compare(
                 format,
                 CompareRelation::LessThan,
                 read(memory, left_address),
@@ -657,7 +657,7 @@ fn computation_refusal_is_independent_of_memory_history() {
             LoadKind::Int32,
         );
         let read_equality =
-            Proposition::condition_is(OldConditionTerm::equal(left.clone(), right), true);
+            Proposition::condition_is(StoredConditionTerm::int32_equal(left.clone(), right), true);
         let add = |left, right| OldMachineTerm::Binary {
             format: MachineIntegerType::Int32,
             op: MachineBinaryOp::Add,
@@ -665,7 +665,7 @@ fn computation_refusal_is_independent_of_memory_history() {
             right: Box::new(right),
         };
         let rearranged = Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 add(left.clone(), OldMachineTerm::constant(1)),
                 add(OldMachineTerm::constant(1), left),
             ),

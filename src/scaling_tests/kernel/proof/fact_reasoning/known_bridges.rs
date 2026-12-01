@@ -539,7 +539,7 @@ fn odd_wrapping_product_reads_only_the_operand_disequality() {
     let x = word(996901);
     let differs = |operand, literal| {
         Proposition::condition_is(
-            OldConditionTerm::machine_compare(
+            StoredConditionTerm::machine_compare(
                 format,
                 CompareRelation::Equal,
                 operand,

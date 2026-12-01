@@ -116,14 +116,14 @@ fn quantity_exchange_net_certification_scales_beside_unrelated_populations() {
         let count = events.observe_symbolic(&description).unwrap().entry_count;
         let assumptions = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::signed_greater_equal(
+                StoredConditionTerm::signed_greater_equal(
                     count.clone(),
                     OldMachineTerm::constant(amount),
                 ),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(
+                StoredConditionTerm::signed_less_equal(
                     count,
                     OldMachineTerm::constant((i32::MAX - 1) as u32),
                 ),
@@ -200,6 +200,7 @@ fn quantity_exchange_net_certification_scales_beside_unrelated_populations() {
 fn contained_transfer_frontier_scales_with_selected_depth_and_indexed_definitions() {
     let pointer = Address::new("payload".into(), AddressOffset::constant(0));
     let memory = SymbolicMemory::new().with_block("payload", 4);
+    let at = ProgramPoint::starting_at(&memory);
     let assumptions = PureFactContext::new();
     let root =
         ResourceFact::own_composite("wrapper-0000".into(), vec![ProgramValue::pointer(pointer)]);
@@ -238,13 +239,8 @@ fn contained_transfer_frontier_scales_with_selected_depth_and_indexed_definition
             .collect::<Vec<_>>();
         definitions.sort_by(|a, b| a.name().cmp(b.name()));
         let (frontier, work) = crate::instrumentation::measure_deterministic_work(|| {
-            population_transfer_frontier(
-                std::iter::once(&root),
-                &definitions,
-                &memory,
-                &assumptions,
-            )
-            .unwrap()
+            population_transfer_frontier(std::iter::once(&root), &definitions, &at, &assumptions)
+                .unwrap()
         });
         assert_eq!(frontier.len(), depth);
         work
@@ -268,7 +264,7 @@ fn contained_transfer_frontier_scales_with_selected_depth_and_indexed_definition
         Some("wrapper-0000".into()),
     )];
     assert!(
-        population_transfer_frontier(std::iter::once(&root), &recursive, &memory, &assumptions)
+        population_transfer_frontier(std::iter::once(&root), &recursive, &at, &assumptions)
             .is_err()
     );
 }

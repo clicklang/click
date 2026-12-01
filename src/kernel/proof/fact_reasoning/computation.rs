@@ -1908,7 +1908,8 @@ mod tests {
         let copied = read(empty.clone(), &source);
         let different = read(empty.clone(), &source.offset_by_bytes(4));
         let check = |memory, expected: &OldMachineTerm| {
-            let condition = OldConditionTerm::equal(read(memory, &destination), expected.clone());
+            let condition =
+                StoredConditionTerm::int32_equal(read(memory, &destination), expected.clone());
             let goal = Proposition::condition_is(condition, true);
             crate::instrumentation::measure_deterministic_work(|| computes_leaf(&goal))
         };
@@ -2051,7 +2052,7 @@ mod tests {
                     LoadKind::Int32,
                 );
                 let goal = Proposition::condition_is(
-                    OldConditionTerm::signed_greater_equal(read, 0u32.into()),
+                    StoredConditionTerm::signed_greater_equal(read, 0u32.into()),
                     true,
                 );
                 crate::instrumentation::measure_deterministic_work(|| computes_leaf(&goal))

@@ -505,25 +505,19 @@ fn byte_product_key(value: &crate::kernel::SharedMachineIntegerTerm) -> Option<u
     }
 }
 
-/// The index and stride of an `int32` product by a constant from two to
-/// `INT_MAX`, in either operand order: the products whose byte offset names
-/// an element (`byte_product_offsets`). A constant-size match on the root.
-pub(super) fn byte_product_operands(
-    value: &crate::kernel::SharedMachineIntegerTerm,
-) -> Option<(crate::kernel::SharedMachineIntegerTerm, i64)> {
-    let (MachineIntegerType::Int32, MachineBinaryOp::Multiply, [left, right]) =
-        value.operand_view().binary()?
-    else {
-        return None;
-    };
+/// The position of the symbolic index and the positive stride of an `int32`
+/// product whose byte offset can name an element.
+pub(super) fn byte_product_stride(
+    [left, right]: [crate::kernel::MachineOperandView<'_>; 2],
+) -> Option<(usize, i64)> {
     let (index, stride) = match (left.word32_constant(), right.word32_constant()) {
-        (None, Some(stride)) => (left, stride),
-        (Some(stride), None) => (right, stride),
+        (None, Some(stride)) => (0, stride),
+        (Some(stride), None) => (1, stride),
         _ => return None,
     };
     (2..=i32::MAX as u32)
         .contains(&stride)
-        .then(|| (index.retain(MachineIntegerType::Int32), i64::from(stride)))
+        .then_some((index, i64::from(stride)))
 }
 
 #[derive(Clone, Default)]
@@ -1664,7 +1658,12 @@ impl TermClasses {
         value: &crate::kernel::SharedMachineIntegerTerm,
         id: u64,
     ) {
-        if byte_product_operands(value).is_none() {
+        let Some((MachineIntegerType::Int32, MachineBinaryOp::Multiply, factors)) =
+            value.operand_view().binary()
+        else {
+            return;
+        };
+        if byte_product_stride(factors).is_none() {
             return;
         }
         let Some(key) = byte_product_key(value) else {

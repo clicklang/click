@@ -1345,6 +1345,7 @@ fn qualified_object_access(side: &SyntaxTerm) -> Option<&SyntaxTerm> {
 #[cfg(test)]
 mod store_source_tests {
     use super::*;
+    use crate::kernel::StoredConditionTerm;
 
     #[test]
     fn store_source_lookup_requires_the_exact_equation() {
@@ -1363,7 +1364,7 @@ mod store_source_tests {
         );
         let equation = |word| {
             Arc::new(Proposition::condition_is(
-                OldConditionTerm::uint32_equal(read.clone(), OldMachineTerm::constant(word)),
+                StoredConditionTerm::uint32_equal(read.clone(), OldMachineTerm::constant(word)),
                 true,
             ))
         };
@@ -1416,7 +1417,7 @@ mod store_source_tests {
 
         let equation = |point| {
             Arc::new(Proposition::condition_is(
-                OldConditionTerm::uint32_equal(
+                StoredConditionTerm::uint32_equal(
                     OldMachineTerm::read_named(point, Box::new(address.clone()), LoadKind::UInt32),
                     OldMachineTerm::uint32_constant(7),
                 ),

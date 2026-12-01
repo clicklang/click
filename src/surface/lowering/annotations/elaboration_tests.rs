@@ -79,6 +79,7 @@ impl Declared {
                 aggregate_parameters: Default::default(),
                 parameter_pointer_structs: Default::default(),
                 result_pointer_struct: None,
+                click_parameter_types: Default::default(),
             },
             definitions: SpecDefinitions::new(&predicates, &functions),
             retained_states: None,
@@ -221,9 +222,15 @@ fn algebraic_binders_elaborate_to_an_algebraic_equality_and_refuse_ordering() {
         declared.elaborate_comparison(binder("a"), ComparisonOperator::Equal, binder("b")),
         Ok(SurfaceProposition::Comparison {
             kind: ComparisonKind::Algebraic,
-            left: SurfaceTerm::Untyped(binder("a")),
+            left: SurfaceTerm::AlgebraicName {
+                name: "a".to_string(),
+                algebraic_type: AlgebraicTypeApplication::concrete("List"),
+            },
             operator: ComparisonOperator::Equal,
-            right: SurfaceTerm::Untyped(binder("b")),
+            right: SurfaceTerm::AlgebraicName {
+                name: "b".to_string(),
+                algebraic_type: AlgebraicTypeApplication::concrete("List"),
+            },
         })
     );
     assert_eq!(

@@ -179,12 +179,12 @@ fn set_contract_result_with(
                 // A symbolic pointer still supplies only a synthetic layout.
                 if matches!(pointer.base, AddressBase::Symbolic(_)) {
                     state
-                        .memory
+                        .memory()
                         .clone()
                         .with_block_without_derivation(pointer.base.clone(), layout.size())
                 } else {
                     state
-                        .memory
+                        .memory()
                         .clone()
                         .with_block(pointer.base.clone(), layout.size())
                 };
@@ -240,19 +240,20 @@ pub(super) fn complete_aggregate_return(
         return Err(AggregateReturnRefusal::InvalidValue);
     }
     let source = pointer.address().clone();
-    if aggregate_copy_reads_uninitialized(&state.memory, &source, layout) {
+    if aggregate_copy_reads_uninitialized(&state.memory(), &source, layout) {
         return Err(AggregateReturnRefusal::UninitializedRead);
     }
     let frame = state.next_local_frame;
     let destination = SymbolicMemory::aggregate_return_pointer(frame);
     state.set_memory(
         state
-            .memory
+            .memory()
             .clone()
             .with_block(destination.base.clone(), layout.size()),
     );
     state.set_memory(copy_aggregate_fields(
-        state.memory.clone(),
+        state.memory().clone(),
+        &state.program_point(),
         &source,
         &destination,
         layout,
@@ -847,7 +848,7 @@ pub(super) fn append_string_literal_loadable_facts(
         let base = SymbolicMemory::string_literal_pointer(literal.identity(), literal.bytes());
         let proposition = Proposition::MemoryLoadable {
             point: state.memory_point(),
-            memory: state.memory.clone(),
+            memory: state.memory().clone(),
             base,
             bytes: (OldMachineTerm::constant(literal.bytes().len() as u32)).into(),
             wide: false,
@@ -874,7 +875,7 @@ pub(super) fn is_prepared_aggregate_argument(
     crate::instrumentation::record_deterministic_work(1);
     caller.locals.slot(&name) == Some(address)
         && caller.locals.aggregate_layout(&name) == Some(layout)
-        && caller.memory.has_block(&address.base)
+        && caller.memory().has_block(&address.base)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -917,8 +918,14 @@ pub(in crate::kernel) fn prepare_external_aggregate_arguments(
         ));
         let slot = SymbolicMemory::frame_local_pointer(state.next_local_frame(), name.clone());
         register_block_alignment(&slot.base, layout.alignment_bytes());
-        let memory = copy_aggregate_fields(state.memory.clone(), pointer.address(), &slot, layout)
-            .with_block(slot.base.clone(), layout.size());
+        let memory = copy_aggregate_fields(
+            state.memory().clone(),
+            &state.program_point(),
+            pointer.address(),
+            &slot,
+            layout,
+        )
+        .with_block(slot.base.clone(), layout.size());
         state.set_memory(memory);
         state
             .locals
@@ -1084,7 +1091,7 @@ fn bind_program_function_arguments_impl(
                 && owner.as_ref() == function.name()
                 && slot == &source
                 && input_layout == layout
-                && caller_state.memory.has_block(&slot.base)
+                && caller_state.memory().has_block(&slot.base)
             {
                 // Requirement lowering has already named this object's identity.
                 // Carry the existing binding so entry and exit use that identity.
@@ -1129,14 +1136,15 @@ fn bind_program_function_arguments_impl(
             // external field load depend on the callee's fresh block and
             // prevent entry facts from relating it to the caller's value.
             callee_state.set_memory(copy_aggregate_fields(
-                callee_state.memory.clone(),
+                callee_state.memory().clone(),
+                &callee_state.program_point(),
                 &source,
                 &slot,
                 layout,
             ));
             callee_state.set_memory(
                 callee_state
-                    .memory
+                    .memory()
                     .clone()
                     .with_block(slot.base.clone(), layout.size()),
             );
@@ -1161,7 +1169,7 @@ fn bind_program_function_arguments_impl(
             register_block_alignment(&slot.base, parameter.program_type().abi_alignment());
             callee_state.set_memory(
                 callee_state
-                    .memory
+                    .memory()
                     .clone()
                     .with_block(slot.base.clone(), value.byte_width())
                     .store(slot.clone(), value.clone()),
@@ -1310,18 +1318,18 @@ pub(super) fn bind_contract_arguments(
             // Argument preparation checked the read in the caller. The fresh
             // callee slot and any earlier parameter copies leave caller storage
             // intact, so use that point for the uncached source fields.
-            let source_state =
-                (source.base == AddressBase::ExternalArgument).then_some(caller_state);
+            let caller_point = caller_state.program_point();
             callee_state.set_memory(copy_aggregate_fields_from(
-                callee_state.memory.clone(),
+                callee_state.memory().clone(),
+                &callee_state.program_point(),
                 &source,
                 &slot,
                 layout,
-                source_state,
+                Some(&caller_point),
             ));
             callee_state.set_memory(
                 callee_state
-                    .memory
+                    .memory()
                     .clone()
                     .with_block(slot.base.clone(), layout.size()),
             );

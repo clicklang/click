@@ -201,7 +201,7 @@ pub(super) fn normalized_contradiction_condition(
             right,
         } => {
             let (left, right) = ordered(left.as_ref(), right.as_ref());
-            OldConditionTerm::machine_compare(*format, CompareRelation::Equal, left, right)
+            StoredConditionTerm::machine_compare(*format, CompareRelation::Equal, left, right)
         }
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             let (left, right) = ordered(left.as_ref(), right.as_ref());
@@ -235,13 +235,13 @@ pub(super) fn normalized_contradiction_condition(
             relation: CompareRelation::GreaterThan,
             left,
             right,
-        } => OldConditionTerm::signed_less_than(right.as_ref().clone(), left.as_ref().clone()),
+        } => StoredConditionTerm::signed_less_than(right.as_ref().clone(), left.as_ref().clone()),
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int32,
             relation: CompareRelation::GreaterEqual,
             left,
             right,
-        } => OldConditionTerm::signed_less_equal(right.as_ref().clone(), left.as_ref().clone()),
+        } => StoredConditionTerm::signed_less_equal(right.as_ref().clone(), left.as_ref().clone()),
         _ => return None,
     })
 }
@@ -1141,16 +1141,16 @@ impl PureFactContext {
             return false;
         };
         let le_holds = |x: &OldMachineTerm, y: &OldMachineTerm| {
-            let condition = OldConditionTerm::signed_less_equal(x.clone(), y.clone());
+            let condition = StoredConditionTerm::signed_less_equal(x.clone(), y.clone());
             self.decide_boolean_operand(condition.producer_view()) == Some(true)
                 || self.condition_facts.stored_value(&condition) == Some(true)
         };
         let terms_equal = |x: &OldMachineTerm, y: &OldMachineTerm| {
             x == y
-                || self.decide_boolean_operand(OldConditionTerm::equal(x.clone(), y.clone()).producer_view()) == Some(true)
+                || self.decide_boolean_operand(StoredConditionTerm::int32_equal(x.clone(), y.clone()).producer_view()) == Some(true)
                 || self
                     .condition_facts
-                    .stored_value(&OldConditionTerm::equal(x.clone(), y.clone()))
+                    .stored_value(&StoredConditionTerm::int32_equal(x.clone(), y.clone()))
                     == Some(true)
                 // Antisymmetry: mutual non-strict bounds prove equality.
                 || (le_holds(x, y) && le_holds(y, x))
@@ -1336,11 +1336,11 @@ impl SelectedFacts<'_> {
                 CompareRelation::Equal,
                 [left, right],
             )) => {
-                let less_equal = OldConditionTerm::signed_less_equal(
+                let less_equal = StoredConditionTerm::signed_less_equal(
                     left.as_ref().clone(),
                     right.as_ref().clone(),
                 );
-                let less_than = OldConditionTerm::signed_less_than(
+                let less_than = StoredConditionTerm::signed_less_than(
                     left.as_ref().clone(),
                     right.as_ref().clone(),
                 );
@@ -1365,11 +1365,11 @@ impl SelectedFacts<'_> {
                 CompareRelation::Equal,
                 [left, right],
             )) => {
-                let greater_equal = OldConditionTerm::signed_greater_equal(
+                let greater_equal = StoredConditionTerm::signed_greater_equal(
                     left.as_ref().clone(),
                     right.as_ref().clone(),
                 );
-                let greater_than = OldConditionTerm::signed_greater_than(
+                let greater_than = StoredConditionTerm::signed_greater_than(
                     left.as_ref().clone(),
                     right.as_ref().clone(),
                 );
@@ -1391,14 +1391,14 @@ impl SelectedFacts<'_> {
         let le_and_neq_strict_evidence = match written_machine {
             Some((MachineIntegerType::Int32, CompareRelation::LessThan, [left, right])) => {
                 let less_equal = Proposition::condition_is(
-                    OldConditionTerm::signed_less_equal(
+                    StoredConditionTerm::signed_less_equal(
                         left.as_ref().clone(),
                         right.as_ref().clone(),
                     ),
                     true,
                 );
                 let not_equal = Proposition::condition_is(
-                    OldConditionTerm::equal(left.as_ref().clone(), right.as_ref().clone()),
+                    StoredConditionTerm::int32_equal(left.as_ref().clone(), right.as_ref().clone()),
                     false,
                 );
                 (self.contains_assumed_exact(&less_equal)
@@ -1651,7 +1651,7 @@ impl SelectedFacts<'_> {
                         .and_then(|upper| {
                             let upper = OldMachineTerm::constant(upper as u32);
                             let premise = Proposition::condition_is(
-                                OldConditionTerm::signed_less_than(
+                                StoredConditionTerm::signed_less_than(
                                     value.as_ref().clone(),
                                     upper.clone(),
                                 ),
@@ -2623,10 +2623,14 @@ impl SelectedFacts<'_> {
             else {
                 return false;
             };
-            let less_equal =
-                OldConditionTerm::signed_less_equal(left.as_ref().clone(), right.as_ref().clone());
-            let less_than =
-                OldConditionTerm::signed_less_than(left.as_ref().clone(), right.as_ref().clone());
+            let less_equal = StoredConditionTerm::signed_less_equal(
+                left.as_ref().clone(),
+                right.as_ref().clone(),
+            );
+            let less_than = StoredConditionTerm::signed_less_than(
+                left.as_ref().clone(),
+                right.as_ref().clone(),
+            );
             return evidence.less_equal == Proposition::condition_is(less_equal, true)
                 && evidence.not_less_than == Proposition::condition_is(less_than, false)
                 && self.contains_assumed_exact(&evidence.less_equal)
@@ -2647,11 +2651,11 @@ impl SelectedFacts<'_> {
             else {
                 return false;
             };
-            let greater_equal = OldConditionTerm::signed_greater_equal(
+            let greater_equal = StoredConditionTerm::signed_greater_equal(
                 left.as_ref().clone(),
                 right.as_ref().clone(),
             );
-            let greater_than = OldConditionTerm::signed_greater_than(
+            let greater_than = StoredConditionTerm::signed_greater_than(
                 left.as_ref().clone(),
                 right.as_ref().clone(),
             );
@@ -2675,11 +2679,14 @@ impl SelectedFacts<'_> {
                 return false;
             };
             let less_equal = Proposition::condition_is(
-                OldConditionTerm::signed_less_equal(left.as_ref().clone(), right.as_ref().clone()),
+                StoredConditionTerm::signed_less_equal(
+                    left.as_ref().clone(),
+                    right.as_ref().clone(),
+                ),
                 true,
             );
             let not_equal = Proposition::condition_is(
-                OldConditionTerm::equal(left.as_ref().clone(), right.as_ref().clone()),
+                StoredConditionTerm::int32_equal(left.as_ref().clone(), right.as_ref().clone()),
                 false,
             );
             return evidence.less_equal == less_equal
@@ -2929,84 +2936,55 @@ impl PureFactContext {
         upper: &OldMachineTerm,
         strict: bool,
     ) -> Option<SignedOrderDerivationStep> {
+        use CompareRelation::{GreaterEqual, GreaterThan, LessEqual, LessThan};
         let candidates = if strict {
             [
-                (
-                    OldConditionTerm::signed_less_than(lower.clone(), upper.clone()),
-                    true,
-                ),
-                (
-                    OldConditionTerm::signed_less_equal(upper.clone(), lower.clone()),
-                    false,
-                ),
-                (
-                    StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterThan,
-                        left: Box::new(upper.clone()),
-                        right: Box::new(lower.clone()),
-                    }),
-                    true,
-                ),
-                (
-                    StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterEqual,
-                        left: Box::new(lower.clone()),
-                        right: Box::new(upper.clone()),
-                    }),
-                    false,
-                ),
+                (LessThan, lower, upper, true),
+                (LessEqual, upper, lower, false),
+                (GreaterThan, upper, lower, true),
+                (GreaterEqual, lower, upper, false),
             ]
         } else {
             [
-                (
-                    OldConditionTerm::signed_less_equal(lower.clone(), upper.clone()),
-                    true,
-                ),
-                (
-                    OldConditionTerm::signed_less_than(upper.clone(), lower.clone()),
-                    false,
-                ),
-                (
-                    StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterEqual,
-                        left: Box::new(upper.clone()),
-                        right: Box::new(lower.clone()),
-                    }),
-                    true,
-                ),
-                (
-                    StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterThan,
-                        left: Box::new(lower.clone()),
-                        right: Box::new(upper.clone()),
-                    }),
-                    false,
-                ),
+                (LessEqual, lower, upper, true),
+                (LessThan, upper, lower, false),
+                (GreaterEqual, upper, lower, true),
+                (GreaterThan, lower, upper, false),
             ]
         };
-        candidates.into_iter().find_map(|(condition, truth)| {
-            crate::instrumentation::record_deterministic_work(1);
-            // This temporary query already has its exact written operands.
-            let fact = self
-                .execution_fact_projection
-                .get(&ContextFactKey::Condition(condition))?;
-            let premise = fact.proposition();
-            let Proposition::ConditionIs(_, polarity) = premise else {
-                return None;
-            };
-            (*polarity == truth).then(|| {
-                SignedOrderDerivationStep::from_views(
-                    MachineOperandView::Old(lower),
-                    MachineOperandView::Old(upper),
-                    strict,
-                    premise.clone(),
-                )
+        candidates
+            .into_iter()
+            .find_map(|(relation, left, right, truth)| {
+                crate::instrumentation::record_deterministic_work(1);
+                // Less-than and less-or-equal use the normalized, folding word constructors.
+                // The two greater-order candidates probe the exact written spelling.
+                let (source, _) = if matches!(relation, LessThan | LessEqual) {
+                    self.condition_facts
+                        .signed_word_comparison_fact(relation, left, right)
+                } else {
+                    self.condition_facts.written_comparison_fact(
+                        MachineIntegerType::Int32,
+                        relation,
+                        left,
+                        right,
+                    )
+                }?;
+                let fact = self
+                    .execution_fact_projection
+                    .get(&ContextFactKey::Condition(source.clone()))?;
+                let premise = fact.proposition();
+                let Proposition::ConditionIs(_, polarity) = premise else {
+                    return None;
+                };
+                (*polarity == truth).then(|| {
+                    SignedOrderDerivationStep::from_views(
+                        MachineOperandView::Old(lower),
+                        MachineOperandView::Old(upper),
+                        strict,
+                        premise.clone(),
+                    )
+                })
             })
-        })
     }
 
     fn exact_one_le_evidence(&self, value: &OldMachineTerm) -> Option<Int32OneLeEvidence> {
@@ -3834,155 +3812,35 @@ impl PureFactContext {
             bound: Variable,
             candidates: &mut BTreeSet<OldMachineTerm>,
         ) {
-            match (pattern, target) {
-                (
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessThan,
-                        left: pattern_left,
-                        right: pattern_right,
-                    },
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessThan,
-                        left: target_left,
-                        right: target_right,
-                    },
-                )
-                | (
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessEqual,
-                        left: pattern_left,
-                        right: pattern_right,
-                    },
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessEqual,
-                        left: target_left,
-                        right: target_right,
-                    },
-                )
-                | (
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterThan,
-                        left: pattern_left,
-                        right: pattern_right,
-                    },
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterThan,
-                        left: target_left,
-                        right: target_right,
-                    },
-                )
-                | (
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterEqual,
-                        left: pattern_left,
-                        right: pattern_right,
-                    },
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterEqual,
-                        left: target_left,
-                        right: target_right,
-                    },
-                )
-                | (
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Add,
-                        left: pattern_left,
-                        right: pattern_right,
-                    },
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Add,
-                        left: target_left,
-                        right: target_right,
-                    },
-                )
-                | (
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Subtract,
-                        left: pattern_left,
-                        right: pattern_right,
-                    },
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Subtract,
-                        left: target_left,
-                        right: target_right,
-                    },
-                )
-                | (
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Multiply,
-                        left: pattern_left,
-                        right: pattern_right,
-                    },
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Multiply,
-                        left: target_left,
-                        right: target_right,
-                    },
-                )
-                | (
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Divide,
-                        left: pattern_left,
-                        right: pattern_right,
-                    },
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Divide,
-                        left: target_left,
-                        right: target_right,
-                    },
-                )
-                | (
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::ShiftLeft,
-                        left: pattern_left,
-                        right: pattern_right,
-                    },
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::ShiftLeft,
-                        left: target_left,
-                        right: target_right,
-                    },
-                ) => {
-                    collect_term_candidates(pattern_left, target_left, bound, candidates);
-                    collect_term_candidates(pattern_right, target_right, bound, candidates);
+            use crate::kernel::primitives::BitvectorComparisonOp as Op;
+            if let (
+                Some((operator, pattern_left, pattern_right)),
+                Some((target_operator, target_left, target_right)),
+            ) = (
+                pattern.as_bitvector_comparison(),
+                target.as_bitvector_comparison(),
+            ) {
+                if operator != target_operator {
+                    return;
                 }
-                (
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                        relation: CompareRelation::Equal,
-                        left: pattern_left,
-                        right: pattern_right,
-                    },
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                        relation: CompareRelation::Equal,
-                        left: target_left,
-                        right: target_right,
-                    },
-                ) => {
-                    collect_term_candidates(pattern_left, target_left, bound, candidates);
-                    collect_term_candidates(pattern_right, target_right, bound, candidates);
+                let symmetric = match operator {
+                    Op::Compare(
+                        MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                        CompareRelation::Equal,
+                    ) => true,
+                    Op::Compare(MachineIntegerType::Int32, _)
+                    | Op::Overflows(MachineIntegerType::Int32, _) => false,
+                    _ => return,
+                };
+                collect_term_candidates(pattern_left, target_left, bound, candidates);
+                collect_term_candidates(pattern_right, target_right, bound, candidates);
+                if symmetric {
                     collect_term_candidates(pattern_left, target_right, bound, candidates);
                     collect_term_candidates(pattern_right, target_left, bound, candidates);
                 }
+                return;
+            }
+            match (pattern, target) {
                 (
                     OldConditionTerm::AddressOffsetEqual(pattern_left, pattern_right),
                     OldConditionTerm::AddressOffsetEqual(target_left, target_right),
@@ -4171,38 +4029,65 @@ impl PureFactContext {
             }
         }
 
+        use crate::kernel::primitives::BitvectorComparisonOp as Op;
+        if let (
+            Some((fact_op, fact_left, fact_right)),
+            Some((target_op, target_left, target_right)),
+        ) = (
+            fact.as_bitvector_comparison(),
+            target.as_bitvector_comparison(),
+        ) {
+            use CompareRelation::{Equal, GreaterEqual, GreaterThan, LessEqual, LessThan};
+            return match (fact_op, target_op) {
+                (
+                    Op::Compare(MachineIntegerType::Int32 | MachineIntegerType::UInt32, Equal),
+                    Op::Compare(MachineIntegerType::Int32 | MachineIntegerType::UInt32, Equal),
+                ) => {
+                    fact_right == target_right
+                        && self.bitvector_terms_equal_for_transport(fact_left, target_left)
+                        || fact_right == target_left
+                            && self.bitvector_terms_equal_for_transport(fact_left, target_right)
+                        || fact_left == target_right
+                            && self.bitvector_terms_equal_for_transport(fact_right, target_left)
+                        || fact_left == target_left
+                            && self.bitvector_terms_equal_for_transport(fact_right, target_right)
+                        || self.bitvector_terms_equal_for_transport(fact_left, target_left)
+                            && self.bitvector_terms_equal_for_transport(fact_right, target_right)
+                        || self.bitvector_terms_equal_for_transport(fact_left, target_right)
+                            && self.bitvector_terms_equal_for_transport(fact_right, target_left)
+                }
+                (
+                    Op::Overflows(MachineIntegerType::Int32, OverflowOperation::Add),
+                    Op::Overflows(MachineIntegerType::Int32, OverflowOperation::Add),
+                ) => {
+                    self.bitvector_terms_equal_for_transport(fact_left, target_left)
+                        && self.bitvector_terms_equal_for_transport(fact_right, target_right)
+                        || self.bitvector_terms_equal_for_transport(fact_left, target_right)
+                            && self.bitvector_terms_equal_for_transport(fact_right, target_left)
+                }
+                (
+                    Op::Compare(format, fact_relation),
+                    Op::Compare(target_format, target_relation),
+                ) if format == target_format && format.format().bits() == 32 => {
+                    let (left, right) = if fact_relation == target_relation {
+                        (target_left, target_right)
+                    } else if matches!(
+                        (fact_relation, target_relation),
+                        (LessThan, GreaterThan)
+                            | (GreaterThan, LessThan)
+                            | (LessEqual, GreaterEqual)
+                            | (GreaterEqual, LessEqual)
+                    ) {
+                        (target_right, target_left)
+                    } else {
+                        return false;
+                    };
+                    self.comparison_sides_equal_for_transport(fact_left, fact_right, left, right)
+                }
+                _ => false,
+            };
+        }
         match (fact, target) {
-            (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::Equal,
-                    left: fact_left,
-                    right: fact_right,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::Equal,
-                    left: target_left,
-                    right: target_right,
-                },
-            ) => {
-                let fact_left = fact_left.as_ref();
-                let fact_right = fact_right.as_ref();
-                let target_left = target_left.as_ref();
-                let target_right = target_right.as_ref();
-                fact_right == target_right
-                    && self.bitvector_terms_equal_for_transport(fact_left, target_left)
-                    || fact_right == target_left
-                        && self.bitvector_terms_equal_for_transport(fact_left, target_right)
-                    || fact_left == target_right
-                        && self.bitvector_terms_equal_for_transport(fact_right, target_left)
-                    || fact_left == target_left
-                        && self.bitvector_terms_equal_for_transport(fact_right, target_right)
-                    || self.bitvector_terms_equal_for_transport(fact_left, target_left)
-                        && self.bitvector_terms_equal_for_transport(fact_right, target_right)
-                    || self.bitvector_terms_equal_for_transport(fact_left, target_right)
-                        && self.bitvector_terms_equal_for_transport(fact_right, target_left)
-            }
             // A pointer-value fact carries operand by operand, each pair one
             // value as the state-modulo matchers read it: the same
             // provenance, at a proven-equal address or as one complete read
@@ -4249,196 +4134,6 @@ impl PureFactContext {
                         && self.address_offsets_state_equivalent(fact_right, target_right)
                     || self.address_offsets_state_equivalent(fact_left, target_right)
                         && self.address_offsets_state_equivalent(fact_right, target_left)
-            }
-            (
-                OldConditionTerm::Overflows {
-                    format: MachineIntegerType::Int32,
-                    op: OverflowOperation::Add,
-                    left: fact_left,
-                    right: fact_right,
-                },
-                OldConditionTerm::Overflows {
-                    format: MachineIntegerType::Int32,
-                    op: OverflowOperation::Add,
-                    left: target_left,
-                    right: target_right,
-                },
-            ) => {
-                self.bitvector_terms_equal_for_transport(fact_left, target_left)
-                    && self.bitvector_terms_equal_for_transport(fact_right, target_right)
-                    || self.bitvector_terms_equal_for_transport(fact_left, target_right)
-                        && self.bitvector_terms_equal_for_transport(fact_right, target_left)
-            }
-            (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left: fact_left,
-                    right: fact_right,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left: target_left,
-                    right: target_right,
-                },
-            )
-            | (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left: fact_left,
-                    right: fact_right,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left: target_left,
-                    right: target_right,
-                },
-            )
-            | (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterThan,
-                    left: fact_left,
-                    right: fact_right,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterThan,
-                    left: target_left,
-                    right: target_right,
-                },
-            )
-            | (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterEqual,
-                    left: fact_left,
-                    right: fact_right,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterEqual,
-                    left: target_left,
-                    right: target_right,
-                },
-            ) => self.comparison_sides_equal_for_transport(
-                fact_left,
-                fact_right,
-                target_left,
-                target_right,
-            ),
-            (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left: fact_left,
-                    right: fact_right,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterThan,
-                    left: target_left,
-                    right: target_right,
-                },
-            )
-            | (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterThan,
-                    left: fact_left,
-                    right: fact_right,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left: target_left,
-                    right: target_right,
-                },
-            )
-            | (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left: fact_left,
-                    right: fact_right,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterEqual,
-                    left: target_left,
-                    right: target_right,
-                },
-            )
-            | (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterEqual,
-                    left: fact_left,
-                    right: fact_right,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left: target_left,
-                    right: target_right,
-                },
-            ) => self.comparison_sides_equal_for_transport(
-                fact_left,
-                fact_right,
-                target_right,
-                target_left,
-            ),
-            // A `uint32` order carries as a signed one does: in the same
-            // relation side by side, or mirrored with its sides swapped.
-            (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::UInt32,
-                    relation:
-                        fact_relation @ (crate::kernel::CompareRelation::LessThan
-                        | crate::kernel::CompareRelation::LessEqual
-                        | crate::kernel::CompareRelation::GreaterThan
-                        | crate::kernel::CompareRelation::GreaterEqual),
-                    left: fact_left,
-                    right: fact_right,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::UInt32,
-                    relation:
-                        target_relation @ (crate::kernel::CompareRelation::LessThan
-                        | crate::kernel::CompareRelation::LessEqual
-                        | crate::kernel::CompareRelation::GreaterThan
-                        | crate::kernel::CompareRelation::GreaterEqual),
-                    left: target_left,
-                    right: target_right,
-                },
-            ) if *fact_relation != CompareRelation::Equal => {
-                let mirrored = match fact_relation {
-                    CompareRelation::LessThan => CompareRelation::GreaterThan,
-                    CompareRelation::LessEqual => CompareRelation::GreaterEqual,
-                    CompareRelation::GreaterThan => CompareRelation::LessThan,
-                    CompareRelation::GreaterEqual => CompareRelation::LessEqual,
-                    CompareRelation::Equal => return false,
-                };
-                if fact_relation == target_relation {
-                    self.comparison_sides_equal_for_transport(
-                        fact_left,
-                        fact_right,
-                        target_left,
-                        target_right,
-                    )
-                } else if *target_relation == mirrored {
-                    self.comparison_sides_equal_for_transport(
-                        fact_left,
-                        fact_right,
-                        target_right,
-                        target_left,
-                    )
-                } else {
-                    false
-                }
             }
             _ => false,
         }
@@ -5529,7 +5224,7 @@ mod constant_prefix_certificate_tests {
     #[test]
     fn order_path_checks_normalized_constant_prefix_and_live_premise() {
         let upper = OldMachineTerm::Variable(Variable(999_481));
-        let premise = OldConditionTerm::signed_less_equal(2u32.into(), upper.clone());
+        let premise = StoredConditionTerm::signed_less_equal(2u32.into(), upper.clone());
         let context = PureFactContext::new().assume_condition_field(premise.clone(), true);
         let path = context
             .exact_signed_order_path_evidence(&1u32.into(), &upper, true)
@@ -5600,7 +5295,10 @@ mod guided_condition_instantiation_tests {
 
     fn body() -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::equal(array_read(variable(998_100), LoadKind::Int32), 0u32.into()),
+            StoredConditionTerm::int32_equal(
+                array_read(variable(998_100), LoadKind::Int32),
+                0u32.into(),
+            ),
             true,
         )
     }
@@ -5608,8 +5306,10 @@ mod guided_condition_instantiation_tests {
     #[test]
     fn guided_condition_instantiation_keeps_matching_cell_index() {
         let _session = crate::kernel::VerificationSession::enter();
-        let target =
-            OldConditionTerm::equal(array_read(variable(998_101), LoadKind::Int32), 0u32.into());
+        let target = StoredConditionTerm::int32_equal(
+            array_read(variable(998_101), LoadKind::Int32),
+            0u32.into(),
+        );
         assert_eq!(
             PureFactContext::guided_forall_condition_candidates(
                 Variable(998_100),
@@ -5618,8 +5318,10 @@ mod guided_condition_instantiation_tests {
             ),
             BTreeSet::from([variable(998_101)])
         );
-        let wrong_kind =
-            OldConditionTerm::equal(array_read(variable(998_101), LoadKind::UInt8), 0u32.into());
+        let wrong_kind = StoredConditionTerm::int32_equal(
+            array_read(variable(998_101), LoadKind::UInt8),
+            0u32.into(),
+        );
         assert!(
             PureFactContext::guided_forall_condition_candidates(
                 Variable(998_100),
@@ -5657,7 +5359,7 @@ mod annotated_alignment_conflict_tests {
         assert_eq!(
             aligned,
             Proposition::condition_is(
-                OldConditionTerm::uint64_equal(masked_address.clone(), zero.clone()),
+                StoredConditionTerm::uint64_equal(masked_address.clone(), zero.clone()),
                 true
             ),
         );
@@ -5782,19 +5484,23 @@ mod comparison_operand_order_tests {
         let x = OldMachineTerm::Variable(Variable(9_991_001));
         let bound = OldMachineTerm::Variable(Variable(9_991_002));
         let limit = OldMachineTerm::constant(2147483646);
-        let value_alias =
-            Proposition::condition_is(OldConditionTerm::equal(value.clone(), x.clone()), true);
-        let bound_alias =
-            Proposition::condition_is(OldConditionTerm::equal(bound.clone(), limit.clone()), true);
-        let fact = OldConditionTerm::signed_less_equal(value, limit);
+        let value_alias = Proposition::condition_is(
+            StoredConditionTerm::int32_equal(value.clone(), x.clone()),
+            true,
+        );
+        let bound_alias = Proposition::condition_is(
+            StoredConditionTerm::int32_equal(bound.clone(), limit.clone()),
+            true,
+        );
+        let fact = StoredConditionTerm::signed_less_equal(value, limit);
         let parent = PureFactContext::new().assume_condition_field(fact.clone(), true);
         let child = parent
             .clone()
             .assume_proposition(value_alias.clone())
             .assume_proposition(bound_alias.clone());
         for goal in [
-            OldConditionTerm::signed_less_equal(x.clone(), bound.clone()),
-            OldConditionTerm::signed_greater_equal(bound.clone(), x.clone()),
+            StoredConditionTerm::signed_less_equal(x.clone(), bound.clone()),
+            StoredConditionTerm::signed_greater_equal(bound.clone(), x.clone()),
         ] {
             assert!(child.stored_condition_matches(&fact, goal.producer_view()));
             assert!(!parent.stored_condition_matches(&fact, goal.producer_view()));
@@ -6022,7 +5728,7 @@ mod shared_wide_order_evidence_tests {
             OldMachineTerm::uint64_constant(1),
         );
         let source =
-            Proposition::condition_is(OldConditionTerm::uint64_equal(x.clone(), tagged), true);
+            Proposition::condition_is(StoredConditionTerm::uint64_equal(x.clone(), tagged), true);
         let context = SelectedFacts::from_propositions(&[source]);
         let next = OldMachineTerm::uint64_add(x.clone(), OldMachineTerm::uint64_constant(1));
         let roots = [&x, &next].map(|term| {
@@ -6098,7 +5804,7 @@ mod shared_wide_order_evidence_tests {
                 let observe = |t: &SharedMachineIntegerTerm| IntegerTerm::Machine(t.clone());
                 let first = Proposition::condition_is(
                     if mixed {
-                        OldConditionTerm::machine_compare(
+                        StoredConditionTerm::machine_compare(
                             ty,
                             CompareRelation::LessEqual,
                             native(987001),
@@ -6204,7 +5910,7 @@ mod shared_wide_order_evidence_tests {
         let facts = PureFactStore::from_ordered(&[
             source,
             Proposition::condition_is(
-                OldConditionTerm::signed_greater_equal(measure.clone(), 0u32.into()),
+                StoredConditionTerm::signed_greater_equal(measure.clone(), 0u32.into()),
                 true,
             ),
         ]);
@@ -6287,7 +5993,7 @@ mod shared_wide_order_evidence_tests {
             let a = OldMachineTerm::Variable(Variable(987011));
             let b = OldMachineTerm::Variable(Variable(987012));
             let first = Proposition::condition_is(
-                OldConditionTerm::machine_compare(
+                StoredConditionTerm::machine_compare(
                     ty,
                     CompareRelation::LessEqual,
                     a.clone(),

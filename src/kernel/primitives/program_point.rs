@@ -1912,6 +1912,17 @@ impl ProgramPoint {
         .settled()
     }
 
+    /// The point a fact places `memory` at: the state at `path`, as a
+    /// fact that quotes a memory and its point says it is.
+    pub(crate) fn of_fact(memory: &SymbolicMemory, path: &PathLink) -> Self {
+        Self {
+            memory: PointMemory::Snapshot(intern_memory_ref(memory)),
+            path: path.clone(),
+            read: ReadSelection::Legacy(LegacyPlace::OwnPath),
+        }
+        .settled()
+    }
+
     /// The point a state stands at on its path.
     #[cfg_attr(not(test), allow(dead_code))]
     /// The point a state with `memory` stands at, `path` being the last

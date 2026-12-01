@@ -86,8 +86,8 @@ impl Elaborator<'_> {
     /// lowering reads it (`lower_proposition_value`):
     /// - a lambda application is its reduction;
     /// - a written `true` or `false` is that truth value;
-    /// - a call of a non-generic `Prop` function is its body specialized
-    ///   for the arguments;
+    /// - a call of a `Prop` function is its body specialized for the
+    ///   arguments, at the definition instantiated for them;
     /// - a written proposition is that proposition, elaborated as a clause;
     /// - a `let` of a `Prop` value is its body with the value substituted,
     ///   and a `let` of an Integer, native or algebraic value binds it for
@@ -96,8 +96,9 @@ impl Elaborator<'_> {
     ///   scope;
     /// - a `bool` value `v` is the comparison `v == true`.
     ///
-    /// Every other value stays `Untyped`, so lowering reads it as before: a
-    /// call of a generic `Prop` function, and one whose elaboration fails. A value
+    /// Every other value stays `Untyped`, so lowering reads it as before:
+    /// one whose elaboration fails, as a generic call whose type arguments
+    /// do not follow from its arguments here. A value
     /// elaboration builds, such as a specialized body, is owned
     /// (`into_owned`), as no written clause holds it.
     fn elaborate_proposition_value(
@@ -123,12 +124,11 @@ impl Elaborator<'_> {
                         definition.return_type() == &ClickType::Proposition
                     }) =>
             {
+                let definition = self.definitions.functions.get(name)?;
                 let definition = self
-                    .definitions
-                    .functions
-                    .get(name)
-                    .filter(|definition| definition.type_parameters().is_empty())?;
-                let body = lambdas::specialize_call(definition, arguments).ok()??;
+                    .instantiate_click_function_for_call(definition, arguments, typing)
+                    .ok()?;
+                let body = lambdas::specialize_call(&definition, arguments).ok()??;
                 return self.elaborate_proposition_value(&body, typing);
             }
             SyntaxTerm::Proposition(proposition) => {
@@ -393,10 +393,18 @@ impl Elaborator<'_> {
             }
         };
         if has_algebraic {
-            return equality_only(
-                ComparisonKind::Algebraic,
-                "algebraic values support only `==` and `!=` comparisons",
-            );
+            if !matches!(
+                operator,
+                ComparisonOperator::Equal | ComparisonOperator::NotEqual
+            ) {
+                return Err("algebraic values support only `==` and `!=` comparisons".to_string());
+            }
+            return Ok(SurfaceProposition::Comparison {
+                kind: ComparisonKind::Algebraic,
+                left: self.algebraic_surface_term(left.clone(), typing),
+                operator,
+                right: self.algebraic_surface_term(right.clone(), typing),
+            });
         }
         if contract_expression_is_sequence(left) || contract_expression_is_sequence(right) {
             return equality_only(
@@ -476,31 +484,7 @@ impl AnnotationLowerer<'_> {
                 // As the Syntax lowering binds a `let` claimed as a
                 // proposition: the name holds the lowered value in the body.
                 SurfaceProposition::Let { name, value, body } => {
-                    let mut body_environment = environment.clone();
-                    body_environment.values.remove(name);
-                    body_environment.integer_values.remove(name);
-                    body_environment.algebraic_values.remove(name);
-                    body_environment.array_refs.remove(name);
-                    match value {
-                        crate::surface::SurfaceLetValue::Integer(value) => {
-                            let value = self.lower_surface_integer(value, environment)?;
-                            body_environment.integer_values.insert(name.clone(), value);
-                        }
-                        crate::surface::SurfaceLetValue::Algebraic(value) => {
-                            let value =
-                                self.lower_contract_algebraic_to_spec(value, environment)?;
-                            body_environment
-                                .algebraic_values
-                                .insert(name.clone(), value);
-                        }
-                        crate::surface::SurfaceLetValue::Native { term, click_type } => {
-                            let value = super::typed_let_program_value(
-                                self.lower_surface_native(term, environment)?,
-                                click_type.as_ref(),
-                            );
-                            body_environment.values.insert(name.clone(), value);
-                        }
-                    }
+                    let body_environment = self.let_body_environment(name, value, environment)?;
                     lowered.push(self.lower_surface_proposition(body, &body_environment)?);
                 }
                 // As the Syntax lowering checks definedness: the operand is
@@ -605,7 +589,16 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::Apply { .. }
             | SurfaceTerm::Specialized { .. }
             | SurfaceTerm::IntegerIf { .. }
-            | SurfaceTerm::IntegerLet { .. } => {
+            | SurfaceTerm::IntegerLet { .. }
+            | SurfaceTerm::IntegerMatch { .. }
+            | SurfaceTerm::AlgebraicConstructor { .. }
+            | SurfaceTerm::AlgebraicApply { .. }
+            | SurfaceTerm::AlgebraicMatch { .. }
+            | SurfaceTerm::AlgebraicName { .. }
+            | SurfaceTerm::AlgebraicIf { .. }
+            | SurfaceTerm::AlgebraicLet { .. }
+            | SurfaceTerm::ToNat { .. }
+            | SurfaceTerm::EnumValue { .. } => {
                 unreachable!(
                     "a native operand is never an Integer literal, binder or conversion: {term:?}"
                 )
@@ -843,6 +836,45 @@ impl AnnotationLowerer<'_> {
                 }
                 self.lower_surface_integer(body, &body_environment)
             }
+            // As the Syntax lowering reaches an Integer `match`: one unit of
+            // integer work, then the scrutinee, and each arm's body with its
+            // bindings bound to the variant's fields.
+            SurfaceTerm::IntegerMatch { scrutinee, arms } => {
+                check_integer_lowering_work(1)?;
+                let scrutinee = self.lower_surface_algebraic(scrutinee, environment)?;
+                let mut lowered_arms = Vec::new();
+                for arm in arms {
+                    let fields = scrutinee
+                        .algebraic_type
+                        .variants
+                        .iter()
+                        .find(|variant| variant.name == arm.variant)
+                        .map(|variant| variant.fields.clone())
+                        .ok_or_else(|| format!("unknown match variant `{}`", arm.variant))?;
+                    let body_environment =
+                        self.symbolic_match_scope(environment, &arm.bindings, &fields)?;
+                    let body = self.lower_surface_integer(&arm.body, &body_environment)?;
+                    lowered_arms.push(crate::kernel::SpecIntegerMatchArm {
+                        variant: arm.variant.clone(),
+                        bindings: arm
+                            .bindings
+                            .iter()
+                            .map(SurfaceBinder::kernel_name)
+                            .collect(),
+                        binding_types: fields.clone(),
+                        binding_variables: super::match_binding_variables(
+                            &body_environment,
+                            &arm.bindings,
+                            &fields,
+                        ),
+                        body: Box::new(body),
+                    });
+                }
+                Ok(SpecIntegerExpression::AlgebraicMatch {
+                    scrutinee: Box::new(scrutinee),
+                    arms: lowered_arms,
+                })
+            }
             // As the Syntax lowering reaches an Integer conditional: one unit
             // of integer work, then its condition and its branches.
             SurfaceTerm::IntegerIf {
@@ -933,6 +965,14 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::Element { .. }
             | SurfaceTerm::Field { .. }
             | SurfaceTerm::Program { .. }
+            | SurfaceTerm::AlgebraicConstructor { .. }
+            | SurfaceTerm::AlgebraicApply { .. }
+            | SurfaceTerm::AlgebraicMatch { .. }
+            | SurfaceTerm::AlgebraicName { .. }
+            | SurfaceTerm::AlgebraicIf { .. }
+            | SurfaceTerm::AlgebraicLet { .. }
+            | SurfaceTerm::ToNat { .. }
+            | SurfaceTerm::EnumValue { .. }
             | SurfaceTerm::Cast { .. }
             | SurfaceTerm::NativeLet { .. }
             | SurfaceTerm::ToMachine { .. }
@@ -996,6 +1036,237 @@ impl AnnotationLowerer<'_> {
         }
     }
 
+    /// Lower an algebraic Surface term: a typed constructor as the Syntax
+    /// lowering builds one, its fields at their kinds, and an `Untyped` term
+    /// by the Syntax lowering.
+    pub(super) fn lower_surface_algebraic(
+        &mut self,
+        term: &SurfaceTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecAlgebraicExpression, String> {
+        // As the Syntax lowering reads an enum program value.
+        if let SurfaceTerm::EnumValue { enum_type, value } = term {
+            return Ok(SpecAlgebraicExpression {
+                algebraic_type: enum_type.algebraic_type(),
+                node: SpecAlgebraicExpressionNode::ProgramValue(Box::new(
+                    self.lower_surface_native(value, environment)?,
+                )),
+            });
+        }
+        // As the Syntax lowering reaches an algebraic conditional: its
+        // condition, then its branches, which must have one type.
+        if let SurfaceTerm::AlgebraicIf {
+            condition,
+            then_branch,
+            else_branch,
+        } = term
+        {
+            let condition = self.lower_surface_proposition(condition, environment)?;
+            let then_branch = self.lower_surface_algebraic(then_branch, environment)?;
+            let else_branch = self.lower_surface_algebraic(else_branch, environment)?;
+            if then_branch.algebraic_type != else_branch.algebraic_type {
+                return Err("an algebraic `if` has branches of two types".to_string());
+            }
+            return Ok(SpecAlgebraicExpression {
+                algebraic_type: then_branch.algebraic_type.clone(),
+                node: SpecAlgebraicExpressionNode::If {
+                    condition: Box::new(condition),
+                    then_branch: Box::new(then_branch),
+                    else_branch: Box::new(else_branch),
+                },
+            });
+        }
+        // As the Syntax lowering reads an algebraic value at the function's
+        // entry, or at a recorded state.
+        if let SurfaceTerm::Old { operand } = term {
+            let entry = self.entry_scope(environment)?;
+            return self.lower_surface_algebraic(operand, &entry);
+        }
+        if let SurfaceTerm::At { selector, operand } = term {
+            let retained_state = self.point_environment(selector, environment)?.ok_or_else(
+                || {
+                    "algebraic values at unresolved program points are not supported in this slice"
+                        .to_string()
+                },
+            )?;
+            return self.lower_surface_algebraic(operand, &retained_state);
+        }
+        // As the Syntax lowering converts an Integer to a natural number.
+        if let SurfaceTerm::ToNat { operand } = term {
+            let value = self.lower_surface_integer(operand, environment)?;
+            let algebraic_type =
+                self.cached_algebraic_kernel_type(&AlgebraicTypeApplication::concrete("Nat"))?;
+            return Ok(SpecAlgebraicExpression {
+                algebraic_type,
+                node: SpecAlgebraicExpressionNode::PureFunctionApplication {
+                    name: "to_nat".to_string(),
+                    arguments: vec![crate::kernel::SpecPureFunctionArgument::Integer(value)],
+                },
+            });
+        }
+        // As the Syntax lowering reaches an algebraic `let`: the value
+        // bound for the body.
+        if let SurfaceTerm::AlgebraicLet { name, value, body } = term {
+            let body_environment = self.let_body_environment(name, value, environment)?;
+            return self.lower_surface_algebraic(body, &body_environment);
+        }
+        // As the Syntax lowering reads a name among the algebraic bindings.
+        if let SurfaceTerm::AlgebraicName { name, .. } = term {
+            return environment
+                .algebraic_values
+                .get(name)
+                .cloned()
+                .ok_or_else(|| format!("`{name}` is not an algebraic binding in this scope"));
+        }
+        // As the Syntax lowering applies a function returning an algebraic
+        // value.
+        if let SurfaceTerm::AlgebraicApply {
+            definition,
+            arguments,
+        } = term
+        {
+            let ClickType::Algebraic(result_type) = definition.return_type() else {
+                unreachable!("elaborated as returning an algebraic value");
+            };
+            let algebraic_type = self.cached_algebraic_kernel_type(result_type)?;
+            let arguments =
+                self.lower_click_function_surface_arguments(definition, arguments, environment)?;
+            return Ok(SpecAlgebraicExpression {
+                algebraic_type,
+                node: SpecAlgebraicExpressionNode::PureFunctionApplication {
+                    name: definition.name().to_string(),
+                    arguments,
+                },
+            });
+        }
+        // As the Syntax lowering reaches an algebraic `match`: the
+        // scrutinee, then each arm's body with its bindings bound to the
+        // variant's fields, the result at the first arm's type. A match of a
+        // rigid result over a constructor is the arm it selects.
+        if let SurfaceTerm::AlgebraicMatch { scrutinee, arms } = term {
+            let scrutinee = self.lower_surface_algebraic(scrutinee, environment)?;
+            let mut lowered_arms = Vec::new();
+            let mut result_type = None;
+            for arm in arms {
+                let fields = scrutinee
+                    .algebraic_type
+                    .variants
+                    .iter()
+                    .find(|variant| variant.name == arm.variant)
+                    .map(|variant| variant.fields.clone())
+                    .ok_or_else(|| format!("unknown match variant `{}`", arm.variant))?;
+                let body_environment =
+                    self.symbolic_match_scope(environment, &arm.bindings, &fields)?;
+                let body = self.lower_surface_algebraic(&arm.body, &body_environment)?;
+                result_type.get_or_insert_with(|| body.algebraic_type.clone());
+                lowered_arms.push(crate::kernel::SpecAlgebraicResultMatchArm {
+                    variant: arm.variant.clone(),
+                    bindings: arm
+                        .bindings
+                        .iter()
+                        .map(SurfaceBinder::kernel_name)
+                        .collect(),
+                    binding_types: fields.clone(),
+                    binding_variables: super::match_binding_variables(
+                        &body_environment,
+                        &arm.bindings,
+                        &fields,
+                    ),
+                    body: Box::new(body),
+                });
+            }
+            if result_type.as_ref().is_some_and(|ty| ty.rigid)
+                && let SpecAlgebraicExpressionNode::Constructor { variant, fields } =
+                    &scrutinee.node
+                && let Some(selected) = arms.iter().find(|arm| arm.variant == *variant)
+            {
+                let environment =
+                    super::constructor_match_scope(environment, &selected.bindings, fields);
+                return self.lower_surface_algebraic(&selected.body, &environment);
+            }
+            return Ok(SpecAlgebraicExpression {
+                algebraic_type: result_type
+                    .ok_or_else(|| "an algebraic match must have an arm".to_string())?,
+                node: SpecAlgebraicExpressionNode::Match {
+                    scrutinee: Box::new(scrutinee),
+                    arms: lowered_arms,
+                },
+            });
+        }
+        let SurfaceTerm::AlgebraicConstructor {
+            algebraic_type,
+            variant,
+            fields,
+        } = term
+        else {
+            return self.lower_contract_algebraic_to_spec(term.untyped_syntax(), environment);
+        };
+        let algebraic_type = self.cached_algebraic_kernel_type(algebraic_type)?;
+        let field_types = algebraic_type
+            .variants
+            .iter()
+            .find(|schema| schema.name == *variant)
+            .map(|schema| schema.fields.clone())
+            .expect("elaborated from the type's variant");
+        let fields = fields
+            .iter()
+            .zip(&field_types)
+            .map(|(field, field_type)| match field {
+                crate::surface::SurfaceField::Integer(value) => self
+                    .lower_surface_integer(value, environment)
+                    .map(SpecAlgebraicValue::Integer),
+                crate::surface::SurfaceField::Algebraic(value) => self
+                    .lower_surface_algebraic(value, environment)
+                    .map(SpecAlgebraicValue::Algebraic),
+                crate::surface::SurfaceField::Program(argument) => {
+                    self.lower_algebraic_program_field(argument, field_type, variant, environment)
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(SpecAlgebraicExpression {
+            algebraic_type,
+            node: SpecAlgebraicExpressionNode::Constructor {
+                variant: variant.clone(),
+                fields,
+            },
+        })
+    }
+
+    /// The context of a `let`'s body: `name` holds the lowered value,
+    /// shadowing it in every carrier, as the Syntax lowering binds it.
+    fn let_body_environment(
+        &mut self,
+        name: &SurfaceBinder,
+        value: &crate::surface::SurfaceLetValue,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecElaborationContext, String> {
+        let mut body_environment = environment.clone();
+        body_environment.values.remove(name);
+        body_environment.integer_values.remove(name);
+        body_environment.algebraic_values.remove(name);
+        body_environment.array_refs.remove(name);
+        match value {
+            crate::surface::SurfaceLetValue::Integer(value) => {
+                let value = self.lower_surface_integer(value, environment)?;
+                body_environment.integer_values.insert(name.clone(), value);
+            }
+            crate::surface::SurfaceLetValue::Algebraic(value) => {
+                let value = self.lower_contract_algebraic_to_spec(value, environment)?;
+                body_environment
+                    .algebraic_values
+                    .insert(name.clone(), value);
+            }
+            crate::surface::SurfaceLetValue::Native { term, click_type } => {
+                let value = super::typed_let_program_value(
+                    self.lower_surface_native(term, environment)?,
+                    click_type.as_ref(),
+                );
+                body_environment.values.insert(name.clone(), value);
+            }
+        }
+        Ok(body_environment)
+    }
+
     /// Lower an elaborated comparison. Each operand is lowered as its
     /// comparison's kind says; nothing here looks at the operands to decide.
     fn lower_surface_comparison(
@@ -1020,15 +1291,18 @@ impl AnnotationLowerer<'_> {
                 right: self.lower_surface_integer(right, environment)?,
             });
         }
-        let (left, right) = (left.untyped_syntax(), right.untyped_syntax());
         let equal = operator == ComparisonOperator::Equal;
+        if kind == ComparisonKind::Algebraic {
+            return Ok(SpecProposition::AlgebraicComparison {
+                left: self.lower_surface_algebraic(left, environment)?,
+                equal,
+                right: self.lower_surface_algebraic(right, environment)?,
+            });
+        }
+        let (left, right) = (left.untyped_syntax(), right.untyped_syntax());
         match kind {
             ComparisonKind::Integer => unreachable!("lowered above"),
-            ComparisonKind::Algebraic => Ok(SpecProposition::AlgebraicComparison {
-                left: self.lower_contract_algebraic_to_spec(left, environment)?,
-                equal,
-                right: self.lower_contract_algebraic_to_spec(right, environment)?,
-            }),
+            ComparisonKind::Algebraic => unreachable!("lowered above"),
             ComparisonKind::Sequence if operator == ComparisonOperator::In => {
                 Ok(SpecProposition::SequenceMembership {
                     element: self.lower_contract_expression_to_spec(left, environment)?,
@@ -1171,6 +1445,23 @@ impl Elaborator<'_> {
                     }),
                 }
             }
+            // An Integer `match` over a scrutinee of a known algebraic type,
+            // with one arm per variant: each body an Integer elaborated with
+            // its bindings at its variant's field types.
+            SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
+                match self.match_arm_field_types(&scrutinee, &arms, typing) {
+                    Some(field_types) => SurfaceTerm::IntegerMatch {
+                        arms: self.surface_match_arms(
+                            arms,
+                            field_types,
+                            typing,
+                            Self::integer_surface_term,
+                        ),
+                        scrutinee: Box::new(self.algebraic_surface_term(*scrutinee, typing)),
+                    },
+                    None => SurfaceTerm::Untyped(SyntaxTerm::AlgebraicMatch { scrutinee, arms }),
+                }
+            }
             // An Integer conditional: its condition a clause, its branches
             // Integers.
             SyntaxTerm::If {
@@ -1291,7 +1582,7 @@ impl Elaborator<'_> {
         // An application of a Click function that returns a C value, as
         // lowering reads it.
         if let SyntaxTerm::Call { name, arguments } = &term
-            && let Some(definition) = self.plain_native_application(name, arguments)
+            && let Some(definition) = self.plain_native_application(name, arguments, typing)
         {
             let SyntaxTerm::Call { arguments, .. } = term else {
                 unreachable!("matched above");
@@ -1679,6 +1970,57 @@ impl Elaborator<'_> {
         ))
     }
 
+    /// The value an algebraic body's `let` binds, classified as lowering
+    /// classifies it: an Integer, stated or inferred; else an algebraic
+    /// value, stated or inferred; else a native value. With it, the type the
+    /// body sees the name at: an Integer's, an algebraic value's type known
+    /// here, or a native value's stated type. `None` for a native value
+    /// with no native form here.
+    fn algebraic_let_value(
+        &self,
+        value: &SyntaxTerm,
+        click_type: Option<&ClickType>,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<(crate::surface::SurfaceLetValue, Option<ClickType>)> {
+        if click_type == Some(&ClickType::Integer)
+            || (click_type.is_none() && self.contract_expression_is_integer(value, typing))
+        {
+            return Some((
+                crate::surface::SurfaceLetValue::Integer(
+                    self.integer_surface_term(value.clone(), typing),
+                ),
+                Some(ClickType::Integer),
+            ));
+        }
+        if matches!(click_type, Some(ClickType::Algebraic(_)))
+            || contract_expression_is_algebraic(
+                value,
+                self.definitions.functions,
+                typing,
+                &mut Vec::new(),
+            )
+        {
+            let declared = match click_type {
+                Some(declared @ ClickType::Algebraic(_)) => Some(declared.clone()),
+                _ => self
+                    .contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
+                    .filter(|declared| matches!(declared, ClickType::Algebraic(_))),
+            };
+            return Some((
+                crate::surface::SurfaceLetValue::Algebraic(value.clone()),
+                declared,
+            ));
+        }
+        let term = self.native_operand(value, typing)?;
+        Some((
+            crate::surface::SurfaceLetValue::Native {
+                term,
+                click_type: click_type.cloned(),
+            },
+            click_type.cloned(),
+        ))
+    }
+
     /// Whether lowering refuses a cast to `uint8 *` as a byte view: of an
     /// operand that is not a 64-bit integer, states a pointee, and is no
     /// scalar object pointer.
@@ -1789,29 +2131,27 @@ impl Elaborator<'_> {
             .collect()
     }
 
-    /// The definition `name(arguments)` applies when lowering reads the
-    /// call as a plain C-valued application: a declared, non-generic
-    /// function returning a C
-    /// value, not a slice operation, taking no callback and not returning
-    /// a proposition, applied to one argument per parameter. Any other call
-    /// stays `Untyped`, so lowering reads or refuses it as before.
+    /// The definition `name(arguments)` applies, instantiated for its
+    /// arguments as lowering instantiates it, when lowering reads the call
+    /// as a plain C-valued application: a declared function returning a C
+    /// value, not a slice operation, taking no callback and not returning a
+    /// proposition, applied to one argument per parameter. Any other call,
+    /// and a generic one whose type arguments do not follow from its
+    /// arguments here, stays `Untyped`, so lowering reads or refuses it as
+    /// before.
     fn plain_native_application(
         &self,
         name: &str,
         arguments: &[SyntaxTerm],
+        typing: &TypingEnvironment<'_>,
     ) -> Option<ClickFunctionDefinition> {
         if integer_conversion_target(name).is_some() {
             return None;
         }
-        // A generic function's type arguments can follow from its arguments
-        // in the scope lowering types them in and not in the declared one,
-        // so its application stays `Untyped` until both agree.
+        let definition = self.definitions.functions.get(name)?;
         let definition = self
-            .definitions
-            .functions
-            .get(name)
-            .filter(|definition| definition.type_parameters().is_empty())?
-            .clone();
+            .instantiate_click_function_for_call(definition, arguments, typing)
+            .ok()?;
         (!AnnotationLowerer::is_slice_operation(definition.name())
             && !lambdas::has_function_parameters(&definition)
             && definition.return_type() != &ClickType::Proposition
@@ -1871,6 +2211,319 @@ impl Elaborator<'_> {
             .instantiate_click_function_for_call(definition, arguments, typing)
             .ok()?;
         (definition.return_type() == &ClickType::Integer).then_some(definition)
+    }
+
+    /// The arms of a typed `match`, each body elaborated by `body` with its
+    /// bindings declared at its variant's field types.
+    fn surface_match_arms(
+        &self,
+        arms: Vec<crate::surface::AlgebraicMatchArm>,
+        field_types: Vec<Vec<AlgebraicValueType>>,
+        typing: &TypingEnvironment<'_>,
+        body: impl Fn(&Self, SyntaxTerm, &TypingEnvironment<'_>) -> SurfaceTerm,
+    ) -> Vec<crate::surface::SurfaceMatchArm> {
+        arms.into_iter()
+            .zip(field_types)
+            .map(|(arm, fields)| {
+                let arm_typing = typing.with_declared_all(arm.bindings.iter().zip(&fields).map(
+                    |(binding, field)| {
+                        (
+                            binding.clone(),
+                            crate::surface::generics::click_type_from_algebraic_value_type(field),
+                        )
+                    },
+                ));
+                crate::surface::SurfaceMatchArm {
+                    body: body(self, arm.body, &arm_typing),
+                    variant: arm.variant,
+                    bindings: arm.bindings,
+                }
+            })
+            .collect()
+    }
+
+    /// The field types each arm of `match scrutinee { arms }` binds, when
+    /// lowering reads the match: a scrutinee of a known algebraic type, and
+    /// one arm per variant, each binding one name per field. `None` for a
+    /// match lowering refuses, or one whose scrutinee's type is not known
+    /// here.
+    fn match_arm_field_types(
+        &self,
+        scrutinee: &SyntaxTerm,
+        arms: &[crate::surface::AlgebraicMatchArm],
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<Vec<Vec<AlgebraicValueType>>> {
+        let ClickType::Algebraic(application) =
+            self.contract_expression_click_type_in_scope(scrutinee, typing, &mut Vec::new())?
+        else {
+            return None;
+        };
+        if application.rigid {
+            return None;
+        }
+        let kernel = super::algebraic_kernel_type(self.definitions.functions, &application).ok()?;
+        let mut seen = std::collections::BTreeSet::new();
+        let field_types = arms
+            .iter()
+            .map(|arm| {
+                let schema = kernel
+                    .variants
+                    .iter()
+                    .find(|schema| schema.name == arm.variant)?;
+                (seen.insert(arm.variant.clone()) && arm.bindings.len() == schema.fields.len())
+                    .then(|| schema.fields.clone())
+            })
+            .collect::<Option<Vec<_>>>()?;
+        (seen.len() == kernel.variants.len()).then_some(field_types)
+    }
+
+    /// The definition `name(arguments)` applies, instantiated for its
+    /// arguments as lowering instantiates it, when lowering reads the call
+    /// as a plain algebraic application: a declared function returning an
+    /// algebraic value at this call, not one it specializes, applied to one
+    /// argument per parameter. `to_nat`, and any other call, stays `Untyped`.
+    fn plain_algebraic_application(
+        &self,
+        name: &str,
+        arguments: &[SyntaxTerm],
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<ClickFunctionDefinition> {
+        if name == "to_nat" {
+            return None;
+        }
+        let definition = self.definitions.functions.get(name)?;
+        let definition = self
+            .instantiate_click_function_for_call(definition, arguments, typing)
+            .ok()?;
+        (matches!(lambdas::specialize_call(&definition, arguments), Ok(None))
+            && matches!(definition.return_type(), ClickType::Algebraic(_))
+            && definition.parameters().len() == arguments.len())
+        .then_some(definition)
+    }
+
+    /// The algebraic Surface form of an operand of an algebraic comparison:
+    /// a constructor whose type and variant lowering resolves, each field
+    /// at the kind the type's definition gives it, and every other
+    /// construct `Untyped`, which lowering reads as before. A constructor of
+    /// a generic type left unapplied, of an unknown variant, or with the
+    /// wrong number of fields stays `Untyped`, so lowering refuses it.
+    pub(super) fn algebraic_surface_term(
+        &self,
+        term: SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> SurfaceTerm {
+        // A program value of an enum type is read as the algebraic value it
+        // holds, as lowering decides before reading any other form.
+        if let Some(enum_type) = self.enum_program_value_type(&term, typing) {
+            return SurfaceTerm::EnumValue {
+                enum_type,
+                value: Box::new(self.native_surface_term(term, typing)),
+            };
+        }
+        // A Click binder, or a C-variable spelling of one, whose algebraic
+        // type is known here: lowering reads it among the algebraic
+        // bindings or refuses it.
+        if let SyntaxTerm::Binding(name)
+        | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            crate::kernel::BindingName::Named(name),
+        )) = &term
+            && let Some(ClickType::Algebraic(algebraic_type)) =
+                typing.algebraic_binding_click_type(name)
+        {
+            return SurfaceTerm::AlgebraicName {
+                name: name.clone(),
+                algebraic_type,
+            };
+        }
+        // A `let` lowering does not reduce first binds an Integer, an
+        // algebraic or a native value, as lowering classifies it, for an
+        // algebraic body.
+        if matches!(term, SyntaxTerm::Let { .. }) && matches!(lambdas::reduce_head(&term), Ok(None))
+        {
+            let SyntaxTerm::Let {
+                name,
+                click_type,
+                value,
+                body,
+            } = term
+            else {
+                unreachable!("matched above");
+            };
+            return match self.algebraic_let_value(&value, click_type.as_ref(), typing) {
+                Some((bound, declared)) => SurfaceTerm::AlgebraicLet {
+                    body: Box::new(match declared {
+                        Some(declared) => self.algebraic_surface_term(
+                            *body,
+                            &typing.with_declared(name.clone(), declared),
+                        ),
+                        None => self.algebraic_surface_term(*body, typing),
+                    }),
+                    name,
+                    value: Box::new(bound),
+                },
+                None => SurfaceTerm::Untyped(SyntaxTerm::Let {
+                    name,
+                    click_type,
+                    value,
+                    body,
+                }),
+            };
+        }
+        // A state reference's operand is typed where it is read, in that
+        // point's scope, or in this one where the point has none here.
+        if let SyntaxTerm::Old(_) = &term {
+            let SyntaxTerm::Old(operand) = term else {
+                unreachable!("matched above");
+            };
+            let entry = typing.at_entry(&self.point_inputs()).ok();
+            let operand = match &entry {
+                Some(entry) => self.algebraic_surface_term(*operand, &typing.over(&**entry)),
+                None => self.algebraic_surface_term(*operand, typing),
+            };
+            return SurfaceTerm::Old {
+                operand: Box::new(operand),
+            };
+        }
+        if let SyntaxTerm::At { .. } = &term {
+            let SyntaxTerm::At {
+                selector,
+                expression,
+            } = term
+            else {
+                unreachable!("matched above");
+            };
+            let scope = typing
+                .at_point(&selector, &self.point_inputs())
+                .ok()
+                .flatten();
+            let operand = match &scope {
+                Some(scope) => self.algebraic_surface_term(*expression, &typing.over(&**scope)),
+                None => self.algebraic_surface_term(*expression, typing),
+            };
+            return SurfaceTerm::At {
+                selector,
+                operand: Box::new(operand),
+            };
+        }
+        // `to_nat` of one operand converts an Integer; with any other
+        // number of operands it stays `Untyped`, so lowering refuses it.
+        if let SyntaxTerm::Call { name, arguments } = &term
+            && name == "to_nat"
+            && arguments.len() == 1
+        {
+            let SyntaxTerm::Call { arguments, .. } = term else {
+                unreachable!("matched above");
+            };
+            let [operand] = <[SyntaxTerm; 1]>::try_from(arguments).expect("one argument");
+            return SurfaceTerm::ToNat {
+                operand: Box::new(self.integer_surface_term(operand, typing)),
+            };
+        }
+        // An algebraic conditional: its condition a clause, its branches
+        // algebraic terms.
+        if let SyntaxTerm::If { .. } = &term {
+            let SyntaxTerm::If {
+                condition,
+                then_branch,
+                else_branch,
+            } = term
+            else {
+                unreachable!("matched above");
+            };
+            return SurfaceTerm::AlgebraicIf {
+                condition: Box::new(self.elaborate_clause(&condition, typing).into_owned()),
+                then_branch: Box::new(self.algebraic_surface_term(*then_branch, typing)),
+                else_branch: Box::new(self.algebraic_surface_term(*else_branch, typing)),
+            };
+        }
+        if let SyntaxTerm::Call { name, arguments } = &term
+            && let Some(definition) = self.plain_algebraic_application(name, arguments, typing)
+        {
+            let SyntaxTerm::Call { arguments, .. } = term else {
+                unreachable!("matched above");
+            };
+            let arguments = self.surface_arguments(&definition, arguments, typing);
+            return SurfaceTerm::AlgebraicApply {
+                definition: Box::new(definition),
+                arguments,
+            };
+        }
+        if let SyntaxTerm::AlgebraicMatch { scrutinee, arms } = &term
+            && let Some(field_types) = self.match_arm_field_types(scrutinee, arms, typing)
+        {
+            let SyntaxTerm::AlgebraicMatch { scrutinee, arms } = term else {
+                unreachable!("matched above");
+            };
+            return SurfaceTerm::AlgebraicMatch {
+                arms: self.surface_match_arms(
+                    arms,
+                    field_types,
+                    typing,
+                    Self::algebraic_surface_term,
+                ),
+                scrutinee: Box::new(self.algebraic_surface_term(*scrutinee, typing)),
+            };
+        }
+        let SyntaxTerm::AlgebraicConstructor {
+            algebraic_type,
+            variant,
+            arguments,
+        } = &term
+        else {
+            return SurfaceTerm::Untyped(term);
+        };
+        let unapplied = algebraic_type.arguments.is_empty()
+            && !algebraic_type.rigid
+            && self
+                .definitions
+                .functions
+                .algebraic_type_definitions
+                .get(&algebraic_type.name)
+                .is_some_and(|definition| !definition.type_parameters().is_empty());
+        let schema = (!unapplied && !algebraic_type.rigid)
+            .then(|| super::algebraic_kernel_type(self.definitions.functions, algebraic_type).ok())
+            .flatten()
+            .and_then(|kernel| {
+                kernel
+                    .variants
+                    .iter()
+                    .find(|schema| schema.name == *variant)
+                    .map(|schema| schema.fields.clone())
+            })
+            .filter(|fields| fields.len() == arguments.len());
+        let Some(field_types) = schema else {
+            return SurfaceTerm::Untyped(term);
+        };
+        let SyntaxTerm::AlgebraicConstructor {
+            algebraic_type,
+            variant,
+            arguments,
+        } = term
+        else {
+            unreachable!("matched above");
+        };
+        let fields = arguments
+            .into_iter()
+            .zip(&field_types)
+            .map(|(argument, field_type)| match field_type {
+                AlgebraicValueType::Integer => crate::surface::SurfaceField::Integer(
+                    self.integer_surface_term(argument, typing),
+                ),
+                AlgebraicValueType::Algebraic { .. } | AlgebraicValueType::Parameter(_) => {
+                    crate::surface::SurfaceField::Algebraic(
+                        self.algebraic_surface_term(argument, typing),
+                    )
+                }
+                AlgebraicValueType::Program(_) | AlgebraicValueType::ObjectPointer(..) => {
+                    crate::surface::SurfaceField::Program(argument)
+                }
+            })
+            .collect();
+        SurfaceTerm::AlgebraicConstructor {
+            algebraic_type,
+            variant,
+            fields,
+        }
     }
 
     /// The native Surface form of an operand on its own, as a native

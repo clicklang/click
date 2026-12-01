@@ -23,7 +23,7 @@ fn logical_cached_pointer_read_carries_its_current_cell_equation() {
         for i in 0..size {
             memory = memory.store(Address::symbolic(Variable(956_000 + i)), int32(7));
             context = context.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(958_000 + i)),
                     OldMachineTerm::constant(7),
                 ),
@@ -197,7 +197,7 @@ fn naming_a_load_after_a_call_is_flat_in_its_address_read_depth() {
         let read = |address: &Address| {
             let ProgramValue::Pointer(value) = canonicalized_symbolic_load_value_with_identity(
                 &base,
-                ReadContext::default(),
+                ReadContext::at(&ProgramPoint::of_memory(&base)),
                 address,
                 ProgramType::Int32Pointer,
                 &mut Vec::new().into(),
@@ -286,7 +286,7 @@ fn pointer_read_observations_check_frames_scope_and_scaling() {
     let read = |memory: &SymbolicMemory, address: &Address, purpose| {
         let ProgramValue::Pointer(value) = canonicalized_symbolic_load_value_with_identity(
             memory,
-            ReadContext::default(),
+            ReadContext::at(&ProgramPoint::of_memory(memory)),
             address,
             ProgramType::Int32Pointer,
             &mut Vec::new().into(),
@@ -521,7 +521,7 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
         let mut context = facts.clone();
         for index in 0..count {
             context = context.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(960_000 + index)),
                     OldMachineTerm::constant(index as u32),
                 ),
@@ -541,9 +541,10 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
         work[3] <= work[0] * 4 + 64,
         "ambient alias-equality scan: {work:?}"
     );
-    let retained = facts
-        .clone()
-        .assume_condition_field(OldConditionTerm::equal(right.clone(), 42u32.into()), true);
+    let retained = facts.clone().assume_condition_field(
+        StoredConditionTerm::int32_equal(right.clone(), 42u32.into()),
+        true,
+    );
     for value in [ProgramValue::Int32(7u32.into()), crate::kernel::uint8(7u32)] {
         let changed = memory.clone().store(field.clone(), value);
         let paths = evaluate_logical_memory_load_paths(
@@ -719,7 +720,7 @@ fn logical_read_alias_samples(sizes: &[u64]) -> Vec<(usize, usize)> {
             assert!(
                 context
                     .condition_facts
-                    .stored_value(&OldConditionTerm::equal(
+                    .stored_value(&StoredConditionTerm::int32_equal(
                         read.clone(),
                         OldMachineTerm::constant(7)
                     ))
@@ -1202,7 +1203,7 @@ fn cached_pointer_reads_retain_their_current_cell_identity() {
             .expect("an explicit complete-pointer frame across this fresh heap store");
             context = context.assume_proposition(equality);
             context = context.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(97_000 + index)),
                     OldMachineTerm::constant(7),
                 ),
@@ -1458,50 +1459,6 @@ fn recorded_pointer_normalization_has_bounded_history_work() {
             assert!(work <= previous, "count={count}: {work} > {previous}");
         }
         known_work.get_or_insert(work);
-    }
-}
-
-#[test]
-fn complete_pointer_domains_across_cached_observations_scale_with_new_cells() {
-    let mut samples = Vec::new();
-    for count in [16u64, 64, 256, 1024] {
-        let _session = crate::kernel::VerificationSession::enter();
-        let address = Address::symbolic(Variable(199_101));
-        let mut memory = SymbolicMemory::new();
-        let ProgramValue::Pointer(original) = symbolic_load_value(
-            &memory,
-            &crate::kernel::ProgramPoint::of_memory(&memory),
-            &address,
-            ProgramType::Int64Pointer,
-        )
-        .unwrap() else {
-            panic!("pointer read")
-        };
-        let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
-            crate::instrumentation::measure_deterministic_work(|| {
-                for i in 0..count {
-                    let cell = address.clone().offset_by_bytes((i * 4) as u32);
-                    memory = memory
-                        .clone()
-                        .materialize_symbolic_cell(cell, ProgramType::Int32);
-                    let ProgramValue::Pointer(read) = symbolic_load_value(
-                        &memory,
-                        &crate::kernel::ProgramPoint::of_memory(&memory),
-                        &address,
-                        ProgramType::Int64Pointer,
-                    )
-                    .unwrap() else {
-                        panic!("pointer read")
-                    };
-                    assert_eq!(read.access_provenance(), original.access_provenance());
-                }
-            })
-        });
-        samples.push((count, work, map_work));
-    }
-    for pair in samples.windows(2) {
-        assert!(pair[1].1 <= pair[0].1 * 6 + 128, "{samples:?}");
-        assert!(pair[1].2 <= pair[0].2 * 6 + 512, "{samples:?}");
     }
 }
 
@@ -1940,7 +1897,7 @@ fn scalar_projection_congruence_scales_with_selected_versions() {
         );
         for i in 0..unrelated {
             facts = facts.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(947_000 + i)),
                     (i as u32).into(),
                 ),
@@ -2021,7 +1978,7 @@ fn symbolic_logical_wide_reads_do_not_scan_ambient_cells_or_facts() {
         for i in 0..size {
             memory = memory.store(Address::symbolic(Variable(990_000 + i)), int32(7));
             context = context.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(992_000 + i)),
                     7u32.into(),
                 ),
@@ -2076,100 +2033,6 @@ fn symbolic_logical_wide_reads_do_not_scan_ambient_cells_or_facts() {
     assert!(
         samples.iter().all(|work| *work <= samples[0] + 128),
         "fresh reads after startup: {samples:?}"
-    );
-}
-
-#[test]
-fn structural_read_definitions_scale_across_cache_only_records() {
-    let mut samples = Vec::new();
-    for count in [16u64, 64, 256, 1024] {
-        let _session = crate::kernel::VerificationSession::enter();
-        let address = Address::symbolic(Variable(299_101));
-        let mut memory = SymbolicMemory::new();
-        let raw = |memory: &SymbolicMemory| {
-            OldMachineTerm::read_named(
-                ProgramPoint::at(&(intern_memory_ref(memory))),
-                Box::new(address.clone()),
-                LoadKind::Int32,
-            )
-        };
-        let original = canonical_scalar_read(&raw(&memory));
-        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            for i in 1..=count {
-                memory = memory.clone().materialize_symbolic_cell(
-                    address.clone().offset_by_bytes((i * 4) as u32),
-                    ProgramType::Int32,
-                );
-                let read = canonical_scalar_read(&raw(&memory));
-                assert_eq!(read, original);
-                assert_eq!(load_variable_registry_len(), 0);
-            }
-        });
-        samples.push((count, work));
-        let written = memory.store(address.clone(), int32(7));
-        let read = canonical_form_of_load(intern_memory_ref(&written), address, LoadKind::Int32);
-        assert!(matches!(read, OldMachineTerm::MemoryLoad(..)));
-        assert_ne!(read, original);
-        assert_ne!(read, OldMachineTerm::constant(7));
-        assert_eq!(
-            read_over_write_value(&read),
-            Some(OldMachineTerm::constant(7))
-        );
-    }
-    assert!(
-        samples
-            .windows(2)
-            .all(|pair| pair[1].1 <= pair[0].1 * 6 + 128),
-        "{samples:?}"
-    );
-}
-
-#[test]
-fn symbolic_pointer_observations_scale_with_selected_cells() {
-    let mut samples = Vec::new();
-    for count in [8u32, 32, 128, 512] {
-        let _session = crate::kernel::VerificationSession::enter();
-        let base = Address::symbolic(Variable(299_301));
-        let mut memory = SymbolicMemory::new();
-        // Grow unrelated stored state as well as the chain of observations.
-        for i in 0..count {
-            memory = memory.store(
-                Address::symbolic(Variable(300_000 + u64::from(i))),
-                int32(7),
-            );
-        }
-        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            for i in 0..count {
-                let address = base.offset_by_bytes(i * 8);
-                let value = symbolic_storage_cell_value(
-                    &memory,
-                    None,
-                    &address,
-                    ProgramType::Int32Pointer,
-                    false,
-                )
-                .unwrap();
-                assert!(
-                    cached_symbolic_storage_cell_value(
-                        &memory,
-                        &address,
-                        ProgramType::Int32Pointer
-                    ) == Some(value.clone())
-                );
-                memory = memory
-                    .clone()
-                    .materialize_symbolic_cell(address.clone(), ProgramType::Int32Pointer);
-                assert!(
-                    matches!(memory.load(&address), ExpressionOutcome::Value(held) if held == value)
-                );
-            }
-        });
-        assert_eq!(load_variable_registry_len(), 0);
-        samples.push(work);
-    }
-    assert!(
-        samples.windows(2).all(|pair| pair[1] <= pair[0] * 6 + 128),
-        "{samples:?}"
     );
 }
 

@@ -833,7 +833,10 @@ fn checked_narrowing_identity_readings(
             }
         };
         identities.push(Proposition::condition_is(
-            OldConditionTerm::equal(word(*destination, converted), word(source_type, operand)),
+            StoredConditionTerm::int32_equal(
+                word(*destination, converted),
+                word(source_type, operand),
+            ),
             true,
         ));
     }
@@ -1056,7 +1059,7 @@ fn cast_program_value_to_type_with_integer_origin(
             {
                 if term.uint64_as_const() == Some(0)
                     || assumptions.decide_boolean_operand(
-                        OldConditionTerm::uint64_equal(
+                        StoredConditionTerm::uint64_equal(
                             term.clone(),
                             OldMachineTerm::uint64_constant(0),
                         )
@@ -1318,7 +1321,7 @@ pub(super) fn evaluate_native_expression_paths(
                 .expect("array binding must carry a stack slot")
                 .clone();
             vec![ExpressionPath {
-                outcome: if state.memory.has_block(&pointer.base) {
+                outcome: if state.memory().has_block(&pointer.base) {
                     ExpressionOutcome::Value(ProgramValue::typed_pointer(
                         pointer,
                         if state.locals.is_aggregate_object(name) {
@@ -2099,7 +2102,7 @@ fn evaluate_program_cast_paths(
                     {
                         bits.uint64_as_const() != Some(0)
                             && effective_assumptions.decide_boolean_operand(
-                                OldConditionTerm::uint64_equal(
+                                StoredConditionTerm::uint64_equal(
                                     bits.clone(),
                                     OldMachineTerm::uint64_constant(0),
                                 )
@@ -2270,7 +2273,7 @@ fn evaluate_program_cast_paths(
                         return Ok(value);
                     };
                     if effective_assumptions.decide_boolean_operand(
-                        OldConditionTerm::uint64_equal(
+                        StoredConditionTerm::uint64_equal(
                             bits.clone(),
                             OldMachineTerm::uint64_constant(0),
                         )
@@ -3490,7 +3493,7 @@ fn record_call_output_read(
         };
         comparison
     } else {
-        OldConditionTerm::machine_compare(format, CompareRelation::Equal, read, bits)
+        StoredConditionTerm::machine_compare(format, CompareRelation::Equal, read, bits)
     };
     facts.push(ExecutionPureFact {
         logical_read_equation: true,
@@ -3520,7 +3523,7 @@ fn read_retained_lvalue_paths_without_ranges(
             ..
         }) = state.locals.binding(name)
         && assumptions.has_memory_read_defined_evidence(
-            &state.memory,
+            &state.memory(),
             &state.memory_point(),
             slot,
             *program_type,
@@ -3599,7 +3602,7 @@ fn read_retained_lvalue_paths_without_ranges(
                         } | LocalBinding::UninitializedObject { .. }
                     )
                 ) && let Some(pointer) = state.locals.slot(name)
-                    && state.memory.requires_explicit_scalar_ownership(pointer)
+                    && state.memory().requires_explicit_scalar_ownership(pointer)
                     && !assumptions.should_allow_symbolic_contract_loads()
                     && !local_read_permitted(state, pointer, lvalue.value_type, assumptions)
                 {
@@ -3667,7 +3670,7 @@ fn read_retained_lvalue_paths_without_ranges(
             }
             LValueStorage::Memory { pointer } => {
                 if state
-                    .memory
+                    .memory()
                     .heap
                     .pending_reallocations
                     .values()
@@ -3681,7 +3684,7 @@ fn read_retained_lvalue_paths_without_ranges(
                         obligations,
                     }]);
                 }
-                if state.memory.is_ended_local_address(pointer) {
+                if state.memory().is_ended_local_address(pointer) {
                     return Ok(vec![ExecutionValuePath {
                         outcome: ExpressionOutcome::UndefinedBehavior(
                             UndefinedBehavior::InvalidMemory,
@@ -3691,7 +3694,7 @@ fn read_retained_lvalue_paths_without_ranges(
                     }]);
                 }
                 if state
-                    .memory
+                    .memory()
                     .is_deallocated_heap_address(pointer, assumptions)
                 {
                     return Ok(vec![ExecutionValuePath {
@@ -3714,7 +3717,7 @@ fn read_retained_lvalue_paths_without_ranges(
                 )
                 .or_else(|| {
                     (!SpecificationAccessScope::is_active())
-                        .then(|| effective_type_refusal(&state.memory, pointer, &lvalue))
+                        .then(|| effective_type_refusal(&state.memory(), pointer, &lvalue))
                         .flatten()
                 }) {
                     return Ok(vec![ExecutionValuePath {
@@ -3724,7 +3727,7 @@ fn read_retained_lvalue_paths_without_ranges(
                     }]);
                 }
                 let is_external = is_external_memory_pointer(pointer)
-                    || state.memory.requires_explicit_scalar_ownership(pointer)
+                    || state.memory().requires_explicit_scalar_ownership(pointer)
                     || lvalue.provenance.as_ref().is_some_and(|origin| {
                         !effective_assumptions.provenance_equal(origin, &pointer.object_identity())
                             || !lvalue.bounds_known() && lvalue.bounds_owner().is_some()
@@ -3799,7 +3802,7 @@ fn read_retained_lvalue_paths_without_ranges(
                     let resolved =
                         resolve_local_pointer_alias(state, pointer, &effective_assumptions);
                     if !resolved.base.is_local_block()
-                        || !state.memory.access_in_bounds(&resolved, 1)
+                        || !state.memory().access_in_bounds(&resolved, 1)
                     {
                         return Ok(vec![ExecutionValuePath {
                             outcome: ExpressionOutcome::UndefinedBehavior(
@@ -3809,7 +3812,7 @@ fn read_retained_lvalue_paths_without_ranges(
                             obligations,
                         }]);
                     }
-                    if let Some(byte) = state.memory.heap.initialized.partial_byte(&resolved) {
+                    if let Some(byte) = state.memory().heap.initialized.partial_byte(&resolved) {
                         let outcome = if byte.mask & mask != mask {
                             ExpressionOutcome::UndefinedBehavior(
                                 UndefinedBehavior::UninitializedRead,
@@ -3969,7 +3972,7 @@ fn read_retained_lvalue_paths_without_ranges(
                                 ExecutionPureFact::certified(Proposition::MemoryReadDefined {
                                     point: state.memory_point(),
                                     at,
-                                    memory: state.memory.clone(),
+                                    memory: state.memory().clone(),
                                     pointer: pointer.clone(),
                                     value_type: lvalue.value_type,
                                 });
@@ -3981,7 +3984,7 @@ fn read_retained_lvalue_paths_without_ranges(
                                 crate::kernel::source_access::ReferenceObservationSource::new(
                                     source.clone(),
                                     pointer.clone(),
-                                    &state.memory,
+                                    &state.memory(),
                                     at,
                                     lvalue.value_type,
                                 );
@@ -4594,7 +4597,7 @@ pub(in crate::kernel) fn program_truthiness_paths(
             }
         }
         ProgramValue::Int8(bits) => {
-            let is_zero = OldConditionTerm::equal(bits, OldMachineTerm::constant(0));
+            let is_zero = StoredConditionTerm::int32_equal(bits, OldMachineTerm::constant(0));
             match decide_stored_with_facts(assumptions, &facts, &is_zero) {
                 Some(true) => vec![TruthinessPath {
                     is_true: false,
@@ -4635,7 +4638,7 @@ pub(in crate::kernel) fn program_truthiness_paths(
         | ProgramValue::UInt8(bits)
         | ProgramValue::UInt16(bits)
         | ProgramValue::UInt32(bits) => {
-            let is_zero = OldConditionTerm::equal(bits, OldMachineTerm::constant(0));
+            let is_zero = StoredConditionTerm::int32_equal(bits, OldMachineTerm::constant(0));
             match decide_stored_with_facts(assumptions, &facts, &is_zero) {
                 Some(true) => vec![TruthinessPath {
                     is_true: false,
@@ -4672,7 +4675,7 @@ pub(in crate::kernel) fn program_truthiness_paths(
             }
         }
         ProgramValue::Int64(bits) => {
-            let is_zero = OldConditionTerm::int64_equal(bits, OldMachineTerm::int64_constant(0));
+            let is_zero = StoredConditionTerm::int64_equal(bits, OldMachineTerm::int64_constant(0));
             match decide_stored_with_facts(assumptions, &facts, &is_zero) {
                 Some(is_zero) => vec![TruthinessPath {
                     is_true: !is_zero,
@@ -4702,7 +4705,8 @@ pub(in crate::kernel) fn program_truthiness_paths(
             }
         }
         ProgramValue::UInt64(bits) => {
-            let is_zero = OldConditionTerm::uint64_equal(bits, OldMachineTerm::uint64_constant(0));
+            let is_zero =
+                StoredConditionTerm::uint64_equal(bits, OldMachineTerm::uint64_constant(0));
             match decide_stored_with_facts(assumptions, &facts, &is_zero) {
                 Some(is_zero) => vec![TruthinessPath {
                     is_true: !is_zero,
@@ -5006,7 +5010,7 @@ mod pointer_integer_tests {
         );
         let variable = OldMachineTerm::Variable(Variable(991_003));
         let context = context.assume_condition_field(
-            OldConditionTerm::uint64_equal(
+            StoredConditionTerm::uint64_equal(
                 variable.clone(),
                 program_value_bitvector_term(&member_word).unwrap(),
             ),
@@ -5147,7 +5151,7 @@ mod packed_word_contract_tests {
     fn complete_word_narrowing_uses_its_numeric_equality() {
         let bits = OldMachineTerm::Variable(Variable(997_020));
         let context = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::uint64_equal(bits.clone(), OldMachineTerm::uint64_constant(41)),
+            StoredConditionTerm::uint64_equal(bits.clone(), OldMachineTerm::uint64_constant(41)),
             true,
         );
         let word = ProgramValue::UInt64(bits).complete_word(Address::symbolic(Variable(997_021)));
@@ -5157,7 +5161,8 @@ mod packed_word_contract_tests {
         let term = crate::kernel::spec::program_value_bitvector_term(&narrowed).unwrap();
         assert_eq!(
             context.decide_boolean_operand(
-                OldConditionTerm::equal(term, OldMachineTerm::constant(41)).producer_view()
+                StoredConditionTerm::int32_equal(term, OldMachineTerm::constant(41))
+                    .producer_view()
             ),
             Some(true)
         );

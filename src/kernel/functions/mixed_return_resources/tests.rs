@@ -2547,7 +2547,7 @@ fn cached_composite_expansion_reuses_symbolic_endpoint_fragments() {
     let pointer = Address::symbolic(Variable(9_831_200));
     let end = OldMachineTerm::Variable(Variable(9_831_201));
     let facts = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::signed_less_than(2u32.into(), end.clone()),
+        StoredConditionTerm::signed_less_than(2u32.into(), end.clone()),
         true,
     );
     let owned = |start, end| {

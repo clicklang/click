@@ -21,7 +21,7 @@ fn checked_attachment_is_flat_beside_unrelated_equality_history() {
             let mut facts = initial.clone();
             for i in 0..size {
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(Variable(868_000 + i)),
                         OldMachineTerm::Variable(Variable(868_001 + i)),
                     ),
@@ -314,7 +314,7 @@ fn first_memory_occurrence_on_a_sibling_uses_closed_equality_state() {
         for i in 0..size {
             for (context, prefix) in [(&mut parent, 865_000), (&mut sibling, 866_000)] {
                 *context = context.clone().assume_condition_field(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(Variable(prefix + i)),
                         OldMachineTerm::Variable(Variable(prefix + i + 1)),
                     ),
@@ -642,7 +642,7 @@ fn interval_selection_is_indexed_beside_same_class_non_suppliers() {
     let alias = Address::symbolic(Variable(895_031));
     let facts = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::Variable(Variable(895_032)),
                 OldMachineTerm::Variable(Variable(895_033)),
             ),
@@ -765,11 +765,11 @@ fn symbolic_write_permission_does_not_search_views() {
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(1u32.into(), i.clone()),
+            StoredConditionTerm::signed_less_equal(1u32.into(), i.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(i.clone(), n.clone()),
+            StoredConditionTerm::signed_less_than(i.clone(), n.clone()),
             true,
         );
     let query = base.offset_by_elements(i, 1);
@@ -820,11 +820,11 @@ fn symbolic_partition_read_start_is_indexed_without_searching_other_ranges() {
     let facts = empty
         .clone()
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(0u32.into(), i.clone()),
+            StoredConditionTerm::signed_less_equal(0u32.into(), i.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(i.clone(), split.clone()),
+            StoredConditionTerm::signed_less_than(i.clone(), split.clone()),
             true,
         );
     let query = base.offset_by_elements(i, 1);
@@ -1062,11 +1062,11 @@ fn symbolic_fragment_support_follows_indexed_endpoint_successors() {
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_greater_equal(i.clone(), 0u32.into()),
+            StoredConditionTerm::signed_greater_equal(i.clone(), 0u32.into()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(i.clone(), n.clone()),
+            StoredConditionTerm::signed_less_than(i.clone(), n.clone()),
             true,
         );
     let own = |start, end| ResourceFact::own_memory(MemoryRange::new(p.clone(), start, end));
@@ -1130,19 +1130,19 @@ fn ordered_symbolic_subrange_selects_its_retained_residual_without_scanning() {
     let next_j = OldMachineTerm::add(j.clone(), 1u32.into());
     let facts = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_greater_equal(i.clone(), 0u32.into()),
+            StoredConditionTerm::signed_greater_equal(i.clone(), 0u32.into()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_greater_equal(j.clone(), 0u32.into()),
+            StoredConditionTerm::signed_greater_equal(j.clone(), 0u32.into()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(i.clone(), j.clone()),
+            StoredConditionTerm::signed_less_than(i.clone(), j.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(j.clone(), n.clone()),
+            StoredConditionTerm::signed_less_than(j.clone(), n.clone()),
             true,
         );
     let own = |start, end| ResourceFact::own_memory(MemoryRange::new(p.clone(), start, end));
@@ -1211,7 +1211,7 @@ fn constant_memory_miss_ignores_unrelated_zero_bound_neighbors() {
         let mut facts = PureFactContext::new();
         for k in 0..size {
             facts = facts.assume_condition_field(
-                OldConditionTerm::signed_greater_equal(
+                StoredConditionTerm::signed_greater_equal(
                     OldMachineTerm::Variable(Variable(980_001 + u64::from(k))),
                     0u32.into(),
                 ),
@@ -1393,11 +1393,11 @@ fn captured_interior_pointer_reads_keep_owned_bounds_and_opaque_base_identity() 
     let bounds = empty
         .clone()
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(0u32.into(), i.clone()),
+            StoredConditionTerm::signed_less_equal(0u32.into(), i.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(i.clone(), n.clone()),
+            StoredConditionTerm::signed_less_than(i.clone(), n.clone()),
             true,
         );
     let relation =
@@ -1501,10 +1501,10 @@ fn captured_interior_address_selects_its_base_beside_same_block_owners() {
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(0u32.into(), i.clone()),
+            StoredConditionTerm::signed_less_equal(0u32.into(), i.clone()),
             true,
         )
-        .assume_condition_field(OldConditionTerm::signed_less_than(i, n.clone()), true);
+        .assume_condition_field(StoredConditionTerm::signed_less_than(i, n.clone()), true);
     let range = MemoryRange::new(base, 0u32.into(), n);
     let mut samples = Vec::new();
     for size in [16u64, 64, 256, 1024] {

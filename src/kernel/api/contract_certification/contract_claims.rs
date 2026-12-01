@@ -497,13 +497,13 @@ pub fn program_function_outcomes_definitionally_equal(
                 left_state.resources(),
                 right_state.resources(),
                 function.composite_resource_definitions(),
-                left_state.memory(),
+                &left_state.program_point(),
                 assumptions,
             ) || resource_context_definitionally_contains(
                 right_state.resources(),
                 left_state.resources(),
                 function.composite_resource_definitions(),
-                left_state.memory(),
+                &left_state.program_point(),
                 assumptions,
             ) || resource_contexts_definitionally_equal(
                 function,
@@ -909,7 +909,7 @@ mod range_list_equality_graph_tests {
         let left = range(sum(load(&before, a.clone())));
         let right = range(sum(load(&before, b.clone())));
         let later = range(sum(load(&after, b.clone())));
-        let premise = OldConditionTerm::equal(a, b);
+        let premise = StoredConditionTerm::int32_equal(a, b);
         let parent = PureFactContext::new();
         let branch = parent.clone().assume_condition_field(premise.clone(), true);
         let matches = |context: &PureFactContext, right: &MemoryRange| {
@@ -1895,7 +1895,7 @@ fn function_claim_holds_on_prepared_path(
                                     required_resources,
                                     required,
                                     function.composite_resource_definitions(),
-                                    entry_state.memory(),
+                                    &entry_state.program_point(),
                                     assumptions,
                                 )
                             }
@@ -3198,7 +3198,7 @@ mod checked_proposition_index_tests {
         // must not make an entry-dependent resource term evaluable during
         // certification setup.
         let body_fact = Proposition::condition_is(
-            OldConditionTerm::signed_less_than(
+            StoredConditionTerm::signed_less_than(
                 OldMachineTerm::Variable(Variable(93_001)),
                 OldMachineTerm::constant(8),
             ),
@@ -3468,7 +3468,7 @@ mod claim_requirement_tests {
     #[test]
     fn claim_identity_requires_its_evaluation_obligations_in_this_context() {
         let domain = Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::Variable(Variable(991_001)),
                 OldMachineTerm::constant(1),
             ),

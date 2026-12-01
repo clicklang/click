@@ -74,7 +74,7 @@ fn publication_in_one_branch_keeps_sibling_input_pairing() {
         };
         let equality = |left: u64, right: u64| {
             if scaled {
-                OldConditionTerm::equal(scalar(left), scalar(right))
+                StoredConditionTerm::int32_equal(scalar(left), scalar(right))
             } else {
                 OldConditionTerm::address_offset_equal(
                     at(left).offset.clone(),
@@ -562,7 +562,7 @@ fn logical_pointer_reads_reach_resource_index_without_equality_warmup() {
 fn interval_candidates_ignore_unrelated_scalar_equalities() {
     let base = Address::symbolic(Variable(895_000));
     let facts = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::equal(
+        StoredConditionTerm::int32_equal(
             OldMachineTerm::Variable(Variable(895_001)),
             OldMachineTerm::Variable(Variable(895_002)),
         ),
@@ -763,11 +763,11 @@ fn sole_symbolic_write_owner_preserves_bounds_authority_and_forks() {
     let bounds = empty
         .clone()
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(1u32.into(), i.clone()),
+            StoredConditionTerm::signed_less_equal(1u32.into(), i.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(i.clone(), n.clone()),
+            StoredConditionTerm::signed_less_than(i.clone(), n.clone()),
             true,
         );
     let facts = bounds.clone().assume_condition_field(
@@ -1097,7 +1097,7 @@ fn symbolic_owned_suffix_start_checks_bounds_and_retained_authority() {
     let split = OldMachineTerm::Variable(Variable(989_001));
     let empty = PureFactContext::new();
     let facts = empty.clone().assume_condition_field(
-        OldConditionTerm::uint64_less_than(split.clone(), OldMachineTerm::uint64_constant(32)),
+        StoredConditionTerm::uint64_less_than(split.clone(), OldMachineTerm::uint64_constant(32)),
         true,
     );
     let prefix = MemoryRange::new_wide(
@@ -1471,9 +1471,9 @@ fn ownership_queries_preserve_authority_checks_and_branches(symbolic: bool) {
             };
             let less = |a, b| {
                 if native {
-                    OldConditionTerm::uint64_less_than(a, b)
+                    StoredConditionTerm::uint64_less_than(a, b)
                 } else {
-                    OldConditionTerm::signed_less_than(a, b)
+                    StoredConditionTerm::signed_less_than(a, b)
                 }
             };
             let range = |a, b| {

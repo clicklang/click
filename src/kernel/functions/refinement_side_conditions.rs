@@ -728,11 +728,12 @@ pub(super) fn spec_reads_current_parameter(
         | SpecNode::Proposition(SpecProposition::MemoryLoadable { point: memory, .. })
         | SpecNode::Proposition(SpecProposition::ResourceViewable { point: memory, .. })
         | SpecNode::PredicateArgument(SpecPredicateArgument::ArrayRef { point: memory, .. })
-        | SpecNode::Argument(SpecPureFunctionArgument::ArrayRef { point: memory, .. })
-            if matches!(memory, SpecPoint::FunctionEntry | SpecPoint::At(_)) =>
-        {
-            Visit::Skip
-        }
+        | SpecNode::Argument(SpecPureFunctionArgument::ArrayRef {
+            point: Some(memory),
+            ..
+        }) if matches!(memory, SpecPoint::FunctionEntry | SpecPoint::At(_)) => Visit::Skip,
+        // An array read at no state reads nothing the parameter could name.
+        SpecNode::Argument(SpecPureFunctionArgument::ArrayRef { point: None, .. }) => Visit::Skip,
         _ => Visit::Descend,
     })
 }
@@ -1331,8 +1332,8 @@ pub(super) fn aggregate_parameter_copy_changed(
     };
     let end = i64::from(layout.size_bytes());
     entry_state
-        .memory
-        .differing_cell_pointers(&exit_state.memory)
+        .memory()
+        .differing_cell_pointers(&exit_state.memory())
         .into_iter()
         .any(|pointer| {
             pointer.base == slot.base

@@ -313,7 +313,7 @@ impl PureFactContext {
     pub(crate) fn decide(&self, condition: &OldConditionTerm) -> Option<bool> {
         let result = crate::instrumentation::with_decision_fuel(
             crate::instrumentation::DECISION_FUEL_LIMIT,
-            || self.decide_unrecorded(condition),
+            || self.decide_unrecorded(BooleanOperandView::Native(condition)),
         );
         if let Some(value) = result
             && implicit_consulted_premises_capturing()
@@ -326,7 +326,7 @@ impl PureFactContext {
         result
     }
 
-    pub(super) fn decide_unrecorded(&self, condition: &OldConditionTerm) -> Option<bool> {
+    pub(super) fn decide_unrecorded(&self, condition: BooleanOperandView<'_>) -> Option<bool> {
         if solve_reasoning_interrupted() {
             return None;
         }
@@ -334,16 +334,19 @@ impl PureFactContext {
         // these facts, including a fact it showed implied and so was never
         // added (`docs/internals/verification-efficiency.md`). Only a graph already built
         // is read, so a context that withdrew a fact does not rebuild one.
-        if let Some(value) = self
-            .difference_graph
-            .built()
-            .and_then(|graph| graph.decide(condition))
+        if let Some(graph) = self.difference_graph.built()
+            && let Some(value) = match condition {
+                BooleanOperandView::Native(written) => graph.decide(written),
+                BooleanOperandView::Shared(_) => graph.decide_stored(&condition.stored_field()),
+            }
         {
             return Some(value);
         }
-        self.memoized_condition_decision(ConditionDecisionKey::Written(condition.clone()), || {
-            self.decide_inner(condition)
-        })
+        let written = condition.native();
+        self.memoized_condition_decision(
+            ConditionDecisionKey::Written(written.as_ref().clone()),
+            || self.decide_inner(&written),
+        )
     }
 
     fn memoized_condition_decision(
@@ -511,7 +514,7 @@ impl PureFactContext {
         // Other reductions retain the legacy simplifier's later rule position.
         if let Some(value) = self
             .shared_word_checking_form(condition.into())
-            .and_then(|read| read.try_old_form()?.reflexive_value())
+            .and_then(|read| read.producer_view().reflexive_machine_comparison())
         {
             return Some(value);
         }
@@ -704,8 +707,8 @@ impl PureFactContext {
                 if let Some(literal) = simplified.operand_view().constant() {
                     return Some(literal);
                 }
-                if let Some(simplified) = simplified.try_old_form()
-                    && simplified != condition
+                if !simplified.matches_written_condition(condition)
+                    && let Some(simplified) = simplified.try_old_form()
                 {
                     return simplified
                         .reflexive_value()
@@ -1080,6 +1083,9 @@ impl PureFactContext {
                     // The word32 simplifier checks the reduced order once. Restarting
                     // the whole decision pipeline would also apply mask-range rules
                     // to constants introduced by substitution.
+                    if let Some(value) = normalized.reflexive_machine_comparison() {
+                        return Some(value);
+                    }
                     return comparison::closed_condition_value(normalized)
                         .or_else(|| self.condition_facts.stored_value(&read))
                         .or_else(|| self.decide_from_order_facts(normalized));
@@ -1103,12 +1109,19 @@ impl PureFactContext {
             return self.decide(view.native_leaf()?);
         };
         let is_integer = view.is_integer_comparison();
-        if !is_integer && !view.is_bool_value_form() {
+        let is_overflow = matches!(
+            root.node(),
+            crate::kernel::KernelTermNode::BoolOverflow { .. }
+        );
+        if !is_integer && !is_overflow && !view.is_bool_value_form() {
             return self.decide(&view.native());
         }
         let result = crate::instrumentation::with_decision_fuel(
             crate::instrumentation::DECISION_FUEL_LIMIT,
             || {
+                if is_overflow {
+                    return self.decide_unrecorded(view);
+                }
                 if solve_reasoning_interrupted() {
                     return None;
                 }
@@ -1656,106 +1669,25 @@ impl PureFactContext {
                     relation: CompareRelation::Equal,
                     left,
                     right,
-                } => self.condition_facts.stored_value(&OldConditionTerm::equal(
-                    right.as_ref().clone(),
-                    left.as_ref().clone(),
-                )),
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left,
-                    right,
                 } => self
                     .condition_facts
-                    .stored_value(&OldConditionTerm::signed_greater_than(
-                        right.as_ref().clone(),
-                        left.as_ref().clone(),
-                    ))
-                    .or_else(|| {
-                        self.condition_facts
-                            .stored_value(&OldConditionTerm::signed_greater_equal(
-                                left.as_ref().clone(),
-                                right.as_ref().clone(),
-                            ))
-                            .map(|value| !value)
-                    }),
+                    .signed_word_comparison_fact(CompareRelation::Equal, right, left)
+                    .map(|(_, value)| value),
                 OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left,
-                    right,
-                } => self
-                    .condition_facts
-                    .stored_value(&OldConditionTerm::signed_greater_equal(
-                        right.as_ref().clone(),
-                        left.as_ref().clone(),
-                    ))
-                    .or_else(|| {
-                        self.condition_facts
-                            .stored_value(&OldConditionTerm::signed_greater_than(
-                                left.as_ref().clone(),
-                                right.as_ref().clone(),
-                            ))
-                            .map(|value| !value)
-                    }),
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterThan,
-                    left,
-                    right,
-                } => self
-                    .condition_facts
-                    .stored_value(&OldConditionTerm::signed_less_than(
-                        right.as_ref().clone(),
-                        left.as_ref().clone(),
-                    ))
-                    .or_else(|| {
-                        self.condition_facts
-                            .stored_value(&OldConditionTerm::signed_less_equal(
-                                left.as_ref().clone(),
-                                right.as_ref().clone(),
-                            ))
-                            .map(|value| !value)
-                    }),
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterEqual,
-                    left,
-                    right,
-                } => self
-                    .condition_facts
-                    .stored_value(&OldConditionTerm::signed_less_equal(
-                        right.as_ref().clone(),
-                        left.as_ref().clone(),
-                    ))
-                    .or_else(|| {
-                        self.condition_facts
-                            .stored_value(&OldConditionTerm::signed_less_than(
-                                left.as_ref().clone(),
-                                right.as_ref().clone(),
-                            ))
-                            .map(|value| !value)
-                    }),
-                // A `uint32` order's mirrored spelling, and its converse.
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::UInt32,
-                    relation:
-                        relation @ (crate::kernel::CompareRelation::LessThan
-                        | crate::kernel::CompareRelation::LessEqual
-                        | crate::kernel::CompareRelation::GreaterThan
-                        | crate::kernel::CompareRelation::GreaterEqual),
+                    format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
+                    relation,
                     left,
                     right,
                 } => {
-                    let spelled = |relation: CompareRelation,
-                                   left: &OldMachineTerm,
-                                   right: &OldMachineTerm| {
-                        self.condition_facts.get(&OldConditionTerm::Compare {
-                            format: MachineIntegerType::UInt32,
-                            relation,
-                            left: Box::new(left.clone()),
-                            right: Box::new(right.clone()),
-                        })
+                    let spelled = |relation, left: &OldMachineTerm, right: &OldMachineTerm| {
+                        if *format == MachineIntegerType::Int32 {
+                            self.condition_facts
+                                .signed_word_comparison_fact(relation, left, right)
+                        } else {
+                            self.condition_facts
+                                .written_comparison_fact(*format, relation, left, right)
+                        }
+                        .map(|(_, value)| value)
                     };
                     let (mirrored, converse) = match relation {
                         CompareRelation::LessThan => {
@@ -1773,7 +1705,6 @@ impl PureFactContext {
                         CompareRelation::Equal => return None,
                     };
                     spelled(mirrored, right, left)
-                        .copied()
                         .or_else(|| spelled(converse, left, right).map(|value| !value))
                 }
                 _ => None,
@@ -3181,18 +3112,18 @@ mod shared_order_pipeline_tests {
         let x = OldMachineTerm::Variable(Variable(997691));
         let y = OldMachineTerm::Variable(Variable(997692));
         let sum = OldMachineTerm::logical_machine_binary(ty, Op::Add, x.clone(), 1u32.into());
-        let native = OldConditionTerm::signed_less_equal(0u32.into(), sum.clone());
+        let native = StoredConditionTerm::signed_less_equal(0u32.into(), sum.clone());
         let shared = crate::kernel::machine_integer::comparison::retained_arithmetic_comparison(
             native.old_form(),
         )
         .unwrap();
         let facts = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(0u32.into(), x.clone()),
+                StoredConditionTerm::signed_less_equal(0u32.into(), x.clone()),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(x.clone(), 2u32.into()),
+                StoredConditionTerm::signed_less_equal(x.clone(), 2u32.into()),
                 true,
             );
         assert_eq!(
@@ -3205,7 +3136,7 @@ mod shared_order_pipeline_tests {
             "{shared:?}"
         );
         let difference = OldMachineTerm::logical_machine_binary(ty, Op::Subtract, x, y.clone());
-        let native = OldConditionTerm::equal(y, difference);
+        let native = StoredConditionTerm::int32_equal(y, difference);
         let shared = crate::kernel::machine_integer::comparison::retained_arithmetic_comparison(
             native.old_form(),
         )
@@ -3216,7 +3147,7 @@ mod shared_order_pipeline_tests {
         assert!(empty.stored_condition_matches(&shared, native.producer_view()));
         assert!(!empty.stored_condition_matches(
             &shared,
-            OldConditionTerm::equal(0u32.into(), 1u32.into()).producer_view()
+            StoredConditionTerm::int32_equal(0u32.into(), 1u32.into()).producer_view()
         ));
         assert_eq!(
             crate::kernel::KernelTermExport::machine_export_count(),
@@ -3239,8 +3170,10 @@ mod shared_order_pipeline_tests {
         for value in [None, Some(0u32), Some(1), Some(7), Some(u32::MAX)] {
             let facts = match value {
                 None => PureFactContext::new(),
-                Some(value) => PureFactContext::new()
-                    .assume_condition_field(OldConditionTerm::equal(x.clone(), value.into()), true),
+                Some(value) => PureFactContext::new().assume_condition_field(
+                    StoredConditionTerm::int32_equal(x.clone(), value.into()),
+                    true,
+                ),
             };
             for term in &terms {
                 for right in [x.clone(), y.clone(), 0u32.into(), 1u32.into(), 7u32.into()] {
@@ -3372,8 +3305,8 @@ mod shared_order_pipeline_tests {
         let y = OldMachineTerm::Variable(Variable(997602));
         let z = OldMachineTerm::Variable(Variable(997603));
         let facts = PureFactContext::new()
-            .assume_condition_field(OldConditionTerm::equal(x.clone(), z.clone()), true)
-            .assume_condition_field(OldConditionTerm::equal(z, 1u32.into()), true);
+            .assume_condition_field(StoredConditionTerm::int32_equal(x.clone(), z.clone()), true)
+            .assume_condition_field(StoredConditionTerm::int32_equal(z, 1u32.into()), true);
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
             for op in [Op::Add, Op::Multiply, Op::BitwiseAnd] {
                 let term = OldMachineTerm::logical_machine_binary(format, op, x.clone(), y.clone());
@@ -3383,7 +3316,7 @@ mod shared_order_pipeline_tests {
                 for bound in [0, 1, 7] {
                     let bound = OldMachineTerm::constant(bound);
                     for relation in [CompareRelation::LessThan, CompareRelation::LessEqual] {
-                        let native = OldConditionTerm::machine_compare(
+                        let native = StoredConditionTerm::machine_compare(
                             format,
                             relation,
                             term.clone(),
@@ -3661,14 +3594,14 @@ mod shared_equality_dispatch_tests {
                     }
                     13 => {
                         sources.push(Proposition::condition_is(
-                            OldConditionTerm::signed_greater_equal(
+                            StoredConditionTerm::signed_greater_equal(
                                 OldMachineTerm::Variable(Variable(981001)),
                                 OldMachineTerm::constant(3),
                             ),
                             true,
                         ));
                         sources.push(Proposition::condition_is(
-                            OldConditionTerm::signed_less_equal(
+                            StoredConditionTerm::signed_less_equal(
                                 OldMachineTerm::Variable(Variable(981001)),
                                 OldMachineTerm::constant(5),
                             ),
@@ -3676,7 +3609,7 @@ mod shared_equality_dispatch_tests {
                         ));
                         for value in [3, 4] {
                             sources.push(Proposition::condition_is(
-                                OldConditionTerm::equal(
+                                StoredConditionTerm::int32_equal(
                                     OldMachineTerm::Variable(Variable(981001)),
                                     OldMachineTerm::constant(value),
                                 ),
@@ -3717,7 +3650,7 @@ mod shared_equality_dispatch_tests {
                 // Export only after checking the fresh shared input. A native
                 // first run would populate the compatibility cache and hide
                 // a conversion in the shared decision route.
-                let native = OldConditionTerm::machine_compare(
+                let native = StoredConditionTerm::machine_compare(
                     ty,
                     CompareRelation::Equal,
                     KernelTermExport::machine(&left).unwrap(),
@@ -3782,7 +3715,7 @@ mod shared_equality_dispatch_tests {
                 assert_eq!(empty.decide_boolean_operand(goal.producer_view()), None);
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
                 if width != 0 || truth {
-                    let native = OldConditionTerm::equal(
+                    let native = StoredConditionTerm::int32_equal(
                         KernelTermExport::machine(&product).unwrap(),
                         KernelTermExport::machine(&z).unwrap(),
                     );
@@ -3809,7 +3742,7 @@ mod intrinsic_context_tests {
     #[test]
     fn intrinsic_queries_never_inherit_context_hypotheses() {
         let _session = crate::kernel::VerificationSession::enter();
-        let goal = OldConditionTerm::equal(
+        let goal = StoredConditionTerm::int32_equal(
             OldMachineTerm::Variable(Variable(986001)),
             OldMachineTerm::Variable(Variable(986002)),
         );
@@ -3976,7 +3909,7 @@ mod wide_observation_tag_regression {
             )
         };
         let source =
-            Proposition::condition_is(OldConditionTerm::uint64_equal(x.clone(), tagged), true);
+            Proposition::condition_is(StoredConditionTerm::uint64_equal(x.clone(), tagged), true);
         let parent = PureFactContext::new();
         let branch = parent.clone().assume_proposition(source.clone());
         let goal = crate::kernel::IntegerComparisonOperator::Equal
@@ -4066,34 +3999,34 @@ mod shared_offset_evidence_tests {
         let a = OldMachineTerm::add(x.clone(), z.clone());
         let b = OldMachineTerm::add(y.clone(), z);
         let cases = [
-            vec![(OldConditionTerm::equal(a.clone(), b.clone()), true)],
+            vec![(StoredConditionTerm::int32_equal(a.clone(), b.clone()), true)],
             vec![
                 (
-                    OldConditionTerm::equal(x.clone(), OldMachineTerm::constant(3)),
+                    StoredConditionTerm::int32_equal(x.clone(), OldMachineTerm::constant(3)),
                     true,
                 ),
                 (
-                    OldConditionTerm::equal(y.clone(), OldMachineTerm::constant(3)),
+                    StoredConditionTerm::int32_equal(y.clone(), OldMachineTerm::constant(3)),
                     true,
                 ),
             ],
             vec![
                 (
-                    OldConditionTerm::signed_less_equal(x.clone(), y.clone()),
+                    StoredConditionTerm::signed_less_equal(x.clone(), y.clone()),
                     true,
                 ),
                 (
-                    OldConditionTerm::signed_less_than(x.clone(), y.clone()),
+                    StoredConditionTerm::signed_less_than(x.clone(), y.clone()),
                     false,
                 ),
             ],
             vec![
                 (
-                    OldConditionTerm::signed_greater_equal(x.clone(), y.clone()),
+                    StoredConditionTerm::signed_greater_equal(x.clone(), y.clone()),
                     true,
                 ),
                 (
-                    OldConditionTerm::signed_greater_than(x.clone(), y.clone()),
+                    StoredConditionTerm::signed_greater_than(x.clone(), y.clone()),
                     false,
                 ),
             ],
@@ -4209,7 +4142,7 @@ fn float_conversion_checker_rebuild_matches_constant_evaluation() {
     let empty = PureFactContext::new();
     assert_eq!(empty.simplify_bitvector_under_assumptions(&term), term);
     let facts = empty.assume_condition_field(
-        OldConditionTerm::equal(variable, OldMachineTerm::constant(1)),
+        StoredConditionTerm::int32_equal(variable, OldMachineTerm::constant(1)),
         true,
     );
     assert_eq!(

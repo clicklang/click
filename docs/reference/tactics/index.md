@@ -114,12 +114,10 @@ when the default misses or when a proof must not search.
   supplies numeric addresses without transferring object identity or bounds.
 - **Case splits: `if`, `cases`, `match`, `branch`.** `if P` splits on any
   proposition. `cases` checks that its written alternatives cover the path.
-  `match` splits on constructors and `branch` follows a C `if`. Tactics written
-  after a proof `if`, `cases` or `match` are checked once: the arms rejoin,
-  keeping the facts every arm proved, or the split is refused. An arm that
-  reaches function exit is a finished path, like each `return` of the C: the
-  implicit closer that ends the proof closes its remaining goals on that
-  path, so a split that ends a proof finishes each arm on its own.
+  `match` splits on constructors and `branch` follows a C `if`. In execution
+  proofs, proof `if` and `match` use `ensuring` to establish a shared
+  continuation. With a bare split each live arm finishes its own path.
+  `cases` can rejoin through a common execution state and facts.
 
 ## Automation and search
 
@@ -754,13 +752,11 @@ would there, quantified facts over memory included: both arms proving
 `forall k < 2u64 { tmp[k] != 0u8 }` export it
 (`mdtests/a_branch_interface_exports_a_quantified_fact_over_a_local_array.md`).
 
-An arm may split its path with a proof `if`. One that ends the arm rejoins its
-cases where they end, keeping what both establish, and the join checks the
-interface on that rejoined arm; neither case runs to the function exit. One
-earlier in the arm rejoins before the rest of it, as at the top level
-(`mdtests/a_proof_if_inside_a_branch_arm_rejoins_at_the_join.md`). A fact only
-one case proves does not survive that rejoin, so it cannot be exported
-(`mdtests/a_proof_if_inside_a_branch_arm_keeps_only_what_both_cases_establish.md`).
+An arm may split its path with a proof `if ... ensuring`. Each case proves
+its interface, and the cases rejoin before the containing arm reaches its
+C continuation. The `branch` checks its own interface on the joined arm
+(`mdtests/a_proof_if_inside_a_branch_arm_rejoins_at_the_join.md`).
+
 
 **Failure, checking, and tools:**
 
@@ -2959,34 +2955,24 @@ simple work or expandable automation from its body.
 
 **Form:** `if P [ensuring { ... } then] { ... } else { ... }`
 
-**Core.** Split pure reasoning into contexts containing `P` and `not P`, then
-require both to prove the same goal. At an execution frontier, straight-line
-arms that end at the same point in the same state rejoin: the proof
-continues once from that state, with the facts both arms established.
+**Core.** Split reasoning into contexts containing `P` and `not P`.
+In a proposition proof, both arms prove the focused goal. In an execution
+proof, the header determines what the arms owe.
 
-The arms may reason, run the same C statements, and unfold and refold resources.
-The case facts and anything only one arm proved do not survive the join. With
-`ensuring { fact ...; owns ...; views ...; } then`, the arms must rejoin through
-that interface, as the arms of a `branch ensuring` do. Every live arm must
-establish each interface fact and hold each interface resource. If an arm
-establishes `false` without executing C, it can end with `close()`. A sole
-surviving arm keeps its concrete state after the interface check.
+- With `ensuring { ... } then`, each live arm proves the interface and
+  reaches a common program point. Click checks the continuation once.
+  `ensuring {} then` requests a join without exporting assertions.
+- A bare proof `if` requires each live arm to finish the enclosing proof.
+  In a function proof each arm reaches function exit and closes the claims.
+  In `maintain` each arm reaches its own loop boundary.
+  Write the remaining tactics inside the arms
+  (`mdtests/proof_if_one_arm_returns_and_the_other_continues.md`).
 
-`owns name: resource(...);` names an instance that carries fields: each arm
-supplies the instance it has bound to `name`, the join gives `name` a fresh
-model, and the interface's `fact` entries, checked against each arm's own model,
-are all the proof knows about the fresh one. What follows the `if` is checked
-once.
-
-Without `ensuring`, two arms that are both still live and end in different
-states or at different points are refused when tactics follow the `if`
-(`mdtests/proof_if_arms_must_rejoin.md`); when one arm reaches function exit,
-those tactics belong to the other arm and run once, in it
-(`mdtests/proof_if_one_arm_returns_and_the_other_continues.md`).
-
-In a loop's `maintain` body the rule is the same, except that arms reaching
-those tactics at different points are different paths of the C and each
-is finished its own way.
+An interface can name facts, owned resources and views. `owns name:
+resource(...);` names an instance the join supplies with a fresh model.
+The interface facts specify what the continuation may use about that model.
+An arm that proves `false` can close as unreachable. A sole surviving arm
+still owes any written interface.
 
 At a returned outcome, `if ... ensuring` can join arms written with `have`,
 `apply`, and `close()` over the same returned resource state. Each arm proves the
@@ -2994,14 +2980,9 @@ interface facts and the shared state supplies any listed resources. Click
 continues once on that outcome.
 See [the checked return example](https://github.com/clicklang/click/blob/master/mdtests/if_ensuring_after_return.md).
 
-At function exit, an `if` without a supported join is checked on separate
-outcome paths. When the path's facts decide `P`, only the matching arm runs
-and establishes any written `ensuring` interface. When `P` is open and tactics
-follow the `if`,
-the `if` is refused, because its arms would not rejoin and what follows would
-be checked once per arm (`mdtests/a_proof_if_after_execution_that_would_fork_is_refused.md`).
-Write those tactics inside the arms instead
-(`mdtests/a_proof_if_after_execution_closes_its_claims_in_each_arm.md`).
+At function exit a bare proof `if` splits the contract proof when both
+cases are possible. If the facts decide `P`, Click checks the one surviving
+arm (`mdtests/a_proof_if_after_execution_closes_its_claims_in_each_arm.md`).
 
 **Failure, checking, and tools:**
 

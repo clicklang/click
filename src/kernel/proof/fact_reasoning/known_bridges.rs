@@ -598,7 +598,7 @@ fn adjacent_range_separation(
     first.wide_bounds().is_none()
         && first.end_pointer() == second.start_pointer()
         && comparison_holds(
-            OldConditionTerm::signed_less_equal(first.start().clone(), first.end().clone()),
+            StoredConditionTerm::signed_less_equal(first.start().clone(), first.end().clone()),
             true,
             available,
         )
@@ -1082,7 +1082,7 @@ mod tests {
         ));
         let boundary = base.offset_by_elements(endpoint.clone(), 4);
         let held = Proposition::condition_is(
-            OldConditionTerm::signed_less_equal(0u32.into(), endpoint),
+            StoredConditionTerm::signed_less_equal(0u32.into(), endpoint),
             true,
         );
         let check = |offset, facts: &PureFactStore| {
@@ -1104,7 +1104,7 @@ mod tests {
             let unrelated = (0..count)
                 .map(|i| {
                     Proposition::condition_is(
-                        OldConditionTerm::signed_less_equal(
+                        StoredConditionTerm::signed_less_equal(
                             0u32.into(),
                             OldMachineTerm::Variable(Variable(997500 + i)),
                         ),

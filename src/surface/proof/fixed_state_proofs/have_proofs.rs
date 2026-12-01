@@ -542,6 +542,18 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
         spec_definitions,
         opaque_click_functions.cloned().unwrap_or_default(),
         pointer_element_widths,
+        // What the clause's names are declared as: the structs the C
+        // parameters bound for it point to, and a theorem's native
+        // parameters' types.
+        crate::surface::lowering::FixedStateDeclarations {
+            parameter_pointer_structs: crate::surface::lowering::parameter_pointer_structs(
+                contract_environment.parameters.parameters,
+            ),
+            click_parameter_types: contract_environment
+                .click_parameter_types
+                .cloned()
+                .unwrap_or_default(),
+        },
         elaborated,
     ).map_err(StatedPropositionRefusal::Elaboration)?;
     let spec = IterativeSpecPropositionDrop::new(spec);

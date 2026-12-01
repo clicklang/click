@@ -32,7 +32,8 @@ fn copying_a_union_drops_destination_views_absent_from_source() {
             ProgramValue::Int32(OldMachineTerm::constant(0x5151)),
         );
 
-    let copied = copy_aggregate_fields(memory, &source, &destination, &layout);
+    let site = crate::kernel::ProgramPoint::starting_at(&memory);
+    let copied = copy_aggregate_fields(memory, &site, &source, &destination, &layout);
 
     assert_eq!(
         copied.known_union_value(&destination, ProgramType::UInt8),
@@ -105,8 +106,13 @@ fn forgotten_local_packet(
 #[test]
 fn copying_forgotten_initialized_fields_carries_unknown_values() {
     let (memory, source, destination, layout) = forgotten_local_packet(true);
-    let copied = copy_aggregate_fields_checked(memory, &source, &destination, &layout)
-        .expect("forgotten but initialized fields are not an uninitialized read");
+    let copied = copy_aggregate_fields_checked(
+        &crate::kernel::ProgramPoint::starting_at(&memory),
+        &source,
+        &destination,
+        &layout,
+    )
+    .expect("forgotten but initialized fields are not an uninitialized read");
     // The destination holds a value for every member, so it is
     // initialized: each is the typed load of the forgotten source.
     assert!(copied.known_value(&destination).is_some());
@@ -121,7 +127,13 @@ fn copying_forgotten_initialized_fields_carries_unknown_values() {
 fn copying_a_never_written_union_member_stays_an_uninitialized_read() {
     let (memory, source, destination, layout) = forgotten_local_packet(false);
     assert_eq!(
-        copy_aggregate_fields_checked(memory, &source, &destination, &layout).err(),
+        copy_aggregate_fields_checked(
+            &crate::kernel::ProgramPoint::starting_at(&memory),
+            &source,
+            &destination,
+            &layout
+        )
+        .err(),
         Some(UndefinedBehavior::UninitializedRead),
     );
 }
@@ -147,7 +159,9 @@ fn aggregate_copy_array_keeps_its_caller_source_point_after_an_earlier_field() {
             .with_block(target.base.clone(), layout.size_bytes()),
     );
     let point = state.program_point();
-    let copied = copy_aggregate_fields_checked_at(&state, &source, &target, &layout).unwrap();
+    let copied =
+        copy_aggregate_fields_checked_at(&state, &state.program_point(), &source, &target, &layout)
+            .unwrap();
     assert!(
         copied.known_value(&target).is_some(),
         "the earlier scalar field was copied"
@@ -194,7 +208,9 @@ fn aggregate_copy_names_uncached_scalar_fields_at_the_caller_versions() {
     let entry_id = entry.program_point_id();
     let copy_id = state.observation_point_id();
     assert_ne!(entry_id, copy_id);
-    let copied = copy_aggregate_fields_checked_at(&state, &source, &target, &layout).unwrap();
+    let copied =
+        copy_aggregate_fields_checked_at(&state, &state.program_point(), &source, &target, &layout)
+            .unwrap();
     for (offset, ty, expected) in [
         (0, ProgramType::Int32, entry_id),
         (4, ProgramType::UInt32, entry_id),
@@ -242,7 +258,9 @@ fn aggregate_copy_keeps_the_entry_version_of_an_uncached_opaque_field() {
     assert!(state.memory().known_value(&source).is_none());
     assert_ne!(state.observation_point_id(), entry.program_point_id());
 
-    let copied = copy_aggregate_fields_checked_at(&state, &source, &target, &layout).unwrap();
+    let copied =
+        copy_aggregate_fields_checked_at(&state, &state.program_point(), &source, &target, &layout)
+            .unwrap();
     let Some(ProgramValue::Parameter(read)) = copied.known_value(&target) else {
         panic!("the copy contains a read of the opaque source field");
     };
@@ -278,7 +296,14 @@ fn aggregate_copy_names_forgotten_integer_fields_by_their_typed_stores() {
         );
         let before = stored.clone().with_memory(forgotten);
         assert!(before.memory().known_value(&source).is_none());
-        let copied = copy_aggregate_fields_checked_at(&before, &source, &target, &layout).unwrap();
+        let copied = copy_aggregate_fields_checked_at(
+            &before,
+            &before.program_point(),
+            &source,
+            &target,
+            &layout,
+        )
+        .unwrap();
         let value = copied.known_value(&target).unwrap();
         assert_eq!(value.program_type(), ty);
         let Some(OldMachineTerm::MemoryLoad(point, address, kind)) =
@@ -327,7 +352,14 @@ fn aggregate_copy_names_forgotten_pointer_fields_by_the_complete_typed_store() {
         );
         let before = stored.clone().with_memory(forgotten);
         assert!(before.memory().known_value(&field).is_none());
-        let copied = copy_aggregate_fields_checked_at(&before, &source, &target, &layout).unwrap();
+        let copied = copy_aggregate_fields_checked_at(
+            &before,
+            &before.program_point(),
+            &source,
+            &target,
+            &layout,
+        )
+        .unwrap();
         let Some(ProgramValue::Pointer(read)) = copied.known_value(&target.offset_by_bytes(8))
         else {
             panic!("expected a complete pointer read");
@@ -378,7 +410,14 @@ fn aggregate_copy_union_reads_keep_the_caller_versions() {
             .with_block(target.base.clone(), layout.size_bytes()),
     );
 
-    let copied = copy_aggregate_fields_checked_at(&initial, &source, &target, &layout).unwrap();
+    let copied = copy_aggregate_fields_checked_at(
+        &initial,
+        &initial.program_point(),
+        &source,
+        &target,
+        &layout,
+    )
+    .unwrap();
     let Some(ProgramValue::Int32(OldMachineTerm::MemoryLoad(point, address, kind))) =
         copied.known_union_value(&target_member, ProgramType::Int32)
     else {
@@ -405,7 +444,14 @@ fn aggregate_copy_union_reads_keep_the_caller_versions() {
     );
     let before = stored.clone().with_memory(forgotten);
     assert!(before.memory().known_value(&source_member).is_none());
-    let copied = copy_aggregate_fields_checked_at(&before, &source, &target, &layout).unwrap();
+    let copied = copy_aggregate_fields_checked_at(
+        &before,
+        &before.program_point(),
+        &source,
+        &target,
+        &layout,
+    )
+    .unwrap();
     let Some(ProgramValue::Pointer(read)) = copied.known_union_value(&target_member, pointer_type)
     else {
         panic!("expected a complete pointer read");
@@ -494,7 +540,13 @@ fn aggregate_and_union_copies_keep_retained_pointer_producers() {
         8,
         vec![AggregateField::new("pointer", 0, ProgramType::Int32Pointer)],
     );
-    let copied = copy_aggregate_fields(memory.clone(), &source, &target, &layout);
+    let copied = copy_aggregate_fields(
+        memory.clone(),
+        &crate::kernel::ProgramPoint::starting_at(&memory),
+        &source,
+        &target,
+        &layout,
+    );
     assert_eq!(
         copied.known_retained_value(&target).unwrap().shared(),
         Some(&root)
@@ -514,7 +566,8 @@ fn aggregate_and_union_copies_keep_retained_pointer_producers() {
             )],
         )],
     );
-    let copied = copy_aggregate_fields(memory, &source, &target, &layout);
+    let site = crate::kernel::ProgramPoint::starting_at(&memory);
+    let copied = copy_aggregate_fields(memory, &site, &source, &target, &layout);
     assert_eq!(
         copied
             .known_retained_union_value(&target, ProgramType::Int32Pointer)

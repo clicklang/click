@@ -11,7 +11,7 @@ fn aggregate_step_results_cost_their_fields_instead_of_unrelated_state() {
                     let pointer = SymbolicMemory::local_pointer(format!("other{i}"));
                     state.set_memory(
                         state
-                            .memory
+                            .memory()
                             .clone()
                             .with_block(pointer.base.clone(), 4)
                             .store(pointer, int32(i)),
@@ -55,7 +55,7 @@ fn opaque_exception_creation_ignores_unrelated_memory_and_types() {
             let pointer = SymbolicMemory::local_pointer(format!("other{index}"));
             state.set_memory(
                 state
-                    .memory
+                    .memory()
                     .clone()
                     .with_block(pointer.base.clone(), 4)
                     .store(pointer, int32(index)),
@@ -84,7 +84,7 @@ fn opaque_exception_creation_ignores_unrelated_memory_and_types() {
             panic!("expected opaque throw");
         };
         assert_eq!(value.program_type(), ProgramType::Parameter(payload));
-        assert_eq!(thrown.memory, state.memory);
+        assert_eq!(thrown.memory(), state.memory());
         let next = execute_execution_statement_paths(
             &state,
             &statement,
@@ -111,7 +111,7 @@ fn aggregate_copy_builds_one_borrow_obligation_without_visiting_aliases_or_borro
     let target = SymbolicMemory::local_pointer("destination");
     let state = state.clone().with_memory(
         state
-            .memory
+            .memory()
             .clone()
             .with_block(target.base.clone(), layout.size_bytes()),
     );
@@ -157,6 +157,7 @@ fn aggregate_copy_builds_one_borrow_obligation_without_visiting_aliases_or_borro
                 let state = state.clone().with_borrow_ledger(Some(ledger.clone()));
                 let mut paths = execute_program_aggregate_copy_paths(
                     &state,
+                    &state.program_point(),
                     &target_expression,
                     &source,
                     &layout,

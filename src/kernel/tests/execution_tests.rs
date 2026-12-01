@@ -30,8 +30,8 @@ fn scalar_initialization_freezes_storage_and_preserves_lifetime() {
     );
     let state = normal_state(&execute(&ExecutionState::new(), &declaration));
     let pointer = state.locals.slot("x").unwrap().clone();
-    assert!(state.memory.is_read_only_block(&pointer.base));
-    assert!(state.memory.requires_explicit_scalar_ownership(&pointer));
+    assert!(state.memory().is_read_only_block(&pointer.base));
+    assert!(state.memory().requires_explicit_scalar_ownership(&pointer));
     assert_eq!(state.locals.get_native("x").as_deref(), Some(&int32(7)));
     assert!(matches!(
         execute(
@@ -533,14 +533,14 @@ fn final_iteration_condition_can_use_the_pre_body_bound() {
     );
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_greater_equal(
+            StoredConditionTerm::signed_greater_equal(
                 original_bits.clone(),
                 OldMachineTerm::constant(0),
             ),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(original_bits, OldMachineTerm::constant(1)),
+            StoredConditionTerm::signed_less_than(original_bits, OldMachineTerm::constant(1)),
             true,
         );
 
@@ -2207,8 +2207,8 @@ fn verified_loop_rule_prerequisites_are_not_reproved_from_ambient_facts() {
     let state = ExecutionState::new().with_local("i", int32(0));
     let bound = OldMachineTerm::Variable(Variable(900_001));
     let required =
-        OldConditionTerm::signed_greater_equal(bound.clone(), OldMachineTerm::constant(0));
-    let stronger = OldConditionTerm::signed_greater_equal(bound, OldMachineTerm::constant(1));
+        StoredConditionTerm::signed_greater_equal(bound.clone(), OldMachineTerm::constant(0));
+    let stronger = StoredConditionTerm::signed_greater_equal(bound, OldMachineTerm::constant(1));
     let mut rule = base_rule;
     rule.required_assumptions =
         PureFactContext::new().assume_condition_field(required.clone(), true);
@@ -2242,7 +2242,7 @@ fn verified_loop_rule_prerequisites_are_not_reproved_from_ambient_facts() {
 }
 
 fn loop_rule_guard(value: u32) -> crate::kernel::StoredConditionTerm {
-    OldConditionTerm::equal(
+    StoredConditionTerm::int32_equal(
         OldMachineTerm::Variable(Variable(900_000)),
         OldMachineTerm::constant(value),
     )

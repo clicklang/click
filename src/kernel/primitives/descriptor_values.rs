@@ -806,6 +806,49 @@ impl PointerEquality<'_> {
         StoredConditionTerm(StoredCondition::Shared(root))
     }
 }
+fn written_predicate_operand(root: &KernelTerm) -> std::borrow::Cow<'_, OldMachineTerm> {
+    if let Some(input) = root.retained_machine_input() {
+        return std::borrow::Cow::Borrowed(input);
+    }
+    std::borrow::Cow::Owned(
+        root.written_shallow_machine_arithmetic()
+            .unwrap_or_else(|| {
+                KernelTermExport::condition_machine_operand(root)
+                    .expect("written machine predicate operand")
+            }),
+    )
+}
+
+impl KernelTerm {
+    /// Read the exact spelling of a 32-bit order whose operands take constant space.
+    pub(in crate::kernel) fn shallow_written_order(&self) -> Option<OldConditionTerm> {
+        let KernelTermNode::BoolCompare {
+            format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
+            relation,
+            arguments: [left, right],
+        } = self.node()
+        else {
+            return None;
+        };
+        if *relation == CompareRelation::Equal {
+            return None;
+        }
+        let shallow = |operand: &KernelTerm| {
+            if let Some(input) = operand.retained_machine_input() {
+                return is_shallow_machine_arithmetic(input, is_machine_atom)
+                    .then(|| input.clone());
+            }
+            operand.written_shallow_machine_arithmetic()
+        };
+        Some(OldConditionTerm::Compare {
+            format: *format,
+            relation: *relation,
+            left: Box::new(shallow(left)?),
+            right: Box::new(shallow(right)?),
+        })
+    }
+}
+
 impl StoredConditionTerm {
     pub(crate) fn from_native_input(value: OldConditionTerm) -> Self {
         Self(StoredCondition::Input(Arc::new(value)))
@@ -952,36 +995,93 @@ impl StoredConditionTerm {
         op: OverflowOperation,
         operands: [MachineOperandView<'_>; 2],
     ) -> KernelTerm {
-        KernelTerm::boolean_overflow_raw(format, op, Self::overflow_operands(format, operands))
+        KernelTerm::boolean_overflow_raw(
+            format,
+            op,
+            Self::machine_predicate_operands(format, operands),
+        )
     }
 
-    fn overflow_operands(
+    pub(super) fn written_word_comparison(
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        left: &OldMachineTerm,
+        right: &OldMachineTerm,
+    ) -> Self {
+        // Rebuild indexed read equalities as lowering does. Declaration-bearing
+        // blocks keep their producer's payload even when their read keys match.
+        let operands = [left, right].map(|word| match word {
+            OldMachineTerm::MemoryLoad(_, cell, _)
+                if relation == CompareRelation::Equal && cell.base.block_payload().is_none() =>
+            {
+                KernelTerm::compared_read_operand(format, word)
+            }
+            _ => Self::machine_predicate_operand(format, MachineOperandView::Old(word)),
+        });
+        Self(StoredCondition::Shared(KernelTerm::boolean_comparison_raw(
+            format, relation, operands,
+        )))
+    }
+
+    fn machine_predicate_operands(
         format: MachineIntegerType,
         operands: [MachineOperandView<'_>; 2],
     ) -> [KernelTerm; 2] {
-        operands.map(|operand| match operand {
+        operands.map(|operand| Self::machine_predicate_operand(format, operand))
+    }
+
+    fn machine_predicate_operand(
+        format: MachineIntegerType,
+        operand: MachineOperandView<'_>,
+    ) -> KernelTerm {
+        match operand {
             MachineOperandView::Shared(root) => root.clone(),
-            MachineOperandView::Old(
-                written @ (OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_)),
-            ) => KernelTermImport::for_exact_field_inputs().machine(format, written),
+            MachineOperandView::Old(OldMachineTerm::Variable(variable)) => {
+                KernelTerm::variable(KernelType::Program(format.program_type()), *variable)
+            }
+            MachineOperandView::Old(OldMachineTerm::Constant {
+                format: written,
+                bits,
+            }) => KernelTerm::intern(
+                KernelType::Program(format.program_type()),
+                KernelTermNode::MachineLiteral(KernelMachineLiteral::from_term_bits(
+                    *written, *bits,
+                )),
+            ),
             MachineOperandView::Old(written) => {
                 KernelTerm::written_machine_operand(format, written)
             }
-        })
+        }
     }
 
     /// Compare the exact written operands with the folding rules of their machine format.
-    pub(crate) fn machine_compare(
+    pub(super) fn shared_machine_comparison(
         format: MachineIntegerType,
         relation: CompareRelation,
         left: OldMachineTerm,
         right: OldMachineTerm,
     ) -> Self {
-        let mut import = KernelTermImport::for_exact_field_inputs();
-        let operands = [&left, &right].map(|word| {
-            written_arithmetic_operand(format, word, &mut import, false)
-                .unwrap_or_else(|| KernelTerm::written_machine_operand(format, word))
-        });
+        if let [
+            OldMachineTerm::Constant { format: a, bits: x },
+            OldMachineTerm::Constant { format: b, bits: y },
+        ] = [&left, &right]
+            && let Some(value) = KernelMachineLiteral::from_term_bits(*a, *x).compare_at(
+                format,
+                relation,
+                &KernelMachineLiteral::from_term_bits(*b, *y),
+            )
+        {
+            return Self::constant(value);
+        }
+        let operands = if format == MachineIntegerType::Int32 {
+            Self::machine_predicate_operands(format, [&left, &right].map(MachineOperandView::Old))
+        } else {
+            let mut import = KernelTermImport::for_exact_field_inputs();
+            [&left, &right].map(|word| {
+                written_arithmetic_operand(format, word, &mut import, false)
+                    .unwrap_or_else(|| KernelTerm::written_machine_operand(format, word))
+            })
+        };
         Self(StoredCondition::Shared(KernelTerm::boolean_comparison(
             format, relation, operands,
         )))
@@ -1007,7 +1107,7 @@ impl StoredConditionTerm {
             return Self::constant(value);
         }
         let operands =
-            Self::overflow_operands(format, [&left, &right].map(MachineOperandView::Old));
+            Self::machine_predicate_operands(format, [&left, &right].map(MachineOperandView::Old));
         Self(StoredCondition::Shared(KernelTerm::boolean_overflow(
             format, op, operands,
         )))
@@ -1233,6 +1333,21 @@ impl StoredConditionTerm {
             return None;
         };
         Some((a, b))
+    }
+
+    /// Read a comparison for a consumer that still matches written syntax.
+    /// Shallow operands can be read directly without caching an exported Boolean.
+    pub(in crate::kernel) fn written_for_condition_match(
+        &self,
+    ) -> std::borrow::Cow<'_, OldConditionTerm> {
+        use std::borrow::Cow;
+        if let Some(written) = self.available_written() {
+            return Cow::Borrowed(written);
+        }
+        if let Some(written) = self.root().and_then(KernelTerm::shallow_written_order) {
+            return Cow::Owned(written);
+        }
+        Cow::Borrowed(self.old_form())
     }
 
     /// The written operands needed by machine and mathematical Integer
@@ -1477,13 +1592,7 @@ impl StoredConditionTerm {
                 relation,
                 arguments,
             } => {
-                let [left, right] = arguments.each_ref().map(|root| {
-                    root.written_shallow_machine_arithmetic()
-                        .unwrap_or_else(|| {
-                            KernelTermExport::condition_machine_operand(root)
-                                .expect("written comparison operand")
-                        })
-                });
+                let [left, right] = arguments.each_ref().map(written_predicate_operand);
                 read(ConditionIdentity::comparison(
                     *format, *relation, &left, &right,
                 ))
@@ -1493,17 +1602,7 @@ impl StoredConditionTerm {
                 operation,
                 arguments,
             } => {
-                let [left, right] = arguments.each_ref().map(|root| match root.node() {
-                    KernelTermNode::WrittenMachine(input) => {
-                        std::borrow::Cow::Borrowed(input.value())
-                    }
-                    _ => std::borrow::Cow::Owned(
-                        root.written_shallow_machine_arithmetic()
-                            .unwrap_or_else(|| {
-                                KernelTermExport::machine(root).expect("written overflow operand")
-                            }),
-                    ),
-                });
+                let [left, right] = arguments.each_ref().map(written_predicate_operand);
                 read(ConditionIdentity::Overflows {
                     format: *format,
                     op: *operation,

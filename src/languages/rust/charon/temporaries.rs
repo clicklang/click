@@ -236,7 +236,7 @@ pub(in crate::languages::rust) fn scalar_expression_operands(
                     Some(S::Assign { value: E::Local { name: source }, .. }) if source == name => {
                         matches!(value, E::Local { .. } | E::Field { .. } | E::CallResult { .. })
                     }
-                    None => matches!(value, E::Field { .. }) && matches!(&reader.terminator, T::BoxFree { local, .. } if local == name),
+                    None => matches!(value, E::Field { .. } | E::Deref { .. }) && matches!(&reader.terminator, T::BoxFree { local, .. } if local == name),
                     _ => false,
                 };
                 if !supported {
@@ -5563,6 +5563,67 @@ mod tests {
             T::If { condition: E::Binary { left, .. }, .. }
                 if matches!(left.as_ref(), E::Local { name } if name == "t2")
         ));
+    }
+
+    #[test]
+    fn a_box_read_from_its_place_and_freed_needs_no_storage() {
+        // `t = self.slot; free(t)` and `t = *o; free(t)`: the drop of a box
+        // moved out of a field, or out of a reference to an option of one,
+        // reads the place itself, so `t` needs no storage.
+        let option = Type::OptionBox {
+            pointee: Box::new(Type::Record { name: "R".into() }),
+        };
+        let box_places = [
+            E::Field {
+                base: Box::new(E::Deref {
+                    reference: Box::new(local("s")),
+                    value_type: Type::Record { name: "S".into() },
+                }),
+                record: "S".into(),
+                field: "slot".into(),
+            },
+            E::Deref {
+                reference: Box::new(local("o")),
+                value_type: option.clone(),
+            },
+        ];
+        for box_place in box_places {
+            let mir = crate::languages::rust::schema::MirBody {
+                object_bindings: Vec::new(),
+                return_place: "__rust_mir_0".into(),
+                spellings: Default::default(),
+                unnamed_locals: BTreeSet::from(["t1".into()]),
+                compound_literals: Default::default(),
+                borrowed_scalars: Default::default(),
+                locals: vec![Place {
+                    value_type: option.clone(),
+                    ..place("t1")
+                }],
+                blocks: vec![
+                    MirBlock {
+                        terminator_site: None,
+                        statements: vec![assign("t1", box_place)],
+                        terminator: T::BoxFree {
+                            local: "t1".into(),
+                            record: "R".into(),
+                            drop_contents: false,
+                            optional: true,
+                            target: 1,
+                        },
+                    },
+                    MirBlock {
+                        terminator_site: None,
+                        statements: Vec::new(),
+                        terminator: T::Return,
+                    },
+                ],
+            };
+            let operands = super::scalar_expression_operands(&mir, &BTreeSet::new());
+            assert!(
+                operands.contains_key(&MirLocalId::from("t1")),
+                "{operands:?}"
+            );
+        }
     }
 
     #[test]

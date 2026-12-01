@@ -120,6 +120,57 @@ pub(crate) enum SurfaceTerm {
         target_type: super::ProgramType,
         integer_mode: crate::kernel::IntegerCastMode,
     },
+    /// A program value of the enum type `enum_type` read as the algebraic
+    /// value it holds, the value elaborated as a native operand.
+    EnumValue {
+        enum_type: crate::kernel::TypeParameterName,
+        value: Box<SurfaceTerm>,
+    },
+    /// The algebraic application of a Click function, at the definition
+    /// elaboration instantiated for this call: an Integer parameter's
+    /// argument is typed, any other's stays as written.
+    AlgebraicApply {
+        definition: Box<super::ClickFunctionDefinition>,
+        arguments: Vec<SurfaceArgument>,
+    },
+    /// `Variant(fields...)` of the algebraic type `algebraic_type`, each
+    /// field at the kind the type's definition gives it.
+    AlgebraicConstructor {
+        algebraic_type: super::AlgebraicTypeApplication,
+        variant: String,
+        fields: Vec<SurfaceField>,
+    },
+    /// `to_nat(operand)`: the natural number of an Integer operand.
+    ToNat { operand: Box<SurfaceTerm> },
+    /// `let name = value in body` of an algebraic body: the value an
+    /// Integer, an algebraic value or a native value, as lowering classifies
+    /// it, and the body elaborated with `name` at the value's type where it
+    /// is known.
+    AlgebraicLet {
+        name: super::binders::SurfaceBinder,
+        value: Box<SurfaceLetValue>,
+        body: Box<SurfaceTerm>,
+    },
+    /// `if condition { then_branch } else { else_branch }` of algebraic
+    /// branches, the condition elaborated as a clause where the term is.
+    AlgebraicIf {
+        condition: Box<SurfaceProposition<'static>>,
+        then_branch: Box<SurfaceTerm>,
+        else_branch: Box<SurfaceTerm>,
+    },
+    /// A name bound to an algebraic value of `algebraic_type`, which
+    /// lowering reads among the algebraic bindings.
+    AlgebraicName {
+        name: String,
+        algebraic_type: super::AlgebraicTypeApplication,
+    },
+    /// `match scrutinee { arms }` of algebraic arm bodies: the scrutinee an
+    /// algebraic term, and each arm's body elaborated with its bindings at
+    /// the types of its variant's fields.
+    AlgebraicMatch {
+        scrutinee: Box<SurfaceTerm>,
+        arms: Vec<SurfaceMatchArm>,
+    },
     /// A C expression the front end resolved, such as a constant or a
     /// multidimensional array element: its read has the type it resolved.
     Program {
@@ -156,6 +207,13 @@ pub(crate) enum SurfaceTerm {
         name: super::binders::SurfaceBinder,
         value: Box<SurfaceLetValue>,
         body: Box<SurfaceTerm>,
+    },
+    /// `match scrutinee { arms }` of Integer arm bodies: the scrutinee an
+    /// algebraic term, and each arm's body elaborated with its bindings at
+    /// the types of its variant's fields.
+    IntegerMatch {
+        scrutinee: Box<SurfaceTerm>,
+        arms: Vec<SurfaceMatchArm>,
     },
     /// `if condition { then_branch } else { else_branch }` of Integer
     /// branches, the condition elaborated as a clause where the term is.
@@ -202,6 +260,25 @@ pub(crate) enum SurfaceTerm {
     /// A term elaboration has not typed yet; lowering reads it the old way,
     /// as the surrounding typed node says.
     Untyped(SyntaxTerm),
+}
+
+/// An arm of a typed `match`: the variant it matches, the names it binds
+/// to the variant's fields, and its body.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SurfaceMatchArm {
+    pub(crate) variant: String,
+    pub(crate) bindings: Vec<super::binders::SurfaceBinder>,
+    pub(crate) body: SurfaceTerm,
+}
+
+/// A constructor's field, by the kind its type's definition gives it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum SurfaceField {
+    Integer(SurfaceTerm),
+    /// An algebraic field, or one of a type parameter.
+    Algebraic(SurfaceTerm),
+    /// A C-valued field, which lowering reads at its field type as written.
+    Program(SyntaxTerm),
 }
 
 /// The value a `let` claimed as a proposition binds.

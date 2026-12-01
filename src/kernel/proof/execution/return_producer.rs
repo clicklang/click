@@ -391,7 +391,7 @@ impl ExecutionProofCore {
         }
         if !observation
             .before_state
-            .memory
+            .memory()
             .same_storage_roots(outcome.state.memory())
             || !observation
                 .before_state

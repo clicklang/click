@@ -1621,31 +1621,31 @@ pub(in crate::kernel::proof) fn folded_machine_condition(
             relation: CompareRelation::Equal,
             left,
             right,
-        } => OldConditionTerm::machine_compare(format, CompareRelation::Equal, *left, *right),
+        } => StoredConditionTerm::machine_compare(format, CompareRelation::Equal, *left, *right),
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int32,
             relation: CompareRelation::LessThan,
             left,
             right,
-        } => OldConditionTerm::signed_less_than(*left, *right),
+        } => StoredConditionTerm::signed_less_than(*left, *right),
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int32,
             relation: CompareRelation::LessEqual,
             left,
             right,
-        } => OldConditionTerm::signed_less_equal(*left, *right),
+        } => StoredConditionTerm::signed_less_equal(*left, *right),
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int32,
             relation: CompareRelation::GreaterThan,
             left,
             right,
-        } => OldConditionTerm::signed_greater_than(*left, *right),
+        } => StoredConditionTerm::signed_greater_than(*left, *right),
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int32,
             relation: CompareRelation::GreaterEqual,
             left,
             right,
-        } => OldConditionTerm::signed_greater_equal(*left, *right),
+        } => StoredConditionTerm::signed_greater_equal(*left, *right),
         condition => StoredConditionTerm::from_native_input(condition),
     }
 }
@@ -4283,7 +4283,7 @@ impl<'a> TermRewrite<'a> {
                     };
                     return self.pointer_comparison_claim(root, *value);
                 }
-                let condition = self.condition(condition.old_form());
+                let condition = self.rewrite_written_field(condition);
                 if self.checked_work_exhausted() {
                     return exhausted_proposition();
                 }
@@ -4485,7 +4485,7 @@ impl<'a> TermRewrite<'a> {
                 self.rewrite_boolean_field(v)
                     .or_else(|| self.rewrite_stored_boolean_call(v))
                     .or_else(|| self.rewrite_stored_integer_comparison(v))
-                    .unwrap_or_else(|| self.condition(v.old_form())),
+                    .unwrap_or_else(|| self.rewrite_written_field(v)),
             ),
             Term::PointerOffset(v) => Term::PointerOffset(self.contract_offset(v)),
             Term::Sequence(v)
@@ -6732,6 +6732,13 @@ impl<'a> TermRewrite<'a> {
         !self.checked_work_exhausted()
     }
 
+    pub(crate) fn rewrite_written_field(
+        &mut self,
+        field: &StoredConditionTerm,
+    ) -> StoredConditionTerm {
+        self.condition(&field.written_for_condition_match())
+    }
+
     pub(crate) fn condition(&mut self, v: &OldConditionTerm) -> StoredConditionTerm {
         self.reserve_condition_variables_once(v);
         if !self.begin_condition_visit() {
@@ -6797,7 +6804,7 @@ impl<'a> TermRewrite<'a> {
                     // directly written zero-address comparison, then consume
                     // only the selected conditions for that relation.
                     self.changed = true;
-                    let canonical = OldConditionTerm::int64_equal(left, right);
+                    let canonical = StoredConditionTerm::int64_equal(left, right);
                     let cited = match canonical.try_old_form() {
                         Some(written) => self.cited_condition_value(written),
                         None => self.cited_logical_value(&canonical),
@@ -7041,8 +7048,8 @@ impl<'a> TermRewrite<'a> {
         {
             return false;
         }
-        let le = OldConditionTerm::uint64_less_equal(a.clone(), b.clone());
-        let lt = OldConditionTerm::uint64_less_than(a.clone(), b.clone());
+        let le = StoredConditionTerm::uint64_less_equal(a.clone(), b.clone());
+        let lt = StoredConditionTerm::uint64_less_than(a.clone(), b.clone());
         let proved =
             self.exact_guard_value(&le) == Some(true) && self.exact_guard_value(&lt) == Some(false);
         if let Some(conditions) = &mut self.collected_conditions {
@@ -7128,7 +7135,7 @@ impl<'a> TermRewrite<'a> {
             && matches!(left.as_ref(), OldMachineTerm::Constant { .. })
             && matches!(right.as_ref(), OldMachineTerm::Constant { .. })
         {
-            return OldConditionTerm::machine_compare(
+            return StoredConditionTerm::machine_compare(
                 *format,
                 *relation,
                 left.as_ref().clone(),
@@ -8142,7 +8149,7 @@ mod tests {
         );
         for limit in [i32::MAX as u64, i32::MAX as u64 + 1] {
             let conditions = HashMap::from([(
-                OldConditionTerm::uint64_less_equal(
+                StoredConditionTerm::uint64_less_equal(
                     native.clone(),
                     OldMachineTerm::uint64_constant(limit),
                 )
@@ -8654,7 +8661,7 @@ mod tests {
                 IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
                     "observe_array".into(),
                     vec![PureFunctionArgument::ArrayRef {
-                        point: crate::kernel::ProgramPoint::of_memory(&memory),
+                        point: Some(crate::kernel::ProgramPoint::of_memory(&memory)),
                         pointer: ProgramValue::Pointer(Pointer::new(
                             pointer,
                             ProgramType::VoidPointer,
@@ -8699,7 +8706,7 @@ mod tests {
             };
             assert_eq!(pointer.address(), &expected_pointer);
             assert_eq!(*element_type, ProgramType::UInt8);
-            let memory = point.memory();
+            let memory = point.as_ref().unwrap().memory();
             assert!(std::sync::Arc::ptr_eq(
                 &memory.blocks,
                 &original_memory.blocks
@@ -9419,13 +9426,15 @@ mod tests {
         });
         let facts = HashMap::from([
             (
-                OldConditionTerm::uint64_less_equal(a.clone(), b.clone())
+                StoredConditionTerm::uint64_less_equal(a.clone(), b.clone())
                     .old_form()
                     .clone(),
                 true,
             ),
             (
-                OldConditionTerm::uint64_less_than(a, b).old_form().clone(),
+                StoredConditionTerm::uint64_less_than(a, b)
+                    .old_form()
+                    .clone(),
                 false,
             ),
         ]);

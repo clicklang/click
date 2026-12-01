@@ -31,7 +31,7 @@ fn count_of(variable: Variable) -> OldMachineTerm {
 fn body_over(slice: &Pointer, other: Variable) -> Proposition {
     Proposition::And(
         Box::new(Proposition::condition_is(
-            OldConditionTerm::uint64_equal(
+            StoredConditionTerm::uint64_equal(
                 slice.len().expect("a slice has a count").clone(),
                 OldMachineTerm::uint64_constant(7),
             ),
@@ -95,7 +95,7 @@ fn renaming_a_slice_binder_renames_its_count() {
 
     let thin = Sort::ProgramPointer(ProgramType::UInt8Pointer);
     let count_only = Proposition::condition_is(
-        OldConditionTerm::uint64_equal(count_of(from), OldMachineTerm::uint64_constant(7)),
+        StoredConditionTerm::uint64_equal(count_of(from), OldMachineTerm::uint64_constant(7)),
         true,
     );
     assert_eq!(
@@ -157,7 +157,7 @@ fn aligning_slice_binders_respects_their_counts() {
     let body = Proposition::And(
         Box::new(body_over(&named(binder), other)),
         Box::new(Proposition::condition_is(
-            OldConditionTerm::uint64_equal(count_of(target), OldMachineTerm::uint64_constant(3)),
+            StoredConditionTerm::uint64_equal(count_of(target), OldMachineTerm::uint64_constant(3)),
             true,
         )),
     );
@@ -196,7 +196,7 @@ fn aligning_slice_binders_respects_their_counts() {
     // which count the first conjunct names are not alpha-equivalent.
     let mismatched = Proposition::And(
         Box::new(Proposition::condition_is(
-            OldConditionTerm::uint64_equal(count_of(other), OldMachineTerm::uint64_constant(7)),
+            StoredConditionTerm::uint64_equal(count_of(other), OldMachineTerm::uint64_constant(7)),
             true,
         )),
         Box::new(Proposition::condition_is(

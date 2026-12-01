@@ -697,7 +697,13 @@ fn scalar_type(t: &Type) -> Result<InterfaceType, String> {
             crate::kernel::TypeParameterName::intern(name),
         )),
         Type::Vec { element } => Ok(InterfaceType::Parameter(vec_type(element)?)),
-        // A box of a crate struct is its address, as a struct reference is.
+        // A box of a crate struct is its address, as a struct reference is;
+        // a box of a scalar is the address of its value, `uint32*`.
+        Type::Box { pointee } | Type::OptionBox { pointee } if pointee.is_scalar() => {
+            scalar_type(pointee)?
+                .pointer_type()
+                .ok_or_else(|| "a box of a scalar with no pointer type".into())
+        }
         Type::Box { .. } | Type::OptionBox { .. } => Ok(InterfaceType::Int32Pointer),
         Type::Reference { pointee, .. } => match pointee.as_ref() {
             // A reference to a value of unknown type is opaque as a struct
@@ -716,8 +722,11 @@ fn scalar_type(t: &Type) -> Result<InterfaceType, String> {
             // An enum value is a spec value, as a type parameter's is.
             Type::Enum { name } => Ok(InterfaceType::ParameterPointer(EnumTypes::get(name)?)),
             Type::Vec { element } => Ok(InterfaceType::ParameterPointer(vec_type(element)?)),
-            // A reference to a box or an option of one points at its address.
-            Type::Box { .. } | Type::OptionBox { .. } => Ok(InterfaceType::Int32PointerPointer),
+            // A reference to a box or an option of one points at its address:
+            // a `struct R**`, or for a box of a scalar a `uint32**`.
+            boxed @ (Type::Box { .. } | Type::OptionBox { .. }) => scalar_type(boxed)?
+                .pointer_type()
+                .ok_or_else(|| "a reference to a box with no pointer type".into()),
             Type::Array { element, .. } => match element.as_ref() {
                 Type::I32 => Ok(InterfaceType::Int32Pointer),
                 Type::U8 => Ok(InterfaceType::UInt8Pointer),

@@ -330,7 +330,7 @@ pub(super) fn apply(
         if op == MachineBinaryOp::ShiftLeft && format.format().is_signed() {
             require_false(compare(left_view, CompareRelation::LessThan, 0));
             domain.push(Proposition::condition_is(
-                OldConditionTerm::signed_shift_result_fits_views(
+                StoredConditionTerm::signed_shift_result_fits_views(
                     format, left_view, right_view, false,
                 ),
                 true,
@@ -770,7 +770,7 @@ mod tests {
         for format in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
             let opaque = OldMachineTerm::bool_cast_stored(
                 format,
-                OldConditionTerm::signed_less_than(
+                StoredConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(990020)),
                     OldMachineTerm::constant(0),
                 ),

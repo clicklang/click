@@ -28,6 +28,7 @@ fn retained_pure_citations_use_singletons_without_scanning_related_or_unrelated_
         array_refs: BTreeMap::new(),
         requires: vec![expected.clone()],
         surface_requirements: Default::default(),
+        native_parameter_types: Default::default(),
     };
     for related in [false, true] {
         let samples = [4, 16, 64].map(|size| {

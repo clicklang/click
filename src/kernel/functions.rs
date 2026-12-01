@@ -522,7 +522,7 @@ fn bounded_contract_resource_frontier(resources: &ResourceContext) -> String {
 fn population_transfer_frontier<'a>(
     facts: impl Iterator<Item = &'a ResourceFact>,
     definitions: &[CompositeResourceDefinition],
-    memory: &SymbolicMemory,
+    at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> Result<Vec<ResourceFact>, RuntimeError> {
     enum Work {
@@ -580,7 +580,7 @@ fn population_transfer_frontier<'a>(
                     &singleton,
                     &fact,
                     std::slice::from_ref(definition),
-                    &crate::kernel::ProgramPoint::of_memory(memory),
+                    at,
                     assumptions,
                 )
                 .ok_or_else(|| {
@@ -710,8 +710,12 @@ pub(super) fn transfer_population_call_facts<'a>(
         ));
     };
     let mut transferred_anchors = BTreeSet::new();
-    let frontier =
-        population_transfer_frontier(facts, definitions, validation_state.memory(), assumptions)?;
+    let frontier = population_transfer_frontier(
+        facts,
+        definitions,
+        &validation_state.program_point(),
+        assumptions,
+    )?;
     for fact in &frontier {
         if let Some((base, _)) = fact.allocation() {
             // A returned allocation can name the same storage through the
@@ -3820,7 +3824,7 @@ fn execute_verified_function_applications_with_suspension(
             && !transfer.memory_effects.is_empty()
         {
             match representation_copy_initialization(
-                &entry_state.memory,
+                &entry_state.memory(),
                 &entry_state.memory_point(),
                 argument_values
                     .native_values()
@@ -3845,7 +3849,7 @@ fn execute_verified_function_applications_with_suspension(
             None
         };
         let memory = if transfer.memory_effects.is_empty() {
-            entry_state.memory.clone()
+            entry_state.memory().clone()
         } else {
             // The caller keeps its residual resources outside the transfer,
             // and the callee writes only memory it owns, so the havoc keeps
@@ -3871,7 +3875,7 @@ fn execute_verified_function_applications_with_suspension(
                 && interface.construction_parameter().is_none())
             .then(|| transfer.resource_effect_bound.clone().map(Arc::new))
             .flatten();
-            entry_state.memory.clone().with_bounded_call_memory_havoc(
+            entry_state.memory().clone().with_bounded_call_memory_havoc(
                 memory_identity,
                 &transfer.memory_effects,
                 &effective_assumptions,
@@ -3907,7 +3911,7 @@ fn execute_verified_function_applications_with_suspension(
         // destination's freshly owned bytes into typed observations.
         let memory = if let Some(effect) = application.representation_copy {
             transfer_representation_copy_cells(
-                &entry_state.memory,
+                &entry_state.memory(),
                 argument_values
                     .native_values()
                     .expect("representation copy arguments"),
@@ -4788,9 +4792,9 @@ fn execute_verified_function_applications_with_suspension(
                     && !events.recognizes_imported_population(&description)
                     && (!matches!(anchor.offset.view(), OffsetView::Constant(0))
                         || !(matches!(&anchor.base, AddressBase::Heap(_))
-                            && post_state.memory.live_heap_block_size(anchor).is_some()
+                            && post_state.memory().live_heap_block_size(anchor).is_some()
                             || anchor.base.is_local_block()
-                                && post_state.memory.has_block(&anchor.base)))
+                                && post_state.memory().has_block(&anchor.base)))
                 {
                     paths.push(resource_call_failure("Requires live base storage for R(p)"));
                     continue 'arguments;
@@ -4846,7 +4850,7 @@ fn execute_verified_function_applications_with_suspension(
         let allocation_delta =
             if transfer.callee_resources.is_empty() && output_resources.is_empty() {
                 Ok(VerifiedAllocationDelta {
-                    memory: post_state.memory.clone(),
+                    memory: post_state.memory().clone(),
                     effects: ExecutionFacts::new(),
                     retired_allocations: Vec::new(),
                     continued_tokens: Vec::new(),
@@ -6698,7 +6702,7 @@ fn prepare_verified_function_call<'a>(
                         application.interface_name,
                         candidate_ordinal,
                         source_arguments,
-                        &caller_state.memory,
+                        &caller_state.memory(),
                     )
                     .with_reference_binding(application.reference_binding);
                     site.value_arguments = contract_interface
@@ -6966,8 +6970,12 @@ fn prepare_verified_function_call<'a>(
             continue;
         };
         let order = match range.wide_bounds() {
-            Some((start, end)) => OldConditionTerm::uint64_less_equal(start.clone(), end.clone()),
-            None => OldConditionTerm::signed_less_equal(range.start().clone(), range.end().clone()),
+            Some((start, end)) => {
+                StoredConditionTerm::uint64_less_equal(start.clone(), end.clone())
+            }
+            None => {
+                StoredConditionTerm::signed_less_equal(range.start().clone(), range.end().clone())
+            }
         };
         match guard_context.decide_boolean_operand(order.producer_view()) {
             Some(true) => {}
@@ -7459,7 +7467,7 @@ fn prepare_verified_function_call<'a>(
     // literal as an ordinary `uint8*` and no qualifier catches it.
     if let Some(range) = mutable_ranges
         .iter()
-        .find(|range| entry_state.memory.is_read_only_block(&range.base().base))
+        .find(|range| entry_state.memory().is_read_only_block(&range.base().base))
     {
         return Ok(Err(FunctionPath::new(
             FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(format!(
@@ -8592,7 +8600,7 @@ pub(in crate::kernel) fn argument_direct_composite_ranges(
     expand_composites_for_frame(
         &ResourceContext::new_with_equalities(&assumptions).unchecked_with_fact(fact.clone()),
         definitions,
-        &SymbolicMemory::new(),
+        &ProgramPoint::of_memory(&SymbolicMemory::new()),
         &assumptions,
     )
     .map(|expanded| owned_memory_ranges_of(&expanded))
@@ -8605,7 +8613,7 @@ pub(in crate::kernel) fn argument_direct_composite_ranges(
 fn expand_composites_for_frame(
     context: &ResourceContext,
     definitions: &[CompositeResourceDefinition],
-    memory: &SymbolicMemory,
+    at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> Option<ResourceContext> {
     enum Visit {
@@ -8652,7 +8660,7 @@ fn expand_composites_for_frame(
             &expanded,
             &head,
             std::slice::from_ref(definition),
-            &crate::kernel::ProgramPoint::of_memory(memory),
+            at,
             assumptions,
         )?;
         let opaque = next.contains_exact_representation(&head);
@@ -8824,7 +8832,7 @@ fn open_unmatched_instance_body(
         expand_composites_for_frame(
             &body_resources,
             definitions,
-            evaluation.memory(),
+            &evaluation.program_point(),
             &evaluation_assumptions,
         )?
     } else {
@@ -10386,7 +10394,10 @@ fn apply_verified_heap_allocation_delta(
     mutex_state: &ExecutionState,
     output_state: &ExecutionState,
 ) -> Result<VerifiedAllocationDelta, VerifiedAllocationDeltaError> {
-    let mut memory = output_state.memory.clone();
+    let mut memory = output_state.memory().clone();
+    // The output resources are expanded at the call's output point, so
+    // whether they expose an allocation is asked there too.
+    let output_point = output_state.program_point();
     let mut effects = Vec::new();
     let mut retired_allocations = Vec::new();
     let mut continued_tokens = Vec::new();
@@ -10493,7 +10504,7 @@ fn apply_verified_heap_allocation_delta(
                 &output,
                 fact,
                 interface.composite_resource_definitions(),
-                &memory,
+                &output_point,
                 &allocation_assumptions,
             )
             .is_some()
@@ -10760,7 +10771,7 @@ pub(crate) fn initialize_program_program_storage(
             return None;
         }
     }
-    state.resources = initial_static_resources(&state.memory, || {})?;
+    state.resources = initial_static_resources(&state.memory(), || {})?;
     Some(state)
 }
 
@@ -11114,7 +11125,7 @@ fn candidate_planning_resources(
     caller_resources: &ResourceContext,
     requirements: &[CheckedResourceFact],
     definitions: &[CompositeResourceDefinition],
-    memory: &SymbolicMemory,
+    at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> ResourceContext {
     let supported = |resources: &ResourceContext, requirement: &CheckedResourceFact| {
@@ -11161,15 +11172,9 @@ fn candidate_planning_resources(
             .into_iter()
             .find_map(|composite| {
                 crate::instrumentation::record_deterministic_work(1);
-                expand_composite_resource_fact(
-                    &resources,
-                    &composite,
-                    definitions,
-                    &crate::kernel::ProgramPoint::of_memory(memory),
-                    assumptions,
-                )
-                .filter(|expanded| supported(expanded, requirement))
-                .map(|expanded| (expanded, composite))
+                expand_composite_resource_fact(&resources, &composite, definitions, at, assumptions)
+                    .filter(|expanded| supported(expanded, requirement))
+                    .map(|expanded| (expanded, composite))
             });
         if let Some((opened, selected)) = opened {
             call_supplier_selection::record(selected);
@@ -12725,7 +12730,7 @@ fn prepare_contract_resource_transfer_unexplained(
             caller_state.resources(),
             &stable_requirements,
             interface.composite_resource_definitions(),
-            caller_state.memory(),
+            &caller_state.program_point(),
             assumptions,
         )
     } else {
@@ -16358,9 +16363,9 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         if observe {
             // The attached view supplies permission after the tactic. A
             // state-bearing loadability fact is needed only for body checking.
-            local_loadability.push(range.loadable_fact(&state.memory, state.memory_point()));
+            local_loadability.push(range.loadable_fact(&state.memory(), state.memory_point()));
         } else {
-            facts.push(range.loadable_fact(&state.memory, state.memory_point()));
+            facts.push(range.loadable_fact(&state.memory(), state.memory_point()));
         }
     }
     // What a fold consumes is what holding the folded instance lets C read.
@@ -17421,7 +17426,7 @@ pub(super) fn expose_composite_resource_fact(
     context: &ResourceContext,
     target: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
-    memory: &SymbolicMemory,
+    at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> Option<ResourceContext> {
     // Exposure unfolds composites until the target is held. A memory target
@@ -17464,13 +17469,8 @@ pub(super) fn expose_composite_resource_fact(
                 .sort_by_key(|composite| !composite_names_pointer_base(composite, required.base()));
         }
         for composite in &composites {
-            let expanded = expand_composite_resource_fact(
-                &context,
-                composite,
-                definitions,
-                &crate::kernel::ProgramPoint::of_memory(memory),
-                assumptions,
-            )?;
+            let expanded =
+                expand_composite_resource_fact(&context, composite, definitions, at, assumptions)?;
             if expanded == context {
                 continue;
             }
@@ -18150,20 +18150,16 @@ pub(super) fn resource_context_definitionally_contains(
     available: &ResourceContext,
     required: &ResourceContext,
     definitions: &[CompositeResourceDefinition],
-    memory: &SymbolicMemory,
+    at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> bool {
     let mut remaining = available.clone();
     let mut required = required.facts().to_vec();
     required.sort_by_key(resource_fact_transfer_priority);
     for fact in &required {
-        let Some(next) = consume_resource_fact_definitionally(
-            &remaining,
-            fact,
-            definitions,
-            &crate::kernel::ProgramPoint::of_memory(memory),
-            assumptions,
-        ) else {
+        let Some(next) =
+            consume_resource_fact_definitionally(&remaining, fact, definitions, at, assumptions)
+        else {
             return false;
         };
         remaining = next;
@@ -18175,11 +18171,11 @@ pub(super) fn resource_contexts_definitionally_equivalent_by_consumption(
     left: &ResourceContext,
     right: &ResourceContext,
     definitions: &[CompositeResourceDefinition],
-    memory: &SymbolicMemory,
+    at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> bool {
-    resource_context_definitionally_contains(left, right, definitions, memory, assumptions)
-        && resource_context_definitionally_contains(right, left, definitions, memory, assumptions)
+    resource_context_definitionally_contains(left, right, definitions, at, assumptions)
+        && resource_context_definitionally_contains(right, left, definitions, at, assumptions)
 }
 
 pub(crate) fn evaluate_function_resource_context(
@@ -20143,7 +20139,7 @@ fn resolve_retained_aggregate_fields(
         } = expression
         && let Some((parameter, pointer)) = projection(pointer)
         && let Some(LocalBinding::AggregateObject { slot, .. }) = entry.locals.binding(parameter)
-        && !state.memory.has_block(&slot.base)
+        && !state.memory().has_block(&slot.base)
         && !matches!(
             value_type,
             ProgramType::Int32Array(_)
@@ -21493,7 +21489,7 @@ fn unreturned_allocation_from_projection(
                     &returned_resources,
                     allocation,
                     function.composite_resource_definitions(),
-                    actual_state.memory(),
+                    &actual_state.program_point(),
                     assumptions,
                 )
                 .is_none()
@@ -21620,7 +21616,7 @@ fn retire_automatic_lifetime_blocks(
 fn end_inline_frame_automatic_lifetimes(
     state: &ExecutionState,
 ) -> Result<AutomaticLifetimeEnd, RuntimeError> {
-    let memory = &state.memory;
+    let memory = &state.memory();
     let mut blocks = Vec::new();
     let mut selected = BTreeSet::new();
     for slot in state.locals.automatic_slots() {
@@ -21669,7 +21665,7 @@ fn end_function_body_automatic_lifetimes(
     caller: &SymbolicMemory,
     returned: Option<&ProgramValue>,
 ) -> Result<AutomaticLifetimeEnd, RuntimeError> {
-    let memory = &state.memory;
+    let memory = &state.memory();
     let mut blocks = Vec::new();
     let mut selected = BTreeSet::new();
     for slot in state.locals.automatic_slots() {
@@ -21755,12 +21751,12 @@ pub(in crate::kernel) fn function_exit_memory(
     function: &ProgramFunction,
 ) -> Result<SymbolicMemory, RuntimeError> {
     if function.return_aggregate_layout().is_some() {
-        return Ok(callee_state.memory.clone());
+        return Ok(callee_state.memory().clone());
     }
     match value.pointer() {
         Some(pointer)
             if pointer.address().base.is_local_block()
-                && (!caller_state.memory.has_block(&pointer.address().base)
+                && (!caller_state.memory().has_block(&pointer.address().base)
                     || callee_state.locals.is_proof_input_slot(
                         &pointer.address().with_offset(AddressOffset::constant(0)),
                     )) =>
@@ -21769,9 +21765,9 @@ pub(in crate::kernel) fn function_exit_memory(
             if let Some(error) = callee_state.automatic_storage_borrow_refusal(block) {
                 return Err(error);
             }
-            Ok(callee_state.memory.without_local_block(block))
+            Ok(callee_state.memory().without_local_block(block))
         }
-        _ => Ok(callee_state.memory.clone()),
+        _ => Ok(callee_state.memory().clone()),
     }
 }
 
@@ -23177,7 +23173,7 @@ pub(super) fn function_outcome_from_body(
                 caller_state.instance_field_scope = state.instance_field_scope;
             }
             for block in &retired_local_blocks {
-                let Some(bytes) = state.memory.block_size(block).cloned() else {
+                let Some(bytes) = state.at.memory.block_size(block).cloned() else {
                     continue;
                 };
                 crate::kernel::eval::retire_automatic_storage_owner(
@@ -23257,7 +23253,7 @@ pub(super) fn function_outcome_from_body(
                 caller_state.instance_field_scope = state.instance_field_scope;
             }
             for block in &retired_local_blocks {
-                let Some(bytes) = state.memory.block_size(block).cloned() else {
+                let Some(bytes) = state.at.memory.block_size(block).cloned() else {
                     continue;
                 };
                 crate::kernel::eval::retire_automatic_storage_owner(

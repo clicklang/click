@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::kernel::CompareRelation;
+use crate::kernel::StoredConditionTerm;
 use crate::kernel::binary_node;
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 
@@ -410,7 +411,7 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
         right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
     };
     let goal = Proposition::condition_is(
-        OldConditionTerm::uint64_less_than(
+        StoredConditionTerm::uint64_less_than(
             OldMachineTerm::Variable(crate::kernel::Variable(1_000_000)),
             OldMachineTerm::uint64_constant(22208),
         ),
@@ -422,7 +423,7 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
         let mut facts = (0..size)
             .map(|index| {
                 Proposition::condition_is(
-                    OldConditionTerm::uint64_less_than(
+                    StoredConditionTerm::uint64_less_than(
                         OldMachineTerm::Variable(crate::kernel::Variable(1_000_000)),
                         OldMachineTerm::uint64_constant(22209 + u64::from(index)),
                     ),
@@ -1050,6 +1051,7 @@ fn integer_equality_rewrite_builds_names_only_on_refusal_and_scales() {
             array_refs: BTreeMap::new(),
             requires: vec![equality.clone()],
             surface_requirements: SurfacePropositionMap::default(),
+            native_parameter_types: Default::default(),
             values: (0..size)
                 .map(|i| (format!("unused_{i}"), int32(i as u32)))
                 .collect(),
@@ -1317,7 +1319,10 @@ fn loop_entry_wide_span_guard_retains_its_own_source_and_scales() {
         remaining.clone(),
     );
     let goal = Proposition::condition_is(
-        OldConditionTerm::uint64_less_equal(span, OldMachineTerm::uint64_constant(i64::MAX as u64)),
+        StoredConditionTerm::uint64_less_equal(
+            span,
+            OldMachineTerm::uint64_constant(i64::MAX as u64),
+        ),
         true,
     );
     let obligation = crate::kernel::ProofObligation::new(goal.clone());
@@ -1409,7 +1414,7 @@ fn completed_goal_retention_validates_current_source_after_stale_recording() {
     let limit = OldMachineTerm::uint64_constant(22208);
     let bound = |length| {
         Proposition::condition_is(
-            OldConditionTerm::uint64_less_equal(length, limit.clone()),
+            StoredConditionTerm::uint64_less_equal(length, limit.clone()),
             true,
         )
     };
@@ -2227,6 +2232,7 @@ fn check_impossible_offset_rewrite_search(already_intrinsic: bool, native: bool)
             array_refs: BTreeMap::new(),
             requires: facts.clone(),
             surface_requirements: surfaces,
+            native_parameter_types: Default::default(),
         };
         let root = Proof::for_pure_goal_with_surface(
             "intrinsically impossible integer offset",
@@ -2862,7 +2868,7 @@ fn retained_conditional_premise_spelling_does_not_search_state_history() {
     let b = OldMachineTerm::Variable(Variable(8_179_901));
     let result = OldMachineTerm::Variable(Variable(8_179_902));
     let conditional = OldMachineTerm::If {
-        condition: OldConditionTerm::unsigned_less_equal(a.clone(), b.clone()),
+        condition: StoredConditionTerm::unsigned_less_equal(a.clone(), b.clone()),
         then_term: Box::new(a.clone()),
         else_term: Box::new(b.clone()),
     };

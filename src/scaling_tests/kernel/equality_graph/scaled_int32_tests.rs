@@ -72,8 +72,10 @@ fn learning_a_literal_does_not_revisit_unrelated_boolean_parents() {
         let mut graph = EqualityGraph::default();
         for value in 0..size {
             graph.add_condition(
-                OldConditionTerm::equal(scalar(1), OldMachineTerm::constant(value as u32))
-                    .old_form(),
+                &StoredConditionTerm::int32_equal(
+                    scalar(1),
+                    OldMachineTerm::constant(value as u32),
+                ),
                 false,
             );
         }
@@ -90,7 +92,7 @@ fn learning_a_literal_does_not_revisit_unrelated_boolean_parents() {
             !sibling.are_offsets_equal(&offset(10).clone(), &AddressOffset::constant(8192).clone())
         );
         assert!(graph.knows_condition(
-            OldConditionTerm::equal(scalar(1), OldMachineTerm::constant(0)).old_form(),
+            StoredConditionTerm::int32_equal(scalar(1), OldMachineTerm::constant(0)).old_form(),
             false
         ));
         samples.push((size, work));
@@ -120,7 +122,7 @@ fn a_byte_product_merge_is_keyed_and_ignores_unrelated_products() {
         let mut graph = EqualityGraph::default();
         for i in 0..size {
             let id = 1_000 + i;
-            graph.add_condition(no_overflow(id, 4, true).old_form(), false);
+            graph.add_condition(&no_overflow(id, 4, true), false);
             graph.add_offset_equality(&byte_product(id, 8, true), &offset(10_000 + i));
             graph.add_offset_equality(&scaled(id, 4), &offset(20_000 + i));
         }
@@ -129,7 +131,7 @@ fn a_byte_product_merge_is_keyed_and_ignores_unrelated_products() {
         graph.add_offset_equality(&nested(byte_product(1, 4, true)), &first);
         graph.add_offset_equality(&nested(scaled(1, 4)), &second);
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
-            graph.add_condition(no_overflow(1, 4, true).old_form(), false);
+            graph.add_condition(&no_overflow(1, 4, true), false);
             assert!(graph.are_offsets_equal(&first, &second));
         });
         unrelated_samples.push(work);
@@ -144,7 +146,7 @@ fn a_byte_product_merge_is_keyed_and_ignores_unrelated_products() {
         let bytes = byte_product(1, 4, true);
         let elements = scaled(1, 4);
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
-            related.add_condition(no_overflow(1, 4, true).old_form(), false);
+            related.add_condition(&no_overflow(1, 4, true), false);
             assert!(related.are_offsets_equal(&bytes, &elements));
         });
         assert!(

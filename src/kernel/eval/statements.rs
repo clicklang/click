@@ -303,11 +303,11 @@ fn indexed_store_bounds(
     }
     Some([
         Proposition::condition_is(
-            OldConditionTerm::signed_less_equal(range.start().clone(), index.clone()),
+            StoredConditionTerm::signed_less_equal(range.start().clone(), index.clone()),
             true,
         ),
         Proposition::condition_is(
-            OldConditionTerm::signed_less_than(index.clone(), range.end().clone()),
+            StoredConditionTerm::signed_less_than(index.clone(), range.end().clone()),
             true,
         ),
     ])
@@ -634,7 +634,7 @@ fn memory_write_ownership_outcome(
             .resources()
             .permits_object_access(&range, true, assumptions),
     };
-    if state.memory.requires_explicit_scalar_ownership(pointer) && !held() {
+    if state.memory().requires_explicit_scalar_ownership(pointer) && !held() {
         return Some(StatementOutcome::RuntimeError(
             RuntimeError::MissingResource {
                 resource: Box::new(ResourceFact::own_memory(range)),
@@ -868,7 +868,7 @@ fn write_program_lvalue_paths_for_initialization(
             }
             if let Some(pointer) = state.locals.slot(&name) {
                 let bytes = value.program_type().byte_width();
-                let outcome = if !state.memory.has_block(&pointer.base)
+                let outcome = if !state.memory().has_block(&pointer.base)
                     || crate::kernel::block_is_never_address_taken_local(&pointer.base)
                     || (initialization && pointer.base.is_local_block())
                 {
@@ -963,7 +963,7 @@ fn write_program_lvalue_paths_for_initialization(
             )
             .or_else(|| {
                 effective_type_refusal_of(
-                    &state.memory,
+                    &state.memory(),
                     &pointer,
                     lvalue_classes.0.clone(),
                     lvalue_classes.1.clone(),
@@ -987,7 +987,7 @@ fn write_program_lvalue_paths_for_initialization(
                 )]);
             }
             if state
-                .memory
+                .memory()
                 .heap
                 .pending_reallocations
                 .values()
@@ -999,7 +999,7 @@ fn write_program_lvalue_paths_for_initialization(
                     obligations,
                 )]);
             }
-            if state.memory.is_ended_local_address(&pointer) {
+            if state.memory().is_ended_local_address(&pointer) {
                 return Ok(vec![StatementExecutionPath::new(
                     StatementOutcome::UndefinedBehavior(UndefinedBehavior::InvalidMemory),
                     facts,
@@ -1007,7 +1007,7 @@ fn write_program_lvalue_paths_for_initialization(
                 )]);
             }
             if state
-                .memory
+                .memory()
                 .is_deallocated_heap_address(&pointer, assumptions)
             {
                 return Ok(vec![StatementExecutionPath::new(
@@ -1016,7 +1016,7 @@ fn write_program_lvalue_paths_for_initialization(
                     obligations,
                 )]);
             }
-            if state.memory.is_read_only_block(&pointer.base) {
+            if state.memory().is_read_only_block(&pointer.base) {
                 return Ok(vec![StatementExecutionPath::new(
                     StatementOutcome::UndefinedBehavior(UndefinedBehavior::InvalidMemory),
                     facts,
@@ -1140,7 +1140,7 @@ fn write_program_lvalue_paths_for_initialization(
                 let ProgramValue::UInt8(incoming) = value else {
                     unreachable!("bit-field byte store has type uint8");
                 };
-                if !pointer.base.is_local_block() || !state.memory.access_in_bounds(&pointer, 1) {
+                if !pointer.base.is_local_block() || !state.memory().access_in_bounds(&pointer, 1) {
                     return Ok(vec![StatementExecutionPath::new(
                         StatementOutcome::UndefinedBehavior(UndefinedBehavior::InvalidMemory),
                         facts,
@@ -1148,10 +1148,10 @@ fn write_program_lvalue_paths_for_initialization(
                     )]);
                 }
                 let mask = mask.get();
-                let initialized = &state.memory.heap.initialized;
+                let initialized = &state.memory().heap.initialized;
                 let partial = initialized.partial_byte(&pointer);
                 let old_full = super::byte_view::known_integer_byte(
-                    &state.memory,
+                    &state.memory(),
                     &pointer,
                     budget.program_byte_order(),
                 );
@@ -1186,7 +1186,7 @@ fn write_program_lvalue_paths_for_initialization(
                 let value = ProgramValue::UInt8(combined);
                 if before | mask != u8::MAX {
                     let mut state = state.clone();
-                    let memory = state.memory.clone().store_partial_byte(
+                    let memory = state.memory().clone().store_partial_byte(
                         pointer,
                         before | mask,
                         value,
@@ -1212,12 +1212,12 @@ fn write_program_lvalue_paths_for_initialization(
             // wider one, as before.
             let (written_pointer, written_value) = if value.byte_width() == 1
                 && let Some(cell) =
-                    containing_integer_cell(&state.memory, &pointer, budget.program_byte_order())
+                    containing_integer_cell(&state.memory(), &pointer, budget.program_byte_order())
                 && let Some(updated) = integer_cell_with_byte(&cell, &value)
             {
                 (cell.pointer, updated)
             } else if let Some(assembled) = assemble_declared_uint32_after_byte_store(
-                &state.memory,
+                &state.memory(),
                 &pointer,
                 &value,
                 budget.program_byte_order(),
@@ -1245,7 +1245,7 @@ fn write_program_lvalue_paths_for_initialization(
                     )]);
                 }
             };
-            let before_memory = state.memory.clone();
+            let before_memory = state.memory().clone();
             let mut state = state.clone();
             if !iterated_plan.is_empty() {
                 match iterated_plan.before_store(state.resources().clone()) {
@@ -1299,7 +1299,7 @@ fn write_program_lvalue_paths_for_initialization(
             let cache_owner = authorized_range.as_ref().filter(|_| {
                 written_pointer == pointer && written_value.byte_width() == value.byte_width()
             });
-            let next_memory = state.memory.clone().store_retained_classed_with_context(
+            let next_memory = state.memory().clone().store_retained_classed_with_context(
                 written_pointer.clone(),
                 retained_written,
                 &effective_assumptions,
@@ -1435,7 +1435,7 @@ fn stage_aggregate_step_lifetimes(
         ) {
             return Err(error);
         }
-        let Some(bytes) = next.memory.block_size(&pointer.base).cloned() else {
+        let Some(bytes) = next.memory().block_size(&pointer.base).cloned() else {
             continue;
         };
         let range = MemoryRange::new_with_element_width(pointer.clone(), 0.into(), bytes, 1);
@@ -1443,7 +1443,7 @@ fn stage_aggregate_step_lifetimes(
             return Err(error);
         }
         retire_automatic_storage_owner(&mut next, &range);
-        next.stage_memory(next.memory.without_local_block(&pointer.base));
+        next.stage_memory(next.memory().without_local_block(&pointer.base));
         next.retire_population_storage(&pointer.base)?;
     }
     next.end_step_results(steps);
@@ -1466,9 +1466,11 @@ fn execute_program_aggregate_step_paths(
     );
     register_block_alignment(&pointer.base, layout.alignment_bytes());
     // The temporary's allocation, the copy into it, and its freezing are
-    // the steps of this one region, installed together.
+    // the steps of this one region, installed together. The copy reads at
+    // the point the region begins.
+    let site = state.program_point();
     let mut allocated = state.clone();
-    allocated.stage_memory(allocated.memory.clone().with_classed_block(
+    allocated.stage_memory(allocated.memory().clone().with_classed_block(
         pointer.base.clone(),
         result_layout.declared_class.clone(),
         layout.size_bytes(),
@@ -1488,6 +1490,7 @@ fn execute_program_aggregate_step_paths(
     let result = ProgramValue::typed_pointer(pointer.clone(), ProgramType::UInt8Pointer);
     let mut paths = execute_program_aggregate_copy_paths(
         &allocated,
+        &site,
         &ProgramExpression::Value(result.clone()),
         expression,
         layout,
@@ -1498,7 +1501,7 @@ fn execute_program_aggregate_step_paths(
     for path in &mut paths {
         if let StatementOutcome::Normal(next) = &mut path.outcome {
             next.stage_memory(
-                next.memory
+                next.memory()
                     .clone()
                     .freeze_aggregate_result(&pointer.base, None),
             );
@@ -1544,8 +1547,11 @@ fn memory_region_write_obligation_outcome(
     None
 }
 
+/// `site` is the point the copy reads at: the point the atomic region it
+/// belongs to began at. `state` may have staged steps of that region.
 fn execute_program_aggregate_copy_paths(
     state: &ExecutionState,
+    site: &ProgramPoint,
     target: &ProgramExpression,
     source: &ProgramExpression,
     layout: &AggregateLayout,
@@ -1687,6 +1693,7 @@ fn execute_program_aggregate_copy_paths(
             let mut state = state.clone();
             let next_memory = match crate::kernel::functions::copy_aggregate_fields_checked_at(
                 &state,
+                site,
                 source_pointer.address(),
                 target_pointer.address(),
                 layout,
@@ -1774,14 +1781,14 @@ pub(in crate::kernel) fn missing_aggregate_copy_read_resource(
     if matches!(source.base, AddressBase::Temporary(_))
         && source.bounds_are_known()
         && assumptions.provenance_equal(source.provenance(), &source.address().object_identity())
-        && state.memory.access_in_bounds(source, layout.size_bytes())
+        && state.memory().access_in_bounds(source, layout.size_bytes())
     {
         return None;
     }
     if (!crate::kernel::eval::is_external_memory_pointer(source)
         && source.bounds_are_known()
         && assumptions.provenance_equal(source.provenance(), &source.address().object_identity())
-        && !state.memory.requires_explicit_scalar_ownership(source)
+        && !state.memory().requires_explicit_scalar_ownership(source)
         && !assumptions.should_require_owned_expression_loads())
         || (assumptions.should_allow_symbolic_contract_loads()
             && !assumptions.should_require_owned_expression_loads())
@@ -2035,7 +2042,7 @@ fn execute_program_heap_allocate_to_paths(
         // allocation to hand to something else.
         let pointer = loop {
             let identity = budget.allocate_kernel_variable()?;
-            if !state.memory.heap_identity_in_use(identity.0) {
+            if !state.memory().heap_identity_in_use(identity.0) {
                 break Address::symbolic(identity);
             }
         };
@@ -2062,7 +2069,7 @@ fn execute_program_heap_allocate_to_paths(
         // The allocation is a step of this region, which stores its result
         // next: the region's one install takes both.
         let mut success_state = state.clone();
-        success_state.stage_memory(state.memory.clone().with_pending_typed_heap_allocation(
+        success_state.stage_memory(state.memory().clone().with_pending_typed_heap_allocation(
             pointer.clone(),
             bytes,
             zeroed,
@@ -2265,11 +2272,11 @@ impl RequestedAllocationSize {
     fn at_least(&self, bytes: u32) -> StoredConditionTerm {
         match (self.kind, self.unsigned) {
             (AllocationSizeKind::UInt64, _) => uint64_size_at_least(&self.term, u64::from(bytes)),
-            (AllocationSizeKind::Int32, true) => OldConditionTerm::unsigned_less_equal(
+            (AllocationSizeKind::Int32, true) => StoredConditionTerm::unsigned_less_equal(
                 OldMachineTerm::constant(bytes),
                 self.term.clone(),
             ),
-            (AllocationSizeKind::Int32, false) => OldConditionTerm::signed_less_equal(
+            (AllocationSizeKind::Int32, false) => StoredConditionTerm::signed_less_equal(
                 OldMachineTerm::constant(bytes),
                 self.term.clone(),
             ),
@@ -2282,13 +2289,13 @@ impl RequestedAllocationSize {
             (AllocationSizeKind::UInt64, _) => {
                 let (count, bound) =
                     crate::kernel::reasoning::uint64_size_in_elements(&self.term, u64::from(bytes));
-                OldConditionTerm::uint64_less_than(count.clone(), bound)
+                StoredConditionTerm::uint64_less_than(count.clone(), bound)
             }
-            (AllocationSizeKind::Int32, true) => OldConditionTerm::unsigned_less_than(
+            (AllocationSizeKind::Int32, true) => StoredConditionTerm::unsigned_less_than(
                 self.term.clone(),
                 OldMachineTerm::constant(bytes),
             ),
-            (AllocationSizeKind::Int32, false) => OldConditionTerm::signed_less_than(
+            (AllocationSizeKind::Int32, false) => StoredConditionTerm::signed_less_than(
                 self.term.clone(),
                 OldMachineTerm::constant(bytes),
             ),
@@ -2302,7 +2309,7 @@ impl RequestedAllocationSize {
 /// the facts about `n` decide where the wrapping product would not.
 fn uint64_size_at_least(size: &OldMachineTerm, bytes: u64) -> StoredConditionTerm {
     let (count, bound) = crate::kernel::reasoning::uint64_size_in_elements(size, bytes);
-    OldConditionTerm::uint64_less_equal(bound, count.clone())
+    StoredConditionTerm::uint64_less_equal(bound, count.clone())
 }
 
 /// The constant zeroed prefix of a reallocated block: the smaller of the old
@@ -2329,7 +2336,7 @@ fn realloc_zeroed_prefix(
         (None, Some(new)) => {
             let new = u32::try_from(new).ok()?;
             let shrinks = match old_prefix.kind() {
-                AllocationSizeKind::Int32 => OldConditionTerm::unsigned_less_equal(
+                AllocationSizeKind::Int32 => StoredConditionTerm::unsigned_less_equal(
                     OldMachineTerm::constant(new),
                     old_prefix.bytes().clone(),
                 ),
@@ -2538,9 +2545,9 @@ fn allocation_size_is_positive(
     assumptions: &PureFactContext,
 ) -> bool {
     let condition = if size.unsigned {
-        OldConditionTerm::unsigned_greater_than(size.term.clone(), OldMachineTerm::constant(0))
+        StoredConditionTerm::unsigned_greater_than(size.term.clone(), OldMachineTerm::constant(0))
     } else {
-        OldConditionTerm::signed_greater_than(size.term.clone(), OldMachineTerm::constant(0))
+        StoredConditionTerm::signed_greater_than(size.term.clone(), OldMachineTerm::constant(0))
     };
     assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
 }
@@ -2556,9 +2563,12 @@ fn allocation_size_fits_element_width(
 ) -> bool {
     let maximum = i32::MAX as u32 / element_width;
     let condition = if size.unsigned {
-        OldConditionTerm::unsigned_less_equal(size.term.clone(), OldMachineTerm::constant(maximum))
+        StoredConditionTerm::unsigned_less_equal(
+            size.term.clone(),
+            OldMachineTerm::constant(maximum),
+        )
     } else {
-        OldConditionTerm::signed_less_equal(size.term.clone(), OldMachineTerm::constant(maximum))
+        StoredConditionTerm::signed_less_equal(size.term.clone(), OldMachineTerm::constant(maximum))
     };
     assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
 }
@@ -2584,13 +2594,13 @@ fn uint64_allocation_size_is_exact(
         assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
     };
     let at_most = |term: &OldMachineTerm, width: u64| {
-        holds(OldConditionTerm::uint64_less_equal(
+        holds(StoredConditionTerm::uint64_less_equal(
             term.clone(),
             OldMachineTerm::uint64_constant(i64::MAX as u64 / width),
         ))
     };
     let positive = |term: &OldMachineTerm| {
-        holds(OldConditionTerm::uint64_greater_than(
+        holds(StoredConditionTerm::uint64_greater_than(
             term.clone(),
             OldMachineTerm::uint64_constant(0),
         ))
@@ -2616,13 +2626,13 @@ pub(in crate::kernel) fn uint64_allocation_size_bytes_are_exact(
         assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
     };
     let at_most = |term: &OldMachineTerm, width: u64| {
-        holds(OldConditionTerm::uint64_less_equal(
+        holds(StoredConditionTerm::uint64_less_equal(
             term.clone(),
             OldMachineTerm::uint64_constant(i64::MAX as u64 / width),
         ))
     };
     let positive = |term: &OldMachineTerm| {
-        holds(OldConditionTerm::uint64_greater_than(
+        holds(StoredConditionTerm::uint64_greater_than(
             term.clone(),
             OldMachineTerm::uint64_constant(0),
         ))
@@ -2802,13 +2812,16 @@ fn execute_program_realloc_result_paths(
             continue;
         }
 
-        let Some(old_bytes) = state.memory.live_heap_block_size(&old_pointer).cloned() else {
+        let Some(old_bytes) = state.memory().live_heap_block_size(&old_pointer).cloned() else {
             let error = if state
-                .memory
+                .memory()
                 .is_deallocated_heap_address(&old_pointer, assumptions)
             {
                 InvalidFree::DoubleFree
-            } else if state.memory.is_live_heap_address(&old_pointer, assumptions) {
+            } else if state
+                .memory()
+                .is_live_heap_address(&old_pointer, assumptions)
+            {
                 InvalidFree::InteriorPointer
             } else {
                 InvalidFree::NonHeapPointer
@@ -2914,11 +2927,16 @@ fn execute_program_realloc_result_paths(
             }
             // The bytes that stay zero: the whole old block of a calloc, or
             // the constant prefix an earlier realloc kept, in its format.
-            let zeroed_source = if state.memory.heap.zeroed_allocations.contains(&old_pointer) {
+            let zeroed_source = if state
+                .memory()
+                .heap
+                .zeroed_allocations
+                .contains(&old_pointer)
+            {
                 Some(old_bytes.clone())
             } else {
                 state
-                    .memory
+                    .memory()
                     .heap
                     .zeroed_prefix_allocations
                     .get(&old_pointer)
@@ -3024,7 +3042,7 @@ fn execute_program_realloc_result_paths(
             }
 
             let old_cells = state
-                .memory
+                .memory()
                 .clone()
                 .cells
                 .iter()
@@ -3068,7 +3086,7 @@ fn execute_program_realloc_result_paths(
             // the facts place its end inside the new size. A run the facts
             // cannot place is left out, which can only refuse a later read.
             let mut initialized_prefix = Vec::new();
-            for (start, length) in state.memory.initialized_runs_in_block(&old_pointer.base) {
+            for (start, length) in state.memory().initialized_runs_in_block(&old_pointer.base) {
                 let end = start + i64::from(length);
                 let Ok(end_constant) = u32::try_from(end) else {
                     continue;
@@ -3100,7 +3118,7 @@ fn execute_program_realloc_result_paths(
 
             let pending_pointer = loop {
                 let identity = budget.allocate_kernel_variable()?;
-                if !state.memory.heap_identity_in_use(identity.0) {
+                if !state.memory().heap_identity_in_use(identity.0) {
                     break Address::symbolic(identity);
                 }
             };
@@ -3119,7 +3137,7 @@ fn execute_program_realloc_result_paths(
                     .map(std::sync::Arc::new)
             });
             let pending_memory = state
-                .memory
+                .memory()
                 .clone()
                 .with_pending_heap_allocation(
                     pending_pointer.clone(),
@@ -3262,7 +3280,7 @@ fn execute_program_heap_free_paths(
                 .storage_address(pointer.address()),
         );
         if state
-            .memory
+            .memory()
             .heap
             .pending_reallocations
             .values()
@@ -3281,8 +3299,8 @@ fn execute_program_heap_free_paths(
             .pointee_type()
             .map(ProgramType::byte_width)
             .unwrap_or(ProgramType::Int32.byte_width());
-        let before_free = state.memory.clone();
-        let mut working_memory = state.memory.clone();
+        let before_free = state.memory().clone();
+        let mut working_memory = state.memory().clone();
         let bytes = if let Some(bytes) = working_memory.live_heap_block_size(pointer.address()) {
             bytes.clone()
         } else if working_memory
@@ -3514,7 +3532,7 @@ pub(crate) fn resolve_pending_heap_allocations_with<E>(
     mut require: impl FnMut(ProofObligation) -> Result<(), E>,
 ) -> Result<ExecutionState, E> {
     let pending = state
-        .memory
+        .memory()
         .heap
         .pending_allocations
         .iter()
@@ -3532,8 +3550,12 @@ pub(crate) fn resolve_pending_heap_allocations_with<E>(
         // before that rewrite so pointer-array and struct-array resources
         // retain their established coordinate system.
         let element_width = heap_allocation_element_width(&state, &base);
-        if let Some(pending_reallocation) =
-            state.memory.heap.pending_reallocations.get(&base).cloned()
+        if let Some(pending_reallocation) = state
+            .memory()
+            .heap
+            .pending_reallocations
+            .get(&base)
+            .cloned()
         {
             if !is_null && let Some(separation) = &pending_reallocation.retirement_separation {
                 require(ProofObligation::verification_condition(
@@ -3541,7 +3563,7 @@ pub(crate) fn resolve_pending_heap_allocations_with<E>(
                 ))?;
             }
             let (memory, bytes, resolved_base, _) = state
-                .memory
+                .memory()
                 .clone()
                 .resolve_pending_heap_reallocation(&base, !is_null, assumptions)
                 .expect("collected pending reallocation should still exist");
@@ -3605,7 +3627,7 @@ pub(crate) fn resolve_pending_heap_allocations_with<E>(
             continue;
         }
         let (memory, bytes, resolved_base) = state
-            .memory
+            .memory()
             .clone()
             .resolve_pending_heap_allocation(&base, !is_null)
             .expect("collected pending allocation should still exist");
@@ -3750,7 +3772,11 @@ fn execute_program_return_expression_paths(
         match outcome {
             ExpressionOutcome::Value(value)
                 if value.pointer().is_some_and(|pointer| {
-                    state.memory.heap.pending_allocations.contains_key(pointer)
+                    state
+                        .memory()
+                        .heap
+                        .pending_allocations
+                        .contains_key(pointer)
                 }) =>
             {
                 let pointer = value.pointer().expect("pending pointer result").clone();
@@ -3780,7 +3806,7 @@ fn execute_program_return_expression_paths(
                     };
                     let outcome = if let Some(refusal) = return_authority_refusal(&resolved_state) {
                         refusal
-                    } else if resolved_state.memory.has_pending_heap_allocation() {
+                    } else if resolved_state.memory().has_pending_heap_allocation() {
                         StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome)
                     } else {
                         StatementOutcome::Return {
@@ -3805,7 +3831,7 @@ fn execute_program_return_expression_paths(
             ExpressionOutcome::Value(value) => {
                 let outcome = if let Some(refusal) = return_authority_refusal(state) {
                     refusal
-                } else if state.memory.has_pending_heap_allocation() {
+                } else if state.memory().has_pending_heap_allocation() {
                     StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome)
                 } else {
                     StatementOutcome::Return {
@@ -3977,7 +4003,7 @@ fn stage_scope_automatic_lifetimes(
     declared: &[BindingName],
 ) -> Result<ExecutionState, RuntimeError> {
     let mut state = state.clone();
-    let mut memory = state.memory.clone();
+    let mut memory = state.memory().clone();
     let mut retired = false;
     for name in declared {
         crate::instrumentation::record_deterministic_work(1);
@@ -4531,7 +4557,7 @@ fn execute_execution_statement_leaf_paths(
                     if let StatementOutcome::Normal(next) = &mut path.outcome {
                         if let Some(slot) = next.locals.slot(name)
                             && let Some(bytes) = next
-                                .memory
+                                .memory()
                                 .block_size(&slot.base)
                                 .and_then(OldMachineTerm::as_const)
                         {
@@ -4819,7 +4845,9 @@ fn execute_execution_statement_leaf_paths(
                                 .expect("initialized scalar slot")
                                 .base
                                 .clone();
-                            state.stage_memory(state.memory.clone().freeze_declared_scalar(&block));
+                            state.stage_memory(
+                                state.memory().clone().freeze_declared_scalar(&block),
+                            );
                         }
                     }
                 }
@@ -4843,7 +4871,7 @@ fn execute_execution_statement_leaf_paths(
                             .base
                             .clone();
                         state.stage_memory(
-                            state.memory.clone().freeze_declared_object(&block, None),
+                            state.memory().clone().freeze_declared_object(&block, None),
                         );
                         StatementOutcome::Normal(state)
                     }
@@ -4930,6 +4958,7 @@ fn execute_execution_statement_leaf_paths(
         } => {
             let mut paths = execute_program_aggregate_copy_paths(
                 state,
+                &state.program_point(),
                 target,
                 source,
                 layout,
@@ -5162,7 +5191,7 @@ fn execute_execution_statement_leaf_paths(
                         let size = result_layout.layout.size_bytes();
                         // The call already materialized its by-value result in caller storage.
                         // Keep that object as the step's result, with its C lifetime and type.
-                        state.set_memory(state.memory.clone().freeze_aggregate_result(
+                        state.set_memory(state.memory().clone().freeze_aggregate_result(
                             &pointer.base,
                             result_layout.declared_class.clone(),
                         ));
@@ -5226,7 +5255,10 @@ fn execute_execution_statement_leaf_paths(
             let value = OldMachineTerm::Variable(budget.allocate_kernel_variable()?);
             let equals = |constant| {
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::equal(value.clone(), OldMachineTerm::constant(constant)),
+                    StoredConditionTerm::int32_equal(
+                        value.clone(),
+                        OldMachineTerm::constant(constant),
+                    ),
                     true,
                 ))
             };
@@ -5345,7 +5377,7 @@ fn execute_execution_statement_leaf_paths(
         ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Void)) => {
             let outcome = if let Some(refusal) = return_authority_refusal(state) {
                 refusal
-            } else if state.memory.has_pending_heap_allocation() {
+            } else if state.memory().has_pending_heap_allocation() {
                 StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome)
             } else {
                 StatementOutcome::Return {
@@ -5937,9 +5969,9 @@ fn execute_program_switch_dispatch_paths(
     // A case label holds its 32-bit pattern after conversion to the promoted
     // selector type, including -1 becoming UINT_MAX for an unsigned selector.
     let condition = if selector_type == MachineIntegerType::UInt32 {
-        OldConditionTerm::uint32_equal(selector.clone(), OldMachineTerm::uint32_constant(value))
+        StoredConditionTerm::uint32_equal(selector.clone(), OldMachineTerm::uint32_constant(value))
     } else {
-        OldConditionTerm::equal(selector.clone(), OldMachineTerm::constant(value))
+        StoredConditionTerm::int32_equal(selector.clone(), OldMachineTerm::constant(value))
     };
     let mut paths = Vec::new();
     for condition_path in
@@ -6337,7 +6369,7 @@ fn local_declaration_pointer(
             return Err(error);
         }
         let end = state
-            .memory
+            .memory()
             .block_size(&previous.base)
             .cloned()
             .unwrap_or(OldMachineTerm::Variable(Variable(u64::MAX)));
@@ -6351,12 +6383,12 @@ fn local_declaration_pointer(
             return Err(error);
         }
         retire_automatic_storage_owner(state, &old_range);
-        state.stage_memory(state.memory.without_local_block(&previous.base));
+        state.stage_memory(state.memory().without_local_block(&previous.base));
         return Ok(fresh_local_object_identity(state, name));
     }
     let unnumbered = SymbolicMemory::local_pointer(name);
     if state.enclosing_frame_holds_locals()
-        || state.memory.local_block_is_occupied(&unnumbered.base)
+        || state.memory().local_block_is_occupied(&unnumbered.base)
     {
         return Ok(fresh_local_object_identity(state, name));
     }
@@ -6406,7 +6438,7 @@ fn fresh_local_object_identity(state: &mut ExecutionState, name: &BindingName) -
             .clone()
             .with_next_local_lifetime(lifetime.saturating_add(1));
         let pointer = SymbolicMemory::local_lifetime_pointer(lifetime, name);
-        if !state.memory.local_block_is_occupied(&pointer.base) {
+        if !state.memory().local_block_is_occupied(&pointer.base) {
             return pointer;
         }
         debug_assert!(
@@ -6425,7 +6457,7 @@ fn note_declared_population_storage(
 ) -> ExecutionState {
     if let Some(slot) = state.locals.slot(name).cloned()
         && slot.base.is_local_block()
-        && state.memory.has_block(&slot.base)
+        && state.memory().has_block(&slot.base)
     {
         state.record_population_storage_creation(slot.base.clone());
     }
@@ -6465,14 +6497,14 @@ fn zero_fill_declared_array(
         .locals
         .slot(name)
         .cloned()
-        .filter(|slot| slot.base.is_local_block() && state.memory.has_block(&slot.base))
+        .filter(|slot| slot.base.is_local_block() && state.memory().has_block(&slot.base))
         .ok_or(RuntimeError::TypeMismatch)?;
     let object_bytes = zero_fill
         .stride
         .checked_mul(zero_fill.count)
         .ok_or(RuntimeError::TypeMismatch)?;
     if state
-        .memory
+        .memory()
         .block_size(&slot.base)
         .and_then(OldMachineTerm::as_const)
         != Some(object_bytes)
@@ -6506,7 +6538,7 @@ fn zero_fill_declared_array(
             value,
         });
     }
-    let memory = match state.memory.clone().with_constant_runs(&slot, &runs) {
+    let memory = match state.memory().clone().with_constant_runs(&slot, &runs) {
         Ok(filled) => filled,
         Err(mut memory) => {
             for run in &runs {
@@ -6606,7 +6638,7 @@ pub(in crate::kernel) fn declare_local(
         | ProgramType::FunctionPointer(_) => C_POINTER_BYTE_WIDTH,
         ProgramType::SlicePointer(_) => crate::kernel::WIDE_POINTER_BYTE_WIDTH,
         ProgramType::Int32Array(length) => {
-            state.stage_memory(state.memory.clone().with_classed_block(
+            state.stage_memory(state.memory().clone().with_classed_block(
                 pointer.base.clone(),
                 declared_class,
                 length.saturating_mul(4),
@@ -6622,7 +6654,7 @@ pub(in crate::kernel) fn declare_local(
             return Ok(state);
         }
         ProgramType::UInt8Array(length) => {
-            state.stage_memory(state.memory.clone().with_classed_block(
+            state.stage_memory(state.memory().clone().with_classed_block(
                 pointer.base.clone(),
                 declared_class,
                 length,
@@ -6638,7 +6670,7 @@ pub(in crate::kernel) fn declare_local(
             return Ok(state);
         }
         ProgramType::Int8Array(length) => {
-            state.stage_memory(state.memory.clone().with_classed_block(
+            state.stage_memory(state.memory().clone().with_classed_block(
                 pointer.base.clone(),
                 declared_class,
                 length,
@@ -6654,7 +6686,7 @@ pub(in crate::kernel) fn declare_local(
             return Ok(state);
         }
         ProgramType::Int16Array(length) => {
-            state.stage_memory(state.memory.clone().with_classed_block(
+            state.stage_memory(state.memory().clone().with_classed_block(
                 pointer.base.clone(),
                 declared_class,
                 length.saturating_mul(2),
@@ -6670,7 +6702,7 @@ pub(in crate::kernel) fn declare_local(
             return Ok(state);
         }
         ProgramType::UInt16Array(length) => {
-            state.stage_memory(state.memory.clone().with_classed_block(
+            state.stage_memory(state.memory().clone().with_classed_block(
                 pointer.base.clone(),
                 declared_class,
                 length.saturating_mul(2),
@@ -6686,7 +6718,7 @@ pub(in crate::kernel) fn declare_local(
             return Ok(state);
         }
         ProgramType::UInt32Array(length) => {
-            state.stage_memory(state.memory.clone().with_classed_block(
+            state.stage_memory(state.memory().clone().with_classed_block(
                 pointer.base.clone(),
                 declared_class,
                 length.saturating_mul(4),
@@ -6702,7 +6734,7 @@ pub(in crate::kernel) fn declare_local(
             return Ok(state);
         }
         ProgramType::Int64Array(length) => {
-            state.stage_memory(state.memory.clone().with_classed_block(
+            state.stage_memory(state.memory().clone().with_classed_block(
                 pointer.base.clone(),
                 declared_class,
                 length.saturating_mul(8),
@@ -6718,7 +6750,7 @@ pub(in crate::kernel) fn declare_local(
             return Ok(state);
         }
         ProgramType::Int128Array(length) => {
-            state.stage_memory(state.memory.clone().with_classed_block(
+            state.stage_memory(state.memory().clone().with_classed_block(
                 pointer.base.clone(),
                 declared_class,
                 length.saturating_mul(16),
@@ -6734,7 +6766,7 @@ pub(in crate::kernel) fn declare_local(
             return Ok(state);
         }
         ProgramType::UInt64Array(length) => {
-            state.stage_memory(state.memory.clone().with_classed_block(
+            state.stage_memory(state.memory().clone().with_classed_block(
                 pointer.base.clone(),
                 declared_class,
                 length.saturating_mul(8),
@@ -6750,7 +6782,7 @@ pub(in crate::kernel) fn declare_local(
             return Ok(state);
         }
         ProgramType::UInt128Array(length) => {
-            state.stage_memory(state.memory.clone().with_classed_block(
+            state.stage_memory(state.memory().clone().with_classed_block(
                 pointer.base.clone(),
                 declared_class,
                 length.saturating_mul(16),
@@ -6766,7 +6798,7 @@ pub(in crate::kernel) fn declare_local(
             return Ok(state);
         }
         ProgramType::Float32Array(length) => {
-            state.stage_memory(state.memory.clone().with_classed_block(
+            state.stage_memory(state.memory().clone().with_classed_block(
                 pointer.base.clone(),
                 declared_class,
                 length.saturating_mul(4),
@@ -6782,7 +6814,7 @@ pub(in crate::kernel) fn declare_local(
             return Ok(state);
         }
         ProgramType::Float64Array(length) => {
-            state.stage_memory(state.memory.clone().with_classed_block(
+            state.stage_memory(state.memory().clone().with_classed_block(
                 pointer.base.clone(),
                 declared_class,
                 length.saturating_mul(8),
@@ -6798,7 +6830,7 @@ pub(in crate::kernel) fn declare_local(
             return Ok(state);
         }
         ProgramType::PointerArray(element, length) => {
-            state.stage_memory(state.memory.clone().with_classed_block(
+            state.stage_memory(state.memory().clone().with_classed_block(
                 pointer.base.clone(),
                 declared_class,
                 length.saturating_mul(C_POINTER_BYTE_WIDTH),
@@ -6818,7 +6850,7 @@ pub(in crate::kernel) fn declare_local(
             return Ok(state);
         }
     };
-    state.stage_memory(state.memory.clone().with_classed_scalar_block(
+    state.stage_memory(state.memory().clone().with_classed_scalar_block(
         pointer.base.clone(),
         byte_width,
         program_type,
@@ -6878,13 +6910,13 @@ pub(in crate::kernel) fn declare_aggregate_local(
     // Rust `Vec` or iterator, is a scalar of that type: a loop frame keeps
     // its owner as it keeps any automatic scalar's.
     let memory = match layout.value_type() {
-        Some(value_type) => state.memory.clone().with_classed_scalar_block(
+        Some(value_type) => state.memory().clone().with_classed_scalar_block(
             pointer.base.clone(),
             layout.size(),
             value_type,
             declared_class,
         ),
-        None => state.memory.clone().with_classed_block(
+        None => state.memory().clone().with_classed_block(
             pointer.base.clone(),
             declared_class,
             layout.size(),
@@ -6941,7 +6973,7 @@ fn begin_aggregate_construction(
         let value = crate::kernel::functions::symbolic_call_result(field.program_type(), variable);
         state.stage_memory(
             state
-                .memory
+                .memory()
                 .clone()
                 .store(pointer.offset_by_layout(field.offset()), value),
         );
@@ -7023,7 +7055,7 @@ fn refresh_scalar_local_binding(
     // A store through a pointer to the other signedness of the object's
     // width wrote the same bits; the local reads them in its own type.
     let current = state
-        .memory
+        .memory()
         .known_value(&slot)
         .and_then(|value| program_type.read_cell(&value));
     let (object_volatile, object_pointee_volatile, object_pointee_constant) =
@@ -7045,9 +7077,11 @@ fn refresh_scalar_local_binding(
     let refreshed = if current.is_some() {
         current
     } else if state.locals.is_uninitialized_object(&name)
-        && !state
-            .memory
-            .has_initialized_bytes_under(&slot, program_type.byte_width(), assumptions)
+        && !state.memory().has_initialized_bytes_under(
+            &slot,
+            program_type.byte_width(),
+            assumptions,
+        )
     {
         // A byte write cannot turn a partially initialized scalar binding
         // into an unconstrained typed value. Allocation is not initialization.
@@ -7064,7 +7098,7 @@ fn refresh_scalar_local_binding(
         Some(format.value_from_term(read))
     } else {
         crate::kernel::eval::symbolic_load_value(
-            &state.memory,
+            &state.memory(),
             &state.program_point(),
             &slot,
             program_type,
@@ -7102,8 +7136,8 @@ pub(in crate::kernel) fn sync_stack_local(
     let Some(pointer) = state.locals.slot(name).cloned() else {
         return;
     };
-    if state.memory.has_block(&pointer.base) {
-        state.set_memory(state.memory.clone().store(pointer, value.clone()));
+    if state.memory().has_block(&pointer.base) {
+        state.set_memory(state.memory().clone().store(pointer, value.clone()));
     }
 }
 
@@ -7117,8 +7151,13 @@ fn stage_retained_stack_local(
     let Some(pointer) = state.locals.slot(name).cloned() else {
         return;
     };
-    if state.memory.has_block(&pointer.base) {
-        state.stage_memory(state.memory.clone().store_retained(pointer, value.clone()));
+    if state.memory().has_block(&pointer.base) {
+        state.stage_memory(
+            state
+                .memory()
+                .clone()
+                .store_retained(pointer, value.clone()),
+        );
     }
 }
 
@@ -7131,8 +7170,13 @@ pub(in crate::kernel) fn sync_retained_stack_local(
     let Some(pointer) = state.locals.slot(name).cloned() else {
         return;
     };
-    if state.memory.has_block(&pointer.base) {
-        state.set_memory(state.memory.clone().store_retained(pointer, value.clone()));
+    if state.memory().has_block(&pointer.base) {
+        state.set_memory(
+            state
+                .memory()
+                .clone()
+                .store_retained(pointer, value.clone()),
+        );
     }
 }
 

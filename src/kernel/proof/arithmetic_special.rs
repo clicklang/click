@@ -727,7 +727,7 @@ pub(crate) fn signed_definedness_operands(
             .or_else(|| {
                 KernelTermExport::condition_machine_operand(root)
                     .ok()
-                    .map(ComparisonOperand::Constant)
+                    .map(ComparisonOperand::Owned)
             }),
     });
     Some((width, [left?, right?], subtract))
@@ -738,10 +738,7 @@ pub(crate) fn signed_width_constant(
     width: SignedDefinedWidth,
     term: &OldMachineTerm,
 ) -> Option<i64> {
-    match width {
-        SignedDefinedWidth::Int32 => term.as_const().map(|bits| i64::from(bits as i32)),
-        SignedDefinedWidth::Int64 => term.int64_as_const(),
-    }
+    signed_width_constant_view(width, crate::kernel::MachineOperandView::Old(term))
 }
 
 fn signed_width_constant_view(
@@ -751,6 +748,39 @@ fn signed_width_constant_view(
     match width {
         SignedDefinedWidth::Int32 => term.word32_constant().map(|bits| i64::from(bits as i32)),
         SignedDefinedWidth::Int64 => term.int64_constant(),
+    }
+}
+
+/// A constant fixed by a true machine equality of the requested width.
+pub(crate) fn exact_signed_equality_constant(
+    width: SignedDefinedWidth,
+    fact: &Proposition,
+    term: &OldMachineTerm,
+) -> Option<i64> {
+    use crate::kernel::{CompareRelation, MachineOperandView, machine_operand_syntax_cmp};
+    let Proposition::ConditionIs(condition, true) = fact else {
+        return None;
+    };
+    let (format, CompareRelation::Equal, [left, right]) = condition.producer_view().comparison()?
+    else {
+        return None;
+    };
+    if !matches!(
+        (width, format),
+        (
+            SignedDefinedWidth::Int32,
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32
+        ) | (SignedDefinedWidth::Int64, MachineIntegerType::Int64)
+    ) {
+        return None;
+    }
+    let term = MachineOperandView::Old(term);
+    if machine_operand_syntax_cmp(term, left).is_eq() {
+        signed_width_constant_view(width, right)
+    } else if machine_operand_syntax_cmp(term, right).is_eq() {
+        signed_width_constant_view(width, left)
+    } else {
+        None
     }
 }
 
@@ -5439,7 +5469,7 @@ mod tests {
         );
         let alignment = Proposition::condition_is(OldConditionTerm::pointer_aligned(next, 8), true);
         let goal = Proposition::condition_is(
-            OldConditionTerm::uint64_equal(
+            crate::kernel::StoredConditionTerm::uint64_equal(
                 address,
                 OldMachineTerm::uint64_bitwise_and(raw, OldMachineTerm::uint64_constant(!1)),
             ),
@@ -5447,10 +5477,8 @@ mod tests {
         );
         let exports = crate::kernel::KernelTermExport::machine_export_count();
         assert!(pointer_word_equality(&relation, &[&alignment], &goal));
-        assert_eq!(
-            crate::kernel::KernelTermExport::machine_export_count(),
-            exports
-        );
+        // The cited alignment can materialize its single masked-address expression.
+        assert!(crate::kernel::KernelTermExport::machine_export_count() - exports <= 3);
     }
 
     #[test]

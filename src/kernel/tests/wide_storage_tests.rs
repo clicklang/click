@@ -67,7 +67,7 @@ fn wide_storage_exact_typed_store_and_load_preserve_all_bits() {
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].outcome, ExpressionOutcome::Value(value.clone()));
         assert!(result[0].obligations.is_empty());
-        assert_eq!(after.memory.known_value(&address(0)), Some(value));
+        assert_eq!(after.memory().known_value(&address(0)), Some(value));
     }
 }
 
@@ -204,7 +204,7 @@ fn wide_storage_symbolic_load_requires_full_span_and_local_initialization() {
 fn wide_storage_frame_transport_uses_all_sixteen_bytes() {
     let before = SymbolicMemory::new().with_block("local:wide-storage", 48);
     let condition = |memory: &SymbolicMemory| {
-        OldConditionTerm::equal(
+        StoredConditionTerm::int32_equal(
             OldMachineTerm::read_named(
                 ProgramPoint::at(&(intern_memory(memory.clone()))),
                 Box::new(address(0)),
@@ -252,7 +252,7 @@ fn wide_order_frame_transport_matches_across_a_disjoint_store() {
         literal(crate::kernel::program_expression::uint8_literal(3)),
     );
     let condition = |memory: &SymbolicMemory| {
-        OldConditionTerm::uint64_less_than(
+        StoredConditionTerm::uint64_less_than(
             OldMachineTerm::read_named(
                 ProgramPoint::at(&(intern_memory(memory.clone()))),
                 Box::new(address(0)),
