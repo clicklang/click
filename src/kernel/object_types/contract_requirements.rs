@@ -474,10 +474,11 @@ mod tests {
             )
             .is_none()
         );
-        let mut captured = vec![ProgramValue::typed_pointer(
+        let pointer = ProgramValue::typed_pointer(
             Address::symbolic(Variable(701)),
             ProgramType::Int32Pointer,
-        )];
+        );
+        let mut captured = vec![crate::kernel::StoredProgramValue::from(pointer.clone())];
         assert!(
             check_value_requirements(
                 "f",
@@ -488,7 +489,7 @@ mod tests {
             )
             .is_some()
         );
-        captured[0] = captured[0].clone().with_pointer_object_class(Some(class()));
+        captured[0] = pointer.with_pointer_object_class(Some(class())).into();
         assert!(
             check_value_requirements(
                 "f",
