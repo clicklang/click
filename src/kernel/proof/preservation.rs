@@ -1025,7 +1025,10 @@ mod tests {
         let ProgramValue::Parameter(b) = observe_point(before, &address, ty) else {
             unreachable!()
         };
-        let goal = Proposition::condition_is(OldConditionTerm::AlgebraicEqual(a, b), true);
+        let goal = Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::algebraic_equal(&a, &b),
+            true,
+        );
         let result = &mut preservation.result;
         *result = goal.clone();
         (preservation, goal)
@@ -1083,15 +1086,13 @@ mod tests {
         let (mut preservation, goal) = abstract_fixture(8);
         assert_eq!(preservation.apply(|_| true).unwrap(), goal);
         let result = &mut preservation.result;
-        let Some((condition, true)) = result.old_condition() else {
+        let Proposition::ConditionIs(field, true) = result else {
             unreachable!()
         };
-        let mut condition = condition.clone();
-        let OldConditionTerm::AlgebraicEqual(_, old) = &mut condition else {
-            unreachable!()
-        };
+        let [new, old] = field.operand_view().written_algebraic_equality().unwrap();
+        let mut old = old.clone();
         old.algebraic_type = TypeParameterName::intern("WrongTransportValue").algebraic_type();
-        *result = Proposition::condition_is(condition, true);
+        *result = Proposition::condition_is(StoredConditionTerm::algebraic_equal(new, &old), true);
         assert!(
             preservation.apply(|_| true).is_err(),
             "abstract types must agree"

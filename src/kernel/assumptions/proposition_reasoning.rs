@@ -3815,7 +3815,7 @@ impl PureFactContext {
 
             return false;
         }
-        fact.logical_syntax_match(target)
+        fact.exact_syntax_match(target)
             .unwrap_or_else(|| self.condition_matches(fact.old_form(), &target.native()))
     }
 

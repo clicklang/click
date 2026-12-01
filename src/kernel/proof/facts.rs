@@ -5,9 +5,7 @@ use presentation::FactPresentation;
 mod selected_atoms;
 pub(in crate::kernel) use selected_atoms::clear_selected_atom_cache;
 
-use super::fact_keys::{
-    FiniteFloatKey, IntegerConditionAlphaKey, integer_condition_alpha_key, written_float_condition,
-};
+use super::fact_keys::{FiniteFloatKey, IntegerConditionAlphaKey, integer_condition_alpha_key};
 use super::fact_reasoning::*;
 use super::{
     MemoryErasedPropositionKey, PersistentSequence, QuantifiedEquivalenceKey,
@@ -692,6 +690,19 @@ impl PureFactStore {
         Self::from_source(facts)
     }
 
+    /// Build a reasoning context for a checked `using` list. Keep each
+    /// cited proposition's written form in the exact premise index.
+    pub(crate) fn from_selected_premises(facts: &[Proposition]) -> Self {
+        let assumptions = facts.iter().fold(PureFactContext::new(), |context, fact| {
+            crate::kernel::reasoning::path_facts::count_context_rebuild_entries(1);
+            context.assume_proposition(
+                stored_value_condition(fact)
+                    .unwrap_or_else(|| crate::kernel::clone_proposition_iteratively(fact)),
+            )
+        });
+        Self::index_source(facts, None, assumptions)
+    }
+
     /// Index the explicitly supplied root facts while retaining their pure
     /// context. Cached sources carry the trusted graph lineage already paired
     /// with entry resources; rebuilding it would disconnect that publication.
@@ -703,6 +714,14 @@ impl PureFactStore {
     fn from_source_retaining_reservations(
         facts: &(impl PropositionSource + ?Sized),
         reservations: Option<&Self>,
+    ) -> Self {
+        Self::index_source(facts, reservations, facts.pure_context())
+    }
+
+    fn index_source(
+        facts: &(impl PropositionSource + ?Sized),
+        reservations: Option<&Self>,
+        assumptions: PureFactContext,
     ) -> Self {
         let mut ordered = PersistentSequence::default();
         // A local statement scope may reserve more names than its own facts
@@ -734,7 +753,6 @@ impl PureFactStore {
         let mut quantified_conjunct_projections = PersistentMap::default();
         let mut implications_by_consequent = PersistentMap::default();
         let mut implications_by_quantified_consequent = PersistentMap::default();
-        let assumptions = facts.pure_context();
         let mut implicit_transport_assumptions = PureFactContext::new();
         let mut by_predicate = PersistentMap::default();
         // Many facts read one entry memory: its variables are reserved once,
@@ -948,10 +966,18 @@ impl PureFactStore {
         self.with_fact(fact)
     }
 
+    /// Keep an instantiated theorem conclusion for replay and add its
+    /// stored-value comparison to the reasoning context.
+    pub(crate) fn with_theorem_conclusion(&self, fact: Proposition) -> Self {
+        self.with_fact_in_context(fact, stored_value_condition)
+    }
+
     /// A checked `have` keeps its exact judgment for replay and rewriting.
     /// Use its definitional form when adding it to the reasoning context.
     pub(crate) fn with_kernel_checked_have(&self, fact: Proposition) -> Self {
-        self.with_fact_in_context(fact, true)
+        self.with_fact_in_context(fact, |fact| {
+            Some(crate::kernel::canonical_condition_fact(fact))
+        })
     }
 
     /// Reuse the checked path's reasoning context for the outcome, retaining
@@ -993,10 +1019,14 @@ impl PureFactStore {
     }
 
     pub(in crate::kernel) fn with_fact(&self, fact: Proposition) -> Self {
-        self.with_fact_in_context(fact, false)
+        self.with_fact_in_context(fact, |_| None)
     }
 
-    fn with_fact_in_context(&self, fact: Proposition, canonicalize: bool) -> Self {
+    fn with_fact_in_context(
+        &self,
+        fact: Proposition,
+        reasoning_form: impl FnOnce(&Proposition) -> Option<Proposition>,
+    ) -> Self {
         // A closed comparison that holds, which lowering retains as written
         // (`3 == 3`), carries no information the context can use: checking
         // decides it from its literals (`available_as_written`). It is still
@@ -1026,16 +1056,9 @@ impl PureFactStore {
             return self.clone();
         }
         let fact = Arc::new(fact);
-        let context_fact = if canonicalize {
-            let canonical = crate::kernel::canonical_condition_fact(&fact);
-            if canonical == *fact {
-                fact.clone()
-            } else {
-                Arc::new(canonical)
-            }
-        } else {
-            fact.clone()
-        };
+        let context_fact = reasoning_form(&fact)
+            .filter(|form| form != fact.as_ref())
+            .map_or_else(|| fact.clone(), Arc::new);
         let assumptions = self
             .assumptions
             .clone()
@@ -2131,8 +2154,7 @@ impl PureFactStore {
             }
         }
         if let Proposition::ConditionIs(condition, _) = proposition
-            && let Some((_, _, operands)) =
-                written_float_condition(condition.operand_view()).float_comparison()
+            && let Some((_, _, operands)) = condition.operand_view().float_comparison()
         {
             for operand in operands {
                 if let Some(candidate) = self.matching_indexed_finite_classification(operand) {
@@ -2751,7 +2773,7 @@ fn index_finite_classification_fact(
         return index;
     };
     let Some((_, FloatClassification::Finite, operand)) =
-        written_float_condition(condition.operand_view()).float_classification()
+        condition.operand_view().float_classification()
     else {
         return index;
     };
@@ -3011,7 +3033,7 @@ fn collect_condition_bitvector_atoms(
             for operand in operands {
                 collect_bitvector_atoms(&operand.written_predicate_operand(), atoms);
             }
-        } else if let Some(predicate) = leaf.written_float_predicate() {
+        } else if let Some(predicate) = leaf.float_predicate() {
             for operand in predicate.operands() {
                 collect_bitvector_atoms(operand.written_operand().expect("float operand"), atoms);
             }
@@ -3054,28 +3076,11 @@ fn collect_written_predicate_atoms(
             }
         }
 
-        OldConditionTerm::AlgebraicEqual(left, right) => {
-            left.for_each_machine_operand(|view| match view {
-                MachineOperandView::Old(term) => collect_bitvector_atoms(term, atoms),
-                MachineOperandView::Shared(_) => {
-                    selected_atoms::collect(&view.retain(MachineIntegerType::Int32), atoms)
-                }
-            });
-            right.for_each_machine_operand(|view| match view {
-                MachineOperandView::Old(term) => collect_bitvector_atoms(term, atoms),
-                MachineOperandView::Shared(_) => {
-                    selected_atoms::collect(&view.retain(MachineIntegerType::Int32), atoms)
-                }
-            });
-        }
         crate::kernel::binary_bitvector_condition!(left, right) => {
             collect_bitvector_atoms(left, atoms);
             collect_bitvector_atoms(right, atoms);
         }
 
-        OldConditionTerm::Float32(float_condition) | OldConditionTerm::Float64(float_condition) => {
-            float_condition.for_each_bitvector_term(|term| collect_bitvector_atoms(term, atoms));
-        }
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             collect_pointer_offset_bitvector_atoms(left, atoms);
             collect_pointer_offset_bitvector_atoms(right, atoms);
@@ -3502,6 +3507,13 @@ fn index_proper_conjuncts(
         }
     }
     index
+}
+
+fn stored_value_condition(fact: &Proposition) -> Option<Proposition> {
+    match fact {
+        Proposition::ConditionIs(..) => crate::kernel::comparison_form(fact),
+        _ => None,
+    }
 }
 
 fn index_implicit_transport_context(

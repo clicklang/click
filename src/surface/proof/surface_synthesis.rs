@@ -2618,32 +2618,16 @@ fn synthesize_surface_bool(
             bound_variables,
         );
     }
-    // Keep a shared comparison intact when passing the Boolean to the atomic
-    // proposition speller. Its producer may already supply a written spelling.
-    let condition = match crate::surface::diagnostics::written_predicate_view(view) {
-        crate::kernel::BooleanOperandView::Shared(root)
-            if view.comparison().is_some() || view.is_integer_comparison() =>
-        {
-            crate::kernel::StoredConditionTerm::from_root(root.clone())?
-        }
-        other => {
-            let written = other.native();
-            if matches!(
-                written.as_ref(),
-                OldConditionTerm::Float32(_) | OldConditionTerm::Float64(_)
-            ) {
-                return raise_kernel_term(
-                    &crate::kernel::KernelTermImport::default().condition(&written),
-                    parameter_binding,
-                    state,
-                    bound_variables,
-                );
-            }
-            written.into_owned().into()
-        }
-    };
+    if let crate::kernel::BooleanOperandView::Shared(root) = view
+        && view.float_predicate().is_some()
+    {
+        return raise_kernel_term(root, parameter_binding, state, bound_variables);
+    }
     proposition_bool_value(synthesize_surface_atomic_proposition(
-        &Proposition::condition_is(condition, true),
+        &Proposition::condition_is(
+            crate::surface::diagnostics::written_predicate_view(view).stored_field(),
+            true,
+        ),
         parameter_binding,
         state,
         bound_variables,
@@ -2762,6 +2746,22 @@ fn synthesize_surface_atomic_proposition(
             operator,
             &operands,
             *value,
+            parameter_binding,
+            state,
+            bound_variables,
+        );
+    }
+    if let Proposition::ConditionIs(condition, polarity) = proposition
+        && let Some((format, relation, operands)) = condition.producer_view().comparison()
+        && let Some((observed, operator)) =
+            conditional_observation_format(format, relation, operands)
+    {
+        let [left, right] = operands;
+        return integer_observation_comparison(
+            &left.observe(observed)?.into(),
+            operator,
+            &right.observe(observed)?.into(),
+            *polarity,
             parameter_binding,
             state,
             bound_variables,
@@ -3234,54 +3234,6 @@ fn synthesize_surface_atomic_proposition(
             bound_variables,
         );
     }
-    if matches!(format.format().bits(), 32 | 64)
-        && matches!(
-            relation,
-            CompareRelation::LessThan | CompareRelation::LessEqual | CompareRelation::Equal
-        )
-    {
-        let converted = |term: &OldMachineTerm, observed| matches!(term, OldMachineTerm::IntegerToMachine { destination, .. } if *destination == observed);
-        let conditional = |term: &OldMachineTerm, observed| {
-            matches!(term, OldMachineTerm::If { then_term, else_term, .. }
-                if converted(then_term, observed) || converted(else_term, observed))
-        };
-        // An unsigned 64-bit equality is filed at Int64. Its observation
-        // still needs the unsigned type carried by the conversion.
-        let observed = if format == MachineIntegerType::Int64
-            && relation == CompareRelation::Equal
-            && operands
-                .iter()
-                .any(|term| conditional(term, MachineIntegerType::UInt64))
-        {
-            MachineIntegerType::UInt64
-        } else {
-            format
-        };
-        if operands.iter().any(|term| conditional(term, observed))
-            && operands.iter().copied().all(|operand| {
-                conditional(operand, observed)
-                    || converted(operand, observed)
-                    || matches!(operand, OldMachineTerm::Variable(_))
-                    || observed.constant_from_term(operand).is_some()
-            })
-        {
-            // The Integer observation spelling produces this native comparison.
-            // A direct word comparison over these conditional arms keeps an
-            // Integer comparison instead.
-            let observe = |word: &OldMachineTerm| {
-                crate::kernel::IntegerTerm::from_machine(observed, word.clone()).map(Into::into)
-            };
-            return integer_observation_comparison(
-                &observe(left)?,
-                operator,
-                &observe(right)?,
-                *value,
-                parameter_binding,
-                state,
-                bound_variables,
-            );
-        }
-    }
     if format == MachineIntegerType::UInt32 && relation != CompareRelation::Equal {
         let comparison = synthesize_unsigned_comparison(
             operator,
@@ -3468,7 +3420,7 @@ fn synthesize_surface_atomic_proposition(
         };
         let mut expression = expression;
         if signed_word {
-            spell_signed_low_word_operand(term, &mut expression);
+            spell_signed_low_word_operand(MachineOperandView::Old(term), &mut expression);
         }
         // A bare arithmetic expression in a reparsed equality can become Integer arithmetic.
         // Give the generated uint32 word expression an explicit machine context.
@@ -3542,11 +3494,56 @@ fn is_signed_variable_arithmetic32(term: &OldMachineTerm, expression: &SyntaxTer
     )
 }
 
+/// A comparison of converted conditional arms was written as an Integer
+/// observation. Unsigned wide equality is filed at Int64, so the arms carry
+/// the interpretation needed to reproduce it.
+fn conditional_observation_format(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [MachineOperandView<'_>; 2],
+) -> Option<(MachineIntegerType, ComparisonOperator)> {
+    if !matches!(format.format().bits(), 32 | 64) {
+        return None;
+    }
+    let operator = match relation {
+        CompareRelation::LessThan => ComparisonOperator::LessThan,
+        CompareRelation::LessEqual => ComparisonOperator::LessEqual,
+        CompareRelation::Equal => ComparisonOperator::Equal,
+        _ => return None,
+    };
+    let conditional = |term: MachineOperandView<'_>, observed| {
+        term.conditional_view().is_some_and(|(_, arms)| {
+            arms.into_iter()
+                .any(|arm| arm.integer_conversion_destination() == Some(observed))
+        })
+    };
+    let observed = if format == MachineIntegerType::Int64
+        && relation == CompareRelation::Equal
+        && operands
+            .into_iter()
+            .any(|term| conditional(term, MachineIntegerType::UInt64))
+    {
+        MachineIntegerType::UInt64
+    } else {
+        format
+    };
+    (operands.into_iter().any(|term| conditional(term, observed))
+        && operands.into_iter().all(|term| {
+            conditional(term, observed)
+                || term.integer_conversion_destination() == Some(observed)
+                || term.variable().is_some()
+                || term
+                    .literal()
+                    .is_some_and(|word| observed.constant_from_term(&word).is_some())
+        }))
+    .then_some((observed, operator))
+}
+
 /// The low-word node carries no destination signedness. Retarget its cast
 /// in a signed comparison or its immediate conditional arms.
-fn spell_signed_low_word_operand(term: &OldMachineTerm, expression: &mut SyntaxTerm) {
-    let low_word = |term: &OldMachineTerm, expression: &mut SyntaxTerm| {
-        if matches!(term, cast_term!(UInt32From64, _))
+fn spell_signed_low_word_operand(term: MachineOperandView<'_>, expression: &mut SyntaxTerm) {
+    let low_word = |term: MachineOperandView<'_>, expression: &mut SyntaxTerm| {
+        if matches!(term.cast(), Some((MachineCastSpelling::UInt32From64, ..)))
             && let SyntaxTerm::CUnary {
                 lowered: ProgramExpression::Cast { target_type, .. },
                 ..
@@ -3557,17 +3554,13 @@ fn spell_signed_low_word_operand(term: &OldMachineTerm, expression: &mut SyntaxT
         }
     };
     if let (
-        OldMachineTerm::If {
-            then_term,
-            else_term,
-            ..
-        },
+        Some((_, [then_term, else_term])),
         SyntaxTerm::If {
             then_branch,
             else_branch,
             ..
         },
-    ) = (term, &mut *expression)
+    ) = (term.conditional_view(), &mut *expression)
     {
         low_word(then_term, then_branch);
         low_word(else_term, else_branch);
@@ -8651,13 +8644,22 @@ fn synthesize_pointer_equality_operand(
             bound_variables,
         );
     }
-    synthesize_pointer_equality_address(
+    let mut expression = synthesize_pointer_equality_address(
         value.address(),
         value.program_type(),
         parameter_binding,
         state,
         bound_variables,
-    )
+    )?;
+    // A literal can carry the complete admitted pointer. Rebuilding it from
+    // the address alone discards its declaration's qualifiers and domain.
+    if let SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Pointer(p))) =
+        &mut expression
+        && p.address() == value.address()
+    {
+        *p = value.clone();
+    }
+    Some(expression)
 }
 
 fn synthesize_pointer_equality_address(

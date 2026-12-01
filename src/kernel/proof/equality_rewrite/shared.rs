@@ -524,7 +524,10 @@ fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64
                 let guard = if guard_view.is_bool_value_form() {
                     arguments[0].clone()
                 } else {
-                    let field = if guard_view.overflow().is_some() {
+                    let field = if guard_view.overflow().is_some()
+                        || guard_view.float_predicate().is_some()
+                        || guard_view.algebraic_equality().is_some()
+                    {
                         guard_view.stored_field()
                     } else {
                         StoredConditionTerm::from_native_input(

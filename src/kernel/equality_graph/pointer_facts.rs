@@ -44,17 +44,16 @@ impl EqualityGraph {
         let mut pending = match proposition {
             Proposition::Equal(a, b) => vec![Work::Term(a), Work::Term(b)],
             Proposition::Predicate { arguments, .. } => arguments.iter().map(Work::Term).collect(),
+            Proposition::ConditionIs(field, true)
+                if let Some([a, b]) = field.operand_view().written_algebraic_equality() =>
+            {
+                vec![Work::Model(a), Work::Model(b)]
+            }
             condition_source_0 @ Proposition::ConditionIs(_, true)
                 if let Some((OldConditionTerm::PointerEqual(a, b), _)) =
                     condition_source_0.old_condition() =>
             {
                 vec![Work::Pointer(a), Work::Pointer(b)]
-            }
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((OldConditionTerm::AlgebraicEqual(a, b), _)) =
-                    condition_source_0.old_condition() =>
-            {
-                vec![Work::Model(a), Work::Model(b)]
             }
             _ => return BTreeSet::new(),
         };

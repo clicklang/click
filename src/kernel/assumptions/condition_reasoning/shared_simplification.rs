@@ -43,6 +43,13 @@ impl PureFactContext {
                 |value: &S| KernelTerm::retained_machine_operand(value.ty(), value.operand_view());
             let result = if let Some(bits) = facts.equality_graph.direct_scalar_constant(operand) {
                 S::intern(format, OldMachineTerm::constant(bits))
+            } else if let KernelTermNode::BoolCast { operand, .. } = root.node() {
+                match facts.decide_boolean_operand(BooleanOperandView::Shared(operand)) {
+                    Some(truth) => S::intern(format, OldMachineTerm::constant(u32::from(truth))),
+                    None => retain(root.clone()),
+                }
+            } else if matches!(root.node(), KernelTermNode::IntegerToMachine { .. }) {
+                retain(root.clone())
             } else if let Some(native) = root.machine_conversion_leaf() {
                 S::intern(format, facts.simplify_bitvector_under_assumptions(native))
             } else if let Some(carrier) = facts.narrowed_cast_carrier_view(operand) {
@@ -278,6 +285,32 @@ mod tests {
             let value = facts.simplify_machine_operand_under_assumptions(view, T::Int32);
             assert_eq!(value.structural_value(), &OldMachineTerm::constant(1));
         }
+    }
+
+    #[test]
+    fn conditional_simplification_keeps_conversion_arms_and_uses_guard_facts() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let guard = KernelTerm::variable(crate::kernel::KernelType::Bool, Variable(1017108));
+        let condition = StoredConditionTerm::from_root(guard.clone()).unwrap();
+        let yes = KernelTerm::bool_cast(T::Int32, guard.clone()).unwrap();
+        let no = KernelTerm::integer_to_machine(T::Int32, KernelTerm::integer_literal(9.into()))
+            .unwrap();
+        let choice = KernelTerm::machine_if_shared(T::Int32, [guard, yes, no.clone()]);
+        let empty = PureFactContext::new();
+        let simplify = |facts: &PureFactContext| {
+            facts.simplify_machine_operand_under_assumptions(V::Shared(&choice), T::Int32)
+        };
+        let unknown = simplify(&empty);
+        assert_eq!(unknown.shared_operand(), Some(&choice));
+        let false_path = empty
+            .clone()
+            .assume_condition_field(condition.clone(), false);
+        let true_path = empty.assume_condition_field(condition, true);
+        assert_eq!(simplify(&false_path).shared_operand(), Some(&no));
+        assert_eq!(
+            simplify(&true_path).operand_view().word32_constant(),
+            Some(1)
+        );
     }
 
     #[test]

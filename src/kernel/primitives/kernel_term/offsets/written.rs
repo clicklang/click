@@ -50,6 +50,22 @@ impl SharedAddressOffset {
             .map_err(|error| *error)
     }
 
+    pub(super) fn numeric_index(&self) -> Result<&SharedMachineIntegerTerm, &'static str> {
+        let producer = self.written_index()?;
+        let Some(root) = producer
+            .shared_operand()
+            .filter(|root| root.has_machine_reads())
+        else {
+            return Ok(producer);
+        };
+        let numeric = self.0.numeric_index.get_or_init(|| {
+            crate::instrumentation::without_charging(|| {
+                SharedMachineIntegerTerm::observe_shared(producer.ty(), root.clone())
+            })
+        });
+        Ok(numeric.as_ref().unwrap_or(producer))
+    }
+
     /// The written syntax fingerprint, for equality's fast path. Each node
     /// hashes once, from its children's cached fingerprints, so a deep tree
     /// is visited only on its first request.
@@ -88,7 +104,7 @@ impl SharedAddressOffset {
                     })
                 }
                 KernelAddressOffset::Int32Scaled { byte_width, .. } => {
-                    root.written_index().map(|index| {
+                    root.numeric_index().map(|index| {
                         (3u8, index.id(), byte_width).hash(&mut hasher);
                         hasher.finish()
                     })
@@ -97,7 +113,7 @@ impl SharedAddressOffset {
                     byte_width,
                     unsigned,
                     ..
-                } => root.written_index().map(|index| {
+                } => root.numeric_index().map(|index| {
                     (4u8, index.id(), byte_width, unsigned).hash(&mut hasher);
                     hasher.finish()
                 }),
@@ -122,7 +138,7 @@ impl SharedAddressOffset {
                 KernelAddressOffset::Int64Scaled { .. } => 4,
             }
         }
-        let index = |root: &Self| root.written_index().expect("written offset").id();
+        let index = |root: &Self| root.numeric_index().expect("written offset").id();
         let mut pending = vec![(self, other)];
         while let Some((left, right)) = pending.pop() {
             if left == right {
@@ -561,7 +577,11 @@ impl Hash for AddressOffset {
                 }
                 KernelAddressOffset::Int32Scaled { byte_width, .. } => {
                     3isize.hash(state);
-                    offset.index().hash(state);
+                    offset
+                        .0
+                        .numeric_index()
+                        .expect("written offset")
+                        .hash(state);
                     byte_width.hash(state);
                 }
                 KernelAddressOffset::Int64Scaled {
@@ -570,7 +590,11 @@ impl Hash for AddressOffset {
                     ..
                 } => {
                     4isize.hash(state);
-                    offset.index().hash(state);
+                    offset
+                        .0
+                        .numeric_index()
+                        .expect("written offset")
+                        .hash(state);
                     byte_width.hash(state);
                     unsigned.hash(state);
                 }

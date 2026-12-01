@@ -122,8 +122,8 @@ mod tests {
                 .collect(),
         )
         .algebraic_type;
-        let equality = OldConditionTerm::AlgebraicEqual(
-            Box::new(AlgebraicTerm {
+        let equality = crate::kernel::StoredConditionTerm::algebraic_equal(
+            &AlgebraicTerm {
                 algebraic_type: ty.clone(),
                 node: AlgebraicTermNode::Constructor {
                     variant: "Arm".into(),
@@ -133,8 +133,8 @@ mod tests {
                         .map(AlgebraicValue::Program)
                         .collect(),
                 },
-            }),
-            Box::new(AlgebraicTerm {
+            },
+            &AlgebraicTerm {
                 algebraic_type: ty,
                 node: AlgebraicTermNode::PureFunctionApplication {
                     name: "numeric_arguments".into(),
@@ -143,7 +143,7 @@ mod tests {
                         .map(PureFunctionArgument::Value)
                         .collect(),
                 },
-            }),
+            },
         );
         let written = crate::kernel::StoredConditionTerm::boolean_equal_raw(
             equality.clone(),
@@ -152,7 +152,7 @@ mod tests {
         let root = written.root().expect("shared nested numeric equality");
         assert!(!root.has_cached_native_argument());
         assert_eq!(
-            KernelTermExport::condition(&root.children()[0]).unwrap(),
+            KernelTermExport::stored_condition(&root.children()[0]).unwrap(),
             equality
         );
         assert_eq!(root.children()[1], KernelTerm::boolean_literal(false));
@@ -186,15 +186,15 @@ mod tests {
             })
         };
         let written = crate::kernel::StoredConditionTerm::boolean_equal_raw(
-            OldConditionTerm::AlgebraicEqual(
-                term(AlgebraicTermNode::Constructor {
+            crate::kernel::StoredConditionTerm::algebraic_equal(
+                &term(AlgebraicTermNode::Constructor {
                     variant: "Arm".into(),
                     fields: vec![
                         AlgebraicValue::Program(field),
                         AlgebraicValue::Integer(difference.clone()),
                     ],
                 }),
-                term(AlgebraicTermNode::PureFunctionApplication {
+                &term(AlgebraicTermNode::PureFunctionApplication {
                     name: "ptr_and_integer".into(),
                     arguments: vec![
                         PureFunctionArgument::Value(argument),
@@ -208,11 +208,10 @@ mod tests {
         let KernelTermNode::BoolEqual { arguments } = root.node() else {
             panic!("expected Boolean equality")
         };
-        let condition = KernelTermExport::condition(&arguments[0]).unwrap();
-        let OldConditionTerm::AlgebraicEqual(left, right) = condition else {
-            panic!("expected algebraic equality")
-        };
-        let AlgebraicTermNode::Constructor { fields, .. } = left.node else {
+        let [left, right] = BooleanOperandView::Shared(&arguments[0])
+            .written_algebraic_equality()
+            .unwrap();
+        let AlgebraicTermNode::Constructor { fields, .. } = &left.node else {
             panic!("expected constructor")
         };
         let [
@@ -222,7 +221,7 @@ mod tests {
         else {
             panic!("expected pointer and Integer fields")
         };
-        let AlgebraicTermNode::PureFunctionApplication { arguments, .. } = right.node else {
+        let AlgebraicTermNode::PureFunctionApplication { arguments, .. } = &right.node else {
             panic!("expected call")
         };
         let [
@@ -279,7 +278,14 @@ mod tests {
             vec![(matched, None)],
         );
         let guard = KernelTerm::algebraic_equal_raw([call, scrutinee]);
-        let native_guard = KernelTermExport::condition(&guard).unwrap();
+        let [left, right] = guard.children() else {
+            panic!("algebraic equality")
+        };
+        let mut export = KernelTermExport::default();
+        let expected_guard = StoredConditionTerm::algebraic_equal(
+            &export.algebraic(left).unwrap(),
+            &export.algebraic(right).unwrap(),
+        );
         let format = MachineIntegerType::Int32;
         let branches = [OldMachineTerm::constant(1), OldMachineTerm::constant(2)];
         let root = KernelTerm::machine_if_shared(
@@ -294,7 +300,7 @@ mod tests {
         let expected = SharedMachineIntegerTerm::intern(
             format,
             OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::from_native_input(native_guard),
+                condition: expected_guard,
                 then_term: Box::new(branches[0].clone()),
                 else_term: Box::new(branches[1].clone()),
             },

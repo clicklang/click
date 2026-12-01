@@ -12,9 +12,9 @@ fn mirrored_float_spellings_use_exact_indexes_and_preserve_nan_polarity() {
         };
         Proposition::condition_is(
             if wide {
-                OldConditionTerm::Float64(condition)
+                crate::kernel::KernelFloatType::Float64.written_predicate(&condition)
             } else {
-                OldConditionTerm::Float32(condition)
+                crate::kernel::KernelFloatType::Float32.written_predicate(&condition)
             },
             value,
         )

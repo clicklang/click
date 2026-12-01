@@ -107,7 +107,7 @@ fn normalize_integer_conversion_keeps_its_operand_at_every_depth() {
             Ty::UInt64,
             word.clone(),
         );
-        let term = Term::Bitvector32(StoredMachineTerm::from_value(wide.clone().into()).unwrap());
+        let term = Term::Bitvector32(StoredMachineTerm::from_root(wide.clone()).unwrap());
         let exports = KernelTermExport::machine_export_count();
         let (result, work) =
             crate::instrumentation::measure_deterministic_work(|| normalize_term(&term));
@@ -124,4 +124,46 @@ fn normalize_integer_conversion_keeps_its_operand_at_every_depth() {
         samples.windows(2).all(|pair| pair[0] == pair[1]),
         "{samples:?}"
     );
+}
+
+#[test]
+fn normalize_machine_choice_only_visits_selected_distinct_arms() {
+    use crate::kernel::{KernelTermExport, KernelType};
+    let mut samples = Vec::new();
+    for depth in [8, 32, 96] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let flag = KernelTerm::variable(KernelType::Bool, Variable(982820));
+        let mut tree = KernelTerm::bool_cast(format, KernelTerm::boolean_literal(true)).unwrap();
+        for _ in 0..depth {
+            tree = KernelTerm::machine_if_shared(format, [flag.clone(), tree.clone(), tree]);
+        }
+        let no = KernelTerm::int32_literal(17);
+        let exports = KernelTermExport::machine_export_count();
+        let check = |guard: KernelTerm| {
+            let choice = KernelTerm::machine_if_shared(format, [guard, tree.clone(), no.clone()]);
+            let field = StoredMachineTerm::from_root(choice).unwrap();
+            crate::instrumentation::measure_deterministic_work(|| {
+                normalize_stored_bitvector(&field)
+            })
+        };
+        let (selected, skipped_work) = check(KernelTerm::boolean_literal(false));
+        assert_eq!(selected.root(), Some(&no));
+        let (selected, selected_work) = check(KernelTerm::boolean_literal(true));
+        assert_eq!(selected.root(), Some(&KernelTerm::int32_literal(1)));
+        let (unknown, _) = check(flag.clone());
+        let KernelTermNode::MachineIf { arguments } = unknown.root().unwrap().node() else {
+            panic!("unresolved guard")
+        };
+        assert_eq!(arguments, &[flag, KernelTerm::int32_literal(1), no]);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        samples.push((depth, skipped_work, selected_work));
+    }
+    for pair in samples.windows(2) {
+        let [(d1, skip1, visit1), (d2, skip2, visit2)] = pair else {
+            unreachable!()
+        };
+        assert_eq!(skip1, skip2, "{samples:?}");
+        assert!(*visit2 <= *visit1 + 16 * (d2 - d1), "{samples:?}");
+    }
 }
