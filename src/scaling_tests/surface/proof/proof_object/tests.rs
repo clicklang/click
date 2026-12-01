@@ -1051,6 +1051,7 @@ fn integer_equality_rewrite_builds_names_only_on_refusal_and_scales() {
             array_refs: BTreeMap::new(),
             requires: vec![equality.clone()],
             surface_requirements: SurfacePropositionMap::default(),
+            native_parameter_types: Default::default(),
             values: (0..size)
                 .map(|i| (format!("unused_{i}"), int32(i as u32)))
                 .collect(),
@@ -2231,6 +2232,7 @@ fn check_impossible_offset_rewrite_search(already_intrinsic: bool, native: bool)
             array_refs: BTreeMap::new(),
             requires: facts.clone(),
             surface_requirements: surfaces,
+            native_parameter_types: Default::default(),
         };
         let root = Proof::for_pure_goal_with_surface(
             "intrinsically impossible integer offset",

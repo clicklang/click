@@ -127,6 +127,12 @@ impl TypeScope for DeclaredScope<'_> {
         &self,
         name: &dyn crate::surface::binders::BinderKey,
     ) -> Option<ClickType> {
+        // A theorem's native parameter has the type the theorem declares.
+        if let Some(crate::surface::binders::BinderKeyRef::Written(spelling)) = name.binder_key()
+            && let Some(declared) = self.declarations.click_parameter_types.get(spelling)
+        {
+            return Some(declared.clone());
+        }
         let declared = self.declared_type(name)?;
         let struct_name = self.declared_struct(name);
         if declared.is_pointer() {

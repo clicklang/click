@@ -251,9 +251,20 @@ pub(super) struct PureTheoremContext {
     pub(super) array_refs: ClickArrayRefs,
     pub(super) requires: Vec<Proposition>,
     pub(super) surface_requirements: SurfacePropositionMap,
+    /// The declared types of the theorem's native parameters, by name: what
+    /// its clauses' names are declared as where the fixed state binds them
+    /// to values.
+    pub(super) native_parameter_types: std::sync::Arc<BTreeMap<String, ClickType>>,
 }
 
 impl PureTheoremContext {
+    /// The theorem's parameter values as a contract environment, its native
+    /// parameters at the types the theorem declares.
+    pub(super) fn contract_environment(&self) -> ContractEnvironment<'_> {
+        ContractEnvironment::new(&self.values, &self.array_refs)
+            .with_click_parameter_types(&self.native_parameter_types)
+    }
+
     fn with_declaration_bindings(
         &self,
         bindings: &[(String, Option<ClickType>, SyntaxTerm)],
@@ -335,7 +346,7 @@ impl PureTheoremContext {
                                 right: SyntaxTerm::IntegerLiteral("0".into()),
                             }, BTreeMap::new(), BTreeMap::new(), &state, &state, ProgramValueBindings::new(), ProgramValueBindings::new(),
                             BTreeMap::new(), &integer_values, None, &RecordedStates::new(), spec_definitions,
-                            BTreeSet::new(), BTreeMap::new(), None,).map_err(ClickError::new)?;
+                            BTreeSet::new(), BTreeMap::new(), Default::default(), None,).map_err(ClickError::new)?;
                         let crate::kernel::SpecProposition::IntegerComparison { left, .. } = spec
                         else {
                             // An unannotated machine conversion can reference
@@ -675,7 +686,7 @@ fn prepare_pure_induction_setup(
                 algebraic_type: algebraic_type.clone(),
                 binder_index: index,
             },
-            ContractEnvironment::new(&context.values, &context.array_refs),
+            context.contract_environment(),
             FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
             spec_definitions,
         )
@@ -826,6 +837,7 @@ pub(super) fn pure_theorem_context(
         array_refs,
         requires,
         surface_requirements,
+        native_parameter_types: std::sync::Arc::new(theorem_native_parameter_types(theorem)),
     })
 }
 
@@ -1258,6 +1270,39 @@ pub(in crate::surface) fn pure_theorem_array_refs(
         .collect()
 }
 
+/// The declared types of a theorem's native parameters, by name: what the
+/// declared scope types them as where the fixed state binds them to values.
+pub(super) fn theorem_native_parameter_types(
+    theorem: &TheoremDefinition,
+) -> BTreeMap<String, ClickType> {
+    theorem
+        .parameters()
+        .iter()
+        .filter_map(|parameter| {
+            // A pointer to a declared struct is an object of that struct.
+            let click_type = match (
+                parameter.click_type_with_object_class(),
+                parameter.struct_name(),
+            ) {
+                (ClickType::Program(interface_type), Some(struct_name))
+                    if interface_type.is_pointer() =>
+                {
+                    ClickType::CObjectPointer {
+                        interface_type,
+                        struct_name: struct_name.to_string(),
+                    }
+                }
+                (click_type, _) => click_type,
+            };
+            matches!(
+                click_type,
+                ClickType::Program(_) | ClickType::CObjectPointer { .. }
+            )
+            .then(|| (parameter.name().to_string(), click_type))
+        })
+        .collect()
+}
+
 fn verify_theorem_ensure(
     theorem: &TheoremDefinition,
     ensure_index: usize,
@@ -1304,7 +1349,7 @@ fn verify_theorem_ensure(
         lower_stated_proposition_retaining_requirements(
             surface_goal,
             &PureFactContext::new(),
-            ContractEnvironment::new(&context.values, &context.array_refs),
+            context.contract_environment(),
             FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
             spec_definitions,
             FixedStateLoweringOptions {
@@ -1623,7 +1668,7 @@ fn verify_contract_refinement_theorem(
         lower_pure_theorem_proposition_with_integer_values(
             theorem.name(),
             proposition,
-            ContractEnvironment::new(&context.values, &context.array_refs),
+            context.contract_environment(),
             &context.integer_values,
             &context.point,
             spec_definitions,
@@ -2065,7 +2110,7 @@ fn certificate_int32_rewrites(
             ProofStep::Rewrite(surface) => lower_pure_theorem_proposition(
                 claim_label,
                 surface,
-                ContractEnvironment::new(&context.values, &context.array_refs),
+                context.contract_environment(),
                 &context.point,
                 spec_definitions,
             )
@@ -3185,7 +3230,7 @@ fn lower_pure_theorem_proposition_opaque(
     lower_fixed_state_proposition_through_kernel_with(
         proposition,
         assumptions,
-        ContractEnvironment::new(&context.values, &context.array_refs),
+        context.contract_environment(),
         FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
         spec_definitions,
         FixedStateLoweringOptions {
@@ -4000,7 +4045,7 @@ mod tests {
             let goal = lower_pure_theorem_proposition(
                 theorem.name(),
                 surface_goal,
-                ContractEnvironment::new(&context.values, &context.array_refs),
+                context.contract_environment(),
                 &context.point,
                 spec_definitions,
             )

@@ -1693,6 +1693,7 @@ mod tests {
             array_refs: BTreeMap::new(),
             requires: vec![premise.clone()],
             surface_requirements: SurfacePropositionMap::default(),
+            native_parameter_types: Default::default(),
         };
         for (name, term) in [("x", &x), ("y", &y), ("z", &z)] {
             context.integer_values = context

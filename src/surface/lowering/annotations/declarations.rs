@@ -25,6 +25,8 @@ pub(super) struct Declarations<'a> {
     pub(super) parameter_pointer_structs: Arc<BTreeMap<String, String>>,
     /// The struct the result points to, for a struct-pointer result.
     pub(super) result_pointer_struct: Option<String>,
+    /// The declared types of a theorem's native parameters, by name.
+    pub(super) click_parameter_types: Arc<BTreeMap<String, ClickType>>,
     pub(super) pointer_element_types: Arc<BTreeMap<String, ProgramType>>,
     /// The width each pointer parameter's element has, struct layouts
     /// included, as the function declares it.
@@ -50,6 +52,7 @@ impl<'a> AnnotationLowerer<'a> {
             program_parameter_types: self.program_parameter_types.clone(),
             parameter_pointer_structs: self.parameter_pointer_structs.clone(),
             result_pointer_struct: self.result_pointer_struct.clone(),
+            click_parameter_types: self.click_parameter_types.clone(),
             pointer_element_types: self.pointer_element_types.clone(),
             parameter_pointer_element_widths: self.parameter_pointer_element_widths.clone(),
             spelled_local_types: Default::default(),
@@ -89,6 +92,7 @@ impl Declarations<'static> {
             parameter_pointer_structs: super::parameter_pointer_structs(function.parameters())
                 .into(),
             result_pointer_struct: function.return_pointer_struct_name().map(str::to_owned),
+            click_parameter_types: Default::default(),
             pointer_element_types: function
                 .parameters()
                 .iter()

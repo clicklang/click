@@ -3745,6 +3745,9 @@ struct ContractEnvironment<'a> {
     values: &'a ProgramValueBindings,
     array_refs: &'a ClickArrayRefs,
     parameters: ParameterBinding<'a>,
+    /// The declared types of a theorem's native parameters the values bind,
+    /// by name.
+    click_parameter_types: Option<&'a BTreeMap<String, ClickType>>,
 }
 
 impl<'a> ContractEnvironment<'a> {
@@ -3753,10 +3756,19 @@ impl<'a> ContractEnvironment<'a> {
             values,
             array_refs,
             parameters: ParameterBinding::default(),
+            click_parameter_types: None,
         }
     }
     fn with_parameters(self, parameters: ParameterBinding<'a>) -> Self {
         Self { parameters, ..self }
+    }
+    /// These values as a theorem's native parameters, at the types the
+    /// theorem declares them.
+    fn with_click_parameter_types(self, types: &'a BTreeMap<String, ClickType>) -> Self {
+        Self {
+            click_parameter_types: Some(types),
+            ..self
+        }
     }
     /// Ordinal lookup is checked against the exact prepared declaration: another
     /// function's parameter with the same spelling never acquires this value.

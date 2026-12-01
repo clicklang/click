@@ -1427,7 +1427,8 @@ impl<'a> Proof<'a> {
                     &integer_values,
                     FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
                     context.spec_definitions,
-                    BTreeMap::new(),
+                    ParameterBinding::default(),
+                    Some(&context.theorem_context.native_parameter_types),
                     selector,
                 )
             }
@@ -1448,9 +1449,8 @@ impl<'a> Proof<'a> {
                     &self.local_integer_values(),
                     context.fixed_state,
                     context.spec_definitions,
-                    crate::surface::lowering::parameter_pointer_element_widths(
-                        context.parameter_binding.parameters,
-                    ),
+                    context.parameter_binding,
+                    None,
                     selector,
                 )
             }
@@ -1474,9 +1474,8 @@ impl<'a> Proof<'a> {
                     &self.local_integer_values(),
                     view.fixed_state,
                     view.spec_definitions,
-                    crate::surface::lowering::parameter_pointer_element_widths(
-                        view.parameter_binding.parameters,
-                    ),
+                    view.parameter_binding,
+                    None,
                     selector,
                 )
             }
@@ -1507,9 +1506,8 @@ impl<'a> Proof<'a> {
                         &execution.presentation.recorded_states,
                     ),
                     context.spec_definitions,
-                    crate::surface::lowering::parameter_pointer_element_widths(
-                        context.parsed_function.parameters(),
-                    ),
+                    context.parameter_binding(),
+                    None,
                     selector,
                 )
             }
@@ -1526,9 +1524,25 @@ impl<'a> Proof<'a> {
         integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
         fixed_state: FixedStateFrame<'_>,
         spec_definitions: SpecDefinitions<'_>,
-        parameter_pointer_element_widths: BTreeMap<String, u32>,
+        parameters: ParameterBinding<'_>,
+        click_parameter_types: Option<&BTreeMap<String, ClickType>>,
         selector: Option<&ProgramPointSelector>,
     ) -> Result<CheckedFocusedTransition, ClickError> {
+        // The parameters the unfolded arguments name, which the lowering
+        // declares them as: their widths and the structs they point to.
+        let parameter_pointer_element_widths =
+            crate::surface::lowering::parameter_pointer_element_widths(parameters.parameters);
+        // The environment the unfolded equations are lowered in: the
+        // values, as the parameters and a theorem's native parameters they
+        // bind declare them.
+        let environment = |values, array_refs| {
+            let environment =
+                ContractEnvironment::new(values, array_refs).with_parameters(parameters);
+            match click_parameter_types {
+                Some(types) => environment.with_click_parameter_types(types),
+                None => environment,
+            }
+        };
         // Both sides of an equation at a program point are read there.
         let at_point = |expression: SyntaxTerm| match selector {
             Some(selector) => SyntaxTerm::At {
@@ -1617,7 +1631,7 @@ impl<'a> Proof<'a> {
         let equality = lower_fixed_state_proposition_through_kernel_with(
             &checked_equality,
             self.facts().assumptions(),
-            ContractEnvironment::new(&values, &array_refs),
+            environment(&values, &array_refs),
             fixed_state,
             spec_definitions,
             FixedStateLoweringOptions {
@@ -1700,7 +1714,7 @@ impl<'a> Proof<'a> {
                             lower_fixed_state_proposition_through_kernel_with(
                                 &candidate,
                                 facts.assumptions(),
-                                ContractEnvironment::new(&values, &array_refs),
+                                environment(&values, &array_refs),
                                 fixed_state,
                                 spec_definitions,
                                 FixedStateLoweringOptions {
@@ -1847,7 +1861,7 @@ impl<'a> Proof<'a> {
                     lower_fixed_state_proposition_through_kernel_with(
                         &checked_surface,
                         facts.assumptions(),
-                        ContractEnvironment::new(&values, &array_refs),
+                        environment(&values, &array_refs),
                         fixed_state,
                         spec_definitions,
                         FixedStateLoweringOptions {
