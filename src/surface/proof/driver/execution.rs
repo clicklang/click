@@ -2509,8 +2509,11 @@ fn try_check_structural_function_proof_inner<'a>(
                 if ensuring.is_some() {
                     proof = proof.prepare_entry_interface()?;
                 }
-                if expanded_execution_if_has_pruned_arm(then_branch, else_branch)
-                    && expanded_execution_if_steps(then_branch, else_branch).is_none()
+                if expanded_execution_if_has_branch_prefix(
+                    then_branch,
+                    else_branch,
+                    ensuring.is_none(),
+                ) && expanded_execution_if_steps(then_branch, else_branch).is_none()
                     && proof.frontier_is_execution_branch(condition)?
                 {
                     let owner = proof.clone();
@@ -4677,8 +4680,11 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                 if ensuring.is_some() {
                     proof_at_if = proof_at_if.prepare_entry_interface()?;
                 }
-                if expanded_execution_if_has_pruned_arm(then_branch, else_branch)
-                    && expanded_execution_if_steps(then_branch, else_branch).is_none()
+                if expanded_execution_if_has_branch_prefix(
+                    then_branch,
+                    else_branch,
+                    ensuring.is_none(),
+                ) && expanded_execution_if_steps(then_branch, else_branch).is_none()
                     && proof_at_if.frontier_is_execution_branch(condition)?
                 {
                     let (split, record) = proof_at_if.split_focused_execution_branch()?;
@@ -5229,18 +5235,27 @@ fn steps_advance_execution(steps: &[ProofStep]) -> bool {
     })
 }
 
-/// An omitted arm is the source form retained by a checked, decided C
-/// branch. Two live source cases keep the ordinary iterative proof-if driver.
-fn expanded_execution_if_has_pruned_arm(
+/// An expanded C branch can leave out an infeasible arm or prefix each
+/// live arm with its checked branch-entry steps. If one arm already ends,
+/// its proof of the exit can follow those steps inside the arm.
+fn expanded_execution_if_has_branch_prefix(
     then_branch: &InternalProofNode,
     else_branch: &InternalProofNode,
+    allow_two_live_arms: bool,
 ) -> bool {
-    (checked_execution_region_is_empty(then_branch)
-        || checked_execution_region_is_empty(else_branch))
-        && [then_branch, else_branch].iter().any(|arm| {
-            execution_region_leading_tactic(arm)
-                .is_some_and(|indexed| matches!(indexed.tactic, ProofTactic::Step))
+    let starts_with_step = |arm| {
+        execution_region_leading_tactic(arm)
+            .is_some_and(|indexed| matches!(indexed.tactic, ProofTactic::Step))
+    };
+    let steps_only = |arm| {
+        linear_execution_tactics(arm).is_some_and(|steps| {
+            steps
+                .iter()
+                .all(|step| matches!(step.tactic, ProofTactic::Step))
         })
+    };
+    (steps_only(then_branch) && starts_with_step(else_branch))
+        || (steps_only(else_branch) && starts_with_step(then_branch))
 }
 
 /// Borrow the written body after the exact entry operations already checked

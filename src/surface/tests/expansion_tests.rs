@@ -332,8 +332,8 @@ fn returned_unfold_witnesses_replay_in_their_written_scope() {
         (open_and_restore.to_owned(), "close();"),
         (
             format!(
-                "if result == 0 {{ {open_and_restore} }} else {{ }}
-                 if result == 0 {{ {open_and_restore} }} else {{ }}"
+                "if result == 0 ensuring {{ }} then {{ {open_and_restore} }} else {{ }}
+                 if result == 0 ensuring {{ }} then {{ {open_and_restore} }} else {{ }}"
             ),
             "close();",
         ),

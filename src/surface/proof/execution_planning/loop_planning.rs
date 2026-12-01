@@ -1340,7 +1340,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     mut expansion_capture: Option<&mut ExpansionCapture>,
     loop_index: usize,
     tactics: &[ProofTactic],
-    first_generated_tactic_index: usize,
+    first_generated_tactic_index: Option<usize>,
     preservation: &crate::kernel::LoopPreservationContext,
     pure_facts: &PureFactList,
     enclosing_states: &RecordedStates,
@@ -1390,8 +1390,8 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     } else {
         build_internal_proof_from_source_index(tactics, preserve_source_index)?
     };
-    if first_generated_tactic_index < tactics.len() {
-        // Automatic preservation appends planned body steps and a closer
+    if let Some(first_generated_tactic_index) = first_generated_tactic_index {
+        // Automatic preservation appends planned body steps
         // after the source-written unfold prefix. They are owned by the loop
         // tactic, not additional source occurrences after `maintain`.
         // Detach them so a later nested clause cannot be mistaken for one of
@@ -1711,7 +1711,12 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             })
             .collect::<Vec<_>>();
         let source_tactics = leaf.path_certificate()?.to_proof_tactics();
-        let region_solve = context_execution.presentation.region_solve;
+        // Automatically planned splits already give each path its own
+        // execution tail. Request the ordinary closer on each back edge.
+        let region_solve = context_execution
+            .presentation
+            .region_solve
+            .or_else(|| first_generated_tactic_index.map(|_| (tactics.len(), usize::MAX)));
         let proof_site = leaf.execution_view()?.context.constants.proof_site.clone();
         let invariants_close_requested = context_execution.core.region_invariants_close_requested;
         // A path that left through `break` is an exit, not a back edge: it

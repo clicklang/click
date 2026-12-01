@@ -134,53 +134,47 @@ int32 tree_is_leaf(struct node* node) {
     if at(function.entry, node->left) != at(function.entry, 0) {
         step();
         step();
-    } else {
-        step();
-        step();
-        if at(function.entry, node->right) != at(function.entry, 0) {
-            step();
-            step();
-        } else {
-            step();
-            step();
-            step();
-        }
-    }
-    if at(function.entry, node->left) != at(function.entry, 0) {
         have result == 1 implies node->left == 0;
         have result == 1 implies node->right == 0;
         have node->left != 0 implies result == 0;
         have node->left == 0 implies node->right != 0 implies result == 0;
         have node->left == 0 implies node->right == 0 implies result == 1;
         have result == 0 or result == 1;
- close();
+        close();
         close();
         close();
         close();
         close();
         close();
     } else {
+        step();
+        step();
         if at(function.entry, node->right) != at(function.entry, 0) {
+            step();
+            step();
             have result == 1 implies node->left == 0;
             have result == 1 implies node->right == 0;
             have node->left != 0 implies result == 0;
             have node->left == 0 implies node->right != 0 implies result == 0;
             have node->left == 0 implies node->right == 0 implies result == 1;
             have result == 0 or result == 1;
-     close();
+            close();
             close();
             close();
             close();
             close();
             close();
         } else {
+            step();
+            step();
+            step();
             have result == 1 implies node->left == 0;
             have result == 1 implies node->right == 0;
             have node->left != 0 implies result == 0;
             have node->left == 0 implies node->right != 0 implies result == 0;
             have node->left == 0 implies node->right == 0 implies result == 1;
             have result == 0 or result == 1;
-     close();
+            close();
             close();
             close();
             close();
