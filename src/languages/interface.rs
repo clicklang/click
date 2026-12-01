@@ -1509,9 +1509,9 @@ impl RecordLayout {
     ) -> Result<Self, String> {
         const MAX_EXPLICIT_LAYOUT_LEAVES: usize = 65_536;
         // A layout may name no field: a C++ polymorphic class whose only
-        // state is its vtable pointer, which no contract reads.
-        if size_bytes == 0
-            || alignment_bytes == 0
+        // state is its vtable pointer, which no contract reads. A Rust
+        // struct of no fields, `struct Marker;`, has size 0.
+        if alignment_bytes == 0
             || !alignment_bytes.is_power_of_two()
             || !size_bytes.is_multiple_of(alignment_bytes)
         {

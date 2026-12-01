@@ -8421,18 +8421,18 @@ allocation limit is smaller and aborts rather than returns.
 
 ```click
 type Box<T> {
-    owns allocation(self, sizeof(T));
+    if sizeof(T) != 0 { owns allocation(self, sizeof(T)); }
     owns *self;
 }
 fn Box::new<T>(x: T) -> Box<T> {
-    allocates(result, sizeof(T));
+    if sizeof(T) != 0 { allocates(result, sizeof(T)); }
     produces *result;
     ensures result != 0;
     ensures aligned(result, alignof(T));
     ensures *result == x;
 }
 fn Box::drop<T>(b: Box<T>) {
-    consumes allocation(b, sizeof(T));
+    if sizeof(T) != 0 { consumes allocation(b, sizeof(T)); }
     consumes uninitialized(*b);
 }
 ```
@@ -8444,14 +8444,17 @@ both. `Box::new(x)` moves `x` into an allocation the call creates
 failure aborts, so it returns only a non-null box. `Box::drop(b)` is
 `<Box<T> as Drop>::drop`, which the compiler calls after the contents'
 drop glue or after they were moved out, and frees the allocation; it needs
-the box's storage, initialized or not, and no alignment. The importer calls
+the box's storage, initialized or not, and no alignment. A zero-sized `T`
+allocates nothing, as in Rust: the condition `sizeof(T) != 0` is decided at
+each instance where the contract is read, from the number or from a symbolic
+layout's nonzero field, and `*b` is then the empty range. The importer calls
 these for `Box::new` and for each box's drop, at the boxed struct
 (`Box::new<boxed::Cell>`), symbolic layouts included
 ([Boxes](../rust.md#boxes)).
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
-**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies [`design/charon-trial/boxes`](https://github.com/clicklang/click/blob/master/design/charon-trial/boxes/boxed.rs) in `charon_boxes_allocate_read_write_and_free_their_struct`, [`design/charon-trial/recursive-drop`](https://github.com/clicklang/click/blob/master/design/charon-trial/recursive-drop/list.rs) in `charon_recursive_drop_frees_every_node`, and [`design/charon-trial/generic-stack`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-stack/stack.rs) in `charon_generic_stack_verifies_once_for_every_type`.
+**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies [`design/charon-trial/boxes`](https://github.com/clicklang/click/blob/master/design/charon-trial/boxes/boxed.rs) in `charon_boxes_allocate_read_write_and_free_their_struct`, [`design/charon-trial/recursive-drop`](https://github.com/clicklang/click/blob/master/design/charon-trial/recursive-drop/list.rs) in `charon_recursive_drop_frees_every_node`, [`design/charon-trial/generic-stack`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-stack/stack.rs) in `charon_generic_stack_verifies_once_for_every_type`, and [`design/charon-trial/zero-sized-boxes`](https://github.com/clicklang/click/blob/master/design/charon-trial/zero-sized-boxes/marker.rs) in `charon_zero_sized_boxes_allocate_nothing`.
 
 ### `slice::swap<T>`
 

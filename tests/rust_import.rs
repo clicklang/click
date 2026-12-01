@@ -5030,6 +5030,43 @@ fn charon_scalar_boxes_hold_their_value() {
     );
 }
 
+const ZERO_SIZED_BOX_SIDECAR: &str =
+    include_str!("../design/charon-trial/zero-sized-boxes/marker.click");
+
+// A box of a zero-sized type allocates nothing: `Box::new(Marker)` returns a
+// non-null pointer that owns no allocation, its drop frees none, and `*b` is
+// the empty range.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust zero-sized box fixture"]
+fn charon_zero_sized_boxes_allocate_nothing() {
+    let p = Project::from_fixture("design/charon-trial/zero-sized-boxes");
+    fs::write(p.root.join("borrow.click"), ZERO_SIZED_BOX_SIDECAR).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(ZERO_SIZED_BOX_SIDECAR, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let produced = "    produces Box<zero_sized_boxes::Marker>(result);\n";
+    assert!(ZERO_SIZED_BOX_SIDECAR.contains(produced));
+    for (after, expected) in [
+        (
+            "    produces Box<zero_sized_boxes::Marker>(result);\n    ensures result == 0;\n",
+            "zero_sized_boxes::make.ensures",
+        ),
+        (
+            "    produces allocation(result, 1);\n",
+            "zero_sized_boxes::make.produces_0",
+        ),
+    ] {
+        let invalid = ZERO_SIZED_BOX_SIDECAR.replacen(produced, after, 1);
+        let error = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
+            .err()
+            .expect("a claim the zero-sized box does not meet must fail");
+        let rendered = format!("{error:?} {error}");
+        let rendered = click::languages::rust::names::display_rust_names(&rendered);
+        assert!(rendered.contains(expected), "{rendered}");
+    }
+}
+
 const BORROWED_BOX_SIDECAR: &str =
     include_str!("../design/charon-trial/borrowed-boxes/borrowed.click");
 

@@ -556,6 +556,14 @@ fn program_update_expression(
 /// or the bytes of a symbolic one.
 fn storage_range(pointer: &Address, bytes: crate::kernel::LayoutSize) -> MemoryRange {
     match bytes.bytes() {
+        // A zero-sized object's storage is the empty range: it holds no
+        // byte, so writing it touches nothing.
+        Some(0) => MemoryRange::new_with_element_width(
+            pointer.clone(),
+            OldMachineTerm::constant(0),
+            OldMachineTerm::constant(0),
+            1,
+        ),
         Some(bytes) => MemoryRange::new_with_element_width(
             pointer.clone(),
             OldMachineTerm::constant(0),

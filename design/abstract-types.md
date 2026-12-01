@@ -1,8 +1,9 @@
 # Abstract types: generic code verified once for every `T`
 
 Status: approved (2026-12-01). Step 1's `alignof(T)` term and `aligned(p,
-alignof(T))` are implemented; the layout facts of section 1 arrive with
-their first consumer (step 2); steps 2-5 are not implemented.
+alignof(T))`, and step 2's zero-byte ranges and size-zero split at concrete
+instances, are implemented; the layout facts of section 1 arrive with their
+first consumer (step 3); steps 3-5 are not implemented.
 
 ## Scope
 
@@ -70,7 +71,9 @@ and the facts Rust guarantees for every type:
 (`docs/internals/kernel.md#symbolic-layouts`), these facts are decided by
 recognizing the terms, never stated per proof, and they hold at every
 instantiation because every concrete type satisfies them. Each arrives with
-its first consumer: `sizeof(T) <= isize::MAX` with step 2's allocation.
+its first consumer: `sizeof(T) <= isize::MAX` with step 3's allocation at an
+abstract `T`. At a concrete instance the size is a number and needs no
+fact.
 
 `aligned(p, a)` takes an alignment term. With a number it is today's fact,
 `(address(p) & (n - 1)) == 0`; with `alignof(T)` it is the same comparison
@@ -106,7 +109,9 @@ fn Box::new<T>(x: T) -> Box<T> {
 loading it reads the type's one value, and storing it writes nothing. This
 is the ownership model taking a zero-byte range, not a special case of
 boxes. At a concrete instance the condition is a number, so it folds away
-and existing boxes of structs and scalars see their contracts unchanged.
+where the contract is read, and existing boxes of structs and scalars see
+their contracts unchanged. At an abstract `T` it is an ordinary contract
+condition (step 3).
 
 ### 3. What an abstract type owns, and its drop
 
@@ -180,9 +185,11 @@ Each step is one pull request.
    (implemented).
 2. Zero-byte ranges: `*p` of a zero-sized type owns nothing, and loads and
    stores through it touch nothing. Then the size-zero split in `type Box<T>`,
-   `Box::new<T>` and `Box::drop<T>`.
-3. `Box<T>` at a type parameter in the Rust importer and sidecars
-   (acceptance cases 1 and 2).
+   `Box::new<T>` and `Box::drop<T>`, decided at each concrete instance
+   (implemented; `design/charon-trial/zero-sized-boxes`).
+3. `Box<T>` at a type parameter in the Rust importer and sidecars, with the
+   size-zero split as a contract condition at an abstract `T` and the fact
+   `sizeof(T) <= isize::MAX` (acceptance cases 1 and 2).
 4. Abstract type resources `T(v)` and the abstract drop; lift the `Copy` and
    `Clone` bound on generic resources and drop glue (case 3).
 5. Derived type resources and drop glue for generic structs and enums (case

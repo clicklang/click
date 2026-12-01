@@ -1908,9 +1908,16 @@ A `Box<R>` of a crate struct `R` is the address of an allocation it owns:
 its contents, `*b`, are an `R`, and `b.field` reads and writes through it.
 `Box::new` and the box's drop are calls of the library's
 [`Box<T>` contracts](library/index.md#boxt), instantiated at `R`:
-`Box::new` states `allocates(result, sizeof(T)); produces *result;` and
-`ensures *result == x;`, and `Box::drop` consumes `allocation(b, sizeof(T))`
-and `uninitialized(*b)`.
+`Box::new` states `if sizeof(T) != 0 { allocates(result, sizeof(T)); }
+produces *result;` and `ensures *result == x;`, and `Box::drop` consumes
+`allocation(b, sizeof(T))` when `sizeof(T) != 0` and `uninitialized(*b)`.
+At an instance the condition is decided where the contract is read: a
+contract `if` whose condition compares numbers alone, or compares with 0 the
+size of a symbolic layout that has a field of known nonzero bytes
+(`sizeof(Node<T>) != 0` of a node with a pointer field), keeps its clauses
+unconditionally when it holds and drops them when it does not, in a function
+contract (where `allocates` and `consumes` may then appear) and in a resource
+body.
 
 `Box::new(r)` moves the record `r` into a new allocation and returns its
 address; `Box::new(R { a, b })` builds the record in a local first.
@@ -1950,6 +1957,15 @@ verifies making, reading and writing one, passing and returning a
 `Box<u64>` by value, matching on an `Option<Box<u32>>`, and lending one: a
 reference to a box of a scalar, `&mut Box<u32>`, is a `uint32**`, whose `*b`
 is the box's address and `**b` the value, `owns **b;`.
+
+A box of a zero-sized type, a crate struct with no fields, allocates
+nothing, as Rust's does: `Box::new` returns a non-null, aligned pointer that
+owns no allocation, `*b` is the empty range `b[0..0]`, and its drop frees
+nothing. A zero-sized local holds the empty range too, so copying one moves
+no byte.
+[`design/charon-trial/zero-sized-boxes`](https://github.com/clicklang/click/blob/master/design/charon-trial/zero-sized-boxes/marker.click)
+verifies making, dropping and passing a `Box<Marker>` of `struct Marker;`,
+and refuses a claim that the box is null or owns an allocation.
 
 An `Option<Box<R>>` is the box's address, or null for `None`. `Some(b)` and
 `None` make one, a `match` tests it for null and moves the box out of `Some`,

@@ -3327,6 +3327,21 @@ impl Parser {
     /// functions over it and the axioms that relate them.
     /// Whether a `type` at the cursor declares a type resource, `type
     /// Box<T> { ... }`: its head is followed by a body, not by `;`.
+    /// The index of the `}` closing the block the cursor is in, just after
+    /// its `{`.
+    fn closing_brace(&self) -> Result<usize, ClickError> {
+        let mut depth = 0usize;
+        for (at, token) in self.tokens.iter().enumerate().skip(self.position) {
+            match token {
+                Token::LBrace => depth += 1,
+                Token::RBrace if depth == 0 => return Ok(at),
+                Token::RBrace => depth -= 1,
+                _ => {}
+            }
+        }
+        Err(self.error("unclosed block"))
+    }
+
     fn type_resource_declaration_follows(&self) -> bool {
         self.tokens[self.position..]
             .iter()
@@ -4412,11 +4427,25 @@ impl Parser {
                 witnesses: vec![],
             });
         }
+        // A guard of numbers alone, a layout the instance's types fix,
+        // `if sizeof(u32) != 0 { ... }`, is decided here: its clauses are
+        // the body's own, or are not written.
+        let mut folded_end = None;
         let condition = if self.peek_ident() == Some("if") {
             self.position += 1;
             let condition = self.parse_proposition()?;
             self.expect(Token::LBrace)?;
-            Some(condition)
+            match closed_contract_condition(&condition) {
+                Some(true) => {
+                    folded_end = Some(self.closing_brace()?);
+                    None
+                }
+                Some(false) => {
+                    self.position = self.closing_brace()? + 1;
+                    None
+                }
+                None => Some(condition),
+            }
         } else {
             None
         };
@@ -4426,7 +4455,12 @@ impl Parser {
         // A resource that declares no fields keeps a named child's fields in
         // a record of its own that the author does not write.
         let hidden_record = fields.is_empty() && self.match_nesting == 0;
-        while self.peek() != Some(&Token::RBrace) {
+        while self.peek() != Some(&Token::RBrace) || folded_end == Some(self.position) {
+            if folded_end == Some(self.position) {
+                folded_end = None;
+                self.position += 1;
+                continue;
+            }
             match self.peek_ident() {
                 Some("guarded_by") => return Err(self.error(RETIRED_GUARDED_BY)),
                 Some("field") => return Err(self.error("resource fields must be declared before body clauses and outside the resource guard")),
@@ -5606,7 +5640,16 @@ impl Parser {
             .collect();
         let previous_local_pointers =
             std::mem::replace(&mut self.current_local_pointers, local_pointers);
-        while self.peek() != Some(&Token::RBrace) {
+        // The closing braces of `if` blocks whose condition the types fix,
+        // `if sizeof(u32) != 0 { ... }` at an instance: their clauses are
+        // the function's own.
+        let mut folded_if_ends: Vec<usize> = Vec::new();
+        while self.peek() != Some(&Token::RBrace) || folded_if_ends.last() == Some(&self.position) {
+            if folded_if_ends.last() == Some(&self.position) {
+                folded_if_ends.pop();
+                self.position += 1;
+                continue;
+            }
             let clause_start = self.here();
             match self.peek_ident() {
                 Some("let") => {
@@ -5715,6 +5758,18 @@ impl Parser {
                     self.position += 1;
                     let condition = self.parse_proposition()?;
                     self.expect(Token::LBrace)?;
+                    // A condition of numbers alone, a layout the instance's
+                    // types fix, is decided here: its clauses are written
+                    // without it, or not at all.
+                    if let Some(holds) = closed_contract_condition(&condition) {
+                        let close = self.closing_brace()?;
+                        if holds {
+                            folded_if_ends.push(close);
+                        } else {
+                            self.position = close + 1;
+                        }
+                        continue;
+                    }
                     while self.peek() != Some(&Token::RBrace) {
                         if self.peek_ident() != Some("produces") {
                             let keyword = self.peek_ident().unwrap_or("end of input");
@@ -20899,4 +20954,52 @@ mod exact_syntax_tests {
             SyntaxProposition::Comparison { .. }
         ));
     }
+}
+
+/// A contract condition the types decide: one that compares numbers alone,
+/// `4 != 0` as `sizeof(u32) != 0` reads at an instance, or that compares
+/// with 0 the size of a symbolic layout its fields make positive,
+/// `sizeof(Node<T>) != 0` of a node with a pointer field
+/// (`SymbolicLayoutName::size_is_positive`). `None` for any other.
+fn closed_contract_condition(condition: &SyntaxProposition) -> Option<bool> {
+    let SyntaxProposition::Comparison {
+        left,
+        operator,
+        right,
+    } = condition
+    else {
+        return None;
+    };
+    let number = |term: &SyntaxTerm| -> Option<i128> {
+        match term {
+            SyntaxTerm::IntegerLiteral(text) => text.parse().ok(),
+            SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Int32(bits))) => {
+                bits.as_const().map(i128::from)
+            }
+            _ => None,
+        }
+    };
+    let positive_size = |term: &SyntaxTerm| match term {
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt64(size))) => {
+            crate::kernel::SymbolicLayoutName::of_term(size)
+                .is_some_and(|(layout, field)| field.is_none() && layout.size_is_positive())
+        }
+        _ => false,
+    };
+    let (left, right) = match (number(left), number(right)) {
+        (Some(left), Some(right)) => (left, right),
+        // A positive size against 0 compares as 1 does.
+        (None, Some(0)) if positive_size(left) => (1, 0),
+        (Some(0), None) if positive_size(right) => (0, 1),
+        _ => return None,
+    };
+    Some(match operator {
+        ComparisonOperator::Equal => left == right,
+        ComparisonOperator::NotEqual => left != right,
+        ComparisonOperator::LessThan => left < right,
+        ComparisonOperator::LessEqual => left <= right,
+        ComparisonOperator::GreaterThan => left > right,
+        ComparisonOperator::GreaterEqual => left >= right,
+        ComparisonOperator::In => return None,
+    })
 }
