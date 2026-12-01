@@ -1655,6 +1655,43 @@ fn narrow_promotion_keeps_the_shared_operand_below_its_widening() {
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
+#[test]
+fn narrow_promotion_preserves_literal_signedness() {
+    use crate::kernel::{CompareRelation, KernelTermImport, MachineIntegerConstant};
+    let _session = crate::kernel::VerificationSession::enter();
+    for (format, expected) in [
+        (MachineIntegerType::Int8, true),
+        (MachineIntegerType::UInt8, false),
+    ] {
+        let literal = |bits| {
+            OldMachineTerm::machine_constant(MachineIntegerConstant::from_term_bits(
+                format.format(),
+                bits,
+            ))
+        };
+        let [left, right] = [literal(255), literal(0)];
+        let mut import = KernelTermImport::default();
+        let root = KernelTerm::boolean_comparison_raw(
+            format,
+            CompareRelation::LessThan,
+            [&left, &right].map(|term| import.machine(format, term)),
+        );
+        let written = OldConditionTerm::Compare {
+            format,
+            relation: CompareRelation::LessThan,
+            left: Box::new(left),
+            right: Box::new(right),
+        };
+        for input in [
+            BooleanOperandView::Native(&written),
+            BooleanOperandView::Shared(&root),
+        ] {
+            let promoted = narrow_comparison_as_int32(input).unwrap();
+            assert_eq!(promoted.producer_view().constant(), Some(expected));
+        }
+    }
+}
+
 /// The `int32` spelling a native 8- or 16-bit comparison fact is also filed
 /// under by the 32-bit indexes (order bounds, the `int32` equality graph,
 /// scalar evidence, exact constants, truth nodes), which read that
