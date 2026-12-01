@@ -162,23 +162,17 @@ fn byte_product_offsets(
 }
 
 /// Opaque observations still enter the scalar classes through their written producer.
-fn graph_predicate_operands<'a>(
-    field: &'a StoredConditionTerm,
+fn graph_written_predicate_operands<'a>(
     operands: [MachineOperandView<'a>; 2],
-) -> [MachineOperandView<'a>; 2] {
-    if operands.iter().any(|side| {
-        matches!(side,
-            MachineOperandView::Shared(root) if !root.is_shared_machine_operand()
-        )
-    }) {
-        let (_, left, right) = field
-            .old_form()
-            .as_bitvector_comparison()
-            .expect("written machine predicate");
-        [left, right].map(MachineOperandView::Old)
-    } else {
-        operands
-    }
+) -> Option<[std::borrow::Cow<'a, OldMachineTerm>; 2]> {
+    operands
+        .iter()
+        .any(|side| {
+            matches!(side,
+                MachineOperandView::Shared(root) if !root.is_shared_machine_operand()
+            )
+        })
+        .then(|| operands.map(MachineOperandView::written_predicate_operand))
 }
 
 impl BitvectorComparisonOp {
@@ -2581,7 +2575,12 @@ impl EqualityGraph {
             }
         }
 
-        let operands = graph_predicate_operands(field, operands);
+        let written = graph_written_predicate_operands(operands);
+        let operands = written.as_ref().map_or(operands, |written| {
+            written
+                .each_ref()
+                .map(|operand| MachineOperandView::Old(operand))
+        });
         let mut state = self.state.lock().expect("equality graph");
         if operator.registers_pointer_operands() {
             self.register_expression_operands(&mut state, operands, [], []);

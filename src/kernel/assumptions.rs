@@ -15107,6 +15107,18 @@ mod shared_load_atom_comparison_tests {
                 true,
             ))
         );
+
+        // A 64-bit shift is an exact premise even when the difference graph
+        // has no translation for it. Its count can use the 32-bit carrier.
+        let wide = KernelTerm::variable(KernelType::Program(ProgramType::Int64), Variable(990943));
+        let shift = StoredConditionTerm::written_overflow(
+            MachineIntegerType::Int64,
+            OverflowOperation::ShiftLeft,
+            [&wide, &operands[1]].map(MachineOperandView::Shared),
+        );
+        let context = PureFactContext::new().assume_condition_field(shift.clone(), false);
+        assert_eq!(context.condition_facts.stored_value(&shift), Some(false));
+        assert!(shift.root().unwrap().cached_condition_output().is_none());
     }
 
     #[test]

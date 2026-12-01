@@ -275,8 +275,10 @@ impl DifferenceGraph {
         field: &crate::kernel::StoredConditionTerm,
         value: bool,
     ) {
-        if let Some(overflow) = GraphOverflow::read(field.producer_view()) {
-            self.assume_overflow(overflow, value);
+        if let Some((format, operation, operands)) = field.producer_view().overflow() {
+            if let Some(overflow) = GraphOverflow::new(format, operation, operands) {
+                self.assume_overflow(overflow, value);
+            }
             return;
         }
         if let Some(view) = stored_graph_comparison(field, value) {
@@ -1287,8 +1289,8 @@ impl DifferenceGraph {
         &self,
         field: &crate::kernel::StoredConditionTerm,
     ) -> Option<bool> {
-        if let Some(overflow) = GraphOverflow::read(field.producer_view()) {
-            return self.decide_graph_overflow(overflow);
+        if let Some((format, operation, operands)) = field.producer_view().overflow() {
+            return self.decide_graph_overflow(GraphOverflow::new(format, operation, operands)?);
         }
         if let Some(view) = stored_graph_comparison(field, true) {
             use crate::kernel::machine_integer::Relation;
@@ -1980,13 +1982,13 @@ impl ContextDifferenceGraph {
     /// graph stays cleared until its rebuild.
     pub(crate) fn assume(&mut self, condition: &crate::kernel::StoredConditionTerm, value: bool) {
         if let Some(graph) = self.0.get() {
-            let eligible = if GraphOverflow::read(condition.producer_view()).is_some() {
-                true
+            let view = condition.producer_view();
+            let eligible = if let Some((format, operation, operands)) = view.overflow() {
+                GraphOverflow::new(format, operation, operands).is_some()
             } else if let Some(view) = stored_graph_comparison(condition, value) {
                 order_domain(view.format).is_some() || view.format.format().bits() < 32
             } else {
-                !condition.producer_view().is_integer_comparison()
-                    && condition.try_old_form().is_some_and(expresses)
+                !view.is_integer_comparison() && condition.try_old_form().is_some_and(expresses)
             };
             if eligible {
                 let mut graph = graph.clone();

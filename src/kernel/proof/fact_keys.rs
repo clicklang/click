@@ -3182,6 +3182,16 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
             alpha_integer_key_with_bindings(right, bindings, next_binder)?,
         ));
     }
+    if let Some((format, operation, operands)) = operand.overflow() {
+        alpha_work_checkpoint(bindings, 1)?;
+        let [left, right] =
+            operands.map(crate::kernel::MachineOperandView::written_predicate_operand);
+        return Some(AlphaConditionKey::Binary(
+            BitvectorComparisonOp::Overflows(format, operation),
+            alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(&left, bindings, next_binder)?,
+            alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(&right, bindings, next_binder)?,
+        ));
+    }
     let field;
     let condition = match operand {
         BooleanOperandView::Shared(root) => {
@@ -5813,6 +5823,19 @@ mod machine_condition_tests {
                 );
                 assert_eq!(actual, memory_erased_condition_key(&source));
                 assert_stored_proposition_keys(&root, &actual);
+                let stored = crate::kernel::StoredConditionTerm::from_root(root.clone()).unwrap();
+                let written = crate::kernel::StoredConditionTerm::from_native_input(source);
+                for truth in [true, false] {
+                    let expected = proposition_identity_key(&Proposition::condition_is(
+                        written.clone(),
+                        truth,
+                    ))
+                    .expect("written overflow identity");
+                    assert_eq!(
+                        proposition_identity_key(&Proposition::condition_is(stored.clone(), truth)),
+                        Some(expected),
+                    );
+                }
                 assert!(!keys.contains(&actual));
                 keys.push(actual);
             }
