@@ -496,7 +496,11 @@ it at the entry, or at the recorded state `p` names, refusing an unresolved
 point as before. `to_nat(e)` elaborates to `SurfaceTerm::ToNat`, its
 operand an Integer. An algebraic application lowering inlines, because it
 passes a callback or returns a proposition, elaborates to
-`SurfaceTerm::Specialized`, its body an algebraic term.
+`SurfaceTerm::Specialized`, its body an algebraic term. A resource field the
+parser typed as algebraic elaborates to `SurfaceTerm::AlgebraicResourceField`,
+which lowering reads as before (`lower_algebraic_resource_field`). A
+program's constructor of a `spec enum` elaborates as the constructor it
+applies to its fields' program values, as lowering reads it.
 Every other algebraic term stays `Untyped`.
 A value claimed as a proposition elaborates as lowering reads it
 (`elaborate_proposition_value`): a lambda application is its reduction, a

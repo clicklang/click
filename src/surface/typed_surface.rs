@@ -140,6 +140,9 @@ pub(crate) enum SurfaceTerm {
         variant: String,
         fields: Vec<SurfaceField>,
     },
+    /// A resource's field whose declared type is algebraic: the access the
+    /// parser resolved, which carries that type.
+    AlgebraicResourceField { access: super::ResourceFieldAccess },
     /// `to_nat(operand)`: the natural number of an Integer operand.
     ToNat { operand: Box<SurfaceTerm> },
     /// `let name = value in body` of an algebraic body: the value an
