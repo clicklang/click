@@ -913,14 +913,22 @@ comparison operands and preserve the written relation, truth, and read point.
 ### Remaining call and match output dependencies
 
 Step 20 shares the constructor-field substitution used by retained and native
-matches. The old output builder is still required by
+matches. Proof rewriting keeps a stored bitvector match in its result slot.
+An explicit old program-value output still reaches the match builder through
+`ExecutionValue::into_native` and `KernelTermExport::argument`, which call
 `KernelTermExport::machine` in `primitives/kernel_term/machine.rs`. Its
 `Node::Match` arm calls `KernelMatch::export_machine` in
 `primitives/kernel_term/matches.rs` to return an `OldMachineTerm`.
-The first ThreadHandle deletion probe exposes the same output contract.
+The retained result interface in [#4944](https://github.com/clicklang/click/pull/4944)
+serves storage and execution handoffs. Its written `SharedMachineLeaf` accepts
+thread handles. Bool and floating result arms in `evaluate_spec_expression`'s
+symbolic-match path still require a written bitvector result.
 
 Step 17 uses the shared Boolean call-argument interface for mixed-sort call
-assembly. For Step 18, the count arm of `substitute_bitvector_variable` in
+assembly. A pure word call can retain its ordered operands when their own
+formats are known. A bare word without a signature has no argument format to
+recover. A mixed application owns its name and exact slots. Its borrowed
+machine output is materialized on first request. For Step 18, the count arm of `substitute_bitvector_variable` in
 `reasoning/substitution.rs` passes `SharedPureApplication::native_call()` to
 the word rewriter, then `OldMachineTerm::pure_application_count_of_call`
 requires a `ClickFunctionApplication` result. Moving this round trip to the
