@@ -1681,7 +1681,11 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
         verify_explicit(&expanded).unwrap();
         for invalid in [
             source.replace("a * c + b * c", "a * c + b"),
-            source.replace("multiply_add(a, b, c)", "multiply_add(a, c, b)"),
+            // Applying the law must check the divisor guard before closing the goal.
+            source.replace(
+                "multiply_add(a, b, c)",
+                "multiply_add(a, b, truncating_quotient(c, a))",
+            ),
             source.replace("multiply_add(a, b, c)", "multiply_add(a, b)"),
             source.replace(": Integer", ": int32"),
         ] {

@@ -1008,13 +1008,16 @@ theorem int32_increment_upper_bound(value: int32, upper: int32) {
         have to_integer(value) <= to_integer(value) + 1 by close();
         have -2147483648 <= to_integer(value) + 1 by {
             apply(integer::le_transitive(-2147483648, to_integer(value), to_integer(value) + 1));
+            close();
         }
         have to_integer(value) + 1 <= to_integer(upper) by {
             apply(integer::lt_step_le(to_integer(value), to_integer(upper)));
+            close();
         }
         have to_integer(upper) <= 2147483647 by close();
         have to_integer(value) + 1 <= 2147483647 by {
             apply(integer::le_transitive(to_integer(value) + 1, to_integer(upper), 2147483647));
+            close();
         }
         have defined(value + 1) by close();
         apply(integer::int32_add_to_integer(value, 1));
@@ -1030,13 +1033,16 @@ theorem int32_increment_strictly_increases(value: int32, upper: int32) {
         have to_integer(value) <= to_integer(value) + 1 by close();
         have -2147483648 <= to_integer(value) + 1 by {
             apply(integer::le_transitive(-2147483648, to_integer(value), to_integer(value) + 1));
+            close();
         }
         have to_integer(value) + 1 <= to_integer(upper) by {
             apply(integer::lt_step_le(to_integer(value), to_integer(upper)));
+            close();
         }
         have to_integer(upper) <= 2147483647 by close();
         have to_integer(value) + 1 <= 2147483647 by {
             apply(integer::le_transitive(to_integer(value) + 1, to_integer(upper), 2147483647));
+            close();
         }
         have defined(value + 1) by close();
         apply(integer::int32_add_to_integer(value, 1));
@@ -1128,9 +1134,11 @@ theorem int32_less_than_less_equal_transitive(first: int32, middle: int32, last:
     ensures first < last by {
         have to_integer(first) + 1 <= to_integer(middle) by {
             apply(integer::lt_step_le(to_integer(first), to_integer(middle)));
+            close();
         }
         have to_integer(first) + 1 <= to_integer(last) by {
             apply(integer::le_transitive(to_integer(first) + 1, to_integer(middle), to_integer(last)));
+            close();
         }
         apply(integer::step_le_lt(to_integer(first), to_integer(last)));
         close();
