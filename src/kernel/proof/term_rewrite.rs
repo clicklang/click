@@ -5668,20 +5668,6 @@ impl<'a> TermRewrite<'a> {
         replacement
     }
 
-    pub(super) fn reduce_known_int32_match(value: &OldMachineTerm) -> Option<OldMachineTerm> {
-        let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = value else {
-            return None;
-        };
-        if !matches!(scrutinee.node, AlgebraicTermNode::Constructor { .. })
-            || !is_simple_int32_match(value)
-        {
-            return None;
-        }
-        let mut rewrite = Self::empty();
-        let reduced = rewrite.rewrite_bitvector_match_iota(scrutinee, arms);
-        rewrite.refusal().is_none().then_some(reduced).flatten()
-    }
-
     fn rewrite_bitvector_match_iota(
         &mut self,
         scrutinee: &AlgebraicTerm,

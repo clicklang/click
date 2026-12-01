@@ -44,6 +44,46 @@ pub(super) fn collect_match_carriers(matched: &KernelMatch, variables: &mut Carr
 }
 
 impl TermRewrite<'_> {
+    pub(in crate::kernel::proof) fn reduce_known_int32_match(
+        operand: MachineOperandView<'_>,
+    ) -> Option<KernelTerm> {
+        let imported;
+        let matched = match operand {
+            MachineOperandView::Old(value @ OldMachineTerm::AlgebraicMatch { scrutinee, .. })
+                if matches!(scrutinee.node, AlgebraicTermNode::Constructor { .. })
+                    && is_simple_int32_match(value) =>
+            {
+                imported = KernelMatch::import_machine(
+                    &mut KernelTermImport::default(),
+                    MachineIntegerType::Int32,
+                    value,
+                )?;
+                &imported
+            }
+            MachineOperandView::Shared(root) => {
+                let KernelTermNode::Match(matched) = root.node() else {
+                    return None;
+                };
+                if !matches!(matched.arguments[0].node(), KernelTermNode::Constructor(_))
+                    || !matched
+                        .arms
+                        .iter()
+                        .zip(&matched.arguments[1..])
+                        .all(|(arm, body)| {
+                            MachineOperandView::Shared(body).word32_constant().is_some()
+                                || matches!(body.node(), KernelTermNode::Variable(_))
+                                    && arm.bindings.contains(body)
+                        })
+                {
+                    return None;
+                }
+                matched
+            }
+            _ => return None,
+        };
+        Self::empty().reduce_retained_match(matched).ok()?
+    }
+
     pub(crate) fn reduce_known_integer_match(
         term: &SharedIntegerTerm,
     ) -> Option<SharedIntegerTerm> {
@@ -349,6 +389,59 @@ impl TermRewrite<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn int32_match_computation_uses_the_selected_arm_without_exporting_the_match() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let ty = KernelType::Program(ProgramType::Int32);
+        let word = |n| KernelTermImport::default().machine(format, &OldMachineTerm::constant(n));
+        let binding = KernelTerm::variable(ty.clone(), Variable(7));
+        let field = KernelTerm::variable(ty.clone(), Variable(8));
+        let symbol =
+            KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
+        let known = KernelConstructor {
+            algebraic_type: symbol.algebraic_type.clone(),
+            variant: "Arm".into(),
+            fields: vec![field.clone()],
+        }
+        .into_term();
+        let unknown = KernelTermImport::default().algebraic(&symbol);
+        for (scrutinee, expected) in [(known, Some(field)), (unknown, None)] {
+            let matched = KernelMatch::new(
+                ty.clone(),
+                scrutinee,
+                vec![(
+                    KernelMatchArm {
+                        variant: "Arm".into(),
+                        bindings: vec![binding.clone()],
+                        binding_names: BindingNames::written(&["payload".into()]),
+                    },
+                    binding.clone(),
+                )],
+            )
+            .unwrap()
+            .into_term();
+            let other = word(9);
+            let exports = KernelTermExport::machine_export_count();
+            let reduced = crate::kernel::proof::fact_reasoning::reduce_known_int32_match_comparison(
+                CompareRelation::LessThan,
+                [&matched, &other].map(MachineOperandView::Shared),
+            );
+
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            let actual = reduced.as_ref().map(|condition| {
+                let KernelTermNode::BoolCompare { arguments, .. } =
+                    condition.root().unwrap().node()
+                else {
+                    panic!("comparison");
+                };
+                assert_eq!(arguments[1], other);
+                arguments[0].clone()
+            });
+            assert_eq!(actual, expected);
+        }
+    }
 
     #[test]
     fn retained_algebraic_children_keep_exact_replacement_and_iota_opacity() {
