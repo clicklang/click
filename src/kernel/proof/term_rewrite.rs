@@ -6181,7 +6181,7 @@ impl<'a> TermRewrite<'a> {
                 self.changed = true;
                 // Rewriting changes the selected address, not the read into
                 // its stored value. Keep the immutable defining state.
-                Address::version_read_at(&read.defining_memory, Some(&read.point), &address)
+                Address::version_read_at(&read.defining_memory, &read.point, &address)
                     .base
                     .clone()
             } else {
@@ -11077,10 +11077,16 @@ mod pointer_integer_rewrite_tests {
         );
         let stored = ProgramValue::pointer(Address::symbolic(Variable(996_012)));
         let memory = SymbolicMemory::new().store(to.address().clone(), stored.clone());
-        let read =
-            memory.symbolic_pointer_version_load(None, from.address(), ProgramType::Int32Pointer);
-        let expected =
-            memory.symbolic_pointer_version_load(None, to.address(), ProgramType::Int32Pointer);
+        let read = memory.symbolic_pointer_version_load(
+            &crate::kernel::ProgramPoint::starting_at(&memory),
+            from.address(),
+            ProgramType::Int32Pointer,
+        );
+        let expected = memory.symbolic_pointer_version_load(
+            &crate::kernel::ProgramPoint::starting_at(&memory),
+            to.address(),
+            ProgramType::Int32Pointer,
+        );
         assert_ne!(expected, stored, "a rewritten logical read stays a read");
         let rewrite = || TermRewrite::for_pointer_value_exact(&from, &to).value(&read);
         assert_eq!(rewrite(), expected);
@@ -11088,8 +11094,11 @@ mod pointer_integer_rewrite_tests {
             to.address().clone(),
             ProgramValue::pointer(Address::symbolic(Variable(996_013))),
         );
-        let later_read =
-            later.symbolic_pointer_version_load(None, to.address(), ProgramType::Int32Pointer);
+        let later_read = later.symbolic_pointer_version_load(
+            &crate::kernel::ProgramPoint::starting_at(&later),
+            to.address(),
+            ProgramType::Int32Pointer,
+        );
         assert_ne!(later_read, expected);
         assert_eq!(
             rewrite(),
@@ -11129,7 +11138,7 @@ mod pointer_integer_rewrite_tests {
             ProgramValue::pointer(Address::symbolic(Variable(996_023))),
         );
         let _ = later.symbolic_pointer_version_load(
-            None,
+            &crate::kernel::ProgramPoint::starting_at(&later),
             &address(to.clone()),
             ProgramType::Int32Pointer,
         );

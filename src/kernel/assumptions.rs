@@ -4667,7 +4667,12 @@ impl PureFactContext {
         memory: &SharedMemory,
         address: &Address,
     ) {
-        self.register_pointer_read_at(value, memory, None, address);
+        self.register_pointer_read_at(
+            value,
+            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
+            address,
+        );
     }
 
     /// [`Self::register_pointer_read`] of a read made at `site`, when the
@@ -4676,7 +4681,7 @@ impl PureFactContext {
         &self,
         value: &Address,
         memory: &SharedMemory,
-        site: Option<&ProgramPoint>,
+        site: &ProgramPoint,
         address: &Address,
     ) {
         self.equality_graph
@@ -4692,7 +4697,7 @@ impl PureFactContext {
         &self,
         value: &Address,
         memory: &SharedMemory,
-        site: Option<&ProgramPoint>,
+        site: &ProgramPoint,
         address: &Address,
     ) {
         self.register_pointer_read_at(value, memory, site, address);
@@ -4702,7 +4707,7 @@ impl PureFactContext {
     fn register_cached_pointer_read_value(
         &self,
         memory: &SharedMemory,
-        site: Option<&ProgramPoint>,
+        site: &ProgramPoint,
         address: &Address,
     ) {
         let start = crate::kernel::prelude::canonical_load_projection_source(memory, address)
@@ -4726,7 +4731,7 @@ impl PureFactContext {
     fn register_pointer_read_source(
         &self,
         memory: &SharedMemory,
-        site: Option<&ProgramPoint>,
+        site: &ProgramPoint,
         address: &Address,
     ) {
         if let Some(source) = self.pointer_read_source(memory, address) {
@@ -4797,7 +4802,7 @@ impl PureFactContext {
         value: &Address,
     ) {
         let memory = point.shared_memory();
-        let site = Some(point);
+        let site = point;
         let key = (memory.arena_id(), address.clone());
         let definitions = self
             .equality_graph
@@ -11744,12 +11749,7 @@ impl ExecutionPureFact {
             return;
         }
         if let Some((value, point, address)) = self.checked_pointer_read.as_deref() {
-            context.register_checked_pointer_read_at(
-                value,
-                point.shared_memory(),
-                Some(point),
-                address,
-            );
+            context.register_checked_pointer_read_at(value, point.shared_memory(), point, address);
         }
         if self.is_logical_read_equation() {
             match self.proposition() {
@@ -11796,7 +11796,7 @@ impl ExecutionPureFact {
             context.register_checked_pointer_read_at(
                 value,
                 memory.shared_memory(),
-                Some(memory),
+                memory,
                 address,
             );
             if let Some((observed_point, observed_address)) = observed_pointer_read {

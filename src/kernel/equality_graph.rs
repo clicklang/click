@@ -737,7 +737,12 @@ impl EqualityGraph {
         memory: &crate::kernel::SharedMemory,
         address: &Address,
     ) {
-        self.register_pointer_read_definition_at(value, memory, None, address);
+        self.register_pointer_read_definition_at(
+            value,
+            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
+            address,
+        );
     }
 
     /// [`Self::register_pointer_read_definition`] of a read made at `site`,
@@ -747,7 +752,7 @@ impl EqualityGraph {
         &self,
         value: &Address,
         memory: &crate::kernel::SharedMemory,
-        site: Option<&crate::kernel::ProgramPoint>,
+        site: &crate::kernel::ProgramPoint,
         address: &Address,
     ) {
         // A loaded-pointer identity is its own definition.
@@ -976,11 +981,8 @@ impl EqualityGraph {
                     .with_inserted(value.clone(), sources.clone());
                 for source in sources.into_iter().flatten() {
                     // The same read, of the bytes' unchanged source.
-                    let source_read = Address::loaded_value_read_at(
-                        &source,
-                        Some(&load.point),
-                        &load.defining_address,
-                    );
+                    let source_read =
+                        Address::loaded_value_read_at(&source, &load.point, &load.defining_address);
                     let application = source_read.with_offset(load.displacement.clone());
                     pending.push(application.clone());
                     read_domains.push((value.clone(), application.clone()));
@@ -1033,7 +1035,7 @@ impl EqualityGraph {
             {
                 definitions.push((
                     application.clone(),
-                    Address::loaded_value_read_at(&source, Some(&load.point), address),
+                    Address::loaded_value_read_at(&source, &load.point, address),
                 ));
             }
             crate::instrumentation::record_deterministic_work(1);
