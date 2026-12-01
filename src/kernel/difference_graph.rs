@@ -811,6 +811,14 @@ impl DifferenceGraph {
     }
 
     fn lookup_operand(&self, domain: Domain, term: V<'_>) -> Option<NodeId> {
+        if let V::Shared(_) = term
+            && let Some(variable) = term.variable()
+        {
+            return self
+                .nodes
+                .get(&(domain, OldMachineTerm::Variable(*variable)))
+                .copied();
+        }
         match term {
             V::Old(written) => self.nodes.get(&(domain, written.clone())).copied(),
             V::Shared(_) => self
