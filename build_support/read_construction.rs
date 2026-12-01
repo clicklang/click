@@ -179,11 +179,6 @@ const BASELINE: &[(&str, Form, usize)] = &[
         Form::UnplacedPoint,
         3,
     ),
-    (
-        "src/kernel/proof/equality_rewrite.rs",
-        Form::UnplacedPoint,
-        1,
-    ),
     // Point-creating installs in proof and lowering code. Only C execution
     // creates program points; these are the exceptions, each a state that
     // stands where the code does: function-entry setup (`proof.rs`), a call's

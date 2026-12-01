@@ -912,19 +912,19 @@ fn rewrite_through_loaded_address_base(
     cache: &PointerReadRewrites,
 ) -> Option<Address> {
     fn name_read(
-        memory: SharedMemory,
-        site: Option<&crate::kernel::ProgramPoint>,
+        site: &crate::kernel::ProgramPoint,
         address: Address,
         kind: Option<LoadKind>,
     ) -> Option<Address> {
         crate::instrumentation::record_deterministic_work(1);
+        let memory = site.shared_memory();
         let Some(kind) = kind else {
-            return Some(Address::version_read_at(&memory, site, &address));
+            return Some(Address::version_read_at(memory, Some(site), &address));
         };
         // Name the legacy scalar-carrier read, too: folding stored bits can
         // discard the rewritten read or cease to be a pointer carrier.
         let load = crate::kernel::canonical_form_of_load_at(
-            &crate::kernel::ProgramPoint::read_at_optional(&memory, site),
+            &crate::kernel::ProgramPoint::read_at(memory, site),
             address,
             kind,
         );
@@ -952,53 +952,36 @@ fn rewrite_through_loaded_address_base(
         }
         let definition = match &cursor.base {
             // A rewritten pointer read is made where the read it rewrites was.
-            AddressBase::Load(load) => Some((
-                load.point().shared_memory().clone(),
-                Some(load.point().clone()),
-                load.cell().clone(),
-                None,
-            )),
-            // A load variable's read is made at its origin point; one with no
-            // recorded origin names only the canonical memory.
+            AddressBase::Load(load) => Some((load.point().clone(), load.cell().clone(), None)),
+            // A load variable's read is made at its origin point, or where it
+            // was registered when it has no recorded origin.
             AddressBase::Symbolic(variable) if crate::kernel::is_load_variable(variable) => {
-                let kind = crate::kernel::registered_load_kind_for_variable(variable);
                 crate::kernel::eval::registered_load_origin_point_for_variable(variable)
-                    .map(|(point, address)| (point.shared_memory().clone(), Some(point), address))
-                    .or_else(|| {
-                        crate::kernel::registered_load_for_variable(variable)
-                            .map(|(memory, address)| (memory, None, address))
-                    })
-                    .zip(kind)
-                    .map(|((memory, site, address), kind)| (memory, site, address, Some(kind)))
+                    .or_else(|| crate::kernel::eval::registered_load_point_for_variable(variable))
+                    .zip(crate::kernel::registered_load_kind_for_variable(variable))
+                    .map(|((point, address), kind)| (point, address, Some(kind)))
             }
             _ => None,
         };
-        let Some((memory, site, address, kind)) = definition else {
+        let Some((site, address, kind)) = definition else {
             cache.borrow_mut().insert(cursor.base.clone(), None);
             break None;
         };
         let rewritten = rewrite_pointer(&address);
         if rewritten != address {
-            let named = name_read(memory, site.as_ref(), rewritten, kind);
+            let named = name_read(&site, rewritten, kind);
             cache
                 .borrow_mut()
                 .insert(cursor.base.clone(), named.clone());
             break named;
         }
-        frames.push((
-            cursor.base.clone(),
-            memory,
-            site,
-            kind,
-            address.offset.clone(),
-        ));
+        frames.push((cursor.base.clone(), site, kind, address.offset.clone()));
         cursor = address;
     };
-    for (block, memory, site, kind, displacement) in frames.into_iter().rev() {
+    for (block, site, kind, displacement) in frames.into_iter().rev() {
         result = result.and_then(|address| {
             name_read(
-                memory,
-                site.as_ref(),
+                &site,
                 address.with_offset(AddressOffset::add(address.offset.clone(), displacement)),
                 kind,
             )
