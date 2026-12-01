@@ -1050,7 +1050,10 @@ impl PureFactContext {
                 machine_comparison_view, structural_boolean_comparison_view,
             };
             if self.observation_comparisons.sources.is_empty()
-                && self.observation_comparisons.selected_native_equalities.is_empty()
+                && self
+                    .observation_comparisons
+                    .selected_native_equalities
+                    .is_empty()
             {
                 return None;
             }
