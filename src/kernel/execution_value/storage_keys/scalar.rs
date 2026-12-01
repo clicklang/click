@@ -46,14 +46,7 @@ pub(super) enum ScalarAtom {
 
 impl ScalarAtom {
     fn literal(literal: &KernelMachineLiteral) -> Self {
-        use KernelMachineLiteral::*;
-        let (format, bits) = match literal {
-            Word32(bits) => (MachineIntegerType::Int32, u128::from(*bits)),
-            UInt32(bits) => (MachineIntegerType::UInt32, u128::from(*bits)),
-            Int64(value) => (MachineIntegerType::Int64, u128::from(*value as u64)),
-            UInt64(bits) => (MachineIntegerType::UInt64, u128::from(*bits)),
-            Wide(value) => (MachineIntegerType::of_format(value.format()), value.bits()),
-        };
+        let (format, bits) = literal.written_bits();
         Self::Constant(format, bits)
     }
 
@@ -280,8 +273,19 @@ impl ScalarStorageKey {
                         *variable,
                     ))));
                 }
-                Task::Term(OldMachineTerm::ThreadHandle(id)) => {
-                    values.push(Self::new(ScalarShape::Atom(ScalarAtom::ThreadHandle(*id))));
+                Task::Term(OldMachineTerm::SharedLeaf(leaf)) => {
+                    let atom = match leaf.written() {
+                        crate::kernel::WrittenMachineLeaf::Literal(format, bits) => {
+                            ScalarAtom::Constant(format, bits)
+                        }
+                        crate::kernel::WrittenMachineLeaf::Variable(var) => {
+                            ScalarAtom::Variable(var)
+                        }
+                        crate::kernel::WrittenMachineLeaf::ThreadHandle(id) => {
+                            ScalarAtom::ThreadHandle(id)
+                        }
+                    };
+                    values.push(Self::new(ScalarShape::Atom(atom)));
                 }
                 Task::Term(OldMachineTerm::MemoryLoad(_, cell, kind)) => {
                     values.push(Self::new(ScalarShape::Atom(ScalarAtom::Read(

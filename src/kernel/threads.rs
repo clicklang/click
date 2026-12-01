@@ -756,8 +756,8 @@ mod handle_tests {
         };
         let _session = super::super::VerificationSession::enter();
         let id = ThreadHandle(42);
-        let native = OldMachineTerm::ThreadHandle(id);
         let shared = id.machine_root();
+        let native = shared.retained_machine_leaf().unwrap();
         assert_eq!(
             KernelTermImport::default().machine(MachineIntegerType::UInt64, &native),
             shared
@@ -774,6 +774,19 @@ mod handle_tests {
         assert!(matches!(shared.node(), KernelTermNode::ThreadHandle(actual) if *actual == id));
         assert_eq!(shared.written_machine_atom().as_ref(), Some(&native));
         assert!(shared.children().is_empty());
+        assert!(shared.machine_conversion_leaf().is_none());
+        let exports = KernelTermExport::machine_export_count();
+        let stored = super::super::StoredProgramValue::from(super::super::ExecutionValue::from(
+            shared.clone(),
+        ));
+        let ProgramValue::UInt64(word) = stored.old_form() else {
+            panic!("uint64 handle")
+        };
+        assert!(
+            matches!(super::super::MachineOperandView::from(word), super::super::MachineOperandView::Shared(root) if root == &shared)
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!shared.has_cached_native_argument());
         assert!(
             super::super::shared_machine_syntax_variables(&shared, || true)
                 .unwrap()
@@ -821,7 +834,9 @@ mod handle_tests {
             Proposition::condition_is(
                 crate::kernel::StoredConditionTerm::uint64_equal(
                     alias.clone(),
-                    OldMachineTerm::ThreadHandle(handle),
+                    crate::kernel::KernelTerm::thread_handle(handle)
+                        .retained_machine_leaf()
+                        .unwrap(),
                 ),
                 true,
             )

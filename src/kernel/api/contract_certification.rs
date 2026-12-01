@@ -738,7 +738,7 @@ fn certification_proves_signed_le_views(
 
 fn collect_shallow_term_variables(term: &OldMachineTerm, variables: &mut BTreeSet<Variable>) {
     match term {
-        OldMachineTerm::ThreadHandle(_) => {}
+        OldMachineTerm::SharedLeaf(_) => {}
         OldMachineTerm::Cast {
             spelling: MachineCastSpelling::Generic,
             ..

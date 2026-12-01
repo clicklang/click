@@ -1181,7 +1181,7 @@ fn rewrite_term(
     // it is deterministic arithmetic on the rewritten node only, so the
     // rewritten goal states the value the substitution denotes.
     match term {
-        OldMachineTerm::ThreadHandle(_) => term.clone(),
+        OldMachineTerm::SharedLeaf(_) => term.clone(),
         binary_term!(Int32, Add, left, right) => {
             let (left, right) = binary(left, right);
             match (left.as_ref(), right.as_ref()) {
@@ -1847,7 +1847,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 pointer.with_offset(rewrite_offset(&pointer.offset, left, right))
             };
             match term {
-                OldMachineTerm::ThreadHandle(_) => term.clone(),
+                OldMachineTerm::SharedLeaf(_) => term.clone(),
                 OldMachineTerm::PureFunctionApplication { name, arguments } => {
                     OldMachineTerm::rebuild_pure_application(
                         name.clone(),

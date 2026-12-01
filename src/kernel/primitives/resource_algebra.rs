@@ -1658,7 +1658,7 @@ fn collect_memory_load_work_with<'a>(
                     continue;
                 }
                 match term {
-                    OldMachineTerm::ThreadHandle(_) => {}
+                    OldMachineTerm::SharedLeaf(_) => {}
                     OldMachineTerm::MemoryLoad(memory, pointer, kind) => {
                         // The checked source state's cell gives the loaded
                         // scalar's ABI width, and the read is never narrower

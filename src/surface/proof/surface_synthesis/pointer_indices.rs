@@ -122,7 +122,7 @@ pub(super) fn load_free(root: V<'_>) -> bool {
                 _ => return false,
             },
             V::Old(term) => match term {
-                OldMachineTerm::ThreadHandle(_) => {}
+                OldMachineTerm::SharedLeaf(_) => {}
                 OldMachineTerm::PureApplicationCount(_) => return false,
                 OldMachineTerm::MemoryLoad(..) => return false,
                 OldMachineTerm::IntegerAddress(pointer, _) => pending.extend(

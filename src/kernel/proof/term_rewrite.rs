@@ -1451,7 +1451,7 @@ fn collect_bitvector_carriers(term: &OldMachineTerm, variables: &mut CarrierVari
         return;
     }
     match term {
-        OldMachineTerm::ThreadHandle(_) => {}
+        OldMachineTerm::SharedLeaf(_) => {}
         OldMachineTerm::Constant { .. } => {}
         OldMachineTerm::Variable(variable) => {
             collect_machine_variable_carriers(*variable, variables)
@@ -7540,7 +7540,7 @@ impl<'a> TermRewrite<'a> {
             let view = MachineOperandView::Old(native);
             match shared.node() {
                 KernelTermNode::ThreadHandle(id) => {
-                    if *native != OldMachineTerm::ThreadHandle(*id) {
+                    if view.thread_handle() != Some(*id) {
                         return false;
                     }
                 }
@@ -7837,7 +7837,7 @@ impl<'a> TermRewrite<'a> {
                 }
             }
 
-            OldMachineTerm::ThreadHandle(_)
+            OldMachineTerm::SharedLeaf(_)
             | OldMachineTerm::Constant { .. }
             | OldMachineTerm::Variable(_) => v.clone(),
             cast_term!(UInt32From64, v) => {

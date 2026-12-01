@@ -84,6 +84,11 @@ fn shared_operand_leaf_pairs_with_policy(
                 pairs.insert(key, Some(Pairs::default()));
                 continue;
             }
+            let (a, b) = (V(left), V(right));
+            if let (Some(a), Some(b)) = (a.thread_handle(), b.thread_handle()) {
+                pairs.insert(key, (a == b).then(Pairs::default));
+                continue;
+            }
             // Exact retained inputs can have different producer identities
             // to preserve metadata. Numeric syntax equality relates their
             // values without replacing either payload or consulting facts.
@@ -137,7 +142,6 @@ fn shared_operand_leaf_pairs_with_policy(
                 pairs.insert(key, equal.then(Pairs::default));
                 continue;
             }
-            let (a, b) = (V(left), V(right));
             if a.fold().is_some()
                 || b.fold().is_some()
                 || a.matched().is_some()

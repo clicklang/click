@@ -343,7 +343,7 @@ fn normalize_machine_comparison(
 
 pub(in crate::surface) fn evaluate_bitvector_constant(term: &OldMachineTerm) -> Option<u32> {
     match term {
-        OldMachineTerm::ThreadHandle(_) | OldMachineTerm::PureApplicationCount(_) => None,
+        OldMachineTerm::SharedLeaf(_) | OldMachineTerm::PureApplicationCount(_) => None,
         OldMachineTerm::Cast { .. } => None,
         // Rule C1: a decided `Bool` casts to 1 or 0.
         OldMachineTerm::BoolCast { value, .. } => {
@@ -448,7 +448,7 @@ pub(in crate::surface) fn evaluate_bitvector_constant(term: &OldMachineTerm) -> 
 
 pub(in crate::surface) fn normalize_bitvector(term: &OldMachineTerm) -> OldMachineTerm {
     match term {
-        OldMachineTerm::ThreadHandle(_) => term.clone(),
+        OldMachineTerm::SharedLeaf(_) => term.clone(),
         OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_) => term.clone(),
         OldMachineTerm::IntegerToMachine { .. } => term.clone(),
         OldMachineTerm::BoolCast { value, .. } => {

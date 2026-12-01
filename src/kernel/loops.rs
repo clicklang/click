@@ -970,7 +970,7 @@ fn execute_modeled_pthread_mutex_paths(
 fn modeled_pthread_handle_store(
     state: &ExecutionState,
     slot: &ProgramValue,
-    value: ProgramValue,
+    value: ExecutionValue,
     assumptions: &PureFactContext,
     environment: &ExecutionEnvironment,
     budget: &mut ExecutionBudget,
@@ -978,7 +978,7 @@ fn modeled_pthread_handle_store(
     let statement = ProgramStatement::TypedStore {
         access_class: None,
         pointer: ProgramExpression::Value(slot.clone()),
-        value: ProgramExpression::Value(value),
+        value: ProgramExpression::Value(value.into_native()),
         value_type: ProgramType::UInt64,
         volatile: false,
         pointee_constant: false,
@@ -1178,7 +1178,7 @@ fn execute_modeled_pthread_create_paths(
                             let checked_success = modeled_pthread_handle_store(
                                 success.parent(),
                                 slot,
-                                ExecutionValue::Shared(handle.clone()).into_native(),
+                                handle.clone().into(),
                                 &current,
                                 environment,
                                 budget,
@@ -1186,7 +1186,7 @@ fn execute_modeled_pthread_create_paths(
                             let checked_failure = modeled_pthread_handle_store(
                                 failure.parent(),
                                 slot,
-                                checked_failure_value,
+                                checked_failure_value.into(),
                                 &current,
                                 environment,
                                 budget,

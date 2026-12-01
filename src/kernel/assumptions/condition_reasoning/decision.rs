@@ -2640,7 +2640,7 @@ impl PureFactContext {
             return OldMachineTerm::constant(value);
         }
         match term {
-            OldMachineTerm::ThreadHandle(_) => term.clone(),
+            OldMachineTerm::SharedLeaf(_) => term.clone(),
             OldMachineTerm::Constant { .. } => term.clone(),
             OldMachineTerm::Variable(variable) => OldMachineTerm::Variable(*variable),
             cast_term!(UInt32From64, value) => match self.wide_constant_from_equalities(value) {
