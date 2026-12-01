@@ -542,14 +542,17 @@ pub(in crate::surface) fn normalize_bitvector(term: &OldMachineTerm) -> OldMachi
             accumulator,
             item,
             body,
-        } => OldMachineTerm::range_fold(
-            normalize_bitvector(start),
-            normalize_bitvector(end),
-            normalize_bitvector(initial),
-            *accumulator,
-            *item,
-            normalize_bitvector(body),
-        ),
+        } => {
+            let arguments = [start, end, initial, body].map(|value| normalize_bitvector(value));
+            let fold = crate::kernel::KernelFold::from_machine_parts(
+                &mut crate::kernel::KernelTermImport::for_exact_field_inputs(),
+                *accumulator,
+                *item,
+                arguments.each_ref(),
+            );
+            let result = fold.simplify_machine().unwrap_or_else(|| fold.into_term());
+            crate::kernel::KernelTermExport::machine(&result).expect("normalized machine fold")
+        }
         OldMachineTerm::PureFunctionApplication { name, arguments } => {
             OldMachineTerm::PureFunctionApplication {
                 name: name.clone(),

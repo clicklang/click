@@ -53,7 +53,10 @@ impl PureFactContext {
                 match root.node() {
                     KernelTermNode::Match(_) => retain(root.clone()),
                     KernelTermNode::Fold(fold) => {
-                        let arguments = fold.arguments.each_ref().map(|child| {
+                        // Only the bounds and seed see facts about outer variables.
+                        // The same IDs in the callback can name its two binders.
+                        let [start, end, initial, body] = &fold.arguments;
+                        let [start, end, initial] = [start, end, initial].map(|child| {
                             node(&walk(
                                 facts,
                                 V::Shared(child),
@@ -61,6 +64,7 @@ impl PureFactContext {
                                 memo,
                             ))
                         });
+                        let arguments = [start, end, initial, body.clone()];
                         let fold = crate::kernel::KernelFold {
                             index: fold.index,
                             accumulator: fold.accumulator,
@@ -245,6 +249,38 @@ mod tests {
     use crate::kernel::{
         KernelTermExport, MachineBinaryOp as B, MachineIntegerType as T, Variable,
     };
+
+    #[test]
+    fn machine_fold_checks_outer_facts_only_outside_its_callback() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let accumulator = Variable(1017103);
+        let item = Variable(1017104);
+        let var = OldMachineTerm::Variable;
+        let facts = PureFactContext::new()
+            .assume_condition_field(
+                StoredConditionTerm::int32_equal(var(accumulator), OldMachineTerm::constant(2)),
+                true,
+            )
+            .assume_condition_field(
+                StoredConditionTerm::int32_equal(var(item), OldMachineTerm::constant(3)),
+                true,
+            );
+        let native = OldMachineTerm::RangeFold {
+            start: Box::new(var(accumulator)),
+            end: Box::new(var(item)),
+            initial: Box::new(var(item)),
+            accumulator,
+            item,
+            body: Box::new(OldMachineTerm::subtract(var(accumulator), var(item))),
+        };
+        let root = crate::kernel::KernelFold::import_machine(&native)
+            .unwrap()
+            .into_term();
+        for view in [V::Old(&native), V::Shared(&root)] {
+            let value = facts.simplify_machine_operand_under_assumptions(view, T::Int32);
+            assert_eq!(value.structural_value(), &OldMachineTerm::constant(1));
+        }
+    }
 
     #[test]
     fn shared_checking_simplification_matches_native_rules_and_sources() {

@@ -96,6 +96,72 @@ impl<'a> BitvectorSubstitution<'a> {
     fn new(from: Variable, to: &'a OldMachineTerm) -> Self {
         Self { from, to }
     }
+    fn fold_child(&self, root: &KernelTerm) -> KernelTerm {
+        use crate::kernel::proof::term_rewrite::TermRewrite;
+        let from = OldMachineTerm::Variable(self.from);
+        let mut rewrite = TermRewrite::for_bits(&from, self.to);
+        rewrite.enable_registered_load_resolution();
+        let rewritten = rewrite.shared_machine_operand(root);
+        if rewrite.refusal().is_none()
+            && let Some(value) = rewritten
+        {
+            return value;
+        }
+        // Total variable substitution also handles children outside the checked
+        // rewrite fragment. Only that selected child needs its written form.
+        let written = KernelTermExport::machine(root).expect("machine fold child");
+        let value = self.bitvector(&written);
+        KernelTerm::retained_machine_operand_in(
+            &mut KernelTermImport::for_exact_field_inputs(),
+            MachineIntegerType::Int32,
+            MachineOperandView::Old(&value),
+        )
+    }
+
+    fn machine_fold(&self, fold: &KernelFold) -> KernelTerm {
+        let [start, end, initial, body] = &fold.arguments;
+        let mut body = body.clone();
+        let mut binders = [fold.accumulator, fold.item];
+        if !binders.contains(&self.from) {
+            let replacement = super::variable_collection::machine_capture_variables(
+                MachineOperandView::Old(self.to),
+            );
+            if binders.iter().any(|binder| replacement.contains(binder)) {
+                let mut reserved = replacement.clone();
+                reserved.extend([self.from, fold.accumulator, fold.item]);
+                let operand = MachineOperandView::Shared(&body);
+                reserved.extend(super::variable_collection::machine_capture_variables(
+                    operand,
+                ));
+                collect_machine_bound_variables(operand, &mut reserved);
+                let mut fresh = KernelVariableGenerator::fresh_for(0, reserved);
+                for binder in &mut binders {
+                    if replacement.contains(binder) {
+                        let next = fresh.next();
+                        body = BitvectorSubstitution::new(*binder, &OldMachineTerm::Variable(next))
+                            .fold_child(&body);
+                        *binder = next;
+                    }
+                }
+            }
+            body = self.fold_child(&body);
+        }
+        let [accumulator, item] = binders;
+        let result = KernelFold {
+            index: fold.index,
+            accumulator,
+            item,
+            arguments: [
+                self.fold_child(start),
+                self.fold_child(end),
+                self.fold_child(initial),
+                body,
+            ],
+        };
+        result
+            .simplify_machine()
+            .unwrap_or_else(|| result.into_term())
+    }
 }
 
 impl VariableSubstitution for BitvectorSubstitution<'_> {
@@ -126,6 +192,7 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
                     StoredMachineTerm::new(format, next)
                 };
             }
+            KernelTermNode::Fold(fold) => self.machine_fold(fold),
             KernelTermNode::IntegerToMachine {
                 destination,
                 operand,
@@ -6672,69 +6739,14 @@ pub(crate) fn substitute_bitvector_variable(
             substitute_bitvector_variable(then_term, from, to),
             substitute_bitvector_variable(else_term, from, to),
         ),
-        OldMachineTerm::RangeFold {
-            start,
-            end,
-            initial,
-            accumulator,
-            item,
-            body,
-        } => {
-            let mut body = body.as_ref().clone();
-            let original_accumulator = *accumulator;
-            let original_item = *item;
-            let mut accumulator = *accumulator;
-            let mut item = *item;
-            let mut replacement_variables = BTreeSet::new();
-            collect_bitvector_variables(to, &mut replacement_variables);
-
-            // A fold binder shadows `from` in the body, so no substitution
-            // enters that body in this case. Otherwise rename a binder that
-            // occurs in the replacement before descending into the body.
-            // The fresh names are reserved against both free and nested fold
-            // variables, so the two renames cannot collide with one another.
-            if original_accumulator != from && replacement_variables.contains(&accumulator) {
-                let mut reserved = BTreeSet::new();
-                collect_bitvector_variables(&body, &mut reserved);
-                collect_bitvector_bound_variables(&body, &mut reserved);
-                reserved.extend(replacement_variables.iter().copied());
-                reserved.insert(from);
-                reserved.insert(accumulator);
-                reserved.insert(item);
-                let mut fresh = KernelVariableGenerator::fresh_for(0, reserved);
-                let renamed = fresh.next();
-                body = substitute_bitvector_variable(
-                    &body,
-                    accumulator,
-                    &OldMachineTerm::Variable(renamed),
-                );
-                accumulator = renamed;
-            }
-            if original_item != from && replacement_variables.contains(&item) {
-                let mut reserved = BTreeSet::new();
-                collect_bitvector_variables(&body, &mut reserved);
-                collect_bitvector_bound_variables(&body, &mut reserved);
-                reserved.extend(replacement_variables.iter().copied());
-                reserved.insert(from);
-                reserved.insert(accumulator);
-                reserved.insert(item);
-                let mut fresh = KernelVariableGenerator::fresh_for(0, reserved);
-                let renamed = fresh.next();
-                body =
-                    substitute_bitvector_variable(&body, item, &OldMachineTerm::Variable(renamed));
-                item = renamed;
-            }
-            if original_accumulator != from && original_item != from {
-                body = substitute_bitvector_variable(&body, from, to);
-            }
-            OldMachineTerm::range_fold(
-                substitute_bitvector_variable(start, from, to),
-                substitute_bitvector_variable(end, from, to),
-                substitute_bitvector_variable(initial, from, to),
-                accumulator,
-                item,
-                body,
+        OldMachineTerm::RangeFold { .. } => {
+            let fold = KernelFold::import_machine_in(
+                &mut KernelTermImport::for_exact_field_inputs(),
+                term,
             )
+            .expect("machine fold");
+            let root = BitvectorSubstitution::new(from, to).machine_fold(&fold);
+            KernelTermExport::machine(&root).expect("written fold substitution")
         }
         OldMachineTerm::PureFunctionApplication { name, arguments } => {
             OldMachineTerm::rebuild_pure_application(
@@ -7249,6 +7261,46 @@ fn record_memory_lacks_variable(identity: (u32, u32), from: Variable) {
         }
         absent.insert((identity, from));
     });
+}
+
+#[cfg(test)]
+#[test]
+fn stored_machine_fold_substitution_freshens_both_callback_binders() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let [source, accumulator, item, end] = [49101, 49102, 49103, 49104].map(Variable);
+    let var = OldMachineTerm::Variable;
+    let replacement = OldMachineTerm::add(var(accumulator), var(item));
+    let body = OldMachineTerm::add(var(source), replacement.clone());
+    let fold = KernelFold::from_machine_parts(
+        &mut KernelTermImport::for_exact_field_inputs(),
+        accumulator,
+        item,
+        [&var(source), &var(end), &var(accumulator), &body],
+    );
+    let word = StoredMachineTerm::from_value(ExecutionValue::Shared(fold.into_term())).unwrap();
+    let exports = KernelTermExport::machine_export_count();
+    let rewritten = BitvectorSubstitution::new(source, &replacement).stored_word(&word);
+    let Some(KernelTermNode::Fold(fold)) = rewritten.root().map(KernelTerm::node) else {
+        panic!("stored machine fold");
+    };
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert_ne!(fold.accumulator, accumulator);
+    assert_ne!(fold.item, item);
+    assert_ne!(fold.accumulator, fold.item);
+    let [start, stop, seed, body] = fold
+        .arguments
+        .each_ref()
+        .map(|root| KernelTermExport::machine(root).unwrap());
+    assert_eq!(
+        [start, stop, seed],
+        [replacement, var(end), var(accumulator)]
+    );
+    let mut free = BTreeSet::new();
+    collect_bitvector_variables(&body, &mut free);
+    assert_eq!(
+        free,
+        BTreeSet::from([accumulator, item, fold.accumulator, fold.item])
+    );
 }
 
 #[cfg(test)]

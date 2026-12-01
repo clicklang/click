@@ -3,9 +3,9 @@ use super::api::{
 };
 use super::memory_history::{AddressOffsetEqualityEvidence, AtomicMemoryLoadEqualityEvidence};
 use super::reasoning::{
-    collect_or_cases, instantiate_range_fold_step, memory_states_proven_equal_at_pointer,
+    collect_or_cases, memory_states_proven_equal_at_pointer,
     pointers_proven_equal_for_memory_resolution, resource_context_has_read,
-    signed_bitvector_constant, signed_i64_bitvector_constant,
+    signed_bitvector_constant,
 };
 use super::{ExecutionFacts, ExecutionValue, StoredExecutionValue, StoredMemoryValue};
 use crate::persistent::{PersistentMap, PersistentSet};

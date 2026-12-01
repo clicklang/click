@@ -3676,6 +3676,30 @@ pub(crate) fn collect_bitvector_variables(
     }
 }
 
+/// Variables that can be captured by a machine callback binder, including
+/// arguments of opaque applications and the address of a registered read.
+pub(super) fn machine_capture_variables(operand: MachineOperandView<'_>) -> BTreeSet<Variable> {
+    match operand {
+        MachineOperandView::Shared(root) => retained_folds::common_variables(
+            root,
+            retained_folds::FoldVariableRead::MachineCapture,
+            &mut Default::default(),
+        )
+        .iter()
+        .copied()
+        .collect(),
+        MachineOperandView::Old(word) => {
+            let mut variables = BTreeSet::new();
+            collect_bitvector_capture_variables_seen(
+                word,
+                &mut variables,
+                &mut SeenTerms::default(),
+            );
+            variables
+        }
+    }
+}
+
 fn collect_bitvector_capture_variables_seen(
     term: &OldMachineTerm,
     variables: &mut BTreeSet<Variable>,

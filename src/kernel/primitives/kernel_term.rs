@@ -1547,8 +1547,16 @@ impl KernelTerm {
         format: MachineIntegerType,
         operand: MachineOperandView<'_>,
     ) -> Self {
+        Self::retained_machine_operand_in(&mut KernelTermImport::default(), format, operand)
+    }
+
+    pub(in crate::kernel) fn retained_machine_operand_in(
+        import: &mut KernelTermImport,
+        format: MachineIntegerType,
+        operand: MachineOperandView<'_>,
+    ) -> Self {
         if let MachineOperandView::Old(value) = operand
-            && let Some(root) = KernelTermImport::default().float_to_machine(format, value)
+            && let Some(root) = import.float_to_machine(format, value)
         {
             return root;
         }
@@ -1560,7 +1568,9 @@ impl KernelTerm {
                     format,
                     operation_format,
                     op,
-                    children.map(|child| Self::retained_machine_operand(operation_format, child)),
+                    children.map(|child| {
+                        Self::retained_machine_operand_in(import, operation_format, child)
+                    }),
                 )
             }
             MachineOperandView::Old(_) if operand.unary().is_some() => {
@@ -1568,7 +1578,7 @@ impl KernelTerm {
                 Self::machine_unary_shared(
                     operation_format,
                     op,
-                    Self::retained_machine_operand(operation_format, child),
+                    Self::retained_machine_operand_in(import, operation_format, child),
                 )
                 .with_machine_observation_type(format)
             }
@@ -1578,7 +1588,7 @@ impl KernelTerm {
                     encoding,
                     source,
                     destination,
-                    Self::retained_machine_operand(source, child),
+                    Self::retained_machine_operand_in(import, source, child),
                 )
                 .with_machine_observation_type(format)
             }
@@ -1590,11 +1600,21 @@ impl KernelTerm {
                 format,
                 [
                     condition.kernel_operand(),
-                    Self::retained_machine_operand(format, MachineOperandView::Old(then_term)),
-                    Self::retained_machine_operand(format, MachineOperandView::Old(else_term)),
+                    Self::retained_machine_operand_in(
+                        import,
+                        format,
+                        MachineOperandView::Old(then_term),
+                    ),
+                    Self::retained_machine_operand_in(
+                        import,
+                        format,
+                        MachineOperandView::Old(else_term),
+                    ),
                 ],
             ),
-            MachineOperandView::Old(value) => Self::retained_native_machine_operand(format, value),
+            MachineOperandView::Old(value) => import
+                .machine_arithmetic(format, value)
+                .unwrap_or_else(|| Self::written_machine_operand(format, value)),
         }
     }
 
