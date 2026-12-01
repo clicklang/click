@@ -20,22 +20,44 @@ fn export_machine_operands(operands: [MachineOperandView<'_>; 2]) -> Box<[OldMac
     }))
 }
 
+impl KernelTerm {
+    pub(in crate::kernel::primitives) fn cached_predicate_operands(
+        &self,
+    ) -> Option<(BitvectorComparisonOp, [&OldMachineTerm; 2])> {
+        let MachineLeaf::PredicateOperands(operator, operands) = self.0.machine_leaf.0.get()?
+        else {
+            return None;
+        };
+        Some((*operator, operands.each_ref()))
+    }
+}
+
 impl StoredConditionTerm {
     /// Borrow a machine comparison in its producer's written spelling.
     pub(crate) fn written_comparison_operands(
         &self,
     ) -> Option<(MachineIntegerType, CompareRelation, [&OldMachineTerm; 2])> {
-        let (operator, operands) = if let Some(written) = self.available_written() {
-            let (operator, left, right) = written.as_bitvector_comparison()?;
-            (operator, [left, right])
-        } else {
-            self.producer_view().comparison()?;
-            self.written_machine_predicate_operands()?
-        };
+        if let Some(written) = self.available_written() {
+            return written.written_comparison_operands();
+        }
+        self.producer_view().comparison()?;
+        let (operator, operands) = self.written_machine_predicate_operands()?;
         let BitvectorComparisonOp::Compare(format, relation) = operator else {
             return None;
         };
         Some((format, relation, operands))
+    }
+
+    pub(in crate::kernel) fn written_word32_equality_operands(
+        &self,
+    ) -> Option<[&OldMachineTerm; 2]> {
+        let (MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal, _) =
+            self.producer_view().comparison()?
+        else {
+            return None;
+        };
+        self.written_comparison_operands()
+            .map(|(_, _, operands)| operands)
     }
 
     /// Borrow the written operands for worklists over native machine terms.
@@ -43,10 +65,8 @@ impl StoredConditionTerm {
     pub(crate) fn written_machine_predicate_operands(
         &self,
     ) -> Option<(BitvectorComparisonOp, [&OldMachineTerm; 2])> {
-        if let Some(root) = self.root()
-            && let Some(MachineLeaf::PredicateOperands(op, operands)) = root.0.machine_leaf.0.get()
-        {
-            return Some((*op, operands.each_ref()));
+        if let Some(cached) = self.root().and_then(KernelTerm::cached_predicate_operands) {
+            return Some(cached);
         }
         if let Some(written) = self.available_written() {
             let (op, left, right) = written.as_bitvector_comparison()?;
@@ -139,6 +159,11 @@ impl<'a> BooleanOperandView<'a> {
     where
         'a: 'b,
     {
+        if let Self::Shared(root) = self
+            && let Some((operator, operands)) = root.cached_predicate_operands()
+        {
+            return ConditionIdentity::machine_predicate(operator, operands);
+        }
         match self {
             Self::Native(value) => value.identity(),
             Self::Shared(root) => match root.node() {
@@ -167,6 +192,7 @@ impl KernelTerm {
                 self.node(),
                 KernelTermNode::Variable(_)
                     | KernelTermNode::BoolLiteral(_)
+                    | KernelTermNode::BoolCompare { .. }
                     | KernelTermNode::BoolOverflow { .. }
             )
         {
@@ -218,14 +244,19 @@ impl KernelTerm {
         BooleanOperandView::Shared(self).is_bool_value_form()
             || matches!(
                 self.node(),
-                KernelTermNode::IntegerCompare { .. } | KernelTermNode::BoolOverflow { .. }
+                KernelTermNode::IntegerCompare { .. }
+                    | KernelTermNode::BoolCompare { .. }
+                    | KernelTermNode::BoolOverflow { .. }
             )
     }
 
     pub(crate) fn boolean_value(&self) -> Option<ProgramValue> {
         // This owned value may outlive its producer. Caching it on the node
         // itself would make the node own itself.
-        if self.requires_stored_boolean() && self.cached_condition_output().is_none() {
+        if self.requires_stored_boolean()
+            && (matches!(self.node(), KernelTermNode::BoolCompare { .. })
+                || self.cached_condition_output().is_none())
+        {
             return Some(ProgramValue::Bool(OldMachineTerm::BoolCast {
                 to: MachineIntegerType::UInt8,
                 value: StoredConditionTerm::from_root(self.clone()).expect("logical Bool"),

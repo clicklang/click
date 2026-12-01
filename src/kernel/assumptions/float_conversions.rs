@@ -235,10 +235,10 @@ pub(super) fn collect_load_keys(root: &KernelTerm, keys: &mut BTreeSet<(AddressB
             | KernelTermNode::BoolEqual { .. }
             | KernelTermNode::FloatClassify { .. }
             | KernelTermNode::FloatCompare { .. } => pending.extend(root.children()),
-            KernelTermNode::BoolOverflow { .. } => {
-                let (_, _, operands) = BooleanOperandView::Shared(root)
-                    .overflow()
-                    .expect("overflow operands");
+            KernelTermNode::BoolCompare { .. } | KernelTermNode::BoolOverflow { .. } => {
+                let (_, operands) = BooleanOperandView::Shared(root)
+                    .machine_predicate()
+                    .expect("machine predicate operands");
                 for operand in operands {
                     collect_bitvector_memory_load_keys(&operand.written_predicate_operand(), keys);
                 }

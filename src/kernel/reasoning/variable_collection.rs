@@ -2511,7 +2511,7 @@ pub(in crate::kernel) fn collect_boolean_bitvector_variables(
             for operand in &operands {
                 collect_integer_variables(operand, variables);
             }
-        } else if let Some((_, _, operands)) = leaf.overflow() {
+        } else if let Some((_, operands)) = leaf.machine_arguments() {
             for operand in operands {
                 collect_machine_term_variables(operand, false, variables);
             }

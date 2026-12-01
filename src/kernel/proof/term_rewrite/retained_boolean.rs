@@ -335,30 +335,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cited_machine_conditional_retains_its_overflow_guard_root() {
+    fn cited_machine_conditional_retains_its_written_guard_root() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let [left, right] = [Variable(992183), Variable(992184)].map(OldMachineTerm::Variable);
-        let field = StoredConditionTerm::written_overflow(
+        let overflow = StoredConditionTerm::written_overflow(
             format,
             OverflowOperation::Add,
             [&left, &right].map(MachineOperandView::Old),
         );
-        let root = field.root().expect("stored overflow");
-        assert_eq!(root.written_boolean_atom().unwrap().root(), Some(root));
-        let word = OldMachineTerm::If {
-            condition: field.clone(),
-            then_term: Box::new(OldMachineTerm::constant(1)),
-            else_term: Box::new(OldMachineTerm::constant(2)),
-        };
-        for (truth, result) in [(true, 1), (false, 2)] {
-            let conditions = HashMap::from([(field.clone(), truth)]);
-            assert_eq!(
-                TermRewrite::for_decided_guards(&HashMap::new(), &conditions).bits(&word),
-                OldMachineTerm::constant(result)
-            );
+        let comparison = StoredConditionTerm::from_written_machine_comparison(
+            format,
+            CompareRelation::GreaterEqual,
+            [&right, &left],
+        );
+        for field in [overflow, comparison] {
+            let root = field.root().expect("stored predicate");
+            assert_eq!(root.written_boolean_atom().unwrap().root(), Some(root));
+            let word = OldMachineTerm::If {
+                condition: field.clone(),
+                then_term: Box::new(OldMachineTerm::constant(1)),
+                else_term: Box::new(OldMachineTerm::constant(2)),
+            };
+            for (truth, result) in [(true, 1), (false, 2)] {
+                let conditions = HashMap::from([(field.clone(), truth)]);
+                assert_eq!(
+                    TermRewrite::for_decided_guards(&HashMap::new(), &conditions).bits(&word),
+                    OldMachineTerm::constant(result)
+                );
+            }
+            assert!(root.cached_condition_output().is_none());
         }
-        assert!(root.cached_condition_output().is_none());
     }
 
     #[test]
@@ -742,13 +749,21 @@ mod tests {
                     let root_scope = scoped
                         .then(|| rewrite.push_program_substitution_scope(from, Variable(992103)));
                     let expected = expected_substitution(&mut baseline, input.operand_view());
+                    // Literal roots are process-wide. An earlier compatibility read
+                    // may already have supplied their Boolean argument.
+                    let was_cached_literal = |term: &KernelTerm| {
+                        matches!(term.node(), KernelTermNode::BoolLiteral(_))
+                            && term.has_cached_native_argument()
+                    };
+                    let input_cached = was_cached_literal(&root);
+                    let output_cached = was_cached_literal(&expected);
                     let exports = KernelTermExport::machine_export_count();
                     let actual = rewrite
                         .shared_boolean_operand(&root)
                         .expect("supported Boolean value");
                     assert_eq!(KernelTermExport::machine_export_count(), exports);
-                    assert!(!root.has_cached_native_argument());
-                    assert!(!actual.has_cached_native_argument());
+                    assert_eq!(root.has_cached_native_argument(), input_cached);
+                    assert_eq!(actual.has_cached_native_argument(), output_cached);
                     assert_eq!(rewrite.refusal_status(), baseline.refusal_status());
                     assert_eq!(rewrite.changed, baseline.changed);
                     assert_eq!(actual, expected, "input={input:?}, scoped={scoped}");
