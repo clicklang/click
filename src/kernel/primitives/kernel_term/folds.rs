@@ -321,6 +321,26 @@ impl KernelFold {
             .expect("native machine fold types")
     }
 
+    /// Written result for tests exercising native proof entry points.
+    #[cfg(test)]
+    pub(in crate::kernel) fn checked_machine_word(
+        start: OldMachineTerm,
+        end: OldMachineTerm,
+        initial: OldMachineTerm,
+        accumulator: Variable,
+        item: Variable,
+        body: OldMachineTerm,
+    ) -> OldMachineTerm {
+        let fold = Self::from_machine_parts(
+            &mut KernelTermImport::for_exact_field_inputs(),
+            accumulator,
+            item,
+            [&start, &end, &initial, &body],
+        );
+        let result = fold.simplify_machine().unwrap_or_else(|| fold.into_term());
+        KernelTermExport::machine(&result).expect("written int32 fold result")
+    }
+
     /// Explicit compatibility boundary for the remaining Integer consumers.
     /// Machine endpoints retain common operands instead of exporting prefixes.
     pub(crate) fn integer_compatibility(
@@ -607,7 +627,7 @@ mod producer_tests {
         let expected = OldMachineTerm::add(seed.clone(), OldMachineTerm::constant(2));
         assert_eq!(KernelTermExport::machine(&checked).unwrap(), expected);
         assert_eq!(
-            OldMachineTerm::range_fold(
+            crate::kernel::KernelFold::checked_machine_word(
                 OldMachineTerm::constant(2),
                 OldMachineTerm::constant(3),
                 seed,

@@ -899,8 +899,8 @@ The shared machine export still requires the boxed variant.
 `KernelFold::export_machine` to build `OldMachineTerm::RangeFold`.
 Native callers that return the rewritten word also need this output:
 `TermRewrite::bits`, `substitute_bitvector_variable` and Surface
-`normalize_bitvector`. The old range-fold builder is test-only. Production
-fold reduction and variable substitution both operate on `KernelFold`.
+`normalize_bitvector`. The old range-fold builder has been removed.
+Fold reduction and variable substitution both operate on `KernelFold`.
 Retire those return paths before deleting the variant.
 
 ## Validation for closure

@@ -1342,30 +1342,6 @@ impl OldMachineTerm {
             },
         }
     }
-
-    #[cfg(test)]
-    pub(crate) fn range_fold(
-        start: Self,
-        end: Self,
-        initial: Self,
-        accumulator: Variable,
-        item: Variable,
-        body: Self,
-    ) -> Self {
-        if start == end
-            || matches!((start.as_const(), end.as_const()), (Some(lo), Some(hi)) if hi as i32 <= lo as i32)
-        {
-            return initial;
-        }
-        let fold = KernelFold::from_machine_parts(
-            &mut KernelTermImport::for_exact_field_inputs(),
-            accumulator,
-            item,
-            [&start, &end, &initial, &body],
-        );
-        let result = fold.simplify_machine().unwrap_or_else(|| fold.into_term());
-        KernelTermExport::machine(&result).expect("written int32 fold result")
-    }
 }
 
 // The original term type is retained as the shared arena for both machine

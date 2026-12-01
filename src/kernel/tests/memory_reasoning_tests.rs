@@ -2920,7 +2920,7 @@ fn range_fold_simplifies_empty_and_one_step_ranges() {
     let body = OldMachineTerm::add(OldMachineTerm::Variable(accumulator), x.clone());
 
     assert_eq!(
-        OldMachineTerm::range_fold(
+        crate::kernel::KernelFold::checked_machine_word(
             OldMachineTerm::constant(4),
             OldMachineTerm::constant(4),
             OldMachineTerm::constant(7),
@@ -2933,7 +2933,7 @@ fn range_fold_simplifies_empty_and_one_step_ranges() {
 
     // A concrete one-element range still unrolls once, by length.
     assert_eq!(
-        OldMachineTerm::range_fold(
+        crate::kernel::KernelFold::checked_machine_word(
             OldMachineTerm::constant(4),
             OldMachineTerm::constant(5),
             OldMachineTerm::constant(7),
@@ -2947,7 +2947,7 @@ fn range_fold_simplifies_empty_and_one_step_ranges() {
     // A symbolic pair one element apart under one value of the start is
     // opaque, because a start of `i32::MAX` makes the signed range empty.
     assert!(matches!(
-        OldMachineTerm::range_fold(
+        crate::kernel::KernelFold::checked_machine_word(
             OldMachineTerm::Variable(Variable(96)),
             OldMachineTerm::add(
                 OldMachineTerm::Variable(Variable(96)),
@@ -2966,7 +2966,7 @@ fn range_fold_simplifies_empty_and_one_step_ranges() {
     // `initial` there, so the constructor must too rather than unroll once
     // with `end == start + 1` modulo `2^32`.
     assert_eq!(
-        OldMachineTerm::range_fold(
+        crate::kernel::KernelFold::checked_machine_word(
             OldMachineTerm::constant(i32::MAX as u32),
             OldMachineTerm::constant(i32::MIN as u32),
             OldMachineTerm::constant(7),
@@ -2993,7 +2993,7 @@ fn count_shaped_range_fold_split_is_proven_equal() {
     );
     let body = OldMachineTerm::add(OldMachineTerm::Variable(accumulator), contribution);
     let count = |start: OldMachineTerm, end: OldMachineTerm| {
-        OldMachineTerm::range_fold(
+        crate::kernel::KernelFold::checked_machine_word(
             start,
             end,
             OldMachineTerm::constant(0),
@@ -5295,7 +5295,7 @@ fn range_fold_unrolls_concrete_ranges_of_any_length() {
     for length in [1_025u32, 2_048, 4_096] {
         let sum = (0..length).sum::<u32>();
         assert_eq!(
-            OldMachineTerm::range_fold(
+            crate::kernel::KernelFold::checked_machine_word(
                 OldMachineTerm::constant(0),
                 OldMachineTerm::constant(length),
                 OldMachineTerm::constant(0),
