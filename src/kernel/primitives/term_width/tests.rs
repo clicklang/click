@@ -389,3 +389,41 @@ fn a_format_carrying_operator_at_a_format_without_such_nodes_is_refused() {
         assert_eq!(term_width(&complement), Ok(Some(CarrierWidth::Bits32)));
     }
 }
+
+#[test]
+fn stored_shift_overflow_checks_the_left_width_and_allows_a_wide_count() {
+    use crate::kernel::{KernelTerm, KernelTermImport, OverflowOperation};
+    let _session = crate::kernel::VerificationSession::enter();
+    let width = MachineIntegerType::Int32;
+    let mut import = KernelTermImport::default();
+    let left = import.machine(width, &OldMachineTerm::constant(3));
+    let right = import.machine(
+        MachineIntegerType::Int64,
+        &OldMachineTerm::int64_constant(5),
+    );
+    for (op, operands, expected) in [
+        (
+            OverflowOperation::ShiftLeft,
+            [left.clone(), right.clone()],
+            None,
+        ),
+        (
+            OverflowOperation::ShiftLeft,
+            [right.clone(), left.clone()],
+            Some("32-bit shift overflow"),
+        ),
+        (
+            OverflowOperation::Multiply,
+            [left, right],
+            Some("32-bit comparison"),
+        ),
+    ] {
+        let root = KernelTerm::boolean_overflow_raw(width, op, operands);
+        let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
+        assert_eq!(
+            stored_condition_width_mismatch(&stored).map(|mismatch| mismatch.site),
+            expected
+        );
+        assert!(!root.has_cached_native_argument());
+    }
+}

@@ -14,7 +14,9 @@
 
 use super::*;
 use crate::kernel::unary_term;
-use crate::kernel::{CompareRelation, MachineBinaryOp, OverflowOperation};
+use crate::kernel::{
+    CompareRelation, KernelTermExport, MachineBinaryOp, MachineOperandView, OverflowOperation,
+};
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{bits32_constant, int64_constant, native_constant, uint64_constant};
 
@@ -540,6 +542,20 @@ fn stored_condition_width_mismatch(condition: &StoredConditionTerm) -> Option<Wi
                 || leaf.is_integer_comparison()
             {
                 None
+            } else if let Some((format, operation, operands)) = leaf.overflow() {
+                let [left, right] = operands.map(|operand| match operand {
+                    MachineOperandView::Old(value) => std::borrow::Cow::Borrowed(value),
+                    MachineOperandView::Shared(root) => std::borrow::Cow::Owned(
+                        KernelTermExport::condition_machine_operand(root)
+                            .expect("written overflow operand"),
+                    ),
+                });
+                predicate_operand_width_mismatch(
+                    format,
+                    operation == OverflowOperation::ShiftLeft,
+                    &left,
+                    &right,
+                )
             } else {
                 condition_width_mismatch(&leaf.native())
             }
@@ -550,7 +566,6 @@ fn stored_condition_width_mismatch(condition: &StoredConditionTerm) -> Option<Wi
 }
 
 pub(crate) fn condition_width_mismatch(condition: &OldConditionTerm) -> Option<WidthMismatch> {
-    use CarrierWidth::{Bits32, Bits64, Bits128};
     use OldConditionTerm as C;
     // A load equation names what a load reads: a store fact `load == v` or a
     // load variable's defining fact `x == load`. It is written with the
@@ -585,6 +600,16 @@ pub(crate) fn condition_width_mismatch(condition: &OldConditionTerm) -> Option<W
         // A `Bool` conditional or equality is as well-formed as its parts.
         _ => return None,
     };
+    predicate_operand_width_mismatch(format, shift, left, right)
+}
+
+fn predicate_operand_width_mismatch(
+    format: MachineIntegerType,
+    shift: bool,
+    left: &OldMachineTerm,
+    right: &OldMachineTerm,
+) -> Option<WidthMismatch> {
+    use CarrierWidth::{Bits32, Bits64, Bits128};
     let (width, site, shift_site) = match CarrierWidth::of_bits(format.format().bits()) {
         Bits32 => (Bits32, "32-bit comparison", "32-bit shift overflow"),
         Bits64 => (Bits64, "64-bit comparison", "64-bit shift overflow"),
