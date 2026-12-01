@@ -3010,6 +3010,11 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
                     .iter()
                     .any(|operand| integer_carrier_in_integer(operand, variable));
             }
+            if let Some((_, operands)) = leaf.machine_arguments() {
+                return operands.into_iter().any(|operand| {
+                    integer_carrier_in_bitvector(&operand.written_predicate_operand(), variable)
+                });
+            }
             // An opaque call argument can carry the variable.
             leaf.call_name().is_some()
                 || leaf

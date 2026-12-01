@@ -3044,6 +3044,10 @@ fn collect_condition_bitvector_atoms(
             crate::kernel::machine_integer::comparison::written_integer_comparison(leaf)
         {
             collect_integer_comparison_atoms(operands.each_ref(), atoms);
+        } else if let Some((_, operands)) = leaf.machine_arguments() {
+            for operand in operands {
+                collect_bitvector_atoms(&operand.written_predicate_operand(), atoms);
+            }
         } else if let Some(written) = leaf.written_predicate_field() {
             collect_written_predicate_atoms(&written, atoms);
         }
