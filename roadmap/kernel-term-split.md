@@ -599,6 +599,13 @@ source-range capability checks and diagnostics also read stored predicates.
 Both old predicate variants, `Compare` and `Overflows`, still have callers in checking and replay.
 [PR 4799](https://github.com/clicklang/click/pull/4799) · [PR 4803](https://github.com/clicklang/click/pull/4803) · [PR 4805](https://github.com/clicklang/click/pull/4805)
 
+Step 6 also moved the byte, short, and 128-bit comparison constructors onto
+the shared term store. Signed 32-bit order now has one constructor for all
+four directions on `StoredConditionTerm`. It evaluates closed word
+expressions and keeps symbolic premises in their original representation.
+[PR 4806](https://github.com/clicklang/click/pull/4806) · [PR 4810](https://github.com/clicklang/click/pull/4810)
+
+
 | Step | Change | Exit condition |
 | --- | --- | --- |
 | 1 | Move the primary condition map's explicit-premise iterator to stored handles. | Delete the old iterator and migrate all six callers. Context inclusion reuses the original premise, and selected Integer equality reads its operands directly. Merged in [PR 4690](https://github.com/clicklang/click/pull/4690). |
