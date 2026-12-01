@@ -504,6 +504,12 @@ impl SharedMachineIntegerTerm {
 
     pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
         match &self.0.operand {
+            MachineIntegerOperand::ExactShared { producer, .. } => MachineOperandView::Shared(
+                producer
+                    .shared_operand()
+                    .expect("typed observation producer"),
+            ),
+
             MachineIntegerOperand::Shared { term, .. }
                 if matches!(term.node(), KernelTermNode::Call { .. }) =>
             {

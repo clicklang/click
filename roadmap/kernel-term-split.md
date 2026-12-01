@@ -954,6 +954,7 @@ comparison operands and preserve the written relation, truth, and read point.
 The slice data and count retain the same written application through checking
 and substitution. Length projection, resource sizes and Surface raising read
 the typed count. The old count builder and reconstructed-call helper are gone.
+[PR 4956](https://github.com/clicklang/click/pull/4956)
 
 Step 18 still has a written count reader. `Pointer::len` returns
 `Option<&OldMachineTerm>`. For a pure slice application it reaches

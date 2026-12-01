@@ -125,6 +125,13 @@ fn count_observations_keep_each_producers_argument_descriptor() {
             .each_ref()
             .map(|root| SharedMachineIntegerTerm::observe_shared(format, root.clone()).unwrap());
         assert_eq!(values[0], values[1]);
+        for (observed, root) in values.iter().zip(&roots) {
+            assert_eq!(observed.shared_operand(), Some(root));
+            let MachineOperandView::Shared(written) = observed.operand_view() else {
+                panic!("typed count observation");
+            };
+            assert_eq!(written, root);
+        }
         for (application, root) in [first, second].into_iter().zip(roots) {
             let native = OldMachineTerm::PureApplicationCount(application.clone());
             let observed = SharedMachineIntegerTerm::intern(format, native);
