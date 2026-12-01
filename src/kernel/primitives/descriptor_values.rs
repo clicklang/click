@@ -1040,10 +1040,15 @@ impl StoredConditionTerm {
         relation: CompareRelation,
         operands: [MachineOperandView<'_>; 2],
     ) -> Self {
+        let operands = operands.map(|operand| match operand {
+            MachineOperandView::Old(OldMachineTerm::MemoryLoad(point, address, kind)) => {
+                KernelTerm::scalar_read_descriptor(format, point, address, *kind)
+                    .unwrap_or_else(|| Self::machine_predicate_operand(format, operand))
+            }
+            _ => Self::machine_predicate_operand(format, operand),
+        });
         Self(StoredCondition::Shared(KernelTerm::boolean_comparison_raw(
-            format,
-            relation,
-            Self::machine_predicate_operands(format, operands),
+            format, relation, operands,
         )))
     }
 
