@@ -322,6 +322,15 @@ pub(super) fn common_variables(
                     &mut SeenTerms::default(),
                 );
             }
+            KernelTermNode::ApplicationCount(count) => {
+                // The count depends on the exact descriptors of its call in each reader mode.
+                collect_machine_leaf(
+                    count.application.native_call(),
+                    mode,
+                    &mut leaf_variables,
+                    &mut SeenTerms::default(),
+                );
+            }
             KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_) => {
                 collect_machine_leaf(
                     term.retained_machine_input().unwrap(),

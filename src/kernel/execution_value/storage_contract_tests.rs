@@ -120,6 +120,12 @@ fn scalar_atom_keys_find_native_and_typed_entries_in_either_direction() {
         KernelTerm::thread_handle(ThreadHandleId(8))
             .retained_machine_leaf()
             .unwrap(),
+        OldMachineTerm::PureApplicationCount(SharedPureApplication::intern(
+            "bytes_of".into(),
+            vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                OldMachineTerm::constant(8),
+            ))],
+        )),
     ];
     let point = ProgramPoint::at(&intern_memory(SymbolicMemory::new()));
     for kind in [LoadKind::Int32, LoadKind::Bits64] {

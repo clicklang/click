@@ -48,12 +48,22 @@ impl StoredMachineTerm {
             MachineIntegerType::Int128 => ProgramValue::Int128(value),
             MachineIntegerType::UInt128 => ProgramValue::UInt128(value),
         };
-        Self(value.into())
+        Self::from_value(value.into()).expect("machine descriptor")
     }
     pub(crate) fn from_value(value: ExecutionValue) -> Option<Self> {
         match value {
             ExecutionValue::Shared(root) => Self::from_root(root),
             ExecutionValue::Native(value @ (crate::kernel::integer_c_value!(_))) => {
+                if let crate::kernel::integer_c_value!(
+                    OldMachineTerm::PureApplicationCount(ref application)
+                ) = value
+                {
+                    let format = MachineIntegerType::from_program_type(value.program_type())?;
+                    return Self::from_root(
+                        KernelTerm::application_count(application)
+                            .with_machine_observation_type(format),
+                    );
+                }
                 Some(Self(value.into()))
             }
             ExecutionValue::Native(_) => None,

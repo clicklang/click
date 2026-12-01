@@ -98,6 +98,18 @@ impl ExecutionValue {
             _ => None,
         }
     }
+    pub(in crate::kernel) fn slice_length(&self) -> Option<Self> {
+        let slice = match self {
+            Self::Native(ProgramValue::Pointer(pointer)) => pointer.shared(),
+            Self::Shared(root) => root.pointer_payload()?,
+            _ => return None,
+        };
+        Some(match slice.element_count_operand()? {
+            MachineOperandView::Shared(root) => Self::Shared(root.clone()),
+            MachineOperandView::Old(word) => Self::Native(ProgramValue::UInt64(word.clone())),
+        })
+    }
+
     /// The word as the producing execution value presents it at a program
     /// boundary. Imported arguments can retain their own carrier and spelling.
     pub(crate) fn written_machine(&self) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {

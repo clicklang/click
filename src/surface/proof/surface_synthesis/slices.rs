@@ -32,10 +32,26 @@ pub(super) fn raise_slice(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    let count = slice.len()?;
-    let thin = slice.as_ptr();
     let string =
         slice.program_type() == ProgramType::SlicePointer(crate::kernel::SliceElement::Str);
+    if let Some(application) = slice.whole_slice_application()
+        && !application.name().starts_with('$')
+    {
+        let named = synthesize_surface_call(
+            application.name(),
+            application.arguments(),
+            parameter_binding,
+            state,
+            bound_variables,
+        )?;
+        return Some(retyped(
+            named,
+            application_is_string(application.name()),
+            string,
+        ));
+    }
+    let count = slice.len()?;
+    let thin = slice.as_ptr();
     if let Some(Named {
         slice: named,
         string: named_string,
@@ -141,19 +157,6 @@ fn named_slice(
                 string: slice_variable_is_string(*variable, parameter_binding),
             })
         }
-        (
-            AddressBase::PureFunctionApplication(application),
-            OldMachineTerm::PureApplicationCount(counted),
-        ) if application == counted && !application.name().starts_with('$') => Some(Named {
-            slice: synthesize_surface_call(
-                application.name(),
-                application.arguments(),
-                parameter_binding,
-                state,
-                bound_variables,
-            )?,
-            string: application_is_string(application.name()),
-        }),
         // A read names the slice at the type its cell declares; the same
         // read at another slice type names nothing and raises as its
         // construction from `str::as_ptr` and `str::len` of the read.
@@ -483,19 +486,8 @@ pub(super) fn raise_slice_count(
                 slice_variable_is_string(variable, parameter_binding),
             )
         }
-        OldMachineTerm::PureApplicationCount(application)
-            if !application.name().starts_with('$') =>
-        {
-            (
-                synthesize_surface_call(
-                    application.name(),
-                    application.arguments(),
-                    parameter_binding,
-                    state,
-                    bound_variables,
-                )?,
-                application_is_string(application.name()),
-            )
+        OldMachineTerm::PureApplicationCount(application) => {
+            return raise_application_count(application, parameter_binding, state, bound_variables);
         }
         // The count does not fix the element type; the cell's declaration
         // does, as for a pointer load nested in an address
@@ -515,6 +507,30 @@ pub(super) fn raise_slice_count(
         _ => return None,
     };
     let len = if string {
+        crate::surface::RUST_STR_LEN
+    } else {
+        crate::surface::RUST_SLICE_LEN
+    };
+    Some(slice_call(len, vec![slice]))
+}
+
+pub(super) fn raise_application_count(
+    application: &crate::kernel::SharedPureApplication,
+    parameters: ParameterBinding<'_>,
+    state: &ExecutionState,
+    names: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    if application.name().starts_with('$') {
+        return None;
+    }
+    let slice = synthesize_surface_call(
+        application.name(),
+        application.arguments(),
+        parameters,
+        state,
+        names,
+    )?;
+    let len = if application_is_string(application.name()) {
         crate::surface::RUST_STR_LEN
     } else {
         crate::surface::RUST_SLICE_LEN
