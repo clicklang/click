@@ -460,7 +460,10 @@ each field at the kind the type's definition gives it
 (`SurfaceField`): an Integer field an Integer operand, an algebraic field an
 algebraic term, and a C-valued field kept as written, which lowering reads
 at its field type (`lower_algebraic_program_field`, shared with the Syntax
-lowering). Every other algebraic term stays `Untyped`.
+lowering). A call of a function returning an algebraic value, not one
+lowering specializes, elaborates to `SurfaceTerm::AlgebraicApply` at the
+definition instantiated for its arguments, its arguments typed as an
+Integer application's are. Every other algebraic term stays `Untyped`.
 A value claimed as a proposition elaborates as lowering reads it
 (`elaborate_proposition_value`): a lambda application is its reduction, a
 written `true` or `false` is `SurfaceProposition::Truth`, a call of a

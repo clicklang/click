@@ -120,6 +120,13 @@ pub(crate) enum SurfaceTerm {
         target_type: super::ProgramType,
         integer_mode: crate::kernel::IntegerCastMode,
     },
+    /// The algebraic application of a Click function, at the definition
+    /// elaboration instantiated for this call: an Integer parameter's
+    /// argument is typed, any other's stays as written.
+    AlgebraicApply {
+        definition: Box<super::ClickFunctionDefinition>,
+        arguments: Vec<SurfaceArgument>,
+    },
     /// `Variant(fields...)` of the algebraic type `algebraic_type`, each
     /// field at the kind the type's definition gives it.
     AlgebraicConstructor {

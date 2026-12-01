@@ -614,7 +614,8 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::Specialized { .. }
             | SurfaceTerm::IntegerIf { .. }
             | SurfaceTerm::IntegerLet { .. }
-            | SurfaceTerm::AlgebraicConstructor { .. } => {
+            | SurfaceTerm::AlgebraicConstructor { .. }
+            | SurfaceTerm::AlgebraicApply { .. } => {
                 unreachable!(
                     "a native operand is never an Integer literal, binder or conversion: {term:?}"
                 )
@@ -943,6 +944,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::Field { .. }
             | SurfaceTerm::Program { .. }
             | SurfaceTerm::AlgebraicConstructor { .. }
+            | SurfaceTerm::AlgebraicApply { .. }
             | SurfaceTerm::Cast { .. }
             | SurfaceTerm::NativeLet { .. }
             | SurfaceTerm::ToMachine { .. }
@@ -1014,6 +1016,27 @@ impl AnnotationLowerer<'_> {
         term: &SurfaceTerm,
         environment: &SpecElaborationContext,
     ) -> Result<SpecAlgebraicExpression, String> {
+        // As the Syntax lowering applies a function returning an algebraic
+        // value.
+        if let SurfaceTerm::AlgebraicApply {
+            definition,
+            arguments,
+        } = term
+        {
+            let ClickType::Algebraic(result_type) = definition.return_type() else {
+                unreachable!("elaborated as returning an algebraic value");
+            };
+            let algebraic_type = self.cached_algebraic_kernel_type(result_type)?;
+            let arguments =
+                self.lower_click_function_surface_arguments(definition, arguments, environment)?;
+            return Ok(SpecAlgebraicExpression {
+                algebraic_type,
+                node: SpecAlgebraicExpressionNode::PureFunctionApplication {
+                    name: definition.name().to_string(),
+                    arguments,
+                },
+            });
+        }
         let SurfaceTerm::AlgebraicConstructor {
             algebraic_type,
             variant,
@@ -1931,6 +1954,30 @@ impl Elaborator<'_> {
         (definition.return_type() == &ClickType::Integer).then_some(definition)
     }
 
+    /// The definition `name(arguments)` applies, instantiated for its
+    /// arguments as lowering instantiates it, when lowering reads the call
+    /// as a plain algebraic application: a declared function returning an
+    /// algebraic value at this call, not one it specializes, applied to one
+    /// argument per parameter. `to_nat`, and any other call, stays `Untyped`.
+    fn plain_algebraic_application(
+        &self,
+        name: &str,
+        arguments: &[SyntaxTerm],
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<ClickFunctionDefinition> {
+        if name == "to_nat" {
+            return None;
+        }
+        let definition = self.definitions.functions.get(name)?;
+        let definition = self
+            .instantiate_click_function_for_call(definition, arguments, typing)
+            .ok()?;
+        (matches!(lambdas::specialize_call(&definition, arguments), Ok(None))
+            && matches!(definition.return_type(), ClickType::Algebraic(_))
+            && definition.parameters().len() == arguments.len())
+        .then_some(definition)
+    }
+
     /// The algebraic Surface form of an operand of an algebraic comparison:
     /// a constructor whose type and variant lowering resolves, each field
     /// at the kind the type's definition gives it, and every other
@@ -1942,6 +1989,18 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
+        if let SyntaxTerm::Call { name, arguments } = &term
+            && let Some(definition) = self.plain_algebraic_application(name, arguments, typing)
+        {
+            let SyntaxTerm::Call { arguments, .. } = term else {
+                unreachable!("matched above");
+            };
+            let arguments = self.surface_arguments(&definition, arguments, typing);
+            return SurfaceTerm::AlgebraicApply {
+                definition: Box::new(definition),
+                arguments,
+            };
+        }
         let SyntaxTerm::AlgebraicConstructor {
             algebraic_type,
             variant,
