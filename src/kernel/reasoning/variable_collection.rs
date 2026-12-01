@@ -836,7 +836,7 @@ fn collect_proposition_bitvector_variables_one(
 
 /// Plain arithmetic can reuse its syntax index across queries. Control terms,
 /// conversions, and reads need the current query's guard, binder and state rules.
-pub(super) fn collect_machine_term_variables(
+fn collect_machine_term_variables(
     operand: MachineOperandView<'_>,
     ceiling_only: bool,
     variables: &mut BTreeSet<Variable>,
@@ -3644,6 +3644,30 @@ pub(crate) fn collect_bitvector_variables(
         OldMachineTerm::IntegerToMachine { value, .. } => {
             let mut seen = SeenTerms::default();
             collect_shared_integer_variables(value, variables, &mut seen);
+        }
+    }
+}
+
+/// Variables that can be captured by a machine callback binder, including
+/// arguments of opaque applications and the address of a registered read.
+pub(super) fn machine_capture_variables(operand: MachineOperandView<'_>) -> BTreeSet<Variable> {
+    match operand {
+        MachineOperandView::Shared(root) => retained_folds::common_variables(
+            root,
+            retained_folds::FoldVariableRead::MachineCapture,
+            &mut Default::default(),
+        )
+        .iter()
+        .copied()
+        .collect(),
+        MachineOperandView::Old(word) => {
+            let mut variables = BTreeSet::new();
+            collect_bitvector_capture_variables_seen(
+                word,
+                &mut variables,
+                &mut SeenTerms::default(),
+            );
+            variables
         }
     }
 }

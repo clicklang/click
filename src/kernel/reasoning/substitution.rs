@@ -114,17 +114,16 @@ impl<'a> BitvectorSubstitution<'a> {
         let mut body = body.clone();
         let mut binders = [fold.accumulator, fold.item];
         if !binders.contains(&self.from) {
-            let mut replacement = BTreeSet::new();
-            collect_bitvector_variables(self.to, &mut replacement);
+            let replacement = super::variable_collection::machine_capture_variables(
+                MachineOperandView::Old(self.to),
+            );
             if binders.iter().any(|binder| replacement.contains(binder)) {
                 let mut reserved = replacement.clone();
                 reserved.extend([self.from, fold.accumulator, fold.item]);
                 let operand = MachineOperandView::Shared(&body);
-                super::variable_collection::collect_machine_term_variables(
+                reserved.extend(super::variable_collection::machine_capture_variables(
                     operand,
-                    false,
-                    &mut reserved,
-                );
+                ));
                 collect_machine_bound_variables(operand, &mut reserved);
                 let mut fresh = KernelVariableGenerator::fresh_for(0, reserved);
                 for binder in &mut binders {

@@ -831,8 +831,7 @@ impl<'a> CountFoldParts<'a> {
         // Only an additive contribution independent of the running total can
         // be summed separately over the two halves.
         let _scope = crate::instrumentation::CheckedCollectionScope::new();
-        let mut free = BTreeSet::new();
-        variable_collection::collect_machine_term_variables(contribution, false, &mut free);
+        let free = variable_collection::machine_capture_variables(contribution);
         if crate::instrumentation::checked_collection_exhausted() || free.contains(&accumulator) {
             return None;
         }

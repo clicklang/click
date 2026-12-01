@@ -3079,6 +3079,13 @@ fn count_fold_split_requires_an_accumulator_independent_contribution() {
     // acc + (acc + 1) gives 3 over 0..2, and 1 in each half.
     let recursive = OldMachineTerm::add(total.clone(), one);
     verify(recursive.clone(), recursive, false);
+    let call = OldMachineTerm::ClickFunctionApplication {
+        name: "contribution".into(),
+        arguments: vec![PureFunctionArgument::Value(ProgramValue::Int32(
+            total.clone(),
+        ))],
+    };
+    verify(call.clone(), call, false);
 }
 
 /// An `Integer`-carrier fold over an array cell, with the memory state the
