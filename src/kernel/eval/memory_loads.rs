@@ -3142,12 +3142,12 @@ thread_local! {
     /// current function's effect states never connect to.
     static LOAD_ORIGIN_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static LOAD_VARIABLE_CACHE: std::cell::RefCell<
-        std::collections::HashMap<OldMachineTerm, (Variable, OldMachineTerm)>,
+        std::collections::HashMap<(Load, LoadKind), Variable>,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
     // The flag retains whether version selection used an observed width.
     // Such hits need no second metadata lookup; widening clears this cache.
     static SCALAR_READ_IDENTITY_CACHE: std::cell::RefCell<
-        std::collections::HashMap<OldMachineTerm, (ScalarReadComparisonIdentity, bool)>,
+        std::collections::HashMap<(Load, LoadKind), (ScalarReadComparisonIdentity, bool)>,
     > = Default::default();
     static TERM_CACHE: std::cell::RefCell<
         std::collections::HashMap<OldMachineTerm, OldMachineTerm>,
@@ -3218,7 +3218,7 @@ pub(crate) fn capture_load_variable_registry() -> LoadRegistryState {
 
 pub(crate) fn restore_load_variable_registry(state: &LoadRegistryState) {
     crate::kernel::proof::fact_keys::clear_state_operand_keys();
-    STORED_POINTER_BLOCKS.with(|cache| cache.borrow_mut().clear());
+    clear_load_canonicalization_caches();
     POINTER_READ_OBSERVATIONS
         .with(|registry| *registry.borrow_mut() = state.pointer_observations.clone());
     WIDE_LOAD_OBSERVATIONS
@@ -6161,14 +6161,8 @@ fn record_wide_load_observation(term: &OldMachineTerm, variable: Variable) {
     WIDE_LOAD_OBSERVATIONS.with(|registry| {
         let mut registry = registry.borrow_mut();
         let key = (epoch, variable);
-        if registry
-            .get(&key)
-            .is_some_and(|(known_point, known_pointer)| {
-                *known_point == point && known_pointer == pointer.as_ref()
-            })
-        {
-            return;
-        }
+        // The latest producer can have the same load key with a different
+        // read selection or written address. Replace the complete observation.
         crate::instrumentation::record_deterministic_work(1);
         registry.insert(key, (point, pointer.as_ref().clone()));
     });
@@ -6250,40 +6244,41 @@ pub(in crate::kernel) fn canonical_scalar_read(bits: &OldMachineTerm) -> OldMach
     let Some(descriptor) = ScalarReadDescriptor::from_term(bits) else {
         return bits.clone();
     };
+    let key = descriptor.lookup_key();
     if let Some((identity, typed)) =
-        SCALAR_READ_IDENTITY_CACHE.with(|cache| cache.borrow().get(bits).cloned())
+        SCALAR_READ_IDENTITY_CACHE.with(|cache| cache.borrow().get(&key).cloned())
     {
-        let OldMachineTerm::MemoryLoad(memory, pointer, kind) = identity.as_legacy_read() else {
-            unreachable!("cached scalar read identity");
-        };
         // Preserve master's intrinsic byte/halfword width on cache hits.
         if let Some(bytes) = descriptor.narrow_bytes() {
             scalar_reads::record_comparison_observation(&identity, descriptor.point(), Some(bytes));
-            read_observations::produced(identity.as_legacy_read(), bits);
-            return identity.into_legacy_read();
+            return identity.publish(bits);
         }
         // A conservative, untyped selection is not an observed access width.
         // Once a producer supplies the width, select its version with that
         // width instead of treating the earlier guess as an eight-byte load.
         if typed
-            || existing_read_access_width(memory.shared_memory(), pointer, *kind).is_some()
+            || existing_read_access_width(
+                identity.point.shared_memory(),
+                &identity.pointer,
+                identity.kind,
+            )
+            .is_some()
             || recorded_load_access_width(descriptor.memory(), descriptor.address()).is_none()
         {
-            read_observations::produced(identity.as_legacy_read(), bits);
-            return identity.into_legacy_read();
+            return identity.publish(bits);
         }
     }
     let (identity, observed_bytes) = scalar_reads::select_comparison_identity(descriptor);
     scalar_reads::record_comparison_observation(&identity, descriptor.point(), observed_bytes);
-    read_observations::produced(identity.as_legacy_read(), bits);
+    let output = identity.clone().publish(bits);
     SCALAR_READ_IDENTITY_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if cache.len() >= 100_000 {
             cache.clear();
         }
-        cache.insert(bits.clone(), (identity.clone(), observed_bytes.is_some()));
+        cache.insert(key, (identity, observed_bytes.is_some()));
     });
-    identity.into_legacy_read()
+    output
 }
 
 pub(crate) fn latest_scalar_read_observation(read: &OldMachineTerm) -> Option<OldMachineTerm> {
@@ -6297,35 +6292,35 @@ pub(crate) fn latest_scalar_read_observation(read: &OldMachineTerm) -> Option<Ol
 /// the difference is representational. The second return value is the form
 /// retained in the producer binding, exactly as registered under the name.
 pub(crate) fn load_variable_for_term(bits: &OldMachineTerm) -> Option<(Variable, OldMachineTerm)> {
-    let OldMachineTerm::MemoryLoad(..) = bits else {
+    let OldMachineTerm::MemoryLoad(_, cell, kind) = bits else {
         return None;
     };
+    let key = (cell.load().clone(), *kind);
     // Naming is deterministic per term, and callers ask per fact atom per
     // comparison; the version walk and canonicalization behind a cold call
     // are not free, so cache by term. Term hashing is cheap: embedded
     // states hash by interned identity.
-    if let Some(hit) = LOAD_VARIABLE_CACHE.with(|cache| cache.borrow().get(bits).cloned()) {
-        record_wide_load_observation(bits, hit.0);
-        return Some(hit);
-    }
-    crate::instrumentation::record_deterministic_work(1);
-    let (variable, _) = load_variable_for_term_uncached(bits)?;
-    // Naming may cross a cache-only state or project away unrelated cells.
-    // Its defining equation must retain the exact structural read registered
-    // under this name, rather than a second representation of that read.
-    // This does not resolve the read to a stored value or consult facts.
+    let cached = LOAD_VARIABLE_CACHE.with(|cache| cache.borrow().get(&key).copied());
+    let variable = if let Some(variable) = cached {
+        variable
+    } else {
+        crate::instrumentation::record_deterministic_work(1);
+        let (variable, _) = load_variable_for_term_uncached(bits)?;
+        LOAD_VARIABLE_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if cache.len() >= 100_000 {
+                cache.clear();
+            }
+            cache.insert(key, variable);
+        });
+        variable
+    };
+    // The registry owns the defining read. The live observation retains this
+    // producer's point even when another branch minted the same name.
     let defining_load = registered_load_term_for_variable(&variable)
         .expect("a minted load variable retains its structural read");
-    let computed = (variable, defining_load);
-    record_wide_load_observation(bits, computed.0);
-    LOAD_VARIABLE_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.len() >= 100_000 {
-            cache.clear();
-        }
-        cache.insert(bits.clone(), computed.clone());
-    });
-    Some(computed)
+    record_wide_load_observation(bits, variable);
+    Some((variable, defining_load))
 }
 
 fn has_selected_read_point(point: &ProgramPoint) -> bool {
@@ -6670,13 +6665,9 @@ pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
         ProgramType::Int64 => (LoadKind::Bits64, ProgramValue::Int64),
         ProgramType::UInt64 => (LoadKind::Bits64, ProgramValue::UInt64),
         _ if program_type.is_object_pointer() => {
-            let load = crate::kernel::OldMachineTerm::read_named(
-                read_point,
-                pointer.clone(),
-                LoadKind::Int32,
-            );
+            let key = (Load::at(read_point, pointer), LoadKind::Int32);
             return SCALAR_READ_IDENTITY_CACHE.with(|cache| {
-                let read = cache.borrow().get(&load)?.0.as_legacy_read().clone();
+                let read = cache.borrow().get(&key)?.0.clone().into_legacy_read();
                 Some(ProgramValue::Pointer(Pointer::from_read_at(
                     Address::loaded(&read).expect("cached pointer read descriptor"),
                     program_type,
@@ -6688,10 +6679,10 @@ pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
         }
         _ => return None,
     };
-    let load = crate::kernel::OldMachineTerm::read_named(read_point, pointer.clone(), kind);
+    let key = (Load::at(read_point, pointer), kind);
     crate::instrumentation::record_deterministic_work(1);
     SCALAR_READ_IDENTITY_CACHE
-        .with(|cache| cache.borrow().get(&load).cloned())
+        .with(|cache| cache.borrow().get(&key).cloned())
         .map(|(identity, _)| wrap(identity.into_legacy_read()))
 }
 
@@ -6912,6 +6903,50 @@ mod tests {
     }
 
     #[test]
+    fn restoring_wide_read_observations_recovers_each_producers_selection() {
+        for exact_first in [true, false] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let point = ExecutionState::new()
+                .begin_function_entry_memory()
+                .program_point();
+            let address = Address::symbolic(Variable(998847));
+            let read = |exact| {
+                let selected = if exact {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone().for_indexed_cell_read()
+                };
+                OldMachineTerm::read_named(selected, address.clone(), LoadKind::Bits64)
+            };
+            let selected = |name| {
+                let Some(OldMachineTerm::MemoryLoad(point, _, LoadKind::Bits64)) =
+                    latest_wide_load_observation(&name)
+                else {
+                    panic!("wide observation")
+                };
+                point.is_exact_read()
+            };
+            let empty = capture_load_variable_registry();
+            let (name, _) = load_variable_for_term(&read(exact_first)).unwrap();
+            assert_eq!(selected(name), exact_first);
+            let first = capture_load_variable_registry();
+            let (other, _) = load_variable_for_term(&read(!exact_first)).unwrap();
+            assert_eq!(other, name);
+            assert_eq!(selected(name), !exact_first);
+            let second = capture_load_variable_registry();
+            restore_load_variable_registry(&empty);
+            assert!(latest_wide_load_observation(&name).is_none());
+            let (fresh, _) = load_variable_for_term(&read(!exact_first)).unwrap();
+            assert_eq!(fresh, name);
+            assert_eq!(selected(fresh), !exact_first);
+            restore_load_variable_registry(&first);
+            assert_eq!(selected(name), exact_first);
+            restore_load_variable_registry(&second);
+            assert_eq!(selected(name), !exact_first);
+        }
+    }
+
+    #[test]
     fn exact_read_descriptors_and_comparison_identities_keep_distinct_roles() {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::new("read-api-target".into(), AddressOffset::constant(0));
@@ -6953,7 +6988,7 @@ mod tests {
         // the exact-state lowering migration. Its observation keeps the live
         // origin and access width, rather than treating that origin as identity.
         let legacy = canonical_scalar_read(&second);
-        assert_eq!(&legacy, second_identity.as_legacy_read());
+        assert_eq!(legacy, second_identity.into_legacy_read());
         let observation =
             scalar_read_observation(crate::kernel::MachineOperandView::Old(&legacy)).unwrap();
         assert_eq!(observation.origin, Some(ProgramPoint::at(&after)));
