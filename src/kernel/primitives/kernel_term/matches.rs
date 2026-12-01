@@ -632,9 +632,7 @@ mod tests {
                 variant: "Arm".into(),
                 fields: vec![AlgebraicValue::Algebraic(matched)],
             };
-            StoredConditionTerm::from(crate::kernel::StoredConditionTerm::algebraic_equal(
-                &outer, &other,
-            ))
+            StoredConditionTerm::algebraic_equal(&outer, &other)
         });
         assert_eq!(comparisons[0], comparisons[1]);
         let roots = comparisons

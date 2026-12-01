@@ -1472,7 +1472,7 @@ impl StoredConditionTerm {
             .unwrap_or_else(|| self.operand_view())
     }
 
-    /// Logical calls and connectives match only their written syntax. Other
+    /// Logical calls, connectives and typed value predicates match by written syntax. Other
     /// pairs may have additional matches through arithmetic or memory facts.
     pub(in crate::kernel) fn exact_syntax_match(
         &self,

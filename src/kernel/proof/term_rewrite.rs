@@ -6853,7 +6853,7 @@ impl<'a> TermRewrite<'a> {
         &mut self,
         view: BooleanOperandView<'_>,
     ) -> Option<StoredConditionTerm> {
-        let sides = view.written_algebraic_equality()?;
+        let originals = view.algebraic_equality()?;
         if !self.begin_condition_view_visit(view) {
             return Some(StoredConditionTerm::constant(false));
         }
@@ -6862,6 +6862,7 @@ impl<'a> TermRewrite<'a> {
             .and_then(|facts| facts.get(&view.stored_field()).copied())
             .or_else(|| {
                 let graph = self.cited_conditions?;
+                let sides = view.written_algebraic_equality()?;
                 [true, false]
                     .into_iter()
                     .find(|&value| graph.knows_algebraic_condition(sides, value))
@@ -6875,8 +6876,8 @@ impl<'a> TermRewrite<'a> {
             self.changed = true;
             return Some(to.stored_field());
         }
+        let sides = view.written_algebraic_equality()?;
         let mut import = KernelTermImport::for_exact_field_inputs();
-        let originals = view.algebraic_equality()?;
         let [a, b] = std::array::from_fn(|i| {
             let changed = std::mem::take(&mut self.changed);
             let mapped = self.algebraic(sides[i]);

@@ -367,8 +367,7 @@ impl PureFactContext {
                 written.each_ref().map(|operand| operand.as_ref()),
             );
         }
-        if condition.float_predicate().is_some() || condition.written_algebraic_equality().is_some()
-        {
+        if condition.is_value_predicate() {
             let field = condition.stored_field();
             let key = match condition {
                 BooleanOperandView::Shared(root) => ConditionDecisionKey::SharedBoolean(root.id()),
@@ -468,7 +467,7 @@ impl PureFactContext {
                 written.each_ref().map(|operand| operand.as_ref()),
             );
         }
-        if view.float_predicate().is_some() || view.written_algebraic_equality().is_some() {
+        if view.is_value_predicate() {
             return self.decide_value_predicate_as_written(field);
         }
         self.decide_as_written(field.try_old_form()?)
@@ -1697,7 +1696,7 @@ impl PureFactContext {
                 written.each_ref().map(|operand| operand.as_ref()),
             );
         }
-        if view.float_predicate().is_some() || view.written_algebraic_equality().is_some() {
+        if view.is_value_predicate() {
             return self.exact_stored_condition_value(condition);
         }
         match condition.try_old_form() {
