@@ -334,11 +334,25 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
     }
     fn term(&self, term: &Term) -> Term {
         match term {
+            Term::Condition(condition) => Term::Condition(self.stored_condition(condition)),
             Term::Bitvector32(word) => Term::Bitvector32(self.stored_word(word)),
             Term::ProgramValue(value) => {
                 Term::ProgramValue(self.stored_program_value(value.value()).into())
             }
-            _ => substitute_bitvector_variable_in_term(term, self.from, self.written()),
+            // Machine and Integer binders are distinct, even with the same variable identity.
+            Term::Integer(integer) => Term::Integer(self.integer(integer.old_form()).into()),
+            Term::PointerOffset(offset) => Term::PointerOffset(
+                substitute_bitvector_variable_in_stored_offset(offset, self.from, self.written()),
+            ),
+            Term::Sequence(sequence) => Term::Sequence(walk_sequence(sequence, self)),
+            Term::Algebraic(term) => Term::Algebraic(self.algebraic_field(term)),
+            Term::ArrayReadPoint(point) => Term::ArrayReadPoint(
+                point
+                    .with_renamed_memory(crate::kernel::intern_memory(self.memory(point.memory()))),
+            ),
+            Term::ExecutionState(state) => {
+                Term::ExecutionState(Box::new(walk_execution_state(state, self)))
+            }
         }
     }
     fn condition(&self, condition: &OldConditionTerm) -> StoredConditionTerm {
@@ -412,7 +426,8 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
         substitute_bitvector_variable_in_memory(memory, self.from, self.written())
     }
     fn algebraic_term(&self, term: &AlgebraicTerm) -> AlgebraicTerm {
-        substitute_bitvector_variable_in_algebraic_term(term, self.from, self.written())
+        self.algebraic_field(&term.clone().into())
+            .into_native_compat()
     }
     fn spec_expression(&self, expression: &SpecExpression) -> SpecExpression {
         substitute_bitvector_variable_in_spec_expression(expression, self.from, self.written())
@@ -545,25 +560,12 @@ pub(crate) fn substitute_bitvector_variable_in_proposition<'a>(
 /// Restate an exit fact using a scalar equality from that exit. An effect
 /// summary already describes a checked transition between recorded memory
 /// states. Retain that entire fact, even within a previous exit disjunction.
-pub(in crate::kernel) fn restate_loop_exit_scalar(
+pub(in crate::kernel) fn restate_loop_exit_scalar<'a>(
     proposition: &Proposition,
     from: Variable,
-    to: &OldMachineTerm,
+    to: impl Into<MachineOperandView<'a>>,
 ) -> Proposition {
-    walk_proposition(
-        proposition,
-        &BitvectorSubstitution {
-            ..BitvectorSubstitution::new(from, to)
-        },
-    )
-}
-
-fn substitute_bitvector_variable_in_algebraic_value(
-    value: &AlgebraicValue,
-    from: Variable,
-    to: &OldMachineTerm,
-) -> AlgebraicValue {
-    walk_algebraic_value(value, &BitvectorSubstitution::new(from, to))
+    substitute_bitvector_variable_in_proposition(proposition, from, to)
 }
 
 fn substitute_bitvector_variable_in_pure_function_argument(
@@ -574,56 +576,61 @@ fn substitute_bitvector_variable_in_pure_function_argument(
     walk_pure_function_argument(argument, &BitvectorSubstitution::new(from, to))
 }
 
-fn substitute_bitvector_variable_in_sequence(
-    sequence: &SequenceTerm,
-    from: Variable,
-    to: &OldMachineTerm,
-) -> SequenceTerm {
-    walk_sequence(sequence, &BitvectorSubstitution::new(from, to))
-}
-
 #[cfg(test)]
-pub(in crate::kernel) fn substitute_bitvector_variable_in_execution_statement(
+pub(in crate::kernel) fn substitute_bitvector_variable_in_execution_statement<'a>(
     statement: &ProgramStatement,
     from: Variable,
-    to: &OldMachineTerm,
+    to: impl Into<MachineOperandView<'a>>,
 ) -> ProgramStatement {
-    walk_execution_statement(statement, &BitvectorSubstitution::new(from, to))
+    walk_execution_statement(
+        statement,
+        &BitvectorSubstitution::from_operand(from, to.into()),
+    )
 }
 
-fn substitute_bitvector_variable_in_execution_state(
+#[cfg(test)]
+fn substitute_bitvector_variable_in_execution_state<'a>(
     state: &ExecutionState,
     from: Variable,
-    to: &OldMachineTerm,
+    to: impl Into<MachineOperandView<'a>>,
 ) -> ExecutionState {
-    walk_execution_state(state, &BitvectorSubstitution::new(from, to))
+    walk_execution_state(state, &BitvectorSubstitution::from_operand(from, to.into()))
 }
 
 #[cfg(test)]
-pub(in crate::kernel) fn substitute_bitvector_variable_in_resource(
+pub(in crate::kernel) fn substitute_bitvector_variable_in_resource<'a>(
     resource: &Resource,
     from: Variable,
-    to: &OldMachineTerm,
+    to: impl Into<MachineOperandView<'a>>,
 ) -> Resource {
-    walk_resource(resource, &BitvectorSubstitution::new(from, to))
+    walk_resource(
+        resource,
+        &BitvectorSubstitution::from_operand(from, to.into()),
+    )
 }
 
 #[cfg(test)]
-pub(in crate::kernel) fn substitute_bitvector_variable_in_program_function(
+pub(in crate::kernel) fn substitute_bitvector_variable_in_program_function<'a>(
     function: &ProgramFunction,
     from: Variable,
-    to: &OldMachineTerm,
+    to: impl Into<MachineOperandView<'a>>,
 ) -> ProgramFunction {
-    walk_program_function(function, &BitvectorSubstitution::new(from, to))
+    walk_program_function(
+        function,
+        &BitvectorSubstitution::from_operand(from, to.into()),
+    )
 }
 
 #[cfg(test)]
-pub(in crate::kernel) fn substitute_bitvector_variable_in_resource_spec(
+pub(in crate::kernel) fn substitute_bitvector_variable_in_resource_spec<'a>(
     resource: &ResourceSpec,
     from: Variable,
-    to: &OldMachineTerm,
+    to: impl Into<MachineOperandView<'a>>,
 ) -> ResourceSpec {
-    walk_resource_spec(resource, &BitvectorSubstitution::new(from, to))
+    walk_resource_spec(
+        resource,
+        &BitvectorSubstitution::from_operand(from, to.into()),
+    )
 }
 
 pub(crate) fn substitute_pointer_variable_in_proposition(
@@ -4434,164 +4441,112 @@ fn collect_pointer_offset_bound_variables(
     });
 }
 
-pub(in crate::kernel) fn substitute_bitvector_variable_in_word(
+pub(in crate::kernel) fn substitute_bitvector_variable_in_word<'a>(
     word: &StoredMachineTerm,
     from: Variable,
-    to: &OldMachineTerm,
+    to: impl Into<MachineOperandView<'a>>,
 ) -> StoredMachineTerm {
-    BitvectorSubstitution::new(from, to).stored_word(word)
+    BitvectorSubstitution::from_operand(from, to.into()).stored_word(word)
 }
 
-pub(in crate::kernel) fn substitute_bitvector_variable_in_term(
+pub(in crate::kernel) fn substitute_bitvector_variable_in_term<'a>(
     term: &Term,
     from: Variable,
-    to: &OldMachineTerm,
+    to: impl Into<MachineOperandView<'a>>,
 ) -> Term {
-    match term {
-        Term::Condition(condition) => {
-            Term::Condition(BitvectorSubstitution::new(from, to).stored_condition(condition))
-        }
-        Term::Bitvector32(bits) => {
-            Term::Bitvector32(substitute_bitvector_variable_in_word(bits, from, to))
-        }
-        // Variable identities are shared by all logical sorts, but a
-        // machine substitution must never rewrite an Integer variable with a
-        // machine term. Integer binders use the dedicated function below.
-        Term::Integer(integer) => Term::Integer(
-            substitute_bitvector_variable_in_integer(integer.old_form(), from, to).into(),
-        ),
-        Term::PointerOffset(offset) => Term::PointerOffset(
-            substitute_bitvector_variable_in_stored_offset(offset, from, to),
-        ),
-        Term::ProgramValue(value) => Term::ProgramValue(
-            BitvectorSubstitution::new(from, to)
-                .stored_program_value(value.value())
-                .into(),
-        ),
-        Term::Sequence(sequence) => Term::Sequence(substitute_bitvector_variable_in_sequence(
-            sequence, from, to,
-        )),
-        Term::Algebraic(term) => {
-            let rewritten = AlgebraicTerm {
-                algebraic_type: term.old_form().algebraic_type.clone(),
-                node: match &term.old_form().node {
-                    AlgebraicTermNode::Variable(variable) => AlgebraicTermNode::Variable(*variable),
-                    AlgebraicTermNode::MemoryLoad { point, pointer } if point.is_entry_read() => {
-                        AlgebraicTermNode::MemoryLoad {
-                            point: point.clone(),
-                            pointer: Box::new(substitute_bitvector_variable_in_pointer(
-                                pointer, from, to,
-                            )),
-                        }
-                    }
+    BitvectorSubstitution::from_operand(from, to.into()).term(term)
+}
+
+impl BitvectorSubstitution<'_> {
+    fn algebraic_field(
+        &self,
+        term: &crate::kernel::StoredAlgebraicTerm,
+    ) -> crate::kernel::StoredAlgebraicTerm {
+        let rewritten = AlgebraicTerm {
+            algebraic_type: term.old_form().algebraic_type.clone(),
+            node: match &term.old_form().node {
+                AlgebraicTermNode::Variable(variable) => AlgebraicTermNode::Variable(*variable),
+                AlgebraicTermNode::MemoryLoad { point, pointer } if point.is_entry_read() => {
                     AlgebraicTermNode::MemoryLoad {
-                        point: memory,
-                        pointer,
-                    } => {
-                        match substitute_bitvector_variable_in_algebraic_value(
-                            &AlgebraicTermNode::memory_load_carrier_value(
-                                memory,
-                                pointer,
-                                &term.old_form().algebraic_type,
-                            ),
-                            from,
-                            to,
-                        ) {
-                            AlgebraicValue::Program(value) => {
-                                AlgebraicTermNode::memory_load_from_carrier(&value)
-                                    .unwrap_or_else(|| term.old_form().node.clone())
-                            }
-                            _ => term.old_form().node.clone(),
-                        }
+                        point: point.clone(),
+                        pointer: Box::new(self.pointer(pointer)),
                     }
-                    AlgebraicTermNode::Constructor { variant, fields } => {
-                        AlgebraicTermNode::Constructor {
-                            variant: variant.clone(),
-                            fields: fields
-                                .iter()
-                                .map(|field| {
-                                    substitute_bitvector_variable_in_algebraic_value(
-                                        field, from, to,
-                                    )
-                                })
-                                .collect(),
+                }
+                AlgebraicTermNode::MemoryLoad {
+                    point: memory,
+                    pointer,
+                } => {
+                    match walk_algebraic_value(
+                        &AlgebraicTermNode::memory_load_carrier_value(
+                            memory,
+                            pointer,
+                            &term.old_form().algebraic_type,
+                        ),
+                        self,
+                    ) {
+                        AlgebraicValue::Program(value) => {
+                            AlgebraicTermNode::memory_load_from_carrier(&value)
+                                .unwrap_or_else(|| term.old_form().node.clone())
                         }
+                        _ => term.old_form().node.clone(),
                     }
-                    AlgebraicTermNode::Match { scrutinee, arms } => AlgebraicTermNode::Match {
-                        scrutinee: Box::new(substitute_bitvector_variable_in_algebraic_term(
-                            scrutinee, from, to,
-                        )),
-                        arms: arms
+                }
+                AlgebraicTermNode::Constructor { variant, fields } => {
+                    AlgebraicTermNode::Constructor {
+                        variant: variant.clone(),
+                        fields: fields
                             .iter()
-                            .map(|arm| AlgebraicResultMatchArm {
-                                binding_names: arm.binding_names.clone(),
-                                variant: arm.variant.clone(),
-                                bindings: arm
-                                    .bindings
-                                    .iter()
-                                    .map(|binding| {
-                                        substitute_bitvector_variable_in_algebraic_value(
-                                            binding, from, to,
-                                        )
-                                    })
-                                    .collect(),
-                                body: substitute_bitvector_variable_in_algebraic_term(
-                                    &arm.body, from, to,
-                                ),
-                            })
+                            .map(|field| walk_algebraic_value(field, self))
                             .collect(),
-                    },
-                    AlgebraicTermNode::PureFunctionApplication { name, arguments } => {
-                        AlgebraicTermNode::PureFunctionApplication {
-                            name: name.clone(),
-                            arguments: arguments
-                                .iter()
-                                .map(|argument| {
-                                    substitute_bitvector_variable_in_pure_function_argument(
-                                        argument, from, to,
-                                    )
-                                })
-                                .collect(),
-                        }
                     }
-                    AlgebraicTermNode::If {
-                        condition,
-                        then_term,
-                        else_term,
-                    } => AlgebraicTermNode::If {
-                        condition: BitvectorSubstitution::new(from, to).stored_condition(condition),
-                        then_term: Box::new(substitute_bitvector_variable_in_algebraic_term(
-                            then_term, from, to,
-                        )),
-                        else_term: Box::new(substitute_bitvector_variable_in_algebraic_term(
-                            else_term, from, to,
-                        )),
-                    },
+                }
+                AlgebraicTermNode::Match { scrutinee, arms } => AlgebraicTermNode::Match {
+                    scrutinee: Box::new(self.algebraic_term(scrutinee)),
+                    arms: arms
+                        .iter()
+                        .map(|arm| AlgebraicResultMatchArm {
+                            binding_names: arm.binding_names.clone(),
+                            variant: arm.variant.clone(),
+                            bindings: arm
+                                .bindings
+                                .iter()
+                                .map(|binding| walk_algebraic_value(binding, self))
+                                .collect(),
+                            body: self.algebraic_term(&arm.body),
+                        })
+                        .collect(),
                 },
-            };
-            // Keep the original term, with its shared root, when nothing in
-            // it named `from`.
-            if rewritten == *term.old_form() {
-                Term::Algebraic(term.clone())
-            } else if term.root().is_some() {
-                // A shared term stays shared, as lowering it would make it.
-                let root = crate::kernel::KernelTermImport::default().algebraic(&rewritten);
-                Term::Algebraic(
-                    crate::kernel::StoredAlgebraicTerm::from_root(root)
-                        .unwrap_or_else(|| rewritten.into()),
-                )
-            } else {
-                Term::Algebraic(rewritten.into())
-            }
+                AlgebraicTermNode::PureFunctionApplication { name, arguments } => {
+                    AlgebraicTermNode::PureFunctionApplication {
+                        name: name.clone(),
+                        arguments: arguments
+                            .iter()
+                            .map(|argument| walk_pure_function_argument(argument, self))
+                            .collect(),
+                    }
+                }
+                AlgebraicTermNode::If {
+                    condition,
+                    then_term,
+                    else_term,
+                } => AlgebraicTermNode::If {
+                    condition: self.stored_condition(condition),
+                    then_term: Box::new(self.algebraic_term(then_term)),
+                    else_term: Box::new(self.algebraic_term(else_term)),
+                },
+            },
+        };
+        // Keep the original term, with its shared root, when nothing in
+        // it named `from`.
+        if rewritten == *term.old_form() {
+            term.clone()
+        } else if term.root().is_some() {
+            // A shared term stays shared, as lowering it would make it.
+            let root = crate::kernel::KernelTermImport::default().algebraic(&rewritten);
+            crate::kernel::StoredAlgebraicTerm::from_root(root).unwrap_or_else(|| rewritten.into())
+        } else {
+            rewritten.into()
         }
-        Term::ArrayReadPoint(point) => {
-            Term::ArrayReadPoint(point.with_renamed_memory(crate::kernel::intern_memory(
-                substitute_bitvector_variable_in_memory(point.memory(), from, to),
-            )))
-        }
-        Term::ExecutionState(state) => Term::ExecutionState(Box::new(
-            substitute_bitvector_variable_in_execution_state(state, from, to),
-        )),
     }
 }
 
@@ -11731,19 +11686,27 @@ fn term_substitution_keeps_shared_word_and_program_value_operands() {
     else {
         panic!("expected both stored machine words");
     };
-    let replaced =
-        KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [replacement, leaf(other)]);
+    let replaced = KernelTerm::machine_binary_shared(
+        format,
+        MachineBinaryOp::Add,
+        [replacement.clone(), leaf(other)],
+    );
     assert_eq!(word.root(), Some(&replaced));
     assert_eq!(program_value.value().shared(), Some(&replaced));
+    let written = OldMachineTerm::Variable(to);
     for term in source {
-        let rewritten =
-            substitute_bitvector_variable_in_term(&term, from, &OldMachineTerm::Variable(to));
-        let root = match &rewritten {
-            Term::Bitvector32(word) => word.root(),
-            Term::ProgramValue(word) => word.root(),
-            _ => panic!("expected machine carrier"),
-        };
-        assert_eq!(root, Some(&expected));
+        for (replacement, expected) in [
+            (MachineOperandView::Old(&written), &expected),
+            (MachineOperandView::Shared(&replacement), &replaced),
+        ] {
+            let rewritten = substitute_bitvector_variable_in_term(&term, from, replacement);
+            let root = match &rewritten {
+                Term::Bitvector32(word) => word.root(),
+                Term::ProgramValue(word) => word.root(),
+                _ => panic!("expected machine carrier"),
+            };
+            assert_eq!(root, Some(expected));
+        }
     }
     let address = Address::symbolic(Variable(991_933));
     let key = (address.clone(), ProgramType::Int32);
