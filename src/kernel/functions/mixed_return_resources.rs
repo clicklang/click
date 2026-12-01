@@ -1477,7 +1477,7 @@ impl ConstructedReturnBodies {
             &context,
             support,
             definitions,
-            &state.program_point(),
+            Some(&state.program_point()),
             assumptions,
             Some(selected),
             admission.as_mut(),

@@ -8600,7 +8600,8 @@ pub(in crate::kernel) fn argument_direct_composite_ranges(
     expand_composites_for_frame(
         &ResourceContext::new_with_equalities(&assumptions).unchecked_with_fact(fact.clone()),
         definitions,
-        &ProgramPoint::of_memory(&SymbolicMemory::new()),
+        // The body reads no state, so it is opened at none.
+        None,
         &assumptions,
     )
     .map(|expanded| owned_memory_ranges_of(&expanded))
@@ -8610,10 +8611,12 @@ pub(in crate::kernel) fn argument_direct_composite_ranges(
 /// Expose ordinary bodies with their existing access, leaving counted heads opaque,
 /// including heads nested inside an ordinary wrapper. This expansion is for
 /// custody and framing, not for a checked opening of a population body.
+/// `at` is the point the bodies are opened at, or none for bodies that read
+/// no state.
 fn expand_composites_for_frame(
     context: &ResourceContext,
     definitions: &[CompositeResourceDefinition],
-    at: &ProgramPoint,
+    at: Option<&ProgramPoint>,
     assumptions: &PureFactContext,
 ) -> Option<ResourceContext> {
     enum Visit {
@@ -8832,7 +8835,7 @@ fn open_unmatched_instance_body(
         expand_composites_for_frame(
             &body_resources,
             definitions,
-            &evaluation.program_point(),
+            Some(&evaluation.program_point()),
             &evaluation_assumptions,
         )?
     } else {
@@ -11384,7 +11387,7 @@ pub(super) fn checked_one_level_frontier(
         &singleton,
         head,
         definitions,
-        &caller_state.program_point(),
+        Some(&caller_state.program_point()),
         assumptions,
     )?;
     Some(children)
@@ -12826,7 +12829,7 @@ fn prepare_contract_resource_transfer_unexplained(
                     &singleton,
                     owned,
                     interface.composite_resource_definitions(),
-                    &caller_state.program_point(),
+                    Some(&caller_state.program_point()),
                     assumptions,
                 ) else {
                     return Ok(Err(RuntimeError::FunctionContract(
@@ -16721,8 +16724,14 @@ pub(super) fn expand_composite_resource_fact(
     at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> Option<ResourceContext> {
-    expand_composite_resource_fact_with_children(context, composite, definitions, at, assumptions)
-        .map(|(expanded, _, _)| expanded)
+    expand_composite_resource_fact_with_children(
+        context,
+        composite,
+        definitions,
+        Some(at),
+        assumptions,
+    )
+    .map(|(expanded, _, _)| expanded)
 }
 
 /// The kernel's own one-level expansion of a viewed composite, packaged as
@@ -16744,8 +16753,13 @@ pub(crate) fn checked_composite_projection_evidence(
         .ok()?;
     #[cfg(test)]
     head.observe_composite_context();
-    let (_, children, _) =
-        expand_composite_resource_fact_with_children(&head, viewed, definitions, at, assumptions)?;
+    let (_, children, _) = expand_composite_resource_fact_with_children(
+        &head,
+        viewed,
+        definitions,
+        Some(at),
+        assumptions,
+    )?;
     CompositeProjectionEvidence::from_checked_expansion(viewed.clone(), children)
 }
 
@@ -16753,7 +16767,7 @@ pub(super) fn expand_composite_resource_fact_with_children(
     context: &ResourceContext,
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
-    at: &ProgramPoint,
+    at: Option<&ProgramPoint>,
     assumptions: &PureFactContext,
 ) -> Option<(ResourceContext, Vec<ResourceFact>, Vec<ResourceFact>)> {
     checked_expand_composite_resource_fact_with_children(
@@ -16770,7 +16784,7 @@ pub(super) fn checked_expand_composite_resource_fact_with_children(
     context: &ResourceContext,
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
-    at: &ProgramPoint,
+    at: Option<&ProgramPoint>,
     assumptions: &PureFactContext,
 ) -> Result<
     (ResourceContext, Vec<ResourceFact>, Vec<ResourceFact>),
@@ -16845,7 +16859,7 @@ fn construct_composite_resource_body(
         context,
         composite,
         definitions,
-        at,
+        Some(at),
         assumptions,
         selected,
         return_admission,
@@ -16865,7 +16879,7 @@ fn construct_composite_resource_body_with_source(
     context: &ResourceContext,
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
-    at: &ProgramPoint,
+    at: Option<&ProgramPoint>,
     assumptions: &PureFactContext,
     selected: Option<ResourceOccurrenceId>,
     mut return_admission: Option<&mut mixed_return_resources::ReturnFrontierAdmission>,
@@ -16919,7 +16933,11 @@ fn construct_composite_resource_body_with_source(
         .clone()
         .without_exact_representation_for_occurrence(source)
         .ok_or_else(|| internal("the selected occurrence is missing from the frame"))?;
-    let mut state = ExecutionState::at_point(at).with_resource_context(expansion_base.clone());
+    // A body opened at no state reads none: it evaluates in a state with no
+    // memory or point.
+    let mut state = at
+        .map_or_else(ExecutionState::stateless, ExecutionState::at_point)
+        .with_resource_context(expansion_base.clone());
     for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
         let argument = argument
             .as_program_value()
@@ -17740,7 +17758,7 @@ fn consume_returned_resource_unit(
             &singleton,
             required,
             interface.composite_resource_definitions(),
-            &state.program_point(),
+            Some(&state.program_point()),
             assumptions,
         )?;
         if !unit && written_children.iter().any(ResourceFact::is_own) {
@@ -19785,7 +19803,7 @@ fn resource_clause_supply_with_fact(
             &expansion_context,
             &composite,
             definitions,
-            &at,
+            Some(&at),
             assumptions,
         ) else {
             continue;

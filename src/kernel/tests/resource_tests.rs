@@ -5194,7 +5194,9 @@ fn v11_unbound_owner_observation_composite_still_expands() {
         &resources,
         &parent,
         &[definition],
-        &crate::kernel::ProgramPoint::of_memory(&SymbolicMemory::new()),
+        Some(&crate::kernel::ProgramPoint::of_memory(
+            &SymbolicMemory::new(),
+        )),
         &PureFactContext::new(),
     )
     .expect("an unbound owner-supported observation remains expandable");
@@ -5259,7 +5261,9 @@ fn v11_composite_expansion_emits_a_destination_beside_an_equal_ambient_child() {
         &resources,
         &ResourceFact::view_composite("v11_box".into(), Vec::new()),
         &[definition],
-        &crate::kernel::ProgramPoint::of_memory(&SymbolicMemory::new()),
+        Some(&crate::kernel::ProgramPoint::of_memory(
+            &SymbolicMemory::new(),
+        )),
         &PureFactContext::new(),
     )
     .expect("a fresh emitted child retains the exact parent binding")

@@ -161,9 +161,31 @@ Design check
 
 ## Plan
 
-Revised 2026-11-30. The goal is a read term that holds a program point and a
-cell, and nothing else: no memory snapshot. Such a term is serializable, and
-nothing can reason from a snapshot that rides along with a read.
+Revised 2026-12-01. The goal is a read term that holds a program point's
+identity and a cell, and nothing else: no memory snapshot, and no reference to
+the path graph that holds one.
+
+**End state.** A read term holds a `ProgramPointId` and a cell. The path graph
+lives in a context outside terms, owned by the session: each point's memory,
+the steps that reached it and its predecessors. Code that needs the memory a
+read sees asks that context with the point's id. This is the only end state
+the raise-lower principle allows. A point has Surface forms
+(`statement(0).exit`, `at(label, ..)`, `call(f, j).effect`), and goals raise
+through `synthesize_at_program_point`. A memory snapshot has none, so a read
+that carries one cannot be raised and lowered back. Such a term is
+serializable, and nothing can reason from a snapshot that rides along with a
+read; the only way to learn what memory a read sees is the explicit lookup.
+
+Shape 3 below is not yet this. A point-only read holds no memory field, but
+its point holds a `PathLink`, an `Arc` to the node that holds the memory, its
+steps and its predecessors. That is one indirection from holding the memory,
+not free of it. Step 4 closes the gap.
+
+A state that evaluates something memory-independent (a state-independent
+fact, an argument-direct body, an array read by a function that reads no
+memory) stands at no state: `ExecutionState::stateless()`, an array
+reference or composite expansion with no point. It is never given a blank
+memory to stand for none.
 
 Every read is one of three shapes today:
 
@@ -192,15 +214,21 @@ split further.
    reads.
 2. **Every use of a read's memory is visible.** Route every place that takes
    the memory out of a read term through one accessor. No behaviour change;
-   the accessor's callers are the work list.
+   the accessor's callers are the work list. The accessor is where the end
+   state lands: given a read's point, it returns that point's memory from the
+   path-graph context.
 3. **Move callers off the read's memory, one at a time.** Where the read's
    memory is its point's own state, take it from the point. Where it is a view
    of that state (a substitution, a projection for one read) or a state the
    legacy walk found, decide what that information becomes, case by case:
    usually a fact, or a different point.
-4. **Remove the memory from read terms.** When the accessor has no callers,
-   delete the field. Every read is shape 3, and the legacy walk, which starts
-   from that memory, goes with it.
+4. **Remove the memory from read terms.** When the accessor has no callers
+   that need the term's own memory, delete the field. Every read is shape 3,
+   and the legacy walk, which starts from that memory, goes with it. Then
+   replace the point's `PathLink` in terms with its `ProgramPointId`, and move
+   the nodes into the session's path-graph context, which the accessor reads.
+   Code that got memory through the term reaches it through the context
+   instead; a lookup by id is an index, so this keeps the scaling rules.
 
 A read's cell is an address, and an address can hold reads (a loaded pointer
 base); those inner reads move by the same steps.

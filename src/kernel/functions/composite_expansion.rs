@@ -75,7 +75,7 @@ pub(super) fn expand_composite_resource_tree(
         context,
         composite,
         definitions,
-        at,
+        Some(at),
         assumptions,
     )?;
     if expanded.facts().contains(composite) {
@@ -697,15 +697,40 @@ pub(in crate::kernel) fn evaluate_composite_resource_loadable_propositions(
     Some(propositions)
 }
 
-pub(in crate::kernel) fn evaluate_composite_resource_fact_propositions(
+/// What `composite`'s body states about its arguments alone, instantiated at
+/// no state. A body that reads state, through its condition, a witness or a
+/// fact, cannot be instantiated without one.
+pub(in crate::kernel) fn evaluate_composite_resource_fact_propositions_at_no_state(
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
-    memory: &SymbolicMemory,
     resources: &ResourceContext,
     assumptions: &PureFactContext,
 ) -> Option<Vec<Proposition>> {
-    instantiate_composite_resource_facts(composite, definitions, memory, resources, assumptions)
-        .map(|instantiated| instantiated.propositions)
+    let Resource::Composite { name, .. } = composite.resource() else {
+        return None;
+    };
+    let definition = definitions
+        .iter()
+        .find(|definition| definition.name() == name)?;
+    let reads_no_state = definition.witnesses().is_empty()
+        && definition
+            .condition()
+            .is_none_or(spec_proposition_is_state_independent)
+        && definition
+            .facts()
+            .iter()
+            .all(spec_proposition_is_state_independent);
+    if !reads_no_state {
+        return None;
+    }
+    instantiate_composite_resource_facts_in_state(
+        composite,
+        definitions,
+        ExecutionState::stateless(),
+        resources,
+        assumptions,
+    )
+    .map(|instantiated| instantiated.propositions)
 }
 
 /// One state-specific instantiation of the resource's already-lowered
@@ -716,6 +741,7 @@ pub(crate) struct InstantiatedCompositeResourceFacts {
     pub(crate) declared: Vec<(usize, Proposition)>,
 }
 
+#[cfg(test)]
 pub(crate) fn instantiate_composite_resource_facts(
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
@@ -723,11 +749,10 @@ pub(crate) fn instantiate_composite_resource_facts(
     resources: &ResourceContext,
     assumptions: &PureFactContext,
 ) -> Option<InstantiatedCompositeResourceFacts> {
-    // A memory-only query has no position on an execution path.
     instantiate_composite_resource_facts_at(
         composite,
         definitions,
-        &ProgramPoint::of_memory(memory),
+        &ProgramPoint::starting_at(memory),
         resources,
         assumptions,
     )

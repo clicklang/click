@@ -138,7 +138,7 @@ fn composite_entry_and_return_publish_definedness_at_their_selected_points() {
         value_type: ProgramType::Int32,
     };
     let assumptions = PureFactContext::new();
-    let (body, entry_facts) = expand_all_composite_resource_facts_and_propositions_at_state(
+    let (_, entry_facts) = expand_all_composite_resource_facts_and_propositions_at_state(
         &resources,
         function.composite_resource_definitions(),
         &caller,
@@ -146,22 +146,6 @@ fn composite_entry_and_return_publish_definedness_at_their_selected_points() {
     )
     .unwrap();
     assert!(entry_facts.contains(&defined_at(&caller)));
-
-    let memory_only_facts = evaluate_composite_resource_fact_propositions(
-        &held,
-        function.composite_resource_definitions(),
-        caller.memory(),
-        &body,
-        &assumptions,
-    )
-    .unwrap();
-    assert!(memory_only_facts.contains(&Proposition::MemoryReadDefined {
-        point: Default::default(),
-        at: None,
-        memory: caller.memory().clone(),
-        pointer: pointer.clone(),
-        value_type: ProgramType::Int32,
-    }));
 
     let environment =
         ExecutionEnvironment::new().with_external_function_rule(ExternalFunctionRule {
