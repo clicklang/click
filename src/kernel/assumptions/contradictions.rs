@@ -138,9 +138,11 @@ impl Contradictions {
 
     fn adjust(&mut self, condition: &StoredConditionTerm, value: bool) {
         crate::instrumentation::record_deterministic_work(1);
-        // Logical calls and connectives contribute only their exact polarity.
+        // These facts contribute only their exact polarity.
+        let view = condition.producer_view();
         if condition.operand_view().is_bool_value_form()
-            || condition.producer_view().constant().is_some()
+            || view.constant().is_some()
+            || view.overflow().is_some()
         {
             self.adjust_polarity(condition.clone(), value);
             return;
@@ -611,6 +613,32 @@ mod tests {
                 .is_contradictory()
         );
         assert!(call.cached_condition_output().is_none());
+    }
+
+    #[test]
+    fn stored_overflow_contradictions_keep_the_written_operand_order() {
+        use crate::kernel::{KernelTerm, KernelTermImport, OverflowOperation, VerificationSession};
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let mut import = KernelTermImport::default();
+        let operands = [8_758_301, 8_758_302]
+            .map(|id| import.machine(format, &OldMachineTerm::Variable(Variable(id))));
+        let written =
+            KernelTerm::boolean_overflow_raw(format, OverflowOperation::Subtract, operands.clone());
+        let reversed = KernelTerm::boolean_overflow_raw(
+            format,
+            OverflowOperation::Subtract,
+            [operands[1].clone(), operands[0].clone()],
+        );
+        let first = StoredConditionTerm::from_root(written.clone()).unwrap();
+        let second = StoredConditionTerm::from_root(reversed).unwrap();
+        let mut index = Contradictions::default();
+        index.adjust(&first, true);
+        index.adjust(&second, false);
+        assert!(!index.is_contradictory());
+        index.adjust(&first, false);
+        assert!(index.is_contradictory());
+        assert!(written.cached_condition_output().is_none());
     }
 
     #[test]
