@@ -1596,6 +1596,21 @@ fn collect_bitvector_carriers(term: &OldMachineTerm, variables: &mut CarrierVari
 pub(in crate::kernel::proof) fn folded_stored_machine_condition(
     guard: StoredConditionTerm,
 ) -> StoredConditionTerm {
+    if let Some(sides) = guard.operand_view().algebraic_equality() {
+        let nullary = sides.iter().all(|side| {
+            matches!(side.node(), KernelTermNode::Constructor(variant) if variant.fields.is_empty())
+        });
+        if nullary {
+            let [left, right] = sides.map(|side| {
+                Term::Algebraic(StoredAlgebraicTerm::from_root(side).expect("algebraic operand"))
+            });
+            let equality = Proposition::Equal(left, right);
+            if let Some(value) = crate::kernel::spec::constant_spec_condition_value(&equality) {
+                return StoredConditionTerm::constant(value);
+            }
+        }
+        return guard;
+    }
     if guard.operand_view().float_predicate().is_some() {
         return guard;
     }
@@ -1612,22 +1627,8 @@ pub(in crate::kernel::proof) fn folded_machine_condition(
     condition: OldConditionTerm,
 ) -> StoredConditionTerm {
     match condition {
-        OldConditionTerm::AlgebraicEqual(ref left, ref right)
-            if matches!(&left.node, AlgebraicTermNode::Constructor { fields, .. } if fields.is_empty())
-                && matches!(&right.node, AlgebraicTermNode::Constructor { fields, .. } if fields.is_empty()) =>
-        {
-            // A rewritten enum discriminant is a concrete guard, just like
-            // an integer literal comparison. Decide it before visiting an
-            // unreachable arm (which may contain an unrelated binder).
-            // Restrict this constant-folding path to nullary constructors;
-            // unknown fields still require their own checked evidence.
-            let equality = Proposition::Equal(
-                Term::Algebraic(left.as_ref().clone().into()),
-                Term::Algebraic(right.as_ref().clone().into()),
-            );
-            crate::kernel::spec::constant_spec_condition_value(&equality)
-                .map(StoredConditionTerm::constant)
-                .unwrap_or_else(|| StoredConditionTerm::from_native_input(condition))
+        OldConditionTerm::AlgebraicEqual(left, right) => {
+            folded_stored_machine_condition(StoredConditionTerm::algebraic_equal(&left, &right))
         }
         OldConditionTerm::Compare {
             format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
@@ -2626,6 +2627,7 @@ impl<'a> TermRewrite<'a> {
             let rewritten = self
                 .rewrite_stored_machine_comparison(condition)
                 .or_else(|| self.rewrite_float_predicate(condition.operand_view()))
+                .or_else(|| self.rewrite_algebraic_equality(condition.operand_view()))
                 .or_else(|| self.rewrite_stored_overflow(condition.producer_view()))
                 .unwrap_or_else(|| self.condition(condition.old_form()));
             if preserve {
@@ -4276,7 +4278,9 @@ impl<'a> TermRewrite<'a> {
                 if self.checked_work_exhausted() {
                     return exhausted_proposition();
                 }
-                if condition.operand_view().float_predicate().is_some() {
+                if condition.operand_view().float_predicate().is_some()
+                    || condition.operand_view().algebraic_equality().is_some()
+                {
                     return Proposition::condition_is(condition, *value);
                 }
                 // Keep the truth polarity form used by ordinary lowering.
@@ -6844,6 +6848,7 @@ impl<'a> TermRewrite<'a> {
         }
         self.rewrite_stored_machine_comparison(field)
             .or_else(|| self.rewrite_float_predicate(field.operand_view()))
+            .or_else(|| self.rewrite_algebraic_equality(field.operand_view()))
             .or_else(|| self.rewrite_stored_overflow(view))
             .unwrap_or_else(|| self.condition(&field.written_for_condition_match()))
     }
@@ -6867,6 +6872,52 @@ impl<'a> TermRewrite<'a> {
             return Some(to.stored_field());
         }
         Some(self.rewrite_machine_comparison(format, relation, operands))
+    }
+
+    fn rewrite_algebraic_equality(
+        &mut self,
+        view: BooleanOperandView<'_>,
+    ) -> Option<StoredConditionTerm> {
+        let sides = view.written_algebraic_equality()?;
+        if !self.begin_condition_view_visit(view) {
+            return Some(StoredConditionTerm::constant(false));
+        }
+        let cited = self
+            .conditions
+            .and_then(|facts| StoredConditionTerm::cited_algebraic_value(facts, sides))
+            .or_else(|| self.logical_conditions?.get(&view.stored_field()).copied())
+            .or_else(|| {
+                let graph = self.cited_conditions?;
+                [true, false]
+                    .into_iter()
+                    .find(|&value| graph.knows_algebraic_condition(sides, value))
+            });
+        if let Some(value) = cited {
+            return Some(StoredConditionTerm::constant(value));
+        }
+        if let Some((from, to)) = self.condition_exact
+            && view.syntax_equal(from)
+        {
+            self.changed = true;
+            return Some(to.stored_field());
+        }
+        let mut import = KernelTermImport::for_exact_field_inputs();
+        let originals = view.algebraic_equality()?;
+        let [a, b] = std::array::from_fn(|i| {
+            let changed = std::mem::take(&mut self.changed);
+            let mapped = self.algebraic(sides[i]);
+            let replaced = self.changed;
+            self.changed |= changed;
+            if !replaced && &mapped == sides[i] {
+                originals[i].clone()
+            } else {
+                import.algebraic(&mapped)
+            }
+        });
+        if self.checked_work_exhausted() {
+            return Some(StoredConditionTerm::constant(false));
+        }
+        StoredConditionTerm::from_root(KernelTerm::algebraic_equal_raw([a, b]))
     }
 
     fn rewrite_float_predicate(
@@ -6968,7 +7019,11 @@ impl<'a> TermRewrite<'a> {
     }
 
     pub(crate) fn condition(&mut self, v: &OldConditionTerm) -> StoredConditionTerm {
-        if let Some(result) = self.rewrite_float_predicate(BooleanOperandView::Native(v)) {
+        let view = BooleanOperandView::Native(v);
+        if let Some(result) = self
+            .rewrite_float_predicate(view)
+            .or_else(|| self.rewrite_algebraic_equality(view))
+        {
             return result;
         }
         self.reserve_condition_variables_once(v);
@@ -6987,10 +7042,6 @@ impl<'a> TermRewrite<'a> {
             return to.stored_field();
         }
         let result = match v {
-            OldConditionTerm::AlgebraicEqual(a, b) => OldConditionTerm::AlgebraicEqual(
-                Box::new(self.algebraic(a)),
-                Box::new(self.algebraic(b)),
-            ),
             OldConditionTerm::PointerEqual(a, b) => {
                 let [left, right] = self.rewrite_pointer_operands((**a).clone(), (**b).clone());
                 if renaming() {
@@ -7017,7 +7068,7 @@ impl<'a> TermRewrite<'a> {
             } => {
                 return self.rewrite_machine_comparison(*format, *relation, [left, right]);
             }
-            _ => unreachable!("float predicates are rewritten above"),
+            _ => unreachable!("float and algebraic predicates are rewritten above"),
         };
         self.finish_condition(StoredConditionTerm::from_native_input(result))
     }
@@ -8139,6 +8190,7 @@ impl<'a> TermRewrite<'a> {
                 }
                 let value = self
                     .rewrite_float_predicate(value.operand_view())
+                    .or_else(|| self.rewrite_algebraic_equality(value.operand_view()))
                     .or_else(|| self.rewrite_stored_overflow(value.producer_view()))
                     .unwrap_or_else(|| self.condition(value.old_form()));
                 if self.integer_exact.is_some() {

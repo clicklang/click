@@ -164,8 +164,11 @@ impl TermRewrite<'_> {
                         .map(|result| result.kernel_operand())
                         .ok_or(());
                 }
-                if let Some(rewritten) =
-                    rewrite.rewrite_float_predicate(BooleanOperandView::Shared(leaf))
+                if let Some(rewritten) = rewrite
+                    .rewrite_float_predicate(BooleanOperandView::Shared(leaf))
+                    .or_else(|| {
+                        rewrite.rewrite_algebraic_equality(BooleanOperandView::Shared(leaf))
+                    })
                 {
                     return Ok(rewritten.kernel_operand());
                 }

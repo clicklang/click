@@ -4449,9 +4449,9 @@ fn an_abstract_value_fact_carries_across_states_only_with_frame_evidence() {
         ) else {
             unreachable!("a parameter load is a parameter value");
         };
-        OldConditionTerm::AlgebraicEqual(load, Box::new(value.clone()))
+        crate::kernel::StoredConditionTerm::algebraic_equal(&load, &value)
     };
-    let stated = |context: PureFactContext| context.assume_condition(read(&before), true);
+    let stated = |context: PureFactContext| context.assume_condition_field(read(&before), true);
 
     assert!(
         !stated(PureFactContext::new())

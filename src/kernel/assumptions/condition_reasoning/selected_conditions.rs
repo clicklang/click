@@ -588,6 +588,16 @@ impl SelectedFacts<'_> {
         {
             return self.decide_selected_machine_order(field, format, relation, operands, true);
         }
+        if let Some([left, right]) = view.written_algebraic_equality() {
+            return self
+                .known_stored_condition_value(field)
+                .or_else(|| self.decide_algebraic_equality(left, right));
+        }
+        if view.float_predicate().is_some() {
+            return self
+                .known_stored_condition_value(field)
+                .or_else(|| self.decide_selected_fact_or_order(view, true));
+        }
         let known = if view.overflow().is_some() {
             self.known_selected_overflow(field)
         } else if view.is_bool_value_form() {

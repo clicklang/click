@@ -2383,7 +2383,7 @@ fn evaluate_program_float_classification_paths(
         match path.outcome {
             ExpressionOutcome::Value(ProgramValue::Float32(value)) => {
                 paths.extend(condition_as_program_int32_paths(
-                    OldConditionTerm::float32_classification(value, classification),
+                    crate::kernel::KernelFloatType::Float32.classification(value, classification),
                     path.facts,
                     path.obligations,
                     assumptions,
@@ -2391,7 +2391,7 @@ fn evaluate_program_float_classification_paths(
             }
             ExpressionOutcome::Value(ProgramValue::Float64(value)) => {
                 paths.extend(condition_as_program_int32_paths(
-                    OldConditionTerm::float64_classification(value, classification),
+                    crate::kernel::KernelFloatType::Float64.classification(value, classification),
                     path.facts,
                     path.obligations,
                     assumptions,
@@ -2782,9 +2782,12 @@ pub(in crate::kernel) fn enum_variant_paths(
                 fields,
             },
         };
-        let condition =
-            OldConditionTerm::AlgebraicEqual(Box::new(term.clone()), Box::new(constructor.clone()));
-        match decide_with_facts(assumptions, &case_facts, &condition) {
+        let condition = StoredConditionTerm::algebraic_equal(term, &constructor);
+        match crate::kernel::reasoning::decide_stored_with_facts(
+            assumptions,
+            &case_facts,
+            &condition,
+        ) {
             Some(false) => continue,
             Some(true) => {}
             None => {
@@ -4782,13 +4785,13 @@ pub(in crate::kernel) fn program_truthiness_paths(
             }
         }
         ProgramValue::Float32(bits) => program_float_truthiness_paths(
-            OldConditionTerm::float32_classification(bits, FloatClassification::Zero),
+            crate::kernel::KernelFloatType::Float32.classification(bits, FloatClassification::Zero),
             facts,
             obligations,
             assumptions,
         ),
         ProgramValue::Float64(bits) => program_float_truthiness_paths(
-            OldConditionTerm::float64_classification(bits, FloatClassification::Zero),
+            crate::kernel::KernelFloatType::Float64.classification(bits, FloatClassification::Zero),
             facts,
             obligations,
             assumptions,
