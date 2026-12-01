@@ -30,6 +30,7 @@ pub(in crate::surface::proof) enum Decline {
     TerminalMatchContinuation(usize),
     /// A terminal proposition split has a written continuation.
     TerminalIfContinuation(usize),
+    TerminalCasesContinuation(usize),
 }
 
 /// A driver's result: the checked value, a typed decline, or a terminal
@@ -89,15 +90,6 @@ fn if_ensuring_arm_did_not_end() -> ClickError {
     ClickError::new(
         "an arm of this proof `if` did not end at a program point the other arm can rejoin: with `ensuring`, both arms must stop before function exit, at the same statement",
     ).with_failed_tactic("if").with_proof_refusal(ProofRefusal::Tactic)
-}
-
-/// The refusal for live `cases` arms that cannot share a continuation.
-fn cases_arms_do_not_rejoin(nothing_written_after: bool) -> ClickError {
-    ClickError::new(if nothing_written_after {
-        "the arms of this `cases` do not rejoin: nothing is written after the `cases`, but the implicit tail that ends the proof follows it and is checked once, so each arm must reach the function exit or end where the others do, in the same state. End each arm with `step_until(function.exit);`"
-    } else {
-        "the arms of this `cases` do not rejoin: with tactics written after the `cases`, every arm must end at the same program point in the same state. Move the tactics after the `cases` into its arms"
-    }).with_failed_tactic("cases").with_proof_refusal(ProofRefusal::Tactic)
 }
 
 /// The refusal for a proof `if` after execution whose condition is open on
@@ -308,9 +300,13 @@ fn defer_post_execution_case_split<'a>(
     continuation: &InternalProofNode,
     expansion_capture: Option<&mut ExpansionCapture>,
 ) -> Driven<Proof<'a>> {
-    if !disjunction {
-        check_if_continuation(&proof, source_index, ensuring, continuation)?;
-    }
+    check_proposition_split_continuation(
+        &proof,
+        source_index,
+        ensuring,
+        continuation,
+        disjunction,
+    )?;
     if disjunction && let Some(assertions) = ensuring {
         let join = return_cases_fact_join(condition, assertions, then_branch, else_branch)
             .ok_or_else(cases_ensuring_after_exit_error)?;
@@ -401,11 +397,7 @@ fn defer_post_execution_case_split<'a>(
     if let Some(split) = split {
         match split {
             Ok(split) if forks_instead_of_joining(&split) => {
-                let error = if disjunction {
-                    post_execution_cases_forks_the_proof()
-                } else {
-                    post_execution_if_forks_the_proof()
-                };
+                let error = post_execution_if_forks_the_proof();
                 return Err(split
                     .at_source_tactic(source_index)
                     .attach_step_diagnostic(error));
@@ -501,14 +493,6 @@ fn defer_post_execution_match<'a>(
     )?))
 }
 
-/// The refusal for a `cases` after execution whose disjuncts are open on
-/// some outcome path while tactics follow it.
-fn post_execution_cases_forks_the_proof() -> ClickError {
-    ClickError::new(
-        "the arms of this `cases` after execution do not rejoin: no disjunct is decided on some outcome path, so the tactics written after the `cases` would be checked once per arm. Move those tactics into the arms",
-    ).with_failed_tactic("cases").with_proof_refusal(ProofRefusal::Tactic)
-}
-
 pub(in crate::surface::proof) fn terminal_match_continuation_error() -> ClickError {
     ClickError::new(
         "a proof `match` without `ensuring` finishes its proof in each arm; put the remaining tactics inside the arms or write an `ensuring` interface",
@@ -525,17 +509,40 @@ pub(in crate::surface::proof) fn terminal_if_continuation_error() -> ClickError 
     .with_proof_refusal(ProofRefusal::Tactic)
 }
 
+pub(in crate::surface::proof) fn terminal_cases_continuation_error() -> ClickError {
+    ClickError::new(
+        "a proof `cases` without `ensuring` finishes its proof in each arm; put the remaining tactics inside the arms or write an `ensuring` interface",
+    )
+    .with_failed_tactic("cases")
+    .with_proof_refusal(ProofRefusal::Tactic)
+}
+
 fn check_if_continuation(
     proof: &Proof<'_>,
     source_index: usize,
     ensuring: Option<&[ProofAssertion]>,
     continuation: &InternalProofNode,
 ) -> Result<(), ClickError> {
+    check_proposition_split_continuation(proof, source_index, ensuring, continuation, false)
+}
+
+fn check_proposition_split_continuation(
+    proof: &Proof<'_>,
+    source_index: usize,
+    ensuring: Option<&[ProofAssertion]>,
+    continuation: &InternalProofNode,
+    disjunction: bool,
+) -> Result<(), ClickError> {
     if ensuring.is_none() && !ends_after_split(continuation) {
+        let error = if disjunction {
+            terminal_cases_continuation_error()
+        } else {
+            terminal_if_continuation_error()
+        };
         return Err(proof
             .clone()
             .at_source_tactic(source_index)
-            .attach_step_diagnostic(terminal_if_continuation_error()));
+            .attach_step_diagnostic(error));
     }
     Ok(())
 }
@@ -1320,6 +1327,9 @@ fn deferred_region_with_bindings(
                 else_branch,
                 continuation,
             } => {
+                if ensuring.is_none() && !ends_after_split(continuation) {
+                    return Err(Decline::TerminalCasesContinuation(*source_index));
+                }
                 if let Some(assertions) = ensuring.as_deref() {
                     let join =
                         return_cases_fact_join(disjunction, assertions, then_branch, else_branch)
@@ -1468,6 +1478,10 @@ fn post_execution_open(
             .clone()
             .at_source_tactic(site)
             .attach_step_diagnostic(terminal_if_continuation_error()),
+        Decline::TerminalCasesContinuation(site) => proof
+            .clone()
+            .at_source_tactic(site)
+            .attach_step_diagnostic(terminal_cases_continuation_error()),
         Decline::TerminalMatchContinuation(site) => proof
             .clone()
             .at_source_tactic(site)
@@ -2022,6 +2036,11 @@ fn try_advance_refuted_case_split<'a>(
             depth + 1,
             None,
         ));
+        let advanced = if ensuring.is_none() {
+            driven!(finish_terminal_if_arm(advanced))
+        } else {
+            advanced
+        };
         return Ok(Ok(Some(advanced.join_after_case_refutation(
             record,
             ensuring.map(<[_]>::to_vec),
@@ -2044,38 +2063,27 @@ fn finish_terminal_if_arm(proof: Proof<'_>) -> Driven<Proof<'_>> {
     apply_frontier_source_tactic(proof, &execute, None, None, 0, None)
 }
 
-/// Runs both arms of a proposition split. For a proof `if`, an interface
-/// requests a join and a bare split keeps its arms terminal. A `cases` can
-/// still join through a common state or continue within its one live arm.
-/// Returns the checked proof and whether `cases` consumed its continuation.
+/// Runs a logical split to its written interface or closes each arm's proof.
 #[allow(clippy::too_many_arguments)]
 fn advance_case_split_arms<'a>(
     split: Proof<'a>,
     record: &ExecutionProofCaseSplit<'a>,
-    ensuring: &Option<Vec<ProofAssertion>>,
+    ensuring: Option<&[ProofAssertion]>,
     then_branch: &InternalProofNode,
     else_branch: &InternalProofNode,
-    continuation: &InternalProofNode,
     consumed_leading_steps: bool,
     enclosing_record: Option<&ExecutionSplit<'a>>,
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
-    source_index: usize,
     depth: usize,
-) -> Driven<(Proof<'a>, bool)> {
-    let must_rejoin = ensuring.is_some();
-    let continuation = if !record.is_cases() && !must_rejoin {
-        &DONE_PROOF
-    } else {
-        continuation
-    };
+) -> Driven<Proof<'a>> {
     if !consumed_leading_steps {
         let refuted = driven!(try_advance_refuted_case_split(
             &split,
             record,
             [then_branch, else_branch],
-            ensuring.as_deref(),
+            ensuring,
             enclosing_record,
             expansion_capture.as_deref_mut(),
             proof_site,
@@ -2083,105 +2091,11 @@ fn advance_case_split_arms<'a>(
             depth,
         ));
         if let Some(proof) = refuted {
-            let proof = if !record.is_cases() && !must_rejoin {
-                driven!(finish_terminal_if_arm(proof))
-            } else {
-                proof
-            };
-            return Ok(Ok((proof, false)));
+            return Ok(Ok(proof));
         }
     }
-    if must_rejoin || !matches!(continuation, InternalProofNode::Done) {
-        let mut advanced = split;
-        let mut live = [false, false];
-        for (take_then, branch) in [(true, then_branch), (false, else_branch)] {
-            let focused = advanced.focus_execution_if_arm(record, take_then)?;
-            let next = if consumed_leading_steps {
-                advance_focused_execution_region_after_leading_tactic(
-                    focused,
-                    enclosing_record,
-                    branch,
-                    expansion_capture.as_deref_mut(),
-                    proof_site,
-                    owning_source_index,
-                    depth + 1,
-                )?
-            } else {
-                advance_focused_execution_region(
-                    focused,
-                    enclosing_record,
-                    branch,
-                    expansion_capture.as_deref_mut(),
-                    proof_site,
-                    owning_source_index,
-                    depth + 1,
-                )?
-            };
-            let next = match next {
-                Ok(next) => next,
-                Err(decline) => return Ok(Err(decline)),
-            };
-            live[usize::from(!take_then)] = !next.is_at_function_exit();
-            advanced = next;
-        }
-        if live == [true, true] {
-            let joined = match ensuring {
-                Some(assertions) => {
-                    advanced.join_focused_execution_if_interface(record, assertions.clone())?
-                }
-                None => advanced
-                    .try_join_focused_execution_if(record)?
-                    .ok_or_else(|| {
-                        advanced
-                            .at_source_tactic(source_index)
-                            .attach_step_diagnostic(cases_arms_do_not_rejoin(ends_after_split(
-                                continuation,
-                            )))
-                    })?,
-            };
-            return Ok(Ok((joined, false)));
-        }
-        if must_rejoin {
-            return Err(if record.is_cases() {
-                ClickError::new("an arm of `cases ensuring` reached function exit before the join")
-                    .with_failed_tactic("cases")
-                    .with_proof_refusal(ProofRefusal::Tactic)
-            } else {
-                if_ensuring_arm_did_not_end()
-            });
-        }
-        let mut consumed_continuation = false;
-        if live != [false, false] {
-            // One arm is live. It is the else arm, still in
-            // focus, or the then arm, focused again where it
-            // stopped.
-            let focused = if live[0] {
-                advanced.focus_execution_if_arm(record, true)?
-            } else {
-                advanced
-            };
-            let continued = driven!(advance_focused_execution_region(
-                focused,
-                enclosing_record,
-                continuation,
-                expansion_capture.as_deref_mut(),
-                proof_site,
-                owning_source_index,
-                depth + 1,
-            ));
-            if !continued.is_at_function_exit() {
-                return decline_short_of_exit();
-            }
-            advanced = continued;
-            consumed_continuation = true;
-        }
-        return Ok(Ok((
-            advanced.join_focused_execution_if_terminal(record)?,
-            consumed_continuation,
-        )));
-    }
+
     let mut advanced = split;
-    let mut consumed_continuation = false;
     for (take_then, branch) in [(true, then_branch), (false, else_branch)] {
         let focused = advanced.focus_execution_if_arm(record, take_then)?;
         let next = if consumed_leading_steps {
@@ -2205,35 +2119,34 @@ fn advance_case_split_arms<'a>(
                 depth + 1,
             )?
         };
-        let mut next = match next {
+        let next = match next {
             Ok(next) => next,
             Err(decline) => return Ok(Err(decline)),
         };
-        // Only a `cases` continuation can run inside a surviving arm.
-        if !next.is_at_function_exit() && !matches!(continuation, InternalProofNode::Done) {
-            let continued = driven!(advance_focused_execution_region(
-                next,
-                enclosing_record,
-                continuation,
-                expansion_capture.as_deref_mut(),
-                proof_site,
-                owning_source_index,
-                depth + 1,
-            ));
-            next = continued;
-            consumed_continuation = true;
-        }
-        if !record.is_cases() {
-            next = driven!(finish_terminal_if_arm(next));
-        } else if !next.is_at_function_exit() {
-            return decline_short_of_exit();
-        }
-        advanced = next;
+        advanced = if ensuring.is_none() {
+            driven!(finish_terminal_if_arm(next))
+        } else {
+            if next.is_at_function_exit() {
+                return Err(if record.is_cases() {
+                    ClickError::new(
+                        "an arm of `cases ensuring` reached function exit before the join",
+                    )
+                    .with_failed_tactic("cases")
+                    .with_proof_refusal(ProofRefusal::Tactic)
+                } else {
+                    if_ensuring_arm_did_not_end()
+                });
+            }
+            next
+        };
     }
-    Ok(Ok((
-        advanced.join_focused_execution_if_terminal(record)?,
-        consumed_continuation,
-    )))
+
+    let joined = if let Some(assertions) = ensuring {
+        advanced.join_focused_execution_if_interface(record, assertions.to_vec())?
+    } else {
+        advanced.join_focused_execution_if_terminal(record)?
+    };
+    Ok(Ok(joined))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2346,34 +2259,35 @@ fn try_check_structural_function_proof_inner<'a>(
                     continue;
                 }
                 proof = proof.with_execution_tactic_index(*index)?;
-                if ensuring.is_some() || !matches!(continuation.as_ref(), InternalProofNode::Done) {
+                check_proposition_split_continuation(
+                    &proof,
+                    *source_index,
+                    ensuring.as_deref(),
+                    continuation,
+                    true,
+                )?;
+                if ensuring.is_some() {
                     proof = proof.prepare_entry_interface()?;
                 }
                 proof = proof.driver().prove_cases_disjunction(disjunction)?;
                 let (split, record) =
                     proof.split_focused_execution_disjunction(disjunction.clone())?;
-                let (joined, consumed_continuation) = driven!(advance_case_split_arms(
+                let joined = driven!(advance_case_split_arms(
                     split,
                     &record,
-                    ensuring,
+                    ensuring.as_deref(),
                     then_branch,
                     else_branch,
-                    continuation,
                     false,
                     None,
                     staged_expansion_capture.as_mut(),
                     proof_site.as_ref(),
                     owning_source_index,
-                    *source_index,
                     0,
                 ));
                 proof = joined;
                 saw_structure = true;
-                current = if consumed_continuation {
-                    &DONE_PROOF
-                } else {
-                    continuation
-                };
+                current = continuation;
             }
             InternalProofNode::Done => break,
             InternalProofNode::Linear {
@@ -2708,35 +2622,22 @@ fn try_check_structural_function_proof_inner<'a>(
                 } else {
                     proof.split_focused_execution_if(condition.clone())?
                 };
-                // What follows a proof `if` is checked once. Each arm is run
-                // once, without the continuation. Two arms that are both
-                // still live must rejoin, through `ensuring` or because they
-                // end at one program point in one state; if they cannot,
-                // that is an error, not a reason to run the continuation
-                // once per arm. When only one arm is live (the other reached
-                // function exit), the continuation belongs to that arm.
-                let (joined, consumed_continuation) = driven!(advance_case_split_arms(
+                let joined = driven!(advance_case_split_arms(
                     split,
                     &record,
-                    ensuring,
+                    ensuring.as_deref(),
                     then_branch,
                     else_branch,
-                    continuation,
                     consumed_leading_steps,
                     None,
                     staged_expansion_capture.as_mut(),
                     proof_site.as_ref(),
                     owning_source_index,
-                    *source_index,
                     0,
                 ));
                 proof = joined;
                 saw_structure = true;
-                current = if consumed_continuation {
-                    &DONE_PROOF
-                } else {
-                    continuation
-                };
+                current = continuation;
             }
         }
     }
@@ -2994,16 +2895,6 @@ pub(in crate::surface::proof) fn preservation_smart_step<'a>(
     }
 }
 
-/// An empty continuation that is not `Done`, which asks the function-region
-/// drivers to rejoin a split's arms where they end instead of running each
-/// to function exit.
-fn rejoin_here() -> InternalProofNode {
-    InternalProofNode::Linear {
-        tactics: Vec::new(),
-        continuation: Box::new(InternalProofNode::Done),
-    }
-}
-
 thread_local! {
     /// The continuation nodes the preservation proof under way has entered
     /// from a finished arm, by address, each with the program points paths
@@ -3054,6 +2945,42 @@ pub(in crate::surface::proof) fn with_preservation_continuation_record<R>(
     result
 }
 
+/// Runs the feasible arms of a terminal split to their separate loop boundaries.
+#[allow(clippy::too_many_arguments)]
+fn advance_terminal_preservation_arms<'a>(
+    mut proof: Proof<'a>,
+    arms: [&InternalProofNode; 2],
+    split_tactic: (usize, &'static str),
+    focus: impl Fn(&Proof<'a>, bool) -> Result<Option<Proof<'a>>, ClickError>,
+    mut expansion_capture: Option<&mut ExpansionCapture>,
+    proof_site: Option<&ProofSite>,
+    owning_source_index: usize,
+    claim_label: &str,
+    leaves: &mut Vec<Proof<'a>>,
+    refuted_case_paths: &mut Vec<(ExecutionProofState, ProofCertificate)>,
+    unfinished: &mut Vec<UnfinishedPreservationPath<'a>>,
+) -> Result<Proof<'a>, ClickError> {
+    for (value, arm) in [true, false].into_iter().zip(arms) {
+        let Some(focused) = focus(&proof, value)? else {
+            continue;
+        };
+        proof = advance_preservation_region(
+            focused,
+            arm,
+            &[],
+            expansion_capture.as_deref_mut(),
+            proof_site,
+            owning_source_index,
+            claim_label,
+            leaves,
+            refuted_case_paths,
+            unfinished,
+            Some(split_tactic),
+        )?;
+    }
+    Ok(proof)
+}
+
 /// Drives one preservation program region on the typed boundary `Proof`.
 /// `pending` is the stack of continuation nodes still owed to the current
 /// path, innermost first. A proof-level split without `ensuring` keeps its
@@ -3089,6 +3016,11 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                         .clone()
                         .at_source_tactic(site)
                         .attach_step_diagnostic(terminal_if_continuation_error())
+                } else if let Decline::TerminalCasesContinuation(site) = reason {
+                    proof
+                        .clone()
+                        .at_source_tactic(site)
+                        .attach_step_diagnostic(terminal_cases_continuation_error())
                 } else if let Decline::TerminalMatchContinuation(site) = reason {
                     proof
                         .clone()
@@ -3333,6 +3265,9 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                                     Err(Decline::TerminalIfContinuation(site)) => proof.clone()
                                         .at_source_tactic(site)
                                         .attach_step_diagnostic(terminal_if_continuation_error()),
+                                    Err(Decline::TerminalCasesContinuation(site)) => proof.clone()
+                                        .at_source_tactic(site)
+                                        .attach_step_diagnostic(terminal_cases_continuation_error()),
                                     Err(Decline::TerminalMatchContinuation(site)) => proof.clone()
                                         .at_source_tactic(site)
                                         .attach_step_diagnostic(terminal_match_continuation_error()),
@@ -3448,24 +3383,42 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                 then_branch,
                 else_branch,
                 continuation,
+            }
+            | InternalProofNode::Cases {
+                index,
+                source_index,
+                disjunction: condition,
+                ensuring,
+                then_branch,
+                else_branch,
+                continuation,
             } => {
+                let disjunction = matches!(node, InternalProofNode::Cases { .. });
+                let tactic = if disjunction { "cases" } else { "if" };
                 proof = proof
                     .with_execution_tactic_index(*index)?
-                    // The split's trace and refusals name the `if` itself, so
-                    // `--trace-to` a line in one arm finds that arm.
                     .at_source_tactic(*source_index);
-                // With an interface the cases rejoin inside the body, as the
-                // arms of a `branch` do, and what follows the `if` is checked
-                // once on the one path that leaves it.
                 if ensuring.is_some() {
-                    let alone = InternalProofNode::If {
-                        index: *index,
-                        source_index: *source_index,
-                        condition: condition.clone(),
-                        ensuring: ensuring.clone(),
-                        then_branch: then_branch.clone(),
-                        else_branch: else_branch.clone(),
-                        continuation: Box::new(InternalProofNode::Done),
+                    let alone = if disjunction {
+                        InternalProofNode::Cases {
+                            index: *index,
+                            source_index: *source_index,
+                            disjunction: condition.clone(),
+                            ensuring: ensuring.clone(),
+                            then_branch: then_branch.clone(),
+                            else_branch: else_branch.clone(),
+                            continuation: Box::new(InternalProofNode::Done),
+                        }
+                    } else {
+                        InternalProofNode::If {
+                            index: *index,
+                            source_index: *source_index,
+                            condition: condition.clone(),
+                            ensuring: ensuring.clone(),
+                            then_branch: then_branch.clone(),
+                            else_branch: else_branch.clone(),
+                            continuation: Box::new(InternalProofNode::Done),
+                        }
                     };
                     let Ok(joined) = advance_focused_execution_region(
                         proof,
@@ -3478,44 +3431,47 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                     )?
                     else {
                         return Err(ClickError::new(format!(
-                            "`{claim_label}` tactic {index}: proof `if` did not rejoin as a checked preservation operation"
+                            "`{claim_label}` tactic {index}: proof `{tactic}` did not rejoin as a checked preservation operation"
                         )));
                     };
                     proof = joined;
+                    if disjunction {
+                        crate::surface::proof::note_preservation_cases_rejoined(*index);
+                    }
                     node = continuation;
-                    last_tactic = Some((*index, "if"));
+                    last_tactic = Some((*index, tactic));
                     continue;
                 }
-                // An expanded C branch is the checked execution split it spells,
-                // exactly as in a function body: a decided branch keeps its
-                // infeasible arm empty, and reading that as a logical case split
-                // would run the continuation on the refuted C arm.
-                if let Some((then_steps, else_steps)) =
-                    expanded_execution_if_steps(then_branch, else_branch)
+                let driver = proof.driver();
+                // The expanded C branch keeps its infeasible arm empty.
+                // Only proof `if` can spell this checked C split.
+                if !disjunction
+                    && let Some((then_steps, else_steps)) =
+                        expanded_execution_if_steps(then_branch, else_branch)
                     && proof.frontier_is_execution_branch(condition)?
                 {
-                    let advanced = proof.driver().apply_expanded_execution_if(
-                        condition,
-                        &then_steps,
-                        &else_steps,
-                    )?;
-                    proof = advanced;
+                    proof =
+                        driver.apply_expanded_execution_if(condition, &then_steps, &else_steps)?;
                     node = continuation;
-                    last_tactic = Some((*index, "if"));
+                    last_tactic = Some((*index, tactic));
                     continue;
                 }
-                check_if_continuation(&proof, *source_index, ensuring.as_deref(), continuation)?;
-                let (split, ids) = proof.split_preservation_case(condition, *index)?;
-                let mut advanced = split;
-                for (value, arm) in [(true, then_branch), (false, else_branch)] {
-                    let Some(id) = ids[usize::from(!value)] else {
-                        continue;
-                    };
-                    let focused = advanced.focus_branch(id)?;
-                    advanced = advance_preservation_region(
-                        focused,
-                        arm,
-                        &[],
+                check_proposition_split_continuation(
+                    &proof,
+                    *source_index,
+                    None,
+                    continuation,
+                    disjunction,
+                )?;
+                if disjunction {
+                    let prepared = driver.prove_cases_disjunction(condition)?;
+                    let (split, record) = prepared
+                        .split_preservation_disjunction(condition.clone(), *source_index)?;
+                    advance_terminal_preservation_arms(
+                        split,
+                        [then_branch, else_branch],
+                        (*index, tactic),
+                        |proof, value| proof.focus_execution_if_arm(&record, value).map(Some),
                         expansion_capture.as_deref_mut(),
                         proof_site,
                         owning_source_index,
@@ -3523,50 +3479,27 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                         leaves,
                         refuted_case_paths,
                         unfinished,
-                        Some((*index, "if")),
-                    )?;
+                    )
+                } else {
+                    let (split, ids) = proof.split_preservation_case(condition, *index)?;
+                    advance_terminal_preservation_arms(
+                        split,
+                        [then_branch, else_branch],
+                        (*index, tactic),
+                        |proof, value| {
+                            ids[usize::from(!value)]
+                                .map(|id| proof.focus_branch(id))
+                                .transpose()
+                        },
+                        expansion_capture.as_deref_mut(),
+                        proof_site,
+                        owning_source_index,
+                        claim_label,
+                        leaves,
+                        refuted_case_paths,
+                        unfinished,
+                    )
                 }
-                Ok(advanced)
-            }
-            InternalProofNode::Cases {
-                index,
-                source_index,
-                disjunction,
-                ensuring,
-                then_branch,
-                else_branch,
-                continuation,
-            } => {
-                proof = proof.with_execution_tactic_index(*index)?;
-                // A loop body's `cases` tries to rejoin where its arms end.
-                let alone = InternalProofNode::Cases {
-                    index: *index,
-                    source_index: *source_index,
-                    disjunction: disjunction.clone(),
-                    ensuring: ensuring.clone(),
-                    then_branch: then_branch.clone(),
-                    else_branch: else_branch.clone(),
-                    continuation: Box::new(rejoin_here()),
-                };
-                let Ok(joined) = advance_focused_execution_region(
-                    proof,
-                    None,
-                    &alone,
-                    expansion_capture.as_deref_mut(),
-                    proof_site,
-                    owning_source_index,
-                    0,
-                )?
-                else {
-                    return Err(ClickError::new(format!(
-                        "`{claim_label}` tactic {index}: the arms of this `cases` in a loop body do not rejoin; in a `maintain` proof each arm must end at the same program point in the same state"
-                    )));
-                };
-                proof = joined;
-                crate::surface::proof::note_preservation_cases_rejoined(*index);
-                node = continuation;
-                last_tactic = Some((*index, "cases"));
-                continue;
             }
             InternalProofNode::Branch {
                 index,
@@ -4697,7 +4630,14 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                 }
                 let owner = proof.clone();
                 let mut proof_at_cases = proof.with_execution_tactic_index(*index)?;
-                if ensuring.is_some() || !matches!(continuation.as_ref(), InternalProofNode::Done) {
+                check_proposition_split_continuation(
+                    &proof_at_cases,
+                    *source_index,
+                    ensuring.as_deref(),
+                    continuation,
+                    true,
+                )?;
+                if ensuring.is_some() {
                     proof_at_cases = proof_at_cases.prepare_entry_interface()?;
                 }
                 proof_at_cases = proof_at_cases
@@ -4705,25 +4645,20 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                     .prove_cases_disjunction(disjunction)?;
                 let (split, record) =
                     proof_at_cases.split_focused_execution_disjunction(disjunction.clone())?;
-                let (joined, consumed_continuation) = driven!(advance_case_split_arms(
+                let joined = driven!(advance_case_split_arms(
                     split,
                     &record,
-                    ensuring,
+                    ensuring.as_deref(),
                     then_branch,
                     else_branch,
-                    continuation,
                     false,
                     enclosing_record,
                     expansion_capture.as_deref_mut(),
                     proof_site,
                     owning_source_index,
-                    *source_index,
                     depth,
                 ));
                 proof = joined.restore_execution_tactic_attribution(&owner)?;
-                if consumed_continuation {
-                    return join_terminal_execution_cases(proof, &mut terminal_cases);
-                }
                 region = continuation;
                 branch_continuation = None;
                 continue;
@@ -4905,11 +4840,6 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                         depth,
                     ));
                     if let Some(joined) = refuted {
-                        let joined = if must_rejoin {
-                            joined
-                        } else {
-                            driven!(finish_terminal_if_arm(joined))
-                        };
                         proof = joined.restore_execution_tactic_attribution(&owner)?;
                         region = continuation;
                         branch_continuation = None;
@@ -5911,6 +5841,7 @@ pub(in crate::surface::proof) fn introduce_proof_case_assumption(
                 .presentation
                 .case_assumptions
                 .push(CaseAssumption {
+                    disjunction_arm: None,
                     tactic_index,
                     condition: condition.clone(),
                     value,
@@ -5925,6 +5856,7 @@ pub(in crate::surface::proof) fn introduce_proof_case_assumption(
             .presentation
             .case_assumptions
             .push(CaseAssumption {
+                disjunction_arm: None,
                 tactic_index,
                 condition: condition.clone(),
                 value,
@@ -5977,6 +5909,7 @@ pub(in crate::surface::proof) fn introduce_proof_case_assumption(
         .presentation
         .case_assumptions
         .push(CaseAssumption {
+            disjunction_arm: None,
             tactic_index,
             condition: condition.clone(),
             value,

@@ -4040,6 +4040,7 @@ impl CheckedProofCaseJoin {
 
     /// Checks that `arms` rejoin in one state, and that `successor_facts`
     /// adds to the partition's root facts only what every arm established.
+    #[cfg(test)]
     fn check(
         parent: &ExecutionProofCore,
         arms: &[(&ExecutionProofCore, &PureFactStore)],
@@ -4252,6 +4253,7 @@ impl CheckedProofCaseJoin {
     /// Whether any arm did more than reason: it advanced the C program or
     /// changed the state. When no arm did, the joined state is the split
     /// state and the frontier is where the split found it.
+    #[cfg(test)]
     pub(crate) fn arms_changed_execution(&self) -> bool {
         self.arms.iter().any(|arm| {
             arm.events.iter().any(|event| match event {
@@ -9632,6 +9634,7 @@ impl ExecutionProofCore {
     /// what every live arm established) and whether any arm advanced the C
     /// program or changed the state. `arms` has one entry per case of the
     /// partition, `None` for an excluded one.
+    #[cfg(test)]
     pub(crate) fn record_proof_case_join(
         &mut self,
         parent: &ExecutionProofCore,

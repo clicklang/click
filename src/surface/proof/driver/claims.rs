@@ -684,6 +684,9 @@ fn checked_driver_refusal(
     if matches!(decline, Decline::TerminalIfContinuation(_)) {
         return super::checked_drivers::terminal_if_continuation_error();
     }
+    if matches!(decline, Decline::TerminalCasesContinuation(_)) {
+        return super::checked_drivers::terminal_cases_continuation_error();
+    }
     if matches!(decline, Decline::TerminalMatchContinuation(_)) {
         return super::checked_drivers::terminal_match_continuation_error();
     }
@@ -1305,10 +1308,10 @@ fn entry_type_resource_split(
 /// exit it closes what is still open, as the implicit closer does. A script
 /// that ends in `match`, `outcomes`, `both` or structural induction ends in
 /// its arms, each with its own implicit closer, so nothing is appended after
-/// it. After a proof `if` or `cases` the tail is appended: before execution
-/// it runs the C the split left, and after execution, where the split forks
-/// the returned paths, it is the closer each forked path runs. Returns
-/// whether the tail was appended.
+/// it. A bare proof `if` or `cases` runs the remaining C separately in
+/// each arm, and the appended implicit closer closes each returned path.
+/// A split with an interface can instead run the tail after the join.
+/// Returns whether the tail was appended.
 pub(super) fn with_implicit_tail(tactics: &[ProofTactic]) -> (Vec<ProofTactic>, bool) {
     let mut tactics = tactics.to_vec();
     let ends_linearly = !matches!(
@@ -4039,6 +4042,7 @@ pub(super) fn finish_ordered_proof<'a>(
                 through_single_arm_matches(&retained_surface.steps).last(),
                 Some(
                     ProofStep::If { .. }
+                        | ProofStep::Cases { ensuring: None, .. }
                         | ProofStep::Match { .. }
                         | ProofStep::CallOutcomes { .. }
                         | ProofStep::Open { .. }

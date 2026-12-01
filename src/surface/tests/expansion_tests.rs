@@ -29288,7 +29288,9 @@ fn if_and_cases_close_refuted_arms_before_c_executes() {
     let sources = [("id.c", "int32 id(int32 x) { return x; }")];
     for split in [
         format!("if r.model == Tag::A ensuring {{}} then {refutation} else {{ }}"),
-        format!("cases {{ r.model == Tag::A => {refutation}, not (r.model == Tag::A) => {{ }}, }}"),
+        format!(
+            "cases ensuring {{}} {{ r.model == Tag::A => {refutation}, not (r.model == Tag::A) => {{ }}, }}"
+        ),
     ] {
         let source = source.replace("SPLIT", &split);
         let expanded = expand_function_proof_source(&source, &sources, "id")
@@ -29299,6 +29301,19 @@ fn if_and_cases_close_refuted_arms_before_c_executes() {
         let reachable = expanded.replace("requires tag_code(r.model) != 0;", "");
         assert!(without_implicit_solve(|| verify_c_sources(&reachable, &sources)).is_err());
     }
+    let terminal = source.replace(
+        r#"SPLIT
+            have r.model != Tag::A by close();
+            step();
+            close();"#,
+        &format!(
+            "cases {{ r.model == Tag::A => {refutation}, not (r.model == Tag::A) => {{ }}, }}"
+        ),
+    );
+    let expanded = expand_function_proof_source(&terminal, &sources, "id")
+        .unwrap_or_else(|error| panic!("{}\n{terminal}", error.report()));
+    without_implicit_solve(|| verify_c_sources(&expanded, &sources))
+        .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
 }
 
 #[test]

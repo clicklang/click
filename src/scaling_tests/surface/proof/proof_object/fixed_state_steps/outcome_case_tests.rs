@@ -34,6 +34,7 @@ fn nested_case_partition_reuses_decisions_without_relowering_or_forking() {
         // proof case is joined. Lookup must not depend on history order.
         for condition in conditions.iter().rev() {
             decisions.push(ExecutionBranchDecision {
+                disjunction_arm: None,
                 fingerprint: std::sync::OnceLock::new(),
                 condition: condition.clone(),
                 value: false,
@@ -92,12 +93,14 @@ fn branch_decision_lookup_does_not_scan_history_and_refuses_conflicts() {
     for size in [8, 32, 128, 512] {
         let mut decisions = ExecutionBranchDecisions::default();
         decisions.push(ExecutionBranchDecision {
+            disjunction_arm: None,
             fingerprint: std::sync::OnceLock::new(),
             condition: selected.clone(),
             value: false,
         });
         for index in 0..size {
             decisions.push(ExecutionBranchDecision {
+                disjunction_arm: None,
                 fingerprint: std::sync::OnceLock::new(),
                 condition: SyntaxProposition::PredicateCall {
                     name: format!("unrelated_{index}"),
@@ -118,6 +121,7 @@ fn branch_decision_lookup_does_not_scan_history_and_refuses_conflicts() {
         }
         previous_work = Some(work);
         decisions.push(ExecutionBranchDecision {
+            disjunction_arm: None,
             fingerprint: std::sync::OnceLock::new(),
             condition: selected.clone(),
             value: true,

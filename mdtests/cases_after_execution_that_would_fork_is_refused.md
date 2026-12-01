@@ -1,6 +1,7 @@
-# A `cases` after execution that would fork is refused
+# Bare `cases` after return refuses a written continuation
 
-When no disjunct is decided on an outcome path, a `cases` after execution forks that path, and its arms do not rejoin. Tactics written after it would then be checked once per arm, so the `cases` is refused.
+The same finishing rule applies at function exit, even when the current
+facts already decide which arm runs.
 
 ```c filename=cases_after_execution_that_would_fork_is_refused.c
 int32 f(int32 x) {
@@ -12,7 +13,7 @@ int32 f(int32 x) {
 verifying "cases_after_execution_that_would_fork_is_refused.c";
 
 int32 f(int32 x) {
-    requires x == 1 or x == 2;
+    requires x == 1;
     ensures result >= 1;
 } by {
     step_until(function.exit);
@@ -25,5 +26,5 @@ int32 f(int32 x) {
 ```
 
 ```expect
-fail: the arms of this `cases` after execution do not rejoin
+fail: a proof `cases` without `ensuring` finishes its proof in each arm
 ```

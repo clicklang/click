@@ -48,6 +48,9 @@ pub(super) struct ProofMatchArmCase {
 
 #[derive(Clone)]
 pub(super) struct CaseAssumption {
+    /// The split's disjunction and whether this is its left arm, separate
+    /// from the individual proposition assumed by this path.
+    pub(super) disjunction_arm: Option<Arc<(SyntaxProposition, bool)>>,
     pub(super) tactic_index: usize,
     pub(super) condition: SyntaxProposition,
     pub(super) value: bool,
@@ -741,6 +744,31 @@ fn append_surface_step_to_leaves_ref(steps: &mut Vec<ProofStep>, step: &ProofSte
         }
         append_surface_step_to_certificate(then_proof, step);
         append_surface_step_to_certificate(else_proof, step);
+    } else if let Some(ProofStep::Cases {
+        disjunction,
+        ensuring: None,
+        left_proof,
+        right_proof,
+    }) = steps.last_mut()
+    {
+        if let ProofStep::Cases {
+            disjunction: selected,
+            ensuring: None,
+            left_proof: selected_left,
+            right_proof: selected_right,
+        } = step
+            && selected == disjunction
+        {
+            for next in selected_left.steps() {
+                append_surface_step_to_certificate(left_proof, next);
+            }
+            for next in selected_right.steps() {
+                append_surface_step_to_certificate(right_proof, next);
+            }
+            return;
+        }
+        append_surface_step_to_certificate(left_proof, step);
+        append_surface_step_to_certificate(right_proof, step);
     } else if let Some(ProofStep::CallOutcomes {
         returned_proof,
         threw_proof,
@@ -976,6 +1004,15 @@ pub(super) fn append_surface_tactics_by_leaf(
         {
             append_certificate(then_proof, path_steps, next_path, open_scope);
             append_certificate(else_proof, path_steps, next_path, open_scope);
+        } else if let Some(ProofStep::Cases {
+            ensuring: None,
+            left_proof,
+            right_proof,
+            ..
+        }) = steps.last_mut()
+        {
+            append_certificate(left_proof, path_steps, next_path, open_scope);
+            append_certificate(right_proof, path_steps, next_path, open_scope);
         } else if let Some(ProofStep::CallOutcomes {
             returned_proof,
             threw_proof,
@@ -1073,6 +1110,12 @@ pub(super) fn append_surface_steps_at_step_branch_path(
                 else_proof,
                 ..
             }) => (then_proof, else_proof),
+            Some(ProofStep::Cases {
+                ensuring: None,
+                left_proof,
+                right_proof,
+                ..
+            }) => (left_proof, right_proof),
             Some(ProofStep::CallOutcomes {
                 returned_proof,
                 threw_proof,
@@ -1090,7 +1133,11 @@ pub(super) fn append_surface_steps_at_step_branch_path(
     }
     if matches!(
         current.last(),
-        Some(ProofStep::If { .. } | ProofStep::CallOutcomes { .. })
+        Some(
+            ProofStep::If { .. }
+                | ProofStep::Cases { ensuring: None, .. }
+                | ProofStep::CallOutcomes { .. }
+        )
     ) {
         return Err("execution path stops before its surface branch leaf".to_string());
     }
@@ -1111,7 +1158,12 @@ pub(super) fn append_surface_steps_in_order(steps: &mut Vec<ProofStep>, suffix: 
         if attach_deferred_open_tail(steps, &step, Some(frontier_prefix_len)) {
             frontier_prefix_len = steps.len();
         } else if ends_in_terminal_match(steps)
-            || matches!(steps.last(), Some(ProofStep::If { ensuring: None, .. }))
+            || matches!(
+                steps.last(),
+                Some(
+                    ProofStep::If { ensuring: None, .. } | ProofStep::Cases { ensuring: None, .. }
+                )
+            )
         {
             append_surface_step_to_leaves_ref(steps, &step);
         } else {

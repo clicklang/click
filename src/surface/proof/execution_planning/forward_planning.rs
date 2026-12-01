@@ -618,6 +618,7 @@ fn split_execution_proof_branch_contexts(
                 case_path: {
                     let mut case_path = context.case_path.clone();
                     case_path.push(ProofCaseChoice {
+                        disjunction: false,
                         condition: surface_program_condition(
                             condition,
                             &context.state,

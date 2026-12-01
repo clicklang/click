@@ -1,8 +1,7 @@
-# `cases` in a loop body rejoins
+# Explicit `cases` rejoins inside a loop body
 
-In a loop's `maintain` proof the arms of `cases` rejoin where they end, as a
-straight-line proof `if` does there, and the proof continues once with the
-facts every arm proved.
+Each arm of `cases ensuring` proves the same bound. The `maintain` proof
+continues once using it.
 
 ```c filename=cases_in_a_loop_body_rejoins.c
 int32 count_once(int32 flag) {
@@ -29,10 +28,11 @@ int32 count_once(int32 flag) {
         maintain by {
             step();
             have i == 0 or i == 1;
-            cases {
-                i == 0 => { have i <= 1; }
-                i == 1 => { have i <= 1; }
+            cases ensuring { fact i >= 0; fact i <= 1; } {
+                i == 0 => { have i >= 0; have i <= 1; }
+                i == 1 => { have i >= 0; have i <= 1; }
             }
+            have i <= 1 by close();
         }
     }
     step();

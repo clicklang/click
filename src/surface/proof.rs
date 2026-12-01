@@ -672,6 +672,7 @@ mod certificate_tests {
             vec![
                 PathCertificate {
                     case_path: vec![ProofCaseChoice {
+                        disjunction: false,
                         condition: condition.clone(),
                         value: true,
                         match_arm: None,
@@ -681,6 +682,7 @@ mod certificate_tests {
                 },
                 PathCertificate {
                     case_path: vec![ProofCaseChoice {
+                        disjunction: false,
                         condition: condition.clone(),
                         value: false,
                         match_arm: None,
@@ -734,6 +736,7 @@ mod certificate_tests {
             vec![
                 PathCertificate {
                     case_path: vec![ProofCaseChoice {
+                        disjunction: false,
                         condition,
                         value: true,
                         match_arm: None,
@@ -743,6 +746,7 @@ mod certificate_tests {
                 },
                 PathCertificate {
                     case_path: vec![ProofCaseChoice {
+                        disjunction: false,
                         condition: other,
                         value: false,
                         match_arm: None,
@@ -1394,7 +1398,7 @@ fn build_cases_node(
         // The earlier arms split again inside this arm and rejoin there
         // when the outer split's arms do; arms that finish the proof finish
         // it on their own as before.
-        let mut inner = build_cases_node(
+        build_cases_node(
             earlier,
             ensuring,
             index + 1,
@@ -1403,14 +1407,7 @@ fn build_cases_node(
                 + earlier.len(),
             written_source_index,
             arms_source_start,
-        )?;
-        if let InternalProofNode::Cases { continuation, .. } = &mut inner {
-            **continuation = InternalProofNode::Linear {
-                tactics: Vec::new(),
-                continuation: Box::new(InternalProofNode::Done),
-            };
-        }
-        inner
+        )?
     };
     Ok(InternalProofNode::Cases {
         index,

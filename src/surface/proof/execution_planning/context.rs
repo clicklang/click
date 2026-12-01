@@ -176,11 +176,27 @@ pub(in crate::surface::proof) struct PlanningExecutionContext {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::surface::proof) struct ProofCaseChoice {
+    pub(in crate::surface::proof) disjunction: bool,
     pub(in crate::surface::proof) condition: SyntaxProposition,
     pub(in crate::surface::proof) value: bool,
     /// Set when the case is one arm of a proof `match`. Merging then groups
     /// the paths by arm and rebuilds the `match` instead of an `if`.
     pub(in crate::surface::proof) match_arm: Option<ProofMatchArmCase>,
+}
+
+impl From<&CaseAssumption> for ProofCaseChoice {
+    fn from(assumption: &CaseAssumption) -> Self {
+        let (condition, value) = assumption.disjunction_arm.as_deref().map_or(
+            (&assumption.condition, assumption.value),
+            |(condition, value)| (condition, *value),
+        );
+        Self {
+            disjunction: assumption.disjunction_arm.is_some(),
+            condition: condition.clone(),
+            value,
+            match_arm: assumption.match_arm.clone(),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -301,6 +317,7 @@ fn merge_path_aligned_certificates_with_match_policy(
 
         let choice = &paths[0].choices()[0];
         let condition = choice.condition.clone();
+        let disjunction = choice.disjunction;
         let match_header = choice.match_arm.as_ref().map(|case| case.source.clone());
         crate::instrumentation::record_deterministic_work(paths.len());
         if let Some(header) = &match_header {
@@ -315,7 +332,9 @@ fn merge_path_aligned_certificates_with_match_policy(
                 )));
             }
         } else if paths.iter().any(|path| {
-            path.choices()[0].condition != condition || path.choices()[0].match_arm.is_some()
+            path.choices()[0].condition != condition
+                || path.choices()[0].disjunction != disjunction
+                || path.choices()[0].match_arm.is_some()
         }) {
             return Err(ClickError::new(format!(
                 "`{claim_label}` path-aligned certificates have incompatible next branch conditions"
@@ -418,12 +437,16 @@ fn merge_path_aligned_certificates_with_match_policy(
                     describe_click_proposition(&condition)
                 )));
             }
-            prefix.push(ProofStep::If {
-                condition,
-                ensuring: None,
-                then_proof: Box::new(merge(claim_label, then_paths, retain_common_match_cases)?),
-                else_proof: Box::new(merge(claim_label, else_paths, retain_common_match_cases)?),
-            });
+            let split = if disjunction {
+                ProofCaseCondition::Cases(condition)
+            } else {
+                ProofCaseCondition::If(condition)
+            };
+            prefix.push(split.step(
+                None,
+                merge(claim_label, then_paths, retain_common_match_cases)?,
+                merge(claim_label, else_paths, retain_common_match_cases)?,
+            ));
         }
         // Every prefix came from a checked certificate and every new control
         // node contains checked children. Revalidating their whole subtrees
@@ -485,6 +508,7 @@ pub(in crate::surface::proof) fn certificate_leaf_for_case_path(
                     // disagrees with its validation path.
                     let matched_case = case_path.get(*next_case).filter(|choice| {
                         choice.match_arm.is_none()
+                            && !choice.disjunction
                             && super::super::proof_object::same_branch_condition(
                                 &choice.condition,
                                 &proof_if.condition,
@@ -507,6 +531,26 @@ pub(in crate::surface::proof) fn certificate_leaf_for_case_path(
                         } else {
                             &proof_if.else_tactics
                         },
+                        case_path,
+                        next_case,
+                        selected,
+                        offsets,
+                    )?;
+                }
+                ProofTactic::Cases(cases) if cases.ensuring.is_none() => {
+                    let (condition, left, right) = cases.binary();
+                    let Some(choice) = case_path
+                        .get(*next_case)
+                        .filter(|choice| choice.disjunction && choice.condition == condition)
+                    else {
+                        selected.push(tactic.clone());
+                        continue;
+                    };
+                    offsets.push(selected.len());
+                    *next_case += 1;
+                    select(
+                        claim_label,
+                        if choice.value { &left } else { &right },
                         case_path,
                         next_case,
                         selected,
@@ -1195,6 +1239,7 @@ mod tests {
                     tactics.push(ProofTactic::Mark(format!("prefix-{low}-{high}")));
                     offsets.push(tactics.len());
                     case_path.push(ProofCaseChoice {
+                        disjunction: false,
                         condition: SyntaxProposition::Comparison {
                             left: SyntaxTerm::Binding("k".into()),
                             operator: ComparisonOperator::LessThan,

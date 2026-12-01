@@ -1,6 +1,7 @@
-# The arms of `cases` that do not rejoin are refused
+# Bare `cases` refuses a written continuation
 
-When anything follows `cases`, written tactics or the implicit tail that ends the proof, its live arms must end at the same program point in the same state. Here one arm steps a statement and the other does not, so what follows would have two states to check from, and the `cases` is refused rather than running the implicit tail once per arm.
+The arms both stop before the first C statement. A proof with a shared
+continuation must request a join with `ensuring`.
 
 ```c filename=cases_arms_that_do_not_rejoin_are_refused.c
 int32 f(int32 x) {
@@ -19,12 +20,13 @@ int32 f(int32 x) {
     ensures result == 1;
 } by {
     cases {
-        x == 1 => { step(); }
+        x == 1 => { }
         x == 2 => { }
     }
+    step();
 }
 ```
 
 ```expect
-fail: the arms of this `cases` do not rejoin: nothing is written after the `cases`, but the implicit tail that ends the proof follows it
+fail: a proof `cases` without `ensuring` finishes its proof in each arm
 ```
