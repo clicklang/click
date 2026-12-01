@@ -1657,12 +1657,23 @@ enum ConditionDecisionKey {
 
 impl ConditionDecisionKey {
     fn from_written(condition: &OldConditionTerm) -> Self {
-        let view = BooleanOperandView::Native(condition);
-        if let Some(comparison) = AtomicConditionKey::machine_predicate(view) {
-            Self::Comparison(std::sync::Arc::new(comparison))
-        } else {
-            Self::Written(condition.clone())
-        }
+        Self::from_comparison(BooleanOperandView::Native(condition))
+            .unwrap_or_else(|| Self::Written(condition.clone()))
+    }
+
+    fn from_comparison(view: BooleanOperandView<'_>) -> Option<Self> {
+        let view = match view {
+            BooleanOperandView::Shared(root) => root
+                .cached_condition_output()
+                .map_or(view, BooleanOperandView::Native),
+            BooleanOperandView::Native(_) => view,
+        };
+        let (format, relation, operands) = view.comparison()?;
+        let comparison = AtomicConditionKey::MachinePredicate(
+            BitvectorComparisonOp::Compare(format, relation),
+            Box::new(operands.map(|operand| operand.written_predicate_operand().into_owned())),
+        );
+        Some(Self::Comparison(std::sync::Arc::new(comparison)))
     }
 }
 
@@ -1721,12 +1732,16 @@ impl Drop for ConditionDecisionGuard {
 
 #[test]
 fn condition_decision_cycle_guard_allows_promotion_but_blocks_reentry() {
+    use std::hash::BuildHasher;
+
     let narrow = StoredConditionTerm::machine_compare(
         MachineIntegerType::UInt8,
         CompareRelation::LessEqual,
         OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 48),
         OldMachineTerm::Variable(Variable(982899)),
     );
+    let retained_key = ConditionDecisionKey::from_comparison(narrow.producer_view()).unwrap();
+    assert!(narrow.root().unwrap().cached_condition_output().is_none());
     let narrow = narrow.old_form();
     let wide = crate::kernel::machine_integer::comparison::narrow_fact_widening(narrow)
         .expect("narrow comparison");
@@ -1737,8 +1752,12 @@ fn condition_decision_cycle_guard_allows_promotion_but_blocks_reentry() {
         narrow_key == wide_key,
         "both spellings share the decision memo"
     );
-    use std::hash::BuildHasher;
+    assert!(
+        retained_key == narrow_key,
+        "the stored spelling shares the memo"
+    );
     let hashes = std::hash::RandomState::new();
+    assert_eq!(hashes.hash_one(&retained_key), hashes.hash_one(&narrow_key));
     assert_eq!(hashes.hash_one(&narrow_key), hashes.hash_one(&wide_key));
     let outer = ConditionDecisionGuard::enter(narrow).unwrap();
     let promoted = ConditionDecisionGuard::enter(&wide).unwrap();
