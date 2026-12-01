@@ -984,16 +984,21 @@ thread handles. Bool and floating result arms in
 `evaluate_spec_expression_paths_with_algebraic_bindings_one_in` still require
 a written bitvector result for a symbolic match.
 
-Step 17 uses the shared Boolean call-argument interface for mixed-sort call
-assembly. A pure word call can retain its ordered operands when their own
-formats are known. A bare word without a signature has no argument format to
-recover. A mixed machine result takes individually typed call slots. An
-imported `SharedPureApplication` must supply its exact written machine
-output in constant time, including the first borrow. Step 18 now substitutes
-the application slots directly. Its bound-variable collector in `reasoning/substitution.rs` and its alpha key
-in `proof/fact_keys.rs` still call `SharedPureApplication::native_call()` for
-`OldMachineTerm::PureApplicationCount`. Both need the written argument slots.
-`MachineLeaf::Application` also borrows the native call for machine output.
+Step 17 uses the shared Boolean argument interface for mixed-sort Click calls.
+Pure machine calls retain the written formats of arithmetic operands, thread
+handle producers and slice counts. For a word-only call with an unsized
+argument, storage exposes the name and ordered written slots through
+`StoredMachineTerm::operand_view().word_call()`. A bare variable or a
+selected read keeps its original spelling and takes no type from the result.
+
+Step 18 substitutes the application slots directly. Its
+[scope and alpha-key change](https://github.com/clicklang/click/pull/4968)
+moves the count's remaining bound-variable and alpha-key readers to those
+slots. The mixed call's own `MachineLeaf::Application` still borrows
+`SharedPureApplication::native_call()` for explicit machine output in constant
+time, including the first borrow. Word-only layout queries also have explicit
+written outputs, including `TypeParameterName::size_term` and the
+`ProgramExpression::Value` produced by Surface raising.
 
 ### Step 18 remaining written count reader
 
