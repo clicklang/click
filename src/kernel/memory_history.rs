@@ -6556,8 +6556,7 @@ fn transport_framed_atomic_pointer_value(
                 // The supplied endpoint names this observation. Check its one
                 // immediate frame; discovering an older version would be a hidden
                 // history search even if a previous query happened to cache it.
-                let after = after.shared_memory().clone();
-                let mut target = Address::loaded_value(&after, &read.defining_address);
+                let mut target = Address::loaded_value_at(after, &read.defining_address);
                 target.set_offset(pointer.offset.clone());
                 return assumptions
                     .is_some_and(|(context, _)| {
