@@ -2425,7 +2425,7 @@ fn collect_stored_condition_memory_load_keys(
     keys: &mut BTreeSet<(AddressBase, u64)>,
 ) {
     if let Some(KernelTermNode::BoolCompare {
-        format: MachineIntegerType::Int32,
+        format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
         relation,
         arguments,
     }) = condition.root().map(KernelTerm::node)

@@ -203,7 +203,22 @@ impl StoredConditionTerm {
                 relation.holds(a, b)
             });
         }
-        if format == MachineIntegerType::Int32 && relation != CompareRelation::Equal {
+        if relation != CompareRelation::Equal {
+            // The unsigned mask rule observes the written right operand above.
+            // Keep a remaining unsigned order exactly as written.
+            if format == MachineIntegerType::UInt32 {
+                let operands = Self::machine_predicate_operands(
+                    format,
+                    [
+                        MachineOperandView::Old(&left),
+                        MachineOperandView::Old(&right),
+                    ],
+                );
+                return Self::from_root(KernelTerm::boolean_comparison_raw(
+                    format, relation, operands,
+                ))
+                .expect("machine comparison is Boolean");
+            }
             return Self::shared_machine_comparison(format, relation, left, right);
         }
         Self::from_native_input(OldConditionTerm::Compare {
