@@ -738,6 +738,10 @@ impl KernelTermImport {
             .iter()
             .map(|word| {
                 let format = match word {
+                    OldMachineTerm::SharedLeaf(leaf) => return Some(leaf.root().clone()),
+                    OldMachineTerm::PureApplicationCount(application) => {
+                        return Some(KernelTerm::application_count(application));
+                    }
                     OldMachineTerm::Constant { format, .. }
                     | OldMachineTerm::Unary { format, .. }
                     | OldMachineTerm::Binary { format, .. } => *format,
@@ -1057,9 +1061,18 @@ mod word_call_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
         let source = OldMachineTerm::Variable(Variable(1_006_321));
+        let handle = KernelTerm::thread_handle(ThreadHandleId(17));
+        let slice = SharedPureApplication::intern(
+            "slice".into(),
+            vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                source.clone(),
+            ))],
+        );
         let words = vec![
             OldMachineTerm::uint32_constant(5),
             OldMachineTerm::add(source.clone(), OldMachineTerm::constant(1)),
+            handle.retained_machine_leaf().unwrap(),
+            OldMachineTerm::PureApplicationCount(slice.clone()),
         ];
         let native = OldMachineTerm::PureFunctionApplication {
             name: "sample".into(),
@@ -1072,6 +1085,8 @@ mod word_call_tests {
         };
         assert_eq!(arguments[0].ty(), &KernelType::Program(ProgramType::UInt32));
         assert_eq!(arguments[1].ty(), &KernelType::Program(ProgramType::Int32));
+        assert_eq!(arguments[2], handle);
+        assert_eq!(arguments[3], KernelTerm::application_count(&slice));
         let mixed = KernelTerm::checked_call(root.ty().clone(), "sample".into(), arguments.clone());
         assert_ne!(mixed, root);
         assert_eq!(KernelTermExport::machine(&root).unwrap(), native);
