@@ -1,7 +1,6 @@
 use super::*;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
-use crate::kernel::{bits32_constant, constant_u32};
 use crate::kernel::{constant_u64, uint64_constant};
 
 impl PureFactContext {
