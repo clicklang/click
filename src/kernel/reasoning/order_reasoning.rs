@@ -560,18 +560,6 @@ pub(crate) fn signed_i64_bitvector_constant(value: i64) -> OldMachineTerm {
     OldMachineTerm::constant(value as i32 as u32)
 }
 
-#[cfg(test)]
-pub(in crate::kernel) fn instantiate_range_fold_step(
-    body: &OldMachineTerm,
-    accumulator: Variable,
-    accumulator_value: &OldMachineTerm,
-    item: Variable,
-    index: i32,
-) -> OldMachineTerm {
-    let body = substitute_bitvector_variable(body, item, &OldMachineTerm::constant(index as u32));
-    substitute_bitvector_variable(&body, accumulator, accumulator_value)
-}
-
 #[derive(Clone, Debug, Default)]
 pub(in crate::kernel) struct IntegerRangeFacts {
     pub(in crate::kernel) lower: Option<i64>,
