@@ -54,8 +54,8 @@
 
 use super::prelude::*;
 use crate::kernel::machine_integer::comparison::native_comparison_from_integer_operands;
+use crate::kernel::{BitvectorComparisonOp, MachineOperandView, OffsetTree, OffsetView};
 use crate::kernel::{CompareRelation, IntegerComparisonOperator as Op, WrittenPointerEquality};
-use crate::kernel::{OffsetTree, OffsetView};
 
 mod admitted;
 #[cfg(test)]
@@ -128,32 +128,73 @@ pub(in crate::kernel) struct MachineAtom(crate::kernel::SharedMachineIntegerTerm
 /// shared terms, so naming them attaches no spelling to an operand another
 /// check holds in shared form. A constant-size match on the condition;
 /// `None` for any other condition.
-pub(in crate::kernel) fn byte_product_offsets(
-    condition: &OldConditionTerm,
+fn byte_product_offsets(
+    operands: [crate::kernel::MachineOperandView<'_>; 2],
 ) -> Option<(
     crate::kernel::SharedMachineIntegerTerm,
     crate::kernel::SharedMachineIntegerTerm,
     i64,
 )> {
-    let OldConditionTerm::Overflows {
-        format: MachineIntegerType::Int32,
-        op: crate::kernel::OverflowOperation::Multiply,
-        left,
-        right,
-    } = condition
+    use crate::kernel::machine_integer::{Operation, representation};
+    use crate::kernel::{
+        IntegerTerm, KernelTermImport, MachineOperandView, SharedMachineIntegerTerm,
+    };
+    let ty = MachineIntegerType::Int32;
+    // Read the outer factors first. In particular, a no-overflow fact for
+    // (x * K) * 1 says nothing about overflow in the inner multiplication.
+    let (index, stride) = terms::byte_product_stride(operands)?;
+    let [left, right] = operands.map(|operand| {
+        let root = match operand {
+            MachineOperandView::Old(term) => {
+                KernelTermImport::default().machine_arithmetic(ty, term)?
+            }
+            MachineOperandView::Shared(root) => root.with_machine_observation_type(ty),
+        };
+        SharedMachineIntegerTerm::from_shared(ty, root)
+    });
+    let factors = [left?, right?];
+    let IntegerTerm::Machine(product) =
+        representation::operation_observation(ty, Operation::Multiply, &factors[0], &factors[1])?
     else {
         return None;
     };
-    if left.as_const().is_some() == right.as_const().is_some() {
-        return None;
+    Some((product, factors[index].clone(), stride))
+}
+
+/// Opaque observations still enter the scalar classes through their written producer.
+fn graph_predicate_operands<'a>(
+    field: &'a StoredConditionTerm,
+    operands: [MachineOperandView<'a>; 2],
+) -> [MachineOperandView<'a>; 2] {
+    if operands.iter().any(|side| {
+        matches!(side,
+            MachineOperandView::Shared(root) if !root.is_shared_machine_operand()
+        )
+    }) {
+        let (_, left, right) = field
+            .old_form()
+            .as_bitvector_comparison()
+            .expect("written machine predicate");
+        [left, right].map(MachineOperandView::Old)
+    } else {
+        operands
     }
-    let product = OldMachineTerm::multiply(left.as_ref().clone(), right.as_ref().clone());
-    let imported = crate::kernel::KernelTermImport::default()
-        .machine_arithmetic(MachineIntegerType::Int32, &product)?;
-    let product =
-        crate::kernel::SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, imported)?;
-    let (index, stride) = terms::byte_product_operands(&product)?;
-    Some((product, index, stride))
+}
+
+impl BitvectorComparisonOp {
+    /// The predicate families whose graph nodes consult pointer and read classes.
+    fn registers_pointer_operands(self) -> bool {
+        match self {
+            Self::Compare(MachineIntegerType::Int32 | MachineIntegerType::Int64, _) => true,
+            Self::Compare(MachineIntegerType::UInt64, relation) => {
+                relation != CompareRelation::Equal
+            }
+            Self::Overflows(MachineIntegerType::Int32, crate::kernel::OverflowOperation::Add) => {
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 impl MachineAtom {
@@ -1773,7 +1814,10 @@ impl EqualityGraph {
         let mut state = self.state.lock().expect("equality graph");
         self.register_expression_operands(
             &mut state,
-            written.iter().flatten(),
+            written
+                .iter()
+                .flatten()
+                .map(|term| MachineOperandView::Old(term)),
             [],
             observations.iter().flatten(),
         );
@@ -1805,11 +1849,16 @@ impl EqualityGraph {
         left: &OldMachineTerm,
         right: &OldMachineTerm,
     ) {
-        self.register_expression_operands(state, [left, right], [], []);
+        self.register_expression_operands(
+            state,
+            [left, right].map(MachineOperandView::Old),
+            [],
+            [],
+        );
     }
 
     fn expression_pointer_operands<'a>(
-        machine: impl IntoIterator<Item = &'a OldMachineTerm>,
+        machine: impl IntoIterator<Item = MachineOperandView<'a>>,
         algebraic: impl IntoIterator<Item = &'a AlgebraicTerm>,
         integer: impl IntoIterator<Item = &'a crate::kernel::IntegerTerm>,
         pointer_calls: impl IntoIterator<Item = &'a SharedPureApplication>,
@@ -1823,7 +1872,13 @@ impl EqualityGraph {
             Value(&'a ProgramValue),
             Argument(&'a PureFunctionArgument),
         }
-        let mut pending: Vec<_> = machine.into_iter().map(Work::Machine).collect();
+        let mut pending: Vec<_> = machine
+            .into_iter()
+            .map(|operand| match operand {
+                MachineOperandView::Old(term) => Work::Machine(term),
+                MachineOperandView::Shared(term) => Work::SharedMachine(term),
+            })
+            .collect();
         pending.extend(algebraic.into_iter().map(Work::Algebraic));
         pending.extend(integer.into_iter().map(Work::Integer));
         for call in pointer_calls {
@@ -2024,7 +2079,7 @@ impl EqualityGraph {
     fn register_expression_operands<'a>(
         &self,
         state: &mut EqualityGraphState,
-        machine: impl IntoIterator<Item = &'a OldMachineTerm>,
+        machine: impl IntoIterator<Item = MachineOperandView<'a>>,
         algebraic: impl IntoIterator<Item = &'a AlgebraicTerm>,
         integer: impl IntoIterator<Item = &'a crate::kernel::IntegerTerm>,
     ) {
@@ -2354,7 +2409,9 @@ impl EqualityGraph {
                 if a.is_wide() || b.is_wide() {
                     self.register_expression_operands(
                         state,
-                        a.metadata_terms().chain(b.metadata_terms()),
+                        a.metadata_terms()
+                            .chain(b.metadata_terms())
+                            .map(MachineOperandView::Old),
                         [],
                         [],
                     );
@@ -2406,7 +2463,9 @@ impl EqualityGraph {
                 self.register_expression_operands(state, [], [a.as_ref(), b.as_ref()], []);
             }
             _ => {
-                if let Some((a, b)) = condition.bitvector_sides_for_congruence() {
+                if let Some((operator, a, b)) = condition.as_bitvector_comparison()
+                    && operator.registers_pointer_operands()
+                {
                     self.register_machine_operands(state, a, b);
                 }
             }
@@ -2439,43 +2498,19 @@ impl EqualityGraph {
 
     pub(in crate::kernel) fn add_condition(
         &mut self,
-        condition: &OldConditionTerm,
+        condition: &StoredConditionTerm,
         value: bool,
     ) -> bool {
-        // `x * K` does not wrap: the byte offset of the product and the
-        // offset of element `x` at stride `K` are one exact offset. The fact
-        // is filed by the product; its byte-offset node joins the element
-        // offset now if it is registered, or when it is registered.
-        if !value && let Some((product, index, stride)) = byte_product_offsets(condition) {
-            let state = self.state.get_mut().expect("equality graph");
-            state
-                .terms
-                .admit_defined_byte_product(&product, index, stride);
-            state.close(Vec::new());
-            return true;
+        if let Some((operator, operands)) = condition.producer_view().machine_predicate() {
+            return self.add_machine_predicate(condition, operator, operands, value);
         }
-        // A native 8- or 16-bit comparison is also admitted as the `int32`
-        // comparison of its widenings, the same fact (rule K8), so a
-        // rebuild from the admitted inputs restores both truths.
-        if let Some(widened) =
-            crate::kernel::machine_integer::comparison::narrow_fact_widening(condition)
-        {
-            self.add_condition(&widened, value);
-        }
-        // True equations already enter through the typed equality inputs.
-        // They need no second truth node or retained support index.
+        let Some(condition) = condition.try_old_form() else {
+            return false;
+        };
         if value
             && matches!(
                 condition,
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::Equal,
-                    ..
-                } | OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int64,
-                    relation: CompareRelation::Equal,
-                    ..
-                } | OldConditionTerm::AddressEqual(..)
+                OldConditionTerm::AddressEqual(..)
                     | OldConditionTerm::PointerEqual(..)
                     | OldConditionTerm::AddressOffsetEqual(..)
                     | OldConditionTerm::AlgebraicEqual(..)
@@ -2490,6 +2525,77 @@ impl EqualityGraph {
         // Predicate truth is scoped state, not a value equality. Resource
         // indexes apply only admitted equations; unrelated comparisons must
         // not invalidate their checkpoints or lengthen their history walks.
+        supported
+    }
+
+    fn add_machine_predicate(
+        &mut self,
+        field: &StoredConditionTerm,
+        operator: BitvectorComparisonOp,
+        operands: [MachineOperandView<'_>; 2],
+        value: bool,
+    ) -> bool {
+        use crate::kernel::OverflowOperation;
+        match operator {
+            BitvectorComparisonOp::Overflows(
+                MachineIntegerType::Int32,
+                OverflowOperation::Multiply,
+            ) => {
+                if value {
+                    return false;
+                }
+                let Some((product, index, stride)) = byte_product_offsets(operands) else {
+                    return false;
+                };
+                let state = self.state.get_mut().expect("equality graph");
+                state
+                    .terms
+                    .admit_defined_byte_product(&product, index, stride);
+                state.close(Vec::new());
+                return true;
+            }
+            BitvectorComparisonOp::Overflows(MachineIntegerType::Int32, OverflowOperation::Add) => {
+            }
+            BitvectorComparisonOp::Overflows(..) => return false,
+            BitvectorComparisonOp::Compare(format, relation) => {
+                // A positive word equality already enters as a typed equality input.
+                if value
+                    && relation == CompareRelation::Equal
+                    && matches!(
+                        format,
+                        MachineIntegerType::Int32
+                            | MachineIntegerType::UInt32
+                            | MachineIntegerType::Int64
+                    )
+                {
+                    return false;
+                }
+                if format.format().bits() < 32
+                    && let Some(widened) =
+                        crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(
+                            field.producer_view(),
+                        )
+                {
+                    self.add_condition(&widened, value);
+                }
+            }
+        }
+
+        let operands = graph_predicate_operands(field, operands);
+        let mut state = self.state.lock().expect("equality graph");
+        if operator.registers_pointer_operands() {
+            self.register_expression_operands(&mut state, operands, [], []);
+        }
+        let supported = match operator {
+            BitvectorComparisonOp::Compare(format, relation) => state
+                .terms
+                .admit_machine_comparison(format, relation, operands, value),
+            BitvectorComparisonOp::Overflows(..) => {
+                state.terms.admit_int32_add_overflow(operands, value);
+                true
+            }
+        };
+        state.close(Vec::new());
         supported
     }
 

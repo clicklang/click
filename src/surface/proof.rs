@@ -796,12 +796,13 @@ enum InternalProofNode {
     },
     /// `cases` on two sides of an available disjunction. A wider `cases`
     /// nests on the left, as `A or B or C` parses: `then_branch` is then
-    /// itself a `Cases` on the earlier arms. Its arms rejoin and finish as
-    /// a proof `if`'s do.
+    /// itself a `Cases` on the earlier arms. An explicit join uses the
+    /// same interface at every level of the split.
     Cases {
         index: usize,
         source_index: usize,
         disjunction: SyntaxProposition,
+        ensuring: Option<Vec<ProofAssertion>>,
         then_branch: Box<InternalProofNode>,
         else_branch: Box<InternalProofNode>,
         continuation: Box<InternalProofNode>,
@@ -1115,6 +1116,7 @@ impl Clone for InternalProofNode {
                     index,
                     source_index,
                     disjunction,
+                    ensuring,
                     then_branch,
                     else_branch,
                     continuation,
@@ -1123,6 +1125,7 @@ impl Clone for InternalProofNode {
                         index: *index,
                         source_index: *source_index,
                         disjunction: disjunction.clone(),
+                        ensuring: ensuring.clone(),
                         then_branch: then_branch.clone(),
                         else_branch: else_branch.clone(),
                         continuation: Box::new(InternalProofNode::Done),
@@ -1296,6 +1299,7 @@ fn build_internal_proof_at(
             }
             ProofTactic::Cases(proof_cases) => build_cases_node(
                 proof_cases.arms(),
+                &proof_cases.ensuring,
                 index,
                 source_index,
                 source_index,
@@ -1371,6 +1375,7 @@ fn build_internal_proof_at(
 /// level of a wide `cases` has its own.
 fn build_cases_node(
     arms: &[ProofCaseArm],
+    ensuring: &Option<Vec<ProofAssertion>>,
     index: usize,
     source_index: usize,
     written_source_index: usize,
@@ -1391,6 +1396,7 @@ fn build_cases_node(
         // it on their own as before.
         let mut inner = build_cases_node(
             earlier,
+            ensuring,
             index + 1,
             SYNTHETIC_CASES_SOURCE_INDEX_BASE
                 + written_source_index * MAX_SYNTHETIC_CASES_DEPTH
@@ -1409,7 +1415,8 @@ fn build_cases_node(
     Ok(InternalProofNode::Cases {
         index,
         source_index,
-        disjunction: ProofCases::new(arms.to_vec()).disjunction(),
+        disjunction: crate::surface::case_arms_disjunction(arms),
+        ensuring: ensuring.clone(),
         then_branch: Box::new(then_branch),
         else_branch: Box::new(build_internal_proof_at(
             last.tactics(),

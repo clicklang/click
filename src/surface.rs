@@ -7332,6 +7332,7 @@ pub(crate) struct ProofAllArm {
 /// assumption. Every arm is written; nothing is searched.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProofCases {
+    pub(crate) ensuring: Option<Vec<ProofAssertion>>,
     arms: Vec<ProofCaseArm>,
 }
 
@@ -7363,7 +7364,15 @@ impl ProofCases {
     /// At least two arms; a parser or certificate never builds fewer.
     pub(crate) fn new(arms: Vec<ProofCaseArm>) -> Self {
         debug_assert!(arms.len() >= 2, "`cases` has at least two arms");
-        Self { arms }
+        Self {
+            ensuring: None,
+            arms,
+        }
+    }
+
+    pub(crate) fn with_ensuring(mut self, ensuring: Option<Vec<ProofAssertion>>) -> Self {
+        self.ensuring = ensuring;
+        self
     }
 
     pub(crate) fn arms(&self) -> &[ProofCaseArm] {
@@ -7382,6 +7391,7 @@ impl ProofCases {
         mut tactics: impl FnMut(&[ProofTactic]) -> Result<Vec<ProofTactic>, E>,
     ) -> Result<Self, E> {
         Ok(Self {
+            ensuring: self.ensuring.clone(),
             arms: self
                 .arms
                 .iter()
@@ -7402,6 +7412,7 @@ impl ProofCases {
         let left = match leading {
             [only] => only.tactics.clone(),
             _ => vec![ProofTactic::Cases(Self {
+                ensuring: self.ensuring.clone(),
                 arms: leading.to_vec(),
             })],
         };
@@ -7416,10 +7427,21 @@ impl ProofCases {
         left: Vec<ProofTactic>,
         right: Vec<ProofTactic>,
     ) -> Self {
+        Self::from_binary_with_ensuring(disjunction, None, left, right)
+    }
+
+    pub(crate) fn from_binary_with_ensuring(
+        disjunction: &SyntaxProposition,
+        ensuring: Option<Vec<ProofAssertion>>,
+        left: Vec<ProofTactic>,
+        right: Vec<ProofTactic>,
+    ) -> Self {
         let (left_assumption, right_assumption) = split_case_disjunction(disjunction)
             .unwrap_or_else(|| (disjunction.clone(), disjunction.clone()));
         let mut arms = match left.as_slice() {
-            [ProofTactic::Cases(inner)] if inner.disjunction() == left_assumption => {
+            [ProofTactic::Cases(inner)]
+                if inner.ensuring == ensuring && inner.disjunction() == left_assumption =>
+            {
                 inner.arms.clone()
             }
             _ => vec![ProofCaseArm {
@@ -7431,7 +7453,7 @@ impl ProofCases {
             assumption: right_assumption,
             tactics: right,
         });
-        Self { arms }
+        Self { ensuring, arms }
     }
 }
 

@@ -582,6 +582,7 @@ impl<'a> Proof<'a> {
         let facts_before_interface = facts.clone();
         let join_next_kernel_variable = execution.core.kernel_variable_mark();
         apply_branch_interface_with_proof_facts(
+            "branch ensuring",
             &target,
             &assertions,
             &assertions,
@@ -839,6 +840,14 @@ impl<'a> Proof<'a> {
         &self,
         written: &[ProofAssertion],
     ) -> Result<Self, ClickError> {
+        self.check_named_sole_arm_interface("branch ensuring", written)
+    }
+
+    fn check_named_sole_arm_interface(
+        &self,
+        interface_name: &str,
+        written: &[ProofAssertion],
+    ) -> Result<Self, ClickError> {
         let ProofContext::Execution(context) = self.context.as_ref() else {
             return Err(self.step_error("`ensuring` requires an execution proof"));
         };
@@ -868,6 +877,7 @@ impl<'a> Proof<'a> {
         };
         let assertions = self.resolve_interface_assertions(written, context)?;
         let facts = super::super::cursor_execution::check_concrete_branch_interface(
+            interface_name,
             &assertions,
             written,
             &mut execution,
@@ -907,9 +917,9 @@ impl<'a> Proof<'a> {
         continuation_remaining: &Option<Arc<ProgramStatement>>,
         execution_start_state: ExecutionState,
         // The C branch the arms came from, or `None` with
-        // `proof_case_condition` when they are the cases of a proof `if`.
+        // `proof_case_condition` when they are the arms of a logical proof split.
         checked_condition_split: Option<CheckedBranchSplit>,
-        proof_case_condition: Option<SyntaxProposition>,
+        proof_case_condition: Option<&ProofCaseCondition>,
         assertions: Vec<ProofAssertion>,
         arms: [CheckedExecutionJoinArm<'_>; 2],
     ) -> Result<CheckedExecutionJoinParts, ClickError> {
@@ -925,6 +935,12 @@ impl<'a> Proof<'a> {
         // The cases of a proof `if` rejoin where they stand: at the program
         // point both arms reached, not after a C statement.
         let rejoins_cases = proof_case_condition.is_some();
+        let is_disjunction = proof_case_condition.is_some_and(ProofCaseCondition::is_cases);
+        let interface_name = if is_disjunction {
+            "cases ensuring"
+        } else {
+            "branch ensuring"
+        };
         if rejoins_cases
             && !arms[0]
                 .execution
@@ -932,9 +948,14 @@ impl<'a> Proof<'a> {
                 .frontier
                 .at_same_program_point(&arms[1].execution.core.frontier)
         {
-            return Err(self.step_error(
-                "the arms of this proof `if` end at different program points, so they cannot rejoin",
-            ));
+            let split = if is_disjunction {
+                "`cases ensuring`"
+            } else {
+                "proof `if`"
+            };
+            return Err(self.step_error(format!(
+                "the arms of this {split} end at different program points, so they cannot rejoin"
+            )));
         }
         // `old(...)` in an interface fact means what it means everywhere
         // else in this proof: the function's entry, also inside a loop body.
@@ -1072,6 +1093,7 @@ impl<'a> Proof<'a> {
                 unreachable!("execution branch retained a non-execution context")
             };
             apply_branch_interface_with_proof_facts(
+                interface_name,
                 &target,
                 &assertions,
                 &written_assertions,
@@ -1344,17 +1366,16 @@ impl<'a> Proof<'a> {
         #[cfg(test)]
         CHECKED_EXECUTION_INTERFACE_JOINS.with(|count| count.set(count.get() + 1));
 
-        // A proof if writes even an empty interface so replay requests a join.
+        // A logical split keeps even an empty interface so replay requests a join.
         let written_ensuring = (proof_case_condition.is_some() || !written_assertions.is_empty())
             .then_some(written_assertions);
         let [then_view, else_view] = arms;
         let step = match proof_case_condition {
-            Some(condition) => ProofStep::If {
-                condition,
-                ensuring: written_ensuring.clone(),
-                then_proof: Box::new(then_view.certificate),
-                else_proof: Box::new(else_view.certificate),
-            },
+            Some(condition) => condition.step(
+                written_ensuring,
+                then_view.certificate,
+                else_view.certificate,
+            ),
             None => ProofStep::Branch {
                 ensuring: written_ensuring.clone(),
                 then_proof: Box::new(then_view.certificate),
@@ -1480,12 +1501,17 @@ impl<'a> Proof<'a> {
                 parts,
             )?;
         if let Some(assertions) = ensuring {
-            return joined.check_sole_arm_interface(&assertions);
+            let name = if record.is_cases() {
+                "cases ensuring"
+            } else {
+                "branch ensuring"
+            };
+            return joined.check_named_sole_arm_interface(name, &assertions);
         }
         Ok(joined)
     }
 
-    /// Rejoins the two arms of a proof-level execution `if` through an
+    /// Rejoins the two arms of a logical execution split through an
     /// explicit interface: the arms end at one program point in different
     /// states, and the proof continues once from the abstraction of both
     /// that keeps what the interface names.
@@ -1525,12 +1551,7 @@ impl<'a> Proof<'a> {
             &None,
             record.execution_start_state.clone(),
             None,
-            Some(match &record.case_condition {
-                ProofCaseCondition::If(condition) => condition.clone(),
-                ProofCaseCondition::Cases(_) => {
-                    return Err(self.step_error("`cases` has no `ensuring` join interface"));
-                }
-            }),
+            Some(&record.case_condition),
             assertions,
             [then_view, else_view],
         )?;

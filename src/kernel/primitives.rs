@@ -11589,7 +11589,9 @@ pub struct ExecutionState {
     /// The state this one stands at: its memory and the point its path has
     /// reached. Read through [`ExecutionState::memory`] and
     /// [`ExecutionState::path_link`].
-    pub(super) at: StateAt,
+    /// None for a state that stands at no state: one that evaluates
+    /// something memory-independent and has never been given a memory.
+    pub(super) at: Option<StateAt>,
     pub(super) resources: ResourceContext,
     /// Active stable-view authority. `None` is the canonical empty ledger so
     /// independently constructed states retain ordinary structural equality.

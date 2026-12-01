@@ -1589,6 +1589,7 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
         },
         SurfacePathSelector::Disjunction(disjunction) => ProofStep::Cases {
             disjunction,
+            ensuring: None,
             left_proof: then_proof,
             right_proof: else_proof,
         },

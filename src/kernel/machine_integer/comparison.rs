@@ -1537,7 +1537,7 @@ pub(crate) fn integer_readings_with_promotions(proposition: &Proposition) -> Vec
             return Vec::new();
         };
         let promoted = if format.format().bits() < 32 {
-            narrow_comparison_as_int32(condition.old_form())
+            narrow_comparison_as_int32(condition.producer_view())
         } else {
             None
         };
@@ -1587,29 +1587,109 @@ pub(in crate::kernel) fn positive_decrement_base(
 /// promoted comparison of the widenings is. `None` for any other condition.
 /// One match on the root and two widenings.
 pub(crate) fn narrow_comparison_as_int32(
-    condition: &OldConditionTerm,
+    condition: BooleanOperandView<'_>,
 ) -> Option<StoredConditionTerm> {
-    let OldConditionTerm::Compare {
-        format,
-        relation,
-        left,
-        right,
-    } = condition
-    else {
-        return None;
-    };
+    use crate::kernel::{KernelTermExport, MachineOperandView as V};
+    let (format, relation, operands) = condition.comparison()?;
     if format.format().bits() >= 32 {
         return None;
     }
-    let widen = |term: &OldMachineTerm| {
-        super::conversion::convert_term(*format, MachineIntegerType::Int32, term.clone())
-    };
-    Some(StoredConditionTerm::machine_compare(
-        MachineIntegerType::Int32,
-        *relation,
-        widen(left),
-        widen(right),
+    let destination = MachineIntegerType::Int32;
+    let widen =
+        |term: &OldMachineTerm| super::conversion::convert_term(format, destination, term.clone());
+    if let [V::Old(left), V::Old(right)] = operands {
+        return Some(StoredConditionTerm::machine_compare(
+            destination,
+            relation,
+            widen(left),
+            widen(right),
+        ));
+    }
+    let [left, right] = operands.map(|operand| {
+        Some(match operand {
+            V::Shared(root) if root.is_shared_machine_operand() => {
+                root.checking_machine_cast(format, destination)
+            }
+            V::Shared(root) => {
+                let value = KernelTermExport::condition_machine_operand(root).ok()?;
+                KernelTerm::retained_machine_operand(destination, V::Old(&widen(&value)))
+            }
+            V::Old(value) => {
+                KernelTerm::retained_machine_operand(destination, V::Old(&widen(value)))
+            }
+        })
+    });
+    StoredConditionTerm::from_root(KernelTerm::boolean_comparison(
+        destination,
+        relation,
+        [left?, right?],
     ))
+}
+
+#[test]
+fn narrow_promotion_keeps_the_shared_operand_below_its_widening() {
+    use crate::kernel::{
+        CompareRelation, KernelTermExport, KernelType, MachineBinaryOp, MachineOperandView,
+        Variable,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::UInt16;
+    let [left, right] = [994750, 994751]
+        .map(|id| KernelTerm::variable(KernelType::Program(format.program_type()), Variable(id)));
+    let sum =
+        KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [left, right.clone()]);
+    let premise = KernelTerm::boolean_comparison_raw(
+        format,
+        CompareRelation::GreaterEqual,
+        [sum.clone(), right],
+    );
+    let exports = KernelTermExport::machine_export_count();
+    let promoted = narrow_comparison_as_int32(BooleanOperandView::Shared(&premise)).unwrap();
+    let (format, relation, [left, _]) = promoted.producer_view().comparison().unwrap();
+    assert_eq!(format, MachineIntegerType::Int32);
+    assert_eq!(relation, CompareRelation::GreaterEqual);
+    let (source, operand) = left.narrow_widening32_operand().unwrap();
+    assert_eq!(source, MachineIntegerType::UInt16);
+    assert!(matches!(operand, MachineOperandView::Shared(root) if root == &sum));
+    assert!(premise.cached_condition_output().is_none());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
+fn narrow_promotion_preserves_literal_signedness() {
+    use crate::kernel::{CompareRelation, KernelTermImport, MachineIntegerConstant};
+    let _session = crate::kernel::VerificationSession::enter();
+    for (format, expected) in [
+        (MachineIntegerType::Int8, true),
+        (MachineIntegerType::UInt8, false),
+    ] {
+        let literal = |bits| {
+            OldMachineTerm::machine_constant(MachineIntegerConstant::from_term_bits(
+                format.format(),
+                bits,
+            ))
+        };
+        let [left, right] = [literal(255), literal(0)];
+        let mut import = KernelTermImport::default();
+        let root = KernelTerm::boolean_comparison_raw(
+            format,
+            CompareRelation::LessThan,
+            [&left, &right].map(|term| import.machine(format, term)),
+        );
+        let written = OldConditionTerm::Compare {
+            format,
+            relation: CompareRelation::LessThan,
+            left: Box::new(left),
+            right: Box::new(right),
+        };
+        for input in [
+            BooleanOperandView::Native(&written),
+            BooleanOperandView::Shared(&root),
+        ] {
+            let promoted = narrow_comparison_as_int32(input).unwrap();
+            assert_eq!(promoted.producer_view().constant(), Some(expected));
+        }
+    }
 }
 
 /// The `int32` spelling a native 8- or 16-bit comparison fact is also filed
@@ -1619,7 +1699,7 @@ pub(crate) fn narrow_comparison_as_int32(
 /// Each index files it inside its own adjuster, so assuming, forgetting and
 /// rebuilding a fact agree.
 pub(crate) fn narrow_fact_widening(condition: &OldConditionTerm) -> Option<OldConditionTerm> {
-    narrow_comparison_as_int32(condition)?
+    narrow_comparison_as_int32(condition.into())?
         .try_old_form()
         .cloned()
 }
@@ -1655,7 +1735,7 @@ pub(crate) fn narrow_proposition_as_int32(proposition: &Proposition) -> Option<P
     let Proposition::ConditionIs(condition, value) = proposition else {
         return None;
     };
-    narrow_comparison_as_int32(condition.old_form())
+    narrow_comparison_as_int32(condition.producer_view())
         .map(|widened| Proposition::condition_is(widened, *value))
 }
 

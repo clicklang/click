@@ -153,6 +153,37 @@ fn integer_observations_keep_machine_types_and_read_states() {
     ));
 }
 
+#[test]
+fn graph_admits_shared_order_and_overflow_without_exporting_their_operands() {
+    use crate::kernel::{
+        KernelTerm, KernelTermExport, KernelType, MachineBinaryOp, OverflowOperation,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let ty = M::Int32;
+    let [a, b] = [986010, 986011]
+        .map(|id| KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(id)));
+    let term = KernelTerm::machine_binary_shared(ty, MachineBinaryOp::Multiply, [a, b.clone()]);
+    let operands = [term, b];
+    let order = KernelTerm::boolean_comparison_raw(ty, CompareRelation::LessThan, operands.clone());
+    let overflow = KernelTerm::boolean_overflow_raw(ty, OverflowOperation::Add, operands.clone());
+    let written_order = KernelTermExport::condition(&order).unwrap();
+    let views = operands.each_ref().map(MachineOperandView::Shared);
+    let before = KernelTermExport::machine_export_count();
+    for truth in [true, false] {
+        let mut graph = EqualityGraph::default();
+        for root in [&order, &overflow] {
+            let field = StoredConditionTerm::from_root(root.clone()).unwrap();
+            assert!(graph.add_condition(&field, truth));
+            assert!(root.cached_condition_output().is_none());
+        }
+        assert!(graph.knows_condition(&written_order, truth));
+        assert!(!graph.knows_condition(&written_order, !truth));
+        assert!(graph.knows_int32_add_overflow_views(views, truth));
+        assert!(!graph.knows_int32_add_overflow_views(views, !truth));
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), before);
+}
+
 #[cfg(test)]
 mod scaling_tests {
     include!("../../scaling_tests/kernel/equality_graph/integer_tests.rs");
@@ -444,7 +475,7 @@ fn narrow_call_bounds_preserve_retained_argument_observation_identity() {
     );
     assert_eq!(selected.decide(&widened), Some(true), "widened authority");
     let mut graph = EqualityGraph::default();
-    graph.add_condition(premise.old_form(), true);
+    graph.add_condition(&premise, true);
     assert!(
         graph.knows_condition(&widened, true),
         "widened graph authority"

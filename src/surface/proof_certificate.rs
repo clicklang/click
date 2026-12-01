@@ -157,6 +157,7 @@ pub enum ProofStep {
     },
     Cases {
         disjunction: SyntaxProposition,
+        ensuring: Option<Vec<ProofAssertion>>,
         left_proof: Box<ProofCertificate>,
         right_proof: Box<ProofCertificate>,
     },
@@ -654,6 +655,7 @@ impl ProofStep {
                 let (disjunction, left, right) = proof_cases.binary();
                 Self::Cases {
                     disjunction,
+                    ensuring: proof_cases.ensuring.clone(),
                     left_proof: Box::new(ProofCertificate::from_validated_steps(
                         left.iter().map(Self::from_validated_tactic).collect(),
                     )),
@@ -1039,10 +1041,12 @@ impl ProofStep {
             }),
             Self::Cases {
                 disjunction,
+                ensuring,
                 left_proof,
                 right_proof,
-            } => ProofTactic::Cases(ProofCases::from_binary(
+            } => ProofTactic::Cases(ProofCases::from_binary_with_ensuring(
                 disjunction,
+                ensuring.clone(),
                 left_proof.to_proof_tactics(),
                 right_proof.to_proof_tactics(),
             )),

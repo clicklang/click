@@ -713,7 +713,7 @@ pub(in crate::kernel) fn condition_match_key(
     // of its operands' widenings: the two are one fact (rule K8), so both
     // spellings share a bucket.
     if let Some(widened) =
-        crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition)
+        crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition.into())
     {
         return match widened.try_old_form()? {
             written @ OldConditionTerm::Compare { .. } => condition_match_key(written),
@@ -5099,7 +5099,7 @@ impl PureFactContext {
             self.adjust_int32_graph_equality(condition, *value);
             self.adjust_uint64_graph_equality(condition, *value);
             self.adjust_algebraic_graph_equality(&source);
-            self.equality_graph.add_condition(condition, *value);
+            self.equality_graph.add_condition(stored, *value);
         }
         // Restore typing support by the selected equations' load variables,
         // rather than walking every pointer read in the ambient context.
@@ -8388,7 +8388,7 @@ impl PureFactContext {
         self.adjust_exact_constant_equality(stored, value);
 
         self.adjust_condition_match_indexes(condition, value, &proposition);
-        self.equality_graph.add_condition(condition, value);
+        self.equality_graph.add_condition(stored, value);
         self.content_fingerprint ^= Self::fingerprint(1, &(condition, value));
         self.admit_shared_exact_propagation(proposition);
         self
@@ -12612,7 +12612,7 @@ mod integer_observation_tests {
             let (native, truth) =
                 native_comparison_of_integer_observation(source.producer_view(), true).unwrap();
             let promoted = crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(
-                native.old_form(),
+                native.producer_view(),
             )
             .unwrap();
             let source = Proposition::condition_is(source, true);

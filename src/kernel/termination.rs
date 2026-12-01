@@ -7201,7 +7201,7 @@ mod local_descent_tests {
             .open_loop_proof(0, statements.rest().as_ref().clone())
             .unwrap();
         VerifiedLoopRule {
-            symbolic_entry_state: ExecutionState::default(),
+            symbolic_entry_state: ExecutionState::new(),
             loop_statement: opening.statement,
             loop_evidence: opening.loop_evidence,
             required_assumptions: PureFactContext::new(),

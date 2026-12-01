@@ -1527,7 +1527,7 @@ fn statement_checks_share_one_execution_environment_variable_index() {
 #[test]
 fn adding_a_loop_rule_collects_only_that_rules_variables() {
     let rule = |index: u64| VerifiedLoopRule {
-        symbolic_entry_state: ExecutionState::default(),
+        symbolic_entry_state: ExecutionState::new(),
         loop_statement: program_skip(),
         loop_evidence: None,
         required_assumptions: PureFactContext::new()

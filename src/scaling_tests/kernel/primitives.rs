@@ -45,9 +45,10 @@ fn narrow_comparison_identity_is_constant_in_operand_size() {
             left: Box::new(deep_uint8_value(depth)),
             right: Box::new(seven.clone()),
         };
-        let promoted =
-            crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(&native)
-                .expect("a native narrow comparison has a promoted spelling");
+        let promoted = crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(
+            (&native).into(),
+        )
+        .expect("a native narrow comparison has a promoted spelling");
         let promoted = promoted.old_form();
         assert!(
             matches!(

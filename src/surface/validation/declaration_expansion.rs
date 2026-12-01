@@ -2112,6 +2112,8 @@ fn expand_declared_resource_tactic_with_nested_proofs(
             }))
         }
         ProofTactic::Cases(proof_cases) => {
+            let ensuring =
+                expand_declared_join_interface(proof_cases.ensuring.clone(), resource_definitions)?;
             let alternatives = resource_definitions.begin_alternatives();
             let proof_cases = proof_cases.try_map(
                 |assumption| {
@@ -2124,7 +2126,7 @@ fn expand_declared_resource_tactic_with_nested_proofs(
                 },
             )?;
             resource_definitions.finish_alternatives(alternatives);
-            Ok(ProofTactic::Cases(proof_cases))
+            Ok(ProofTactic::Cases(proof_cases.with_ensuring(ensuring)))
         }
         ProofTactic::Match(proof_match) => {
             let proof_match = std::sync::Arc::unwrap_or_clone(proof_match);
