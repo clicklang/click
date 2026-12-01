@@ -799,6 +799,7 @@ output paths disabled.
 The native overflow variant, its importer and exporter, and its native guard
 lookups are removed. Test fixtures check the stored predicate's written
 operands and preserve the same behavior in graph decisions and replay.
+[PR 4871](https://github.com/clicklang/click/pull/4871)
 
 
 | Step | Change | Exit condition |
