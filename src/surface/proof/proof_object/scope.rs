@@ -332,13 +332,18 @@ impl<'a> ProofScope<'a> {
         )
     }
 
-    pub(in crate::surface::proof) fn try_execution_cases_join(
+    pub(in crate::surface::proof) fn try_execution_case_join(
         &self,
+        disjunction: bool,
         advance: impl FnOnce(Proof<'a>) -> Driven<Proof<'a>>,
     ) -> Driven<Self> {
         self.advance_execution_join(
             self.body.clone(),
-            |step| matches!(step, ProofStep::Cases { .. }),
+            |step| match step {
+                ProofStep::Cases { .. } => disjunction,
+                ProofStep::If { .. } => !disjunction,
+                _ => false,
+            },
             advance,
         )
     }
