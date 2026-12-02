@@ -2728,8 +2728,8 @@ function-proof arm can use `finish()` to take its own path to function exit.
 Any continuing constructors meet before the shared continuation. In a
 loop's `maintain` proof, a bare `match` can also rejoin arms that take
 ordinary steps to the same program point. A direct finishing arm owes the invariants or exit
-conditions for its path. A maintenance match with finishing arms
-currently supports one continuing constructor.
+conditions for its path. The continuing constructors join before the shared
+proof. See `mdtests/a_maintenance_match_joins_multiple_continuing_constructors.md`.
 
 When a preceding proof tactic supplies a value the match uses, Click can
 select a constructor from the current return proof state
@@ -3099,8 +3099,10 @@ interface when its arms leave resources unchanged. A match that partitions
 existing return paths goes outside the post-return scope. Before function
 exit, bare proof `if`, `cases`, and `match` can rejoin inside the scope
 when their arms reach a shared program point. The continuation runs before
-the resource is restored. See
-`mdtests/bare_logical_arms_rejoin_inside_with.md`.
+the resource is restored. After function return, arms that prove facts over
+the shared returned state can rejoin inside the scope as well. See
+`mdtests/bare_logical_arms_rejoin_inside_with.md` and
+`mdtests/bare_logical_arms_rejoin_inside_with_after_return.md`.
 
 **Failure, checking, and tools:**
 

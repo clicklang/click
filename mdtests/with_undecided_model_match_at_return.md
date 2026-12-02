@@ -1,4 +1,4 @@
-# An undecided model split identifies the unsupported match
+# An undecided model match can join inside a returned scope
 
 ```c filename=with_undecided_match.c
 int32 read_tag(void) { return 7; }
@@ -26,5 +26,5 @@ int32 read_tag() {
 ```
 
 ```expect
-fail: this `match` needs to split the current return path
+pass
 ```

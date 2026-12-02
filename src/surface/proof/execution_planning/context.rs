@@ -378,23 +378,49 @@ fn merge_path_aligned_certificates_with_match_policy(
         if let Some(header) = match_header {
             let mut arm_paths: Vec<Vec<Cursor<'_>>> =
                 (0..header.arms.len()).map(|_| Vec::new()).collect();
+            let mut continuation_paths = Vec::new();
+            let mut continuing_prefixes = None;
             for mut path in paths {
-                let arm = path.choices()[0]
+                let destination = &path.path.case_path[path.case]
                     .match_arm
                     .as_ref()
-                    .expect("a match case names its arm")
-                    .arm;
+                    .expect("a match case names its destination")
+                    .destination;
                 path.case += 1;
-                let Some(slot) = arm_paths.get_mut(arm) else {
-                    return Err(ClickError::new(format!(
-                        "`{claim_label}` path-aligned certificate names an unknown proof `match` arm"
-                    )));
-                };
-                slot.push(path);
+                match destination {
+                    ProofMatchDestination::Constructor(arm) => {
+                        let Some(slot) = arm_paths.get_mut(*arm) else {
+                            return Err(ClickError::new(format!(
+                                "`{claim_label}` path-aligned certificate names an unknown proof `match` arm"
+                            )));
+                        };
+                        slot.push(path);
+                    }
+                    ProofMatchDestination::Continuation(prefixes) => {
+                        if continuing_prefixes
+                            .as_ref()
+                            .is_some_and(|old| !Arc::ptr_eq(old, prefixes))
+                        {
+                            return Err(ClickError::new(format!(
+                                "`{claim_label}` match continuation has inconsistent constructor prefixes"
+                            )));
+                        }
+                        continuing_prefixes = Some(prefixes.clone());
+                        continuation_paths.push(path);
+                    }
+                }
             }
+            let continuing = continuing_prefixes.as_deref().unwrap_or(&[]);
             let mut arms = Vec::with_capacity(header.arms.len());
-            for (arm, paths) in header.arms.iter().zip(arm_paths) {
-                let proof = if paths.is_empty() {
+            for (index, (arm, paths)) in header.arms.iter().zip(arm_paths).enumerate() {
+                let proof = if let Some(checked) = continuing.get(index).and_then(Option::as_ref) {
+                    if !paths.is_empty() {
+                        return Err(ClickError::new(format!(
+                            "`{claim_label}` match constructor both finishes and joins"
+                        )));
+                    }
+                    checked.clone()
+                } else if paths.is_empty() {
                     // No path means the written arm closed by contradiction;
                     // admit its source tactics exactly as the old merger did.
                     crate::instrumentation::record_deterministic_work(arm.tactics.len());
@@ -404,7 +430,14 @@ fn merge_path_aligned_certificates_with_match_policy(
                         ))
                     })?
                 } else {
-                    merge(claim_label, paths, retain_common_match_cases)?
+                    let checked = merge(claim_label, paths, retain_common_match_cases)?;
+                    if continuing_prefixes.is_some() {
+                        let mut steps = vec![ProofStep::Finish];
+                        steps.extend(checked.into_steps());
+                        ProofCertificate::from_steps(steps)?
+                    } else {
+                        checked
+                    }
                 };
                 arms.push(CertificateInductionArm {
                     type_name: arm.type_name.clone(),
@@ -413,11 +446,20 @@ fn merge_path_aligned_certificates_with_match_policy(
                     proof: Box::new(proof),
                 });
             }
+            let continuation = if continuation_paths.is_empty() {
+                None
+            } else {
+                Some(Box::new(merge(
+                    claim_label,
+                    continuation_paths,
+                    retain_common_match_cases,
+                )?))
+            };
             prefix.push(ProofStep::Match {
                 scrutinee: header.scrutinee.clone(),
                 ensuring: header.ensuring.clone(),
                 arms,
-                continuation: None,
+                continuation,
             });
         } else {
             let (mut then_paths, mut else_paths) = (Vec::new(), Vec::new());
@@ -580,11 +622,14 @@ pub(in crate::surface::proof) fn certificate_leaf_for_case_path(
                         selected.push(tactic.clone());
                         continue;
                     };
+                    let ProofMatchDestination::Constructor(index) = arm_case.destination else {
+                        selected.push(tactic.clone());
+                        continue;
+                    };
                     offsets.push(selected.len());
-                    let arm = proof_match.arms.get(arm_case.arm).ok_or_else(|| {
+                    let arm = proof_match.arms.get(index).ok_or_else(|| {
                         ClickError::new(format!(
-                            "`{claim_label}` surface certificate proof `match` has no arm {}",
-                            arm_case.arm
+                            "`{claim_label}` surface certificate proof `match` has no arm {index}"
                         ))
                     })?;
                     *next_case += 1;
