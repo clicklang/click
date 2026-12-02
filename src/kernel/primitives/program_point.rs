@@ -1132,9 +1132,11 @@ impl PathLink {
                 transition,
             );
             let depth = path_depth(&predecessors);
+            // A loop's iteration writes come before its head point, whose
+            // step already stands for them, so recording them at an exit
+            // changes nothing a later read is named at.
             let replayable =
-                touch_history_replayable(&predecessors, steps.as_deref(), &memory, transition)
-                    && point_writes.is_none();
+                touch_history_replayable(&predecessors, steps.as_deref(), &memory, transition);
             let touch_index = touches::after_steps(
                 &predecessors,
                 steps.as_deref(),
