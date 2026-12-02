@@ -334,16 +334,20 @@ fn a_finishing_cases_arm_replays_in_a_returned_resource_scope() {
 
 #[test]
 fn a_finishing_match_arm_replays_at_the_return_state_join() {
-    let (source, program) =
-        mdtest_sources("mdtests/a_finishing_match_arm_can_leave_a_return_state_join.md");
-    let program = crate::cli::source_refs(&program);
-    let claim = "read.contract";
-    let expanded = expand_c_claim_source_by_label(&source, &program, claim)
-        .unwrap_or_else(|error| panic!("{}", error.report()));
-    without_implicit_solve_for_claim(claim, || {
-        verify_c_sources(&expanded, &program).map_err(|error| error.report())
-    })
-    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+    for fixture in [
+        "mdtests/a_finishing_match_arm_can_leave_a_return_state_join.md",
+        "mdtests/finishing_constructors_share_a_return_state_continuation.md",
+    ] {
+        let (source, program) = mdtest_sources(fixture);
+        let program = crate::cli::source_refs(&program);
+        let claim = "read.contract";
+        let expanded = expand_c_claim_source_by_label(&source, &program, claim)
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+        without_implicit_solve_for_claim(claim, || {
+            verify_c_sources(&expanded, &program).map_err(|error| error.report())
+        })
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+    }
 }
 
 #[test]
