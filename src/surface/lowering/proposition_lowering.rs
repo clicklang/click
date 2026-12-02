@@ -567,3 +567,45 @@ pub(in crate::surface) fn bitvector32_equal(
 ) -> StoredConditionTerm {
     StoredConditionTerm::signed_word32_comparison(CompareRelation::Equal, left, right)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kernel::{KernelTerm, KernelTermExport, MachineBinaryOp, VerificationSession};
+
+    #[test]
+    fn proposition_arithmetic_preserves_unrepresentable_words_and_shift_counts() {
+        let _session = VerificationSession::enter();
+        let written = |format, bits| {
+            KernelTermExport::machine(&KernelTerm::written_machine_literal(format, bits)).unwrap()
+        };
+        let numerator = OldMachineTerm::constant(7);
+        // The low 32 bits would turn the written divisor into zero.
+        let divisor = written(MachineIntegerType::UInt32, 1 << 96);
+        let division = bitvector32_divide(numerator.clone(), divisor.clone()).unwrap();
+        assert_eq!(
+            division,
+            OldMachineTerm::Binary {
+                format: Int32,
+                op: MachineBinaryOp::Divide,
+                left: Box::new(numerator.clone()),
+                right: Box::new(divisor),
+            }
+        );
+        let count = written(MachineIntegerType::UInt64, 2);
+        let shift = bitvector32_shift_right(numerator.clone(), count.clone()).unwrap();
+        assert_eq!(
+            shift,
+            OldMachineTerm::Binary {
+                format: Int32,
+                op: MachineBinaryOp::ShiftRight,
+                left: Box::new(numerator),
+                right: Box::new(count),
+            }
+        );
+        assert_eq!(
+            bitvector32_shift_right(OldMachineTerm::constant(i32::MIN as u32), 2u32.into()),
+            Ok(OldMachineTerm::constant((i32::MIN >> 2) as u32))
+        );
+    }
+}
