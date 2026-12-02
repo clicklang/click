@@ -7233,7 +7233,7 @@ fn describe_loaded_pointer_range(
         return is_place_spelling(&name).then(|| {
             format!(
                 "{name}[{}]",
-                describe_bitvector_with_context(value.structural_value(), parameter_binding)
+                describe_machine_operand(value.operand_view_preserving_casts(), parameter_binding)
             )
         });
     }
@@ -8941,7 +8941,7 @@ fn describe_pointer_offset_with_context(
             byte_width,
         } => format!(
             "{} * {byte_width}",
-            describe_bitvector_with_context(value.structural_value(), parameter_binding)
+            describe_machine_operand(value.operand_view_preserving_casts(), parameter_binding)
         ),
         OffsetView::Int64Scaled {
             index: value,
@@ -8951,10 +8951,11 @@ fn describe_pointer_offset_with_context(
             let signedness = if unsigned { "uint64" } else { "int64" };
             format!(
                 "{signedness}({}) * {byte_width}",
-                describe_bitvector_with_context(value.structural_value(), parameter_binding)
+                describe_machine_operand(value.operand_view_preserving_casts(), parameter_binding)
             )
         }
-        OffsetView::Constant(_) | OffsetView::Variable(_) => describe_pointer_offset(offset),
+        OffsetView::Constant(value) => value.to_string(),
+        OffsetView::Variable(variable) => lowering_only_variable("off", variable.0),
     }
 }
 
@@ -9005,35 +9006,7 @@ fn describe_storage_write_outside_footprint(
 }
 
 pub(super) fn describe_pointer_offset(offset: &AddressOffset) -> String {
-    match offset.view() {
-        OffsetView::Constant(value) => value.to_string(),
-        OffsetView::Variable(variable) => lowering_only_variable("off", variable.0),
-        OffsetView::Add(left, right) => format!(
-            "({} + {})",
-            describe_pointer_offset(left),
-            describe_pointer_offset(right)
-        ),
-        OffsetView::Int32Scaled {
-            index: value,
-            byte_width,
-        } => {
-            format!(
-                "{} * {byte_width}",
-                describe_bitvector(value.structural_value())
-            )
-        }
-        OffsetView::Int64Scaled {
-            index: value,
-            byte_width,
-            unsigned,
-        } => {
-            let signedness = if unsigned { "uint64" } else { "int64" };
-            format!(
-                "{signedness}({}) * {byte_width}",
-                describe_bitvector(value.structural_value())
-            )
-        }
-    }
+    describe_pointer_offset_with_context(offset, ParameterBinding::default())
 }
 
 /// Renders an exact-arithmetic comparison through the bounded term printer.
@@ -9399,6 +9372,11 @@ mod wide_pointer_description_tests {
             ParameterBinding::default(),
         );
         assert_eq!(actual, expected);
+        let observed =
+            crate::kernel::SharedMachineIntegerTerm::from_shared(M::Int32, root).unwrap();
+        let offset = AddressOffset::int32_scaled(observed.clone(), 4);
+        assert_eq!(describe_pointer_offset(&offset), format!("{expected} * 4"));
+        assert!(!observed.has_boxed_operand());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
