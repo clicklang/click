@@ -730,10 +730,10 @@ impl<'a> MachineOperandView<'a> {
             Self::Old(OldMachineTerm::RetainedVariable(variable)) => {
                 return (None, Self::Shared(variable.root()));
             }
+            Self::Old(OldMachineTerm::RetainedUnary(unary)) => Some(unary.parts().0),
             Self::Old(OldMachineTerm::PureApplicationCount(_)) => Some(MachineIntegerType::UInt64),
             Self::Old(
-                OldMachineTerm::Unary { format, .. }
-                | OldMachineTerm::Binary { format, .. }
+                OldMachineTerm::Binary { format, .. }
                 | OldMachineTerm::Cast { to: format, .. }
                 | OldMachineTerm::BoolCast { to: format, .. }
                 | OldMachineTerm::IntegerToMachine {
@@ -1249,11 +1249,13 @@ impl<'a> MachineOperandView<'a> {
                 } => Some((*encoding, *source, *destination, Self::Shared(operand))),
                 _ => None,
             },
-            Self::Old(term) => {
-                let (op, operand) = term.as_unary()?;
-                let (encoding, source, destination) = MachineCastSpelling::of_unary(op)?;
-                Some((encoding, source, destination, Self::Old(operand)))
-            }
+            Self::Old(OldMachineTerm::Cast {
+                spelling,
+                from,
+                to,
+                value,
+            }) => Some((*spelling, *from, *to, Self::Old(value))),
+            Self::Old(_) => None,
         }
     }
 
@@ -1290,7 +1292,6 @@ impl<'a> MachineOperandView<'a> {
             },
             Self::Old(
                 OldMachineTerm::Binary { format, .. }
-                | OldMachineTerm::Unary { format, .. }
                 | OldMachineTerm::Cast { to: format, .. }
                 | OldMachineTerm::BoolCast { to: format, .. }
                 | OldMachineTerm::IntegerToMachine {
@@ -1298,6 +1299,7 @@ impl<'a> MachineOperandView<'a> {
                     ..
                 },
             ) => Some(*format),
+            Self::Old(OldMachineTerm::RetainedUnary(unary)) => Some(unary.parts().0),
             Self::Old(OldMachineTerm::PureApplicationCount(_)) => Some(MachineIntegerType::UInt64),
             Self::Old(OldMachineTerm::MemoryLoad(_, _, kind)) => kind.written_integer_format(),
             Self::Old(word) => word.written_literal_bits().map(|(written, _)| written),
@@ -1347,11 +1349,10 @@ impl<'a> MachineOperandView<'a> {
                 } => Some((*format, *operator, Self::Shared(operand))),
                 _ => None,
             },
-            Self::Old(OldMachineTerm::Unary {
-                format,
-                op,
-                operand,
-            }) => Some((*format, *op, Self::Old(operand))),
+            Self::Old(OldMachineTerm::RetainedUnary(unary)) => {
+                let (format, op, operand) = unary.parts();
+                Some((format, op, Self::Shared(operand)))
+            }
             _ => None,
         }
     }
@@ -1978,11 +1979,11 @@ mod tests {
                 OldMachineTerm::int64_constant(-1),
                 OldMachineTerm::uint64_constant(u64::MAX),
             ] {
-                check(OldMachineTerm::Unary {
-                    format: ty,
-                    op: MachineUnaryOp::BitwiseNot,
-                    operand: Box::new(operand),
-                });
+                check(OldMachineTerm::written_unary(
+                    ty,
+                    MachineUnaryOp::BitwiseNot,
+                    operand,
+                ));
             }
             for a in [
                 0,
@@ -1993,11 +1994,11 @@ mod tests {
                 i64::MIN,
                 i64::MAX,
             ] {
-                check(OldMachineTerm::Unary {
-                    format: ty,
-                    op: MachineUnaryOp::BitwiseNot,
-                    operand: Box::new(literal(a)),
-                });
+                check(OldMachineTerm::written_unary(
+                    ty,
+                    MachineUnaryOp::BitwiseNot,
+                    literal(a),
+                ));
                 for b in [0, 1, -1, 31, 32, 63, 64] {
                     for op in [
                         Add, Subtract, Multiply, Divide, Remainder, ShiftLeft, ShiftRight,

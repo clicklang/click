@@ -808,6 +808,25 @@ impl KernelMachineLiteral {
     }
 }
 
+impl KernelTerm {
+    /// Arithmetic on an explicitly written word reads its low bits. An
+    /// oversized literal still has no checked literal reading on its own.
+    pub(in crate::kernel) fn written_arithmetic_reading(&self) -> Option<KernelMachineLiteral> {
+        if let KernelTermNode::MachineLiteral(KernelMachineLiteral::Unmasked(format, bits)) =
+            self.node()
+        {
+            return Some(match format {
+                MachineIntegerType::Int32 => KernelMachineLiteral::Word32(*bits as u32),
+                MachineIntegerType::UInt32 => KernelMachineLiteral::UInt32(*bits as u32),
+                MachineIntegerType::Int64 => KernelMachineLiteral::Int64(*bits as i64),
+                MachineIntegerType::UInt64 => KernelMachineLiteral::UInt64(*bits as u64),
+                _ => return None,
+            });
+        }
+        self.machine_constant_reading().cloned()
+    }
+}
+
 pub(super) fn native_constant_reading(operand: &OldMachineTerm) -> Option<KernelMachineLiteral> {
     operand
         .uint64_as_const()
@@ -855,8 +874,8 @@ pub(super) fn constant_reading(node: &KernelTermNode) -> Option<KernelMachineLit
         } => {
             let bits = operator.evaluate_word32(
                 *format,
-                left.machine_constant_reading()?.word32()?,
-                right.machine_constant_reading()?.word32()?,
+                left.written_arithmetic_reading()?.word32()?,
+                right.written_arithmetic_reading()?.word32()?,
             )?;
             Some(if *format == MachineIntegerType::Int32 {
                 KernelMachineLiteral::Word32(bits)
@@ -869,8 +888,8 @@ pub(super) fn constant_reading(node: &KernelTermNode) -> Option<KernelMachineLit
             operator,
             arguments: [left, right],
         } => {
-            let left = left.machine_constant_reading()?;
-            let rhs = right.machine_constant_reading()?;
+            let left = left.written_arithmetic_reading()?;
+            let rhs = right.written_arithmetic_reading()?;
             Some(match format {
                 MachineIntegerType::Int64 => {
                     let right = if operator.is_shift() {
@@ -898,7 +917,7 @@ pub(super) fn constant_reading(node: &KernelTermNode) -> Option<KernelMachineLit
             operator: MachineUnaryOp::BitwiseNot,
             operand,
         } => {
-            let literal = operand.machine_constant_reading()?;
+            let literal = operand.written_arithmetic_reading()?;
             Some(match format {
                 MachineIntegerType::Int32 => KernelMachineLiteral::Word32(!literal.word32()?),
                 MachineIntegerType::UInt32 => KernelMachineLiteral::UInt32(!literal.word32()?),
@@ -1112,15 +1131,9 @@ impl KernelTermImport {
                     )?,
                 ],
             },
-            Old::Unary {
-                op,
-                format,
-                operand,
-            } => KernelTermNode::MachineUnary {
-                format: *format,
-                operator: *op,
-                operand: self.machine_arithmetic(*format, operand)?,
-            },
+            Old::RetainedUnary(unary) => {
+                return self.import_written_operator(&unary.root(), result, true);
+            }
             value
                 if value
                     .as_unary()
@@ -1291,15 +1304,11 @@ impl KernelTermImport {
                     ),
                 ],
             },
-            Old::Unary {
-                format,
-                op,
-                operand,
-            } => Node::MachineUnary {
-                format: *format,
-                operator: *op,
-                operand: self.machine(*format, operand),
-            },
+            Old::RetainedUnary(unary) => {
+                return self
+                    .import_written_operator(&unary.root(), result, false)
+                    .expect("written machine operator");
+            }
             // A legacy spelling's formats are fixed: the low word reads its
             // operand as `uint64` bits, not as its source C type.
             Old::Cast {
@@ -1487,15 +1496,9 @@ impl KernelTermExport {
                 left: Box::new(Self::machine(&arguments[0])?),
                 right: Box::new(Self::machine(&arguments[1])?),
             },
-            Node::MachineUnary {
-                format,
-                operator,
-                operand,
-            } => Old::Unary {
-                format: *format,
-                op: *operator,
-                operand: Box::new(Self::machine(operand)?),
-            },
+            Node::MachineUnary { .. } => {
+                Old::RetainedUnary(StoredMachineUnary::checked_output(term)?)
+            }
             Node::MachineCast {
                 encoding,
                 source,

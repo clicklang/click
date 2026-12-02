@@ -42,6 +42,7 @@ prepare_loop_invariant_bundle
 prove_cases_disjunction
 prove_obligations_by_solve_or_name_the_first_missed
 run_addressed_linear_script
+run_fixed_state_fact_step
 run_linear_script
 run_return_arm
 run_proposition_arm

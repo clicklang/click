@@ -3222,7 +3222,11 @@ fn collect_bitvector_atoms(term: &OldMachineTerm, atoms: &mut BTreeSet<Bitvector
                 collect_bitvector_atoms(operand, atoms);
             }
         }
-        crate::kernel::unary_machine_term!(value) => collect_bitvector_atoms(value, atoms),
+        term @ (crate::kernel::OldMachineTerm::Cast { .. }
+        | crate::kernel::OldMachineTerm::RetainedUnary(_)) => {
+            let (_, value) = term.as_unary().expect("unary word operand");
+            collect_bitvector_atoms(value, atoms)
+        }
         OldMachineTerm::BoolCast { value, .. } => {
             collect_condition_bitvector_atoms(value.producer_view(), atoms)
         }

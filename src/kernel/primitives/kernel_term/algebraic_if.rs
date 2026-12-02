@@ -67,11 +67,11 @@ mod tests {
             left: Box::new(limit.clone()),
             right: Box::new(word.clone()),
         };
-        let inverted = OldMachineTerm::Unary {
-            format: MachineIntegerType::UInt32,
-            op: MachineUnaryOp::BitwiseNot,
-            operand: Box::new(word.clone()),
-        };
+        let inverted = OldMachineTerm::written_unary(
+            MachineIntegerType::UInt32,
+            MachineUnaryOp::BitwiseNot,
+            word.clone(),
+        );
         for (condition, right) in [
             (
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(

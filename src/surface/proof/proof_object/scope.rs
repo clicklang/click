@@ -905,7 +905,12 @@ impl<'a> ProofScope<'a> {
                             local_spellings.extend(shared_spellings);
                         }
                     }
-                    Obligation::Frontier(_) => {}
+                    Obligation::Frontier(_) => {
+                        if self.root.is_fixed_state_frontier() {
+                            local_spellings.push((proposition.clone(), kernel.clone()));
+                            local_spellings.extend(shared_spellings);
+                        }
+                    }
                 }
                 let state = self
                     .root

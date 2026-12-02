@@ -1973,7 +1973,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             .filter(|premise| generated_scalar_goal || !native(premise) || observes_goal(premise))
             .cloned()
             .collect::<Vec<_>>();
-        let mut integer_candidates = with_native_comparisons_as_integer(&near);
+        let (mut integer_candidates, near_sources) = with_native_comparisons_as_integer(&near);
         integer_candidates.retain(|premise| !native(premise));
 
         let spellings = SpellingCache::default();
@@ -2002,6 +2002,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 &direct,
                 &integer_candidates,
                 &candidates,
+                &near_sources,
                 spelled,
                 surface_goal,
                 &spellings,
@@ -2025,6 +2026,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 &certificate,
                 &premises,
                 &candidates,
+                &near_sources,
                 spelled,
                 surface_goal,
                 &spellings,
@@ -2039,7 +2041,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let (certificate, pairs, ranges) = match first {
             Some(spelled) => spelled,
             None => {
-                let mut extended = with_native_comparisons_as_integer(&candidates);
+                let (mut extended, extended_sources) =
+                    with_native_comparisons_as_integer(&candidates);
                 extended.retain(|premise| !native(premise));
                 let mut ranges = machine_observations(goal, &extended);
                 // A reading or a range with no source spelling cannot be
@@ -2055,6 +2058,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                                 &certificate,
                                 &premises,
                                 &candidates,
+                                &extended_sources,
                                 spelled,
                                 surface_goal,
                                 &spellings,
@@ -2281,7 +2285,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     reading.written_integer_comparison()
                 {
                     sources
-                        .entry(value.value_read().clone())
+                        .entry(value.read_through())
                         .or_insert_with(|| source.clone());
                 }
             }
@@ -2384,7 +2388,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         arguments: vec![native(&operation)],
                     };
                     let observed = sources
-                        .entry(observed.value_read().clone())
+                        .entry(
+                            crate::kernel::SharedIntegerTerm::from(observed.clone()).read_through(),
+                        )
                         .or_insert_with(|| operation.clone())
                         .clone();
                     let signed_operation = (machine.ty() == MachineIntegerType::Int32

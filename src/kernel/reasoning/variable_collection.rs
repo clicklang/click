@@ -2956,7 +2956,9 @@ fn collect_bitvector_integer_variables_seen(
             }
             collect_bitvector_integer_variables_seen(right, variables, seen);
         }
-        crate::kernel::unary_machine_term!(value) => {
+        term @ (crate::kernel::OldMachineTerm::Cast { .. }
+        | crate::kernel::OldMachineTerm::RetainedUnary(_)) => {
+            let (_, value) = term.as_unary().expect("unary word operand");
             collect_bitvector_integer_variables_seen(value, variables, seen)
         }
         OldMachineTerm::FloatArithmetic(operation) => {
@@ -3758,7 +3760,9 @@ fn collect_written_bitvector_variables(term: &OldMachineTerm, variables: &mut BT
             collect_written_bitvector_variables(left, variables);
             collect_written_bitvector_variables(right, variables);
         }
-        crate::kernel::unary_machine_term!(value) => {
+        term @ (crate::kernel::OldMachineTerm::Cast { .. }
+        | crate::kernel::OldMachineTerm::RetainedUnary(_)) => {
+            let (_, value) = term.as_unary().expect("unary word operand");
             collect_written_bitvector_variables(value, variables);
         }
         OldMachineTerm::BoolCast { value, .. } => {
@@ -3905,7 +3909,9 @@ fn collect_bitvector_capture_variables_seen(
             }
             collect_bitvector_capture_variables_seen(right, variables, integer_seen);
         }
-        crate::kernel::unary_machine_term!(value) => {
+        term @ (crate::kernel::OldMachineTerm::Cast { .. }
+        | crate::kernel::OldMachineTerm::RetainedUnary(_)) => {
+            let (_, value) = term.as_unary().expect("unary word operand");
             collect_bitvector_capture_variables_seen(value, variables, integer_seen)
         }
         OldMachineTerm::BoolCast { value, .. } => collect_condition_capture_variables(
@@ -5197,7 +5203,9 @@ fn collect_bitvector_scope_summary(
             summary.merge(collect_bitvector_scope_summary(right, summaries));
             summary
         }
-        crate::kernel::unary_machine_term!(value) => {
+        term @ (crate::kernel::OldMachineTerm::Cast { .. }
+        | crate::kernel::OldMachineTerm::RetainedUnary(_)) => {
+            let (_, value) = term.as_unary().expect("unary word operand");
             collect_bitvector_scope_summary(value, summaries)
         }
         OldMachineTerm::BoolCast { value, .. } => {
@@ -5826,7 +5834,9 @@ fn collect_bitvector_binder_variables_seen(
                 integer_seen,
             );
         }
-        crate::kernel::unary_machine_term!(value) => {
+        term @ (crate::kernel::OldMachineTerm::Cast { .. }
+        | crate::kernel::OldMachineTerm::RetainedUnary(_)) => {
+            let (_, value) = term.as_unary().expect("unary word operand");
             collect_bitvector_binder_variables_seen(
                 value,
                 integer_variables,

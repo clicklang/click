@@ -6,7 +6,6 @@
 
 use crate::kernel::LoadKind;
 use crate::kernel::MachineUnaryOp;
-use crate::kernel::unary_term;
 use crate::kernel::{
     Address, AddressBase, AddressOffset, BitvectorBinaryOp, BitvectorComparisonOp,
     BitvectorUnaryOp, ComparisonOperator, FloatClassification, MemoryRange, OldMachineTerm,
@@ -1461,22 +1460,7 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
         } else if let Some((encoding, source, destination, operand)) = view.cast() {
             AlphaMachineNode::Cast(encoding as u8, source, destination, child(operand)?)
         } else {
-            let unary = match view {
-                V::Shared(term) => match term.node() {
-                    N::MachineUnary {
-                        format,
-                        operator,
-                        operand,
-                    } => Some((*format, *operator, V::Shared(operand))),
-                    _ => None,
-                },
-                V::Old(OldMachineTerm::Unary {
-                    format,
-                    op,
-                    operand,
-                }) => Some((*format, *op, V::Old(operand))),
-                _ => None,
-            };
+            let unary = view.unary();
             if let Some((format, operator, operand)) = unary {
                 AlphaMachineNode::Unary(format, operator, child(operand)?)
             } else {
@@ -2811,22 +2795,26 @@ fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
                 }
             }
         }
-        unary_term!(Int32, BitwiseNot, body) => AlphaBitvectorKey::BitwiseNot(Box::new(
-            alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(body, bindings, next_binder)?,
-        )),
-        OldMachineTerm::Unary {
-            format,
-            op,
-            operand: body,
-        } => AlphaBitvectorKey::Unary(
-            *format,
-            *op,
-            Box::new(alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(
-                body,
-                bindings,
-                next_binder,
-            )?),
-        ),
+        crate::kernel::OldMachineTerm::RetainedUnary(unary)
+            if unary.parts().0 == crate::kernel::MachineIntegerType::Int32 =>
+        {
+            let body = unary.written_child();
+            AlphaBitvectorKey::BitwiseNot(Box::new(
+                alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(body, bindings, next_binder)?,
+            ))
+        }
+        OldMachineTerm::RetainedUnary(unary) => {
+            let (format, op, _) = unary.parts();
+            AlphaBitvectorKey::Unary(
+                format,
+                op,
+                Box::new(alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(
+                    unary.written_child(),
+                    bindings,
+                    next_binder,
+                )?),
+            )
+        }
         OldMachineTerm::FloatArithmetic(operation) => {
             let (_, value) = operation.unary_spelling()?;
             let key = Box::new(alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(

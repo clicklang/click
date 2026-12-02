@@ -5,10 +5,10 @@ mod scaling_tests {
     include!("../../scaling_tests/surface/proof/resources/observation_partition_tests.rs");
 }
 use crate::kernel::ExecutionFactSource;
-use crate::kernel::ResourceInstance;
 use crate::kernel::constant_u32;
 use crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision;
 use crate::kernel::{CompareRelation, MachineIntegerType, MachineOperandView, StoredConditionTerm};
+use crate::kernel::{ResourceFieldValues, ResourceInstance};
 use crate::surface::proof::execution_planning::refuse_or_record_open_obligation;
 use crate::surface::proof_diagnostics::render::{
     render_resource_fact_diagnostic, render_resource_facts_diagnostic,
@@ -619,7 +619,7 @@ fn name_folded_composite_resource_cells(
         }
         let substitutions = resource_value_substitutions_with_witnesses(
             definition,
-            &(resource_arguments).native_values(),
+            resource_arguments,
             state,
             assumptions,
             resource_environment,
@@ -1158,7 +1158,7 @@ pub(super) fn project_initial_composite_resource_cores(
         }
         let substitutions = resource_value_substitutions_with_witnesses(
             definition,
-            &resource_arguments.native_values(),
+            &resource_arguments,
             &state,
             &assumptions,
             resource_environment,
@@ -1842,7 +1842,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
     let (memory, contained_resources, body_projected) = apply_composite_observation_law_with_facts(
         resource_environment,
         definition,
-        &(resource_arguments).native_values(),
+        resource_arguments,
         parameter_binding,
         &state,
         &state,
@@ -2247,7 +2247,7 @@ fn project_held_resource_observable_facts(
     apply_composite_observation_law_with_facts(
         resource_environment,
         definition,
-        &(resource_arguments).native_values(),
+        resource_arguments,
         parameter_binding,
         pre_state,
         state,
@@ -2398,7 +2398,7 @@ enum CompositeObservation<'a> {
 fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
     resource_environment: &ResourceEnvironment,
     definition: &ResourceDefinition,
-    resource_arguments: &[AlgebraicValue],
+    resource_arguments: &ResourceFieldValues,
     parameter_binding: ParameterBinding<'_>,
     pre_state: &ExecutionState,
     state: &ExecutionState,
@@ -2493,7 +2493,7 @@ fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
     {
         let owner = ResourceFact::own(Resource::Composite {
             name: definition.name().to_owned(),
-            arguments: resource_arguments.to_vec().into(),
+            arguments: resource_arguments.clone(),
         });
         if !state.resources().contains_exact_representation(&owner) {
             return Err("Requires the owned authority control resource".into());
@@ -2508,7 +2508,7 @@ fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
         composite_body,
         &Resource::Composite {
             name: definition.name().to_string(),
-            arguments: resource_arguments.to_vec().into(),
+            arguments: resource_arguments.clone(),
         },
         &substitutions,
         &contained_resources,
@@ -2898,7 +2898,7 @@ pub(in crate::surface) fn instantiate_composite_resource_body_resources(
 
 fn resource_value_substitutions(
     definition: &ResourceDefinition,
-    arguments: &[AlgebraicValue],
+    arguments: &ResourceFieldValues,
 ) -> Result<BTreeMap<String, SyntaxTerm>, String> {
     if definition.parameters().len() != arguments.len() {
         return Err(format!(
@@ -2911,14 +2911,14 @@ fn resource_value_substitutions(
     definition
         .parameters()
         .iter()
-        .zip(arguments)
-        .map(|(parameter, argument)| {
-            let argument = argument
-                .as_program_value()
+        .enumerate()
+        .map(|(index, parameter)| {
+            let argument = arguments
+                .program_value(index)
                 .ok_or_else(|| "algebraic resource bodies are not supported yet".to_string())?;
             Ok((
                 parameter.name().to_string(),
-                SyntaxTerm::ProgramExpression(ProgramExpression::value(argument.clone())),
+                SyntaxTerm::ProgramExpression(ProgramExpression::value(argument)),
             ))
         })
         .collect::<Result<_, String>>()
@@ -2929,7 +2929,7 @@ fn resource_value_substitutions(
 /// `state` under `assumptions`.
 fn resource_value_substitutions_with_witnesses(
     definition: &ResourceDefinition,
-    arguments: &[AlgebraicValue],
+    arguments: &ResourceFieldValues,
     state: &ExecutionState,
     assumptions: &PureFactContext,
     resource_environment: &ResourceEnvironment,
@@ -2956,7 +2956,7 @@ fn resource_value_substitutions_with_witnesses(
     };
     let fact = ResourceFact::own(Resource::Composite {
         name: definition.name().to_string(),
-        arguments: arguments.to_vec().into(),
+        arguments: arguments.clone(),
     });
     let values =
         crate::kernel::composite_resource_witness_values(&fact, definitions, state, assumptions)
@@ -6720,6 +6720,74 @@ mod guarded_unmatched_materialization_tests {
     }
 
     #[test]
+    fn resource_body_substitution_keeps_the_selected_float_read_cold() {
+        use crate::kernel::{
+            ExecutionValue, IntegerTerm, KernelFloatType, KernelTerm, StoredResourceField,
+        };
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let file = crate::surface::parser::parse_file_items(
+            "resource captured(x: double) { fact x == x; }",
+        )
+        .unwrap();
+        let definition = &file.resource_definitions[0];
+        assert!(definition.composite_body().unwrap().witnesses().is_empty());
+        let resources = ResourceEnvironment::new(&file.resource_definitions);
+        let predicates = PredicateEnvironment::new(&[]);
+        let functions = ClickFunctionEnvironment::new(&[]);
+        let specs = SpecDefinitions::new(&predicates, &functions);
+        let cell = Address::new("local:captured".into(), AddressOffset::constant(0));
+        let first = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block(cell.base.clone(), 8));
+        let second = first.clone().begin_function_entry_memory();
+        assert_eq!(first.memory(), second.memory());
+        let assumptions = PureFactContext::new();
+
+        let [selected, other] = [&first, &second].map(|state| {
+            KernelTerm::float_read(
+                KernelFloatType::Float64,
+                state.program_point(),
+                cell.shared().clone(),
+            )
+        });
+        assert_ne!(selected, other);
+        let arguments = ResourceFieldValues::from_stored([StoredResourceField::from_program(
+            ExecutionValue::Shared(selected.clone()),
+        )]);
+        let substitutions = resource_value_substitutions_with_witnesses(
+            definition,
+            &arguments,
+            &second,
+            &assumptions,
+            &resources,
+            specs,
+            None,
+        )
+        .unwrap();
+        let SyntaxTerm::ProgramExpression(expression) = &substitutions["x"] else {
+            panic!("a captured program expression");
+        };
+        let (value, _) = crate::kernel::evaluate_checked_resource_value(
+            &second,
+            &SpecExpression::ProgramExpression(expression.clone()),
+            None,
+            &assumptions,
+        )
+        .unwrap();
+        assert_eq!(value.shared(), Some(&selected));
+        assert!(!selected.has_cached_native_argument());
+        assert!(!other.has_cached_native_argument());
+
+        let algebraic = ResourceFieldValues::from(vec![AlgebraicValue::Integer(
+            IntegerTerm::constant(0.into()),
+        )]);
+        assert_eq!(
+            resource_value_substitutions(definition, &algebraic).unwrap_err(),
+            "algebraic resource bodies are not supported yet"
+        );
+    }
+
+    #[test]
     fn body_instantiation_keeps_a_store_in_the_observation_log() {
         let _session = crate::kernel::VerificationSession::enter();
         let file = crate::surface::parser::parse_file_items(
@@ -6730,10 +6798,10 @@ mod guarded_unmatched_materialization_tests {
         let pointer = Address::symbolic(crate::kernel::Variable(88_028));
         let substitutions = resource_value_substitutions(
             definition,
-            &[AlgebraicValue::Program(ProgramValue::typed_pointer(
+            &ResourceFieldValues::from(vec![AlgebraicValue::Program(ProgramValue::typed_pointer(
                 pointer.clone(),
                 ProgramType::Int32Pointer,
-            ))],
+            ))]),
         )
         .unwrap();
         let slot = Address::new("local:slot".into(), AddressOffset::constant(0));

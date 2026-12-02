@@ -2,6 +2,8 @@
 
 use super::*;
 
+pub(super) type SelectedResourceLoadValues = BTreeMap<(Address, ProgramType), StoredExecutionValue>;
+
 /// The facts a constructor case exposes for the exact folded resource field
 /// the proof matched.
 ///
@@ -369,11 +371,11 @@ pub(super) fn selected_instance_resource_load_values(
     state: &ExecutionState,
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
-) -> BTreeMap<(Address, ProgramType), ProgramValue> {
+) -> SelectedResourceLoadValues {
     let Some(bindings) = state.resource_bindings.as_ref() else {
         return BTreeMap::new();
     };
-    let mut values = BTreeMap::new();
+    let mut values = SelectedResourceLoadValues::new();
     let mut conflicting = BTreeSet::new();
     let mut seen = BTreeSet::new();
     for (_, identity) in bindings.instances().filter(|(_, id)| seen.insert(*id)) {
@@ -470,8 +472,11 @@ pub(super) fn selected_instance_resource_load_values(
                     {
                         return None;
                     }
-                    let value = evaluation.locals.get(name)?.clone().into_native();
-                    if !value_type.accepts(&value) {
+                    let value = evaluation.locals.get(name)?;
+                    let scalar_matches = value.program_type() == *value_type
+                        && MachineIntegerType::from_program_type(*value_type)
+                            .is_some_and(|format| format.format().bits() < 128);
+                    if !scalar_matches && !value_type.accepts(value.native().as_ref()) {
                         return None;
                     }
                     let paths =
@@ -499,7 +504,7 @@ pub(super) fn selected_instance_resource_load_values(
                         value_type.byte_width(),
                         assumptions,
                     )
-                    .then(|| ((address.address().clone(), *value_type), value))
+                    .then(|| ((address.address().clone(), *value_type), value.clone()))
                 });
             let Some((key, value)) = candidate else {
                 continue;
@@ -507,7 +512,9 @@ pub(super) fn selected_instance_resource_load_values(
             if conflicting.contains(&key) {
                 continue;
             }
-            if values.get(&key).is_some_and(|previous| previous != &value) {
+            if values.get(&key).is_some_and(|previous| {
+                !previous.same_retained_root(&value) && previous.native() != value.native()
+            }) {
                 values.remove(&key);
                 conflicting.insert(key);
             } else {

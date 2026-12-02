@@ -38,20 +38,12 @@ const PROMPT_EXPLICIT_FRAME_FAILURE_WORK_LIMIT: usize = 250_000;
 /// they are fixed (see docs/internals/testing.md).
 const QUARANTINED: &[(&str, &str)] = &[
     (
-        "a_returned_pointer_reads_across_stores_to_caller_locals.md",
-        "point-named reads: proof needs an explicit step the memory walk supplied",
-    ),
-    (
         "an_interface_resource_argument_reads_through_a_model_pointer.md",
         "point-named reads: proof needs an explicit step the memory walk supplied",
     ),
     (
         "loop_break_exit_contract_call_joins_another_call.md",
         "point-named reads: break exits through a contract call no longer join",
-    ),
-    (
-        "struct_union_by_value_copy.md",
-        "point-named reads: proof needs an explicit step the memory walk supplied",
     ),
 ];
 

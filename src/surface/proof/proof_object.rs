@@ -3044,6 +3044,10 @@ impl<'a> Proof<'a> {
         self.state.state()
     }
 
+    pub(super) fn last_checked_facts(&self) -> &[Proposition] {
+        self.state().checked_facts()
+    }
+
     /// The proof's Integer locals, with each loop the focused path has left
     /// binding its pass count as `loop(i).iterations`.
     pub(super) fn local_integer_values(
@@ -3125,6 +3129,11 @@ impl<'a> Proof<'a> {
     /// sibling branches remain in the same immutable proof state.
     fn focused_branch(&self) -> Option<&OpenBranch> {
         self.state().open_branches().get(self.focused_branch_id())
+    }
+
+    pub(super) fn is_fixed_state_frontier(&self) -> bool {
+        matches!(self.context.as_ref(), ProofContext::FixedState(_))
+            && matches!(self.focused_obligation(), Some(Obligation::Frontier(_)))
     }
 
     fn focused_obligation(&self) -> Option<&Obligation> {
@@ -3513,8 +3522,7 @@ impl<'a> Proof<'a> {
         claim_goal: Option<&crate::kernel::ContractClaimGoal>,
         source_claim: Option<&FunctionContractClaimKey>,
     ) -> Result<Self, ClickError> {
-        let fixed_state_context = matches!(self.context.as_ref(), ProofContext::FixedState(_))
-            && matches!(self.focused_obligation(), Some(Obligation::Frontier(_)));
+        let fixed_state_context = self.is_fixed_state_frontier();
         // A function-outcome goal is itself a result-aware fixed-state proof context:
         // an externally owned obligation focused branch from it borrows the
         // outcome's proof data by identity, exactly like a nested `have`.

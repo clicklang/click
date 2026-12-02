@@ -2484,6 +2484,18 @@ impl<'a> Proof<'a> {
             Proposition::ForAll { sort, .. } => sort.clone(),
             _ => Sort::ProgramInt32,
         };
+        let source_instance = match surface {
+            Some(SyntaxProposition::ForAll { name, body, .. })
+                if self.is_fixed_state_frontier() =>
+            {
+                substitute_click_proposition(
+                    body,
+                    &BTreeMap::from([(name.clone(), argument.clone())]),
+                )
+                .ok()
+            }
+            _ => None,
+        };
         let argument = self.capture_instantiate_argument(argument, &binder)?;
         // Freeze the evaluated argument so `old`/`at` inside the quantified
         // body cannot reinterpret a source memory expression at another point.
@@ -2539,13 +2551,15 @@ impl<'a> Proof<'a> {
         // Keep the kernel-checked conclusion's spelling in the same immutable
         // proof scope. This index supplies no fact and is optional when the
         // written shape cannot be recorded.
-        if let Some(spelling) = &written
-            && !checked.state().checked_facts().is_empty()
+        if checked.state().checked_facts().is_empty()
+            || (written.is_none() && source_instance.is_none())
         {
-            let mut locals = checked.state().locals().clone();
-            let mut spelled = locals.checked_lowerings.clone();
-            let mut surface = spelling;
-            let mut kernel = &conclusion;
+            return Ok((checked, conclusion, written));
+        }
+        let mut locals = checked.state().locals().clone();
+        let mut kernel = &conclusion;
+        let mut source = source_instance.as_ref();
+        if let Some(mut surface) = written.as_ref() {
             let facts = &checked
                 .state()
                 .open_branches()
@@ -2553,9 +2567,8 @@ impl<'a> Proof<'a> {
                 .expect("instantiation retains its open branch")
                 .state
                 .facts;
-            // Cache the most specific available suffix once. The full guarded
-            // instance remains in checked facts; this optional rewrite cache
-            // needs the exposed consequence when propagation has reached it.
+            // The full instance stays available. The rewrite cache keeps
+            // its most specific consequence once propagation has reached it.
             while let (
                 SyntaxProposition::Implies(_, next_surface),
                 Proposition::Implies(_, next_kernel),
@@ -2566,13 +2579,25 @@ impl<'a> Proof<'a> {
                 }
                 surface = next_surface;
                 kernel = next_kernel;
+                source = match source {
+                    Some(SyntaxProposition::Implies(_, consequent)) => Some(consequent.as_ref()),
+                    _ => None,
+                };
             }
-            let _ = spelled.record_lowering(surface, kernel);
-            locals.checked_lowerings = spelled;
-            Ok((checked.with_locals(locals), conclusion, written))
-        } else {
-            Ok((checked, conclusion, written))
+            let _ = locals.checked_lowerings.record_lowering(surface, kernel);
         }
+        // A joining arm needs a spelling it can lower in its parent.
+        // The frozen term above may contain values scoped to this arm.
+        if let Some(source) = source
+            && self
+                .lower_proposition_spelling(source)
+                .is_ok_and(|lowered| {
+                    crate::kernel::proof::propositions_are_alpha_equal(&lowered, kernel)
+                })
+        {
+            locals.surface_facts.record_lowering(source, kernel)?;
+        }
+        Ok((checked.with_locals(locals), conclusion, written))
     }
 
     pub(super) fn apply_rewrite(

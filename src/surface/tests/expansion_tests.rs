@@ -23900,6 +23900,30 @@ fn loop_otherwise_expands_without_by() {
 }
 
 #[test]
+fn loop_otherwise_proof_steps_export_facts_and_replay() {
+    let (source, input) = mdtest_sources("mdtests/loop_otherwise_proof_steps.md");
+    let sources = crate::cli::source_refs(&input);
+    for claim in ["count_down.contract", "count_down_model.contract"] {
+        let expanded = expand_c_claim_source_by_label(&source, &sources, claim).unwrap();
+        assert!(
+            expanded.contains("apply(zero_application(n));"),
+            "{expanded}"
+        );
+        assert!(expanded.contains("instantiate("), "{expanded}");
+        crate::surface::check_audit_claim(claim, true, || {
+            verify_c_sources(&expanded, &sources).map_err(|error| error.report())
+        })
+        .unwrap();
+    }
+
+    let invalid = source.replace("apply(zero_application(n));", "step();");
+    let error = verify_c_sources(&invalid, &sources)
+        .err()
+        .expect("joining otherwise must stay at its false-guard state");
+    assert!(error.report().contains("`step`"), "{}", error.report());
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.8s in the parallel gate"]
 fn loop_maintain_expansion_preserves_pointer_arm_binding() {

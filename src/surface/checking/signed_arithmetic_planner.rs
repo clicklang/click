@@ -8,6 +8,7 @@
 use crate::kernel::MachineIntegerType;
 use crate::kernel::OverflowOperation;
 use crate::kernel::binary_node;
+use crate::kernel::binary_term;
 use crate::kernel::constant_u32;
 use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
 use crate::kernel::proof::signed_arithmetic::{
@@ -17,7 +18,6 @@ use crate::kernel::proof::signed_arithmetic::{
 };
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{OldMachineTerm, Proposition, StoredConditionTerm};
-use crate::kernel::{binary_term, unary_term};
 use num_bigint::BigInt;
 use num_traits::{One, ToPrimitive, Zero};
 use std::collections::{BTreeMap, HashMap};
@@ -693,7 +693,11 @@ fn contains_machine_operation(root: &OldMachineTerm) -> bool {
             | binary_term!(Int32, BitwiseXor, _, _) => {
                 return true;
             }
-            unary_term!(Int32, BitwiseNot, _) => return true,
+            crate::kernel::OldMachineTerm::RetainedUnary(unary)
+                if unary.parts().0 == crate::kernel::MachineIntegerType::Int32 =>
+            {
+                return true;
+            }
             term if is_narrowed_word_cast(term) => return true,
             OldMachineTerm::PureFunctionApplication { arguments, .. } => {
                 pending.extend(arguments.iter());

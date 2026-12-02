@@ -3,11 +3,11 @@ use crate::kernel::CheckedPopulationMemberExchange;
 use crate::kernel::ResourceDescription;
 #[cfg(test)]
 use crate::kernel::binary_node;
+use crate::kernel::binary_term;
 use crate::kernel::population_authority::storage_creation::is_external_population_anchor;
 use crate::kernel::{CheckedPopulationAuthorityExchange, ExecutionValue};
 use crate::kernel::{CompareRelation, OverflowOperation};
 use crate::kernel::{MachineCastSpelling, cast_term};
-use crate::kernel::{binary_term, unary_term};
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 use std::fmt::Write;
 
@@ -434,10 +434,13 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                     binary_term!(Int32, BitwiseXor, left, right) => {
                         push_havoc_binary(&mut identity, &mut tasks, "tbx", *left, *right)
                     }
-                    unary_term!(Int32, BitwiseNot, value) => {
+                    crate::kernel::OldMachineTerm::RetainedUnary(unary)
+                        if unary.parts().0 == crate::kernel::MachineIntegerType::Int32 =>
+                    {
+                        let value = unary.written_child();
                         identity.push_str("tbn(");
                         tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Bitvector(value.as_ref().clone()));
+                        tasks.push(HavocIdentityTask::Bitvector(value.clone()));
                     }
                     OldMachineTerm::FloatArithmetic(operation) => {
                         use crate::kernel::KernelFloatType::{Float32, Float64};
@@ -513,17 +516,14 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         *value.clone(),
                         *value,
                     ),
-                    OldMachineTerm::Unary {
-                        format,
-                        op: MachineUnaryOp::BitwiseNot,
-                        operand,
-                    } => {
+                    OldMachineTerm::RetainedUnary(unary) => {
+                        let (format, _, _) = unary.parts();
                         identity.push_str(match format {
                             MachineIntegerType::UInt64 => "tu64bn(",
                             _ => "ti64bn(",
                         });
                         tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Bitvector(*operand));
+                        tasks.push(HavocIdentityTask::Bitvector(unary.written_child().clone()));
                     }
                     OldMachineTerm::Binary {
                         format,
@@ -2316,7 +2316,10 @@ fn held_term_atom(term: &OldMachineTerm, hasher: &mut impl std::hash::Hasher) {
     }
     let shape = match term {
         OldMachineTerm::Binary { format, op, .. } => HeldMachineShape::Binary(*format, *op),
-        OldMachineTerm::Unary { format, op, .. } => HeldMachineShape::Unary(*format, *op),
+        OldMachineTerm::RetainedUnary(unary) => {
+            let (format, op, _) = unary.parts();
+            HeldMachineShape::Unary(format, op)
+        }
         OldMachineTerm::Cast { spelling, .. } => HeldMachineShape::Cast(*spelling),
         OldMachineTerm::BoolCast { .. } => HeldMachineShape::BoolCast,
         OldMachineTerm::IntegerToMachine { .. } => HeldMachineShape::IntegerToMachine,

@@ -3353,11 +3353,21 @@ pub(in crate::kernel) fn with_read_over_write_operand<T>(
         }
         return inspect(MachineOperandView::Old(written));
     }
-    let stored = memory.shared_memory().known_value(&pointer).or_else(|| {
-        memory
-            .shared_memory()
-            .known_value(&stored_pointer_address(&pointer)?)
-    })?;
+    let stored = memory
+        .shared_memory()
+        .known_value(&pointer)
+        .or_else(|| {
+            memory
+                .shared_memory()
+                .known_value(&stored_pointer_address(&pointer)?)
+        })
+        // A union member is kept as a typed view of its region, not as a
+        // cell: the view of exactly this read's type is its stored value.
+        .or_else(|| {
+            memory
+                .shared_memory()
+                .known_union_value(&pointer, kind.scalar_read_type()?)
+        })?;
     let read = kind.read_cell(&stored)?;
     let value = crate::kernel::spec::program_value_bitvector_input(&read)?;
     if value == term {
@@ -5321,7 +5331,7 @@ fn select_scalar_reads_impl(
                 if !*may_have_pointer {
                     *may_have_pointer = match term {
                         OldMachineTerm::Binary { .. }
-                        | OldMachineTerm::Unary { .. }
+                        | OldMachineTerm::RetainedUnary(_)
                         | OldMachineTerm::RetainedLiteral(_) => false,
                         OldMachineTerm::RetainedVariable(variable) => {
                             is_load_variable(variable.variable())

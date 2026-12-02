@@ -303,7 +303,8 @@ execution. Signed division,
 remainder and negation preserve their exceptional paths. C shifts check
 the promoted count at its own width before constructing the result.
 
-The assumption simplifier and signed affine proofs inspect arithmetic
+[PR 5138](https://github.com/clicklang/click/pull/5138) reached master at
+`7d7cf0b2f8`. The assumption simplifier and signed affine proofs inspect arithmetic
 through `MachineOperandView::binary()` and `::unary()`. A written shift
 nested in a comparison uses `right.binary_right_format(op, format)` even
 when the count expression itself is an operation. Combining two signed
@@ -320,6 +321,14 @@ read the count with `right.binary_right_format(op, format)`. The program
 state and specification keep different definedness contracts for a signed
 shift. Program paths retain the original invalid-count branches and signed
 overflow requirement.
+
+The unary deletion removes `OldMachineTerm::Unary`. At written word
+boundaries, `StoredMachineUnary` retains the operator and its typed child.
+Use `MachineOperandView::unary()` to inspect that child. Request
+`written_child()` when a field needs the child's native spelling.
+Complement export keeps a shared prefix intact and rejects a nonword
+operand. A numeric import can resolve a registered load name while an
+exact-field import reproduces its declaration.
 
 The step 4a deletion probe at `cb12c0a370` removed only the enum arm and ran
 `cargo check --all-targets --features fast-gate`. The compiler reported the
@@ -1250,6 +1259,10 @@ Integer observations of addresses share a key by numeric address and keep the
 selected object declaration. A sibling memory store can advance without changing
 the address or written read point recovered from another branch.
 
+Preservation and resource field lookup tables keep their selected retained
+values. Native and typed probes share the same keys. Each selected value keeps
+its own written point, and nested scopes restore the caller's observations.
+
 Stored binary operations with written leaves keep their operator, format and
 two typed operands. Unsized argument slots use the same producer and can
 compare or hash it before any caller requests a written machine word.
@@ -1315,6 +1328,10 @@ with its own spelling and producer.
 A symbolic population batch keeps its selected quantity in stored machine
 form. Count observation and custody transfer use the quantity from the
 selected branch, including its original read point.
+
+Opaque population imports retain entry counts, symbolic member quantities,
+and deltas. Replaying an equal-key import keeps the count read first admitted
+in that branch. Variable lookup reads the retained declaration directly.
 
 A mixed application nested in an unsized word slot retains its name and
 individual argument slots. A scalar storage key reads the retained slots,

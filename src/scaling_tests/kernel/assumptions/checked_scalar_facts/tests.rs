@@ -203,10 +203,12 @@ fn arithmetic_call_endpoint_keys_preserve_argument_identity_and_opaque_refusal()
         left: Box::new(left),
         right: Box::new(right),
     };
-    let invert = |operand| OldMachineTerm::Unary {
-        format: MachineIntegerType::Int32,
-        op: crate::kernel::MachineUnaryOp::BitwiseNot,
-        operand: Box::new(operand),
+    let invert = |operand| {
+        OldMachineTerm::written_unary(
+            MachineIntegerType::Int32,
+            crate::kernel::MachineUnaryOp::BitwiseNot,
+            operand,
+        )
     };
     let key = |term: &OldMachineTerm| ScalarOperandKey::new(MachineOperandView::Old(term));
     let exports = KernelTermExport::machine_export_count();

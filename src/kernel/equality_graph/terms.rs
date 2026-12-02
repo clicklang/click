@@ -14,8 +14,6 @@
 
 use super::{Address, AddressBase, AddressOffset, AffineOffset, MachineAtom, OffsetAtom, Variable};
 use crate::kernel::program_point::ReadKey;
-use crate::kernel::unary_node;
-use crate::kernel::unary_term;
 use crate::kernel::{MachineBinaryOp, MachineIntegerType, ProgramPoint};
 use crate::kernel::{OffsetTree, OffsetView};
 use crate::persistent::{PersistentMap, PersistentSet};
@@ -2215,8 +2213,11 @@ impl TermClasses {
         term: &crate::kernel::OldMachineTerm,
     ) -> Option<Option<u64>> {
         if term.as_const().is_none() {
-            let unary = if let unary_term!(Bits32, BitwiseNot, value) = term {
-                Some((Int32Unary::Not, value.as_ref()))
+            let unary = if let crate::kernel::OldMachineTerm::RetainedUnary(unary) = term
+                && unary.parts().0.format().bits() == 32
+            {
+                let value = unary.written_child();
+                Some((Int32Unary::Not, value))
             } else {
                 constants::word_cast_operand(term).map(|(value, source, destination)| {
                     (Int32Unary::Cast(source, destination), value)
@@ -2887,7 +2888,11 @@ impl TermClasses {
             use crate::kernel::OldMachineTerm as T;
             let value = T::constant(value as u32);
             let term = match op {
-                Int32Unary::Not => unary_node!(Int32, BitwiseNot, Box::new(value)),
+                Int32Unary::Not => T::written_unary(
+                    MachineIntegerType::Int32,
+                    crate::kernel::MachineUnaryOp::BitwiseNot,
+                    value,
+                ),
                 Int32Unary::Cast(source, destination) => {
                     T::machine_integer_cast(source, destination, value)
                 }

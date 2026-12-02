@@ -335,6 +335,17 @@ impl ScalarStorageKey {
         }
     }
 
+    pub(in crate::kernel) fn word_unary(
+        format: MachineIntegerType,
+        op: MachineUnaryOp,
+        child: &KernelTerm,
+    ) -> Self {
+        Self::new(ScalarShape::WordUnary(
+            format,
+            op,
+            child.scalar_storage_key(),
+        ))
+    }
     pub(in crate::kernel) fn float_arithmetic(
         format: KernelFloatType,
         node: &KernelTermNode,
@@ -371,11 +382,7 @@ impl ScalarStorageKey {
                         keys.pop().expect("right operand"),
                     ],
                 )),
-                Part::Unary(format, op) => Self::new(ScalarShape::WordUnary(
-                    *format,
-                    *op,
-                    keys.pop().expect("unary operand"),
-                )),
+                Part::Unary(unary) => unary.storage_key().clone(),
                 Part::Cast(spelling, from, to) => Self::new(ScalarShape::Cast(
                     *spelling,
                     keys.pop().expect("cast operand"),
@@ -533,15 +540,10 @@ impl ScalarStorageKey {
                         (&children[0], left.as_ref()),
                     ]);
                 }
-                (
-                    ScalarShape::WordUnary(format, op, child),
-                    OldMachineTerm::Unary {
-                        format: written_format,
-                        op: written_op,
-                        operand,
-                    },
-                ) if format == written_format && op == written_op => {
-                    pending.push((child, operand));
+                (ScalarShape::WordUnary(..), OldMachineTerm::RetainedUnary(unary)) => {
+                    if key != unary.storage_key() {
+                        return false;
+                    }
                 }
                 (
                     ScalarShape::Cast(spelling, child, from, to),
@@ -653,7 +655,6 @@ impl ScalarStorageKey {
             Call(&'a str, usize),
             ScalarArgument(ProgramType),
             WordBinary(MachineBinaryOp, MachineIntegerType),
-            WordUnary(MachineIntegerType, MachineUnaryOp),
             If(&'a crate::kernel::StoredConditionTerm),
             Fold(Variable, Variable),
             Match(&'a AlgebraicTerm, &'a [AlgebraicBitvectorMatchArm]),
@@ -676,12 +677,8 @@ impl ScalarStorageKey {
                         Task::Term(left),
                     ]);
                 }
-                Task::Term(OldMachineTerm::Unary {
-                    format,
-                    op,
-                    operand,
-                }) => {
-                    pending.extend([Task::WordUnary(*format, *op), Task::Term(operand)]);
+                Task::Term(OldMachineTerm::RetainedUnary(unary)) => {
+                    values.push(unary.storage_key().clone());
                 }
                 Task::Term(OldMachineTerm::If {
                     condition,
@@ -781,10 +778,6 @@ impl ScalarStorageKey {
                     let b = values.pop().unwrap();
                     let a = values.pop().unwrap();
                     values.push(Self::new(ScalarShape::WordBinary(op, format, [a, b])));
-                }
-                Task::WordUnary(format, op) => {
-                    let child = values.pop().unwrap();
-                    values.push(Self::new(ScalarShape::WordUnary(format, op, child)));
                 }
                 Task::If(guard) => {
                     let no = values.pop().unwrap();

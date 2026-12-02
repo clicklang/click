@@ -2425,6 +2425,16 @@ fn compound_exact_replacement_ignores_only_call_argument_carrier() {
         assert!(work < depth * 50 + 200, "depth={depth}: {work}");
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
+    let complement = |word| {
+        OldMachineTerm::written_unary(format, crate::kernel::MachineUnaryOp::BitwiseNot, word)
+    };
+    let replacement = OldMachineTerm::constant(13);
+    let source = complement(native_call.clone());
+    let target = complement(shared_call.clone());
+    assert_eq!(
+        TermRewrite::for_bits(&source, &replacement).bits(&target),
+        replacement
+    );
     let source = compound(MachineBinaryOp::Add, native_call);
     let distinct = compound(MachineBinaryOp::Subtract, shared_call);
     let replacement = OldMachineTerm::constant(13);

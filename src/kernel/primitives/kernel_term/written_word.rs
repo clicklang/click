@@ -159,8 +159,10 @@ impl From<OldMachineTerm> for WrittenWordSlot {
                 Some(operation) => Self::Binary(operation, OnceLock::new()),
                 None => Self::Compound(WrittenCompound::new(word)),
             },
-            word @ (OldMachineTerm::Unary { .. }
-            | OldMachineTerm::Cast { .. }
+            OldMachineTerm::RetainedUnary(unary) => Self::Produced(
+                StoredMachineTerm::from_root(unary.root()).expect("typed unary word"),
+            ),
+            word @ (OldMachineTerm::Cast { .. }
             | OldMachineTerm::If { .. }
             | OldMachineTerm::RangeFold { .. }
             | OldMachineTerm::AlgebraicMatch { .. }) => Self::Compound(WrittenCompound::new(word)),
@@ -530,15 +532,11 @@ mod tests {
                     spelling: MachineCastSpelling::Generic,
                     from: MachineIntegerType::Int32,
                     to: MachineIntegerType::UInt64,
-                    value: Box::new(OldMachineTerm::Unary {
-                        format: MachineIntegerType::Int32,
-                        op: MachineUnaryOp::BitwiseNot,
-                        operand: Box::new(OldMachineTerm::read_named(
-                            point,
-                            address.clone(),
-                            LoadKind::Int32,
-                        )),
-                    }),
+                    value: Box::new(OldMachineTerm::written_unary(
+                        MachineIntegerType::Int32,
+                        MachineUnaryOp::BitwiseNot,
+                        OldMachineTerm::read_named(point, address.clone(), LoadKind::Int32),
+                    )),
                 };
                 let key = ScalarStorageKey::native(&word);
                 let root =
@@ -556,10 +554,10 @@ mod tests {
                 let Some(OldMachineTerm::Cast { value, .. }) = root.retained_machine_input() else {
                     panic!("written cast");
                 };
-                let OldMachineTerm::Unary { operand, .. } = value.as_ref() else {
+                let OldMachineTerm::RetainedUnary(unary) = value.as_ref() else {
                     panic!("written complement");
                 };
-                let OldMachineTerm::MemoryLoad(point, cell, _) = operand.as_ref() else {
+                let OldMachineTerm::MemoryLoad(point, cell, _) = unary.written_child() else {
                     panic!("written read");
                 };
                 assert_eq!(cell.as_ref(), &address);
