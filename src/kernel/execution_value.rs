@@ -1417,22 +1417,20 @@ impl StoredProgramPayload {
             left,
             right,
         } = &word
+            && let [Some(left), Some(right)] =
+                [left, right].map(|word| MachineOperandView::from(word.as_ref()).written_leaf())
         {
-            let leaf = |operand: &OldMachineTerm| match operand {
-                OldMachineTerm::Constant {
-                    format: literal_format,
-                    bits,
-                } => Some(
-                    KernelTerm::written_machine_literal(*literal_format, *bits)
-                        .with_machine_observation_type(*format),
-                ),
-                operand => KernelTerm::from_written_machine_leaf(*format, operand),
-            };
-            if let [Some(left), Some(right)] = [left, right].map(|operand| leaf(operand)) {
-                let root =
-                    KernelTerm::machine_binary_shared_as(carrier, *format, *op, [left, right]);
-                return Self::Value(root.into());
-            }
+            let arguments = [left, right].map(|leaf| match leaf {
+                WrittenMachineLeaf::Literal(literal_format, bits) => {
+                    KernelTerm::written_machine_literal(literal_format, bits)
+                        .with_machine_observation_type(*format)
+                }
+                leaf => KernelTerm::from_written_leaf(*format, leaf)
+                    .expect("written variable or thread handle"),
+            });
+            return Self::Value(
+                KernelTerm::machine_binary_shared_as(carrier, *format, *op, arguments).into(),
+            );
         }
         let written = match word {
             OldMachineTerm::RetainedLiteral(leaf) | OldMachineTerm::SharedLeaf(leaf) => {
