@@ -15,12 +15,21 @@ pub(super) enum WrittenWordInput {
 impl WrittenWordInput {
     pub(super) fn new(word: OldMachineTerm) -> Self {
         match word {
-            OldMachineTerm::PureFunctionApplication { name, arguments } => Self::Call {
-                name,
-                slots: arguments.into_iter().map(WrittenWordSlot::new).collect(),
-                native: OnceLock::new(),
-            },
-            word => Self::Word(WrittenWordSlot::new(word)),
+            OldMachineTerm::PureFunctionApplication { name, arguments } => {
+                Self::from_call(name, arguments.into_iter().map(WrittenWordSlot::from))
+            }
+            word => Self::Word(word.into()),
+        }
+    }
+
+    pub(super) fn from_call(
+        name: String,
+        slots: impl IntoIterator<Item = WrittenWordSlot>,
+    ) -> Self {
+        Self::Call {
+            name,
+            slots: slots.into_iter().collect(),
+            native: OnceLock::new(),
         }
     }
 
@@ -49,6 +58,8 @@ impl WrittenWordInput {
 
 #[derive(Debug)]
 pub(crate) enum WrittenWordSlot {
+    /// A call builder already owns this argument and knows its result carrier.
+    Produced(StoredMachineTerm),
     Variable(Variable, OnceLock<OldMachineTerm>),
     Literal(KernelTerm, OnceLock<OldMachineTerm>),
     SharedLeaf(SharedMachineLeaf, OnceLock<OldMachineTerm>),
@@ -57,8 +68,14 @@ pub(crate) enum WrittenWordSlot {
     Other(OldMachineTerm),
 }
 
-impl WrittenWordSlot {
-    fn new(word: OldMachineTerm) -> Self {
+impl From<StoredMachineTerm> for WrittenWordSlot {
+    fn from(producer: StoredMachineTerm) -> Self {
+        Self::Produced(producer)
+    }
+}
+
+impl From<OldMachineTerm> for WrittenWordSlot {
+    fn from(word: OldMachineTerm) -> Self {
         match word {
             OldMachineTerm::Variable(variable) => Self::Variable(variable, OnceLock::new()),
             OldMachineTerm::Constant { format, bits } => Self::Literal(
@@ -73,6 +90,20 @@ impl WrittenWordSlot {
             },
         }
     }
+}
+
+impl WrittenWordSlot {
+    pub(in crate::kernel) fn argument(
+        &self,
+    ) -> (Option<MachineIntegerType>, MachineOperandView<'_>) {
+        crate::instrumentation::record_deterministic_work(1);
+        match self {
+            Self::Produced(producer) => (Some(producer.format()), producer.operand_view()),
+            Self::Literal(root, _) => MachineOperandView::Shared(root).word_argument(),
+            Self::SharedLeaf(leaf, _) => MachineOperandView::Shared(leaf.root()).word_argument(),
+            _ => MachineOperandView::from(self.written()).word_argument(),
+        }
+    }
 
     pub(crate) fn word(&self) -> &OldMachineTerm {
         crate::instrumentation::record_deterministic_work(1);
@@ -81,6 +112,7 @@ impl WrittenWordSlot {
 
     fn written(&self) -> &OldMachineTerm {
         match self {
+            Self::Produced(producer) => producer.old_form(),
             Self::Literal(root, word) => {
                 word.get_or_init(|| root.written_machine_atom().expect("literal slot"))
             }
@@ -120,6 +152,98 @@ impl KernelTermNode {
 mod tests {
     use super::*;
     use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
+
+    #[test]
+    fn nested_word_arguments_keep_supplied_producers_carriers_and_written_children() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let x = Variable(997540);
+        let y = Variable(997541);
+        let guard = Variable(997542);
+        let call = |name: &str, arguments| OldMachineTerm::PureFunctionApplication {
+            name: name.into(),
+            arguments,
+        };
+        let g = call("g", vec![OldMachineTerm::Variable(x)]);
+        let choice = OldMachineTerm::If {
+            condition: StoredConditionTerm::variable(guard),
+            then_term: Box::new(OldMachineTerm::Variable(x)),
+            else_term: Box::new(OldMachineTerm::Variable(y)),
+        };
+        let outer = MachineIntegerType::UInt8;
+        let raw = call("f", vec![g.clone(), choice.clone()]);
+        for stored in [
+            StoredMachineTerm::new(outer, raw.clone()),
+            StoredMachineTerm::from_root(KernelTermImport::default().machine(outer, &raw)).unwrap(),
+        ] {
+            let exports = KernelTermExport::machine_export_count();
+            let (name, slots) = stored.operand_view().word_call().unwrap();
+            assert_eq!(name, "f");
+            let (None, nested) = slots.argument(0).unwrap() else {
+                panic!("untyped g(x)")
+            };
+            let (name, children) = nested.word_call().unwrap();
+            assert_eq!(name, "g");
+            let (None, arg) = children.argument(0).unwrap() else {
+                panic!("bare x")
+            };
+            assert_eq!(arg.variable(), Some(&x));
+            let (None, nested) = slots.argument(1).unwrap() else {
+                panic!("untyped conditional")
+            };
+            let (condition, arms) = nested.conditional_view().unwrap();
+            assert_eq!(condition.variable(), Some(&guard));
+            for (arm, expected) in arms.into_iter().zip([x, y]) {
+                assert_eq!(arm.word_argument().0, None);
+                assert_eq!(arm.variable(), Some(&expected));
+            }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(stored.old_form(), &raw);
+        }
+
+        let signed = MachineIntegerType::Int16;
+        let g_root = KernelTerm::machine_word_call(
+            signed,
+            "g".into(),
+            vec![KernelTerm::variable(
+                KernelType::Program(signed.program_type()),
+                x,
+            )],
+        );
+        let supplied = StoredMachineTerm::from_root(g_root.clone()).unwrap();
+        let wide = MachineIntegerType::UInt64;
+        let formatted = StoredMachineTerm::new(wide, choice.clone());
+        let root = KernelTerm::written_word_call(
+            outer,
+            "f".into(),
+            [
+                supplied.into(),
+                formatted.into(),
+                OldMachineTerm::Variable(y).into(),
+            ],
+        );
+        let stored = StoredMachineTerm::from_root(root).unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let (_, slots) = stored.operand_view().word_call().unwrap();
+        let (format, MachineOperandView::Shared(selected)) = slots.argument(0).unwrap() else {
+            panic!("retained g(x)")
+        };
+        assert_eq!(format, Some(signed));
+        assert_eq!(selected.id(), g_root.id());
+        let (_, children) = MachineOperandView::Shared(selected).word_call().unwrap();
+        let (format, child) = children.argument(0).unwrap();
+        assert_eq!(format, Some(signed));
+        assert_eq!(child.variable(), Some(&x));
+        let (format, selected) = slots.argument(1).unwrap();
+        assert_eq!(format, Some(wide));
+        let (condition, [yes, no]) = selected.conditional_view().unwrap();
+        assert_eq!(condition.variable(), Some(&guard));
+        assert_eq!((yes.variable(), no.variable()), (Some(&x), Some(&y)));
+        assert_eq!(slots.argument(2).unwrap().0, None);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        let written = call("f", vec![g, choice, OldMachineTerm::Variable(y)]);
+        assert_eq!(stored.storage_key(), &ScalarStorageKey::native(&written));
+        assert_eq!(stored.old_form(), &written);
+    }
 
     #[test]
     fn unsized_slot_keys_preserve_written_atoms_without_materializing_the_call() {
@@ -166,6 +290,13 @@ mod tests {
         };
         assert_eq!(selected.root().id(), leaf.root().id());
         assert!(literal.get().is_none() && count.get().is_none());
+        let (Some(selected_format), MachineOperandView::Shared(selected)) = slots[1].argument()
+        else {
+            panic!("typed literal producer");
+        };
+        assert_eq!(selected_format, format);
+        assert_eq!(selected.id(), literal_root.id());
+        assert!(literal.get().is_none());
         let view = MachineOperandView::Shared(literal_root);
         assert_eq!(view.written_literal_bits(), Some((format, 0x101)));
         assert!(view.written_literal().is_none());

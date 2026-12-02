@@ -442,7 +442,7 @@ enum WrittenMachineIdentity {
 }
 
 impl KernelWrittenMachine {
-    fn expression(format: MachineIntegerType, value: OldMachineTerm) -> Self {
+    fn expression(format: MachineIntegerType, value: WrittenWordInput) -> Self {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let identity = NEXT
@@ -452,7 +452,7 @@ impl KernelWrittenMachine {
             format,
             source: WrittenMachineSource::Expression {
                 identity,
-                value: Arc::new(WrittenWordInput::new(value)),
+                value: Arc::new(value),
             },
         }
     }
@@ -1768,6 +1768,26 @@ impl KernelTerm {
         if let Some(root) = Self::from_written_machine_leaf(format, &value) {
             return root;
         }
+        if let OldMachineTerm::PureFunctionApplication { name, arguments } = value {
+            return Self::written_word_call(
+                format,
+                name,
+                arguments.into_iter().map(WrittenWordSlot::from),
+            );
+        }
+        Self::from_written_word_input(format, WrittenWordInput::Word(value.into()))
+    }
+
+    /// The call result has its own format. Each slot brings its own producer or raw word.
+    pub(in crate::kernel) fn written_word_call(
+        format: MachineIntegerType,
+        name: String,
+        slots: impl IntoIterator<Item = WrittenWordSlot>,
+    ) -> Self {
+        Self::from_written_word_input(format, WrittenWordInput::from_call(name, slots))
+    }
+
+    fn from_written_word_input(format: MachineIntegerType, value: WrittenWordInput) -> Self {
         Self::intern(
             KernelType::Program(format.program_type()),
             KernelTermNode::WrittenMachine(KernelWrittenMachine::expression(format, value)),

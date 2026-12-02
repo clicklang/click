@@ -598,11 +598,19 @@ impl<'a> MachineCallWords<'a> {
 
     /// Borrow one written argument without preparing any sibling.
     pub(crate) fn get(&self, index: usize) -> Option<MachineOperandView<'a>> {
-        match self {
-            Self::Written(slots) => Some(MachineOperandView::Old(slots.get(index)?.word())),
-            Self::Native(words) => words.get(index).map(MachineOperandView::Old),
-            Self::Shared(words) => words.get(index).map(MachineOperandView::Shared),
-        }
+        self.argument(index).map(|(_, operand)| operand)
+    }
+
+    /// Borrow an argument with the result format supplied by its own producer, if known.
+    pub(in crate::kernel) fn argument(
+        &self,
+        index: usize,
+    ) -> Option<(Option<MachineIntegerType>, MachineOperandView<'a>)> {
+        Some(match self {
+            Self::Written(slots) => slots.get(index)?.argument(),
+            Self::Native(words) => MachineOperandView::from(words.get(index)?).word_argument(),
+            Self::Shared(words) => MachineOperandView::Shared(words.get(index)?).word_argument(),
+        })
     }
 
     pub(crate) fn iter(
@@ -651,6 +659,34 @@ impl<'a> MachineOperandView<'a> {
             WrittenMachineLeaf::ThreadHandle(id) => Some(id),
             _ => None,
         }
+    }
+
+    /// Only inspect the selected producer. Untagged calls and conditionals expose
+    /// their children through word_call and conditional_view without a guessed carrier.
+    pub(in crate::kernel) fn word_argument(self) -> (Option<MachineIntegerType>, Self) {
+        let format = match self {
+            Self::Shared(root) => match root.ty() {
+                KernelType::Program(ty) => MachineIntegerType::from_program_type(*ty),
+                _ => None,
+            },
+            Self::Old(OldMachineTerm::SharedLeaf(leaf)) => {
+                return Self::Shared(leaf.root()).word_argument();
+            }
+            Self::Old(OldMachineTerm::PureApplicationCount(_)) => Some(MachineIntegerType::UInt64),
+            Self::Old(
+                OldMachineTerm::Constant { format, .. }
+                | OldMachineTerm::Unary { format, .. }
+                | OldMachineTerm::Binary { format, .. }
+                | OldMachineTerm::Cast { to: format, .. }
+                | OldMachineTerm::BoolCast { to: format, .. }
+                | OldMachineTerm::IntegerToMachine {
+                    destination: format,
+                    ..
+                },
+            ) => Some(*format),
+            Self::Old(_) => None,
+        };
+        (format, self)
     }
 
     pub(crate) fn word_call(self) -> Option<(&'a str, MachineCallWords<'a>)> {
@@ -873,8 +909,10 @@ impl<'a> MachineOperandView<'a> {
                     BooleanOperandView::Shared(&arguments[0]),
                     [Self::Shared(&arguments[1]), Self::Shared(&arguments[2])],
                 )),
-                _ => self
-                    .retained_native_input()
+                node if node.written_word_slots().is_some() => None,
+                _ => root
+                    .retained_machine_input()
+                    .or_else(|| root.written_machine_input())
                     .and_then(|leaf| Self::Old(leaf).conditional_view()),
             },
             Self::Old(OldMachineTerm::If {
