@@ -66,6 +66,52 @@ fn mapped_create_status_retains_its_root_and_selects_only_its_own_branch() {
     }
 }
 
+#[test]
+fn state_substitution_keeps_the_pending_create_status_producer() {
+    use crate::kernel::{
+        KernelTerm, KernelTermExport, KernelType, MachineBinaryOp, MachineOperandView,
+        StoredMachineTerm,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let from = Variable(890_746);
+    let variable = |v| KernelTerm::variable(KernelType::Program(ProgramType::Int32), v);
+    let replacement = KernelTerm::machine_binary_shared(
+        format,
+        MachineBinaryOp::Add,
+        [variable(Variable(890_747)), KernelTerm::int32_literal(3)],
+    );
+    let mut state = ExecutionState::new();
+    state.pending_thread_create = Some(PendingThreadCreate::new(
+        StoredMachineTerm::from_root(variable(from)).unwrap(),
+        Address::null(),
+        ThreadHandle(890_748).machine_root(),
+        &parent(1),
+        &parent(0),
+    ));
+    let exports = KernelTermExport::machine_export_count();
+    let Term::ExecutionState(mapped) =
+        crate::kernel::reasoning::substitute_bitvector_variable_in_term(
+            &Term::ExecutionState(Box::new(state)),
+            from,
+            MachineOperandView::Shared(&replacement),
+        )
+    else {
+        panic!("expected an execution state");
+    };
+    mapped.pending_thread_create.unwrap().map_terms(
+        |status: &StoredMachineTerm| {
+            assert_eq!(status.root(), Some(&replacement));
+            status.clone()
+        },
+        Clone::clone,
+        Clone::clone,
+        Clone::clone,
+        Clone::clone,
+    );
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
 fn range(index: usize, start: u32, end: u32) -> MemoryRange {
     MemoryRange::new(pointer(index), start.into(), end.into())
 }

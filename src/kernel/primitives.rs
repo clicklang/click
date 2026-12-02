@@ -9355,7 +9355,7 @@ pub(crate) enum MemoryConstructionKind {
     Transform {
         operation: &'static str,
         sources: Vec<SymbolicMemory>,
-        arguments: Vec<ProgramValue>,
+        arguments: Vec<ExecutionValue>,
     },
 }
 
@@ -9389,6 +9389,19 @@ impl SymbolicMemory {
         operation: &'static str,
         sources: Vec<SymbolicMemory>,
         arguments: Vec<ProgramValue>,
+    ) {
+        self.record_diagnostic_transform_values(
+            operation,
+            sources,
+            arguments.into_iter().map(ExecutionValue::Native).collect(),
+        );
+    }
+
+    pub(in crate::kernel) fn record_diagnostic_transform_values(
+        &mut self,
+        operation: &'static str,
+        sources: Vec<SymbolicMemory>,
+        arguments: Vec<ExecutionValue>,
     ) {
         crate::instrumentation::record_deterministic_work(1 + sources.len());
         if sources.len() == 1 && self.same_storage_roots(&sources[0]) {
