@@ -804,6 +804,7 @@ fn checked_execution_region_end_at(
                 node = continuation;
             }
             InternalProofNode::Branch {
+                finish,
                 then_branch,
                 else_branch,
                 continuation,
@@ -811,6 +812,9 @@ fn checked_execution_region_end_at(
             } => {
                 if initial == CheckedExecutionRegionEnd::FunctionExit {
                     return Err(Decline::Shape);
+                }
+                if *finish {
+                    return Ok(CheckedExecutionRegionEnd::FunctionExit);
                 }
                 let then_end = checked_execution_region_end_at(then_branch, depth + 1, initial)?;
                 let else_end = checked_execution_region_end_at(else_branch, depth + 1, initial)?;
@@ -2392,8 +2396,9 @@ fn try_check_structural_function_proof_inner<'a>(
                 }) {
                     return decline();
                 }
-                if let Err(decline) =
-                    checked_structural_execution_branch_supported(then_branch, else_branch)
+                if !*finish
+                    && let Err(decline) =
+                        checked_structural_execution_branch_supported(then_branch, else_branch)
                 {
                     return Ok(Err(decline));
                 }
