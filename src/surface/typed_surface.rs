@@ -146,6 +146,12 @@ pub(crate) enum SurfaceTerm {
     /// A resource's field whose declared type is a C scalar: the access the
     /// parser resolved, which carries that type, read as a native value.
     ResourceField { access: super::ResourceFieldAccess },
+    /// `R.result`: the value the region's call returned, recorded in the
+    /// function's execution, at that value's type.
+    RegionResult {
+        region: super::CodeRegionRef,
+        ty: super::ProgramType,
+    },
     /// A C name the program binds, outside the binder namespace, at the
     /// type its declaration gives it.
     ProgramBinding {
