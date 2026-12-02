@@ -15,6 +15,7 @@ use super::primitives::{AtomicConditionKey, BitvectorComparisonOp, WrittenCondit
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
 use crate::kernel::difference_graph::DifferenceGraph;
+use crate::kernel::execution_value::storage_keys::{ScalarAtom, ScalarStorageKey};
 use crate::kernel::primitives::PointerMetadata;
 use crate::kernel::{
     BooleanOperandView, CompareRelation, OverflowOperation, StoredConditionTerm,
@@ -24,9 +25,51 @@ use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 use std::borrow::Cow;
 
+/// These queries return numbers, so the identity can discard written source
+/// locations and declarations belonging to the input producer.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
+enum NumericWordKey {
+    Shared(crate::kernel::equality_graph::MachineAtom),
+    Atom(ScalarAtom),
+    Compound(ScalarStorageKey),
+}
+
+impl NumericWordKey {
+    fn written(term: &OldMachineTerm) -> Self {
+        ScalarAtom::native(term)
+            .map(Self::Atom)
+            .unwrap_or_else(|| Self::Compound(ScalarStorageKey::native(term)))
+    }
+}
+
+impl Ord for NumericWordKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use NumericWordKey::*;
+        use std::cmp::Ordering;
+
+        match (self, other) {
+            (Shared(left), Shared(right)) => left.cmp(right),
+            (Shared(_), _) => Ordering::Less,
+            (_, Shared(_)) => Ordering::Greater,
+            (Atom(left), Atom(right)) => left.cmp(right),
+            (Compound(left), Compound(right)) => left.cmp(right),
+            // A read and a count are atoms but follow several compound
+            // variants in the written order used for indexed candidates.
+            (Atom(atom), Compound(word)) => word.cmp_atom(atom).reverse(),
+            (Compound(word), Atom(atom)) => word.cmp_atom(atom),
+        }
+    }
+}
+
+impl PartialOrd for NumericWordKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[derive(Debug, Eq, PartialEq, Hash)]
 enum SignedIntervalOperandKey {
-    Written(OldMachineTerm),
+    Written(NumericWordKey),
     Shared(crate::kernel::KernelTerm),
 }
 
@@ -1251,10 +1294,10 @@ thread_local! {
     static LOGICAL_READ_MEMO_IDS: RefCell<std::collections::HashMap<(u64, u64), u64>> =
         RefCell::new(std::collections::HashMap::new());
     static TRANSPORT_EQUAL_MEMO: RefCell<
-        std::collections::HashMap<(u64, checked_scalar_facts::ScalarOperandKey, checked_scalar_facts::ScalarOperandKey), bool>,
+        std::collections::HashMap<(u64, NumericWordKey, NumericWordKey), bool>,
     > = RefCell::new(std::collections::HashMap::new());
     static CONSTANT_NORMALIZATION_MEMO: RefCell<
-        std::collections::HashMap<(u64, OldMachineTerm), Option<i64>>,
+        std::collections::HashMap<(u64, NumericWordKey), Option<i64>>,
     > = RefCell::new(std::collections::HashMap::new());
     static SIGNED_INTERVAL_MEMO: RefCell<
         std::collections::HashMap<(u64, SignedIntervalOperandKey), Option<(i64, i64)>>,

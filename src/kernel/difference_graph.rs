@@ -2235,7 +2235,7 @@ impl Residues {
                     shared.shared_operand().cloned(),
                 )
             } else {
-                (OperandKey::Written(written.clone()), None)
+                (OperandKey::written(written), None)
             };
             self.native_keys.insert((), written, root, key.clone());
             key
@@ -2261,7 +2261,7 @@ impl Residues {
             {
                 return OperandKey::for_format(MachineIntegerType::Int64, shared.operand_view());
             }
-            return OperandKey::Written(written.clone());
+            return OperandKey::written(written);
         }
         OperandKey::for_format(MachineIntegerType::Int64, term)
     }

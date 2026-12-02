@@ -1287,7 +1287,7 @@ impl SignedOrderDerivationStep {
     ) -> Self {
         use super::super::assumptions::checked_scalar_facts::ScalarOperandKey as Key;
         let retain = |operand| match operand {
-            MachineOperandView::Old(term) => Key::Written(term.clone()),
+            MachineOperandView::Old(term) => Key::written(MachineIntegerType::Int32, term),
             MachineOperandView::Shared(_) => Key::for_format(MachineIntegerType::Int32, operand),
         };
         Self {
@@ -1312,7 +1312,7 @@ impl SignedOrderDerivationStep {
     ) -> bool {
         use super::super::assumptions::checked_scalar_facts::ScalarOperandKey as Key;
         if let (Key::Written(left), MachineOperandView::Old(right)) = (endpoint, value) {
-            left == right
+            left.matches(right)
         } else {
             Key::for_format(MachineIntegerType::Int32, endpoint.operand_view())
                 == Key::for_format(MachineIntegerType::Int32, value)
@@ -1342,7 +1342,7 @@ impl SignedOrderDerivationStep {
                 term.value()
             }
             super::super::assumptions::checked_scalar_facts::ScalarOperandKey::Written(term) => {
-                term
+                term.word()
             }
         }
     }
@@ -1353,7 +1353,7 @@ impl SignedOrderDerivationStep {
                 term.value()
             }
             super::super::assumptions::checked_scalar_facts::ScalarOperandKey::Written(term) => {
-                term
+                term.word()
             }
         }
     }

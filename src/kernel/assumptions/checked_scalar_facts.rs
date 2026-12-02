@@ -7,8 +7,49 @@ use crate::kernel::machine_integer::{
     Relation,
     comparison::{ComparisonOperand, comparison_field_view, machine_comparison_view},
 };
+use crate::kernel::primitives::WrittenWordSlot;
 use crate::kernel::{MachineOperandView, equality_graph::MachineAtom};
 use crate::persistent::{PersistentMap, PersistentSet};
+
+/// The neutral key is shared by equal inputs; a reader can still recover this
+/// operand's written producer when it requests compatibility output.
+#[derive(Clone, Debug)]
+pub(in crate::kernel) struct WrittenScalarOperand {
+    key: NumericWordKey,
+    producer: std::sync::Arc<WrittenWordSlot>,
+}
+
+impl WrittenScalarOperand {
+    pub(in crate::kernel) fn word(&self) -> &OldMachineTerm {
+        self.producer.written()
+    }
+
+    pub(in crate::kernel) fn matches(&self, word: &OldMachineTerm) -> bool {
+        self.key == NumericWordKey::written(word)
+    }
+}
+
+impl PartialEq for WrittenScalarOperand {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+impl Eq for WrittenScalarOperand {}
+impl PartialOrd for WrittenScalarOperand {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for WrittenScalarOperand {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.key.cmp(&other.key)
+    }
+}
+impl std::hash::Hash for WrittenScalarOperand {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(&self.key, state);
+    }
+}
 
 // Arithmetic has shared syntax identities. Opaque legacy leaves must stay in
 // this context's index: globally interning a memory load compares states
@@ -16,14 +57,28 @@ use crate::persistent::{PersistentMap, PersistentSet};
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(in crate::kernel) enum ScalarOperandKey {
     Shared(MachineAtom),
-    Written(OldMachineTerm),
+    Written(WrittenScalarOperand),
 }
 
 impl ScalarOperandKey {
     pub(in crate::kernel) fn operand_view(&self) -> MachineOperandView<'_> {
         match self {
             Self::Shared(term) => term.operand_view(),
-            Self::Written(term) => MachineOperandView::Old(term),
+            Self::Written(term) => MachineOperandView::Old(term.word()),
+        }
+    }
+
+    pub(in crate::kernel) fn written(word: &OldMachineTerm) -> Self {
+        Self::Written(WrittenScalarOperand {
+            key: NumericWordKey::written(word),
+            producer: std::sync::Arc::new(word.clone().into()),
+        })
+    }
+
+    pub(super) fn numeric_key(&self) -> NumericWordKey {
+        match self {
+            Self::Shared(operand) => NumericWordKey::Shared(operand.clone()),
+            Self::Written(operand) => operand.key.clone(),
         }
     }
 
@@ -45,6 +100,15 @@ impl ScalarOperandKey {
         ty: MachineIntegerType,
         view: MachineOperandView<'_>,
     ) -> Self {
+        Self::project_key(ty, view, Self::Shared, Self::written)
+    }
+
+    pub(super) fn project_key<R>(
+        ty: MachineIntegerType,
+        view: MachineOperandView<'_>,
+        shared: impl FnOnce(MachineAtom) -> R,
+        written: impl FnOnce(&OldMachineTerm) -> R,
+    ) -> R {
         // Both 32-bit literal spellings denote the same word at this format.
         // Normalize only the key's fixed-size literal; retain each fact's
         // original operand and source proposition unchanged.
@@ -63,38 +127,36 @@ impl ScalarOperandKey {
             .map(MachineOperandView::Old)
             .unwrap_or(view);
         match view {
-            MachineOperandView::Shared(_) => {
-                Self::Shared(MachineAtom::from_numeric_operand(ty, view))
-            }
+            MachineOperandView::Shared(_) => shared(MachineAtom::from_numeric_operand(ty, view)),
             MachineOperandView::Old(term) => {
                 if matches!(term, OldMachineTerm::ClickFunctionApplication { .. }) {
                     // A call retains its typed argument identity regardless
                     // of the producer's native/shared carrier choice.
-                    return Self::Shared(MachineAtom::from_numeric_operand(ty, view));
+                    return shared(MachineAtom::from_numeric_operand(ty, view));
                 }
                 // Leaf imports have fixed work. Retaining them merely changes
                 // cold/warm accounting; only compound operands avoid a walk.
                 if matches!(
                     term,
                     OldMachineTerm::Variable(_) | OldMachineTerm::RetainedLiteral(_)
-                ) && let Some(shared) =
+                ) && let Some(root) =
                     crate::kernel::KernelTermImport::default().machine_arithmetic(ty, term)
                 {
-                    return Self::Shared(MachineAtom::from_numeric_operand(
+                    return shared(MachineAtom::from_numeric_operand(
                         ty,
-                        MachineOperandView::Shared(&shared),
+                        MachineOperandView::Shared(&root),
                     ));
                 }
-                if let Some(shared) =
+                if let Some(import) =
                     crate::kernel::SharedMachineIntegerTerm::import_arithmetic(ty, term)
                 {
-                    Self::Shared(MachineAtom::from_numeric_operand(ty, shared.operand_view()))
+                    shared(MachineAtom::from_numeric_operand(ty, import.operand_view()))
                 } else if selected_call_expression(view) {
                     // Only a cold import needs this selected syntax walk;
                     // retained native imports above keep repeated lookup work.
-                    Self::Shared(MachineAtom::from_numeric_operand(ty, view))
+                    shared(MachineAtom::from_numeric_operand(ty, view))
                 } else {
-                    Self::Written(term.clone())
+                    written(term)
                 }
             }
         }
@@ -283,4 +345,42 @@ impl CheckedScalarFacts {
 #[cfg(test)]
 mod scaling_tests {
     include!("../../scaling_tests/kernel/assumptions/checked_scalar_facts/tests.rs");
+}
+
+#[cfg(test)]
+#[test]
+fn opaque_scalar_keys_keep_each_written_read_producer() {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    for exact_first in [false, true] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let points = [exact_first, !exact_first].map(|exact| {
+            if exact {
+                point.clone().for_exact_read()
+            } else {
+                point.clone().for_indexed_cell_read()
+            }
+        });
+        let address = Address::symbolic(Variable(993282));
+        let keys = points.each_ref().map(|point| {
+            let word = OldMachineTerm::read_named(point.clone(), address.clone(), LoadKind::Bits64);
+            ScalarOperandKey::written(&word)
+        });
+        let hash = |key: &ScalarOperandKey| {
+            let mut state = DefaultHasher::new();
+            key.hash(&mut state);
+            state.finish()
+        };
+        assert!(keys[0].cmp(&keys[1]).is_eq());
+        assert_eq!(hash(&keys[0]), hash(&keys[1]));
+        for (key, point) in keys.iter().zip(&points).rev() {
+            let (seen, _, _) = key
+                .operand_view()
+                .written_read_point()
+                .expect("selected read");
+            assert!(seen.written_read_key() == point.written_read_key());
+        }
+    }
 }

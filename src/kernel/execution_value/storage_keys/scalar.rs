@@ -478,6 +478,15 @@ impl ScalarStorageKey {
         self.0.fingerprint
     }
 
+    /// Compare a compound word to a leaf using native variant order.
+    pub(in crate::kernel) fn cmp_atom(&self, atom: &ScalarAtom) -> Ordering {
+        self.0
+            .shape
+            .rank()
+            .cmp(&atom.rank())
+            .then(Ordering::Greater)
+    }
+
     fn new(shape: ScalarShape) -> Self {
         crate::instrumentation::record_deterministic_work(1);
         let mut hash = std::collections::hash_map::DefaultHasher::new();
