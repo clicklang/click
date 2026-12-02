@@ -387,7 +387,18 @@ impl MemoryStateLabels {
                     .join(", ");
                 let args = arguments
                     .iter()
-                    .map(|value| self.legend_value(value))
+                    .map(|value| {
+                        let argument = value.native();
+                        // A scalar substitution describes its replacement as a word
+                        // even when the selected producer has a narrow observation type.
+                        if *operation == "substitute scalar variable"
+                            && let crate::kernel::integer_c_value!(word) = argument.as_ref()
+                        {
+                            self.legend_bits(word)
+                        } else {
+                            self.legend_value(&argument)
+                        }
+                    })
                     .collect::<Vec<_>>()
                     .join(", ");
                 return format!("{point}{operation}({args}), based on {bases}");
