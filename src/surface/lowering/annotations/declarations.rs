@@ -369,14 +369,6 @@ impl Declarations<'_> {
                 _ => None,
             },
             ProgramExpression::Cast { target_type, .. } => target_type.pointee_type(),
-            // A string literal points at its characters, as its recorded
-            // value's type says.
-            ProgramExpression::StringLiteral(identity) => self
-                .entry_state?
-                .literal_values
-                .get(identity)?
-                .program_type()
-                .pointee_type(),
             // A slice's data pointer, `s.as_ptr()`, points at its element
             // (`design/rust-slice-values.md`, step 3b).
             ProgramExpression::SliceData(slice) => match self
