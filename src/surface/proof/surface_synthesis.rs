@@ -1472,7 +1472,14 @@ pub(in crate::surface) fn synthesize_stored_surface_value(
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
-    let Some(root) = value.producer_root().filter(|root| {
+    let root = value.producer_root();
+    if let Some(root) = root.as_ref()
+        && root.ty() == &crate::kernel::KernelType::Bool
+    {
+        let _scope = SurfaceSynthesisScope::enter();
+        return raise_kernel_term(root, parameter_binding, state, &BTreeMap::new());
+    }
+    let Some(root) = root.filter(|root| {
         matches!(root.ty(), crate::kernel::KernelType::Program(ty)
             if MachineIntegerType::from_program_type(*ty).is_some()
                 || crate::kernel::KernelFloatType::from_program_type(*ty).is_some())

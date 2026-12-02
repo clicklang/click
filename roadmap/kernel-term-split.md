@@ -1405,6 +1405,10 @@ replacing the bounds. Wide pointer arithmetic reports its thin-pointer
 requirement before reading the slice count.
 [Recorded specification inputs](https://github.com/clicklang/click/pull/5082)
 
+Surface raising of a stored resource argument reads a captured logical
+Boolean directly. The typed Boolean load round trip preserves the exact
+read spelling and leaves the native argument cache cold.
+
 Surface raising uses the declaration chosen for an equal read in its
 branch. Scaled pointer diagnostics retain the written casts in the index and
 the signedness of a wide displacement.
@@ -1483,6 +1487,9 @@ goals arose during smart rewrites. A stored 64-bit word equality over two
 bitwise expressions raised to a comparison whose lowering compared their
 Integer observations. The original post-store claim still received its
 expected refusal.
+
+Upstream `ec8d99a92f` reproduced seven differences in 748 lowerings of that
+fixture and the same 12 raise/lower failures in 32 checks.
 
 ## Validation for closure
 
