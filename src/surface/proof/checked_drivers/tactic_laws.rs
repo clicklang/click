@@ -372,6 +372,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
             case_path,
             next_opaque_call: execution.core.next_opaque_call,
             next_kernel_variable: execution.core.kernel_variable_mark(),
+            finishes_loop_guard: false,
             resume_at_statement: None,
         }],
         &mut next_statement_index,
@@ -387,7 +388,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
         // continuation, and forward jumps leave through their own labels.
         for exit in exit_contexts
             .iter()
-            .filter(|exit| exit.resume_at_statement.is_none())
+            .filter(|exit| !exit.finishes_loop_guard && exit.resume_at_statement.is_none())
         {
             let mut successor = execution.clone();
             successor.core.state = exit.state.clone().into();

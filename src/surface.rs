@@ -6574,6 +6574,8 @@ pub struct CertifiedStatementTransition {
     /// The loop head's pass count the facts state over, recorded so a proof
     /// past the loop spells it `loop(i).iterations`.
     pub(crate) loop_iterations: Option<crate::kernel::KernelTerm>,
+    /// The verified loop rule reserves this exit for the guard proof.
+    pub(crate) finishes_loop_guard: bool,
     pub(crate) prerequisite_derivations: Vec<PropositionDerivation>,
     /// Exact entry-state facts consumed while planning this
     /// transition. Kept outside the kernel theorem so collecting certificate

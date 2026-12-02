@@ -168,6 +168,8 @@ pub(in crate::surface::proof) struct PlanningExecutionContext {
     pub(in crate::surface::proof) case_path: Vec<ProofCaseChoice>,
     pub(in crate::surface::proof) next_opaque_call: u64,
     pub(in crate::surface::proof) next_kernel_variable: u64,
+    /// The checked false-guard lane keeps its own continuation.
+    pub(in crate::surface::proof) finishes_loop_guard: bool,
     /// A direct forward `goto` suspends this path until traversal reaches its target.
     pub(in crate::surface::proof) resume_at_statement: Option<usize>,
 }

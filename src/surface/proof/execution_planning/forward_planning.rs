@@ -372,6 +372,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                         // identities the head invented; continue from where
                         // that left the counter, not from where it started.
                         next_kernel_variable: preservation.next_kernel_variable(),
+                        finishes_loop_guard: context.finishes_loop_guard,
                         resume_at_statement: context.resume_at_statement,
                     });
                 }
@@ -631,6 +632,7 @@ fn split_execution_proof_branch_contexts(
                 },
                 next_opaque_call: context.next_opaque_call,
                 next_kernel_variable: context.next_kernel_variable,
+                finishes_loop_guard: context.finishes_loop_guard,
                 resume_at_statement: context.resume_at_statement,
             };
             if transition.is_true {
@@ -981,6 +983,8 @@ fn advance_execution_proof_statement(
                     case_path: context.case_path.clone(),
                     next_opaque_call: context.next_opaque_call,
                     next_kernel_variable: context.next_kernel_variable,
+                    finishes_loop_guard: context.finishes_loop_guard
+                        || transition.finishes_loop_guard,
                     resume_at_statement: None,
                 }),
                 StatementOutcome::Jump { target, state } => {
@@ -995,6 +999,7 @@ fn advance_execution_proof_statement(
                         case_path: context.case_path.clone(),
                         next_opaque_call: context.next_opaque_call,
                         next_kernel_variable: context.next_kernel_variable,
+                        finishes_loop_guard: context.finishes_loop_guard,
                         resume_at_statement: Some(target.statement_index),
                     });
                 }
