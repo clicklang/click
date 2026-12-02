@@ -5,11 +5,37 @@ use std::sync::OnceLock;
 #[derive(Debug)]
 pub(super) enum WrittenWordInput {
     Word(WrittenWordSlot),
-    Call {
-        name: String,
-        slots: Box<[WrittenWordSlot]>,
-        native: OnceLock<OldMachineTerm>,
-    },
+    Call(WrittenWordCall),
+}
+
+/// A word-only call owns its name and ordered producers independently of its result format.
+#[derive(Debug)]
+pub(crate) struct WrittenWordCall {
+    name: String,
+    slots: Box<[WrittenWordSlot]>,
+    native: OnceLock<OldMachineTerm>,
+}
+
+impl WrittenWordCall {
+    fn new(name: String, slots: impl IntoIterator<Item = WrittenWordSlot>) -> Self {
+        Self {
+            name,
+            slots: slots.into_iter().collect(),
+            native: OnceLock::new(),
+        }
+    }
+
+    pub(in crate::kernel) fn parts(&self) -> (&str, &[WrittenWordSlot]) {
+        (&self.name, &self.slots)
+    }
+
+    fn word(&self) -> &OldMachineTerm {
+        self.native
+            .get_or_init(|| OldMachineTerm::PureFunctionApplication {
+                name: self.name.clone(),
+                arguments: self.slots.iter().map(|slot| slot.word().clone()).collect(),
+            })
+    }
 }
 
 impl WrittenWordInput {
@@ -26,16 +52,12 @@ impl WrittenWordInput {
         name: String,
         slots: impl IntoIterator<Item = WrittenWordSlot>,
     ) -> Self {
-        Self::Call {
-            name,
-            slots: slots.into_iter().collect(),
-            native: OnceLock::new(),
-        }
+        Self::Call(WrittenWordCall::new(name, slots))
     }
 
     pub(super) fn call(&self) -> Option<(&str, &[WrittenWordSlot])> {
         match self {
-            Self::Call { name, slots, .. } => Some((name, slots)),
+            Self::Call(call) => Some(call.parts()),
             Self::Word(_) => None,
         }
     }
@@ -44,14 +66,7 @@ impl WrittenWordInput {
     pub(super) fn value(&self) -> &OldMachineTerm {
         match self {
             Self::Word(slot) => slot.written(),
-            Self::Call {
-                name,
-                slots,
-                native,
-            } => native.get_or_init(|| OldMachineTerm::PureFunctionApplication {
-                name: name.clone(),
-                arguments: slots.iter().map(|slot| slot.word().clone()).collect(),
-            }),
+            Self::Call(call) => call.word(),
         }
     }
 }
@@ -60,6 +75,7 @@ impl WrittenWordInput {
 pub(crate) enum WrittenWordSlot {
     /// A call builder already owns this argument and knows its result carrier.
     Produced(StoredMachineTerm),
+    Call(WrittenWordCall),
     Variable(Variable, OnceLock<OldMachineTerm>),
     Literal(KernelTerm, OnceLock<OldMachineTerm>),
     SharedLeaf(SharedMachineLeaf, OnceLock<OldMachineTerm>),
@@ -93,6 +109,14 @@ impl From<OldMachineTerm> for WrittenWordSlot {
 }
 
 impl WrittenWordSlot {
+    /// Supply a retained call for an argument whose result has no known carrier.
+    pub(in crate::kernel) fn untyped_call(
+        name: String,
+        slots: impl IntoIterator<Item = Self>,
+    ) -> Self {
+        Self::Call(WrittenWordCall::new(name, slots))
+    }
+
     pub(in crate::kernel) fn argument(
         &self,
     ) -> (Option<MachineIntegerType>, MachineOperandView<'_>) {
@@ -113,6 +137,7 @@ impl WrittenWordSlot {
     fn written(&self) -> &OldMachineTerm {
         match self {
             Self::Produced(producer) => producer.old_form(),
+            Self::Call(call) => call.word(),
             Self::Literal(root, word) => {
                 word.get_or_init(|| root.written_machine_atom().expect("literal slot"))
             }
@@ -181,6 +206,10 @@ mod tests {
             let (None, nested) = slots.argument(0).unwrap() else {
                 panic!("untyped g(x)")
             };
+            assert_eq!(
+                slots.nested_call(0).map(|(ty, name, _)| (ty, name)),
+                Some((None, "g"))
+            );
             let (name, children) = nested.word_call().unwrap();
             assert_eq!(name, "g");
             let (None, arg) = children.argument(0).unwrap() else {
@@ -229,6 +258,10 @@ mod tests {
         };
         assert_eq!(format, Some(signed));
         assert_eq!(selected.id(), g_root.id());
+        assert_eq!(
+            slots.nested_call(0).map(|(ty, name, _)| (ty, name)),
+            Some((Some(signed), "g"))
+        );
         let (_, children) = MachineOperandView::Shared(selected).word_call().unwrap();
         let (format, child) = children.argument(0).unwrap();
         assert_eq!(format, Some(signed));
@@ -309,4 +342,9 @@ mod tests {
         assert!(count.get().is_none());
         assert_eq!(root.retained_machine_input(), Some(&original));
     }
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../../scaling_tests/kernel/primitives/kernel_term/written_word.rs");
 }
