@@ -1803,6 +1803,15 @@ impl EqualityGraph {
             Value(&'a ProgramValue),
             Argument(&'a PureFunctionArgument),
         }
+        // Arithmetic literals and ordinary binders cannot name a read or an
+        // address. Only enqueue children that the pointer walk can register.
+        let machine_child = |term: &'a OldMachineTerm| match term {
+            OldMachineTerm::RetainedLiteral(_) => None,
+            OldMachineTerm::Variable(variable) if !crate::kernel::is_load_variable(variable) => {
+                None
+            }
+            _ => Some(Work::Machine(term)),
+        };
         let mut pending: Vec<_> = machine
             .into_iter()
             // Only a variable in the reserved load range can name an address
@@ -2003,7 +2012,7 @@ impl EqualityGraph {
                     } else if let Some((op, a, b)) = term.as_binary()
                         && !op.is_float()
                     {
-                        pending.extend([Work::Machine(a), Work::Machine(b)]);
+                        pending.extend([a, b].into_iter().filter_map(machine_child));
                     } else if let Some((op, value)) = term.as_unary()
                         && !matches!(
                             op,
@@ -2011,7 +2020,7 @@ impl EqualityGraph {
                                 | crate::kernel::BitvectorUnaryOp::Float64Negate
                         )
                     {
-                        pending.push(Work::Machine(value));
+                        pending.extend(machine_child(value));
                     } else if let OldMachineTerm::IntegerToMachine { value, .. } = term {
                         pending.push(Work::Integer(value));
                     } else if let Some((_, pointer)) =

@@ -149,7 +149,7 @@ documentation inventory keep the following accepted words synchronized.
 | `mark`, `step`, `step_until` | Execution tactics. `step` and `step_until` are [state tactics](../../concepts/smart-and-simple-tactics.md#state-tactics-and-logical-tactics) that change the program state; `mark` names the current point. |
 | `unfold`, `fold`, `observe`, `with` | Predicate and resource tactics: state tactics that change the resource context. |
 | `unfold` and `fold` with `[i]` or `[..]` | Expose or restore an iterated ownership slot, or form or dissolve the whole iterated fact. `forall` inside a resource body starts the iterated clause itself. |
-| `apply`, `have`, `if`, `cases`, `all`, `branch`, `outcomes`, `loop` | Theorem application and structural proof tactics. |
+| `apply`, `have`, `if`, `cases`, `all`, `branch`, `finish`, `outcomes`, `loop` | Theorem application and structural proof tactics. |
 | `both` | Retired conjunction tactic. Use `all { P => { ... } Q => { ... } }`. |
 | `witness`, `obtain` | Existential introduction and elimination. `let` binds what an operation produces. |
 | `close`, `normalize`, `intro`, `enumerate` | Explicit proposition tactics. |
@@ -897,6 +897,8 @@ A C `branch` has labeled arms in a block:
 `branch { true => { ... } false => { ... } }`.
 Its optional join interface precedes that block:
 `branch ensuring { ... } { true => { ... } false => { ... } }`.
+A direct C branch arm in a function proof can use `finish();` at the
+shared continuation to complete the function proof in that arm.
 An execution proof can join the arms of a `cases` with the same interface
 placement, `cases ensuring { ... } { A => { ... } B => { ... } }`.
 

@@ -28,6 +28,7 @@ mod legend;
 mod range_collisions;
 mod surface;
 pub(in crate::surface) use surface::source_application_count;
+pub(in crate::surface) use surface::source_stored_value;
 mod trace_facts;
 
 const MAX_BYTES: usize = 32 * 1024;

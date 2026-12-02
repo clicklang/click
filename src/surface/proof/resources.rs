@@ -3993,11 +3993,12 @@ fn fold_composite_resources_on_outcome_with_facts(
             let retained_states = RecordedStates::new();
             for argument in arguments {
                 if contains_old_expression(argument) {
-                    let value = evaluate_fixed_state_expression_through_kernel(
+                    let value = evaluate_fixed_state_program_value(
                         argument,
                         pure_facts.assumptions(),
                         ContractEnvironment::new(&values, &array_refs)
                             .with_parameters(parameter_binding),
+                        BTreeMap::new(),
                         FixedStateFrame::from_result(
                             pre_state,
                             &guard_state,

@@ -285,6 +285,17 @@ pub(super) fn source_value(
     )
 }
 
+pub(in crate::surface) fn source_stored_value(
+    value: &crate::kernel::StoredProgramValue,
+    labels: &mut MemoryStateLabels,
+) -> String {
+    bounded(
+        printer(labels, Mode::Source)
+            .stored_cvalue(value, 0)
+            .map_or_else(|| "…".into(), |value| value.text),
+    )
+}
+
 pub(in crate::surface) fn source_application_count(
     application: &crate::kernel::SharedPureApplication,
     parameters: crate::surface::ParameterBinding<'_>,
@@ -606,16 +617,10 @@ impl Printer<'_> {
                         // Each array argument is a (memory, pointer) pair.
                         // Its state is part of the argument's identity.
                         Term::ArrayReadPoint(memory) => {
-                            let pointer @ term_source_0 @ Term::ProgramValue(_) =
-                                arguments.next()?
-                            else {
+                            let pointer @ Term::ProgramValue(value) = arguments.next()? else {
                                 return None;
                             };
-                            let (Some(crate::kernel::ProgramValue::Pointer(_)),) =
-                                (term_source_0.program_value_native(),)
-                            else {
-                                return None;
-                            };
+                            value.pointer()?;
                             self.place_read_in(memory.memory(), |printer| {
                                 printer.term(pointer, depth)
                             })?
@@ -1782,6 +1787,18 @@ impl Printer<'_> {
                 })
                 .collect::<Option<Vec<_>>>()?;
             return Some(atom(format!("{name}({})", arguments.join(", "))));
+        }
+        if let MachineOperandView::Shared(root) = view
+            && let crate::kernel::KernelTermNode::Call { name, arguments } = root.node()
+        {
+            if !self.source_mode() {
+                return None;
+            }
+            let arguments = arguments
+                .iter()
+                .map(|slot| slot.boolean_call_argument_descriptor().ok())
+                .collect::<Option<Vec<_>>>()?;
+            return self.call(name, &arguments, depth);
         }
         if let Some(address) = view.integer_address() {
             if !self.source_mode() {

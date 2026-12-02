@@ -3213,6 +3213,63 @@ fn positional_witnesses_preserve_mixed_types_and_cold_replay() {
 }
 
 #[test]
+fn machine_witness_substitution_keeps_the_checked_producer() {
+    use crate::kernel::{
+        ExecutionValue, KernelTerm, KernelTermExport, KernelType, MachineIntegerType, ProgramType,
+        Proposition, Sort, Term, Variable,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let variable = Variable(10993621);
+    let ty = KernelType::Program(ProgramType::UInt32);
+    let root = KernelTerm::checked_call(ty.clone(), "checked_witness".into(), vec![]);
+    let body = Proposition::Predicate {
+        name: "seen".into(),
+        arguments: vec![Term::ProgramValue(
+            ExecutionValue::Shared(KernelTerm::variable(ty, variable)).into(),
+        )],
+    };
+    let goal = crate::kernel::quantifiers::close_exists(
+        "w".into(),
+        variable,
+        Sort::ProgramInteger(MachineIntegerType::UInt32),
+        &body,
+    )
+    .unwrap();
+    let exports = KernelTermExport::machine_export_count();
+    let result = crate::surface::checking::apply_witness_tactic(
+        ExecutionValue::Shared(root.clone()),
+        goal.clone(),
+        "goal",
+        0,
+        1,
+    )
+    .unwrap();
+    let Proposition::Predicate { arguments, .. } = result else {
+        panic!("substituted witness body")
+    };
+    assert!(
+        matches!(arguments.as_slice(), [Term::ProgramValue(value)] if value.root() == Some(&root))
+    );
+    let wrong = KernelTerm::checked_call(
+        KernelType::Program(ProgramType::Int32),
+        "wrong_witness".into(),
+        vec![],
+    );
+    assert!(
+        crate::surface::checking::apply_witness_tactic(
+            ExecutionValue::Shared(wrong.clone()),
+            goal,
+            "goal",
+            0,
+            1
+        )
+        .is_err()
+    );
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert!(!root.has_cached_native_argument() && !wrong.has_cached_native_argument());
+}
+
+#[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by logical_tactics_batch_21")]
 fn pure_machine_witness_rejects_wrong_types_with_binder_and_types() {
     for (source, expected, actual) in [
