@@ -8029,17 +8029,17 @@ impl RankingComponent {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RankingMeasureValue {
     /// A machine int32 quantity, ranked by signed comparison.
-    Machine(OldMachineTerm),
+    Machine(StoredMachineTerm),
     /// A machine uint32 quantity, ranked by unsigned comparison of the value
     /// C computes, wraparound included. Every such value is a natural number
     /// below 2^32, so it is nonnegative by construction.
-    Unsigned32(OldMachineTerm),
+    Unsigned32(StoredMachineTerm),
     /// A machine uint64 quantity, ranked by unsigned 64-bit comparison of the
     /// value C computes, wraparound included; nonnegative by construction.
-    Unsigned64(OldMachineTerm),
+    Unsigned64(StoredMachineTerm),
     /// A machine int64 quantity, ranked by signed 64-bit comparison. Like an
     /// int32 it owes `0 <= m`.
-    Signed64(OldMachineTerm),
+    Signed64(StoredMachineTerm),
     /// A mathematical Integer quantity, ranked by Integer comparison.
     Integer(IntegerTerm),
 }

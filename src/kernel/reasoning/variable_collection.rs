@@ -2420,7 +2420,7 @@ fn collect_execution_environment_variables_uncached(
                 | RankingMeasureValue::Unsigned32(term)
                 | RankingMeasureValue::Unsigned64(term)
                 | RankingMeasureValue::Signed64(term) => {
-                    collect_bitvector_variables(term, variables)
+                    collect_bitvector_variables(term.operand_view(), variables)
                 }
                 // An Integer measure's reserved names are the C carriers it
                 // reads plus its own Integer binders; both are named by later
