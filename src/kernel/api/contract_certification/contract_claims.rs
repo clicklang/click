@@ -2294,8 +2294,8 @@ fn contract_view_of_entry(
     arguments: &[ProgramExpression],
 ) -> ExecutionState {
     for (parameter, argument) in function.parameters().iter().zip(arguments) {
-        if let (Some(layout), ProgramExpression::Value(ProgramValue::Pointer(argument))) =
-            (parameter.aggregate_layout(), argument)
+        if let (Some(layout), Some(argument)) =
+            (parameter.aggregate_layout(), argument.pointer_literal())
         {
             entry_state.locals.set_aggregate_object_at(
                 parameter.name().to_string(),

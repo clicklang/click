@@ -932,7 +932,7 @@ impl<'a> Proof<'a> {
                     )?;
                     produced_arguments.push((
                         name.clone(),
-                        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)),
+                        SyntaxTerm::ProgramExpression(ProgramExpression::value(value)),
                     ));
                 }
             }
@@ -996,7 +996,7 @@ impl<'a> Proof<'a> {
                 })?;
                 Some((
                     name.clone(),
-                    SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)),
+                    SyntaxTerm::ProgramExpression(ProgramExpression::value(value)),
                 ))
             }
             None => None,

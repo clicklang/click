@@ -65,7 +65,7 @@ fn complement(operator: ComparisonOperator) -> ComparisonOperator {
 
 fn symbolic(operator: ComparisonOperator, ty: MachineIntegerType) -> ProgramExpression {
     let value = |variable| {
-        ProgramExpression::Value(match ty {
+        ProgramExpression::value(match ty {
             MachineIntegerType::Int128 => ProgramValue::Int128(OldMachineTerm::Variable(variable)),
             MachineIntegerType::UInt128 => {
                 ProgramValue::UInt128(OldMachineTerm::Variable(variable))
@@ -124,7 +124,7 @@ fn wide_comparison_constants_match_full_width_ordering_oracle() {
         ),
     ] {
         let literal = |value: &BigInt| {
-            ProgramExpression::Value(
+            ProgramExpression::value(
                 ty.constant_value(
                     MachineIntegerConstant::from_integer(ty.format(), value).unwrap(),
                 )

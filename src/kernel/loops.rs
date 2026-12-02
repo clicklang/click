@@ -977,8 +977,8 @@ fn modeled_pthread_handle_store(
 ) -> ExecutionResult<Option<(ExecutionState, Vec<ProofObligation>)>> {
     let statement = ProgramStatement::TypedStore {
         access_class: None,
-        pointer: ProgramExpression::Value(slot.clone()),
-        value: ProgramExpression::Value(value.into_native()),
+        pointer: ProgramExpression::value(slot.clone()),
+        value: ProgramExpression::value(value),
         value_type: ProgramType::UInt64,
         volatile: false,
         pointee_constant: false,
@@ -6288,7 +6288,7 @@ fn capture_loop_entry_memory_specs(
                 "loop entry memory operand",
                 budget,
             )? {
-                Ok(value) => *expression = ProgramExpression::Value(value),
+                Ok(value) => *expression = ProgramExpression::value(value),
                 Err(message) => {
                     failures.push(LoopResourceFailure::Message(format!(
                         "could not capture loop entry memory footprint: {message}"

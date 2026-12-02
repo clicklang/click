@@ -909,7 +909,7 @@ impl<'a> Proof<'a> {
             .focused_outcome_data()
             .filter(|data| data.core.is_exceptional)
             .map(|data| {
-                SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                SyntaxTerm::ProgramExpression(ProgramExpression::value(
                     data.core.result.clone().into_native(),
                 ))
             });
@@ -1122,7 +1122,7 @@ impl<'a> Proof<'a> {
                             state.locals().get(&name).map(|value| {
                                 (
                                     name,
-                                    SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                                    SyntaxTerm::ProgramExpression(ProgramExpression::value(
                                         value.clone().into_native(),
                                     )),
                                 )

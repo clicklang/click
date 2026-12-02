@@ -425,7 +425,7 @@ fn one_composite_can_mix_selected_consumed_and_fresh_children() {
     definition
         .contains
         .push(ResourceSpec::owned_memory(MemorySegment::new(
-            ProgramExpression::Value(ProgramValue::pointer(fresh)),
+            ProgramExpression::value(ProgramValue::pointer(fresh)),
             int32_literal(0),
             int32_literal(1),
         )));

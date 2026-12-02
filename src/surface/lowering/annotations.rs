@@ -2847,7 +2847,7 @@ impl ReferencedBinding for QuantifierCapture {
             .map(|name| Self::Name(name.to_owned()))
     }
 
-    fn captured_value(value: &ProgramValue, names: &mut BTreeSet<Self>) {
+    fn captured_value(value: &crate::kernel::StoredProgramValue, names: &mut BTreeSet<Self>) {
         crate::instrumentation::record_deterministic_work(1);
         let captured = crate::kernel::SpecIntegerExpression::FromMachine(Box::new(
             SpecExpression::value(value.clone()),
@@ -3436,9 +3436,9 @@ pub(in crate::surface) fn function_contract_summary(
                 let range = fact.memory_own_range()?;
                 Some(
                     MemorySegment::new(
-                        ProgramExpression::Value(ProgramValue::pointer(range.base().clone())),
-                        ProgramExpression::Value(ProgramValue::Int32(range.start().clone())),
-                        ProgramExpression::Value(ProgramValue::Int32(range.end().clone())),
+                        ProgramExpression::value(ProgramValue::pointer(range.base().clone())),
+                        ProgramExpression::value(ProgramValue::Int32(range.start().clone())),
+                        ProgramExpression::value(ProgramValue::Int32(range.end().clone())),
                     )
                     .with_element_width(range.element_width()),
                 )
@@ -4310,9 +4310,7 @@ fn spec_argument_to_pure_term(
         ),
         crate::kernel::SpecPureFunctionArgument::Value(crate::kernel::SpecExpression::Value(
             value,
-        )) => Some(crate::kernel::PureFunctionArgument::Value(
-            value.old_form().clone(),
-        )),
+        )) => Some(value.pure_call_argument()),
         _ => None,
     }
 }
@@ -5858,7 +5856,7 @@ impl AnnotationLowerer<'_> {
                     };
                     let function = match contract_expression_function_address(function) {
                         Some(target) => SpecExpression::ProgramExpression(
-                            ProgramExpression::Value(ProgramValue::typed_pointer(
+                            ProgramExpression::value(ProgramValue::typed_pointer(
                                 Address::function(
                                     self.spec_definitions
                                         .predicates
@@ -7635,8 +7633,8 @@ impl AnnotationLowerer<'_> {
         {
             return Err(format!(
                 "let binding `{name}` evaluated to `{}` of type `{}`, which does not match the declared type `{}`",
-                crate::surface::diagnostics::describe_program_value(
-                    fixed.old_form(),
+                crate::surface::diagnostics::describe_execution_value(
+                    fixed.value(),
                     ParameterBinding::default()
                 ),
                 crate::kernel::program_type_spelling(fixed.program_type()),
@@ -8740,7 +8738,11 @@ impl AnnotationLowerer<'_> {
             return state.locals().get(name)?.pointer();
         }
         match expression {
-            ProgramExpression::Value(ProgramValue::Pointer(pointer)) => Some(pointer),
+            ProgramExpression::Value(literal_value)
+                if let Some(pointer) = literal_value.value().pointer() =>
+            {
+                Some(pointer)
+            }
             ProgramExpression::Variable(name) => match name.named_in(&environment.values) {
                 Some(SpecExpression::Value(value)) => value.value().pointer(),
                 _ => None,
@@ -9025,7 +9027,7 @@ impl AnnotationLowerer<'_> {
             .into_native_compat();
         let read = SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad {
             pointer: Box::new(crate::kernel::program_expression::pointer_offset_bytes(
-                ProgramExpression::Value(pointer),
+                ProgramExpression::value(pointer),
                 offset,
             )),
             value_type,
@@ -11100,7 +11102,7 @@ mod integer_source_quantifier_tests {
                         panic!("expected comparison")
                     };
                     *left =
-                        SyntaxTerm::ProgramExpression(ProgramExpression::Value(captured.clone()));
+                        SyntaxTerm::ProgramExpression(ProgramExpression::value(captured.clone()));
                 }
                 let lowered = elaborate_fixed_state_proposition_with_algebraic_and_integer_values(
                     &proposition,
@@ -11489,19 +11491,13 @@ pub(super) fn machine_value_to_integer(
             value.program_type(),
         )
         .ok_or_else(|| "to_integer expects a signed or unsigned machine integer".to_string())?;
-        if let Some((_, operand)) = value.value().written_machine() {
-            return operand
-                .observe(destination)
-                .map(SpecIntegerExpression::Term)
-                .ok_or_else(|| "invalid machine integer representation".to_string());
-        }
-        let (crate::kernel::integer_c_value!(bits)) = value.old_form().numeric_value() else {
-            return Err("to_integer expects a signed or unsigned machine integer".into());
-        };
-        // An already evaluated value carries no evaluation effects. Keep its
-        // observation in the shared Integer DAG so aliases do not duplicate a
-        // deferred conversion tree.
-        return crate::kernel::IntegerTerm::from_machine(destination, bits.clone())
+        let numeric = value.retained().numeric_value();
+        let (_, operand) = numeric
+            .value()
+            .written_machine()
+            .ok_or_else(|| "to_integer expects a signed or unsigned machine integer".to_string())?;
+        return operand
+            .observe(destination)
             .map(SpecIntegerExpression::Term)
             .ok_or_else(|| "invalid machine integer representation".to_string());
     }
@@ -11570,17 +11566,20 @@ fn region_result_read(
 fn literal_element_index(index: &SyntaxTerm) -> Option<u32> {
     match index {
         SyntaxTerm::IntegerLiteral(value) => value.parse().ok(),
-        SyntaxTerm::ProgramExpression(ProgramExpression::Value(
-            ProgramValue::Int32(term)
-            | ProgramValue::UInt32(term)
-            | ProgramValue::Int64(term)
-            | ProgramValue::UInt64(term),
-        )) => match term {
-            crate::kernel::bits32_constant!(bits)
-            | crate::kernel::int64_constant!(bits)
-            | crate::kernel::uint64_constant!(bits) => u32::try_from(*bits).ok(),
-            _ => None,
-        },
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
+            use crate::kernel::{MachineIntegerType as M, WrittenMachineLeaf::Literal};
+            let (M::Int32 | M::UInt32 | M::Int64 | M::UInt64, word) =
+                value.value().written_machine()?
+            else {
+                return None;
+            };
+            let Literal(M::Int32 | M::UInt32 | M::Int64 | M::UInt64, bits) =
+                word.written_input_view().written_leaf()?
+            else {
+                return None;
+            };
+            u32::try_from(bits).ok()
+        }
         _ => None,
     }
 }

@@ -2709,14 +2709,24 @@ thread_local! {
 /// The specification `bool` literal `true` or `false`: a C `bool` value,
 /// exactly `1` or `0`.
 pub(crate) fn bool_literal(value: bool) -> SyntaxTerm {
-    SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::bool_constant(value)))
+    SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::bool_constant(value)))
 }
 
 /// The value of a `bool` literal written as `true` or `false`.
 pub(crate) fn bool_literal_value(expression: &SyntaxTerm) -> Option<bool> {
     match expression {
-        SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Bool(value))) => {
-            value.bool_constant_value()
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))
+            if value.program_type() == ProgramType::Bool =>
+        {
+            match value.value() {
+                crate::kernel::ExecutionValue::Native(ProgramValue::Bool(word)) => {
+                    word.bool_constant_value()
+                }
+                crate::kernel::ExecutionValue::Shared(root) => {
+                    crate::kernel::BooleanOperandView::Shared(root).constant()
+                }
+                _ => None,
+            }
         }
         _ => None,
     }
@@ -3774,7 +3784,10 @@ impl<'a> ContractEnvironment<'a> {
     }
     /// Ordinal lookup is checked against the exact prepared declaration: another
     /// function's parameter with the same spelling never acquires this value.
-    fn parameter_value(self, binding: &crate::kernel::BindingName) -> Option<&'a ProgramValue> {
+    fn parameter_value(
+        self,
+        binding: &crate::kernel::BindingName,
+    ) -> Option<&'a RetainedProgramValue> {
         if let Some(referent) = binding.reference_referent() {
             if let Some(index) = self.parameters.index {
                 let position = index.position(referent.source_name())?;
@@ -3786,13 +3799,13 @@ impl<'a> ContractEnvironment<'a> {
                 else {
                     return None;
                 };
-                return Some(value);
+                return Some(value.retained());
             }
             // An unresolved carrier uses the explicit source-parameter value
             // table, just as an unresolved ordinary parameter does. This is
             // a source name lookup, never decoding a fabricated identifier.
             if let Some(name) = referent.named() {
-                return self.values.get(name);
+                return self.values.get_retained(name);
             }
         }
         let id = binding
@@ -3810,7 +3823,7 @@ impl<'a> ContractEnvironment<'a> {
         let ProgramExpression::Value(value) = self.parameters.arguments.get(position)? else {
             return None;
         };
-        Some(value)
+        Some(value.retained())
     }
 }
 /// Ordinary parameters use their source identifier in the current scope.
@@ -3992,6 +4005,8 @@ struct RecordedStates {
     /// own state, so after the loop the name has no one state.
     ambiguous_exit_points: crate::persistent::PersistentMap<ProgramPointSelector, (usize, usize)>,
     call_result_points: crate::persistent::PersistentMap<(RecordedScalar, usize), ()>,
+    /// A typed program expression must lower to the recorded carrier as well as the word.
+    machine_call_results: crate::persistent::PersistentMap<(StoredProgramValue, usize), ()>,
     read_event_results: crate::persistent::PersistentMap<(usize, usize), RetainedProgramValue>,
     read_event_counts: crate::persistent::PersistentMap<usize, usize>,
     read_event_names: ReadEventNames<StoredProgramValue>,
@@ -4078,6 +4093,7 @@ impl Default for RecordedStates {
             call_result_snapshots: imbl::OrdMap::new(),
             ambiguous_exit_points: crate::persistent::PersistentMap::default(),
             call_result_points: crate::persistent::PersistentMap::default(),
+            machine_call_results: Default::default(),
             read_event_results: Default::default(),
             read_event_counts: Default::default(),
             read_event_names: Default::default(),
@@ -4801,6 +4817,10 @@ impl RecordedStates {
     fn record_retained_call_result(&mut self, index: usize, value: Option<RetainedProgramValue>) {
         crate::instrumentation::record_deterministic_work(1);
         if let Some(previous) = self.call_results.get(&index) {
+            if previous.value().written_machine().is_some() {
+                self.machine_call_results
+                    .remove(&(previous.clone().into(), index));
+            }
             if let Some(key) = Self::call_scalar_key(previous) {
                 self.call_result_points.remove(&(key, index));
             }
@@ -4817,6 +4837,10 @@ impl RecordedStates {
         }
         self.call_results.remove(&index);
         if let Some(value) = value.filter(|value| value.program_type() != ProgramType::Void) {
+            if value.value().written_machine().is_some() {
+                self.machine_call_results
+                    .insert((value.clone().into(), index), ());
+            }
             if let Some(key) = Self::call_scalar_key(&value) {
                 self.call_result_points.insert((key, index), ());
             }
@@ -5041,6 +5065,15 @@ impl RecordedStates {
             }
             _ => None,
         }
+    }
+
+    fn call_result_naming_machine(&self, value: &StoredProgramValue) -> Option<CodeRegionRef> {
+        let key = (value.clone(), 0);
+        let ((held, index), _) = self
+            .machine_call_results
+            .get_key_value(&key)
+            .or_else(|| self.machine_call_results.get_greater_than(&key))?;
+        (held == value).then_some(CodeRegionRef::Region(*index))
     }
 
     fn call_result_naming_integer(
@@ -5531,7 +5564,7 @@ impl RecordedStates {
         Some(SyntaxTerm::CUnary {
             operand: Box::new(name_base(&base)?),
             lowered: ProgramExpression::PointerOffsetBytes {
-                pointer: Box::new(ProgramExpression::Value(crate::kernel::int32(0))),
+                pointer: Box::new(ProgramExpression::value(crate::kernel::int32(0))),
                 bytes: bytes.into(),
             },
         })
@@ -6405,9 +6438,14 @@ impl ContractSegment {
     /// Whether the segment is a whole object of a symbolic layout, its end
     /// that layout's `sizeof`: a range of bytes, whatever its base's type.
     pub(crate) fn spans_symbolic_object(&self) -> bool {
-        matches!(&self.end, ProgramExpression::Value(ProgramValue::UInt64(end))
-            if matches!(crate::kernel::SymbolicLayoutName::of_term(end), Some((_, None)))
-                || crate::kernel::TypeParameterName::of_size_term(end).is_some())
+        self.end
+            .machine_word(crate::kernel::MachineIntegerType::UInt64)
+            .is_some_and(|word| {
+                matches!(
+                    crate::kernel::SymbolicLayoutName::of_operand(word),
+                    Some((_, None))
+                ) || crate::kernel::TypeParameterName::of_size_operand(word).is_some()
+            })
     }
 
     pub(crate) fn field_element_width(&self) -> Option<u32> {
@@ -8182,13 +8220,6 @@ impl<'a> FixedStateFrame<'a> {
         self.result = Some(FixedStateResult::Retained(result));
         self
     }
-
-    pub(in crate::surface) fn native_result(self) -> Option<std::borrow::Cow<'a, ProgramValue>> {
-        self.result.map(|result| match result {
-            FixedStateResult::Native(value) => std::borrow::Cow::Borrowed(value),
-            FixedStateResult::Retained(value) => value.native(),
-        })
-    }
 }
 
 /// Borrow the published carrier; only a selected native consumer materializes it.
@@ -8281,12 +8312,25 @@ impl<'a> ParameterBinding<'a> {
     }
 }
 
+fn same_named_machine_operand(
+    written: crate::kernel::MachineOperandView<'_>,
+    candidate: crate::kernel::MachineOperandView<'_>,
+) -> bool {
+    if written.written_read_parts().is_some() || written.integer_address_parts().is_some() {
+        written.same_written_cell(candidate)
+    } else {
+        written.same_predicate_operand(candidate)
+    }
+}
+
 /// One copy of a proof's parameter declarations and argument expressions,
 /// shared by every diagnostic the proof captures.
 pub(crate) struct ParameterNaming {
     pub(crate) parameters: std::sync::Arc<[crate::languages::interface::ImportedParameter]>,
     pub(crate) arguments: std::sync::Arc<[ProgramExpression]>,
     pointer_sources: BTreeMap<Address, usize>,
+    machine_sources: BTreeMap<(ProgramType, ScalarStorageKey), Vec<usize>>,
+    machine_producers: BTreeMap<(ProgramType, u64), usize>,
     float_sources: BTreeMap<(ProgramType, Variable), usize>,
 }
 
@@ -8297,20 +8341,40 @@ impl ParameterNaming {
     ) -> Self {
         crate::instrumentation::record_deterministic_work(parameters.len() + arguments.len());
         let mut pointer_sources = BTreeMap::new();
+        let mut machine_sources = BTreeMap::<_, Vec<_>>::new();
+        let mut machine_producers = BTreeMap::new();
         let mut float_sources = BTreeMap::new();
         for (index, argument) in arguments.iter().enumerate() {
             match argument {
-                ProgramExpression::Value(ProgramValue::Pointer(pointer)) => {
+                ProgramExpression::Value(value)
+                    if let Some((format, word)) = value.value().written_machine()
+                        && format.format().bits() <= 64
+                        && parameters.get(index).is_some_and(|parameter| {
+                            parameter.interface_type().to_kernel_type() == format.program_type()
+                        }) =>
+                {
+                    let ty = format.program_type();
+                    machine_sources
+                        .entry((ty, word.written_input_view().written_scalar_key()))
+                        .or_default()
+                        .push(index);
+                    if let Some(root) = value.root() {
+                        machine_producers.entry((ty, root.id())).or_insert(index);
+                    }
+                }
+                ProgramExpression::Value(literal_value)
+                    if let Some(pointer) = literal_value.value().pointer() =>
+                {
                     pointer_sources
                         .entry(pointer.address().clone())
                         .or_insert(index);
                 }
-                ProgramExpression::Value(
-                    value @ (ProgramValue::Float32(OldMachineTerm::Variable(variable))
-                    | ProgramValue::Float64(OldMachineTerm::Variable(variable))),
-                ) => {
+                ProgramExpression::Value(value)
+                    if let Some(variable) =
+                        value.value().float().and_then(|word| word.variable()) =>
+                {
                     float_sources
-                        .entry((value.program_type(), *variable))
+                        .entry((value.program_type(), variable))
                         .or_insert(index);
                 }
                 _ => {}
@@ -8320,8 +8384,42 @@ impl ParameterNaming {
             parameters: parameters.into(),
             arguments: arguments.into(),
             pointer_sources,
+            machine_sources,
+            machine_producers,
             float_sources,
         }
+    }
+
+    fn machine_source(
+        &self,
+        format: crate::kernel::MachineIntegerType,
+        word: crate::kernel::MachineOperandView<'_>,
+    ) -> Option<&str> {
+        let ty = format.program_type();
+        let producer = match word {
+            crate::kernel::MachineOperandView::Shared(root) => {
+                self.machine_producers.get(&(ty, root.id()))
+            }
+            _ => None,
+        };
+        let written = word.written_input_view();
+        let index = producer.or_else(|| {
+            let candidates = self
+                .machine_sources
+                .get(&(ty, written.written_scalar_key()))?;
+            if written.written_read_parts().is_none() && written.integer_address_parts().is_none() {
+                return candidates.first();
+            }
+            candidates.iter().find(|&&index| {
+                let ProgramExpression::Value(value) = &self.arguments[index] else {
+                    return false;
+                };
+                value
+                    .machine_word(format)
+                    .is_some_and(|candidate| written.same_written_cell(candidate))
+            })
+        })?;
+        Some(self.parameters[*index].name())
     }
 
     pub(crate) fn float_source(

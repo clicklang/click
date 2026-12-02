@@ -854,7 +854,7 @@ fn operand_paths(
                 let next = prefix.clone();
                 // A C fragment reads its operands as C values, not names: the
                 // operand's value is substituted natively.
-                let reference = ProgramExpression::Value(path.value.into_native());
+                let reference = ProgramExpression::value(path.value);
                 result.push((
                     next,
                     OperandPath {

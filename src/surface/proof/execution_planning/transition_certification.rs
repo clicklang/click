@@ -1478,7 +1478,7 @@ mod condition_transition_tests {
     #[test]
     fn failed_typed_load_publishes_no_source_event() {
         let statement = ProgramStatement::Return(ProgramExpression::TypedLoad {
-            pointer: Box::new(ProgramExpression::Value(ProgramValue::Int32(
+            pointer: Box::new(ProgramExpression::value(ProgramValue::Int32(
                 OldMachineTerm::constant(7),
             ))),
             value_type: ProgramType::Int32,
@@ -1523,7 +1523,7 @@ mod condition_transition_tests {
     #[test]
     fn typed_load_source_metadata_is_semantically_neutral() {
         use std::collections::HashSet;
-        let pointer = ProgramExpression::Value(ProgramValue::pointer(Address::new(
+        let pointer = ProgramExpression::value(ProgramValue::pointer(Address::new(
             AddressBase::ExternalArgument,
             AddressOffset::constant(8),
         )));

@@ -1211,7 +1211,7 @@ mod tests {
             "input".into(),
             None,
         )];
-        let arguments = [ProgramExpression::Value(ProgramValue::Int32(
+        let arguments = [ProgramExpression::value(ProgramValue::Int32(
             OldMachineTerm::Variable(variable),
         ))];
         render::enter_ambient_naming(

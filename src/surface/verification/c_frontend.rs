@@ -1079,7 +1079,7 @@ fn qualified_scalar_read(
     pointee_volatile: bool,
 ) -> ProgramExpression {
     let read = ProgramExpression::TypedLoad {
-        pointer: Box::new(ProgramExpression::Value(address)),
+        pointer: Box::new(ProgramExpression::value(address)),
         value_type,
         volatile: false,
         pointee_constant,
@@ -1122,7 +1122,7 @@ pub(super) fn unit_qualified_objects(
                 name.clone(),
                 parser::QualifiedCObject {
                     expression,
-                    address: Some(ProgramExpression::Value(ProgramValue::typed_pointer(
+                    address: Some(ProgramExpression::value(ProgramValue::typed_pointer(
                         SymbolicMemory::global_pointer(global.kernel_name()),
                         pointer_type.to_kernel_type(),
                     ))),
@@ -1138,7 +1138,7 @@ pub(super) fn unit_qualified_objects(
             objects.insert(
                 name.clone(),
                 parser::QualifiedCObject {
-                    expression: ProgramExpression::Value(ProgramValue::typed_pointer(
+                    expression: ProgramExpression::value(ProgramValue::typed_pointer(
                         SymbolicMemory::global_pointer(array.kernel_name()),
                         pointer_type.to_kernel_type(),
                     )),
@@ -1154,7 +1154,7 @@ pub(super) fn unit_qualified_objects(
         objects.insert(
             name.clone(),
             parser::QualifiedCObject {
-                expression: ProgramExpression::Value(ProgramValue::typed_pointer(
+                expression: ProgramExpression::value(ProgramValue::typed_pointer(
                     SymbolicMemory::global_pointer(aggregate.kernel_name()),
                     ProgramType::Int32Pointer,
                 )),
@@ -1170,7 +1170,7 @@ pub(super) fn unit_qualified_objects(
             objects.insert(
                 name.clone(),
                 parser::QualifiedCObject {
-                    expression: ProgramExpression::Value(ProgramValue::typed_pointer(
+                    expression: ProgramExpression::value(ProgramValue::typed_pointer(
                         SymbolicMemory::global_pointer(aggregate_array.kernel_name()),
                         ProgramType::Int32Pointer,
                     )),
@@ -1223,7 +1223,7 @@ pub(super) fn unit_qualified_objects(
                     format!("{}::{}", function.name(), local.name()),
                     parser::QualifiedCObject {
                         expression,
-                        address: Some(ProgramExpression::Value(ProgramValue::typed_pointer(
+                        address: Some(ProgramExpression::value(ProgramValue::typed_pointer(
                             SymbolicMemory::static_pointer(function.name(), local.kernel_name()),
                             pointer_type.to_kernel_type(),
                         ))),
@@ -1239,7 +1239,7 @@ pub(super) fn unit_qualified_objects(
                 objects.insert(
                     format!("{}::{}", function.name(), array.name()),
                     parser::QualifiedCObject {
-                        expression: ProgramExpression::Value(ProgramValue::typed_pointer(
+                        expression: ProgramExpression::value(ProgramValue::typed_pointer(
                             SymbolicMemory::static_pointer(function.name(), array.kernel_name()),
                             pointer_type.to_kernel_type(),
                         )),
@@ -1255,7 +1255,7 @@ pub(super) fn unit_qualified_objects(
             objects.insert(
                 format!("{}::{}", function.name(), aggregate.name()),
                 parser::QualifiedCObject {
-                    expression: ProgramExpression::Value(ProgramValue::typed_pointer(
+                    expression: ProgramExpression::value(ProgramValue::typed_pointer(
                         SymbolicMemory::static_pointer(function.name(), aggregate.kernel_name()),
                         ProgramType::Int32Pointer,
                     )),
@@ -1270,7 +1270,7 @@ pub(super) fn unit_qualified_objects(
             objects.insert(
                 format!("{}::{}", function.name(), aggregate_array.name()),
                 parser::QualifiedCObject {
-                    expression: ProgramExpression::Value(ProgramValue::typed_pointer(
+                    expression: ProgramExpression::value(ProgramValue::typed_pointer(
                         SymbolicMemory::static_pointer(
                             function.name(),
                             aggregate_array.kernel_name(),

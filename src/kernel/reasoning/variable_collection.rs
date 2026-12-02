@@ -1224,7 +1224,7 @@ pub(in crate::kernel) fn collect_program_expression_bitvector_variables(
 ) {
     match expression {
         ProgramExpression::Value(value) => {
-            collect_program_value_bitvector_variables(value, variables)
+            collect_expression_value_bitvector_variables(value.value(), variables)
         }
         ProgramExpression::Variable(_)
         | ProgramExpression::StringLiteral(_)
@@ -1779,6 +1779,18 @@ fn collect_program_value_bound_identities(
     }
 }
 
+fn collect_stored_expression_bound_identities(
+    value: &StoredProgramValue,
+    variables: &mut BTreeSet<Variable>,
+    integer_seen: &mut SeenTerms,
+) {
+    if let Some((format, word)) = value.value().written_machine() {
+        collect_bitvector_integer_variables(word.retain(format).operand_view(), variables);
+    } else {
+        collect_program_value_bound_identities(value.old_form(), variables, integer_seen);
+    }
+}
+
 fn collect_program_expression_bound_identities(
     expression: &ProgramExpression,
     variables: &mut BTreeSet<Variable>,
@@ -1786,7 +1798,7 @@ fn collect_program_expression_bound_identities(
 ) {
     match expression {
         ProgramExpression::Value(value) => {
-            collect_program_value_bound_identities(value, variables, integer_seen);
+            collect_stored_expression_bound_identities(value, variables, integer_seen);
         }
         ProgramExpression::Variable(_)
         | ProgramExpression::StringLiteral(_)
@@ -1861,18 +1873,7 @@ fn collect_spec_bound_identities(
                 collect_resource_bitvector_variables(resource, variables)
             }
             N::Expression(SpecExpression::Value(value)) => {
-                if let Some((format, word)) = value.value().written_machine() {
-                    collect_bitvector_integer_variables(
-                        word.retain(format).operand_view(),
-                        variables,
-                    );
-                } else {
-                    collect_program_value_bound_identities(
-                        value.old_form(),
-                        variables,
-                        integer_seen,
-                    );
-                }
+                collect_stored_expression_bound_identities(value, variables, integer_seen)
             }
             N::Expression(SpecExpression::ProgramExpression(expression)) => {
                 collect_program_expression_bound_identities(expression, variables, integer_seen);

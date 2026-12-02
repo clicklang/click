@@ -559,6 +559,22 @@ impl SpecCallArgument {
     }
 }
 
+impl crate::kernel::StoredProgramValue {
+    /// Lower a captured program value into a mathematical function's argument
+    /// with the same carrier used when that application is evaluated.
+    pub(crate) fn pure_call_argument(&self) -> PureFunctionArgument {
+        if let Some(root) = self.root()
+            && let Some(argument) = root.written_argument()
+        {
+            return argument.clone();
+        }
+        if self.value().written_machine().is_some() {
+            return SpecCallArgument::from_value(self.value().clone()).into_payload();
+        }
+        PureFunctionArgument::Value(self.old_form().clone())
+    }
+}
+
 /// Call payloads retain word expressions and preserve opaque descriptors.
 pub(super) fn call_arguments(arguments: Vec<SpecCallArgument>) -> Vec<PureFunctionArgument> {
     arguments

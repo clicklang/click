@@ -1347,7 +1347,7 @@ fn c_pointer_object_volatile_accesses_preserve_pointer_provenance() {
     let direct_execution = crate::kernel::prove_symbolic_program_function_execution_paths(
         crate::kernel::ExecutionState::new(),
         functions[0].to_kernel_function(),
-        vec![crate::kernel::ProgramExpression::Value(
+        vec![crate::kernel::ProgramExpression::value(
             node.clone().with_pointer_object_class(
                 functions[0].to_kernel_function().parameters()[0].pointee_class(),
             ),
@@ -1370,7 +1370,7 @@ fn c_pointer_object_volatile_accesses_preserve_pointer_provenance() {
     let indirect_execution = crate::kernel::prove_symbolic_program_function_execution_paths(
         crate::kernel::ExecutionState::new(),
         functions[1].to_kernel_function(),
-        vec![crate::kernel::ProgramExpression::Value(node)],
+        vec![crate::kernel::ProgramExpression::value(node)],
         crate::kernel::PureFactContext::new(),
     );
     assert_eq!(indirect_execution.paths().len(), 1);

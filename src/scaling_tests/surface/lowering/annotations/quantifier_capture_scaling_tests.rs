@@ -5,7 +5,7 @@ use super::*;
 fn quantifier_capture_selection_visits_only_the_explicit_proposition() {
     for count in [16usize, 64, 256] {
         let mut proposition = SyntaxProposition::Comparison {
-            left: SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt64(
+            left: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(
                 crate::kernel::OldMachineTerm::Variable(Variable::produced(
                     crate::kernel::Producer::ProofQuantifier,
                     0,

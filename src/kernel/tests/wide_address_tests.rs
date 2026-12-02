@@ -84,7 +84,7 @@ fn wide_address_scalar_address_and_pointer_slot_preserve_type_and_payload() {
             value(
                 &state,
                 crate::kernel::program_expression::typed_load(
-                    ProgramExpression::Value(slot),
+                    ProgramExpression::value(slot),
                     pointer_ty
                 )
             ),
@@ -175,7 +175,7 @@ fn wide_address_arrays_use_sixteen_byte_stride_and_preserve_endpoint_values() {
         };
         assert_eq!(past.offset, AddressOffset::constant(48));
         let read_past = crate::kernel::program_expression::typed_load(
-            ProgramExpression::Value(ProgramValue::Pointer(past)),
+            ProgramExpression::value(ProgramValue::Pointer(past)),
             ty,
         );
         let paths = evaluate_program_expression_paths(
@@ -298,7 +298,7 @@ fn wide_address_pointer_slot_read_needs_eight_bytes_but_pointee_read_needs_sixte
         let read = outcome(
             &state,
             crate::kernel::program_expression::typed_load(
-                ProgramExpression::Value(pointer),
+                ProgramExpression::value(pointer),
                 ProgramType::UInt128,
             ),
         );
@@ -464,7 +464,7 @@ fn checked_object_address_accepts_uninitialized_storage_without_reading_it() {
         outcome(
             &state,
             crate::kernel::program_expression::typed_load(
-                ProgramExpression::Value(address),
+                ProgramExpression::value(address),
                 ProgramType::Int32
             )
         ),
@@ -499,7 +499,7 @@ fn checked_object_address_rejects_one_past_while_c_address_cancellation_preserve
             &state,
             crate::kernel::program_expression::checked_object_address(
                 crate::kernel::program_expression::typed_load(
-                    ProgramExpression::Value(ProgramValue::typed_pointer(
+                    ProgramExpression::value(ProgramValue::typed_pointer(
                         Address::null(),
                         ProgramType::Int32Pointer
                     )),
@@ -529,7 +529,7 @@ fn checked_object_address_rejects_storage_after_its_local_lifetime_ends() {
             &retired,
             crate::kernel::program_expression::checked_object_address(
                 crate::kernel::program_expression::typed_load(
-                    ProgramExpression::Value(address),
+                    ProgramExpression::value(address),
                     ProgramType::Int32
                 )
             )
@@ -650,7 +650,7 @@ fn checked_byte_array_address_checks_the_complete_uninitialized_object() {
         outcome(
             &state,
             crate::kernel::program_expression::typed_load(
-                ProgramExpression::Value(address),
+                ProgramExpression::value(address),
                 ProgramType::UInt8
             )
         ),
@@ -673,7 +673,7 @@ fn checked_byte_array_address_cast_preserves_retirement_checks() {
         .with_memory(state.memory().without_local_block(&pointer.address().base));
     let checked = crate::kernel::program_expression::checked_object_address(
         crate::kernel::program_expression::typed_load(
-            ProgramExpression::Value(address),
+            ProgramExpression::value(address),
             ProgramType::UInt8Array(16),
         ),
     );

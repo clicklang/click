@@ -94,7 +94,7 @@ fn spell_signed_bound(
             number.map(|value| match width {
                 SignedDefinedWidth::Int32 => signed_literal(value),
                 SignedDefinedWidth::Int64 => {
-                    SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Int64(
+                    SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::Int64(
                         OldMachineTerm::int64_constant(value),
                     )))
                 }

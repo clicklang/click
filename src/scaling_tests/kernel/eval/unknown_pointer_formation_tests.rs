@@ -145,7 +145,7 @@ fn slice_entry_facts_grow_linearly_with_slice_parameters() {
         );
         let arguments = slices
             .iter()
-            .map(|slice| ProgramExpression::Value(ProgramValue::Pointer(slice.clone())))
+            .map(|slice| ProgramExpression::value(ProgramValue::Pointer(slice.clone())))
             .collect::<Vec<_>>();
         let (entry, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::program_function_contract_entry(

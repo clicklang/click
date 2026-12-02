@@ -2819,12 +2819,12 @@ mod resource_frame_substitution_tests {
         );
 
         let derived_segment = MemorySegment::new(
-            ProgramExpression::Value(ProgramValue::pointer(Address::new(
+            ProgramExpression::value(ProgramValue::pointer(Address::new(
                 AddressBase::Symbolic(from),
                 AddressOffset::constant(0),
             ))),
-            ProgramExpression::Value(int32(0)),
-            ProgramExpression::Value(int32(1)),
+            ProgramExpression::value(int32(0)),
+            ProgramExpression::value(int32(1)),
         );
         let function =
             ProgramFunction::new(ProgramType::Void, "substitution", Vec::new(), statement)
@@ -2842,7 +2842,7 @@ mod resource_frame_substitution_tests {
         assert!(substituted.resource_derived_mutable_frame());
         assert_eq!(
             substituted.contract_mutable()[0].base,
-            ProgramExpression::Value(ProgramValue::pointer(replacement))
+            ProgramExpression::value(ProgramValue::pointer(replacement))
         );
     }
 }
@@ -3312,7 +3312,13 @@ fn collect_program_expression_bound_variables(
     variables: &mut BTreeSet<Variable>,
 ) {
     match expression {
-        ProgramExpression::Value(value) => collect_program_value_bound_variables(value, variables),
+        ProgramExpression::Value(value) => {
+            if let Some((_, word)) = value.value().written_machine() {
+                collect_machine_bound_variables(word, variables);
+            } else {
+                collect_program_value_bound_variables(value.old_form(), variables);
+            }
+        }
         ProgramExpression::Variable(_)
         | ProgramExpression::StringLiteral(_)
         | ProgramExpression::FunctionAddress(_)
@@ -5557,8 +5563,8 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_expression(
 ) -> ProgramExpression {
     match expression {
         ProgramExpression::StringLiteral(_) => expression.clone(),
-        ProgramExpression::Value(value) => ProgramExpression::Value(
-            substitute_bitvector_variable_in_program_value(value, from, to),
+        ProgramExpression::Value(value) => ProgramExpression::value(
+            BitvectorSubstitution::new(from, to).stored_program_value(value.value()),
         ),
         ProgramExpression::Variable(name) => ProgramExpression::Variable(name.clone()),
         ProgramExpression::FunctionAddress(name) => {
@@ -8100,8 +8106,8 @@ fn substitute_pointer_variable_in_program_expression(
     to: &Address,
 ) -> ProgramExpression {
     match expression {
-        ProgramExpression::Value(value) => ProgramExpression::Value(
-            substitute_pointer_variable_in_program_value(value, from, to),
+        ProgramExpression::Value(value) => ProgramExpression::value(
+            PointerSubstitution { from, to }.stored_program_value(value.value()),
         ),
         ProgramExpression::Variable(_)
         | ProgramExpression::StringLiteral(_)
@@ -11376,7 +11382,7 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
     let evaluate_cast = |value: ProgramValue, target_type: ProgramType| {
         let state = ExecutionState::new();
         let expression = SpecExpression::ProgramExpression(ProgramExpression::Cast {
-            expression: Box::new(ProgramExpression::Value(value)),
+            expression: Box::new(ProgramExpression::value(value)),
             target_type,
             integer_mode: crate::kernel::IntegerCastMode::CConversion,
             pointee_struct: None,

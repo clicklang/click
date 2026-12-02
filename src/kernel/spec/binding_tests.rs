@@ -112,7 +112,7 @@ fn native_expression_reads_only_selected_shared_bindings() {
     let scope = SpecScope::unbound(&state, None);
     let body = SpecExpression::ProgramExpression(ProgramExpression::Add(
         Box::new(ProgramExpression::Variable("v".into())),
-        Box::new(ProgramExpression::Value(ProgramValue::UInt64(
+        Box::new(ProgramExpression::value(ProgramValue::UInt64(
             OldMachineTerm::uint64_constant(2),
         ))),
     ));

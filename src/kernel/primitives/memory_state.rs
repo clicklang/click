@@ -1532,7 +1532,7 @@ impl LocalEnvironment {
     pub(in crate::kernel) fn bind_logical_typed(
         &mut self,
         name: impl Into<BindingName>,
-        value: ProgramValue,
+        value: impl Into<ExecutionValue>,
         program_type: ProgramType,
     ) {
         let name = name.into();
@@ -1546,7 +1546,7 @@ impl LocalEnvironment {
             name,
             LocalBinding::Object {
                 storage_declared: false,
-                value: value.retag_pointer(program_type).into(),
+                value: value.into().with_pointer_binding(program_type).into(),
                 program_type,
                 slot,
                 volatile: false,

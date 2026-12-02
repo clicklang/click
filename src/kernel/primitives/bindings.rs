@@ -1267,8 +1267,8 @@ mod tests {
         assert_eq!(
             spec.declared_arguments().unwrap(),
             &[
-                ProgramExpression::Value(pointer),
-                ProgramExpression::Value(other),
+                ProgramExpression::value(pointer),
+                ProgramExpression::value(other),
                 variable,
             ]
         );

@@ -957,14 +957,18 @@ impl FunctionContractInterface {
         let ProgramExpression::Value(value) = bytes else {
             return true;
         };
-        match value.numeric_value() {
-            ProgramValue::Int32(term) => term.as_const().is_none_or(|bytes| bytes == 0),
-            ProgramValue::UInt64(term) => {
-                if let Some(bytes) = term.uint64_as_const() {
+        let numeric = value.retained().numeric_value();
+        match numeric.value().written_machine() {
+            Some((MachineIntegerType::Int32, word)) => word
+                .written_input_view()
+                .word32_constant()
+                .is_none_or(|bytes| bytes == 0),
+            Some((MachineIntegerType::UInt64, word)) => {
+                if let Some(bytes) = word.written_input_view().uint64_constant() {
                     bytes == 0
                 } else {
                     !matches!(
-                        crate::kernel::SymbolicLayoutName::of_term(&term),
+                        crate::kernel::SymbolicLayoutName::of_operand(word),
                         Some((layout, None)) if layout.size_is_positive()
                     )
                 }
@@ -2126,12 +2130,11 @@ impl CompositeResourceDefinition {
                 let ProgramExpression::Variable(parameter) = &segment.base else {
                     return false;
                 };
-                let (ProgramExpression::Value(ProgramValue::Int32(start)), ProgramExpression::Value(ProgramValue::Int32(end))) =
-                    (&segment.start, &segment.end) else { return false; };
+                let (Some(start), Some(end)) = (segment.start.machine_word(MachineIntegerType::Int32), segment.end.machine_word(MachineIntegerType::Int32)) else { return false; };
                 segment.guard.is_none()
                     && segment.element_width > 0
                     && self.parameters.iter().any(|p| p.binding_name() == parameter)
-                    && matches!((start.as_const(), end.as_const()), (Some(a), Some(b)) if (a as i32) < (b as i32))
+                    && matches!((start.word32_constant(), end.word32_constant()), (Some(a), Some(b)) if (a as i32) < (b as i32))
             })
     }
 
@@ -2153,7 +2156,7 @@ impl CompositeResourceDefinition {
         ) -> bool {
             match expression {
                 ProgramExpression::Variable(name) => parameter(name),
-                ProgramExpression::Value(value) => !matches!(value, ProgramValue::Pointer(_)),
+                ProgramExpression::Value(value) => value.value().pointer().is_none(),
                 ProgramExpression::Cast { expression, .. } => direct(expression, parameter),
                 ProgramExpression::PointerOffsetBytes { pointer, .. } => direct(pointer, parameter),
                 ProgramExpression::Add(left, right)
@@ -2213,12 +2216,15 @@ impl CompositeResourceDefinition {
             return false;
         };
         let rooted = |expression: &ProgramExpression| matches!(expression, ProgramExpression::Variable(name) if name == parameter.binding_name());
-        let literal = |expression: &ProgramExpression| match expression {
-            ProgramExpression::Value(ProgramValue::Int32(term)) => term.as_const().is_some(),
-            ProgramExpression::Value(ProgramValue::UInt64(term)) => {
-                term.uint64_as_const().is_some()
-            }
-            _ => false,
+        let literal = |expression: &ProgramExpression| {
+            expression
+                .machine_word(MachineIntegerType::Int32)
+                .and_then(|word| word.word32_constant())
+                .is_some()
+                || expression
+                    .machine_word(MachineIntegerType::UInt64)
+                    .and_then(|word| word.uint64_constant())
+                    .is_some()
         };
         parameter.program_type() == argument_type
             && self.witnesses.is_empty()

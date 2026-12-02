@@ -59,7 +59,7 @@ fn literal(value: &BigInt) -> SyntaxTerm {
     {
         let observed = SyntaxTerm::Call {
             name: "to_integer".into(),
-            arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+            arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
                 crate::kernel::uint64(OldMachineTerm::uint64_constant(magnitude)),
             ))],
         };

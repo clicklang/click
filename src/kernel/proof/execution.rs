@@ -8279,7 +8279,7 @@ impl ExecutionProofCore {
                 ExceptionalEntry::Unwind(cleanup) => {
                     Arc::new(crate::kernel::program_unwind_continuation(
                         cleanup,
-                        ProgramExpression::Value(value.clone().into_native()),
+                        ProgramExpression::value(value.clone()),
                     ))
                 }
             };

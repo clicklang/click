@@ -2702,9 +2702,9 @@ fn verify_program_in_context(
             proof_bindings: Vec::new(),
             name: None,
             ensure: Ensure::Proposition(SyntaxProposition::Comparison {
-                left: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
+                left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
                 operator: ComparisonOperator::Equal,
-                right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
+                right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
             }),
             proof: SourceProof::Tactic(SmartTactic::ImplicitTail),
             borrowed: false,
@@ -5637,7 +5637,7 @@ pub(in crate::surface) fn build_function_environment(
                 ))
                 .at_declaration(name)
             })?;
-        crate::kernel::program_check_contract_clauses_lower(
+        crate::kernel::check_contract_argument_clauses_lower(
             &function,
             &state,
             &argument_values,

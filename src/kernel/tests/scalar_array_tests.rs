@@ -260,7 +260,7 @@ fn compact_scalar_array_initialization_rejects_readonly_storage() {
     let theorem = prove_execution_statement_execution(
         state,
         program_initialize_scalar_array(
-            ProgramExpression::Value(ProgramValue::Pointer(pointer)),
+            ProgramExpression::value(ProgramValue::Pointer(pointer)),
             crate::kernel::program_expression::uint32_literal(7),
             ProgramType::UInt32,
             4,
@@ -365,7 +365,7 @@ fn execute_test_scalar_array_write(
     let [path]: [StatementExecutionPath; 1] = execute_execution_statement_paths(
         state,
         &program_write_scalar_array_region(
-            ProgramExpression::Value(ProgramValue::typed_pointer(
+            ProgramExpression::value(ProgramValue::typed_pointer(
                 pointer("local:array-target", 0),
                 ProgramType::UInt32Pointer,
             )),

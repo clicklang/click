@@ -170,7 +170,7 @@ fn slice_entry_bounds_allow_formation_without_read_authority() {
     let entry = crate::kernel::program_function_contract_entry(
         &state,
         &function,
-        &[ProgramExpression::Value(ProgramValue::Pointer(slice))],
+        &[ProgramExpression::value(ProgramValue::Pointer(slice))],
     )
     .unwrap();
     let context = entry
@@ -203,7 +203,7 @@ fn fixed_array_reference_bounds_allow_formation_without_read_authority() {
         let entry = crate::kernel::program_function_contract_entry(
             &state,
             &function,
-            &[ProgramExpression::Value(ProgramValue::Pointer(p.clone()))],
+            &[ProgramExpression::value(ProgramValue::Pointer(p.clone()))],
         )
         .unwrap();
         let context = entry

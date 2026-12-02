@@ -280,7 +280,7 @@ impl PureTheoremContext {
             if let Some(value) = self.values.get(&name) {
                 substitutions.insert(
                     name.clone(),
-                    SyntaxTerm::ProgramExpression(ProgramExpression::Value(value.clone())),
+                    SyntaxTerm::ProgramExpression(ProgramExpression::value(value.clone())),
                 );
             } else if let Some(value) = self.integer_values.get(&name) {
                 let captured = SurfaceBinder::fresh();
@@ -1907,7 +1907,7 @@ fn verify_contract_refinement_theorem(
     let arguments = argument_values
         .iter()
         .cloned()
-        .map(ProgramExpression::Value)
+        .map(ProgramExpression::value)
         .collect::<Vec<_>>();
     let parameters = contract_parameters
         .iter()
@@ -3037,7 +3037,7 @@ pub(super) fn induction_application_surface_premises(
     setup: &PureInductionSetup,
     argument: &SyntaxTerm,
 ) -> Result<Vec<SyntaxProposition>, ClickError> {
-    let zero = SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0)));
+    let zero = SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0)));
     let current = SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
         (setup.parameter.clone()).into(),
     ));
@@ -4679,9 +4679,7 @@ fn constant_integer(expression: &SyntaxTerm) -> Option<(i128, Option<ConstantTyp
         SyntaxTerm::IntegerContext(inner) => constant_integer(inner),
         SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
             let ty = ConstantType::of(value.program_type())?;
-            let value = MachineIntegerType::from_program_type(value.program_type())?
-                .constant_from_value(value)?
-                .to_i128()?;
+            let value = value.machine_literal()?.to_i128()?;
             Some((value, Some(ty)))
         }
         // A string literal is read-only, so its byte at a constant index is
@@ -4691,10 +4689,7 @@ fn constant_integer(expression: &SyntaxTerm) -> Option<(i128, Option<ConstantTyp
             while let SyntaxTerm::At { expression, .. } = base {
                 base = expression;
             }
-            let SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Pointer(
-                pointer,
-            ))) = base
-            else {
+            let Some(pointer) = base.pointer_literal() else {
                 return None;
             };
             let signed = match pointer.program_type() {
@@ -4834,7 +4829,7 @@ fn constant_expression(value: i128, ty: Option<ConstantType>) -> Option<SyntaxTe
             ProgramValue::UInt64(OldMachineTerm::uint64_constant(u64::try_from(value).ok()?))
         }
     };
-    Some(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+    Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
         value,
     )))
 }

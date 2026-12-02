@@ -185,7 +185,7 @@ fn pointer_local_synthesis_skips_unrelated_address_bases() {
             expression,
             Some(ProgramExpression::Add(
                 Box::new(ProgramExpression::Variable("z_base".into())),
-                Box::new(ProgramExpression::Value(int32(2))),
+                Box::new(ProgramExpression::value(int32(2))),
             ))
         );
         samples.push(work);
@@ -903,7 +903,7 @@ fn pointer_comparison_spelling_does_not_export_bounds_payloads() {
             "p".into(),
             None,
         )];
-        let arguments = [ProgramExpression::Value(ProgramValue::Pointer(
+        let arguments = [ProgramExpression::value(ProgramValue::Pointer(
             value.clone(),
         ))];
         let root = KernelTermImport::default().condition(&OldConditionTerm::PointerEqual(

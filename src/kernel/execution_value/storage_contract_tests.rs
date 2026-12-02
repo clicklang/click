@@ -73,6 +73,22 @@ fn descriptor_leaf_keys_do_not_materialize_written_outputs() {
         assert_eq!(hash(stored.storage_key()), hash(typed.storage_key()));
         let source = crate::kernel::StoredProgramValue::from(stored.clone());
         assert_eq!(source.producer_root().as_ref(), typed.root());
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            source.machine_literal(),
+            MachineIntegerType::UInt64.constant_from_term(&word)
+        );
+        let paths = crate::kernel::eval::evaluate_expression_value_paths(
+            &ExecutionState::new(),
+            &ProgramExpression::Value(source),
+            &PureFactContext::new(),
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap();
+        assert!(
+            matches!(&paths[0].outcome, ExpressionOutcome::Value(value) if value.shared() == typed.root())
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         let StoredProgramPayload::Machine { output, .. } = &stored.0.value else {
             panic!("written machine producer");
         };

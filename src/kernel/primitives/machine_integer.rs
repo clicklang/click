@@ -413,24 +413,28 @@ impl MachineIntegerType {
     /// interpretation merely by changing a value wrapper.
     pub(crate) fn accepts_wide_term(self, value: &OldMachineTerm) -> bool {
         crate::instrumentation::record_deterministic_work(1);
+        self.accepts_wide_operand(crate::kernel::MachineOperandView::Old(value))
+    }
+
+    pub(crate) fn accepts_wide_operand(self, value: crate::kernel::MachineOperandView<'_>) -> bool {
+        use crate::kernel::WrittenMachineLeaf as Leaf;
         if self.format().bits() != 128 {
             return false;
         }
-        match value {
-            OldMachineTerm::Constant { format, .. } => *format == self,
-            OldMachineTerm::Variable(_) => true,
-            OldMachineTerm::MemoryLoad(_, _, kind) => {
-                crate::kernel::LoadKind::of_type(self.program_type()) == Some(*kind)
-            }
-            OldMachineTerm::IntegerToMachine { destination, .. } => *destination == self,
-            OldMachineTerm::Cast {
-                spelling: MachineCastSpelling::Generic,
-                value,
-                from: source,
-                to: destination,
-            } => *destination == self && source.accepts_cast_operand(value),
-            _ => false,
+        match value.written_leaf() {
+            Some(Leaf::Literal(format, _)) => return format == self,
+            Some(Leaf::Variable(_)) => return true,
+            Some(Leaf::ThreadHandle(_)) => return false,
+            None => {}
         }
+        if let Some(kind) = value.read_kind() {
+            return crate::kernel::LoadKind::of_type(self.program_type()) == Some(kind);
+        }
+        if let Some(destination) = value.integer_conversion_destination() {
+            return destination == self;
+        }
+        matches!(value.cast(), Some((MachineCastSpelling::Generic, source, destination, operand))
+            if destination == self && operand.accepts_cast_operand(source))
     }
 
     pub(in crate::kernel) fn accepts_cast_operand(self, value: &OldMachineTerm) -> bool {

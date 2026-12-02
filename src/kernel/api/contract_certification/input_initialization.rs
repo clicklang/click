@@ -167,7 +167,7 @@ mod tests {
                     right: SpecExpression::value(int32(if active { 0 } else { 1 })),
                 });
             let function = function.with_resource_summary(vec![resource], vec![]);
-            let arguments = vec![ProgramExpression::Value(
+            let arguments = vec![ProgramExpression::value(
                 state.locals.get_native("p").unwrap().as_ref().clone(),
             )];
             let caller = ExecutionState::new().with_resource_context(

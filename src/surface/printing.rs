@@ -231,9 +231,7 @@ fn comparison_operand(
     // The diagnostic spelling `NULL` requires a C macro that Click source
     // cannot assume.
     if mode == PropositionSpelling::Source
-        && let SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Pointer(
-            pointer,
-        ))) = expression
+        && let Some(pointer) = expression.pointer_literal()
         && pointer.is_null()
     {
         return "0".into();
@@ -292,18 +290,23 @@ fn integer_comparison_type(other: &SyntaxTerm) -> Option<&'static str> {
         inner = next;
     }
     match inner {
-        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => match value {
-            ProgramValue::UInt32(_) => Some("uint32"),
-            ProgramValue::Int64(_) => Some("int64"),
-            ProgramValue::UInt64(_) => Some("uint64"),
-            ProgramValue::Int32(term)
-                if matches!(term, crate::kernel::bits32_constant!(_))
-                    && !matches!(term, crate::kernel::bits32_constant!(0)) =>
-            {
-                Some("int32")
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
+            match value.program_type() {
+                ProgramType::UInt32 => Some("uint32"),
+                ProgramType::Int64 => Some("int64"),
+                ProgramType::UInt64 => Some("uint64"),
+                ProgramType::Int32
+                    if value
+                        .int32_word()?
+                        .written_input_view()
+                        .written_word32()
+                        .is_some_and(|n| n != 0) =>
+                {
+                    Some("int32")
+                }
+                _ => None,
             }
-            _ => None,
-        },
+        }
         _ => machine_arithmetic(other, None),
     }
 }
@@ -330,10 +333,7 @@ fn machine_arithmetic(
     }
     // A negative literal prints with a unary minus. Specification parsing
     // reads that as Integer arithmetic, so retain its machine type explicitly.
-    if matches!(inner,
-        SyntaxTerm::ProgramExpression(ProgramExpression::Value(
-            ProgramValue::Int64(crate::kernel::int64_constant!(bits))
-        )) if crate::kernel::constant_i64(*bits) < 0)
+    if matches!(inner.machine_word(crate::kernel::MachineIntegerType::Int64).and_then(|word| word.literal()), Some(crate::kernel::int64_constant!(bits)) if crate::kernel::constant_i64(bits) < 0)
     {
         return Some("int64");
     }
@@ -440,11 +440,11 @@ fn machine_arithmetic(
     }
     let mut machine_type = "int32";
     for value in interface_types {
-        machine_type = match value {
-            ProgramValue::Int32(_) => continue,
-            ProgramValue::UInt32(_) => "uint32",
-            ProgramValue::Int64(_) => "int64",
-            ProgramValue::UInt64(_) => "uint64",
+        machine_type = match value.program_type() {
+            ProgramType::Int32 => continue,
+            ProgramType::UInt32 => "uint32",
+            ProgramType::Int64 => "int64",
+            ProgramType::UInt64 => "uint64",
             _ => return None,
         };
     }
@@ -1844,7 +1844,7 @@ mod tests {
     #[test]
     fn negative_int64_source_barrier_does_not_change_diagnostic_spelling() {
         let word = |n| {
-            SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Int64(
+            SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::Int64(
                 crate::kernel::OldMachineTerm::int64_constant(n),
             )))
         };
@@ -1891,7 +1891,7 @@ mod tests {
             else {
                 panic!("expected a pointer-to-address cast");
             };
-            **expression = ProgramExpression::Value(ProgramValue::typed_pointer(
+            **expression = ProgramExpression::value(ProgramValue::typed_pointer(
                 Address::null(),
                 ProgramType::Int32Pointer,
             ));
@@ -1958,7 +1958,7 @@ mod tests {
             proposition.clone()
         }
         let word = |value: u64| {
-            SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt64(
+            SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(
                 crate::kernel::OldMachineTerm::uint64_constant(value),
             )))
         };
@@ -2054,7 +2054,7 @@ mod tests {
         let address = ProgramExpression::CheckedObjectAddress(Box::new(
             ProgramExpression::Variable("value".into()),
         ));
-        let zero = ProgramExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(0)));
+        let zero = ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0)));
         // Call substitution retains a Surface index; lowered C expressions
         // can also carry the read. Both must print the original lvalue.
         for read in [
@@ -2070,7 +2070,7 @@ mod tests {
             let proposition = SyntaxProposition::Comparison {
                 left: read,
                 operator: ComparisonOperator::LessEqual,
-                right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                right: SyntaxTerm::ProgramExpression(ProgramExpression::value(
                     ProgramValue::Int32(OldMachineTerm::constant(10)),
                 )),
             };

@@ -40,7 +40,7 @@ fn implicit_void_pointer_coercions_preserve_complete_views_in_both_evaluators() 
         };
         assert!(actual.supports_object_class(&class));
         let native = ProgramExpression::Cast {
-            expression: Box::new(ProgramExpression::Value(ProgramValue::Pointer(
+            expression: Box::new(ProgramExpression::value(ProgramValue::Pointer(
                 source.clone(),
             ))),
             target_type: ProgramType::VoidPointer,
@@ -114,7 +114,7 @@ fn implicit_void_pointer_coercion_rejects_function_pointers() {
         .is_empty()
     );
     let native = ProgramExpression::Cast {
-        expression: Box::new(ProgramExpression::Value(source)),
+        expression: Box::new(ProgramExpression::value(source)),
         target_type: ProgramType::VoidPointer,
         integer_mode: IntegerCastMode::PointerCoercion,
         pointee_struct: None,
@@ -166,7 +166,7 @@ fn native_pointer_word_round_trip_does_not_promote_declared_class_to_evidence() 
         )
         .unwrap();
         let expression = ProgramExpression::Cast {
-            expression: Box::new(ProgramExpression::Value(word)),
+            expression: Box::new(ProgramExpression::value(word)),
             target_type: ProgramType::Int32Pointer,
             integer_mode: IntegerCastMode::Standard,
             pointee_struct: None,

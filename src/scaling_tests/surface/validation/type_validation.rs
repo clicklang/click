@@ -107,7 +107,7 @@ fn lambda_fold_typing_scales_with_captures_and_ignores_unrelated_bindings() {
                 )),
             };
             let literal = |value| {
-                SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Int32(
+                SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::Int32(
                     OldMachineTerm::uint32_constant(value),
                 )))
             };
@@ -187,7 +187,7 @@ fn proposition_lambda_and_range_validation_ignore_unrelated_scopes() {
                 body: Box::new(SyntaxTerm::Proposition(Box::new(level.pop().unwrap()))),
             };
             let literal = |value| {
-                SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Int32(
+                SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::Int32(
                     OldMachineTerm::uint32_constant(value),
                 )))
             };

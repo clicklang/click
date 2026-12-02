@@ -5268,7 +5268,7 @@ fn literal_float_predicate_operand(
     use SpecExpression as E;
     fn literal(expression: &E) -> Option<(KernelFloatType, KernelTerm)> {
         let value = match expression {
-            E::Value(value) => {
+            E::Value(value) | E::ProgramExpression(ProgramExpression::Value(value)) => {
                 if let Some(root) = value.root() {
                     let operand = FloatOperandView::from_shared(root)?;
                     operand.literal_bits()?;
@@ -5276,7 +5276,6 @@ fn literal_float_predicate_operand(
                 }
                 value.value().native_payload()?
             }
-            E::ProgramExpression(ProgramExpression::Value(value)) => value,
             _ => return None,
         };
         let operand = FloatOperandView::from_value(value)?;
@@ -10579,9 +10578,10 @@ fn spec_fold_projection_candidate(body: &SpecExpression) -> bool {
             .int32_word()
             .and_then(MachineOperandView::word32_constant)
             .is_some(),
-        SpecExpression::ProgramExpression(ProgramExpression::Value(ProgramValue::Int32(value))) => {
-            value.as_const().is_some()
-        }
+        SpecExpression::ProgramExpression(ProgramExpression::Value(value)) => value
+            .int32_word()
+            .and_then(MachineOperandView::word32_constant)
+            .is_some(),
         SpecExpression::Cast(value, ProgramType::Int32) => spec_fold_projection_candidate(value),
         SpecExpression::Let { value, body, .. } => {
             spec_fold_projection_candidate(value) && spec_fold_projection_candidate(body)

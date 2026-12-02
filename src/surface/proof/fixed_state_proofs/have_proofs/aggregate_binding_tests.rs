@@ -35,7 +35,7 @@ fn aggregate_entry(count: u32) -> (ExecutionState, ProgramValueBindings) {
     let arguments = values
         .values()
         .cloned()
-        .map(ProgramExpression::Value)
+        .map(ProgramExpression::value)
         .collect::<Vec<_>>();
     (
         program_function_entry_state(&caller, &function, &arguments).unwrap(),
@@ -91,8 +91,8 @@ fn proof_lowering_retains_each_selected_aggregate_copy() {
         &entry,
         &function,
         &[
-            ProgramExpression::Value(source.clone()),
-            ProgramExpression::Value(source),
+            ProgramExpression::value(source.clone()),
+            ProgramExpression::value(source),
         ],
     )
     .unwrap();

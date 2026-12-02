@@ -3716,7 +3716,7 @@ fn authority_contract_entry_retains_only_authenticated_member_bounds() {
         let entry = program_function_contract_entry(
             &state,
             &function,
-            &[ProgramExpression::Value(pointer.clone())],
+            &[ProgramExpression::value(pointer.clone())],
         )
         .unwrap();
         let lower_bound = Proposition::condition_is(
@@ -3738,7 +3738,7 @@ fn authority_contract_entry_retains_only_authenticated_member_bounds() {
         let entry_without_authority = program_function_contract_entry(
             &without_authority,
             &member_only_function,
-            &[ProgramExpression::Value(pointer.clone())],
+            &[ProgramExpression::value(pointer.clone())],
         )
         .unwrap();
         assert!(

@@ -435,7 +435,7 @@ fn collect_spec_program_expression_carriers(
         return;
     }
     match expression {
-        ProgramExpression::Value(value) => collect_program_value_carriers(value, variables),
+        ProgramExpression::Value(value) => collect_stored_program_carriers(value, variables),
         ProgramExpression::Variable(_)
         | ProgramExpression::StringLiteral(_)
         | ProgramExpression::FunctionAddress(_)
@@ -1130,6 +1130,16 @@ impl<'a> TermRewrite<'a> {
         Ok(result)
     }
 
+    fn rewrite_value_expression(&mut self, value: &StoredProgramValue) -> StoredProgramValue {
+        if let Some(root) = value.root()
+            && let Some(rewritten) = self.shared_machine_operand(root)
+        {
+            ExecutionValue::Shared(rewritten).into()
+        } else {
+            self.value(value.old_form()).into()
+        }
+    }
+
     fn rewrite_spec_expression(
         &mut self,
         expression: &SpecExpression,
@@ -1140,13 +1150,7 @@ impl<'a> TermRewrite<'a> {
                 address.with_base(self.rewrite_spec_expression(&address.base)?),
             )),
             SpecExpression::Value(value) => {
-                if let Some(root) = value.root()
-                    && let Some(rewritten) = self.shared_machine_operand(root)
-                {
-                    SpecExpression::value(ExecutionValue::Shared(rewritten))
-                } else {
-                    SpecExpression::value(self.value(value.old_form()))
-                }
+                SpecExpression::Value(self.rewrite_value_expression(value))
             }
             SpecExpression::IntegerToMachine { value, destination } => {
                 SpecExpression::IntegerToMachine {
@@ -1780,7 +1784,9 @@ impl<'a> TermRewrite<'a> {
         self.spec_visit()?;
         let result = match expression {
             ProgramExpression::StringLiteral(_) => expression.clone(),
-            ProgramExpression::Value(value) => ProgramExpression::Value(self.value(value)),
+            ProgramExpression::Value(value) => {
+                ProgramExpression::value(self.rewrite_value_expression(value))
+            }
             ProgramExpression::Variable(name) => ProgramExpression::Variable(name.clone()),
             ProgramExpression::FunctionAddress(name) => {
                 ProgramExpression::FunctionAddress(name.clone())

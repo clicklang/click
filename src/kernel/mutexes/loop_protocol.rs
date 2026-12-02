@@ -378,7 +378,7 @@ mod loop_rule_tests {
     fn definition() -> CompositeResourceDefinition {
         let guard = ResourceSpec::new(
             ResourceTerm::MutexGuard {
-                mutex: Box::new(ProgramExpression::Value(ProgramValue::pointer(address()))),
+                mutex: Box::new(ProgramExpression::value(ProgramValue::pointer(address()))),
                 state_source: ResourceStateSource::Current,
             },
             ResourceAccessMode::Own,
@@ -600,7 +600,7 @@ mod loop_rule_tests {
             candidate.contains = vec![
                 ResourceSpec::new(
                     ResourceTerm::MutexGuard {
-                        mutex: Box::new(ProgramExpression::Value(ProgramValue::pointer(address()))),
+                        mutex: Box::new(ProgramExpression::value(ProgramValue::pointer(address()))),
                         state_source: term_state,
                     },
                     ResourceAccessMode::Own,

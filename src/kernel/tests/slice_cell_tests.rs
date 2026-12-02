@@ -414,7 +414,7 @@ fn a_slice_local_holds_its_slice() {
             &ProgramStatement::Assign {
                 source: Default::default(),
                 name: ("s".to_string()).into(),
-                expression: ProgramExpression::Value(ProgramValue::Pointer(s.clone())),
+                expression: ProgramExpression::value(ProgramValue::Pointer(s.clone())),
                 prior_result: None,
             },
         );
@@ -439,7 +439,7 @@ fn a_slice_local_holds_its_slice() {
         &ProgramStatement::Assign {
             source: Default::default(),
             name: ("s".to_string()).into(),
-            expression: ProgramExpression::Value(ProgramValue::Pointer(wide(961_054, 961_055))),
+            expression: ProgramExpression::value(ProgramValue::Pointer(wide(961_054, 961_055))),
             prior_result: None,
         },
     );

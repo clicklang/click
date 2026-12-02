@@ -375,7 +375,7 @@ mod tests {
         let second = spec.with_resource_arguments(vec![InstanceId::from_variable(Variable(2))]);
         assert!(
             ResourceSpec::quantified(
-                crate::kernel::ProgramExpression::Value(int32(1)),
+                crate::kernel::ProgramExpression::value(int32(1)),
                 first.clone(),
                 ResourceTransferRole::Borrow,
                 ResourceStateSource::Current,

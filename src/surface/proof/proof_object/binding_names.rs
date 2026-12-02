@@ -10,7 +10,9 @@ pub(in crate::surface::proof) struct BindingNames {
 
 pub(in crate::surface::proof) fn variable(expression: &SyntaxTerm) -> Option<Variable> {
     match expression {
-        SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Pointer(pointer))) => {
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(literal_value))
+            if let Some(pointer) = literal_value.value().pointer() =>
+        {
             match (&pointer.address().base, &pointer.address().offset) {
                 (crate::kernel::AddressBase::Symbolic(variable), offset)
                     if matches!(offset.view(), OffsetView::Constant(0)) =>
@@ -21,7 +23,7 @@ pub(in crate::surface::proof) fn variable(expression: &SyntaxTerm) -> Option<Var
             }
         }
         SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
-            diagnostic_value_variable(value)
+            diagnostic_result_variable(value.value())
         }
         SyntaxTerm::AlgebraicVariable { binder_index, .. } => {
             crate::surface::lowering::algebraic_binder_variable(*binder_index).ok()

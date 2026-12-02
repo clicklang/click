@@ -18,7 +18,7 @@ fn fixture(fields: u32) -> (ExecutionState, ProgramExpression, AggregateLayout) 
     let state = ExecutionState::new().with_memory(memory);
     (
         state,
-        ProgramExpression::Value(ProgramValue::typed_pointer(
+        ProgramExpression::value(ProgramValue::typed_pointer(
             source,
             ProgramType::UInt8Pointer,
         )),
@@ -65,11 +65,11 @@ fn aggregate_results_have_anonymous_storage_and_end_with_their_expression() {
     );
     assert_eq!(result.locals, state.locals);
     let store = crate::kernel::program_typed_store(
-        ProgramExpression::Value(ProgramValue::typed_pointer(
+        ProgramExpression::value(ProgramValue::typed_pointer(
             pointer.clone(),
             ProgramType::Int32Pointer,
         )),
-        ProgramExpression::Value(int32(12)),
+        ProgramExpression::value(int32(12)),
         ProgramType::Int32,
     );
     assert!(matches!(
@@ -82,7 +82,7 @@ fn aggregate_results_have_anonymous_storage_and_end_with_their_expression() {
     assert!(ended.step_result(0).is_none());
     assert!(ended.aggregate_step_objects.is_empty());
     let read =
-        crate::kernel::program_return(ProgramExpression::Load(Box::new(ProgramExpression::Value(
+        crate::kernel::program_return(ProgramExpression::Load(Box::new(ProgramExpression::value(
             ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer),
         ))));
     assert!(matches!(
@@ -115,7 +115,7 @@ fn aggregate_result_copies_pointer_fields_without_copying_or_retiring_the_pointe
     );
     let copied = materialize(
         &state,
-        &ProgramExpression::Value(ProgramValue::typed_pointer(
+        &ProgramExpression::value(ProgramValue::typed_pointer(
             source,
             ProgramType::UInt8Pointer,
         )),
@@ -168,7 +168,7 @@ fn aggregate_array_field_decay_keeps_the_element_pointer_type() {
         (ProgramType::Float64Array(2), ProgramType::Float64Pointer),
     ] {
         let expression = crate::kernel::program_expression::typed_load(
-            ProgramExpression::Value(pointer.clone()),
+            ProgramExpression::value(pointer.clone()),
             array_type,
         );
         let paths = evaluate_program_expression_paths(

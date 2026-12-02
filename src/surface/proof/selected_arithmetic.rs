@@ -309,8 +309,12 @@ fn oriented_forms(
                     | ProgramExpression::Multiply(..),
                 ) => return true,
                 SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
-                    return matches!(
-                    value.numeric_value(), crate::kernel::integer_c_value!(term) if machine_arithmetic(term));
+                    return value
+                        .retained()
+                        .numeric_value()
+                        .value()
+                        .written_machine()
+                        .is_some_and(|(_, word)| machine_arithmetic(word.written_input_view()));
                 }
                 _ => return false,
             }
@@ -346,7 +350,7 @@ fn explicit_native_rewrite_equality(
         SyntaxTerm::CUnary {
             operand: Box::new(operand.clone()),
             lowered: ProgramExpression::Cast {
-                expression: Box::new(ProgramExpression::Value(int32(0))),
+                expression: Box::new(ProgramExpression::value(int32(0))),
                 target_type: format.program_type(),
                 integer_mode: crate::kernel::IntegerCastMode::CConversion,
                 pointee_struct: None,
