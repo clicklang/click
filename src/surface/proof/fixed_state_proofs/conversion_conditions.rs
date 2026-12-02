@@ -395,21 +395,21 @@ enum PremiseSpelling {
     Unnamed(Proposition),
 }
 
-impl PremiseSample {
-    fn at(assumptions: &PureFactContext, site: &StatedSite<'_>) -> Self {
-        let (premises, total) = assumptions.diagnostic_fact_sample(PREMISE_LIMIT, 0);
-        let entries = premises
-            .into_iter()
-            .map(|premise| match site.spell_proposition(&premise) {
-                Some(surface) => PremiseSpelling::Source(
-                    crate::surface::diagnostics::describe_click_proposition(&surface),
-                ),
-                None => PremiseSpelling::Unnamed(premise),
-            })
-            .collect();
-        Self { entries, total }
-    }
+fn consulted_premises(assumptions: &PureFactContext, site: &StatedSite<'_>) -> PremiseSample {
+    let (premises, total) = assumptions.diagnostic_fact_sample(PREMISE_LIMIT, 0);
+    let entries = premises
+        .into_iter()
+        .map(|premise| match site.spell_proposition(&premise) {
+            Some(surface) => PremiseSpelling::Source(
+                crate::surface::diagnostics::describe_click_proposition(&surface),
+            ),
+            None => PremiseSpelling::Unnamed(premise),
+        })
+        .collect();
+    PremiseSample { entries, total }
+}
 
+impl PremiseSample {
     fn render(&self, labels: &mut render::MemoryStateLabels) -> (Vec<String>, usize) {
         let shown = self
             .entries
@@ -607,7 +607,7 @@ fn describe_refusal(
     }
 
     let (premises, premise_total) = premises
-        .get_or_init(|| PremiseSample::at(assumptions, site))
+        .get_or_init(|| consulted_premises(assumptions, site))
         .render(&mut labels);
     if premise_total == 0 {
         message.push_str(
@@ -730,7 +730,7 @@ pub(in crate::surface::proof) fn describe_dropped_fold_body(
         ));
     }
 
-    let (premises, premise_total) = PremiseSample::at(assumptions, site).render(&mut labels);
+    let (premises, premise_total) = consulted_premises(assumptions, site).render(&mut labels);
     if premise_total == 0 {
         message.push_str(
             "\n  premises consulted: none — the premise set this lowering was given is empty, so \
