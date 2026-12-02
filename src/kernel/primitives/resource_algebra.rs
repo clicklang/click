@@ -7966,7 +7966,7 @@ impl ResourceContext {
                 held,
             ))
             || held.element_width() == required.element_width()
-            || (held.wide_bounds().is_none() && required.wide_bounds().is_none())
+            || (held.kind() != RangeIndexKind::UInt64 && required.kind() != RangeIndexKind::UInt64)
         {
             return None;
         }
@@ -12134,7 +12134,7 @@ fn memory_range_in_element_width(range: &MemoryRange, width: u32) -> Option<Memo
 /// endpoint `x` that was or became a product `x * m`, the pair `(x, m)`.
 pub(in crate::kernel) struct WideRangeRespelling {
     pub(in crate::kernel) range: MemoryRange,
-    pub(in crate::kernel) no_wrap: Vec<(OldMachineTerm, u64)>,
+    pub(in crate::kernel) no_wrap: Vec<(StoredMachineTerm, u64)>,
 }
 
 /// The structural re-spelling of a wide range in `width`-byte elements.
@@ -12153,55 +12153,86 @@ pub(in crate::kernel) fn wide_memory_range_respelled(
     range: &MemoryRange,
     width: u32,
 ) -> Option<WideRangeRespelling> {
-    let (start, end) = range.wide_bounds()?;
+    if range.kind() != RangeIndexKind::UInt64 {
+        return None;
+    }
+    let (start, end) = range.retained_bounds();
     let from = u64::from(range.element_width());
     let to = u64::from(width);
     if from == 0 || to == 0 {
         return None;
     }
+    let format = MachineIntegerType::UInt64;
+    let literal = |bits| StoredMachineTerm::new(format, OldMachineTerm::uint64_constant(bits));
     let mut no_wrap = Vec::new();
-    let mut convert = |endpoint: &OldMachineTerm| -> Option<OldMachineTerm> {
+    let mut convert = |endpoint: &StoredMachineTerm| -> Option<StoredMachineTerm> {
         if from == to {
             return Some(endpoint.clone());
         }
+        let word = endpoint.operand_view().written_input_view();
         if from.is_multiple_of(to) {
             let factor = from / to;
-            if let Some(value) = endpoint.uint64_as_const() {
-                return value
-                    .checked_mul(factor)
-                    .map(OldMachineTerm::uint64_constant);
+            if let Some(value) = word.uint64_constant() {
+                return value.checked_mul(factor).map(literal);
             }
             no_wrap.push((endpoint.clone(), factor));
-            return Some(OldMachineTerm::uint64_multiply(
-                endpoint.clone(),
-                OldMachineTerm::uint64_constant(factor),
-            ));
+            return match endpoint.root() {
+                Some(root) => StoredMachineTerm::from_root(KernelTerm::machine_binary_shared(
+                    format,
+                    MachineBinaryOp::Multiply,
+                    [
+                        root.clone(),
+                        KernelTerm::machine_word(format, u128::from(factor)),
+                    ],
+                )),
+                None => Some(StoredMachineTerm::new(
+                    format,
+                    OldMachineTerm::uint64_multiply(
+                        endpoint.old_form().clone(),
+                        OldMachineTerm::uint64_constant(factor),
+                    ),
+                )),
+            };
         }
         if !to.is_multiple_of(from) {
             return None;
         }
         let factor = to / from;
-        if let Some(value) = endpoint.uint64_as_const() {
+        if let Some(value) = word.uint64_constant() {
             return value
                 .is_multiple_of(factor)
-                .then(|| OldMachineTerm::uint64_constant(value / factor));
+                .then(|| literal(value / factor));
         }
-        let binary_term!(UInt64, Multiply, left, right) = endpoint else {
+        let (MachineIntegerType::UInt64, MachineBinaryOp::Multiply, [left, right]) =
+            word.binary()?
+        else {
             return None;
         };
-        let count = match (left.uint64_as_const(), right.uint64_as_const()) {
-            (_, Some(constant)) if constant == factor => left.as_ref(),
-            (Some(constant), _) if constant == factor => right.as_ref(),
+        let count = match (left.uint64_constant(), right.uint64_constant()) {
+            (_, Some(constant)) if constant == factor => left,
+            (Some(constant), _) if constant == factor => right,
             _ => return None,
         };
+        let count = match count {
+            MachineOperandView::Shared(root) => {
+                StoredMachineTerm::from_root(root.with_machine_observation_type(format))?
+            }
+            MachineOperandView::Old(old) => StoredMachineTerm::new(format, old.clone()),
+        };
         no_wrap.push((count.clone(), factor));
-        Some(count.clone())
+        Some(count)
     };
     let start = convert(start)?;
     let end = convert(end)?;
     Some(WideRangeRespelling {
-        range: MemoryRange::new_wide(range.base().clone(), start, end, width)
-            .with_carrier_of(range),
+        range: MemoryRange::from_bound_operands(
+            range.base().clone(),
+            start,
+            end,
+            width,
+            RangeIndexKind::UInt64,
+        )
+        .with_carrier_of(range),
         no_wrap,
     })
 }
@@ -12209,12 +12240,13 @@ pub(in crate::kernel) fn wide_memory_range_respelled(
 /// The no-wrap condition `count <= UINT64_MAX / factor` of one re-spelled
 /// endpoint.
 pub(in crate::kernel) fn wide_respelling_no_wrap_condition(
-    count: &OldMachineTerm,
+    count: &StoredMachineTerm,
     factor: u64,
 ) -> crate::kernel::StoredConditionTerm {
-    StoredConditionTerm::uint64_less_equal(
-        count.clone(),
-        OldMachineTerm::uint64_constant(u64::MAX / factor),
+    StoredConditionTerm::unsigned_word64_order_views(
+        CompareRelation::LessEqual,
+        count.operand_view(),
+        MachineOperandView::Old(&OldMachineTerm::uint64_constant(u64::MAX / factor)),
     )
 }
 
