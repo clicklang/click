@@ -37,9 +37,8 @@ fn storing_address_equality_retains_displacements_without_walking_them() {
         let local = Address::new(AddressBase::Symbolic(Variable(999042)), offset);
         let null = Address::null();
         let expected = [local.shared().clone(), null.shared().clone()];
-        let equality = StoredConditionTerm::written_address_equal(&local, &null);
         let (stored, work) = crate::instrumentation::measure_deterministic_work(|| {
-            StoredConditionTerm::from(equality)
+            StoredConditionTerm::written_address_equal(&local, &null)
         });
         let root = stored.root().expect("stored address comparison");
         let KernelTermNode::AddressEqual { arguments, .. } = root.node() else {

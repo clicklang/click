@@ -9664,11 +9664,7 @@ impl PureFactContext {
         conditions: &[(StoredConditionTerm, bool)],
         propositions: &[Proposition],
     ) -> Self {
-        let conditions = conditions
-            .iter()
-            .map(|(condition, truth)| (StoredConditionTerm::from(condition.clone()), *truth))
-            .collect::<Vec<_>>();
-        self.restricted_to_stored_facts(&conditions, propositions)
+        self.restricted_to_stored_facts(conditions, propositions)
     }
 
     pub(crate) fn restricted_to_stored_facts(

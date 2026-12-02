@@ -8,9 +8,8 @@ fn storing_raw_offset_equality_preserves_shared_operands_at_constant_cost() {
             offset = AddressOffset::raw_add(offset.clone(), offset);
         }
         let expected = offset.shared().clone();
-        let condition = StoredConditionTerm::written_offset_equal(&offset.clone(), &offset);
         let (stored, work) = crate::instrumentation::measure_deterministic_work(|| {
-            StoredConditionTerm::from(condition)
+            StoredConditionTerm::written_offset_equal(&offset, &offset)
         });
         let root = stored.root().expect("stored offset comparison");
         let KernelTermNode::AddressOffsetEqual { arguments } = root.node() else {
