@@ -473,6 +473,104 @@ fn defer_post_execution_case_split<'a>(
     )?))
 }
 
+// Group finishing constructors before joining the remaining cases. Both
+// sides keep a constructor match so arm bindings stay in their own scope.
+fn group_return_match_arms(
+    proof: &Proof<'_>,
+    index: usize,
+    occurrence: usize,
+    source: &Arc<ProofMatch>,
+    arms: &[InternalProofNode],
+) -> Option<(SyntaxProposition, InternalProofNode, InternalProofNode)> {
+    let finishes = arms
+        .iter()
+        .map(|arm| direct_finish_site(arm).is_some())
+        .collect::<Vec<_>>();
+    let finishing = finishes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, finishes)| finishes.then_some(index))
+        .collect::<Vec<_>>();
+    if finishing.is_empty() || arms.len() - finishing.len() < 2 {
+        return None;
+    }
+    if arms
+        .iter()
+        .zip(&finishes)
+        .any(|(arm, finishes)| !finishes && fact_interface_steps(arm, false).is_none())
+    {
+        return None;
+    }
+    let plan = proof.plan_execution_match(source).ok()?;
+    let equalities = (0..arms.len())
+        .map(|arm| plan.constructor_equality(arm))
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    let condition = super::super::proof_object::match_arm_group_condition(source, &finishing);
+    let source_match = Arc::new(ProofMatch {
+        ensuring: None,
+        ..(**source).clone()
+    });
+    let finish = || IndexedTactic {
+        index,
+        source_index: SYNTHETIC_SOURCE_INDEX_BASE + occurrence,
+        tactic: ProofTactic::Finish,
+    };
+    let refute = |arm: usize, belongs, is_finishing_group| {
+        let equality = equalities[arm].clone();
+        let mut tactics = Vec::new();
+        if is_finishing_group {
+            tactics.push(finish());
+        }
+        tactics.push(IndexedTactic {
+            index,
+            source_index: SYNTHETIC_SOURCE_INDEX_BASE + occurrence + arm + 1,
+            tactic: ProofTactic::Have(ProofHave {
+                proposition: belongs,
+                proof: SourceProof::Script(vec![
+                    ProofTactic::Rewrite(equality),
+                    ProofTactic::Known,
+                ]),
+            }),
+        });
+        InternalProofNode::Linear {
+            tactics,
+            continuation: Box::new(InternalProofNode::Done),
+        }
+    };
+    let group = |is_finishing_group| InternalProofNode::Match {
+        index,
+        source_index: occurrence,
+        proof_match: Arc::clone(&source_match),
+        arms: arms
+            .iter()
+            .enumerate()
+            .map(|(arm, body)| {
+                let finishes = finishes[arm];
+                if finishes == is_finishing_group {
+                    body.clone()
+                } else {
+                    let belongs = if finishes {
+                        condition.clone()
+                    } else {
+                        SyntaxProposition::Not(Box::new(condition.clone()))
+                    };
+                    refute(arm, belongs, is_finishing_group)
+                }
+            })
+            .collect(),
+        continuation: Box::new(InternalProofNode::Done),
+    };
+    Some((
+        condition.clone(),
+        InternalProofNode::Linear {
+            tactics: vec![finish()],
+            continuation: Box::new(group(true)),
+        },
+        group(false),
+    ))
+}
+
 /// A proof `match` at function exit is decided on each outcome path, as a
 /// proof `if` or `cases` there is: each path takes only the arm its own
 /// constructor case selects, and only a path with more than one live case
@@ -488,6 +586,22 @@ fn defer_post_execution_match<'a>(
     continuation: &InternalProofNode,
     expansion_capture: Option<&mut ExpansionCapture>,
 ) -> Driven<Proof<'a>> {
+    if let Some((condition, finishing, continuing)) =
+        group_return_match_arms(&proof, index, source_index, proof_match, arms)
+    {
+        return defer_post_execution_case_split(
+            proof,
+            index,
+            source_index,
+            &condition,
+            false,
+            Some(proof_match.ensuring.as_deref().unwrap_or_default()),
+            &finishing,
+            &continuing,
+            continuation,
+            expansion_capture,
+        );
+    }
     if let Some(join) = return_match_fact_join(proof_match, arms) {
         let assertions = proof_match.ensuring.as_deref().unwrap_or_default();
         // Keep the execution match when exact constructor facts leave a

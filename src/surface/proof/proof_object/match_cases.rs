@@ -66,44 +66,96 @@ impl ExecutionMatchPlan {
         self.excluded.iter().filter(|case| case.is_none()).count() == 1
     }
 
+    pub(in crate::surface::proof) fn constructor_equality(
+        &self,
+        index: usize,
+    ) -> Result<SyntaxProposition, ClickError> {
+        let arm = &self.source.arms[index];
+        let Some(Proposition::Equal(_, Term::Algebraic(constructor))) =
+            self.partition.case_fact(self.case_indices[index])
+        else {
+            unreachable!()
+        };
+        Ok(SyntaxProposition::Comparison {
+            left: self.source.scrutinee.clone(),
+            operator: ComparisonOperator::Equal,
+            right: SyntaxTerm::AlgebraicConstructor {
+                algebraic_type: AlgebraicTypeApplication {
+                    rigid: false,
+                    name: constructor.old_form().algebraic_type.name.clone(),
+                    arguments: constructor
+                        .old_form()
+                        .algebraic_type
+                        .arguments
+                        .iter()
+                        .map(super::super::pure_theorems::click_type_from_algebraic_value_type)
+                        .collect::<Result<_, _>>()?,
+                },
+                variant: arm.variant.clone(),
+                arguments: arm
+                    .bindings
+                    .iter()
+                    .map(|name| match self.bindings[index].get(name).unwrap() {
+                        // A C-typed field's binding holds the kernel value the
+                        // case fact assigns it, and that value has no source
+                        // spelling. The arm's own binder names it, so a
+                        // certificate generated inside the arm prints the
+                        // binder the source wrote instead of a kernel variable
+                        // id that no later lowering can resolve.
+                        SyntaxTerm::ProgramExpression(ProgramExpression::Value(_)) => {
+                            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                                (name.clone()).into(),
+                            ))
+                        }
+                        expression => expression.clone(),
+                    })
+                    .collect(),
+            },
+        })
+    }
+
     /// The surface condition that names one side of a live-arm split: a match
     /// over the same scrutinee that yields `1` exactly on `left`. Excluded
     /// constructors are already impossible, so they take the `0` side.
     pub(in crate::surface::proof) fn condition(&self, left: &[usize]) -> SyntaxProposition {
-        let mut selected = vec![false; self.source.arms.len()];
-        for &arm in left {
-            selected[arm] = true;
-        }
-        SyntaxProposition::Comparison {
-            left: SyntaxTerm::AlgebraicMatch {
-                scrutinee: Box::new(self.source.scrutinee.clone()),
-                arms: self
-                    .source
-                    .arms
-                    .iter()
-                    .enumerate()
-                    .map(|(index, arm)| AlgebraicMatchArm {
-                        type_name: arm.type_name.clone(),
-                        variant: arm.variant.clone(),
-                        bindings: arm
-                            .bindings
-                            .iter()
-                            .cloned()
-                            .map(SurfaceBinder::from)
-                            .collect(),
-                        body: SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                            ProgramValue::Int32(OldMachineTerm::constant(u32::from(
-                                selected[index],
-                            ))),
-                        )),
-                    })
-                    .collect(),
-            },
-            operator: ComparisonOperator::Equal,
-            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::Int32(
-                OldMachineTerm::constant(1),
-            ))),
-        }
+        match_arm_group_condition(&self.source, left)
+    }
+}
+
+pub(in crate::surface::proof) fn match_arm_group_condition(
+    source: &ProofMatch,
+    left: &[usize],
+) -> SyntaxProposition {
+    let mut selected = vec![false; source.arms.len()];
+    for &arm in left {
+        selected[arm] = true;
+    }
+    SyntaxProposition::Comparison {
+        left: SyntaxTerm::AlgebraicMatch {
+            scrutinee: Box::new(source.scrutinee.clone()),
+            arms: source
+                .arms
+                .iter()
+                .enumerate()
+                .map(|(index, arm)| AlgebraicMatchArm {
+                    type_name: arm.type_name.clone(),
+                    variant: arm.variant.clone(),
+                    bindings: arm
+                        .bindings
+                        .iter()
+                        .cloned()
+                        .map(SurfaceBinder::from)
+                        .collect(),
+                    body: SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                        ProgramValue::Int32(OldMachineTerm::constant(u32::from(selected[index]))),
+                    )),
+                })
+                .collect(),
+        },
+        operator: ComparisonOperator::Equal,
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::Int32(
+            OldMachineTerm::constant(1),
+        ))),
     }
 }
 
@@ -824,47 +876,7 @@ impl<'a> Proof<'a> {
         locals.set_values(plan.bindings[index].clone());
         locals.set_integer_values(plan.integer_bindings[index].clone());
         let arm = &plan.source.arms[index];
-        let Some(Proposition::Equal(_, Term::Algebraic(constructor))) =
-            plan.partition.case_fact(plan.case_indices[index])
-        else {
-            unreachable!()
-        };
-        let surface = SyntaxProposition::Comparison {
-            left: plan.source.scrutinee.clone(),
-            operator: ComparisonOperator::Equal,
-            right: SyntaxTerm::AlgebraicConstructor {
-                algebraic_type: AlgebraicTypeApplication {
-                    rigid: false,
-                    name: constructor.old_form().algebraic_type.name.clone(),
-                    arguments: constructor
-                        .old_form()
-                        .algebraic_type
-                        .arguments
-                        .iter()
-                        .map(super::super::pure_theorems::click_type_from_algebraic_value_type)
-                        .collect::<Result<_, _>>()?,
-                },
-                variant: arm.variant.clone(),
-                arguments: arm
-                    .bindings
-                    .iter()
-                    .map(|name| match plan.bindings[index].get(name).unwrap() {
-                        // A C-typed field's binding holds the kernel value the
-                        // case fact assigns it, and that value has no source
-                        // spelling. The arm's own binder names it, so a
-                        // certificate generated inside the arm prints the
-                        // binder the source wrote instead of a kernel variable
-                        // id that no later lowering can resolve.
-                        SyntaxTerm::ProgramExpression(ProgramExpression::Value(_)) => {
-                            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                                (name.clone()).into(),
-                            ))
-                        }
-                        expression => expression.clone(),
-                    })
-                    .collect(),
-            },
-        };
+        let surface = plan.constructor_equality(index)?;
         let case = plan
             .partition
             .case_fact(plan.case_indices[index])
