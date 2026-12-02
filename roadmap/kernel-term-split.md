@@ -1247,6 +1247,11 @@ tag in memory, locals, outcomes and application slots. Native and typed cells
 share a key and keep the historical memory hash. A selected argument or
 sibling memory branch raises its own numeric read point.
 
+Compound machine observation and scalar fact lookups use retained written
+keys. Observation probes match the selected syntax in its format and arena.
+Numeric fact keys reuse prepared compound operands, while a cited operand
+retains its own spelling, read point and source proposition.
+
 Step 21 remains open for the remaining compound word slots, observation inputs
 and machine-keyed maps.
 
