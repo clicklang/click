@@ -1185,13 +1185,25 @@ mod tests {
             assert_ne!(native, source);
             let expected = super::super::rewrite_term(&native, &source, &to);
             assert_eq!(expected, if hit { to.clone() } else { native.clone() });
-            let exports = KernelTermExport::machine_export_count();
-            let result = rewrite(&root, &source, &to, |leaf| {
-                super::super::rewrite_term(leaf, &source, &to)
-            })
-            .unwrap();
-            assert_eq!(KernelTermExport::machine_export_count(), exports);
-            assert_eq!(KernelTermExport::machine(&result).unwrap(), expected);
+            let retained_source = retained(T::Int32, &source);
+            let retained_to = retained(T::Int32, &to);
+            for from in [
+                MachineOperandView::Old(&source),
+                MachineOperandView::Shared(&retained_source),
+            ] {
+                for replacement in [
+                    MachineOperandView::Old(&to),
+                    MachineOperandView::Shared(&retained_to),
+                ] {
+                    let exports = KernelTermExport::machine_export_count();
+                    let result = rewrite(&root, from, replacement, |leaf| {
+                        super::super::rewrite_term(leaf, &source, &to)
+                    })
+                    .unwrap();
+                    assert_eq!(KernelTermExport::machine_export_count(), exports);
+                    assert_eq!(KernelTermExport::machine(&result).unwrap(), expected);
+                }
+            }
         }
     }
 
