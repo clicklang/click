@@ -419,8 +419,15 @@ value parameters' native arguments. A user predicate whose parameters are
 all C values elaborates to `SurfaceProposition::UserPredicate`, instantiated
 for its arguments: each an array reference, viewed as the parameter's own
 elements when its elements are of the other signedness, or a native value.
-A user predicate with any other parameter, which lowering inlines into its
-body, and a call lowering refuses stay `Untyped`. A termination atom in
+A user predicate with an algebraic parameter, which lowering inlines,
+elaborates to `SurfaceProposition::InlinedPredicate`: its arguments, each an
+algebraic value, an array reference read as written, or a native value, and
+its body elaborated in `PredicateScope`, the scope of its parameters alone
+at their declared types, as lowering binds nothing else for it. Lowering
+binds the parameters to the lowered arguments and lowers that body; in debug
+builds it checks that the body refines the body's elaboration from those
+bound values. A predicate with a parameter lowering refuses, and a call
+lowering refuses, stay `Untyped`. A termination atom in
 a `termination by` proof elaborates to `SurfaceProposition::TerminationAtom`,
 resolved in the proof's termination scope to the predicate it names.
 `separate(a, b)`, `contains(a, b)` and `viewable(r)` elaborate to

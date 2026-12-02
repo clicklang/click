@@ -612,6 +612,15 @@ pub(crate) enum SurfaceProposition<'s> {
         definition: Box<super::PredicateDefinition>,
         arguments: Vec<SurfaceArgument>,
     },
+    /// A user predicate with an algebraic parameter, which lowering inlines:
+    /// its definition instantiated for its arguments, each an algebraic
+    /// value, an array reference or a native value, and its body elaborated
+    /// in the scope of its parameters at their declared types.
+    InlinedPredicate {
+        definition: Box<super::PredicateDefinition>,
+        arguments: Vec<SurfaceArgument>,
+        body: Box<SurfaceProposition<'static>>,
+    },
     /// `held(mutex)` of a native mutex pointer.
     MutexHeld {
         mutex: SurfaceTerm,
@@ -830,6 +839,17 @@ impl<'s> SurfaceProposition<'s> {
                     built.push(SurfaceProposition::UserPredicate {
                         definition,
                         arguments,
+                    });
+                }
+                Frame::Visit(SurfaceProposition::InlinedPredicate {
+                    definition,
+                    arguments,
+                    body,
+                }) => {
+                    built.push(SurfaceProposition::InlinedPredicate {
+                        definition,
+                        arguments,
+                        body,
                     });
                 }
                 Frame::Visit(SurfaceProposition::LittleEndian) => {
@@ -1122,6 +1142,23 @@ impl<'s> SurfaceProposition<'s> {
                     if !resource_refines(resource, context_resource, &mut terms) {
                         return false;
                     }
+                }
+                (
+                    SurfaceProposition::InlinedPredicate {
+                        definition,
+                        arguments,
+                        body,
+                    },
+                    SurfaceProposition::InlinedPredicate {
+                        definition: context_definition,
+                        arguments: context_arguments,
+                        body: context_body,
+                    },
+                ) if definition == context_definition => {
+                    if !arguments_refine(arguments, context_arguments, &mut terms) {
+                        return false;
+                    }
+                    pending.push((body, context_body));
                 }
                 (
                     SurfaceProposition::Let { name, value, body },
