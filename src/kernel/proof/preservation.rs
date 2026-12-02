@@ -360,8 +360,11 @@ fn observation_equality(
     {
         let comparison = MachineIntegerType::Int32;
         let mut import = KernelTermImport::for_exact_field_inputs();
-        let operands = [integer_bits(after)?, integer_bits(before)?]
-            .map(|word| import.machine(narrow, word).promote_narrow_to_int32(narrow));
+        let operands = [integer_bits(after.clone())?, integer_bits(before.clone())?].map(|word| {
+            import
+                .machine(narrow, &word)
+                .promote_narrow_to_int32(narrow)
+        });
         return Some(Proposition::condition_is(
             stored_word_equality(comparison, operands),
             true,
@@ -388,14 +391,14 @@ fn observation_equality(
             StoredConditionTerm::algebraic_equal(a, b)
         }
         (ReadType::Integer(format), a, b) => {
-            integer_equality(format, integer_bits(a)?.clone(), integer_bits(b)?.clone())?
+            integer_equality(format, integer_bits(a.clone())?, integer_bits(b.clone())?)?
         }
         _ => return None,
     };
     Some(Proposition::condition_is(condition, true))
 }
 
-fn integer_bits(value: &ProgramValue) -> Option<&OldMachineTerm> {
+fn integer_bits(value: ProgramValue) -> Option<OldMachineTerm> {
     match value {
         ProgramValue::Int8(t)
         | ProgramValue::UInt8(t)
@@ -1332,7 +1335,7 @@ mod tests {
                 panic!("expected a typed integer read");
             };
             typed_reads::record_at(&state.program_point(), &slot, &value);
-            integer_bits(&value).unwrap().clone()
+            integer_bits(value).unwrap()
         };
         let before_read = read(&before);
         let after_read = read(&after);
