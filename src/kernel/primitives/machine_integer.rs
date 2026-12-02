@@ -589,6 +589,14 @@ impl OldMachineTerm {
     ) -> Self {
         let point = point.into();
         let pointer = pointer.into();
+        // A read named by a memory is named, as every read is, at the newest
+        // point after which nothing on its path could have changed its bytes.
+        let point = match point.read_version_id() {
+            None => point
+                .unchanged_since(&pointer, kind.byte_width())
+                .unwrap_or(point),
+            Some(_) => point,
+        };
         #[cfg(test)]
         crate::kernel::mixed_read_names::record_producer(
             &point,

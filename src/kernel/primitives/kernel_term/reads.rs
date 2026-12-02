@@ -252,10 +252,19 @@ impl KernelTerm {
         address: &SharedAddress,
         kind: LoadKind,
     ) -> Self {
+        // Named as `OldMachineTerm::read_named` names a read.
+        let point = match point.read_version_id() {
+            None => address
+                .export()
+                .ok()
+                .and_then(|pointer| point.unchanged_since(&pointer, kind.byte_width()))
+                .unwrap_or_else(|| point.clone()),
+            Some(_) => point.clone(),
+        };
         Self::intern(
             KernelType::Program(format.program_type()),
             KernelTermNode::MemoryLoad {
-                point: point.clone(),
+                point,
                 address: address.clone(),
                 written_point: true,
                 block_payload: address.atom().block_payload(),

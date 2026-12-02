@@ -686,7 +686,6 @@ fn old_read_shortcut_identifies_points_instead_of_equal_snapshots() {
 }
 
 #[test]
-#[ignore = "point-named reads: fails after rebasing onto the selected-read refactor; un-ignore when repaired"]
 fn qualified_static_read_spellings_retain_entry_and_current_epochs() {
     let _session = crate::kernel::VerificationSession::enter();
     let (entry, sources, loads) =
@@ -2342,7 +2341,6 @@ fn load_defining_equation_round_trips() {
 }
 
 #[test]
-#[ignore = "point-named reads: fails after rebasing onto the selected-read refactor; un-ignore when repaired"]
 fn load_defining_equation_uses_entry_state() {
     let pointer = Address::new(
         AddressBase::Concrete("load-definition-entry".into()),
@@ -2406,7 +2404,6 @@ fn load_defining_equation_uses_entry_state() {
 }
 
 #[test]
-#[ignore = "point-named reads: fails after rebasing onto the selected-read refactor; un-ignore when repaired"]
 fn load_defining_equation_uses_saved_state() {
     let pointer = Address::new(
         AddressBase::Concrete("load-definition-saved".into()),
@@ -2525,7 +2522,6 @@ fn example_load_defining_requirement(
 }
 
 #[test]
-#[ignore = "point-named reads: fails after rebasing onto the selected-read refactor; un-ignore when repaired"]
 fn bounded_pool_load_equation_round_trips_without_internal_names() {
     let (state, requirement, variable) =
         example_load_defining_requirement("bounded-pool:pool", "pool", 4);
@@ -2548,7 +2544,6 @@ fn bounded_pool_load_equation_round_trips_without_internal_names() {
 }
 
 #[test]
-#[ignore = "point-named reads: fails after rebasing onto the selected-read refactor; un-ignore when repaired"]
 fn owned_string_load_equation_round_trips_without_internal_names() {
     let (state, requirement, variable) =
         example_load_defining_requirement("owned-string:owner", "owner", 0);
@@ -2712,7 +2707,6 @@ fn actual_struct_field_load_equation(
 }
 
 #[test]
-#[ignore = "point-named reads: fails after rebasing onto the selected-read refactor; un-ignore when repaired"]
 fn bounded_pool_actual_capacity_load_equation_round_trips() {
     actual_struct_field_load_equation(
         include_str!("../../../../examples/bounded-pool/pool_checkout.c"),
@@ -2723,7 +2717,6 @@ fn bounded_pool_actual_capacity_load_equation_round_trips() {
 }
 
 #[test]
-#[ignore = "point-named reads: fails after rebasing onto the selected-read refactor; un-ignore when repaired"]
 fn owned_string_actual_len_load_equation_round_trips() {
     actual_struct_field_load_equation(
         include_str!("../../../../examples/owned-string/owned_string_len.c"),
@@ -5476,7 +5469,6 @@ fn string_literal_pointer_raising_names_the_exact_source_occurrence() {
 }
 
 #[test]
-#[ignore = "point-named reads: fails after rebasing onto the selected-read refactor; un-ignore when repaired"]
 fn typed_word_reads_round_trip_their_observation_without_a_sign_cast() {
     use crate::kernel::{IntegerTerm, Pointer};
     for (format, name) in [

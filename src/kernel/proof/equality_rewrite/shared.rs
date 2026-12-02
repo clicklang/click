@@ -1475,7 +1475,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "point-named reads: fails after rebasing onto the selected-read refactor; un-ignore when repaired"]
     fn exact_rewrite_shared_reads_match_canonical_sources_and_retain_addresses() {
         let _session = VerificationSession::enter();
         let pointer = SymbolicMemory::global_pointer("shared-exact-load");
