@@ -149,7 +149,10 @@ impl ApplicationSlot {
     fn retains_scalar(value: &ProgramValue) -> bool {
         matches!(
             value,
-            integer_c_value!(_) | ProgramValue::Float32(_) | ProgramValue::Float64(_)
+            integer_c_value!(_)
+                | ProgramValue::Float32(_)
+                | ProgramValue::Float64(_)
+                | ProgramValue::PointerInteger(_)
         )
     }
 
@@ -512,6 +515,9 @@ impl SharedPureApplication {
         index: usize,
     ) -> Option<&crate::kernel::RetainedProgramValue> {
         let producer = self.written_scalar_argument(index)?;
+        if producer.is_pointer_integer() {
+            return None;
+        }
         MachineIntegerType::from_program_type(producer.program_type())?;
         Some(producer)
     }

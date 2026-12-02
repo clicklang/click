@@ -119,6 +119,27 @@ fn complete_pointer_words_keep_the_selected_numeric_read_and_native_hash() {
             };
             assert!(output.get().is_none());
             assert_eq!(local.native_payload(), Some(word));
+            let application = SharedPureApplication::intern(
+                "complete_pointer_argument".into(),
+                vec![PureFunctionArgument::Value(word.clone())],
+            );
+            let argument = application
+                .written_scalar_argument(0)
+                .expect("complete argument");
+            assert_eq!(argument.storage_key(), cell.identity());
+            assert!(application.written_machine_argument(0).is_none());
+            let PureFunctionArgument::Value(written) = application.argument(0) else {
+                panic!("complete written argument");
+            };
+            let read_point = |value: &ProgramValue| {
+                let ProgramValue::UInt64(OldMachineTerm::MemoryLoad(point, _, _)) =
+                    value.numeric_value()
+                else {
+                    panic!("numeric argument read");
+                };
+                point.written_read_key()
+            };
+            assert!(read_point(written) == read_point(word));
             let StoredProgramPayload::PointerInteger { output, .. } = &cell.0.value else {
                 panic!("retained complete word");
             };

@@ -1979,6 +1979,10 @@ impl RetainedProgramValue {
         Some(operation)
     }
 
+    pub(in crate::kernel) fn is_pointer_integer(&self) -> bool {
+        matches!(self.0.value, StoredProgramPayload::PointerInteger { .. })
+    }
+
     pub(crate) fn value(&self) -> &ExecutionValue {
         self.0.value.value()
     }
