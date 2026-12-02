@@ -11,6 +11,7 @@
 //! Join assumes success only for this context's live, unique, terminating child.
 
 use crate::kernel::BindingName;
+use crate::kernel::{CompareRelation, MachineIntegerType, StoredConditionTerm, StoredMachineTerm};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
@@ -25,8 +26,7 @@ use super::functions::suspend_verified_worker;
 use super::{
     Address, AddressBase, ExecutionBudget, ExecutionEnvironment, ExecutionResult, ExecutionState,
     MemoryRange, OldMachineTerm, ProgramValue, PureFactContext, ResourceContext, ResourceFact,
-    RuntimeError, StoredConditionTerm, SymbolicMemory, VerifiedFunctionRule,
-    VerifiedFunctionTerminationRule,
+    RuntimeError, SymbolicMemory, VerifiedFunctionRule, VerifiedFunctionTerminationRule,
 };
 
 pub(super) use super::ThreadHandleId as ThreadHandle;
@@ -184,9 +184,27 @@ impl PendingCreateAuthority {
     }
 }
 
+/// A pending status can be mapped by the retained substitution walker or by
+/// an existing native input callback. Only the latter requests written output.
+pub(super) trait PendingStatusWord: Into<StoredMachineTerm> {
+    fn selected(status: &StoredMachineTerm) -> &Self;
+}
+
+impl PendingStatusWord for StoredMachineTerm {
+    fn selected(status: &StoredMachineTerm) -> &Self {
+        status
+    }
+}
+
+impl PendingStatusWord for OldMachineTerm {
+    fn selected(status: &StoredMachineTerm) -> &Self {
+        status.old_form()
+    }
+}
+
 struct PendingThreadCreateStorage {
     identity: u64,
-    status: OldMachineTerm,
+    status: StoredMachineTerm,
     handle_slot: Address,
     handle_value: super::KernelTerm,
     success_memory: SymbolicMemory,
@@ -218,7 +236,7 @@ impl PendingThreadCreate {
     }
 
     pub(super) fn new(
-        status: OldMachineTerm,
+        status: impl Into<StoredMachineTerm>,
         handle_slot: Address,
         handle_value: super::KernelTerm,
         success: &ExecutionState,
@@ -229,7 +247,7 @@ impl PendingThreadCreate {
         Self {
             storage: Arc::new(PendingThreadCreateStorage {
                 identity: Self::fresh_identity(),
-                status,
+                status: status.into(),
                 handle_slot,
                 handle_value,
                 success_memory: success.memory().clone(),
@@ -280,9 +298,9 @@ impl PendingThreadCreate {
         }
     }
 
-    pub(super) fn map_terms(
+    pub(super) fn map_terms<S: PendingStatusWord>(
         &self,
-        status: impl Fn(&OldMachineTerm) -> OldMachineTerm,
+        status: impl Fn(&S) -> S,
         resources: impl Fn(&ResourceContext) -> ResourceContext,
         pointer: impl Fn(&Address) -> Address,
         value: impl Fn(&ProgramValue) -> ProgramValue,
@@ -323,7 +341,7 @@ impl PendingThreadCreate {
         Self {
             storage: Arc::new(PendingThreadCreateStorage {
                 identity: Self::fresh_identity(),
-                status: status(&storage.status),
+                status: status(S::selected(&storage.status)).into(),
                 handle_slot: pointer(&storage.handle_slot),
                 handle_value: storage.handle_value.clone(),
                 success_memory: success_memory.clone(),
@@ -343,8 +361,17 @@ impl PendingThreadCreate {
         visible: &ExecutionState,
         assumptions: &PureFactContext,
     ) -> Option<ExecutionState> {
-        let zero = StoredConditionTerm::written_int32_zero_test(&self.storage.status);
-        let success = assumptions.decide_boolean_operand(zero.producer_view())?;
+        let format = MachineIntegerType::Int32;
+        let zero = super::KernelTerm::machine_word(format, 0);
+        let condition = StoredConditionTerm::written_machine_comparison(
+            format,
+            CompareRelation::Equal,
+            [
+                self.storage.status.operand_view(),
+                super::MachineOperandView::Shared(&zero),
+            ],
+        );
+        let success = assumptions.decide_boolean_operand(condition.producer_view())?;
         let mut selected = visible.clone();
         selected.pending_thread_create = None;
         if success {

@@ -1783,9 +1783,82 @@ fn wide_load_equality_index_retains_the_original_comparison() {
     let [(other, premise)] = recorded.as_slice() else {
         panic!("expected one indexed full-width equality");
     };
-    assert_eq!(other, &value);
-    assert_eq!(premise.root(), equality.root());
+    assert_eq!(other.written_predicate_operand().as_ref(), &value);
+    assert!(matches!(premise, Proposition::ConditionIs(p, true) if p.root() == equality.root()));
     assert!(equality.root().unwrap().cached_condition_output().is_none());
+}
+
+#[test]
+fn wide_citations_return_the_admitted_address_annotation_in_each_branch() {
+    use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+    use crate::kernel::{AddressObjectClass, KernelTerm, KernelType};
+    use checked_scalar_facts::ScalarOperandKey;
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::Int64;
+    let queried = KernelTerm::variable(
+        KernelType::Program(format.program_type()),
+        Variable(982_908),
+    );
+    let address = Address::symbolic(Variable(982_909));
+    let neighbors = [CScalarClass::Char, CScalarClass::Int].map(|class| {
+        KernelTerm::shared_pointer_address_observation(
+            format,
+            address.shared().clone(),
+            AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
+        )
+    });
+    let key = |root| {
+        ScalarOperandKey::for_format(MachineIntegerType::UInt64, MachineOperandView::Shared(root))
+    };
+    assert_eq!(key(&neighbors[0]), key(&neighbors[1]));
+    assert_ne!(neighbors[0], neighbors[1]);
+    let facts = [
+        [queried.clone(), neighbors[0].clone()],
+        [neighbors[1].clone(), queried.clone()],
+    ]
+    .map(|operands| {
+        StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+            format,
+            CompareRelation::Equal,
+            operands,
+        ))
+        .unwrap()
+    });
+    let check = |context: &PureFactContext, expected: &[usize]| {
+        let written_query = OldMachineTerm::Variable(Variable(982_908));
+        for query in [
+            MachineOperandView::Shared(&queried),
+            MachineOperandView::Old(&written_query),
+        ] {
+            let actual = context.recorded_uint64_equals(query);
+            assert_eq!(actual.len(), expected.len());
+            for &i in expected {
+                let (_, premise) = actual.iter().find(|(neighbor, _)| {
+                    matches!(neighbor, MachineOperandView::Shared(root) if *root == &neighbors[i])
+                }).expect("the selected written neighbor");
+                let Proposition::ConditionIs(condition, true) = premise else {
+                    panic!("admitted equality premise")
+                };
+                assert_eq!(condition.root(), facts[i].root());
+            }
+        }
+    };
+    for [first, second] in [[0, 1], [1, 0]] {
+        let parent = PureFactContext::new();
+        let first_only = parent
+            .clone()
+            .assume_condition_field(facts[first].clone(), true);
+        let second_only = parent
+            .clone()
+            .assume_condition_field(facts[second].clone(), true);
+        let both = first_only
+            .clone()
+            .assume_condition_field(facts[second].clone(), true);
+        check(&parent, &[]);
+        check(&first_only, &[first]);
+        check(&second_only, &[second]);
+        check(&both, &[first, second]);
+    }
 }
 
 #[test]
@@ -1823,6 +1896,63 @@ fn admitting_and_rebuilding_a_read_order_preserve_its_stored_predicate() {
     };
     assert_eq!(premise.root(), fact.root());
     assert!(fact.root().unwrap().cached_condition_output().is_none());
+}
+
+#[test]
+fn checked_equality_queries_keep_the_selected_read_in_sibling_premises() {
+    let format = MachineIntegerType::Int32;
+    for order in [[0, 1], [1, 0]] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = crate::kernel::ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let address = Address::symbolic(Variable(982_931));
+        let points = [
+            point.clone().for_exact_read(),
+            point.for_indexed_cell_read(),
+        ];
+        let reads =
+            points.map(|point| OldMachineTerm::read_named(point, address.clone(), LoadKind::Int32));
+        let word = OldMachineTerm::Variable(Variable(982_932));
+        let facts = reads.each_ref().map(|read| {
+            StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                format,
+                CompareRelation::Equal,
+                [read, &word].map(MachineOperandView::Old),
+            )
+        });
+        let parent = PureFactContext::new();
+        let branches = order.map(|i| {
+            parent
+                .clone()
+                .assume_condition_field(facts[i].clone(), true)
+        });
+        let typed =
+            crate::kernel::KernelTermImport::for_exact_field_inputs().machine(format, &word);
+        for (i, branch) in order.into_iter().zip(branches).rev() {
+            for key in [
+                MachineOperandView::Old(&word),
+                MachineOperandView::Shared(&typed),
+            ] {
+                assert!(
+                    parent
+                        .checked_scalar_facts
+                        .singleton_equality(key)
+                        .is_none()
+                );
+                let source = branch
+                    .checked_scalar_facts
+                    .singleton_equality(key)
+                    .expect("one admitted equality");
+                assert_eq!(source.root(), facts[i].root());
+                let (_, _, sides) = source.operand_view().comparison().unwrap();
+                assert_eq!(
+                    sides[0].written_read_point().unwrap().0.is_exact_read(),
+                    i == 0
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -5632,40 +5762,20 @@ impl PureFactContext {
         value: bool,
         source: &Proposition,
     ) {
-        let Some([left_key, right_key]) = self
-            .equality_graph
-            .admitted
-            .wide_constant_sources
-            .adjust(stored, value, source)
+        let comparison = stored
+            .operand_view()
+            .comparison()
+            .or_else(|| stored.producer_view().comparison());
+        let (true, Some((MachineIntegerType::Int64, CompareRelation::Equal, operands))) =
+            (value, comparison)
         else {
+            self.equality_graph
+                .admitted
+                .wide_constant_sources
+                .adjust(stored, value, source);
             return;
         };
-        let Some((MachineIntegerType::Int64, CompareRelation::Equal, [left, right])) =
-            stored.producer_view().comparison()
-        else {
-            return;
-        };
-        for side in [left, right] {
-            if let Some((_, pointer, kind)) = load_state_and_pointer(side) {
-                let key = (pointer, kind);
-                let sources = self
-                    .equality_graph
-                    .admitted
-                    .wide_load_sources
-                    .get(&key)
-                    .cloned()
-                    .unwrap_or_default();
-                let sources = sources.with_value(stored.clone());
-                if sources.is_empty() {
-                    self.equality_graph.admitted.wide_load_sources.remove(&key);
-                } else {
-                    self.equality_graph
-                        .admitted
-                        .wide_load_sources
-                        .insert(key, sources);
-                }
-            }
-        }
+        let [left, right] = operands;
         // A word whose recorded equal names a pointer address is filed by
         // class, so the integer-to-pointer cast finds the fact from an equal
         // word (`pointer_tags::form_of`). Other equalities file nothing.
@@ -5675,68 +5785,9 @@ impl PureFactContext {
             }
         }
 
-        // These source indexes still store the original native neighbour for citation.
-        let Some((MachineIntegerType::Int64, CompareRelation::Equal, [left, right])) =
-            stored.written_comparison_operands()
-        else {
-            return;
-        };
-        let admitted = &mut *self.equality_graph.admitted;
-        let pointer_alias_endpoints = &admitted.pointer_alias_endpoints_by_object;
-        admitted
-            .numeric_address_connectivity
-            .record([(&left_key, left), (&right_key, right)], |bucket| {
-                pointer_alias_endpoints.contains_key(bucket)
-            });
-        for (key, endpoint, other) in [(left_key, left, right), (right_key, right, left)] {
-            let neighbors = self
-                .equality_graph
-                .admitted
-                .bitvector64_equality_facts
-                .get(&key)
-                .cloned()
-                .unwrap_or_default();
-            let neighbors = neighbors.with_inserted(other.clone(), stored.clone());
-            if let Some(pointer) = endpoint.address_pointer() {
-                let bucket = memory_reasoning::parameter_alias_bucket(pointer);
-                let endpoints = self
-                    .equality_graph
-                    .admitted
-                    .wide_pointer_alias_endpoints_by_object
-                    .get(&bucket)
-                    .cloned()
-                    .unwrap_or_default();
-                let endpoints = if neighbors.is_empty() {
-                    endpoints.without_value(endpoint)
-                } else {
-                    endpoints.with_value(endpoint.clone())
-                };
-                self.equality_graph
-                    .admitted
-                    .wide_pointer_alias_endpoints_by_object = if endpoints.is_empty() {
-                    self.equality_graph
-                        .admitted
-                        .wide_pointer_alias_endpoints_by_object
-                        .without_key(&bucket)
-                } else {
-                    self.equality_graph
-                        .admitted
-                        .wide_pointer_alias_endpoints_by_object
-                        .with_inserted(bucket, endpoints)
-                };
-            }
-            self.equality_graph.admitted.bitvector64_equality_facts = if neighbors.is_empty() {
-                self.equality_graph
-                    .admitted
-                    .bitvector64_equality_facts
-                    .without_key(&key)
-            } else {
-                self.equality_graph
-                    .admitted
-                    .bitvector64_equality_facts
-                    .with_inserted(key, neighbors)
-            };
-        }
+        self.equality_graph
+            .admitted
+            .file_wide_citations(operands, source);
     }
 
     /// Exact full-width equality neighbours of this term, with their checked
@@ -5744,7 +5795,7 @@ impl PureFactContext {
     pub(in crate::kernel) fn exact_uint64_equalities(
         &self,
         term: MachineOperandView<'_>,
-    ) -> impl Iterator<Item = (&OldMachineTerm, &StoredConditionTerm)> {
+    ) -> impl Iterator<Item = (MachineOperandView<'_>, &Proposition)> {
         self.equality_graph.exact_uint64_equalities(term)
     }
 
@@ -5789,12 +5840,10 @@ impl PureFactContext {
             || same_load(left, right)
             || self.exact_uint64_equalities(left).any(|(other, _)| {
                 crate::instrumentation::record_deterministic_work(1);
-                let other = MachineOperandView::Old(other);
                 equal(other, right) || same_load(other, right)
             })
             || self.exact_uint64_equalities(right).any(|(other, _)| {
                 crate::instrumentation::record_deterministic_work(1);
-                let other = MachineOperandView::Old(other);
                 equal(other, left) || same_load(other, left)
             })
     }
@@ -5807,7 +5856,7 @@ impl PureFactContext {
     pub(in crate::kernel) fn recorded_uint64_equals<'a>(
         &self,
         term: impl Into<MachineOperandView<'a>>,
-    ) -> Vec<(OldMachineTerm, StoredConditionTerm)> {
+    ) -> Vec<(MachineOperandView<'_>, &Proposition)> {
         self.equality_graph.recorded_uint64_equals(term.into())
     }
 

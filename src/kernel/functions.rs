@@ -15254,19 +15254,18 @@ fn resource_body_fact_is_established(
             {
                 crate::instrumentation::record_deterministic_work(1);
                 let equality = Proposition::condition_is(
-                    StoredConditionTerm::from_written_machine_comparison(
+                    StoredConditionTerm::written_machine_comparison(
                         MachineIntegerType::Int64,
                         CompareRelation::Equal,
-                        [&endpoint, alias],
+                        [crate::kernel::MachineOperandView::Old(&endpoint), alias],
                     ),
                     true,
                 );
-                let evidence = Proposition::condition_is(evidence.clone(), true);
                 if let Ok(candidate) =
                     crate::kernel::proof::equality_rewrite::rewrite_proposition_by_exact_equality(
                         proposition,
                         &equality,
-                        std::slice::from_ref(&evidence),
+                        std::slice::from_ref(evidence),
                     )
                     && candidate != *proposition
                     && required_obligation_is_exactly_discharged(established, &candidate)
