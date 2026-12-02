@@ -373,8 +373,10 @@ impl PartialEq for KernelImportedScalar {
         if self.carrier != other.carrier {
             return false;
         }
-        if let (Some(left), Some(right)) = (&self.machine_key, &other.machine_key) {
-            return left == right;
+        match (&self.machine_key, &other.machine_key) {
+            (Some(left), Some(right)) => return left == right,
+            (None, None) => {}
+            _ => return false,
         }
         match (&self.source, &other.source) {
             (ImportedScalarSource::Exact(a), ImportedScalarSource::Exact(b)) => Arc::ptr_eq(a, b),
