@@ -5202,9 +5202,15 @@ mod guided_condition_instantiation_tests {
                 let evidence = AtomicPropositionDerivationEvidence::ForallInt32Instantiation(
                     Box::new(evidence),
                 );
-                assert!(context.checks_atomic_derivation(&goal, false, 0, &evidence));
                 assert!(
-                    !PureFactContext::new().checks_atomic_derivation(&goal, false, 0, &evidence)
+                    context
+                        .selected_for_test()
+                        .checks_atomic_derivation(&goal, false, 0, &evidence)
+                );
+                assert!(
+                    !PureFactContext::new()
+                        .selected_for_test()
+                        .checks_atomic_derivation(&goal, false, 0, &evidence)
                 );
                 selected
             };
