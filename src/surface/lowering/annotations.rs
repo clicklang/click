@@ -1229,6 +1229,7 @@ pub(in crate::surface) fn annotated_function_with_assumptions(
         frame_entry,
         pointer_element_types,
         false,
+        None,
     )
     .map(|(function, _)| function)
 }
@@ -1494,6 +1495,7 @@ pub(in crate::surface) fn annotated_loop_function(
     frame_entry: Option<ResourceFrameEntry<'_>>,
     pointer_element_types: Option<&BTreeMap<String, ProgramType>>,
     loop_index: usize,
+    source_layout: &SourceExecutionLayout,
 ) -> Result<LoopAnnotation, ClickError> {
     count_annotation_walks(1);
     let (function, shape) = annotate_function(
@@ -1506,6 +1508,7 @@ pub(in crate::surface) fn annotated_loop_function(
         frame_entry,
         pointer_element_types,
         true,
+        Some(source_layout),
     )?;
     let shape = shape.expect("a recording annotation returns its shape");
     let record = shape.records.get(loop_index).copied();
@@ -1546,6 +1549,7 @@ pub(in crate::surface) fn annotated_loop_function_extending(
     spec_definitions: SpecDefinitions<'_>,
     frame_entry: Option<ResourceFrameEntry<'_>>,
     loop_index: usize,
+    source_layout: &SourceExecutionLayout,
 ) -> Result<Option<LoopAnnotation>, ClickError> {
     let shape = &previous.shape;
     let (Some(earlier), Some(record)) = (
@@ -1618,6 +1622,7 @@ pub(in crate::surface) fn annotated_loop_function_extending(
         lowerer.structural_clauses,
         parsed_function,
         spec_definitions,
+        Some(source_layout),
     )?;
     let lowered = lowerer.lower_statement(loop_statement, parsed_function.control_targets())?;
     let quantifiers_after = lowerer.next_quantifier_variable;
@@ -2025,6 +2030,7 @@ fn annotate_function(
     frame_entry: Option<ResourceFrameEntry<'_>>,
     pointer_element_types: Option<&BTreeMap<String, ProgramType>>,
     record_loops: bool,
+    source_layout: Option<&SourceExecutionLayout>,
 ) -> Result<(ProgramFunction, Option<LoopAnnotationShape>), ClickError> {
     // A frontier loop clause carries the proof scope it was written under;
     // lowering reads every clause through that scope.
@@ -2032,6 +2038,13 @@ fn annotate_function(
     let function_block: &FunctionBlock = &resolved_block;
     let parsed_function =
         &*crate::surface::verification::witnessed_function(parsed_function, function_block);
+    let local_kernel_function;
+    let parsed_kernel_function = if let Some(layout) = source_layout {
+        layout.kernel_source_function(parsed_function)
+    } else {
+        local_kernel_function = parsed_function.to_kernel_function();
+        &local_kernel_function
+    };
     let (resource_requires, resource_ensures) = function_resource_summary(
         function_block,
         parsed_function,
@@ -2049,11 +2062,11 @@ fn annotate_function(
         opaque_contract_supported,
         predicate_unfoldings,
         recursion_measure,
-    ) = function_contract_summary(
+    ) = function_contract_summary_with_source(
         function_block,
         parsed_function,
         spec_definitions,
-        resource_environment,
+        parsed_kernel_function,
     )?;
     // Startup already provides the memory frame for main. Its stream
     // resource carries a logical history without transferring C memory.
@@ -2162,8 +2175,8 @@ fn annotate_function(
         lowerer.structural_clauses,
         parsed_function,
         spec_definitions,
+        source_layout,
     )?;
-    let parsed_kernel_function = parsed_function.to_kernel_function();
     match pointer_element_types {
         Some(types) => Arc::make_mut(&mut lowerer.pointer_element_types)
             .extend(types.iter().map(|(name, element)| (name.clone(), *element))),
@@ -2253,7 +2266,7 @@ fn annotate_function(
     .with_return_pointee_class(parsed_function.return_pointee_class())
     .with_source_body(source_body)
     .with_natural_loop_source(natural_source.map(|(target, exit, _)| (target, exit)))
-    .with_control_targets_from(&parsed_kernel_function);
+    .with_control_targets_from(parsed_kernel_function);
     if parsed_kernel_function.is_program_entry() {
         function = function.with_program_entry();
     }
@@ -3137,11 +3150,25 @@ pub(in crate::surface) fn function_contract_summary(
     spec_definitions: SpecDefinitions<'_>,
     _resource_environment: &ResourceEnvironment,
 ) -> Result<FunctionContractSummary, ClickError> {
+    function_contract_summary_with_source(
+        function_block,
+        parsed_function,
+        spec_definitions,
+        &parsed_function.to_kernel_function(),
+    )
+}
+
+fn function_contract_summary_with_source(
+    function_block: &FunctionBlock,
+    parsed_function: &crate::languages::interface::ImportedFunction,
+    spec_definitions: SpecDefinitions<'_>,
+    parsed_kernel_function: &ProgramFunction,
+) -> Result<FunctionContractSummary, ClickError> {
     let resolved_block = resolved_function_block(function_block)?;
     let function_block: &FunctionBlock = &resolved_block;
     let entry_state = crate::kernel::initialize_program_function_globals(
         &ExecutionState::new().with_population_creation_tracking(),
-        &parsed_function.to_kernel_function(),
+        parsed_kernel_function,
     );
     let mut lowerer = AnnotationLowerer {
         capture_referenced_names: None,
@@ -3547,10 +3574,10 @@ fn proposition_supported_in_opaque_contract(proposition: &SyntaxProposition) -> 
 /// for a caller that annotates the function repeatedly and indexes it once
 /// (`SourceExecutionLayout::local_pointer_element_types`).
 pub(in crate::surface) fn local_pointer_element_types(
-    parsed_function: &crate::languages::interface::ImportedFunction,
+    kernel_source: &ProgramFunction,
 ) -> BTreeMap<String, ProgramType> {
     let mut types = BTreeMap::new();
-    collect_local_pointer_element_types(parsed_function.to_kernel_function().body(), &mut types);
+    collect_local_pointer_element_types(kernel_source.body(), &mut types);
     types
 }
 
@@ -3638,14 +3665,20 @@ fn elaborate_loop_invariants<'a>(
     clauses: &'a StructuralClauses,
     parsed_function: &crate::languages::interface::ImportedFunction,
     spec_definitions: SpecDefinitions<'_>,
+    source_layout: Option<&SourceExecutionLayout>,
 ) -> Result<BTreeMap<(usize, usize), ElaboratedProofClause<'a>>, ClickError> {
     let mut elaborated = BTreeMap::new();
     if !clauses.any_loop() {
         return Ok(elaborated);
     }
-    let layout = match parsed_function.prelowered_kernel_function() {
-        None => Some(SourceExecutionLayout::for_function(parsed_function)?),
-        Some(_) => None,
+    let built_layout;
+    let layout = match (parsed_function.prelowered_kernel_function(), source_layout) {
+        (Some(_), _) => None,
+        (None, Some(layout)) => Some(layout),
+        (None, None) => {
+            built_layout = SourceExecutionLayout::for_function(parsed_function)?;
+            Some(&built_layout)
+        }
     };
     let loops = clauses
         .into_iter()
@@ -3655,7 +3688,7 @@ fn elaborate_loop_invariants<'a>(
         })
         .collect::<BTreeSet<_>>();
     for loop_index in loops {
-        let bindings = layout.as_ref().and_then(|layout| {
+        let bindings = layout.and_then(|layout| {
             let head = layout
                 .execution_region_entry(CodeRegion::Loop(loop_index))
                 .ok()?;

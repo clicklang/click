@@ -162,7 +162,11 @@ impl LoopSourceIndex {
             self.loops[index].end = self.shape.len();
         }
     }
-    fn matches(statement: &ProgramStatement, remaining: &mut &[ShapeHead]) -> bool {
+    fn matches(
+        statement: &ProgramStatement,
+        remaining: &mut &[ShapeHead],
+        calls: &mut BTreeSet<CallDependency>,
+    ) -> bool {
         let Some((head, rest)) = remaining.split_first() else {
             return false;
         };
@@ -170,7 +174,11 @@ impl LoopSourceIndex {
             return false;
         }
         *remaining = rest;
-        children_all(statement, |child| Self::matches(child, remaining))
+        if let Some(dependency) = statement_direct_call_dependency(statement) {
+            charge_termination_work(1);
+            calls.insert(dependency);
+        }
+        children_all(statement, |child| Self::matches(child, remaining, calls))
     }
 }
 
@@ -322,7 +330,12 @@ impl ProgramFunction {
             ))
         })?;
         let mut remaining = &sources.shape[range.clone()];
-        if !LoopSourceIndex::matches(&statement, &mut remaining) || !remaining.is_empty() {
+        let mut calls = BTreeSet::new();
+        // The shape walk already visits every executable statement from
+        // which the selected loop can call out.
+        if !LoopSourceIndex::matches(&statement, &mut remaining, &mut calls)
+            || !remaining.is_empty()
+        {
             return Err(error(format!(
                 "loop proof for `{}` does not match loop {index}'s source shape",
                 self.name()
@@ -348,20 +361,24 @@ impl ProgramFunction {
                 ranking_measures.iter().map(RankingComponent::key).collect(),
             ))
         };
-        let mut end = index;
+        let mut end = index + 1;
         let mut bare_descendants = BTreeSet::new();
         let mut framed_descendants = BTreeSet::new();
-        nested_loop_modes(
-            &statement,
-            &mut end,
-            &mut bare_descendants,
-            &mut framed_descendants,
-            true,
-        );
-        bare_descendants.remove(&index);
-        framed_descendants.remove(&index);
-        let mut calls = BTreeSet::new();
-        statement_calls(&statement, &mut calls);
+        if sources
+            .loops
+            .get(index + 1)
+            .is_some_and(|next| next.start < range.end)
+        {
+            // Only a nested loop has an implicit summary route to classify.
+            end = index;
+            nested_loop_modes(
+                &statement,
+                &mut end,
+                &mut bare_descendants,
+                &mut framed_descendants,
+                true,
+            );
+        }
         Ok(StatementProofInput {
             statement,
             loop_evidence: Some(LoopEvidence {

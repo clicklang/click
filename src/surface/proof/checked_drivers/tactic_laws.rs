@@ -168,8 +168,9 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
         assumptions: &entry_assumptions,
         checked_entry_state: proof_context.constants.function_entry_state.as_ref(),
     });
-    let pointer_element_types =
-        source_layout.local_pointer_element_types(|| local_pointer_element_types(parsed_function));
+    let pointer_element_types = source_layout.local_pointer_element_types(|| {
+        local_pointer_element_types(source_layout.kernel_source_function(parsed_function))
+    });
     // The previous loop's annotation of this function, when this loop's
     // block differs from that one's only by this loop's own clause: the
     // previous loop's clause is the one frontier clause bound since, this
@@ -212,6 +213,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
             SpecDefinitions::new(predicate_environment, click_function_environment),
             frame_entry,
             loop_index,
+            &source_layout,
         )?,
         None => None,
     };
@@ -227,6 +229,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
             frame_entry,
             Some(pointer_element_types),
             loop_index,
+            &source_layout,
         )?,
     };
     #[cfg(debug_assertions)]
