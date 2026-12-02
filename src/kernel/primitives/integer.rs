@@ -165,7 +165,7 @@ enum PureApplicationArgumentKey {
     Machine(SharedMachineIntegerTerm),
     Other(PureFunctionArgument),
     BooleanCall(Arc<PureApplicationIdentity>),
-    Array(crate::kernel::execution_value::storage_keys::ArgumentKey),
+    Array(crate::kernel::execution_value::storage_keys::ArrayArgumentKey),
 }
 
 impl PureApplicationArgumentKey {
@@ -178,11 +178,22 @@ impl PureApplicationArgumentKey {
         {
             return Self::BooleanCall(identity);
         }
+        if let PureFunctionArgument::ArrayRef {
+            point,
+            pointer,
+            element_type,
+        } = argument
+        {
+            return Self::Array(
+                crate::kernel::execution_value::storage_keys::ArrayArgumentKey::native(
+                    point.as_ref(),
+                    pointer,
+                    *element_type,
+                ),
+            );
+        }
         match argument.machine_identity() {
             Some(value) => Self::Machine(value),
-            None if matches!(argument, PureFunctionArgument::ArrayRef { .. }) => Self::Array(
-                crate::kernel::execution_value::storage_keys::ArgumentKey::native(argument),
-            ),
             None => Self::Other(argument.clone()),
         }
     }

@@ -82,8 +82,30 @@ pub(in crate::kernel) enum ArgumentKey {
     Integer(SharedIntegerTerm),
     Algebraic(AlgebraicStorageKey),
     /// An array argument; its read state is none for an array read at no state.
-    Array(Option<ArrayReadStateKey>, ProgramStorageKey, ProgramType),
+    Array(ArrayArgumentKey),
 }
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(in crate::kernel) struct ArrayArgumentKey {
+    state: Option<ArrayReadStateKey>,
+    pointer: ProgramStorageKey,
+    element_type: ProgramType,
+}
+
+impl ArrayArgumentKey {
+    pub(in crate::kernel) fn native(
+        point: Option<&ProgramPoint>,
+        pointer: &ProgramValue,
+        element_type: ProgramType,
+    ) -> Self {
+        Self {
+            state: point.map(ArrayReadStateKey::of),
+            pointer: ProgramStorageKey::native(pointer),
+            element_type,
+        }
+    }
+}
+
 /// Memory-named reads compare by memory contents across arenas. A selected
 /// version is named by its read key and does not need the producer's path.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -115,11 +137,11 @@ impl ArgumentKey {
                 point,
                 pointer,
                 element_type,
-            } => Self::Array(
-                point.as_ref().map(ArrayReadStateKey::of),
-                ProgramStorageKey::native(pointer),
+            } => Self::Array(ArrayArgumentKey::native(
+                point.as_ref(),
+                pointer,
                 *element_type,
-            ),
+            )),
         }
     }
 
@@ -136,11 +158,11 @@ impl ArgumentKey {
                 point,
                 pointer,
                 element_type,
-            } => Self::Array(
-                point.as_ref().map(ArrayReadStateKey::of),
-                ProgramStorageKey::shared(pointer),
-                *element_type,
-            ),
+            } => Self::Array(ArrayArgumentKey {
+                state: point.as_ref().map(ArrayReadStateKey::of),
+                pointer: ProgramStorageKey::shared(pointer),
+                element_type: *element_type,
+            }),
             _ => match root.ty() {
                 KernelType::Integer => Self::Integer(SharedIntegerTerm::from_root(root.clone())),
                 KernelType::Algebraic(_) => Self::Algebraic(algebraic_for_root(root)),
