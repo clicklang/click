@@ -898,8 +898,8 @@ A C `branch` has labeled arms in a block:
 `branch { true => { ... } false => { ... } }`.
 Its optional join interface precedes that block:
 `branch ensuring { ... } { true => { ... } false => { ... } }`.
-A direct C branch arm in a function proof can use `finish();` at the
-shared continuation to complete the function proof in that arm.
+A direct C branch arm can use `finish();` to complete the function proof
+or the enclosing iteration in that arm.
 An execution proof can join the arms of a `cases` with the same interface
 placement, `cases ensuring { ... } { A => { ... } B => { ... } }`.
 

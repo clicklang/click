@@ -1,9 +1,8 @@
-# A bare match in a maintain proof refuses a shared continuation
+# A bare maintenance match checks its continuation
 
-Each constructor arm of a terminal match owes the loop boundary. The proof
-below places the shared continuation after the match instead. The version
-with an explicit interface is in
-[`loop_body_proof_match_ensuring_rejoins.md`](loop_body_proof_match_ensuring_rejoins.md).
+Both constructor arms reach the same program point and rejoin. The
+continuation still owes its `i >= 0` fact, which the checked facts at this
+join do not establish.
 
 ```c filename=loop_body_proof_match_shared_continuation.c
 struct cell { int32 value; };
@@ -82,5 +81,5 @@ void spin(struct cell* node, int32 n) {
 ```
 
 ```expect
-fail: a proof `match` without `ensuring` finishes its proof in each arm
+fail: could not establish `i >= 0`
 ```
