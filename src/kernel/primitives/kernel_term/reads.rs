@@ -257,7 +257,7 @@ impl KernelTerm {
             None => address
                 .export()
                 .ok()
-                .and_then(|pointer| point.unchanged_since(&pointer, kind.byte_width()))
+                .and_then(|pointer| point.point_for_read(&pointer, kind))
                 .unwrap_or_else(|| point.clone()),
             Some(_) => point.clone(),
         };

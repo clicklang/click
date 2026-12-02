@@ -6024,9 +6024,8 @@ fn synthesize_spelled_point_read(
     // after which nothing changed the cell; when that is this version, the
     // plain read lowers back to this load.
     let unchanged_at = |state: &ExecutionState| {
-        state
-            .program_point()
-            .unchanged_since(pointer, value_type.byte_width())
+        crate::kernel::LoadKind::of_type(value_type)
+            .and_then(|kind| state.program_point().point_for_read(pointer, kind))
             .as_ref()
             == Some(version)
     };

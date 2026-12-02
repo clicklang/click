@@ -2140,6 +2140,22 @@ impl ProgramPoint {
     /// at: the newest point at or before the read's site after which nothing
     /// on the path could have changed those bytes. `None` only for a point
     /// with no place on a path.
+    /// The point a `kind` read of `pointer` made at this point is named at:
+    /// the version the read site's index selects for the cell where it has
+    /// one, as a C read there is named, else [`Self::unchanged_since`].
+    pub(crate) fn point_for_read(&self, pointer: &Address, kind: LoadKind) -> Option<Self> {
+        let site = self.read_site()?;
+        site.0.as_ref()?;
+        let at = Self {
+            memory: PointMemory::OfPoint,
+            path: site,
+            read: ReadSelection::Legacy(LegacyPlace::OwnPath),
+        };
+        kind.scalar_read_type()
+            .and_then(|value_type| at.read_version(pointer, value_type))
+            .or_else(|| self.unchanged_since(pointer, kind.byte_width()))
+    }
+
     pub(crate) fn unchanged_since(&self, pointer: &Address, bytes: u32) -> Option<Self> {
         let site = self.read_site()?;
         let node = site.0.as_ref()?;

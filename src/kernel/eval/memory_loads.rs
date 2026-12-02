@@ -6146,7 +6146,7 @@ fn mint_load_variable_at(
     // after which nothing on its path could have changed its bytes.
     let version;
     let point = match point.read_version_id() {
-        None => match point.unchanged_since(pointer, kind.byte_width()) {
+        None => match point.point_for_read(pointer, kind) {
             Some(named) => {
                 version = named;
                 &version
@@ -6336,7 +6336,7 @@ pub(in crate::kernel) fn canonical_scalar_read(bits: &OldMachineTerm) -> OldMach
     // A read is named at the newest point after which nothing on its path
     // could have changed its bytes.
     if let OldMachineTerm::MemoryLoad(point, pointer, kind) = bits
-        && let Some(version) = point.unchanged_since(pointer, kind.byte_width())
+        && let Some(version) = point.point_for_read(pointer, *kind)
     {
         return OldMachineTerm::read_named(version, pointer.as_ref().clone(), *kind);
     }
@@ -6444,7 +6444,7 @@ fn load_variable_for_term_uncached(bits: &OldMachineTerm) -> Option<(Variable, O
     // A read is named at the newest point after which nothing on its path
     // could have changed its bytes, as `canonical_scalar_read` names it.
     if let OldMachineTerm::MemoryLoad(point, pointer, kind) = bits
-        && let Some(version) = point.unchanged_since(pointer, kind.byte_width())
+        && let Some(version) = point.point_for_read(pointer, *kind)
     {
         return load_variable_for_term_uncached(&OldMachineTerm::read_named(
             version,
