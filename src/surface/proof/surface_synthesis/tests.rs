@@ -11235,6 +11235,58 @@ fn a_slice_application_and_its_count_raise_from_the_application() {
     );
 }
 
+#[test]
+fn a_slice_parameter_with_a_different_count_producer_does_not_hide_its_arguments() {
+    use crate::kernel::{
+        KernelTermExport, PureFunctionArgument, SharedMachineIntegerTerm, SharedPureApplication,
+        SliceElement,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let word = OldMachineTerm::constant(3);
+    let descriptors = [
+        PureFunctionArgument::Value(ProgramValue::Int32(word.clone())),
+        PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
+            MachineIntegerType::Int32,
+            word,
+        )),
+    ];
+    let [first, second] = descriptors
+        .map(|argument| SharedPureApplication::intern("bytes_of".into(), vec![argument]));
+    assert_eq!(first, second);
+    let ProgramValue::Pointer(data) =
+        ProgramValue::typed_pointer(Address::null(), ProgramType::UInt8Pointer)
+    else {
+        unreachable!()
+    };
+    let slice = data.clone().with_application_count(&second);
+    let parameters = [crate::languages::interface::ImportedParameter::new(
+        InterfaceType::Slice(SliceElement::UInt8),
+        "other".into(),
+        None,
+    )];
+    let arguments = [ProgramExpression::value(ProgramValue::Pointer(
+        data.with_application_count(&first),
+    ))];
+    let binding = ParameterBinding::new(&parameters, &arguments);
+    let before = KernelTermExport::machine_export_count();
+    let raised =
+        slices::raise_slice(&slice, binding, &ExecutionState::new(), &BTreeMap::new()).unwrap();
+    let SyntaxTerm::Call { name, arguments } = raised else {
+        panic!("a separately constructed slice: {raised:?}")
+    };
+    assert_eq!(name, crate::surface::RUST_SLICE_FROM_RAW_PARTS);
+    let SyntaxTerm::Call {
+        name,
+        arguments: count,
+    } = &arguments[1]
+    else {
+        panic!("a slice count: {arguments:?}")
+    };
+    assert_eq!(name, crate::surface::RUST_SLICE_LEN);
+    assert!(matches!(count.as_slice(), [SyntaxTerm::Call { name, .. }] if name == "bytes_of"));
+    assert_eq!(KernelTermExport::machine_export_count(), before);
+}
+
 /// A slice no one value names raises as its construction,
 /// `slice::from_raw_parts(p, n)`, of its spelled components.
 #[test]

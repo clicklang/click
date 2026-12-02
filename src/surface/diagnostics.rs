@@ -8770,7 +8770,10 @@ pub(super) fn describe_bitvector_with_context(
             format!("{name}(<typed Click arguments>)")
         }
         OldMachineTerm::PureApplicationCount(application) => {
-            format!("{}(<typed Click arguments>).len()", application.name())
+            crate::surface::proof_diagnostics::render::source_application_count(
+                application,
+                parameter_binding,
+            )
         }
         OldMachineTerm::AlgebraicMatch { .. } => "match <algebraic value> { ... }".to_string(),
         OldMachineTerm::MemoryLoad(_, pointer, _) => describe_load_at(pointer, parameter_binding),
@@ -8994,6 +8997,13 @@ fn describe_integer_term(term: &crate::kernel::IntegerTerm) -> String {
 /// spells an unrecorded construction (`design/rust-slice-values.md`).
 fn describe_pointer_value(value: &crate::kernel::Pointer) -> String {
     let address = describe_pointer(value.address(), ParameterBinding::default());
+    if let Some(application) = value.counted_application() {
+        let count = crate::surface::proof_diagnostics::render::source_application_count(
+            application,
+            ParameterBinding::default(),
+        );
+        return format!("slice::from_raw_parts({address}, {count})");
+    }
     match value.len() {
         Some(count) => format!(
             "slice::from_raw_parts({address}, {})",

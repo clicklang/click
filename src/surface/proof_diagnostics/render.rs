@@ -28,6 +28,7 @@ use std::fmt::Write;
 mod legend;
 mod range_collisions;
 mod surface;
+pub(in crate::surface) use surface::source_application_count;
 mod trace_facts;
 
 const MAX_BYTES: usize = 32 * 1024;
@@ -94,7 +95,7 @@ pub(crate) struct MemoryStateLabels {
     /// Each holds the recorded point, when there is one, apart from the
     /// name, so the count is spelled at that point, `at(p, view.len())`.
     /// The flag is whether the slice is a string slice.
-    recorded_slices: Vec<(OldMachineTerm, Option<String>, String, bool)>,
+    recorded_slices: Vec<(Variable, Option<String>, String, bool)>,
     /// Typed values a recorded state names that the current state no
     /// longer holds: a call's result, `<region>.result`. A range over one is
     /// spelled from that name.
@@ -238,7 +239,10 @@ impl MemoryStateLabels {
                 // A Rust slice parameter is one slice: its data pointer is
                 // `bytes.as_ptr()`, and the variable naming its count names
                 // the slice (`design/rust-slice-values.md`, step 3b).
-                if let Some(OldMachineTerm::Variable(counted)) = pointer.len()
+                if let Some(counted) = pointer
+                    .shared()
+                    .element_count_operand()
+                    .and_then(|count| count.written_input_view().variable())
                     && let Some(slice) = counted.counted_slice()
                 {
                     labels.immutable_pointer_name(pointer.address(), &format!("{name}.as_ptr()"));
@@ -736,7 +740,11 @@ impl MemoryStateLabels {
         point: Option<String>,
         name: String,
     ) {
-        let Some(count) = slice.len() else {
+        let Some(count) = slice
+            .shared()
+            .element_count_operand()
+            .and_then(|count| count.written_input_view().variable())
+        else {
             return;
         };
         let string = slice.program_type()
@@ -747,17 +755,13 @@ impl MemoryStateLabels {
                 .iter()
                 .any(|(known, _, _, _)| known == count)
         {
-            self.recorded_slices
-                .push((count.clone(), point, name, string));
+            self.recorded_slices.push((*count, point, name, string));
         }
     }
 
     /// The recorded point and name [`Self::fallback_slice_name`] gave the
     /// slice counted by `count`, and whether that slice is a string slice.
-    pub(crate) fn recorded_slice(
-        &self,
-        count: &OldMachineTerm,
-    ) -> Option<(Option<&str>, &str, bool)> {
+    pub(crate) fn recorded_slice(&self, count: &Variable) -> Option<(Option<&str>, &str, bool)> {
         self.recorded_slices
             .iter()
             .find(|(known, _, _, _)| known == count)
@@ -767,7 +771,7 @@ impl MemoryStateLabels {
     /// The spelling [`Self::fallback_slice_name`] gave the slice counted by
     /// `count`, `at(point, name)` or `name`, and whether that slice is a
     /// string slice.
-    pub(crate) fn recorded_slice_name(&self, count: &OldMachineTerm) -> Option<(String, bool)> {
+    pub(crate) fn recorded_slice_name(&self, count: &Variable) -> Option<(String, bool)> {
         self.recorded_slice(count).map(|(point, name, string)| {
             (
                 match point {
@@ -2499,7 +2503,11 @@ impl Renderer<'_> {
             IntegerTerm::Machine(value) => {
                 self.fmt(format_args!("machine-integer<{:?}>(", value.ty()));
                 if let Some(root) = value.shared_operand()
-                    && matches!(root.node(), crate::kernel::KernelTermNode::Fold(_))
+                    && matches!(
+                        root.node(),
+                        crate::kernel::KernelTermNode::Fold(_)
+                            | crate::kernel::KernelTermNode::ApplicationCount(_)
+                    )
                 {
                     self.bitvector_operand(MachineOperandView::Shared(root));
                 } else {
@@ -2619,12 +2627,12 @@ impl Renderer<'_> {
     /// A pointer value: its address, or for a wide pointer
     /// `slice::from_raw_parts(address, count)`.
     fn pointer_value(&mut self, value: &crate::kernel::Pointer) {
-        match value.len() {
+        match value.shared().element_count_operand() {
             Some(count) => {
                 self.push("slice::from_raw_parts(");
                 self.pointer(value.address());
                 self.push(", ");
-                self.bitvector(count);
+                self.bitvector_operand(count);
                 self.push(")");
             }
             None => self.pointer(value.address()),
@@ -2650,6 +2658,14 @@ impl Renderer<'_> {
         }
         self.depth += 1;
         let operand = Self::written_machine_view(operand);
+        if let Some(application) = operand.counted_application() {
+            self.push(application.name());
+            self.push("(");
+            self.pure_arguments(application.arguments());
+            self.push(").len()");
+            self.depth -= 1;
+            return;
+        }
         if let Some(leaf) = operand.written_leaf() {
             self.machine_leaf(leaf);
             self.depth -= 1;
@@ -3839,6 +3855,49 @@ mod tests {
         assert!(rendered.contains("fold("));
         assert!(rendered.contains("acc=acc, item=item"), "{rendered}");
         assert!(rendered.contains("body=value A"), "{rendered}");
+    }
+
+    #[test]
+    fn a_machine_count_observation_prints_the_written_call_arguments_without_boxing() {
+        use crate::kernel::{
+            KernelTerm, KernelTermExport, PureFunctionArgument, SharedMachineIntegerTerm,
+            SharedPureApplication, VerificationSession,
+        };
+        let _session = VerificationSession::enter();
+        let call = SharedPureApplication::intern(
+            "bytes_of".into(),
+            vec![
+                PureFunctionArgument::Value(crate::kernel::ProgramValue::Int32(
+                    OldMachineTerm::constant(3),
+                )),
+                PureFunctionArgument::Value(crate::kernel::ProgramValue::Int32(
+                    OldMachineTerm::constant(7),
+                )),
+            ],
+        );
+        let root = KernelTerm::application_count(&call);
+        let word = SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt64, root.clone())
+            .unwrap();
+        let integer = IntegerTerm::Machine(word.clone());
+        let before = KernelTermExport::machine_export_count();
+        let source = render_integer_term(&integer);
+        let raw = render_proposition(&Proposition::Equal(
+            Term::Integer(integer.into()),
+            Term::Integer(IntegerTerm::from(0).into()),
+        ));
+        let described = crate::surface::diagnostics::describe_bitvector(
+            &OldMachineTerm::PureApplicationCount(call),
+        );
+        for text in [source, described] {
+            assert!(
+                text.contains("bytes_of(3, 7)") && text.contains("len"),
+                "{text}"
+            );
+        }
+        assert!(raw.contains("bytes_of(int32(3), int32(7)).len()"), "{raw}");
+        assert!(!word.has_boxed_operand());
+        assert!(!root.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 
     #[test]
