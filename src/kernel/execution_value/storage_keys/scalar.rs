@@ -38,7 +38,7 @@ const WORD_BINARY_RANK: u8 = 2;
 /// The discriminants also preserve the native atom hash used in memory content
 /// identity. Reads and counts own their lookup identity alone.
 #[repr(isize)]
-#[derive(Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(in crate::kernel) enum ScalarAtom {
     Constant(MachineIntegerType, u128) = 0,
     Variable(Variable) = 1,
@@ -88,13 +88,22 @@ impl ScalarAtom {
         if let Some(leaf) = MachineOperandView::from(word).written_leaf() {
             return Some(Self::written(leaf));
         }
-        Some(match word {
-            OldMachineTerm::MemoryLoad(_, cell, kind) => Self::Read(cell.load().clone(), *kind),
+        match word {
             OldMachineTerm::PureApplicationCount(application) => {
-                Self::ApplicationCount(application.identity())
+                Some(Self::ApplicationCount(application.identity()))
             }
-            _ => return None,
-        })
+            _ => Self::read_operand(word),
+        }
+    }
+
+    pub(in crate::kernel) fn read_operand(word: &OldMachineTerm) -> Option<Self> {
+        match word {
+            OldMachineTerm::Variable(variable) => Some(Self::Variable(*variable)),
+            OldMachineTerm::MemoryLoad(_, cell, kind) => {
+                Some(Self::Read(cell.load().clone(), *kind))
+            }
+            _ => None,
+        }
     }
 
     fn literal(literal: &KernelMachineLiteral) -> Self {
