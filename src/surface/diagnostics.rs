@@ -5268,7 +5268,7 @@ fn bitvector_is_source_spelled(
     let mut variables = std::collections::BTreeSet::new();
     crate::kernel::collect_bitvector_variables(term, &mut variables);
     variables.iter().all(|variable| {
-        describe_parameter_bitvector(&OldMachineTerm::Variable(*variable), parameter_binding)
+        describe_matching_parameter(parameter_binding, |word| word.variable() == Some(variable))
             .is_some()
     })
 }
@@ -6214,11 +6214,8 @@ fn describe_machine_word(
         }
     }
     let word = written;
-    if let MachineOperandView::Old(input) = word {
-        return describe_bitvector_with_context(input, names);
-    }
-    if let Some(variable) = word.variable() {
-        return describe_bitvector_with_context(&OldMachineTerm::Variable(*variable), names);
+    if matches!(word, MachineOperandView::Old(_)) || word.variable().is_some() {
+        return describe_machine_operand(word, names);
     }
     let describe = |child| describe_machine_word(child, format, names);
     if let Some((_, operator, [left, right])) = word.binary() {
@@ -8748,6 +8745,9 @@ fn describe_machine_operand(
     if let Some(name) = describe_parameter_machine_operand(operand, parameter_binding) {
         return name;
     }
+    if let Some(variable) = operand.variable() {
+        return describe_machine_variable(*variable, parameter_binding);
+    }
     if let Some((guard, [yes, no])) = operand.conditional_view() {
         return format!(
             "(if {} {{ {} }} else {{ {} }})",
@@ -8801,26 +8801,9 @@ fn describe_machine_operand(
             let (format, bits) = leaf.literal_bits();
             describe_written_machine_literal(format, bits)
         }
-        // A diagnostic prints the load represented by a load variable,
-        // never the kernel variable's id.
-        OldMachineTerm::Variable(variable)
-            if crate::kernel::is_load_variable(variable)
-                && crate::kernel::registered_load_for_variable(variable).is_some() =>
-        {
-            let (_, pointer) = crate::kernel::registered_load_for_variable(variable)
-                .expect("checked registered above");
-            describe_load_at(&pointer, parameter_binding)
+        OldMachineTerm::Variable(variable) => {
+            describe_machine_variable(*variable, parameter_binding)
         }
-        // And a model-field variable prints as the field it is. The value is
-        // stored inside the instance fact, so there is nothing in the term to
-        // recover it from; the mint registered it.
-        OldMachineTerm::Variable(variable)
-            if crate::kernel::model_fields::model_field_surface(*variable).is_some() =>
-        {
-            crate::kernel::model_fields::model_field_surface(*variable)
-                .expect("checked registered above")
-        }
-        OldMachineTerm::Variable(variable) => lowering_only_variable("v", variable.0),
         unary_term!(Int32, BitwiseNot, value) => {
             format!(
                 "~{}",
@@ -8910,6 +8893,16 @@ fn describe_machine_operand(
             )
         }
     }
+}
+
+fn describe_machine_variable(variable: Variable, binding: ParameterBinding<'_>) -> String {
+    if crate::kernel::is_load_variable(&variable)
+        && let Some((_, pointer)) = crate::kernel::registered_load_for_variable(&variable)
+    {
+        return describe_load_at(&pointer, binding);
+    }
+    crate::kernel::model_fields::model_field_surface(variable)
+        .unwrap_or_else(|| lowering_only_variable("v", variable.0))
 }
 
 pub(super) fn describe_parameter_bitvector(
@@ -9487,6 +9480,61 @@ mod wide_pointer_description_tests {
         );
         assert!(!observed.has_boxed_operand());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn typed_machine_variables_keep_their_diagnostic_names() {
+        use crate::kernel::model_fields::{
+            ModelFieldOrigin, ModelMint, register_model_field_variable,
+        };
+        use crate::kernel::{InstanceId, KernelTerm, KernelType, LoadKind, ProgramPoint};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let binding = ParameterBinding::default();
+        let address = Address::symbolic(Variable(710));
+        let read = OldMachineTerm::read_named(
+            ProgramPoint::starting_at(&SymbolicMemory::new()),
+            address.clone(),
+            LoadKind::Int32,
+        );
+        let (load, _) = crate::kernel::load_variable_for_term(&read).unwrap();
+        let field = Variable(711);
+        register_model_field_variable(
+            field,
+            ModelFieldOrigin {
+                identity: InstanceId::from_variable(Variable(712)),
+                field: "rank".into(),
+                field_index: 0,
+                minted_by: ModelMint::ContractEntry {
+                    owner: "counter".into(),
+                },
+            },
+        );
+        let anonymous = Variable(713);
+        for (variable, expected) in [
+            (load, describe_load_at(&address, binding)),
+            (field, "old(counter.rank)".to_owned()),
+            (anonymous, lowering_only_variable("v", anonymous.0)),
+        ] {
+            let format = MachineIntegerType::Int32;
+            let root = KernelTerm::variable(KernelType::Program(format.program_type()), variable);
+            let view = MachineOperandView::Shared(&root);
+            assert_eq!(describe_address_index(view, binding), expected);
+            assert_eq!(describe_machine_word(view, format, binding), expected);
+
+            let signature = syntax::parse_function("void inspect(int32 actual) {}").unwrap();
+            let arguments = [ProgramExpression::value(
+                crate::kernel::ExecutionValue::Shared(root.clone()),
+            )];
+            let parameters = ParameterBinding::new(signature.parameters(), &arguments);
+            assert_eq!(describe_machine_word(view, format, parameters), "actual");
+            // The load also depends on its address variable, which has no parameter.
+            assert_eq!(
+                bitvector_is_source_spelled(&OldMachineTerm::var(variable), parameters),
+                variable != load
+            );
+            assert!(!root.has_cached_machine_leaf());
+        }
     }
 
     #[test]
