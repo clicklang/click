@@ -3818,7 +3818,6 @@ fn stored_slice_at(point: &ProgramPoint, cell: &Address) -> Option<ExecutionValu
             cell,
             crate::kernel::WIDE_POINTER_BYTE_WIDTH,
         )
-        .map(ExecutionValue::Native)
     })?;
     stored.shared_pointer()?.len()?;
     Some(stored)
@@ -3942,15 +3941,13 @@ pub(crate) fn pointer_read_over_write_decoded_value(
     if !holds_pointer_cell(read.defining_memory.memory(), &read.defining_address) {
         return None;
     }
-    let ProgramValue::Pointer(stored) = memory_shown_cell_value(
+    let stored = memory_shown_cell_value(
         &read.defining_memory,
         &read.defining_address,
         crate::kernel::C_POINTER_BYTE_WIDTH,
-    )?
-    else {
-        return None;
-    };
-    (stored.address() != pointer && decodes_as(&stored, category)).then_some(stored)
+    )?;
+    let stored = stored.pointer()?;
+    (stored.address() != pointer && decodes_as(stored, category)).then(|| stored.clone())
 }
 
 thread_local! {
@@ -3959,7 +3956,7 @@ thread_local! {
     // while its own walk runs (the walk asks block distinctness, which asks
     // this) answers nothing rather than recursing.
     static MEMORY_SHOWN_CELLS: std::cell::RefCell<
-        std::collections::HashMap<(SharedMemory, Address, u32), Option<ProgramValue>>,
+        std::collections::HashMap<(SharedMemory, Address, u32), Option<ExecutionValue>>,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
     static MEMORY_SHOWN_IN_PROGRESS: std::cell::RefCell<
         std::collections::HashSet<(SharedMemory, Address, u32)>,
@@ -3989,7 +3986,7 @@ fn memory_shown_cell_value(
     memory: &SharedMemory,
     address: &Address,
     bytes: u32,
-) -> Option<ProgramValue> {
+) -> Option<ExecutionValue> {
     let key = (memory.clone(), address.clone(), bytes);
     if let Some(hit) = MEMORY_SHOWN_CELLS.with(|cache| cache.borrow().get(&key).cloned()) {
         return hit;
@@ -4013,12 +4010,14 @@ fn memory_shown_cell_value_uncached(
     memory: &SharedMemory,
     address: &Address,
     bytes: u32,
-) -> Option<ProgramValue> {
+) -> Option<ExecutionValue> {
     // The read's own state must hold the cell: a projection interned from
     // several sources names its oldest, which need not be this read's.
-    let held = memory
-        .known_value(address)
-        .or_else(|| memory.known_union_pointer(address))?;
+    let held = memory.known_retained_value(address).or_else(|| {
+        memory
+            .known_union_pointer(address)
+            .map(ExecutionValue::from)
+    })?;
     let source = crate::kernel::prelude::canonical_load_projection_source(memory, address)
         .unwrap_or_else(|| memory.clone());
     let (last_memory, last_stopped_by) =
@@ -4403,14 +4402,11 @@ fn stored_pointer_for_load(load: &Load, category: Option<PointerLoadCategory>) -
     if !holds_pointer_cell(memory.memory(), cell) {
         return None;
     }
-    let ProgramValue::Pointer(stored) =
-        memory_shown_cell_value(memory, cell, crate::kernel::C_POINTER_BYTE_WIDTH)?
-    else {
-        return None;
-    };
+    let stored = memory_shown_cell_value(memory, cell, crate::kernel::C_POINTER_BYTE_WIDTH)?;
+    let stored = stored.pointer()?;
     (!matches!(&stored.address().base, AddressBase::Load(own) if own == load)
-        && decodes_as(&stored, category))
-    .then_some(stored)
+        && decodes_as(stored, category))
+    .then(|| stored.clone())
 }
 
 /// The stored address of the pointer read, decoded at `category` (none: the
@@ -7041,12 +7037,19 @@ mod tests {
             ProgramType::UInt8Pointer,
         )
         .with_application_count(&calls[0]);
+        let stored_root = KernelTerm::shared_pointer_value(stored.shared().clone());
         let cell = Address::new("counted_slice_cell".into(), AddressOffset::constant(0));
         let memory = intern_memory_ref(
-            &SymbolicMemory::new().store(cell.clone(), ProgramValue::Pointer(stored.clone())),
+            &SymbolicMemory::new().store_retained(cell.clone(), stored_root.clone().into()),
         );
         let ty = ProgramType::SlicePointer(SliceElement::UInt8);
-        let read = Pointer::slice_read(ProgramPoint::unplaced(&memory), &cell, ty);
+        let point = ProgramPoint::unplaced(&memory);
+        assert!(point.read_version_id().is_none());
+        for _ in 0..2 {
+            let selected = stored_slice_at(&point, &cell).expect("stored slice");
+            assert_eq!(selected.shared(), Some(&stored_root));
+        }
+        let read = Pointer::slice_read(point, &cell, ty);
         let mixed = read.as_ptr().with_application_count(&calls[1]);
         let before = KernelTermExport::machine_export_count();
         assert!(mixed.slice_read_load().is_none());
