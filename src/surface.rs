@@ -3855,8 +3855,8 @@ fn model_field_variable<'a>(
             }
         }
         crate::kernel::ResourceFieldValue::Program(
-            crate::kernel::integer_c_value!(OldMachineTerm::Variable(variable)),
-        ) => Some(*variable),
+            crate::kernel::integer_c_value!(OldMachineTerm::RetainedVariable(variable)),
+        ) => Some(*variable.variable()),
         _ => None,
     }
 }

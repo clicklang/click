@@ -2384,7 +2384,7 @@ pub(in crate::kernel) fn int32_operand_values_equal_for_memory_resolution(
         // Constants and selected reads are fixed-size leaves, not tree exports.
         fn leaf(v: V<'_>) -> Option<std::borrow::Cow<'_, OldMachineTerm>> {
             v.literal()
-                .or_else(|| v.variable().copied().map(OldMachineTerm::Variable))
+                .or_else(|| v.variable().copied().map(OldMachineTerm::var))
                 .map(std::borrow::Cow::Owned)
                 .or_else(|| v.read_source())
         }
@@ -2755,7 +2755,8 @@ pub(in crate::kernel) fn load_equality_lacks_recorded_evidence(
 ) -> bool {
     let load = |term: &OldMachineTerm| match term {
         OldMachineTerm::MemoryLoad(_, _, _) => Some(term.clone()),
-        OldMachineTerm::Variable(variable) => {
+        OldMachineTerm::RetainedVariable(variable) => {
+            let variable = variable.variable();
             crate::kernel::eval::registered_load_origin_term_for_variable(variable)
         }
         _ => None,
@@ -5279,7 +5280,10 @@ fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Opt
     };
     let load = match bits {
         OldMachineTerm::MemoryLoad(_, _, _) => bits.clone(),
-        OldMachineTerm::Variable(variable) if crate::kernel::eval::is_load_variable(variable) => {
+        OldMachineTerm::RetainedVariable(variable)
+            if crate::kernel::eval::is_load_variable(variable.variable()) =>
+        {
+            let variable = variable.variable();
             crate::kernel::eval::registered_load_term_for_variable(variable)?
         }
         _ => return None,

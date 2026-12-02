@@ -150,8 +150,8 @@ fn selected_endpoint_equality_looks_up_one_pair_in_growing_source_stars() {
                     StoredConditionTerm::machine_compare(
                         format,
                         CompareRelation::Equal,
-                        OldMachineTerm::Variable(anchor),
-                        OldMachineTerm::Variable(Variable(1001100 + index)),
+                        OldMachineTerm::var(anchor),
+                        OldMachineTerm::var(Variable(1001100 + index)),
                     ),
                     true,
                 );
@@ -178,8 +178,8 @@ fn selected_endpoint_equality_looks_up_one_pair_in_growing_source_stars() {
                 if format == MachineIntegerType::UInt64 {
                     let low_word = PureFactContext::new().assume_condition_field(
                         StoredConditionTerm::int32_equal(
-                            OldMachineTerm::Variable(anchor),
-                            OldMachineTerm::Variable(Variable(1001500)),
+                            OldMachineTerm::var(anchor),
+                            OldMachineTerm::var(Variable(1001500)),
                         ),
                         true,
                     );

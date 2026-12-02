@@ -790,7 +790,7 @@ fn call_passes_witness_child(
             ProgramValue::typed_pointer(
                 Address::new(
                     AddressBase::ExternalArgument,
-                    AddressOffset::scale_int32(OldMachineTerm::Variable(variable), 1),
+                    AddressOffset::scale_int32(OldMachineTerm::var(variable), 1),
                 ),
                 parameter.program_type(),
             )

@@ -10,7 +10,7 @@ fn specification_execution_adapter_retains_growing_machine_results() {
             expression = SpecExpression::Add(
                 Box::new(expression),
                 Box::new(SpecExpression::value(ProgramValue::UInt32(
-                    OldMachineTerm::Variable(Variable(998253)),
+                    OldMachineTerm::var(Variable(998253)),
                 ))),
             );
         }
@@ -72,9 +72,8 @@ fn specification_machine_expression_handoff_does_not_export_growing_results() {
     let mut work = Vec::new();
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut source = ProgramExpression::value(ProgramValue::UInt32(OldMachineTerm::Variable(
-            Variable(999998),
-        )));
+        let mut source =
+            ProgramExpression::value(ProgramValue::UInt32(OldMachineTerm::var(Variable(999998))));
         for _ in 0..size {
             source = ProgramExpression::Add(
                 Box::new(source),
@@ -185,7 +184,7 @@ fn float_lowering_conversions_keep_growing_operands_shared() {
     let mut costs = Vec::new();
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut value = OldMachineTerm::Variable(Variable(999970));
+        let mut value = OldMachineTerm::var(Variable(999970));
         for _ in 0..size {
             value = crate::kernel::KernelFloatType::Float32.written_binary(
                 FloatBinaryOperator::Add,
@@ -226,7 +225,7 @@ fn mixed_call_assembly_keeps_growing_float_arguments_shared() {
         let mut costs = Vec::new();
         for size in [8, 32, 128] {
             let _session = crate::kernel::VerificationSession::enter();
-            let mut value = OldMachineTerm::Variable(Variable(999950));
+            let mut value = OldMachineTerm::var(Variable(999950));
             for _ in 0..size {
                 value = crate::kernel::KernelFloatType::Float32.written_binary(
                     FloatBinaryOperator::Add,

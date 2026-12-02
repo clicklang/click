@@ -638,7 +638,7 @@ pub(in crate::kernel) fn integer_range_exhausted(range: &IntegerRangeFacts) -> b
 #[cfg(test)]
 pub(in crate::kernel) fn bitvector_variable(term: &OldMachineTerm) -> Option<Variable> {
     match term {
-        OldMachineTerm::Variable(variable) => Some(*variable),
+        OldMachineTerm::RetainedVariable(variable) => Some(*variable.variable()),
         _ => None,
     }
 }

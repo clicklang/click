@@ -468,7 +468,7 @@ mod mixed_observation_tests {
         // the native operand side of this mixed-boundary regression.
         OldMachineTerm::PureFunctionApplication {
             name: "mixed_observation_opaque".into(),
-            arguments: vec![OldMachineTerm::Variable(Variable(1007001))],
+            arguments: vec![OldMachineTerm::var(Variable(1007001))],
         }
     }
 

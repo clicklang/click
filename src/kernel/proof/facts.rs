@@ -2837,7 +2837,7 @@ fn index_guarded_implication_fact(
                 .and_then(bitvector_equality_atom_key)
                 .or_else(|| {
                     term.variable()
-                        .and_then(|v| bitvector_equality_atom_key(&OldMachineTerm::Variable(*v)))
+                        .and_then(|v| bitvector_equality_atom_key(&OldMachineTerm::var(*v)))
                 })
                 .or_else(|| {
                     term.literal()
@@ -3014,7 +3014,8 @@ fn bitvector_equality_atom_key(term: &OldMachineTerm) -> Option<BitvectorEqualit
         literal_word if let Some(value) = &literal_word.written_word32_bits() => {
             Some(BitvectorEqualityAtomKey::Constant(constant_u32(*value)))
         }
-        OldMachineTerm::Variable(variable) => {
+        OldMachineTerm::RetainedVariable(variable) => {
+            let variable = variable.variable();
             if let Some(read) = crate::kernel::registered_load_term_for_variable(variable) {
                 bitvector_equality_atom_key(&read)
             } else {
@@ -3278,7 +3279,9 @@ fn collect_bitvector_atoms(term: &OldMachineTerm, atoms: &mut BTreeSet<Bitvector
         // are the atoms an equality must rewrite to reach it (`p->q->x`
         // under `p->q == r`). Follow registered addresses a bounded number
         // of levels, so the selection stays proportional to the term.
-        OldMachineTerm::Variable(variable) => collect_load_address_atoms(*variable, atoms, 0),
+        OldMachineTerm::RetainedVariable(variable) => {
+            collect_load_address_atoms(*variable.variable(), atoms, 0)
+        }
         OldMachineTerm::RetainedLiteral(_) => {}
         OldMachineTerm::IntegerToMachine { .. } => {}
     }
@@ -4190,7 +4193,7 @@ mod integer_equality_fact_index_tests {
                     arguments: vec![
                         Term::ExecutionState(Box::new(state)),
                         Term::ProgramValue(
-                            (ProgramValue::Int32(OldMachineTerm::Variable(binder))).into(),
+                            (ProgramValue::Int32(OldMachineTerm::var(binder))).into(),
                         ),
                     ],
                 },

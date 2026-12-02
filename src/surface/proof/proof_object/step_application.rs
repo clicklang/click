@@ -63,9 +63,9 @@ fn signed_atom_matches(
                         &right_word.written_literal_bits()
                     && constant_u64(*left) == constant_u64(*right) => {}
             (
-                crate::kernel::OldMachineTerm::Variable(left),
-                crate::kernel::OldMachineTerm::Variable(right),
-            ) if left == right => {}
+                crate::kernel::OldMachineTerm::RetainedVariable(left),
+                crate::kernel::OldMachineTerm::RetainedVariable(right),
+            ) if left.variable() == right.variable() => {}
             (left, right)
                 if let (Some(left), Some(right)) = (
                     crate::kernel::proof::signed_arithmetic::SignedArithmeticAtom::from_term(left),
@@ -260,7 +260,7 @@ fn signed_goal_shape_flags(goal: &crate::kernel::Proposition) -> Option<(bool, b
 /// Whether a held `uint32` order goal has a plain variable as an operand.
 fn unsigned_order_names_a_variable(goal: &crate::kernel::Proposition) -> bool {
     matches!(goal.written_machine_comparison(), Some((MachineIntegerType::UInt32, relation, operands, true)) if
-        relation != CompareRelation::Equal && operands.iter().any(|operand| matches!(operand, OldMachineTerm::Variable(_))))
+        relation != CompareRelation::Equal && operands.iter().any(|operand| matches!(operand, OldMachineTerm::RetainedVariable(_))))
 }
 
 /// The step as `click expand` writes it, for a step with a `using` list,
@@ -1191,7 +1191,7 @@ impl<'a> Proof<'a> {
                             }
                             _ => match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
                                 Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
-                                _ => ProgramValue::Int32(OldMachineTerm::Variable(variable)),
+                                _ => ProgramValue::Int32(OldMachineTerm::var(variable)),
                             },
                         };
                         if algebraic.is_some() {
@@ -1244,7 +1244,7 @@ impl<'a> Proof<'a> {
                                 SyntaxTerm::ProgramExpression(ProgramExpression::value(
                                     match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
                                         Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
-                                        _ => ProgramValue::Int32(OldMachineTerm::Variable(variable)),
+                                        _ => ProgramValue::Int32(OldMachineTerm::var(variable)),
                                     },
                                 )),
                             );
@@ -1277,7 +1277,7 @@ impl<'a> Proof<'a> {
                             SyntaxTerm::ProgramExpression(ProgramExpression::value(
                                 match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
                                     Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
-                                    _ => ProgramValue::Int32(OldMachineTerm::Variable(variable)),
+                                    _ => ProgramValue::Int32(OldMachineTerm::var(variable)),
                                 },
                             )),
                         );

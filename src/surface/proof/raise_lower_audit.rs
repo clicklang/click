@@ -177,7 +177,7 @@ mod tests {
             raw_machine_comparison(
                 MachineIntegerType::Int32,
                 relation,
-                &OldMachineTerm::Variable(Variable(7)),
+                &OldMachineTerm::var(Variable(7)),
                 &OldMachineTerm::constant(10),
             ),
             value,

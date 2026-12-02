@@ -364,7 +364,7 @@ fn algebraic_symbolic_reflexivity_checks_well_formed_terms() {
                     binding_names: Default::default(),
                     variant: "Some".to_string(),
                     bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
-                        OldMachineTerm::Variable(Variable(89_011)),
+                        OldMachineTerm::var(Variable(89_011)),
                     ))],
                     body: call.clone(),
                 },
@@ -502,7 +502,7 @@ fn algebraic_condition_substitution_visits_scalar_fields() {
         &maybe_constructor(
             &ty,
             "Some",
-            vec![ProgramValue::Int32(OldMachineTerm::Variable(variable))],
+            vec![ProgramValue::Int32(OldMachineTerm::var(variable))],
         ),
         &maybe_constructor(
             &ty,
@@ -3138,7 +3138,7 @@ fn quantified_loadability_fact_certifies_an_instantiated_load() {
         &Proposition::MemoryLoadable {
             point: Default::default(),
             memory,
-            base: data.offset_by_int32_elements(OldMachineTerm::Variable(target_index)),
+            base: data.offset_by_int32_elements(OldMachineTerm::var(target_index)),
             bytes: (OldMachineTerm::constant(4)).into(),
             wide: false,
         }
@@ -3196,7 +3196,7 @@ fn quantified_signed_condition_fact_certifies_a_symbolic_index() {
         .forall_int32_instantiation()
         .expect("the specialization should retain its universal evidence");
     assert_eq!(selected, &fact);
-    assert_eq!(argument, &OldMachineTerm::Variable(target_index));
+    assert_eq!(argument, &OldMachineTerm::var(target_index));
     assert_eq!(guards.len(), 2);
     assert!(derivation.check(&assumptions));
 }
@@ -3569,7 +3569,7 @@ fn forall_introduction_rejects_a_variable_free_in_ambient_assumptions() {
     let variable = Variable(186);
     let body = Proposition::Predicate {
         name: "holds".to_string(),
-        arguments: vec![Term::Bitvector32(OldMachineTerm::Variable(variable).into())],
+        arguments: vec![Term::Bitvector32(OldMachineTerm::var(variable).into())],
     };
     let goal = forall_int32(variable, body.clone());
     let assumptions = PureFactContext::new().assume_proposition(body);
@@ -3596,7 +3596,7 @@ fn forall_derivation_check_shadows_ambient_uses_of_the_binder_id() {
             .expect("reflexivity should prove a universal in an empty context");
     let contaminated = PureFactContext::new().assume_proposition(Proposition::Predicate {
         name: "ambient".to_string(),
-        arguments: vec![Term::Bitvector32(OldMachineTerm::Variable(variable).into())],
+        arguments: vec![Term::Bitvector32(OldMachineTerm::var(variable).into())],
     });
 
     assert!(derivation.check(&PureFactContext::new()));
@@ -3757,7 +3757,7 @@ fn upper_bound_extends_to_a_nonoverflowing_successor() {
     assert_eq!(
         bounded.decide_boolean_operand(
             StoredConditionTerm::signed_less_equal(
-                OldMachineTerm::Variable(Variable(89_100)),
+                OldMachineTerm::var(Variable(89_100)),
                 capacity.clone(),
             )
             .producer_view()
@@ -3782,14 +3782,14 @@ fn upper_bound_extends_to_a_nonoverflowing_successor() {
         PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::signed_less_equal(
-                    OldMachineTerm::Variable(Variable(89_100)),
+                    OldMachineTerm::var(Variable(89_100)),
                     capacity,
                 ),
                 true,
             )
             .decide_boolean_operand(
                 StoredConditionTerm::signed_less_equal(
-                    OldMachineTerm::Variable(Variable(89_100)),
+                    OldMachineTerm::var(Variable(89_100)),
                     successor,
                 )
                 .producer_view()
@@ -4350,7 +4350,7 @@ fn forall_int32_instantiation_rejects_a_premise_that_does_not_give_its_guard() {
     assert!(matches!(
         check_forall_instantiation(
             &quantified,
-            &InstanceArgument::Machine(OldMachineTerm::Variable(Variable(511))),
+            &InstanceArgument::Machine(OldMachineTerm::var(Variable(511))),
             &[wrong],
         ),
         Err(ForallInstantiationError::MissingGuard(_))
@@ -4392,8 +4392,8 @@ fn forall_int32_instantiation_avoids_capturing_the_argument_variable() {
         matches!(&body.as_ref(), condition_source_0 @ Proposition::ConditionIs(
             _,
             true
-        ) if matches!(condition_source_0.written_machine_comparison(), Some((MachineIntegerType::Int32, CompareRelation::Equal, [left, right], _)) if (left == &OldMachineTerm::Variable(inner)
-            && right == &OldMachineTerm::Variable(*renamed))))
+        ) if matches!(condition_source_0.written_machine_comparison(), Some((MachineIntegerType::Int32, CompareRelation::Equal, [left, right], _)) if (left == &OldMachineTerm::var(inner)
+            && right == &OldMachineTerm::var(*renamed))))
     );
 }
 
@@ -4734,14 +4734,14 @@ fn simultaneous_proposition_substitution_does_not_rewrite_installed_values() {
         Proposition::Implies(
             Box::new(Proposition::condition_is(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(second),
+                    OldMachineTerm::var(second),
                     OldMachineTerm::constant(5),
                 ),
                 true,
             )),
             Box::new(Proposition::condition_is(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(second),
+                    OldMachineTerm::var(second),
                     OldMachineTerm::constant(0),
                 ),
                 true,
@@ -4811,14 +4811,14 @@ fn range_fold_substitution_renames_a_captured_binder() {
     else {
         panic!("substitution should preserve the symbolic range fold");
     };
-    assert_eq!(left.as_ref(), &OldMachineTerm::Variable(item));
+    assert_eq!(left.as_ref(), &OldMachineTerm::var(item));
     assert_ne!(*renamed_item, item);
     assert_eq!(*renamed_accumulator, accumulator);
     assert_eq!(
         body.as_ref(),
         &OldMachineTerm::add(
-            OldMachineTerm::Variable(accumulator),
-            OldMachineTerm::Variable(*renamed_item),
+            OldMachineTerm::var(accumulator),
+            OldMachineTerm::var(*renamed_item),
         )
     );
 }
@@ -5480,7 +5480,7 @@ fn symbolic_pointer_equality_needs_explicit_guarded_arithmetic() {
     assert_eq!(
         assumptions.decide_boolean_operand(
             StoredConditionTerm::signed_add_overflows(
-                OldMachineTerm::Variable(Variable(1_000_000)),
+                OldMachineTerm::var(Variable(1_000_000)),
                 OldMachineTerm::constant(1),
             )
             .producer_view()
@@ -5589,7 +5589,7 @@ fn symbolic_max_lt_branch_is_native_theorem() {
                         state: Box::new(state.clone()),
                         statement: Box::new(program_max_body()),
                         outcome: StatementOutcome::Return {
-                            value: int32(OldMachineTerm::Variable(b)).into(),
+                            value: int32(OldMachineTerm::var(b)).into(),
                             state: Box::new(state),
                         },
                     }),
@@ -5623,7 +5623,7 @@ fn symbolic_max_not_lt_branch_is_native_theorem() {
                         state: Box::new(state.clone()),
                         statement: Box::new(program_max_body()),
                         outcome: StatementOutcome::Return {
-                            value: int32(OldMachineTerm::Variable(a)).into(),
+                            value: int32(OldMachineTerm::var(a)).into(),
                             state: Box::new(state),
                         },
                     }),
@@ -8641,7 +8641,7 @@ fn universal_consequents_ignore_unrelated_propositions() {
             });
             assert_eq!(
                 selected,
-                Some((OldMachineTerm::Variable(Variable(94_001)), true))
+                Some((OldMachineTerm::var(Variable(94_001)), true))
             );
             work
         })

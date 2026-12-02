@@ -65,9 +65,7 @@ fn visit_machine_operand_carrier_leaves_selected(
         if !include_variables {
             return;
         }
-        visit(MachineOperandView::Old(&OldMachineTerm::Variable(
-            *variable,
-        )));
+        visit(MachineOperandView::Old(&OldMachineTerm::var(*variable)));
         return;
     }
     if operand.read().is_some() {
@@ -119,9 +117,7 @@ fn visit_machine_operand_carrier_leaves_selected(
             if let Some(variable) =
                 written.get_less_than(&Variable(ExecutionBudget::KERNEL_VARIABLE_CEILING))
             {
-                visit(MachineOperandView::Old(&OldMachineTerm::Variable(
-                    *variable,
-                )));
+                visit(MachineOperandView::Old(&OldMachineTerm::var(*variable)));
             }
             let range = crate::kernel::eval::LOAD_VARIABLE_RANGE;
             let mut previous = Variable(range.start - 1);
@@ -131,9 +127,7 @@ fn visit_machine_operand_carrier_leaves_selected(
                 {
                     break;
                 }
-                visit(MachineOperandView::Old(&OldMachineTerm::Variable(
-                    *variable,
-                )));
+                visit(MachineOperandView::Old(&OldMachineTerm::var(*variable)));
                 previous = *variable;
             }
             return;
@@ -142,9 +136,7 @@ fn visit_machine_operand_carrier_leaves_selected(
             if checked_collection_checkpoint() {
                 return;
             }
-            visit(MachineOperandView::Old(&OldMachineTerm::Variable(
-                *variable,
-            )));
+            visit(MachineOperandView::Old(&OldMachineTerm::var(*variable)));
         }
     }
 }
@@ -2991,7 +2983,7 @@ fn collect_bitvector_integer_variables_seen(
     }
     match term {
         OldMachineTerm::SharedLeaf(_) => {}
-        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {}
+        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {}
         OldMachineTerm::MemoryLoad(_, pointer, _) => {
             collect_pointer_integer_variables(pointer.address(), variables, seen)
         }
@@ -3798,7 +3790,9 @@ fn collect_written_bitvector_variables(term: &OldMachineTerm, variables: &mut BT
     match term {
         OldMachineTerm::SharedLeaf(_) => {}
         OldMachineTerm::RetainedLiteral(_) => {}
-        OldMachineTerm::Variable(variable) => collect_machine_variable(variable, variables),
+        OldMachineTerm::RetainedVariable(leaf) => {
+            collect_machine_variable(leaf.variable(), variables)
+        }
         OldMachineTerm::FloatArithmetic(operation) => {
             for operand in operation.written_operands() {
                 collect_written_bitvector_variables(operand, variables);
@@ -3937,8 +3931,8 @@ fn collect_bitvector_capture_variables_seen(
     match term {
         OldMachineTerm::SharedLeaf(_) => {}
         OldMachineTerm::RetainedLiteral(_) => {}
-        OldMachineTerm::Variable(variable) => {
-            collect_machine_capture_variable(variable, variables, integer_seen);
+        OldMachineTerm::RetainedVariable(leaf) => {
+            collect_machine_capture_variable(leaf.variable(), variables, integer_seen);
         }
         OldMachineTerm::FloatArithmetic(operation) => {
             for operand in operation.written_operands() {
@@ -4395,7 +4389,7 @@ fn collect_machine_operand_capture_variables(
             // A registered load's pointer can capture the binder.
             // Keep the ordinary leaf rule after traversing the DAG.
             collect_bitvector_capture_variables_seen(
-                &OldMachineTerm::Variable(*variable),
+                &OldMachineTerm::var(*variable),
                 variables,
                 integer_seen,
             );
@@ -5009,7 +5003,7 @@ fn collect_machine_operand_scope_summary(
         return collect_bitvector_scope_summary(term, summaries);
     };
     if let Some(variable) = operand.variable() {
-        return collect_bitvector_scope_summary(&OldMachineTerm::Variable(*variable), summaries);
+        return collect_bitvector_scope_summary(&OldMachineTerm::var(*variable), summaries);
     }
     if let Some((_, pointer, _)) = operand.read() {
         return collect_pointer_scope_summary(pointer, summaries);
@@ -5084,7 +5078,7 @@ fn collect_machine_operand_scope_summary(
                 break;
             }
             summary.merge(collect_bitvector_scope_summary(
-                &OldMachineTerm::Variable(*variable),
+                &OldMachineTerm::var(*variable),
                 summaries,
             ));
             previous = *variable;
@@ -5259,7 +5253,8 @@ fn collect_bitvector_scope_summary(
     match term {
         OldMachineTerm::SharedLeaf(_) => IntegerScopeSummary::default(),
         OldMachineTerm::RetainedLiteral(_) => IntegerScopeSummary::default(),
-        OldMachineTerm::Variable(variable) => {
+        OldMachineTerm::RetainedVariable(variable) => {
+            let variable = variable.variable();
             let mut summary = IntegerScopeSummary::bitvector_variable(*variable);
             if crate::kernel::is_load_variable(variable)
                 && let Some((_, pointer)) =
@@ -5911,7 +5906,7 @@ fn collect_bitvector_binder_variables_seen(
     match term {
         OldMachineTerm::SharedLeaf(_) => {}
         OldMachineTerm::RetainedLiteral(_)
-        | OldMachineTerm::Variable(_)
+        | OldMachineTerm::RetainedVariable(_)
         | OldMachineTerm::MemoryLoad(_, _, _)
         | OldMachineTerm::IntegerAddress(_, _) => {}
         OldMachineTerm::IntegerToMachine { value, .. } => {

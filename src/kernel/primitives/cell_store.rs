@@ -916,7 +916,8 @@ pub(crate) fn cell_run_value(element_type: ProgramType, load: OldMachineTerm) ->
             // later logical read through an alias can use load congruence.
             let definition = match &load {
                 OldMachineTerm::MemoryLoad(_, _, _) => Some(load.clone()),
-                OldMachineTerm::Variable(variable) => {
+                OldMachineTerm::RetainedVariable(variable) => {
+                    let variable = variable.variable();
                     crate::kernel::registered_load_term_for_variable(variable)
                 }
                 _ => None,
@@ -2457,7 +2458,7 @@ impl CellStore {
         fn variable(value: &ProgramValue) -> Option<Variable> {
             match value {
                 crate::kernel::integer_c_value!(term) => match term {
-                    OldMachineTerm::Variable(variable) => Some(*variable),
+                    OldMachineTerm::RetainedVariable(variable) => Some(*variable.variable()),
                     _ => None,
                 },
                 _ => None,

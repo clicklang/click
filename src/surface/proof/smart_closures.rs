@@ -48,7 +48,7 @@ fn indexed_constant_arithmetic_premises(
     for variable in crate::kernel::proposition_variables(&canonical) {
         selected.extend(assumptions.signed_constant_bound_facts(
             crate::kernel::SignedDefinedWidth::Int32,
-            &OldMachineTerm::Variable(variable),
+            &OldMachineTerm::var(variable),
         ));
     }
     selected.into_iter().collect()
@@ -2170,9 +2170,7 @@ impl<'a> Proof<'a> {
                 SignedArithmeticNode::Trivial { result } => claim_surface(result),
                 SignedArithmeticNode::Int32Range { result } => {
                     let (atom, coefficient) = result.terms.iter().next()?;
-                    let atom = term(&crate::kernel::OldMachineTerm::Variable(
-                        atom.as_variable()?,
-                    ))?;
+                    let atom = term(&crate::kernel::OldMachineTerm::var(atom.as_variable()?))?;
                     Some(observe_comparison(if coefficient.is_positive() {
                         SyntaxProposition::Comparison {
                             left: atom,
@@ -5419,8 +5417,8 @@ mod synthesized_literal_tests {
     fn mirrored_machine_candidates_keep_the_written_operands_and_polarity() {
         use crate::kernel::MachineOperandView;
         let _session = crate::kernel::VerificationSession::enter();
-        let a = OldMachineTerm::Variable(Variable(71233));
-        let b = OldMachineTerm::Variable(Variable(71234));
+        let a = OldMachineTerm::var(Variable(71233));
+        let b = OldMachineTerm::var(Variable(71234));
         for format in [MachineIntegerType::UInt16, MachineIntegerType::UInt32] {
             for (relation, reversed, candidate_format) in [
                 (
@@ -5467,7 +5465,7 @@ mod synthesized_literal_tests {
             raw_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessEqual,
-                &OldMachineTerm::Variable(Variable(991984)),
+                &OldMachineTerm::var(Variable(991984)),
                 &OldMachineTerm::constant(10),
             ),
             true,
@@ -5590,7 +5588,7 @@ mod synthesized_literal_tests {
         };
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
-        let x = OldMachineTerm::Variable(Variable(71231));
+        let x = OldMachineTerm::var(Variable(71231));
         let sum = OldMachineTerm::logical_machine_binary(ty, Op::Add, x, 1u32.into());
         let pointer = Address::symbolic(Variable(71232));
         let before = intern_memory(SymbolicMemory::new());
@@ -5659,14 +5657,14 @@ mod synthesized_literal_tests {
     fn upper_bound_split_reads_integer_observations_of_the_native_increment() {
         let _session = crate::kernel::VerificationSession::enter();
         let index = Variable(71_220);
-        let pivot = OldMachineTerm::Variable(Variable(71_221));
+        let pivot = OldMachineTerm::var(Variable(71_221));
         let observe = |value| {
             crate::kernel::IntegerTerm::from_machine(MachineIntegerType::Int32, value).unwrap()
         };
         let bound = |amount| {
             Proposition::condition_is(
                 crate::kernel::IntegerComparisonOperator::LessThan.condition(
-                    observe(OldMachineTerm::Variable(index)),
+                    observe(OldMachineTerm::var(index)),
                     observe(OldMachineTerm::add_at(
                         MachineIntegerType::Int32,
                         pivot.clone(),
@@ -5895,7 +5893,7 @@ fn machine_offset_refusal_respects_wraparound_and_word_width() {
         MachineIntegerType::Int64,
         MachineIntegerType::UInt64,
     ] {
-        let base = OldMachineTerm::Variable(Variable(981_772));
+        let base = OldMachineTerm::var(Variable(981_772));
         let observe = |value| IntegerTerm::from_machine(format, value).unwrap();
         let three =
             crate::kernel::machine_integer::range::constant_word(format, &3.into()).unwrap();
@@ -5927,7 +5925,7 @@ fn operation_identities_order_dependencies_with_multiple_roots() {
     let inner = OldMachineTerm::logical_machine_binary(
         format,
         MachineBinaryOp::Add,
-        OldMachineTerm::Variable(Variable(989_776)),
+        OldMachineTerm::var(Variable(989_776)),
         OldMachineTerm::constant(1),
     );
     let outer = OldMachineTerm::logical_machine_binary(

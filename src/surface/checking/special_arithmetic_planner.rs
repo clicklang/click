@@ -873,7 +873,8 @@ fn bounded_term_equal_count(
                     && let Some((crate::kernel::MachineIntegerType::UInt64, b)) =
                         &right_word.written_literal_bits()
                     && constant_u64(*a) == constant_u64(*b) => {}
-            (OldMachineTerm::Variable(a), OldMachineTerm::Variable(b)) if a == b => {}
+            (OldMachineTerm::RetainedVariable(a), OldMachineTerm::RetainedVariable(b))
+                if a.variable() == b.variable() => {}
             (OldMachineTerm::MemoryLoad(lm, lp, lk), OldMachineTerm::MemoryLoad(rm, rp, rk)) => {
                 if lm.point() != rm.point() || lk != rk || !bounded_address_equal(lp, rp) {
                     return false;
@@ -998,7 +999,7 @@ mod tests {
 
     #[test]
     fn deep_float_candidate_is_rejected_before_recursive_helpers() {
-        let mut term = OldMachineTerm::Variable(Variable(1));
+        let mut term = OldMachineTerm::var(Variable(1));
         for _ in 0..300 {
             term = binary_node!(
                 Int32,
@@ -1031,7 +1032,7 @@ mod tests {
 
     #[test]
     fn finite_candidate_scan_charges_unrelated_premises() {
-        let value = OldMachineTerm::Variable(Variable(2));
+        let value = OldMachineTerm::var(Variable(2));
         let goal = Proposition::condition_is(
             crate::kernel::KernelFloatType::Float32.written_predicate(
                 &FloatCondition::Comparison {
@@ -1048,7 +1049,7 @@ mod tests {
                     raw_machine_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
-                        &OldMachineTerm::Variable(Variable(100 + i)),
+                        &OldMachineTerm::var(Variable(100 + i)),
                         &OldMachineTerm::constant(i as u32),
                     ),
                     true,

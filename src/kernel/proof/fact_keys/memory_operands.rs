@@ -446,7 +446,7 @@ mod tests {
         assert_eq!(key(&before_read), key(&after_read));
         assert_ne!(key(&after_read), key(&other_kind));
         let (name, _) = crate::kernel::eval::load_variable_for_term(&before_read).unwrap();
-        assert_eq!(written(&OldMachineTerm::Variable(name)), key(&before_read));
+        assert_eq!(written(&OldMachineTerm::var(name)), key(&before_read));
     }
 
     #[test]

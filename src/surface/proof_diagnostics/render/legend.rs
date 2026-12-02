@@ -117,7 +117,7 @@ impl MemoryStateLabels {
             OffsetView::Variable(variable) => {
                 format!(
                     "({}) bytes",
-                    self.legend_bits(&OldMachineTerm::Variable(variable))
+                    self.legend_bits(&OldMachineTerm::var(variable))
                 )
             }
             OffsetView::Add(left, right) => format!(
@@ -646,9 +646,9 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(986_420)), 1),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(986_420)), 1),
         );
-        let index = OldMachineTerm::Variable(Variable(986_421));
+        let index = OldMachineTerm::var(Variable(986_421));
         for (offset, expected) in [
             (AddressOffset::constant(16), "16 bytes"),
             (AddressOffset::variable(Variable(986_421)), "(d) bytes"),

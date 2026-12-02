@@ -1498,7 +1498,7 @@ impl super::ProofSearch<PureFactContext> {
             if reasoning_interrupted() {
                 return None;
             }
-            let witness = OldMachineTerm::Variable(variable);
+            let witness = OldMachineTerm::var(variable);
             let instantiated = substitute_bitvector_variable_in_proposition(body, var, &witness);
             let derivation = crate::kernel::search::ProofSearch::derive_proposition_using(
                 context,
@@ -2625,8 +2625,8 @@ fn reduce_solve_atomic_premises(
             true,
         )) = proposition.written_machine_comparison() =>
         {
-            match (left, right) {
-                (OldMachineTerm::Variable(left), OldMachineTerm::Variable(right)) => {
+            match (left.written_variable(), right.written_variable()) {
+                (Some(left), Some(right)) => {
                     Some(AtomicReductionQuery::VariableEquality32(*left, *right))
                 }
                 _ => None,
@@ -2647,20 +2647,24 @@ fn reduce_solve_atomic_premises(
                         left: base,
                         right: amount,
                     },
-                    OldMachineTerm::Variable(upper),
-                ) => match (base.as_ref(), amount.as_ref()) {
-                    (OldMachineTerm::Variable(base), literal_word)
-                        if let Some((crate::kernel::MachineIntegerType::UInt64, amount)) =
-                            &literal_word.written_literal_bits() =>
-                    {
-                        Some(AtomicReductionQuery::UnsignedSubtractionLessThan(
-                            *base,
-                            constant_u64(*amount),
-                            *upper,
-                        ))
+                    OldMachineTerm::RetainedVariable(upper),
+                ) => {
+                    let upper = upper.variable();
+                    match (base.as_ref(), amount.as_ref()) {
+                        (OldMachineTerm::RetainedVariable(base), word)
+                            if let Some((MachineIntegerType::UInt64, amount)) =
+                                word.written_literal_bits() =>
+                        {
+                            let base = base.variable();
+                            Some(AtomicReductionQuery::UnsignedSubtractionLessThan(
+                                *base,
+                                constant_u64(amount),
+                                *upper,
+                            ))
+                        }
+                        _ => None,
                     }
-                    _ => None,
-                },
+                }
                 _ => None,
             }
         }
@@ -2795,7 +2799,7 @@ mod shared_atomic_premise_tests {
             let predicate = |index| Proposition::Predicate {
                 name: "wide-index".to_string(),
                 arguments: vec![Term::Bitvector32(
-                    OldMachineTerm::Variable(Variable(800_000 + index)).into(),
+                    OldMachineTerm::var(Variable(800_000 + index)).into(),
                 )],
             };
             let mut body = predicate(0);

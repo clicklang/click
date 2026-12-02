@@ -333,7 +333,7 @@ fn boolean_lowering_preserves_logical_roots_and_exact_c_carriers() {
         let valid_c_value = word.bool_constant_value().is_some()
             || matches!(
                 &word,
-                OldMachineTerm::Variable(_)
+                OldMachineTerm::RetainedVariable(_)
                     | OldMachineTerm::BoolCast {
                         to: MachineIntegerType::UInt8,
                         ..
@@ -853,7 +853,7 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
             crate::kernel::KernelFloatType::Float32.written_binary(
                 FloatBinaryOperator::Add,
                 [
-                    &OldMachineTerm::Variable(Variable(999962)),
+                    &OldMachineTerm::var(Variable(999962)),
                     &OldMachineTerm::constant(0x3f80_0000),
                 ],
             ),

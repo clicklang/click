@@ -118,7 +118,9 @@ impl ScalarAtom {
 
     pub(in crate::kernel) fn read_operand(word: &OldMachineTerm) -> Option<Self> {
         match word {
-            OldMachineTerm::Variable(variable) => Some(Self::Variable(*variable)),
+            OldMachineTerm::RetainedVariable(variable) => {
+                Some(Self::Variable(*variable.variable()))
+            }
             OldMachineTerm::MemoryLoad(_, cell, kind) => {
                 Some(Self::Read(cell.load().clone(), *kind))
             }
@@ -303,7 +305,7 @@ impl ScalarStorageKey {
                 Self::from_atom(ScalarAtom::ApplicationCount(application.identity()))
             }
             WrittenWordSlot::Variable(id, _) => {
-                Self::written_leaf(WrittenMachineLeaf::Variable(*id))
+                Self::written_leaf(WrittenMachineLeaf::Variable(*id.variable()))
             }
             WrittenWordSlot::Read(read, _) => {
                 let (load, kind) = read.identity();
@@ -731,7 +733,8 @@ impl ScalarStorageKey {
                     pending.push(Task::Call(name, arguments.len()));
                     pending.extend(arguments.iter().rev().map(Task::Argument));
                 }
-                Task::Term(OldMachineTerm::Variable(variable)) => {
+                Task::Term(OldMachineTerm::RetainedVariable(variable)) => {
+                    let variable = variable.variable();
                     values.push(Self::new(ScalarShape::Atom(ScalarAtom::Variable(
                         *variable,
                     ))));

@@ -3804,12 +3804,12 @@ mod tests {
             ),
         ];
         let arguments = [
-            crate::kernel::ProgramExpression::value(ProgramValue::Float64(
-                OldMachineTerm::Variable(Variable(7)),
-            )),
-            crate::kernel::ProgramExpression::value(ProgramValue::Float32(
-                OldMachineTerm::Variable(Variable(8)),
-            )),
+            crate::kernel::ProgramExpression::value(ProgramValue::Float64(OldMachineTerm::var(
+                Variable(7),
+            ))),
+            crate::kernel::ProgramExpression::value(ProgramValue::Float32(OldMachineTerm::var(
+                Variable(8),
+            ))),
         ];
         let mut labels = MemoryStateLabels::naming(ParameterBinding::new(&parameters, &arguments));
         for (value, expected) in [
@@ -3829,7 +3829,7 @@ mod tests {
                 crate::kernel::KernelFloatType::Float64.written_predicate(
                     &crate::kernel::FloatCondition::Comparison {
                         operator: crate::kernel::ComparisonOperator::GreaterEqual,
-                        left: Box::new(OldMachineTerm::Variable(Variable(7))),
+                        left: Box::new(OldMachineTerm::var(Variable(7))),
                         right: Box::new(OldMachineTerm::uint64_constant(value.to_bits())),
                     },
                 ),
@@ -3844,7 +3844,7 @@ mod tests {
                     left: Box::new(crate::kernel::KernelFloatType::Float32.written_binary(
                         crate::kernel::FloatBinaryOperator::Add,
                         [
-                            &OldMachineTerm::Variable(Variable(8)),
+                            &OldMachineTerm::var(Variable(8)),
                             &OldMachineTerm::constant(1.5_f32.to_bits()),
                         ],
                     )),
@@ -3864,7 +3864,7 @@ mod tests {
                     arguments: vec![crate::kernel::KernelFloatType::Float32.written_binary(
                         crate::kernel::FloatBinaryOperator::Multiply,
                         [
-                            &OldMachineTerm::Variable(Variable(8)),
+                            &OldMachineTerm::var(Variable(8)),
                             &OldMachineTerm::constant(2.0_f32.to_bits()),
                         ],
                     )],
@@ -3884,7 +3884,7 @@ mod tests {
                 CompareRelation::Equal,
                 [
                     &OldMachineTerm::uint64_constant(1.5_f64.to_bits()),
-                    &OldMachineTerm::Variable(Variable(9)),
+                    &OldMachineTerm::var(Variable(9)),
                 ]
                 .map(MachineOperandView::Old),
             ),
@@ -3933,12 +3933,8 @@ mod tests {
             arms: vec![AlgebraicBitvectorMatchArm {
                 variant: name.clone(),
                 bindings: vec![
-                    AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::Variable(
-                        Variable(2),
-                    ))),
-                    AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::Variable(
-                        Variable(3),
-                    ))),
+                    AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::var(Variable(2)))),
+                    AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::var(Variable(3)))),
                 ],
                 body,
                 binding_names: BindingNames::written(&["_0".into(), "_1".into()]),
@@ -3950,7 +3946,7 @@ mod tests {
         // every match, a projection included.
         assert_eq!(
             source(
-                &equality(matched(OldMachineTerm::Variable(Variable(3)))),
+                &equality(matched(OldMachineTerm::var(Variable(3)))),
                 &mut labels
             ),
             "t.1 == 0"
@@ -3969,7 +3965,7 @@ mod tests {
         let application = crate::kernel::SharedPureApplication::intern(
             "size".into(),
             vec![PureFunctionArgument::Value(ProgramValue::Int32(
-                OldMachineTerm::Variable(Variable(7)),
+                OldMachineTerm::var(Variable(7)),
             ))],
         );
         let fact = Proposition::Equal(
@@ -3983,7 +3979,7 @@ mod tests {
     fn unnamed_operands_keep_their_context_without_becoming_exact_citations() {
         let mut labels = MemoryStateLabels::default();
         for depth in [0, 16, 64, 256] {
-            let mut term = OldMachineTerm::Variable(Variable(999));
+            let mut term = OldMachineTerm::var(Variable(999));
             for _ in 0..depth {
                 term = binary_node!(
                     Int32,
@@ -4008,8 +4004,8 @@ mod tests {
     #[test]
     fn source_facts_share_placeholder_identities_within_one_report() {
         let mut labels = MemoryStateLabels::default();
-        let first = equality(OldMachineTerm::Variable(Variable(998)));
-        let second = equality(OldMachineTerm::Variable(Variable(999)));
+        let first = equality(OldMachineTerm::var(Variable(998)));
+        let second = equality(OldMachineTerm::var(Variable(999)));
         assert_eq!(source(&first, &mut labels), "<unnamed A> == 0");
         assert_eq!(source(&second, &mut labels), "<unnamed B> == 0");
         assert_eq!(source(&first, &mut labels), "<unnamed A> == 0");
@@ -4043,8 +4039,8 @@ mod tests {
             },
         );
         let mut labels = MemoryStateLabels::default();
-        let entry = equality(OldMachineTerm::Variable(Variable(901_001)));
-        let replaced = equality(OldMachineTerm::Variable(Variable(901_002)));
+        let entry = equality(OldMachineTerm::var(Variable(901_001)));
+        let replaced = equality(OldMachineTerm::var(Variable(901_002)));
         assert_eq!(source(&entry, &mut labels), "old(up.count) == 0");
         assert_eq!(source(&replaced, &mut labels), "<unnamed A> == 0");
     }
@@ -4053,12 +4049,12 @@ mod tests {
     fn narrowed_wide_values_keep_the_signed_comparison_view() {
         let state = ExecutionState::new().with_local(
             "size",
-            ProgramValue::UInt64(OldMachineTerm::Variable(Variable(94))),
+            ProgramValue::UInt64(OldMachineTerm::var(Variable(94))),
         );
         let mut labels = MemoryStateLabels::with_state(ParameterBinding::default(), &state);
         let value = OldMachineTerm::legacy_cast(
             MachineCastSpelling::UInt32From64,
-            Box::new(OldMachineTerm::Variable(Variable(94))),
+            Box::new(OldMachineTerm::var(Variable(94))),
         );
         let fact = Proposition::condition_is(
             StoredConditionTerm::written_machine_comparison(
@@ -4086,7 +4082,7 @@ mod tests {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::Variable(Variable(7)),
+                    &OldMachineTerm::var(Variable(7)),
                     &OldMachineTerm::constant((-56i32) as u32),
                 ]
                 .map(MachineOperandView::Old),
@@ -4099,7 +4095,7 @@ mod tests {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::Variable(Variable(8)),
+                    &OldMachineTerm::var(Variable(8)),
                     &OldMachineTerm::constant((-56i32) as u32),
                 ]
                 .map(MachineOperandView::Old),
@@ -4113,7 +4109,7 @@ mod tests {
                 MachineIntegerType::UInt32,
                 CompareRelation::LessEqual,
                 [
-                    &OldMachineTerm::Variable(Variable(7)),
+                    &OldMachineTerm::var(Variable(7)),
                     &OldMachineTerm::constant(1073741823),
                 ]
                 .map(MachineOperandView::Old),
@@ -4174,8 +4170,8 @@ mod tests {
                         format
                     },
                     op,
-                    left: Box::new(OldMachineTerm::Variable(Variable(7))),
-                    right: Box::new(OldMachineTerm::Variable(Variable(8))),
+                    left: Box::new(OldMachineTerm::var(Variable(7))),
+                    right: Box::new(OldMachineTerm::var(Variable(8))),
                 };
                 let fact = Proposition::condition_is(
                     StoredConditionTerm::written_machine_comparison(
@@ -4199,8 +4195,8 @@ mod tests {
         let mut labels = MemoryStateLabels::default();
         labels.source_name(Variable(7), "a".into());
         labels.source_name(Variable(8), "b".into());
-        let a = || Box::new(OldMachineTerm::Variable(Variable(7)));
-        let b = || Box::new(OldMachineTerm::Variable(Variable(8)));
+        let a = || Box::new(OldMachineTerm::var(Variable(7)));
+        let b = || Box::new(OldMachineTerm::var(Variable(8)));
         let product = binary_node!(
             Int32,
             Multiply,
@@ -4499,43 +4495,31 @@ mod tests {
     fn the_contract_result_local_prints_as_result() {
         let state = ExecutionState::new().with_local(
             crate::kernel::CONTRACT_RESULT,
-            ProgramValue::Int32(OldMachineTerm::Variable(Variable(7))),
+            ProgramValue::Int32(OldMachineTerm::var(Variable(7))),
         );
         let mut labels = MemoryStateLabels::with_state(ParameterBinding::default(), &state);
         assert_eq!(
-            source(
-                &equality(OldMachineTerm::Variable(Variable(7))),
-                &mut labels
-            ),
+            source(&equality(OldMachineTerm::var(Variable(7))), &mut labels),
             "result == 0"
         );
     }
 
     #[test]
     fn reassigned_parameters_do_not_rename_their_old_value_as_current() {
-        let entry = ExecutionState::new().with_local(
-            "i",
-            ProgramValue::Int32(OldMachineTerm::Variable(Variable(7))),
-        );
-        let current = entry.clone().with_local(
-            "i",
-            ProgramValue::Int32(OldMachineTerm::Variable(Variable(8))),
-        );
+        let entry = ExecutionState::new()
+            .with_local("i", ProgramValue::Int32(OldMachineTerm::var(Variable(7))));
+        let current = entry
+            .clone()
+            .with_local("i", ProgramValue::Int32(OldMachineTerm::var(Variable(8))));
         let (names, values) = crate::surface::diagnostics::local_naming_tables(&entry);
         let mut labels =
             MemoryStateLabels::with_state(ParameterBinding::new(&names, &values), &current);
         assert_eq!(
-            render(
-                &equality(OldMachineTerm::Variable(Variable(7))),
-                &mut labels
-            ),
+            render(&equality(OldMachineTerm::var(Variable(7))), &mut labels),
             Some("old(i) == 0".into())
         );
         assert_eq!(
-            render(
-                &equality(OldMachineTerm::Variable(Variable(8))),
-                &mut labels
-            ),
+            render(&equality(OldMachineTerm::var(Variable(8))), &mut labels),
             Some("i == 0".into())
         );
     }
@@ -4623,8 +4607,8 @@ fn binding_variable(binding: &crate::kernel::AlgebraicValue) -> Option<Variable>
                 AlgebraicTermNode::Variable(variable) => Some(variable),
                 _ => None,
             },
-            crate::kernel::arithmetic_c_value!(OldMachineTerm::Variable(variable)) => {
-                Some(*variable)
+            crate::kernel::arithmetic_c_value!(OldMachineTerm::RetainedVariable(variable)) => {
+                Some(*variable.variable())
             }
             _ => None,
         },

@@ -265,7 +265,7 @@ impl KernelTerm {
                     .argument_leaf
                     .get_or_init(|| {
                         Box::new(PureFunctionArgument::Value(ProgramValue::Bool(
-                            OldMachineTerm::Variable(*variable),
+                            OldMachineTerm::var(*variable),
                         )))
                     })
                     .as_ref(),

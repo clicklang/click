@@ -291,7 +291,7 @@ pub(crate) fn term_width(term: &OldMachineTerm) -> WidthResult {
         T::SharedLeaf(_) | T::PureApplicationCount(_) => Ok(Some(Bits64)),
         T::RetainedLiteral(leaf) => Ok(Some(CarrierWidth::of_machine_type(leaf.literal_bits().0))),
 
-        T::Variable(_) | T::IntegerAddress(_, _) => Ok(None),
+        T::RetainedVariable(_) | T::IntegerAddress(_, _) => Ok(None),
         crate::kernel::binary_bitvector32_term!(l, r) => {
             operands("32-bit operator", Bits32, &[l, r])
         }
@@ -434,7 +434,7 @@ pub(crate) fn root_width(term: &OldMachineTerm) -> Option<CarrierWidth> {
         T::SharedLeaf(_) | T::PureApplicationCount(_) => Bits64,
         T::RetainedLiteral(leaf) => CarrierWidth::of_machine_type(leaf.literal_bits().0),
 
-        T::Variable(_)
+        T::RetainedVariable(_)
         | T::IntegerAddress(_, _)
         | T::If { .. }
         | T::RangeFold { .. }

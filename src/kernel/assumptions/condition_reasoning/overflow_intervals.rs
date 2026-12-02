@@ -312,7 +312,7 @@ impl PureFactContext {
         let atoms = operands.map(|operand| {
             operand
                 .literal()
-                .or_else(|| operand.variable().copied().map(OldMachineTerm::Variable))
+                .or_else(|| operand.variable().copied().map(OldMachineTerm::var))
         });
         let operands = std::array::from_fn(|index| {
             atoms[index]
@@ -1895,8 +1895,8 @@ mod tests {
         assert_eq!(
             assumptions.decide_boolean_operand(
                 StoredConditionTerm::signed_multiply_overflows(
-                    OldMachineTerm::Variable(Variable(93_004)),
-                    OldMachineTerm::Variable(Variable(93_005)),
+                    OldMachineTerm::var(Variable(93_004)),
+                    OldMachineTerm::var(Variable(93_005)),
                 )
                 .producer_view()
             ),

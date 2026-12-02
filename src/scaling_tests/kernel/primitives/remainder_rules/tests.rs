@@ -7,8 +7,8 @@ use crate::kernel::binary_node;
 
 #[test]
 fn uint64_small_remainder_requires_the_strict_full_width_guard() {
-    let n = B::Variable(Variable(120));
-    let d = B::Variable(Variable(121));
+    let n = B::var(Variable(120));
+    let d = B::var(Variable(121));
     let input = B::uint64_remainder(n.clone(), d.clone());
     let guard = StoredConditionTerm::uint64_less_than(n.clone(), d.clone());
     for facts in [
@@ -33,10 +33,7 @@ fn uint64_small_remainder_requires_the_strict_full_width_guard() {
         let mut facts = HashMap::from([(guard.clone(), true)]);
         for i in 0..count {
             facts.insert(
-                StoredConditionTerm::int32_equal(
-                    B::Variable(Variable(2000 + i)),
-                    B::constant(i as u32),
-                ),
+                StoredConditionTerm::int32_equal(B::var(Variable(2000 + i)), B::constant(i as u32)),
                 true,
             );
         }
@@ -63,8 +60,8 @@ fn uint64_small_remainder_requires_the_strict_full_width_guard() {
 
 #[test]
 fn division_bound_lookup_ignores_unrelated_conditions() {
-    let n = B::Variable(Variable(100));
-    let d = B::Variable(Variable(101));
+    let n = B::var(Variable(100));
+    let d = B::var(Variable(101));
     let goal = StoredConditionTerm::signed_less_equal(
         binary_node!(UInt32, Divide, Box::new(n), Box::new(d)),
         B::constant(65535),
@@ -80,10 +77,7 @@ fn division_bound_lookup_ignores_unrelated_conditions() {
             .collect();
         for i in 0..count {
             facts.insert(
-                StoredConditionTerm::int32_equal(
-                    B::Variable(Variable(1000 + i)),
-                    B::constant(i as u32),
-                ),
+                StoredConditionTerm::int32_equal(B::var(Variable(1000 + i)), B::constant(i as u32)),
                 true,
             );
         }
@@ -103,22 +97,17 @@ fn division_bound_lookup_ignores_unrelated_conditions() {
 fn division_bound_work_scales_with_its_selected_expression() {
     let mut measured = Vec::new();
     for count in [16, 32, 64, 128] {
-        let mut n = B::Variable(Variable(100));
+        let mut n = B::var(Variable(100));
         for i in 0..count {
             n = binary_node!(
                 Int32,
                 Add,
                 Box::new(n),
-                Box::new(B::Variable(Variable(1000 + i)))
+                Box::new(B::var(Variable(1000 + i)))
             );
         }
         let goal = StoredConditionTerm::signed_less_equal(
-            binary_node!(
-                UInt32,
-                Divide,
-                Box::new(n),
-                Box::new(B::Variable(Variable(101)))
-            ),
+            binary_node!(UInt32, Divide, Box::new(n), Box::new(B::var(Variable(101)))),
             B::constant(65535),
         );
         let facts: HashMap<_, _> = goal
@@ -142,7 +131,7 @@ fn division_bound_work_scales_with_its_selected_expression() {
 
 #[test]
 fn remainder_guard_lookup_ignores_unrelated_conditions() {
-    let n = B::Variable(Variable(100));
+    let n = B::var(Variable(100));
     let input = B::remainder(B::subtract(n.clone(), B::constant(4)), B::constant(4));
     let guard = StoredConditionTerm::signed_less_equal(B::constant(4), n.clone());
     let mut measured = Vec::new();
@@ -150,10 +139,7 @@ fn remainder_guard_lookup_ignores_unrelated_conditions() {
         let mut facts = HashMap::from([(guard.clone(), true)]);
         for i in 0..count {
             facts.insert(
-                StoredConditionTerm::int32_equal(
-                    B::Variable(Variable(1000 + i)),
-                    B::constant(i as u32),
-                ),
+                StoredConditionTerm::int32_equal(B::var(Variable(1000 + i)), B::constant(i as u32)),
                 true,
             );
         }

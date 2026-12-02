@@ -92,7 +92,9 @@ impl WordToken<'_> {
     // the written word order. Their relative order comes from the leaf cmp.
     fn rank(&self) -> u8 {
         match self {
-            Self::Leaf(OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_)) => 0,
+            Self::Leaf(
+                OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_),
+            ) => 0,
             Self::Binary(..) => 1,
             Self::Unary(..) => 2,
             Self::Leaf(_) => 3,
@@ -174,7 +176,7 @@ mod tests {
             binary(
                 Multiply,
                 Int32,
-                Word::Variable(Variable(99171)),
+                Word::var(Variable(99171)),
                 Word::constant(3),
             )
         };

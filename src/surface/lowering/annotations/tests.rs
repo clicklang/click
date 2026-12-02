@@ -151,9 +151,9 @@ fn integer_binder_contexts_share_unrelated_machine_bindings() {
                 .map(|index| {
                     (
                         format!("unrelated{index}"),
-                        SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(
-                            Variable(index),
-                        ))),
+                        SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(Variable(
+                            index,
+                        )))),
                     )
                 })
                 .collect(),

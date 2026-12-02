@@ -204,7 +204,7 @@ fn sequence_substitution_and_collection_keep_shared_producers() {
     let native = Term::Sequence(SequenceTerm {
         element_type: Some(ProgramType::UInt32),
         node: std::sync::Arc::new(SequenceTermNode::Literal(
-            vec![ProgramValue::UInt32(OldMachineTerm::Variable(variable))].into(),
+            vec![ProgramValue::UInt32(OldMachineTerm::var(variable))].into(),
         )),
     });
     assert_eq!(

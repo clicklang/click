@@ -1156,10 +1156,12 @@ impl KernelTerm {
     /// Reuse the existing root-owned compatibility slot; cloning or retaining
     /// the stored value never requests this reading.
     pub(crate) fn program_value_native_compat(&self) -> Option<&ProgramValue> {
-        if matches!(
-            self.node(),
-            KernelTermNode::ThreadHandle(_) | KernelTermNode::MachineLiteral(_)
-        ) {
+        if self.is_machine_variable()
+            || matches!(
+                self.node(),
+                KernelTermNode::ThreadHandle(_) | KernelTermNode::MachineLiteral(_)
+            )
+        {
             // An output word retains this root. Its owner provides the cache.
             return None;
         }
@@ -2115,7 +2117,8 @@ impl KernelTermImport {
                     {
                         KernelTerm::boolean_literal(bits != 0)
                     }
-                    OldMachineTerm::Variable(variable) => {
+                    OldMachineTerm::RetainedVariable(variable) => {
+                        let variable = variable.variable();
                         KernelTerm::variable(KernelType::Program(ProgramType::Bool), *variable)
                     }
                     OldMachineTerm::BoolCast {
@@ -2925,15 +2928,6 @@ impl KernelTermExport {
         // Reading it does not invoke an expression-tree exporter.
         if let KernelTermNode::Variable(variable) = term.node() {
             match term.ty() {
-                KernelType::Program(ty) => {
-                    if let Some(format) = MachineIntegerType::from_program_type(*ty) {
-                        crate::instrumentation::record_deterministic_work(1);
-                        return Ok(PureFunctionArgument::Value(machine::wrap_exact(
-                            format,
-                            OldMachineTerm::Variable(*variable),
-                        )));
-                    }
-                }
                 KernelType::Algebraic(ty) => {
                     crate::instrumentation::record_deterministic_work(1);
                     return Ok(PureFunctionArgument::Algebraic(AlgebraicTerm {

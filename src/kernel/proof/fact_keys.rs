@@ -1558,7 +1558,7 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
                     }
                     V::Shared(_) => {
                         let term = if let Some(variable) = view.variable() {
-                            OldMachineTerm::Variable(*variable)
+                            OldMachineTerm::var(*variable)
                         } else {
                             view.literal()?
                         };
@@ -2707,7 +2707,7 @@ fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
     if !ALLOW_LOADS
         && !bindings.state_aware
         && (matches!(term, OldMachineTerm::MemoryLoad(..))
-            || matches!(term, OldMachineTerm::Variable(variable) if crate::kernel::is_load_variable(variable)))
+            || matches!(term, OldMachineTerm::RetainedVariable(variable) if crate::kernel::is_load_variable(variable.variable())))
     {
         return None;
     }
@@ -2768,7 +2768,8 @@ fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
         {
             AlphaBitvectorKey::UInt64Constant(constant_u64(*value))
         }
-        OldMachineTerm::Variable(variable) => {
+        OldMachineTerm::RetainedVariable(variable) => {
+            let variable = variable.variable();
             if let Some(ordinal) = bindings.bitvector.get(variable) {
                 AlphaBitvectorKey::Variable(AlphaVariableKey::Bound(*ordinal))
             } else {
@@ -3555,7 +3556,7 @@ mod proposition_identity_tests {
                 OldMachineTerm::ClickFunctionApplication {
                     name: "count".to_string(),
                     arguments: vec![crate::kernel::PureFunctionArgument::Value(
-                        ProgramValue::Int32(OldMachineTerm::Variable(Variable(bound))),
+                        ProgramValue::Int32(OldMachineTerm::var(Variable(bound))),
                     )],
                 },
                 OldMachineTerm::constant(1),
@@ -3740,7 +3741,7 @@ mod proposition_identity_tests {
             &forall(
                 8,
                 equal(
-                    OldMachineTerm::Variable(Variable(8)),
+                    OldMachineTerm::var(Variable(8)),
                     OldMachineTerm::constant(4)
                 )
             ),

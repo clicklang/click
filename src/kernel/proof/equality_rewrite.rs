@@ -895,7 +895,7 @@ fn rewrite_through_loaded_address_base(
             kind,
         );
         let variable = match load {
-            OldMachineTerm::Variable(variable) => variable,
+            OldMachineTerm::RetainedVariable(variable) => *variable.variable(),
             load @ OldMachineTerm::MemoryLoad(_, _, _) => {
                 crate::kernel::load_variable_for_term(&load)?.0
             }
@@ -1118,7 +1118,7 @@ fn rewrite_term(
     // matching, checked 32-to-64-bit cast of the cited constant; the
     // replacement keeps that cast, including its signedness. Never
     // identify a full-width literal by truncating it to 32 bits.
-    if from.written_word32_bits().is_some() {
+    if let Some(_) = from.written_word32_bits() {
         let casts: &[fn(OldMachineTerm) -> OldMachineTerm] = match term {
             literal_word
                 if let Some((crate::kernel::MachineIntegerType::Int64, _)) =
@@ -1258,7 +1258,7 @@ fn rewrite_term(
                 class.class(),
             )
         }
-        OldMachineTerm::Variable(_) => rewrite_through_load_variable(term, &|pointer| {
+        OldMachineTerm::RetainedVariable(_) => rewrite_through_load_variable(term, &|pointer| {
             pointer.with_offset(rewrite_offset(&pointer.offset, from, to))
         })
         .unwrap_or_else(|| term.clone()),
@@ -1851,7 +1851,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                         class.class(),
                     )
                 }
-                OldMachineTerm::Variable(_) => {
+                OldMachineTerm::RetainedVariable(_) => {
                     rewrite_through_load_variable(term, &rewrite_pointer)
                         .unwrap_or_else(|| term.clone())
                 }
@@ -2186,8 +2186,10 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 OldMachineTerm::MemoryLoad(_, pointer, _) => {
                     rewrite_read_address(term, rewrite_pointer(pointer))
                 }
-                OldMachineTerm::Variable(_) => rewrite_through_load_variable(term, rewrite_pointer)
-                    .unwrap_or_else(|| term.clone()),
+                OldMachineTerm::RetainedVariable(_) => {
+                    rewrite_through_load_variable(term, rewrite_pointer)
+                        .unwrap_or_else(|| term.clone())
+                }
                 binary_term!(Bits32 @ format32, Add, left_term, right_term) => {
                     let (left, right) = binary(left_term, right_term);
                     binary_node!(@ *format32, Add, left, right)
@@ -3447,7 +3449,8 @@ mod tests {
                 [&OldMachineTerm::signed_byte(operand.clone()), &literal],
             );
             let byte = match &operand {
-                OldMachineTerm::Variable(var) => {
+                OldMachineTerm::RetainedVariable(var) => {
+                    let var = var.variable();
                     KernelTerm::variable(KernelType::Program(ProgramType::UInt8), *var)
                 }
                 read => KernelTermImport::default().machine(MachineIntegerType::UInt8, read),

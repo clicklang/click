@@ -359,7 +359,7 @@ pub(in crate::surface) fn evaluate_bitvector_constant(term: &OldMachineTerm) -> 
         }
         OldMachineTerm::FloatArithmetic(_) => None,
 
-        OldMachineTerm::Variable(_)
+        OldMachineTerm::RetainedVariable(_)
         | crate::kernel::binary_wide_term!(..)
         | crate::kernel::unary_wide_term!(..)
         | OldMachineTerm::RangeFold { .. }
@@ -450,7 +450,7 @@ pub(in crate::surface) fn evaluate_bitvector_constant(term: &OldMachineTerm) -> 
 pub(in crate::surface) fn normalize_bitvector(term: &OldMachineTerm) -> OldMachineTerm {
     match term {
         OldMachineTerm::SharedLeaf(_) => term.clone(),
-        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => term.clone(),
+        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => term.clone(),
         OldMachineTerm::IntegerToMachine { .. } => term.clone(),
         OldMachineTerm::BoolCast { value, .. } => {
             match normalize_condition_without_assumptions(value) {
@@ -721,7 +721,7 @@ mod tests {
         use OldMachineTerm as Old;
 
         let _session = crate::kernel::VerificationSession::enter();
-        let word = Old::Variable(Variable(982817));
+        let word = Old::var(Variable(982817));
         let widened = Old::legacy_cast(Cast::UInt64From32, Box::new(word.clone()));
         for (spelling, from, to, operand, expected) in [
             (
@@ -852,7 +852,7 @@ mod tests {
             ComparisonOperator, FloatClassification, FloatCondition, KernelTerm, KernelType,
             OverflowOperation,
         };
-        let word = || Box::new(OldMachineTerm::Variable(Variable(982813)));
+        let word = || Box::new(OldMachineTerm::var(Variable(982813)));
         let format = MachineIntegerType::Int32;
         let variable =
             KernelTerm::variable(KernelType::Program(format.program_type()), Variable(982813));
@@ -895,7 +895,7 @@ mod tests {
         use MachineIntegerType as Ty;
 
         let _session = crate::kernel::VerificationSession::enter();
-        let word = OldMachineTerm::Variable(Variable(982815));
+        let word = OldMachineTerm::var(Variable(982815));
         let add = |left, right| binary_node!(Int32, Add, Box::new(left), Box::new(right));
         let cases = [
             (
@@ -1057,7 +1057,7 @@ mod tests {
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 1.8s in the parallel gate"]
     fn equality_rewrite_search_observes_the_deadline() {
-        let variable = |index: u64| OldMachineTerm::Variable(Variable(93_400 + index));
+        let variable = |index: u64| OldMachineTerm::var(Variable(93_400 + index));
         let count = 6;
         let sum = (1..count).fold(variable(0), |sum, index| {
             OldMachineTerm::add(sum, variable(index))
@@ -1157,7 +1157,7 @@ mod tests {
                 raw_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    &OldMachineTerm::Variable(load),
+                    &OldMachineTerm::var(load),
                     &OldMachineTerm::constant(17),
                 ),
                 true,
@@ -1177,7 +1177,7 @@ mod tests {
                 panic!("the rewrite keeps the comparison: {rewritten:?}");
             };
             assert_eq!(right, &OldMachineTerm::constant(17));
-            assert_ne!(left, &OldMachineTerm::Variable(load));
+            assert_ne!(left, &OldMachineTerm::var(load));
             assert_eq!(
                 crate::kernel::read_over_write_value(left),
                 Some(OldMachineTerm::constant(stored))
@@ -1194,7 +1194,7 @@ mod tests {
         );
         let target = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(92)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(92)), 4),
         );
         let field_load = |base: &Address, displacement| {
             crate::kernel::OldMachineTerm::read_named(
@@ -1266,8 +1266,8 @@ mod tests {
 
     #[test]
     fn rewrite_uses_pointer_offset_equalities_inside_pointer_goals() {
-        let left = AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(41)), 4);
-        let right = AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(42)), 4);
+        let left = AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(41)), 4);
+        let right = AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(42)), 4);
         let equality = Proposition::condition_is(
             OldConditionTerm::AddressOffsetEqual(Box::new(left.clone()), Box::new(right.clone())),
             true,
@@ -1293,9 +1293,9 @@ mod tests {
     #[test]
     fn rewrite_substitutes_index_and_base_equalities_inside_load_addresses() {
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
-        let data = OldMachineTerm::Variable(Variable(51));
-        let alias = OldMachineTerm::Variable(Variable(52));
-        let index = OldMachineTerm::Variable(Variable(53));
+        let data = OldMachineTerm::var(Variable(51));
+        let alias = OldMachineTerm::var(Variable(52));
+        let index = OldMachineTerm::var(Variable(53));
         let pointer = |offset| Address::new(AddressBase::ExternalArgument, offset);
         let load = |offset| {
             crate::kernel::OldMachineTerm::read_named(
@@ -1343,14 +1343,14 @@ mod tests {
 
     #[test]
     fn rewrite_substitutes_length_and_base_equalities_inside_memory_resources() {
-        let source = OldMachineTerm::Variable(Variable(61));
-        let target = OldMachineTerm::Variable(Variable(62));
-        let source_len = OldMachineTerm::Variable(Variable(63));
-        let target_len = OldMachineTerm::Variable(Variable(64));
+        let source = OldMachineTerm::var(Variable(61));
+        let target = OldMachineTerm::var(Variable(62));
+        let source_len = OldMachineTerm::var(Variable(63));
+        let target_len = OldMachineTerm::var(Variable(64));
         let fixed = Resource::Memory(MemoryRange::new(
             Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(65)), 4),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(65)), 4),
             ),
             OldMachineTerm::constant(0),
             OldMachineTerm::constant(4),
@@ -1440,8 +1440,8 @@ mod tests {
 
     #[test]
     fn integer_range_fold_rewrite_changes_only_int32_endpoints() {
-        let from = OldMachineTerm::Variable(Variable(71));
-        let to = OldMachineTerm::Variable(Variable(72));
+        let from = OldMachineTerm::var(Variable(71));
+        let to = OldMachineTerm::var(Variable(72));
         let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block("fold", 4));
         let body = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
             MachineIntegerType::Int32,
@@ -1503,8 +1503,8 @@ mod tests {
 
     #[test]
     fn integer_range_fold_rewrite_rejects_missing_or_integer_bound_equalities() {
-        let from = OldMachineTerm::Variable(Variable(81));
-        let to = OldMachineTerm::Variable(Variable(82));
+        let from = OldMachineTerm::var(Variable(81));
+        let to = OldMachineTerm::var(Variable(82));
         let fold = IntegerTerm::range_fold(
             IntegerRangeFoldIndex::Integer {
                 start: IntegerTerm::constant_i64(0).into(),

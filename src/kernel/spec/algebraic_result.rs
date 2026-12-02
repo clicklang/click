@@ -202,7 +202,7 @@ mod storage_tests {
             arguments: vec![PureFunctionArgument::SharedMachine(
                 SharedMachineIntegerTerm::intern(
                     MachineIntegerType::UInt32,
-                    OldMachineTerm::Variable(Variable(1012151)),
+                    OldMachineTerm::var(Variable(1012151)),
                 ),
             )],
         };

@@ -6848,8 +6848,8 @@ mod tests {
 
     #[test]
     fn inconsistent_context_is_not_sibling_path_evidence() {
-        let left = OldMachineTerm::Variable(Variable(1));
-        let right = OldMachineTerm::Variable(Variable(2));
+        let left = OldMachineTerm::var(Variable(1));
+        let right = OldMachineTerm::var(Variable(2));
         let assumptions = PureFactContext::new()
             .assume_proposition(Proposition::condition_is(
                 raw_machine_comparison(
@@ -6894,7 +6894,7 @@ mod tests {
             raw_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                &OldMachineTerm::Variable(Variable(2)),
+                &OldMachineTerm::var(Variable(2)),
                 &OldMachineTerm::constant(10),
             ),
             true,
@@ -6910,7 +6910,7 @@ mod tests {
         let condition = raw_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            &OldMachineTerm::Variable(Variable(1)),
+            &OldMachineTerm::var(Variable(1)),
             &OldMachineTerm::constant(10),
         );
         let assumptions = PureFactContext::new()

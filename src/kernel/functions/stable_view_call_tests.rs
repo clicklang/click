@@ -2761,7 +2761,7 @@ fn candidate_symbolic_token_population_consume_plans_beside_a_lent_view() {
         .with_resource_context(base.resources().clone().unchecked_with_fact(unit.clone()));
     let arguments = vec![
         ProgramValue::pointer(pointer.clone()),
-        ProgramValue::Int32(OldMachineTerm::Variable(Variable(4242))),
+        ProgramValue::Int32(OldMachineTerm::var(Variable(4242))),
     ];
     let assumptions = nonnegative_quantity(Variable(4242));
     let callee = bind_program_function_arguments(&caller, &function, &arguments)

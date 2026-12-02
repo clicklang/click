@@ -84,7 +84,7 @@ pub(crate) enum WrittenWordSlot {
     Produced(StoredMachineTerm),
     Call(WrittenWordCall),
     MixedCall(Box<OldMachineTerm>),
-    Variable(Variable, OnceLock<OldMachineTerm>),
+    Variable(RetainedMachineVariable, OnceLock<OldMachineTerm>),
     SharedLeaf(SharedMachineLeaf, OnceLock<OldMachineTerm>),
     Count(SharedPureApplication, OnceLock<OldMachineTerm>),
     Read(WrittenMachineRead, OnceLock<OldMachineTerm>),
@@ -113,7 +113,7 @@ impl From<StoredMachineTerm> for WrittenWordSlot {
 impl From<OldMachineTerm> for WrittenWordSlot {
     fn from(word: OldMachineTerm) -> Self {
         match word {
-            OldMachineTerm::Variable(variable) => Self::Variable(variable, OnceLock::new()),
+            OldMachineTerm::RetainedVariable(variable) => Self::Variable(variable, OnceLock::new()),
             OldMachineTerm::RetainedLiteral(leaf) | OldMachineTerm::SharedLeaf(leaf) => {
                 Self::SharedLeaf(leaf, OnceLock::new())
             }
@@ -167,13 +167,15 @@ impl WrittenWordSlot {
         match self {
             Self::Produced(producer) => (Some(producer.format()), producer.operand_view()),
             Self::SharedLeaf(leaf, _) => leaf.word_argument(),
+            // A bare variable has a declaration, but the word slot supplies no format.
+            Self::Variable(variable, _) => (None, MachineOperandView::Shared(variable.root())),
             _ => MachineOperandView::from(self.written()).word_argument(),
         }
     }
 
     pub(in crate::kernel) fn written_leaf(&self) -> Option<WrittenMachineLeaf> {
         match self {
-            Self::Variable(variable, _) => Some(WrittenMachineLeaf::Variable(*variable)),
+            Self::Variable(variable, _) => Some(WrittenMachineLeaf::Variable(*variable.variable())),
             Self::SharedLeaf(leaf, _) => Some(leaf.written()),
             Self::Produced(producer) => producer.operand_view().written_leaf(),
             _ => None,
@@ -220,7 +222,7 @@ impl WrittenWordSlot {
                 word.get_or_init(|| OldMachineTerm::PureApplicationCount(call.clone()))
             }
             Self::Variable(variable, word) => {
-                word.get_or_init(|| OldMachineTerm::Variable(*variable))
+                word.get_or_init(|| OldMachineTerm::RetainedVariable(variable.clone()))
             }
             Self::Read(read, word) => word.get_or_init(|| read.clone().into_word()),
             Self::Address(address, class, word) => {
@@ -366,7 +368,7 @@ mod tests {
                                     Box::new(address.clone()),
                                     AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
                                 )),
-                                else_term: Box::new(OldMachineTerm::Variable(binder)),
+                                else_term: Box::new(OldMachineTerm::var(binder)),
                             }),
                         },
                     }],
@@ -486,7 +488,7 @@ mod tests {
             let arguments = [first, second].map(|format| OldMachineTerm::Binary {
                 op: MachineBinaryOp::Subtract,
                 format,
-                left: Box::new(OldMachineTerm::Variable(Variable(997552))),
+                left: Box::new(OldMachineTerm::var(Variable(997552))),
                 right: Box::new(OldMachineTerm::literal_word(
                     MachineIntegerType::UInt8,
                     0x101,
@@ -602,7 +604,7 @@ mod tests {
             name: name.into(),
             arguments,
         };
-        let g = call("g", vec![OldMachineTerm::Variable(x)]);
+        let g = call("g", vec![OldMachineTerm::var(x)]);
         let choice = OldMachineTerm::If {
             condition: StoredConditionTerm::variable(guard),
             then_term: Box::new(OldMachineTerm::var(x)),
@@ -682,7 +684,7 @@ mod tests {
         assert_eq!((yes.variable(), no.variable()), (Some(&x), Some(&y)));
         assert_eq!(slots.argument(2).unwrap().0, None);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        let written = call("f", vec![g, choice, OldMachineTerm::Variable(y)]);
+        let written = call("f", vec![g, choice, OldMachineTerm::var(y)]);
         assert_eq!(stored.storage_key(), &ScalarStorageKey::native(&written));
         assert_eq!(stored.old_form(), &written);
     }
@@ -721,7 +723,7 @@ mod tests {
         let make_call = |format, bits, id| OldMachineTerm::PureFunctionApplication {
             name: "unsized_atoms".into(),
             arguments: vec![
-                OldMachineTerm::Variable(Variable(997531)),
+                OldMachineTerm::var(Variable(997531)),
                 OldMachineTerm::literal_word(format, bits),
                 KernelTerm::thread_handle(ThreadHandleId(id))
                     .retained_machine_leaf()

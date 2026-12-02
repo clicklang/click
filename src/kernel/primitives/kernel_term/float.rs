@@ -118,7 +118,7 @@ impl<'a> FloatOperandView<'a> {
             return Some(*variable);
         }
         match self.written_input()? {
-            OldMachineTerm::Variable(variable) => Some(*variable),
+            OldMachineTerm::RetainedVariable(variable) => Some(*variable.variable()),
             _ => None,
         }
     }
@@ -350,7 +350,7 @@ impl KernelTerm {
                     }
                     KernelTermNode::ImportedScalar(input) => format.value(input.value().clone()),
                     KernelTermNode::Variable(variable) => {
-                        format.value(OldMachineTerm::Variable(*variable))
+                        format.value(OldMachineTerm::var(*variable))
                     }
                     KernelTermNode::FloatRead(read) => {
                         let (point, address) = read.parts();

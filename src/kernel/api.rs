@@ -2061,85 +2061,86 @@ fn abstract_execution_state_for_join_across_with_policy(
                 .iter()
                 .all(|sibling| sibling.locals.get(name) == Some(value)),
         };
-        let abstract_value = if stable {
-            value.clone()
-        } else {
-            match program_type {
-                ProgramType::Void => continue,
-                // A `Bool` the arms disagree on is a fresh `Bool` binder.
-                ProgramType::Bool => {
-                    ProgramValue::bool_variable(join_variable(&mut variables, &mut budget)?)
+        let abstract_value =
+            if stable {
+                value.clone()
+            } else {
+                match program_type {
+                    ProgramType::Void => continue,
+                    // A `Bool` the arms disagree on is a fresh `Bool` binder.
+                    ProgramType::Bool => {
+                        ProgramValue::bool_variable(join_variable(&mut variables, &mut budget)?)
+                    }
+                    ProgramType::Int8 => int8(OldMachineTerm::var(join_variable(
+                        &mut variables,
+                        &mut budget,
+                    )?)),
+                    ProgramType::Int16 => int16(OldMachineTerm::var(join_variable(
+                        &mut variables,
+                        &mut budget,
+                    )?)),
+                    ProgramType::Int32 => int32(OldMachineTerm::var(join_variable(
+                        &mut variables,
+                        &mut budget,
+                    )?)),
+                    ProgramType::Int64 => ProgramValue::Int64(OldMachineTerm::var(join_variable(
+                        &mut variables,
+                        &mut budget,
+                    )?)),
+                    ProgramType::UInt32 => uint32(OldMachineTerm::var(join_variable(
+                        &mut variables,
+                        &mut budget,
+                    )?)),
+                    ProgramType::UInt8 => uint8(OldMachineTerm::var(join_variable(
+                        &mut variables,
+                        &mut budget,
+                    )?)),
+                    ProgramType::UInt16 => uint16(OldMachineTerm::var(join_variable(
+                        &mut variables,
+                        &mut budget,
+                    )?)),
+                    ProgramType::UInt64 => ProgramValue::UInt64(OldMachineTerm::var(
+                        join_variable(&mut variables, &mut budget)?,
+                    )),
+                    ProgramType::Float32 => ProgramValue::Float32(OldMachineTerm::var(
+                        join_variable(&mut variables, &mut budget)?,
+                    )),
+                    ProgramType::Float64 => ProgramValue::Float64(OldMachineTerm::var(
+                        join_variable(&mut variables, &mut budget)?,
+                    )),
+                    ProgramType::FunctionPointer(_) => ProgramValue::typed_pointer(
+                        Address::symbolic_function(join_variable(&mut variables, &mut budget)?),
+                        *program_type,
+                    ),
+                    ProgramType::Int8Array(_) => {
+                        unreachable!("array objects use LocalBinding::ArrayObject")
+                    }
+                    ProgramType::Int32Array(_)
+                    | ProgramType::UInt8Array(_)
+                    | ProgramType::Int16Array(_)
+                    | ProgramType::UInt16Array(_)
+                    | ProgramType::UInt32Array(_)
+                    | ProgramType::Int128Array(_)
+                    | ProgramType::Int64Array(_)
+                    | ProgramType::UInt128Array(_)
+                    | ProgramType::UInt64Array(_)
+                    | ProgramType::Float32Array(_)
+                    | ProgramType::Float64Array(_) => {
+                        unreachable!("array objects use LocalBinding::ArrayObject")
+                    }
+                    // A slice the arms disagree on is a fresh slice binder, its
+                    // data pointer and count named by one variable.
+                    ProgramType::SlicePointer(_) => crate::kernel::symbolic_call_result(
+                        *program_type,
+                        join_variable(&mut variables, &mut budget)?,
+                    ),
+                    _ => ProgramValue::typed_pointer(
+                        Address::symbolic(join_variable(&mut variables, &mut budget)?),
+                        *program_type,
+                    ),
                 }
-                ProgramType::Int8 => int8(OldMachineTerm::Variable(join_variable(
-                    &mut variables,
-                    &mut budget,
-                )?)),
-                ProgramType::Int16 => int16(OldMachineTerm::Variable(join_variable(
-                    &mut variables,
-                    &mut budget,
-                )?)),
-                ProgramType::Int32 => int32(OldMachineTerm::Variable(join_variable(
-                    &mut variables,
-                    &mut budget,
-                )?)),
-                ProgramType::Int64 => ProgramValue::Int64(OldMachineTerm::Variable(join_variable(
-                    &mut variables,
-                    &mut budget,
-                )?)),
-                ProgramType::UInt32 => uint32(OldMachineTerm::Variable(join_variable(
-                    &mut variables,
-                    &mut budget,
-                )?)),
-                ProgramType::UInt8 => uint8(OldMachineTerm::Variable(join_variable(
-                    &mut variables,
-                    &mut budget,
-                )?)),
-                ProgramType::UInt16 => uint16(OldMachineTerm::Variable(join_variable(
-                    &mut variables,
-                    &mut budget,
-                )?)),
-                ProgramType::UInt64 => ProgramValue::UInt64(OldMachineTerm::Variable(
-                    join_variable(&mut variables, &mut budget)?,
-                )),
-                ProgramType::Float32 => ProgramValue::Float32(OldMachineTerm::Variable(
-                    join_variable(&mut variables, &mut budget)?,
-                )),
-                ProgramType::Float64 => ProgramValue::Float64(OldMachineTerm::Variable(
-                    join_variable(&mut variables, &mut budget)?,
-                )),
-                ProgramType::FunctionPointer(_) => ProgramValue::typed_pointer(
-                    Address::symbolic_function(join_variable(&mut variables, &mut budget)?),
-                    *program_type,
-                ),
-                ProgramType::Int8Array(_) => {
-                    unreachable!("array objects use LocalBinding::ArrayObject")
-                }
-                ProgramType::Int32Array(_)
-                | ProgramType::UInt8Array(_)
-                | ProgramType::Int16Array(_)
-                | ProgramType::UInt16Array(_)
-                | ProgramType::UInt32Array(_)
-                | ProgramType::Int128Array(_)
-                | ProgramType::Int64Array(_)
-                | ProgramType::UInt128Array(_)
-                | ProgramType::UInt64Array(_)
-                | ProgramType::Float32Array(_)
-                | ProgramType::Float64Array(_) => {
-                    unreachable!("array objects use LocalBinding::ArrayObject")
-                }
-                // A slice the arms disagree on is a fresh slice binder, its
-                // data pointer and count named by one variable.
-                ProgramType::SlicePointer(_) => crate::kernel::symbolic_call_result(
-                    *program_type,
-                    join_variable(&mut variables, &mut budget)?,
-                ),
-                _ => ProgramValue::typed_pointer(
-                    Address::symbolic(join_variable(&mut variables, &mut budget)?),
-                    *program_type,
-                ),
-            }
-            .into()
-        };
+                .into()
+            };
         preserved_blocks.insert(slot.base.clone());
         abstract_objects.push((name.clone(), abstract_value, *program_type));
     }
@@ -4984,7 +4985,7 @@ fn guided_byte_read_index(
     index
         .variable()
         .copied()
-        .map(OldMachineTerm::Variable)
+        .map(OldMachineTerm::var)
         .or_else(|| index.uint64_constant().map(OldMachineTerm::uint64_constant))
 }
 
@@ -8520,7 +8521,7 @@ fn rewrite_int32_term_by_exact_equality(
         | OldMachineTerm::PureApplicationCount(_)
         | OldMachineTerm::AlgebraicMatch { .. } => term.clone(),
         OldMachineTerm::RetainedLiteral(_)
-        | OldMachineTerm::Variable(_)
+        | OldMachineTerm::RetainedVariable(_)
         | OldMachineTerm::MemoryLoad(_, _, _)
         | OldMachineTerm::IntegerAddress(_, _)
         | cast_term!(Int64From32, _)

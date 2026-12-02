@@ -20,7 +20,7 @@ fn graph_work<R>(operation: impl FnOnce() -> R) -> (R, usize) {
 }
 
 fn variable(id: u64) -> OldMachineTerm {
-    OldMachineTerm::Variable(Variable(91_000 + id))
+    OldMachineTerm::var(Variable(91_000 + id))
 }
 
 fn constant(value: i32) -> OldMachineTerm {

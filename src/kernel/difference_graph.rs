@@ -446,7 +446,7 @@ impl DifferenceGraph {
         for (domain, (node, _)) in targets {
             charge();
             let node = node.expect("checked above");
-            if let Some(atom) = new.variable().copied().map(OldMachineTerm::Variable) {
+            if let Some(atom) = new.variable().copied().map(OldMachineTerm::var) {
                 let root = self.index_operand_node(domain, &atom, node);
                 self.nodes.insert(domain, &atom, root, node);
             } else if let V::Old(term) = new {
@@ -938,7 +938,7 @@ impl DifferenceGraph {
         if matches!(term, V::Shared(_))
             && let Some(atom) = term
                 .literal()
-                .or_else(|| term.variable().copied().map(OldMachineTerm::Variable))
+                .or_else(|| term.variable().copied().map(OldMachineTerm::var))
         {
             return self.affine_view(domain, V::Old(&atom));
         }

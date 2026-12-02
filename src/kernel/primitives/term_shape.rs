@@ -71,7 +71,7 @@ impl OldMachineTerm {
             Self::FloatArithmetic(operation) => operation.binary_spelling(),
 
             OldMachineTerm::RetainedLiteral(_)
-            | Self::Variable(_)
+            | Self::RetainedVariable(_)
             | Self::If { .. }
             | Self::RangeFold { .. }
             | Self::PureFunctionApplication { .. }
@@ -113,7 +113,7 @@ impl OldMachineTerm {
             Self::FloatArithmetic(operation) => operation.unary_spelling(),
 
             OldMachineTerm::RetainedLiteral(_)
-            | Self::Variable(_)
+            | Self::RetainedVariable(_)
             | Self::If { .. }
             | Self::RangeFold { .. }
             | Self::PureFunctionApplication { .. }

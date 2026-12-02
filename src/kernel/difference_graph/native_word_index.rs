@@ -70,7 +70,7 @@ fn fingerprint(word: &impl Hash) -> u64 {
 fn typed_and_written_variables_share_one_lookup_in_each_branch() {
     use crate::kernel::{MachineIntegerType, Variable};
     let variable = Variable(9179);
-    let word = OldMachineTerm::Variable(variable);
+    let word = OldMachineTerm::var(variable);
     for [first, second] in [
         [MachineIntegerType::Int32, MachineIntegerType::UInt32],
         [MachineIntegerType::UInt32, MachineIntegerType::Int32],
@@ -95,7 +95,7 @@ fn a_fingerprint_match_still_checks_the_written_operand() {
     let word = |operation| OldMachineTerm::Binary {
         op: operation,
         format: MachineIntegerType::Int32,
-        left: Box::new(OldMachineTerm::Variable(Variable(9167))),
+        left: Box::new(OldMachineTerm::var(Variable(9167))),
         right: Box::new(OldMachineTerm::constant(3)),
     };
     let sum = word(MachineBinaryOp::Add);

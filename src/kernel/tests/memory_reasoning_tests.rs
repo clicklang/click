@@ -2900,9 +2900,9 @@ fn range_fold_simplifies_empty_and_one_step_ranges() {
     // opaque, because a start of `i32::MAX` makes the signed range empty.
     assert!(matches!(
         crate::kernel::KernelFold::checked_machine_word(
-            OldMachineTerm::Variable(Variable(96)),
+            OldMachineTerm::var(Variable(96)),
             OldMachineTerm::add(
-                OldMachineTerm::Variable(Variable(96)),
+                OldMachineTerm::var(Variable(96)),
                 OldMachineTerm::constant(1)
             ),
             OldMachineTerm::constant(7),
@@ -6443,7 +6443,7 @@ fn memory_resolution_requires_the_loaded_cell_width() {
         2,
     );
     assert_eq!(
-        assumptions.resolve_memory_load_term(&OldMachineTerm::Variable(narrow)),
+        assumptions.resolve_memory_load_term(&OldMachineTerm::var(narrow)),
         Some(OldMachineTerm::narrow_constant(
             MachineIntegerType::UInt16,
             7
@@ -6458,7 +6458,7 @@ fn memory_resolution_requires_the_loaded_cell_width() {
         4,
     );
     assert_eq!(
-        assumptions.resolve_memory_load_term(&OldMachineTerm::Variable(wide)),
+        assumptions.resolve_memory_load_term(&OldMachineTerm::var(wide)),
         None
     );
 }
@@ -6683,7 +6683,7 @@ fn a_store_through_one_parameter_forgets_another_unless_ownership_separates_them
     let in_bounds = compose(vec![own_memory_fact(
         shared_member.clone(),
         0,
-        OldMachineTerm::Variable(Variable(98_007)),
+        OldMachineTerm::var(Variable(98_007)),
     )])
     .assume_condition_field(
         StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), i.clone()),

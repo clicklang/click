@@ -64,10 +64,9 @@ fn rename_unreduced(
     sort: &Sort,
 ) -> Option<Proposition> {
     let rename_program_occurrences = |body: &Proposition, pointer: Address| {
+        let renamed = substitute_int32_variable_in_proposition(body, from, OldMachineTerm::var(to));
         let renamed =
-            substitute_int32_variable_in_proposition(body, from, OldMachineTerm::Variable(to));
-        let renamed =
-            proof::restore_range_span_spelling(body, renamed, from, &OldMachineTerm::Variable(to));
+            proof::restore_range_span_spelling(body, renamed, from, &OldMachineTerm::var(to));
         // What is left of `from` after the machine-term rename is an address
         // base, possibly behind a load variable; without one, the body is done.
         if !mentions_possibly(&renamed, from) {
@@ -148,7 +147,7 @@ pub(crate) fn rename_slice_count(
     substitute_int32_variable_in_proposition(
         body,
         from.element_count(),
-        OldMachineTerm::Variable(to.element_count()),
+        OldMachineTerm::var(to.element_count()),
     )
 }
 
@@ -454,9 +453,9 @@ pub(crate) fn close_foralls(
         .map(|(var, height)| {
             (
                 *var,
-                proof::term_rewrite::TypedProgramValueReplacement::Bitvector(
-                    OldMachineTerm::Variable(Variable::bound(*height)),
-                ),
+                proof::term_rewrite::TypedProgramValueReplacement::Bitvector(OldMachineTerm::var(
+                    Variable::bound(*height),
+                )),
             )
         })
         .collect::<std::collections::BTreeMap<_, _>>();

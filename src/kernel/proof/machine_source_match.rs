@@ -214,7 +214,7 @@ mod tests {
         let native = OldMachineTerm::ClickFunctionApplication {
             name: name.into(),
             arguments: vec![PureFunctionArgument::Value(ProgramValue::Int32(
-                OldMachineTerm::Variable(var),
+                OldMachineTerm::var(var),
             ))],
         };
         let call = |argument_type, variable| {

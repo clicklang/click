@@ -1735,7 +1735,7 @@ mod tests {
                 crate::kernel::IntegerComparisonOperator::Equal.condition(
                     IntegerTerm::from_machine(
                         MachineIntegerType::UInt32,
-                        OldMachineTerm::Variable(Variable(981_702)),
+                        OldMachineTerm::var(Variable(981_702)),
                     )
                     .unwrap(),
                     IntegerTerm::constant_i64(17),
@@ -1829,7 +1829,7 @@ mod tests {
             raw_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &OldMachineTerm::Variable(variable),
+                &OldMachineTerm::var(variable),
                 &crate::kernel::OldMachineTerm::read_named(
                     crate::kernel::ProgramPoint::at(&memory),
                     pointer,

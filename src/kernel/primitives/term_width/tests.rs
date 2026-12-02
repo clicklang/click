@@ -88,7 +88,7 @@ fn a_value_tag_and_its_term_agree_on_the_carrier() {
     // Narrow values ride in the 32-bit carrier.
     assert_eq!(value_width_mismatch(&crate::kernel::int8(5)), None);
     assert_eq!(
-        value_width_mismatch(&ProgramValue::Int64(OldMachineTerm::Variable(Variable(4)))),
+        value_width_mismatch(&ProgramValue::Int64(OldMachineTerm::var(Variable(4)))),
         None
     );
 }
@@ -100,7 +100,7 @@ fn a_comparison_takes_operands_of_the_width_it_names() {
         stored_condition_width_mismatch(&StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int64,
             CompareRelation::Equal,
-            [&wide, &OldMachineTerm::Variable(Variable(5))]
+            [&wide, &OldMachineTerm::var(Variable(5))]
         ))
         .is_none()
     );

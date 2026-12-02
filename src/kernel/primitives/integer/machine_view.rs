@@ -694,7 +694,7 @@ impl<'a> MachineOperandView<'a> {
             OldMachineTerm::RetainedLiteral(leaf) | OldMachineTerm::SharedLeaf(leaf) => {
                 return Some(leaf.written());
             }
-            OldMachineTerm::Variable(var) => Leaf::Variable(*var),
+            OldMachineTerm::RetainedVariable(leaf) => Leaf::Variable(*leaf.variable()),
             _ => return None,
         })
     }
@@ -726,6 +726,9 @@ impl<'a> MachineOperandView<'a> {
             },
             Self::Old(OldMachineTerm::RetainedLiteral(leaf) | OldMachineTerm::SharedLeaf(leaf)) => {
                 return leaf.word_argument();
+            }
+            Self::Old(OldMachineTerm::RetainedVariable(variable)) => {
+                return (None, Self::Shared(variable.root()));
             }
             Self::Old(OldMachineTerm::PureApplicationCount(_)) => Some(MachineIntegerType::UInt64),
             Self::Old(
@@ -1264,7 +1267,7 @@ impl<'a> MachineOperandView<'a> {
                 KernelTermNode::Variable(variable) => Some(variable),
                 _ => None,
             },
-            Self::Old(OldMachineTerm::Variable(variable)) => Some(variable),
+            Self::Old(OldMachineTerm::RetainedVariable(leaf)) => Some(leaf.variable()),
             Self::Old(_) => None,
         }
     }
@@ -1667,9 +1670,10 @@ impl<'a> MachineOperandView<'a> {
                 KernelTermNode::ThreadHandle(_) => {
                     term.retained_machine_leaf().map(std::borrow::Cow::Owned)
                 }
-                KernelTermNode::Variable(variable) => {
-                    Some(std::borrow::Cow::Owned(OldMachineTerm::Variable(*variable)))
-                }
+                KernelTermNode::Variable(variable) => Some(std::borrow::Cow::Owned(
+                    term.retained_machine_leaf()
+                        .unwrap_or_else(|| OldMachineTerm::var(*variable)),
+                )),
                 KernelTermNode::MemoryLoad { .. } => Some(std::borrow::Cow::Borrowed(
                     term.machine_read_leaf().expect("read leaf"),
                 )),

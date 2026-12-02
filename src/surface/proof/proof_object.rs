@@ -1525,8 +1525,8 @@ impl Proof<'_> {
                     crate::kernel::AlgebraicTermNode::Variable(variable) => Some(variable),
                     _ => None,
                 },
-                crate::kernel::arithmetic_c_value!(OldMachineTerm::Variable(variable)) => {
-                    Some(*variable)
+                crate::kernel::arithmetic_c_value!(OldMachineTerm::RetainedVariable(variable)) => {
+                    Some(*variable.variable())
                 }
                 ProgramValue::Pointer(pointer) => {
                     match (&pointer.address().base, &pointer.address().offset) {
@@ -1694,8 +1694,8 @@ impl DiagnosticSourceValue {
                 .map(Self::Read);
         }
         match value.native().numeric_value() {
-            crate::kernel::arithmetic_c_value!(OldMachineTerm::Variable(v)) => {
-                Some(Self::Variable(*v, value.program_type()))
+            crate::kernel::arithmetic_c_value!(OldMachineTerm::RetainedVariable(v)) => {
+                Some(Self::Variable(*v.variable(), value.program_type()))
             }
             crate::kernel::arithmetic_c_value!(read @ OldMachineTerm::MemoryLoad(..)) => {
                 crate::kernel::MachineOperandView::Old(read)

@@ -206,7 +206,7 @@ mod tests {
         raw_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &OldMachineTerm::Variable(Variable(variable)),
+            &OldMachineTerm::var(Variable(variable)),
             &OldMachineTerm::constant(0),
         )
     }

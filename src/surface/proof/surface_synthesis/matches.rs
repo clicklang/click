@@ -249,7 +249,7 @@ mod tests {
     fn shared_declarations_preserve_native_carriers_and_refusals() {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = Variable(991951);
-        let word = OldMachineTerm::Variable(variable);
+        let word = OldMachineTerm::var(variable);
         let carrier = |value: Option<(BindingCarrier, Variable)>| {
             value.map(|(kind, variable)| {
                 (
@@ -335,21 +335,15 @@ mod tests {
             ),
             (
                 AlgebraicValueType::Program(ProgramType::Int32),
-                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::Variable(
-                    variable,
-                ))),
+                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(variable))),
             ),
             (
                 AlgebraicValueType::Program(ProgramType::UInt64),
-                PureFunctionArgument::Value(ProgramValue::UInt64(OldMachineTerm::Variable(
-                    variable,
-                ))),
+                PureFunctionArgument::Value(ProgramValue::UInt64(OldMachineTerm::var(variable))),
             ),
             (
                 AlgebraicValueType::Program(ProgramType::UInt128),
-                PureFunctionArgument::Value(ProgramValue::UInt128(OldMachineTerm::Variable(
-                    variable,
-                ))),
+                PureFunctionArgument::Value(ProgramValue::UInt128(OldMachineTerm::var(variable))),
             ),
             (
                 AlgebraicValueType::Integer,
@@ -447,13 +441,13 @@ mod tests {
         };
         let scrutinee = import.argument(&PureFunctionArgument::Algebraic(scrutinee));
         let c = import.argument(&PureFunctionArgument::Value(ProgramValue::Int32(
-            OldMachineTerm::Variable(id),
+            OldMachineTerm::var(id),
         )));
         let integer = import.integer(&IntegerTerm::Variable(id).into());
         let body = IntegerTerm::Add(
             IntegerTerm::Add(
                 IntegerTerm::Variable(id).into(),
-                IntegerTerm::from_machine(MachineIntegerType::Int32, OldMachineTerm::Variable(id))
+                IntegerTerm::from_machine(MachineIntegerType::Int32, OldMachineTerm::var(id))
                     .unwrap()
                     .into(),
             )

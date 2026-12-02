@@ -358,7 +358,7 @@ mod tests {
 
     #[test]
     fn machine_operations_keep_width_signedness_and_casts() {
-        let a = Box::new(OldMachineTerm::Variable(Variable(986_703)));
+        let a = Box::new(OldMachineTerm::var(Variable(986_703)));
         let b = Box::new(OldMachineTerm::constant(2));
         for (value, expected) in [
             (

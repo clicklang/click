@@ -1510,7 +1510,7 @@ fn unrelated_non_comparison_conditions_are_not_polarity_equivalent() {
             MachineIntegerType::Int32,
             OverflowOperation::Add,
             [
-                &OldMachineTerm::Variable(Variable(1)),
+                &OldMachineTerm::var(Variable(1)),
                 &OldMachineTerm::constant(1),
             ]
             .map(MachineOperandView::Old),
@@ -1523,7 +1523,7 @@ fn unrelated_non_comparison_conditions_are_not_polarity_equivalent() {
         raw_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &OldMachineTerm::Variable(Variable(2)),
+            &OldMachineTerm::var(Variable(2)),
             &OldMachineTerm::constant(7),
         ),
         true,
@@ -1549,8 +1549,8 @@ fn unrelated_non_comparison_conditions_are_not_polarity_equivalent() {
         raw_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            &OldMachineTerm::Variable(Variable(1)),
-            &OldMachineTerm::Variable(Variable(2)),
+            &OldMachineTerm::var(Variable(1)),
+            &OldMachineTerm::var(Variable(2)),
         ),
         true,
     );
@@ -1558,8 +1558,8 @@ fn unrelated_non_comparison_conditions_are_not_polarity_equivalent() {
         raw_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::GreaterEqual,
-            &OldMachineTerm::Variable(Variable(1)),
-            &OldMachineTerm::Variable(Variable(2)),
+            &OldMachineTerm::var(Variable(1)),
+            &OldMachineTerm::var(Variable(2)),
         ),
         false,
     );
@@ -1569,8 +1569,8 @@ fn unrelated_non_comparison_conditions_are_not_polarity_equivalent() {
         raw_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::GreaterEqual,
-            &OldMachineTerm::Variable(Variable(2)),
-            &OldMachineTerm::Variable(Variable(1)),
+            &OldMachineTerm::var(Variable(2)),
+            &OldMachineTerm::var(Variable(1)),
         ),
         true,
     );
@@ -1578,8 +1578,8 @@ fn unrelated_non_comparison_conditions_are_not_polarity_equivalent() {
         raw_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessEqual,
-            &OldMachineTerm::Variable(Variable(1)),
-            &OldMachineTerm::Variable(Variable(2)),
+            &OldMachineTerm::var(Variable(1)),
+            &OldMachineTerm::var(Variable(2)),
         ),
         true,
     );

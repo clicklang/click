@@ -658,7 +658,7 @@ fn boolean_argument_word(root: &KernelTerm) -> Option<OldMachineTerm> {
     if root.ty() == &KernelType::Program(ProgramType::Bool)
         && let N::Variable(variable) = root.node()
     {
-        return Some(OldMachineTerm::Variable(*variable));
+        return Some(OldMachineTerm::var(*variable));
     }
     None
 }

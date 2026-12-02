@@ -1339,7 +1339,10 @@ pub(crate) fn propositions_equal_modulo_proven_states(
 /// expensive for per-candidate comparison paths.
 fn expand_load_variables_shallow(bits: &OldMachineTerm) -> OldMachineTerm {
     match bits {
-        OldMachineTerm::Variable(variable) if crate::kernel::is_load_variable(variable) => {
+        OldMachineTerm::RetainedVariable(variable)
+            if crate::kernel::is_load_variable(variable.variable()) =>
+        {
+            let variable = variable.variable();
             crate::kernel::registered_load_term_for_variable(variable)
                 .unwrap_or_else(|| bits.clone())
         }
@@ -2088,12 +2091,12 @@ pub(crate) fn quantified_binder_equivalent(left: &Proposition, right: &Propositi
             let left = substitute_int32_variable_in_proposition(
                 left_body,
                 *left_var,
-                OldMachineTerm::Variable(fresh),
+                OldMachineTerm::var(fresh),
             );
             let right = substitute_int32_variable_in_proposition(
                 right_body,
                 *right_var,
-                OldMachineTerm::Variable(fresh),
+                OldMachineTerm::var(fresh),
             );
             substituted_body_retained_order_equivalent(&left, &right)
         }
@@ -2497,7 +2500,7 @@ mod tests {
                 format,
                 &OldMachineTerm::PureFunctionApplication {
                     name: "opaque_float_operand".into(),
-                    arguments: vec![OldMachineTerm::Variable(Variable(895013))],
+                    arguments: vec![OldMachineTerm::var(Variable(895013))],
                 },
             );
             let field = compare(LessThan, &opaque, &nan);

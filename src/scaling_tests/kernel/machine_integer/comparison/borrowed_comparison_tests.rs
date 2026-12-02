@@ -651,7 +651,7 @@ fn unresolved_wide_equalities_leave_shared_arithmetic_unexported() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut import = KernelTermImport::default();
         let zero = import.machine(format, &OldMachineTerm::int64_constant(0));
-        let variable = import.machine(format, &OldMachineTerm::Variable(Variable(982816)));
+        let variable = import.machine(format, &OldMachineTerm::var(Variable(982816)));
         let undefined = KernelTerm::machine_binary_shared(
             format,
             MachineBinaryOp::Divide,

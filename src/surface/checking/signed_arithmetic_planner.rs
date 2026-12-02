@@ -2027,8 +2027,8 @@ impl<'a> Planner<'a> {
         let mut pending = vec![term];
         while let Some(term) = pending.pop() {
             match term {
-                literal_word if literal_word.written_word32_bits().is_some() => {}
-                OldMachineTerm::Variable(_) => {}
+                literal_word if let Some(_) = literal_word.written_word32_bits() => {}
+                OldMachineTerm::RetainedVariable(_) => {}
                 OldMachineTerm::MemoryLoad(..)
                     if SignedArithmeticAtom::from_term(term).is_some() => {}
                 cast_term!(UInt32From64, _) if SignedArithmeticAtom::from_term(term).is_some() => {}
@@ -2072,7 +2072,7 @@ impl<'a> Planner<'a> {
             charge_work(1)?;
             match task {
                 Task::Visit(term, allow_direct) => match term {
-                    literal_word if literal_word.written_word32_bits().is_some() => {
+                    literal_word if let Some(_) = literal_word.written_word32_bits() => {
                         results.push(self.interval_atom(term)?)
                     }
                     binary_term!(Int32, Add, left, right)
@@ -2689,8 +2689,8 @@ mod tests {
     #[test]
     fn planner_reads_stored_word_polarity_without_exporting_the_predicate() {
         let _session = crate::kernel::VerificationSession::enter();
-        let left = OldMachineTerm::Variable(Variable(188_551));
-        let right = OldMachineTerm::Variable(Variable(188_552));
+        let left = OldMachineTerm::var(Variable(188_551));
+        let right = OldMachineTerm::var(Variable(188_552));
         for (format, signed) in [
             (MachineIntegerType::Int32, true),
             (MachineIntegerType::UInt32, false),
@@ -2834,7 +2834,7 @@ mod tests {
     }
 
     fn var(index: u64) -> OldMachineTerm {
-        OldMachineTerm::Variable(Variable(index))
+        OldMachineTerm::var(Variable(index))
     }
 
     fn constant(value: i32) -> OldMachineTerm {

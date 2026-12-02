@@ -85,10 +85,10 @@ fn check_shift_parity(rust: bool) {
     for a in FORMATS {
         for b in FORMATS {
             let mut counts = vec![
-                OldMachineTerm::Variable(Variable(995471)),
+                OldMachineTerm::var(Variable(995471)),
                 OldMachineTerm::opaque_conversion(
                     "shift_count",
-                    OldMachineTerm::Variable(Variable(995472)),
+                    OldMachineTerm::var(Variable(995472)),
                 ),
             ];
             for n in [-1i64, 0, 1, 7, 8, 15, 16, 31, 32, 63, 64, 1 << 32] {
@@ -100,10 +100,10 @@ fn check_shift_parity(rust: bool) {
             }
             let (low, high) = a.format().bounds();
             let mut operands = vec![
-                OldMachineTerm::Variable(Variable(995473)),
+                OldMachineTerm::var(Variable(995473)),
                 OldMachineTerm::opaque_conversion(
                     "shift_value",
-                    OldMachineTerm::Variable(Variable(995474)),
+                    OldMachineTerm::var(Variable(995474)),
                 ),
             ];
             for n in [low, high, 0.into(), 1.into()] {

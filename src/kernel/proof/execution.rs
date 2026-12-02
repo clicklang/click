@@ -5658,16 +5658,13 @@ impl CheckedInterfaceLoadDefinition {
         let (
             crate::kernel::MachineIntegerType::Int32 | crate::kernel::MachineIntegerType::UInt32,
             crate::kernel::CompareRelation::Equal,
-            [
-                OldMachineTerm::Variable(variable),
-                load @ OldMachineTerm::MemoryLoad(..),
-            ],
+            [name, load @ OldMachineTerm::MemoryLoad(..)],
         ) = condition.written_comparison_operands()?
         else {
             return None;
         };
         // The registered load, kind included, is the definition.
-        let defined = crate::kernel::registered_load_term_for_variable(variable)?;
+        let defined = crate::kernel::registered_load_term_for_variable(name.written_variable()?)?;
         (&defined == load).then(|| Self {
             proposition: proposition.clone(),
         })

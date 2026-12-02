@@ -1136,7 +1136,7 @@ pub(super) fn pure_facts_relevant_to(
         collector.extend_into(&mut variables);
         variables
             .into_iter()
-            .map(OldMachineTerm::Variable)
+            .map(OldMachineTerm::var)
             .chain(collector.take_read_terms())
             .collect::<BTreeSet<_>>()
     };
@@ -2226,7 +2226,7 @@ pub(in crate::surface) fn describe_iterated_memory(
     iterated: &crate::kernel::IteratedMemory,
     parameter_binding: ParameterBinding<'_>,
 ) -> String {
-    let index = OldMachineTerm::Variable(crate::kernel::Variable(u64::MAX - 7));
+    let index = OldMachineTerm::var(crate::kernel::Variable(u64::MAX - 7));
     // Iterated ownership's element_range constructs signed int32 bounds.
     let word = |term| describe_machine_word(term, MachineIntegerType::Int32, parameter_binding);
     let (lower, upper) = iterated.retained_bounds();
@@ -2652,7 +2652,7 @@ fn constant_addend(term: &OldMachineTerm) -> Option<i64> {
             (Some(factor), _) => Some(i64::from(factor as i32) * constant_addend(right)?),
             _ => Some(0),
         },
-        OldMachineTerm::Variable(_) => Some(0),
+        OldMachineTerm::RetainedVariable(_) => Some(0),
         _ => None,
     }
 }
@@ -8851,8 +8851,8 @@ fn describe_machine_operand(
             let (format, bits) = leaf.literal_bits();
             describe_written_machine_literal(format, bits)
         }
-        OldMachineTerm::Variable(variable) => {
-            describe_machine_variable(*variable, parameter_binding)
+        OldMachineTerm::RetainedVariable(variable) => {
+            describe_machine_variable(*variable.variable(), parameter_binding)
         }
         unary_term!(Int32, BitwiseNot, value) => {
             format!(
@@ -9774,7 +9774,7 @@ mod wide_pointer_description_tests {
                 Address::symbolic(Variable(pointer)),
                 crate::kernel::ProgramType::UInt8Pointer,
             )
-            .with_element_count(OldMachineTerm::Variable(Variable(length)))
+            .with_element_count(OldMachineTerm::var(Variable(length)))
         };
         let (s, t) = (slice(985_500, 985_501), slice(985_502, 985_503));
         let described = describe_condition_with_context(

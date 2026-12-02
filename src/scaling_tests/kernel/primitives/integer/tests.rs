@@ -12,9 +12,9 @@ fn preparing_a_selected_machine_slot_ignores_other_arguments() {
         let _session = crate::kernel::VerificationSession::enter();
         let arguments = (0..size)
             .map(|i| {
-                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::Variable(
-                    Variable(998900 + i),
-                )))
+                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(Variable(
+                    998900 + i,
+                ))))
             })
             .collect();
         let application = SharedPureApplication::intern("selected_word".into(), arguments);
@@ -148,7 +148,7 @@ fn widened_and_read_sums(n: u32) -> (SharedIntegerTerm, SharedIntegerTerm) {
     let mut widened: Option<SharedIntegerTerm> = None;
     let mut read: Option<SharedIntegerTerm> = None;
     for k in 0..n {
-        let byte = OldMachineTerm::Variable(Variable(940_000 + u64::from(k)));
+        let byte = OldMachineTerm::var(Variable(940_000 + u64::from(k)));
         let widening = OldMachineTerm::Cast {
             spelling: MachineCastSpelling::Generic,
             value: Box::new(byte.clone()),
@@ -261,13 +261,13 @@ fn importing_an_opposite_numeric_reading_reuses_the_retained_word_dag() {
     ] {
         for size in [16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
-            let mut native = OldMachineTerm::Variable(Variable(993281));
+            let mut native = OldMachineTerm::var(Variable(993281));
             for index in 0..size {
                 native = OldMachineTerm::Binary {
                     format: signed,
                     op: MachineBinaryOp::Multiply,
                     left: Box::new(native),
-                    right: Box::new(OldMachineTerm::Variable(Variable(993282 + index))),
+                    right: Box::new(OldMachineTerm::var(Variable(993282 + index))),
                 };
             }
             let original = SharedMachineIntegerTerm::intern(unsigned, native.clone());
@@ -318,8 +318,8 @@ fn shared_call_argument_readers_keep_dags_through_collection_and_rewrite() {
                 panic!("common call");
             };
             assert_eq!(arguments[0], root);
-            let source = OldMachineTerm::Variable(variable);
-            let target = OldMachineTerm::Variable(replacement_variable);
+            let source = OldMachineTerm::var(variable);
+            let target = OldMachineTerm::var(replacement_variable);
             let mut rewrite =
                 crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, &target);
             let result = rewrite.term(&Term::Integer(original.into()));
@@ -354,7 +354,7 @@ fn repeated_call_payloads_share_identity_without_accumulating_versions() {
         };
         let variable = Variable(998_730);
         let native =
-            PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::Variable(variable)));
+            PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::var(variable)));
         let shared = PureFunctionArgument::SharedMachine(
             SharedMachineIntegerTerm::from_shared(
                 MachineIntegerType::UInt32,

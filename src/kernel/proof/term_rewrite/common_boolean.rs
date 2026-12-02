@@ -244,7 +244,7 @@ pub(in crate::kernel) fn substitute_application_address_bits(
     from: Variable,
     to: MachineOperandView<'_>,
 ) -> Option<crate::kernel::SharedAddress> {
-    let from = OldMachineTerm::Variable(from);
+    let from = OldMachineTerm::var(from);
     let mut rewrite = TermRewrite::for_bits(&from, to);
     let mut variables = rewrite.new_carrier_variables();
     collect_common_address_carriers(source, &mut variables);

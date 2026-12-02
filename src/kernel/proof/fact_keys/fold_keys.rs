@@ -433,7 +433,7 @@ mod tests {
         OldMachineTerm::RangeFold {
             start: Box::new(OldMachineTerm::constant(0)),
             end: Box::new(OldMachineTerm::constant(9)),
-            initial: Box::new(OldMachineTerm::Variable(Variable(80))),
+            initial: Box::new(OldMachineTerm::var(Variable(80))),
             accumulator: Variable(accumulator),
             item: Variable(item),
             body: Box::new(body),
@@ -442,11 +442,11 @@ mod tests {
 
     #[test]
     fn common_machine_fold_keys_agree_with_native_binders_and_free_variables() {
-        let left = machine_fold(81, 82, OldMachineTerm::Variable(Variable(81)));
+        let left = machine_fold(81, 82, OldMachineTerm::var(Variable(81)));
         for right in [
-            machine_fold(91, 92, OldMachineTerm::Variable(Variable(91))),
-            machine_fold(91, 92, OldMachineTerm::Variable(Variable(81))),
-            machine_fold(91, 92, OldMachineTerm::Variable(Variable(92))),
+            machine_fold(91, 92, OldMachineTerm::var(Variable(91))),
+            machine_fold(91, 92, OldMachineTerm::var(Variable(81))),
+            machine_fold(91, 92, OldMachineTerm::var(Variable(92))),
         ] {
             let expected = bitvector_folds_alpha_equivalent(&left, &right);
             assert!(expected.is_some());
@@ -486,7 +486,7 @@ mod tests {
         let machine_bound = |format| {
             KernelTerm::retained_machine_operand(
                 format,
-                MachineOperandView::Old(&OldMachineTerm::Variable(Variable(80))),
+                MachineOperandView::Old(&OldMachineTerm::var(Variable(80))),
             )
         };
         let fold = |kind, format| {

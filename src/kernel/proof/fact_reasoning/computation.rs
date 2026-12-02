@@ -973,8 +973,8 @@ fn is_constructor_payload(field: &AlgebraicValue) -> bool {
 
 fn constructor_payload_variable(field: &AlgebraicValue) -> Option<Variable> {
     match field {
-        AlgebraicValue::Program(integer_c_value!(OldMachineTerm::Variable(variable)))
-        | AlgebraicValue::Integer(IntegerTerm::Variable(variable))
+        AlgebraicValue::Program(integer_c_value!(word)) => word.written_variable().copied(),
+        AlgebraicValue::Integer(IntegerTerm::Variable(variable))
         | AlgebraicValue::Algebraic(AlgebraicTerm {
             node: AlgebraicTermNode::Variable(variable),
             ..

@@ -918,7 +918,7 @@ mod tests {
             crate::kernel::IntegerComparisonOperator::Equal.condition(
                 IntegerTerm::from_machine(
                     MachineIntegerType::Int32,
-                    OldMachineTerm::Variable(Variable(981_701)),
+                    OldMachineTerm::var(Variable(981_701)),
                 )
                 .unwrap(),
                 IntegerTerm::constant_i64(7),
@@ -1163,11 +1163,8 @@ mod tests {
             StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [
-                    &OldMachineTerm::Variable(variable),
-                    &OldMachineTerm::constant(0),
-                ]
-                .map(MachineOperandView::Old),
+                [&OldMachineTerm::var(variable), &OldMachineTerm::constant(0)]
+                    .map(MachineOperandView::Old),
             ),
             true,
         )
@@ -1212,7 +1209,7 @@ mod tests {
             None,
         )];
         let arguments = [ProgramExpression::value(ProgramValue::Int32(
-            OldMachineTerm::Variable(variable),
+            OldMachineTerm::var(variable),
         ))];
         render::enter_ambient_naming(
             crate::surface::ParameterBinding::new(&parameters, &arguments),

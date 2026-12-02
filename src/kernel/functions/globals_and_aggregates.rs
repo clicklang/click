@@ -1648,7 +1648,9 @@ fn copy_retained_aggregate_union_member(
             | ProgramType::FunctionPointer(_) => {
                 let pointer = if matches!(element_type, ProgramType::FunctionPointer(_)) {
                     match load {
-                        OldMachineTerm::Variable(variable) => Address::symbolic_function(variable),
+                        OldMachineTerm::RetainedVariable(variable) => {
+                            Address::symbolic_function(*variable.variable())
+                        }
                         load => source_field.with_offset(AddressOffset::scale_int32(load, 1)),
                     }
                 } else {

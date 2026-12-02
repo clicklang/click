@@ -4177,7 +4177,7 @@ mod progress_tests {
             raw_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                &OldMachineTerm::Variable(Variable(0)),
+                &OldMachineTerm::var(Variable(0)),
                 &OldMachineTerm::constant(index),
             ),
             true,
@@ -4191,7 +4191,7 @@ mod progress_tests {
         let parsed = syntax::parse_function("int32 identity(int32 x) { return x; }").unwrap();
         let function = parsed.to_kernel_function();
         let arguments = [ProgramExpression::value(ProgramValue::Int32(
-            OldMachineTerm::Variable(Variable(71_000)),
+            OldMachineTerm::var(Variable(71_000)),
         ))];
         let functions = ExecutionEnvironment::new();
         let resources = ResourceEnvironment::new(&[]);
@@ -4236,7 +4236,7 @@ mod progress_tests {
             raw_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                &OldMachineTerm::Variable(Variable(71_000)),
+                &OldMachineTerm::var(Variable(71_000)),
                 &OldMachineTerm::constant(10),
             ),
             true,
@@ -4331,7 +4331,7 @@ mod progress_tests {
         .expect("test C function should parse");
         let function = parsed_function.to_kernel_function();
         let arguments = vec![ProgramExpression::value(ProgramValue::Int32(
-            OldMachineTerm::Variable(Variable(71_000)),
+            OldMachineTerm::var(Variable(71_000)),
         ))];
         let function_environment = ExecutionEnvironment::new();
         let condition = SyntaxProposition::Comparison {

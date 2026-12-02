@@ -1025,7 +1025,10 @@ impl KernelTerm {
 
     pub(crate) fn written_machine_atom(&self) -> Option<OldMachineTerm> {
         match self.node() {
-            KernelTermNode::Variable(variable) => Some(OldMachineTerm::Variable(*variable)),
+            KernelTermNode::Variable(_) if self.is_machine_variable() => {
+                self.retained_machine_leaf()
+            }
+            KernelTermNode::Variable(variable) => Some(OldMachineTerm::var(*variable)),
             KernelTermNode::MachineLiteral(_) | KernelTermNode::ThreadHandle(_) => {
                 self.retained_machine_leaf()
             }
@@ -1464,7 +1467,7 @@ mod tests {
                 &SharedPureApplication::intern(
                     "predicate".into(),
                     vec![PureFunctionArgument::Value(ProgramValue::Int32(
-                        OldMachineTerm::Variable(Variable(961_003)),
+                        OldMachineTerm::var(Variable(961_003)),
                     ))],
                 ),
             )])

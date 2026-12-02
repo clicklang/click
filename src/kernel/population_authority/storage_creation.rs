@@ -627,7 +627,7 @@ impl CreationEvents {
             .or_insert_with(|| {
                 Variable::allocate_fresh().expect("opaque count identity exhausted")
             });
-        Ok(OldMachineTerm::Variable(variable))
+        Ok(OldMachineTerm::var(variable))
     }
 
     pub(in crate::kernel) fn import_observable_contract_population_quantity(
@@ -763,12 +763,12 @@ impl CreationEvents {
                             .lock()
                             .expect("opaque entry count cache");
                         if let Some(&variable) = counts.get(&description) {
-                            OldMachineTerm::Variable(variable)
+                            OldMachineTerm::var(variable)
                         } else {
                             let variable = crate::kernel::Variable::allocate_fresh()
                                 .ok_or("opaque entry count identity exhausted")?;
                             counts.insert(description.clone(), variable);
-                            OldMachineTerm::Variable(variable)
+                            OldMachineTerm::var(variable)
                         }
                     }
                 }
@@ -940,9 +940,9 @@ impl CreationEvents {
         {
             return Err(CreationRefusal::OpaqueImportConflict);
         }
-        if let Some(OldMachineTerm::Variable(variable)) = &entry_count {
+        if let Some(OldMachineTerm::RetainedVariable(variable)) = &entry_count {
             crate::kernel::model_fields::register_population_entry_count(
-                *variable,
+                *variable.variable(),
                 crate::kernel::model_fields::PopulationEntryCount {
                     family: Arc::from(description.family()),
                     anchor: pointer.address().clone(),
@@ -1406,7 +1406,7 @@ impl CreationEvents {
                 crate::instrumentation::record_deterministic_work(1);
                 matches!(
                     &import.entry_count,
-                    Some(OldMachineTerm::Variable(entry)) if *entry == variable
+                    Some(OldMachineTerm::RetainedVariable(entry)) if *entry.variable() == variable
                 )
                 .then_some(description)
             })
@@ -1421,7 +1421,7 @@ impl CreationEvents {
             crate::instrumentation::record_deterministic_work(1);
             matches!(
                 &import.entry_count,
-                Some(OldMachineTerm::Variable(entry)) if *entry == variable
+                Some(OldMachineTerm::RetainedVariable(entry)) if *entry.variable() == variable
             )
             .then_some(import.acquired_at)
             .flatten()
@@ -1440,7 +1440,7 @@ impl CreationEvents {
         self.observe_symbolic(description).is_some_and(|count| {
             count.delta == 0
                 && count.symbolic_delta.is_none()
-                && count.entry_count == OldMachineTerm::Variable(variable)
+                && count.entry_count == OldMachineTerm::var(variable)
         })
     }
 
@@ -1864,7 +1864,7 @@ impl CreationEvents {
                 {
                     return Err(CreationRefusal::InvalidMember);
                 }
-                let entry_count = OldMachineTerm::Variable(
+                let entry_count = OldMachineTerm::var(
                     *import
                         .exact_entry_counts
                         .lock()
@@ -1925,7 +1925,7 @@ impl CreationEvents {
             }
             let member = selected.filter(|_| matches).unwrap_or(description);
             let key = Self::exact_count_key(member);
-            let entry_count = OldMachineTerm::Variable(
+            let entry_count = OldMachineTerm::var(
                 *import
                     .exact_entry_counts
                     .lock()

@@ -1249,7 +1249,7 @@ impl BitvectorDepth {
                 OldMachineTerm::IntegerAddress(pointer, _) => {
                     deepest = deepest.max(self.scaled_index_depth(&pointer.offset, depth)?);
                 }
-                OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {}
+                OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {}
             }
         }
         Some(deepest)
@@ -2554,7 +2554,7 @@ fn synthesize_load_defining_equation(
         // state-specific load above, so the selected source cannot drift
         // to another epoch while the defining equation is presented.
         let left = synthesize_surface_bitvector(
-            &OldMachineTerm::Variable(*variable),
+            &OldMachineTerm::var(*variable),
             parameter_binding,
             retained_state,
             bound_variables,
@@ -2956,16 +2956,16 @@ fn synthesize_surface_atomic_proposition(
         MachineIntegerType::Int32 | MachineIntegerType::UInt32,
         CompareRelation::Equal,
         [
-            OldMachineTerm::Variable(variable),
+            OldMachineTerm::RetainedVariable(variable),
             OldMachineTerm::MemoryLoad(memory, pointer, kind),
         ],
         true,
     )) = machine_comparison
-        && crate::kernel::is_load_variable(variable)
-        && crate::kernel::registered_load_kind_for_variable(variable) == Some(*kind)
+        && crate::kernel::is_load_variable(variable.variable())
+        && crate::kernel::registered_load_kind_for_variable(variable.variable()) == Some(*kind)
     {
         return synthesize_load_defining_equation(
-            variable,
+            variable.variable(),
             memory,
             pointer,
             parameter_binding,
@@ -3644,7 +3644,7 @@ fn is_signed_variable_arithmetic32(term: &OldMachineTerm, expression: &SyntaxTer
             op: MachineBinaryOp::Add | MachineBinaryOp::Subtract | MachineBinaryOp::Multiply,
             left,
             right,
-        } if matches!((left.as_ref(), right.as_ref()), (OldMachineTerm::Variable(_), OldMachineTerm::Variable(_)))
+        } if matches!((left.as_ref(), right.as_ref()), (OldMachineTerm::RetainedVariable(_), OldMachineTerm::RetainedVariable(_)))
     ) && matches!(
         expression,
         SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..) | SyntaxTerm::Multiply(..)
@@ -4547,11 +4547,13 @@ fn raise_constructor_field(
     {
         return raise_kernel_term(term, parameter_binding, state, bound_variables);
     }
-    let ProgramValue::Bool(OldMachineTerm::Variable(variable)) = term.old_boolean_value()? else {
+    let ProgramValue::Bool(OldMachineTerm::RetainedVariable(variable)) =
+        term.old_boolean_value()?
+    else {
         return None;
     };
     synthesize_surface_bitvector(
-        &OldMachineTerm::Variable(*variable),
+        &OldMachineTerm::var(*variable.variable()),
         parameter_binding,
         state,
         bound_variables,
@@ -5247,7 +5249,7 @@ fn raise_kernel_term_dispatch(
                 // The remaining parameter, recorded read and resource naming
                 // interfaces still compare against native program values.
                 synthesize_surface_bitvector(
-                    &OldMachineTerm::Variable(*variable),
+                    &OldMachineTerm::var(*variable),
                     parameter_binding,
                     state,
                     bound_variables,
@@ -6260,7 +6262,7 @@ fn variable_spells_uint64(
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> bool {
-    let term = OldMachineTerm::Variable(variable);
+    let term = OldMachineTerm::var(variable);
     if let Some(name) = state.locals().names_holding_integer(&term).next() {
         return state
             .locals()
@@ -7173,7 +7175,8 @@ fn synthesize_surface_bitvector(
         // the source load of that cell from any state whose memory
         // lies in the same epoch; the kernel's own naming law decides that,
         // so the spelling lowers back to exactly this variable there.
-        OldMachineTerm::Variable(variable) => {
+        OldMachineTerm::RetainedVariable(variable) => {
+            let variable = variable.variable();
             // A slice's count raises as `s.len()` from the name of its slice,
             // never as a variable of its own.
             if variable.counted_slice().is_some() {
@@ -7682,7 +7685,7 @@ fn synthesize_local_struct_pointer_field(
     // An abstract cell variable needs its parameter field as a name.
     // Preserve operation syntax for compound terms: naming an arithmetic
     // expression by the field currently holding it creates rewrite cycles.
-    let owners = if matches!(term, OldMachineTerm::Variable(_)) {
+    let owners = if matches!(term, OldMachineTerm::RetainedVariable(_)) {
         range_struct_owners(parameter_binding, state)
     } else {
         struct_owners(parameter_binding, state)
@@ -9498,7 +9501,7 @@ fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> 
         let instance = state.resource_instance_at_path(origin.identity, &[])?;
         matches!(
             instance.fields().get(origin.field_index),
-            Some(crate::kernel::ResourceFieldValue::Program(crate::kernel::integer_c_value!(OldMachineTerm::Variable(held)))) if *held == variable
+            Some(crate::kernel::ResourceFieldValue::Program(crate::kernel::integer_c_value!(OldMachineTerm::RetainedVariable(held)))) if *held.variable() == variable
         )
         .then_some(())?;
         // The field's declared C type, as the parser's elaboration records it.

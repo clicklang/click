@@ -5265,7 +5265,7 @@ fn execute_execution_statement_leaf_paths(
             budget,
         )?,
         ProgramStatement::BuiltinConstantP { step } => {
-            let value = OldMachineTerm::Variable(budget.allocate_kernel_variable()?);
+            let value = OldMachineTerm::var(budget.allocate_kernel_variable()?);
             let equals = |constant| {
                 Box::new(Proposition::condition_is(
                     StoredConditionTerm::int32_equal(
@@ -6387,7 +6387,7 @@ fn local_declaration_pointer(
             .memory()
             .block_size(&previous.base)
             .cloned()
-            .unwrap_or(OldMachineTerm::Variable(Variable(u64::MAX)));
+            .unwrap_or(OldMachineTerm::var(Variable(u64::MAX)));
         let old_range = MemoryRange::new_with_element_width(
             previous.clone(),
             OldMachineTerm::constant(0),

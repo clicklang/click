@@ -33,9 +33,7 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
             MachineIntegerType::UInt8,
             1,
         ))),
-        PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::Variable(Variable(
-            1008505,
-        )))),
+        PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::var(Variable(1008505)))),
         PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
             MachineIntegerType::UInt8,
             StoredConditionTerm::from_root(KernelTerm::checked_call(

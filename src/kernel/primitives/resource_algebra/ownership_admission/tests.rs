@@ -428,7 +428,7 @@ fn legacy_composition_checks_only_new_ownership_and_keeps_untouched_occurrences(
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 at(0),
                 1u32.into(),
-                OldMachineTerm::Variable(Variable(8_770_999)),
+                OldMachineTerm::var(Variable(8_770_999)),
                 1,
             )),
             &facts

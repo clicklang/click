@@ -35,10 +35,10 @@ fn bitwise_all_promotions_match_native_terms_without_exports() {
             let terms = |f: MachineIntegerType| {
                 let (lo, hi) = f.format().bounds();
                 let mut v = vec![
-                    OldMachineTerm::Variable(Variable(995600)),
+                    OldMachineTerm::var(Variable(995600)),
                     OldMachineTerm::opaque_conversion(
                         "bits",
-                        OldMachineTerm::Variable(Variable(995601)),
+                        OldMachineTerm::var(Variable(995601)),
                     ),
                 ];
                 if f.format().bits() >= 32 {

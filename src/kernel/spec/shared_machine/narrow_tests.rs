@@ -37,10 +37,10 @@ fn annotated_narrow_results_match_native_modular_arithmetic() {
     for format in FORMATS {
         let (low, high) = format.format().bounds();
         let mut operands = vec![
-            format.value_from_term(OldMachineTerm::Variable(Variable(995460))),
+            format.value_from_term(OldMachineTerm::var(Variable(995460))),
             format.value_from_term(OldMachineTerm::opaque_conversion(
                 "narrow_operand",
-                OldMachineTerm::Variable(Variable(995461)),
+                OldMachineTerm::var(Variable(995461)),
             )),
         ];
         for n in [low.clone(), high.clone(), 0.into(), 1.into()] {

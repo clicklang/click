@@ -251,7 +251,7 @@ fn input_arguments(
                 Address::new(
                     AddressBase::ExternalArgument,
                     scale_int32_offset(
-                        OldMachineTerm::Variable(input_pointer_variable(scope, index)?),
+                        OldMachineTerm::var(input_pointer_variable(scope, index)?),
                         1,
                     ),
                 ),
@@ -284,7 +284,7 @@ fn input_arguments(
                 let ProgramValue::Pointer(data) = ProgramValue::typed_pointer(
                     Address::new(
                         AddressBase::ExternalArgument,
-                        scale_int32_offset(OldMachineTerm::Variable(variable), i64::from(width)),
+                        scale_int32_offset(OldMachineTerm::var(variable), i64::from(width)),
                     ),
                     thin,
                 )
@@ -296,8 +296,7 @@ fn input_arguments(
                 ) else {
                     unreachable!("a typed pointer is a pointer")
                 };
-                let slice =
-                    data.with_element_count(OldMachineTerm::Variable(variable.element_count()));
+                let slice = data.with_element_count(OldMachineTerm::var(variable.element_count()));
                 let slice = if element == crate::kernel::SliceElement::Str {
                     slice.with_type(crate::kernel::ProgramType::SlicePointer(element))
                 } else {
@@ -324,7 +323,7 @@ fn input_arguments(
                     Address::new(
                         AddressBase::ExternalArgument,
                         scale_int32_offset(
-                            OldMachineTerm::Variable(input_pointer_variable(scope, index)?),
+                            OldMachineTerm::var(input_pointer_variable(scope, index)?),
                             1,
                         ),
                     ),
@@ -362,7 +361,7 @@ fn input_arguments(
                     Address::new(
                         AddressBase::ExternalArgument,
                         scale_int32_offset(
-                            OldMachineTerm::Variable(input_pointer_variable(scope, index)?),
+                            OldMachineTerm::var(input_pointer_variable(scope, index)?),
                             i64::from(element_width),
                         ),
                     ),
@@ -415,7 +414,7 @@ fn input_arguments(
                 let pointer = Address::new(
                     AddressBase::ExternalArgument,
                     scale_int32_offset(
-                        OldMachineTerm::Variable(input_pointer_variable(scope, index)?),
+                        OldMachineTerm::var(input_pointer_variable(scope, index)?),
                         i64::from(element_width),
                     ),
                 );
@@ -440,26 +439,24 @@ fn input_arguments(
             }
             InterfaceType::Int64(_) => {
                 arguments.push(ProgramExpression::value(
-                    ProgramValue::Int64(OldMachineTerm::Variable(Variable(arguments.len() as u64)))
+                    ProgramValue::Int64(OldMachineTerm::var(Variable(arguments.len() as u64)))
                         .complete_word(Address::symbolic(input_pointer_variable(scope, index)?)),
                 ));
             }
             InterfaceType::UInt64(_) => {
                 arguments.push(ProgramExpression::value(
-                    ProgramValue::UInt64(OldMachineTerm::Variable(
-                        Variable(arguments.len() as u64),
-                    ))
-                    .complete_word(Address::symbolic(input_pointer_variable(scope, index)?)),
+                    ProgramValue::UInt64(OldMachineTerm::var(Variable(arguments.len() as u64)))
+                        .complete_word(Address::symbolic(input_pointer_variable(scope, index)?)),
                 ));
             }
             InterfaceType::Float32 => {
                 arguments.push(ProgramExpression::value(ProgramValue::Float32(
-                    OldMachineTerm::Variable(Variable(arguments.len() as u64)),
+                    OldMachineTerm::var(Variable(arguments.len() as u64)),
                 )));
             }
             InterfaceType::Float64 => {
                 arguments.push(ProgramExpression::value(ProgramValue::Float64(
-                    OldMachineTerm::Variable(Variable(arguments.len() as u64)),
+                    OldMachineTerm::var(Variable(arguments.len() as u64)),
                 )));
             }
             InterfaceType::Int8Array(_) => {
@@ -4625,7 +4622,7 @@ mod entry_cell_tests {
             let symbolic_element = integer_base.with_offset(crate::kernel::AddressOffset::add(
                 integer_base.offset.clone(),
                 crate::kernel::AddressOffset::scale_int32(
-                    OldMachineTerm::Variable(crate::kernel::Variable(1_009_106)),
+                    OldMachineTerm::var(crate::kernel::Variable(1_009_106)),
                     4,
                 ),
             ));

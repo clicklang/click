@@ -463,7 +463,7 @@ impl MachineIntegerType {
                 OldMachineTerm::RetainedLiteral(_) => {
                     return ty.constant_from_term(value).is_some();
                 }
-                OldMachineTerm::Variable(_) => return true,
+                OldMachineTerm::RetainedVariable(_) => return true,
                 OldMachineTerm::MemoryLoad(_, _, kind) if ty.format().bits() == 128 => {
                     return crate::kernel::LoadKind::of_type(ty.program_type()) == Some(*kind);
                 }

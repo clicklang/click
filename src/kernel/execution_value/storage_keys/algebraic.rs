@@ -82,9 +82,10 @@ impl AlgebraicStorageKey {
         let AlgebraicValue::Program(program) = value else {
             return None;
         };
-        let (crate::kernel::integer_c_value!(OldMachineTerm::Variable(variable))) = program else {
+        let crate::kernel::integer_c_value!(word) = program else {
             return None;
         };
+        let variable = word.written_variable()?;
         crate::kernel::registered_load_kind_for_variable(variable)
             .is_none()
             .then(|| (program.program_type(), *variable))

@@ -6,8 +6,8 @@ fn rewriting_pure_machine_calls_visits_shared_arguments_once() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
         let variable = Variable(1_006_322);
-        let from = OldMachineTerm::Variable(variable);
-        let to = OldMachineTerm::Variable(Variable(1_006_323));
+        let from = OldMachineTerm::var(variable);
+        let to = OldMachineTerm::var(Variable(1_006_323));
         let mut root = KernelTerm::variable(KernelType::Program(ProgramType::UInt64), variable);
         for _ in 0..size {
             root = KernelTerm::machine_word_call(format, "pair".into(), vec![root.clone(), root]);
@@ -181,7 +181,7 @@ fn forwarded_handle_lookup_ignores_equality_class_and_context_population() {
             let word = crate::kernel::KernelTerm::thread_handle(handle)
                 .retained_machine_leaf()
                 .unwrap();
-            let variable = |index| OldMachineTerm::Variable(Variable(1009000 + index));
+            let variable = |index| OldMachineTerm::var(Variable(1009000 + index));
             let equality = |left, right| {
                 Proposition::condition_is(StoredConditionTerm::uint64_equal(left, right), true)
             };
@@ -256,7 +256,7 @@ fn opaque_call_slots_scale_with_argument_count() {
 }
 
 #[test]
-fn selecting_an_unsized_word_slot_is_constant_work_and_leaves_the_other_producers_cold() {
+fn selecting_an_unsized_word_slot_is_constant_work_and_leaves_native_outputs_cold() {
     use crate::kernel::{StoredMachineTerm, VerificationSession};
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::UInt8;
@@ -265,7 +265,7 @@ fn selecting_an_unsized_word_slot_is_constant_work_and_leaves_the_other_producer
         let call = OldMachineTerm::PureFunctionApplication {
             name: "unsized".into(),
             arguments: (0..arity)
-                .map(|i| OldMachineTerm::Variable(variable(i)))
+                .map(|i| OldMachineTerm::var(variable(i)))
                 .collect(),
         };
         for stored in [
@@ -285,7 +285,8 @@ fn selecting_an_unsized_word_slot_is_constant_work_and_leaves_the_other_producer
                 assert_eq!(name, "unsized");
                 assert_eq!(words.len(), arity);
                 assert!(
-                    matches!(words.get(selected), Some(MachineOperandView::Old(OldMachineTerm::Variable(v))) if *v == variable(selected))
+                    words.get(selected).and_then(MachineOperandView::variable)
+                        == Some(&variable(selected))
                 );
                 assert!(words.get(arity).is_none());
             });
@@ -293,11 +294,11 @@ fn selecting_an_unsized_word_slot_is_constant_work_and_leaves_the_other_producer
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             let (_, slots) = root.node().written_word_slots().unwrap();
             for (index, slot) in slots.iter().enumerate() {
-                let WrittenWordSlot::Variable(id, output) = slot else {
+                let WrittenWordSlot::Variable(word, output) = slot else {
                     panic!("unsized variable producer")
                 };
-                assert_eq!(*id, variable(index));
-                assert_eq!(output.get().is_some(), index == selected);
+                assert_eq!(*word.variable(), variable(index));
+                assert!(output.get().is_none());
             }
             assert_eq!(stored.old_form(), &call);
         }
@@ -314,13 +315,13 @@ fn nested_word_argument_selection_leaves_sibling_calls_cold() {
         let sibling = KernelTerm::written_word_call(
             format,
             "sibling".into(),
-            (0..arity).map(|i| OldMachineTerm::Variable(Variable(997560 + i as u64)).into()),
+            (0..arity).map(|i| OldMachineTerm::var(Variable(997560 + i as u64)).into()),
         );
         let xs = StoredMachineTerm::from_root(sibling.clone()).unwrap();
         let nested = KernelTerm::written_word_call(
             format,
             "g".into(),
-            [xs.clone().into(), OldMachineTerm::Variable(x).into()],
+            [xs.clone().into(), OldMachineTerm::var(x).into()],
         );
         let conditional = KernelTerm::machine_if_shared(
             format,

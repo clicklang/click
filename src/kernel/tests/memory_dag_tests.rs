@@ -1610,7 +1610,7 @@ fn call_havoc_retains_exact_separation_and_positive_offset_steps() {
     assert_eq!(
         ranges[1],
         RangeDisjointFromPointerEvidence::ForwardOffset {
-            offset: MachineOperandView::Old(&OldMachineTerm::Variable(Variable(203)))
+            offset: MachineOperandView::Old(&OldMachineTerm::var(Variable(203)))
                 .retain(MachineIntegerType::Int32),
             positive: PositiveTermEvidence::OneLowerBound(lower_bound),
         }

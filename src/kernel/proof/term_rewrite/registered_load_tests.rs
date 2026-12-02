@@ -147,7 +147,7 @@ fn checked_program_substitution_reserves_free_integer_in_registered_load_pointer
     let replacement_term = binary_node!(
         Int32,
         Add,
-        Box::new(OldMachineTerm::Variable(load)),
+        Box::new(OldMachineTerm::var(load)),
         Box::new(OldMachineTerm::constant(1)),
     );
     let mut rewrite = TermRewrite::for_bits_checked(&source_term, &replacement_term);
@@ -218,8 +218,8 @@ fn checked_program_substitution_reserves_free_program_in_registered_load_pointer
         .expect("replacement load must retain its defining pointer");
     assert!(matches!(pointer.offset.clone().view(),
         crate::kernel::OffsetView::Int32Scaled { index: value, .. }
-            if matches!(value.structural_value(), OldMachineTerm::Variable(variable)
-                if *variable == free_c)));
+            if matches!(value.structural_value(), word
+                if word.written_variable() == Some(&free_c))));
 }
 
 #[test]

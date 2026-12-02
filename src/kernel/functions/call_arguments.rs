@@ -638,18 +638,18 @@ pub(crate) fn symbolic_call_result(program_type: ProgramType, variable: Variable
         ProgramType::VoidPointer | ProgramType::VoidPointerPointer | ProgramType::Pointer => {
             ProgramValue::typed_pointer(Address::symbolic(variable), program_type)
         }
-        ProgramType::Int8 => ProgramValue::Int8(OldMachineTerm::Variable(variable)),
-        ProgramType::Int16 => ProgramValue::Int16(OldMachineTerm::Variable(variable)),
-        ProgramType::Int32 => ProgramValue::Int32(OldMachineTerm::Variable(variable)),
-        ProgramType::UInt8 => ProgramValue::UInt8(OldMachineTerm::Variable(variable)),
-        ProgramType::UInt16 => ProgramValue::UInt16(OldMachineTerm::Variable(variable)),
-        ProgramType::UInt32 => ProgramValue::UInt32(OldMachineTerm::Variable(variable)),
-        ProgramType::Int64 => ProgramValue::Int64(OldMachineTerm::Variable(variable)),
-        ProgramType::UInt64 => ProgramValue::UInt64(OldMachineTerm::Variable(variable)),
-        ProgramType::Int128 => ProgramValue::Int128(OldMachineTerm::Variable(variable)),
-        ProgramType::UInt128 => ProgramValue::UInt128(OldMachineTerm::Variable(variable)),
-        ProgramType::Float32 => ProgramValue::Float32(OldMachineTerm::Variable(variable)),
-        ProgramType::Float64 => ProgramValue::Float64(OldMachineTerm::Variable(variable)),
+        ProgramType::Int8 => ProgramValue::Int8(OldMachineTerm::var(variable)),
+        ProgramType::Int16 => ProgramValue::Int16(OldMachineTerm::var(variable)),
+        ProgramType::Int32 => ProgramValue::Int32(OldMachineTerm::var(variable)),
+        ProgramType::UInt8 => ProgramValue::UInt8(OldMachineTerm::var(variable)),
+        ProgramType::UInt16 => ProgramValue::UInt16(OldMachineTerm::var(variable)),
+        ProgramType::UInt32 => ProgramValue::UInt32(OldMachineTerm::var(variable)),
+        ProgramType::Int64 => ProgramValue::Int64(OldMachineTerm::var(variable)),
+        ProgramType::UInt64 => ProgramValue::UInt64(OldMachineTerm::var(variable)),
+        ProgramType::Int128 => ProgramValue::Int128(OldMachineTerm::var(variable)),
+        ProgramType::UInt128 => ProgramValue::UInt128(OldMachineTerm::var(variable)),
+        ProgramType::Float32 => ProgramValue::Float32(OldMachineTerm::var(variable)),
+        ProgramType::Float64 => ProgramValue::Float64(OldMachineTerm::var(variable)),
         ProgramType::Int8Pointer | ProgramType::Int8PointerPointer => {
             ProgramValue::typed_pointer(Address::symbolic(variable), program_type)
         }
@@ -687,7 +687,7 @@ pub(crate) fn symbolic_call_result(program_type: ProgramType, variable: Variable
         // variable's count, so the one name gives both components.
         ProgramType::SlicePointer(element) => ProgramValue::Pointer(
             Pointer::new(Address::symbolic(variable), element.thin_pointer_type())
-                .with_element_count(OldMachineTerm::Variable(variable.element_count()))
+                .with_element_count(OldMachineTerm::var(variable.element_count()))
                 .with_type(program_type),
         ),
         ProgramType::Int8Array(_) => {

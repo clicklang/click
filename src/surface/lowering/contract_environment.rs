@@ -420,8 +420,8 @@ mod tests {
 
     #[test]
     fn float_argument_types_preserve_their_width() {
-        let single = ProgramValue::Float32(OldMachineTerm::Variable(Variable(41501)));
-        let double = ProgramValue::Float64(OldMachineTerm::Variable(Variable(41502)));
+        let single = ProgramValue::Float32(OldMachineTerm::var(Variable(41501)));
+        let double = ProgramValue::Float64(OldMachineTerm::var(Variable(41502)));
         assert!(program_value_matches_click_type(
             &single,
             InterfaceType::Float32

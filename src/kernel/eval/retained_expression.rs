@@ -1835,7 +1835,7 @@ mod tests {
             0,
             "machine_handoff",
             vec![ProgramExpression::value(
-                format.value_from_term(OldMachineTerm::Variable(Variable(998341))),
+                format.value_from_term(OldMachineTerm::var(Variable(998341))),
             )],
         );
         if !rust && let ProgramStatement::CallResult { result_type, .. } = &mut call {

@@ -17,7 +17,7 @@ fn indexed_pointer_site() -> (ProgramValueBindings, ExecutionState) {
     let pointer = ProgramValue::typed_pointer(
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(100_000)), 4),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(100_000)), 4),
         ),
         ProgramType::Int32Pointer,
     );
@@ -25,7 +25,7 @@ fn indexed_pointer_site() -> (ProgramValueBindings, ExecutionState) {
         ("p".to_string(), pointer),
         (
             "index".to_string(),
-            ProgramValue::Int32(OldMachineTerm::Variable(Variable(1))),
+            ProgramValue::Int32(OldMachineTerm::var(Variable(1))),
         ),
     ]);
     (values, ExecutionState::new())
@@ -45,8 +45,8 @@ fn indexed_cell(values: &ProgramValueBindings) -> Address {
     Address::new(
         pointer_base(values).base.clone(),
         AddressOffset::raw_add(
-            AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(100_000)), 4),
-            AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(1)), 4),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(100_000)), 4),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(1)), 4),
         ),
     )
 }
@@ -122,7 +122,7 @@ fn a_program_expression_form_lists_the_premises_it_consulted() {
                 MachineIntegerType::Int32,
                 CompareRelation::LessEqual,
                 &OldMachineTerm::constant(0),
-                &OldMachineTerm::Variable(Variable(1)),
+                &OldMachineTerm::var(Variable(1)),
             ),
             true,
         ))
@@ -133,7 +133,7 @@ fn a_program_expression_form_lists_the_premises_it_consulted() {
             bytes: (binary_node!(
                 Int32,
                 Multiply,
-                Box::new(OldMachineTerm::Variable(Variable(1))),
+                Box::new(OldMachineTerm::var(Variable(1))),
                 Box::new(OldMachineTerm::constant(4)),
             ))
             .into(),
@@ -175,7 +175,7 @@ fn an_overflow_guard_names_its_operation_without_wrapping_parentheses() {
                 MachineIntegerType::Int32,
                 OverflowOperation::Subtract,
                 [
-                    &OldMachineTerm::Variable(Variable(1)),
+                    &OldMachineTerm::var(Variable(1)),
                     &OldMachineTerm::constant(1),
                 ]
                 .map(MachineOperandView::Old),
@@ -205,7 +205,7 @@ fn established_conditions_are_named_beside_the_missing_one() {
             MachineIntegerType::Int32,
             OverflowOperation::Subtract,
             [
-                &OldMachineTerm::Variable(Variable(1)),
+                &OldMachineTerm::var(Variable(1)),
                 &OldMachineTerm::constant(1),
             ]
             .map(MachineOperandView::Old),
@@ -394,8 +394,8 @@ fn a_conditional_fold_body_quotes_the_condition_it_carried_out() {
                 raw_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    &OldMachineTerm::Variable(Variable(1 << 41)),
-                    &OldMachineTerm::Variable(Variable(1)),
+                    &OldMachineTerm::var(Variable(1 << 41)),
+                    &OldMachineTerm::var(Variable(1)),
                 ),
                 true,
             )),
@@ -452,7 +452,7 @@ fn quantified_reflexive_domain_guard_needs_no_search_or_ambient_fact() {
         raw_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            &OldMachineTerm::Variable(Variable(760_000)),
+            &OldMachineTerm::var(Variable(760_000)),
             &OldMachineTerm::constant(10),
         ),
         true,

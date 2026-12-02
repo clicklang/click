@@ -225,7 +225,7 @@ mod certificate_tests {
         assert!(bitvector_term_is_load_free(&binary_node!(
             Int32,
             Add,
-            Box::new(OldMachineTerm::Variable(Variable(1))),
+            Box::new(OldMachineTerm::var(Variable(1))),
             Box::new(OldMachineTerm::constant(1)),
         )));
         assert!(!bitvector_term_is_load_free(&binary_node!(
@@ -238,7 +238,7 @@ mod certificate_tests {
 
     #[test]
     fn surface_synthesis_rejects_too_deep_terms_with_a_bounded_reason() {
-        let mut term = OldMachineTerm::Variable(Variable(1));
+        let mut term = OldMachineTerm::var(Variable(1));
         for _ in 0..=SURFACE_SYNTHESIS_DEPTH_LIMIT {
             term = binary_node!(
                 Int32,

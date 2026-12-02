@@ -173,7 +173,7 @@ fn wide_scalar_rejects_legacy_carriers_and_unsupported_arithmetic() {
             binary_node!(
                 Int32,
                 Add,
-                Box::new(OldMachineTerm::Variable(Variable(148_002))),
+                Box::new(OldMachineTerm::var(Variable(148_002))),
                 Box::new(OldMachineTerm::constant(1)),
             ),
         ] {
@@ -461,7 +461,7 @@ fn wide_cast_specification_signed_narrowing_keeps_both_range_obligations() {
     let mut none = Vec::new();
     assert!(
         crate::kernel::eval::coerce_program_value_to_type(
-            ProgramValue::Int128(OldMachineTerm::Variable(Variable(149_005))),
+            ProgramValue::Int128(OldMachineTerm::var(Variable(149_005))),
             ProgramType::Int64,
             &mut none,
             &PureFactContext::new(),

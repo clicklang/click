@@ -192,8 +192,8 @@ impl MemoryStateLabels {
     pub(crate) fn source_result(&mut self, value: &crate::kernel::ProgramValue) {
         self.source_value_type(value);
         match value {
-            crate::kernel::arithmetic_c_value!(OldMachineTerm::Variable(variable)) => {
-                self.name_result_variable(*variable);
+            crate::kernel::arithmetic_c_value!(OldMachineTerm::RetainedVariable(variable)) => {
+                self.name_result_variable(*variable.variable());
             }
             crate::kernel::ProgramValue::Pointer(pointer) => {
                 // A reference result's carrier is the address of `result`.
@@ -3125,7 +3125,7 @@ impl Renderer<'_> {
                 self.bitvector(iterated.guard().value());
                 self.push(", element=");
                 self.resource(&Resource::Memory(
-                    iterated.element_range(&OldMachineTerm::Variable(index)),
+                    iterated.element_range(&OldMachineTerm::var(index)),
                 ));
                 self.bound_names.pop();
                 self.push(", holes=[");
@@ -3683,11 +3683,11 @@ mod tests {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::Variable(Variable(988002)),
+                    &OldMachineTerm::var(Variable(988002)),
                     &binary_node!(
                         Int32,
                         Add,
-                        Box::new(OldMachineTerm::Variable(Variable(988001))),
+                        Box::new(OldMachineTerm::var(Variable(988001))),
                         Box::new(OldMachineTerm::constant(1)),
                     ),
                 ]
@@ -3793,8 +3793,8 @@ mod tests {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::Variable(Variable(7)),
-                    &OldMachineTerm::Variable(Variable(8)),
+                    &OldMachineTerm::var(Variable(7)),
+                    &OldMachineTerm::var(Variable(8)),
                 ]
                 .map(MachineOperandView::Old),
             ),
@@ -3840,11 +3840,8 @@ mod tests {
                 StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [
-                        &OldMachineTerm::Variable(variable),
-                        &OldMachineTerm::constant(0),
-                    ]
-                    .map(MachineOperandView::Old),
+                    [&OldMachineTerm::var(variable), &OldMachineTerm::constant(0)]
+                        .map(MachineOperandView::Old),
                 ),
                 false,
             )
@@ -3894,7 +3891,7 @@ mod tests {
             initial: Box::new(OldMachineTerm::constant(0)),
             accumulator: crate::kernel::Variable(8),
             item: crate::kernel::Variable(9),
-            body: Box::new(OldMachineTerm::Variable(crate::kernel::Variable(10))),
+            body: Box::new(OldMachineTerm::var(crate::kernel::Variable(10))),
         };
         let rendered = render_proposition(&Proposition::Equal(
             Term::Bitvector32(fold.into()),
@@ -3955,14 +3952,14 @@ mod tests {
         let (acc, item) = (Variable(30101), Variable(30102));
         let (inner_acc, inner_item) = (Variable(30103), Variable(30104));
         let inner = OldMachineTerm::RangeFold {
-            start: Box::new(OldMachineTerm::Variable(item)),
+            start: Box::new(OldMachineTerm::var(item)),
             end: Box::new(OldMachineTerm::constant(6)),
-            initial: Box::new(OldMachineTerm::Variable(acc)),
+            initial: Box::new(OldMachineTerm::var(acc)),
             accumulator: inner_acc,
             item: inner_item,
             body: Box::new(OldMachineTerm::add(
-                OldMachineTerm::Variable(acc),
-                OldMachineTerm::Variable(inner_item),
+                OldMachineTerm::var(acc),
+                OldMachineTerm::var(inner_item),
             )),
         };
         let fold = OldMachineTerm::RangeFold {

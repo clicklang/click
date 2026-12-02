@@ -1392,7 +1392,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
                     crate::kernel::substitute_int32_variable_in_proposition(
                         &body,
                         *var,
-                        crate::kernel::OldMachineTerm::Variable(chosen),
+                        crate::kernel::OldMachineTerm::var(chosen),
                     )
                 }
                 Sort::ProgramPointer(program_type)
@@ -3266,9 +3266,9 @@ mod tests {
                     arms: vec![AlgebraicBitvectorMatchArm {
                         variant: "Item".into(),
                         bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
-                            OldMachineTerm::Variable(Variable(binder)),
+                            OldMachineTerm::var(Variable(binder)),
                         ))],
-                        body: OldMachineTerm::Variable(Variable(body)),
+                        body: OldMachineTerm::var(Variable(body)),
                         binding_names: Default::default(),
                     }],
                 }),
@@ -4011,7 +4011,7 @@ mod tests {
         let binder = Variable(186);
         let body = Proposition::Predicate {
             name: "holds".to_string(),
-            arguments: vec![Term::Bitvector32(OldMachineTerm::Variable(binder).into())],
+            arguments: vec![Term::Bitvector32(OldMachineTerm::var(binder).into())],
         };
         let goal = crate::kernel::quantifiers::test_forall(
             Default::default(),
@@ -4053,9 +4053,7 @@ mod tests {
             obligation.proposition(),
             &Proposition::Predicate {
                 name: "holds".to_string(),
-                arguments: vec![Term::Bitvector32(
-                    OldMachineTerm::Variable(introduced).into()
-                )],
+                arguments: vec![Term::Bitvector32(OldMachineTerm::var(introduced).into())],
             }
         );
     }

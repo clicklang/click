@@ -782,8 +782,8 @@ fn concise_reason_keeps_list_entries_and_definitions_whole() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_05")]
 fn click_addition_cancels_a_negated_pointer_base() {
-    let base = OldMachineTerm::Variable(Variable(90));
-    let index = OldMachineTerm::Variable(Variable(91));
+    let base = OldMachineTerm::var(Variable(90));
+    let index = OldMachineTerm::var(Variable(91));
     let negative_base = binary_node!(
         Int32,
         Subtract,
@@ -814,7 +814,7 @@ fn an_unnamed_store_index_is_spelled_through_its_own_base() {
     let base = |variable: u64| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(variable)), 4),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(variable)), 4),
         )
     };
     let parameters = vec![
@@ -844,7 +844,7 @@ fn an_unnamed_store_index_is_spelled_through_its_own_base() {
         AddressBase::ExternalArgument,
         AddressOffset::raw_add(
             base(100_001).offset.clone(),
-            AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(1_000_000)), 4),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(1_000_000)), 4),
         ),
     );
     assert_eq!(
@@ -862,7 +862,7 @@ fn an_unnamed_store_index_is_spelled_through_its_own_base() {
 fn exact_struct_field_offsets_remain_resolvable_after_deadline() {
     let base = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(100000)), 4),
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(100000)), 4),
     );
     let field = base.offset_by_bytes(4);
 
@@ -902,8 +902,8 @@ fn verifier_diagnostics_are_bounded_deterministically_at_utf8_boundaries() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_06")]
 fn a_condition_search_miss_spells_its_goal_and_premises() {
-    let x = OldMachineTerm::Variable(Variable(1));
-    let y = OldMachineTerm::Variable(Variable(2));
+    let x = OldMachineTerm::var(Variable(1));
+    let y = OldMachineTerm::var(Variable(2));
     let at_most = |term: &OldMachineTerm, bound: u32| {
         Proposition::condition_is(
             raw_machine_comparison(
@@ -1506,8 +1506,8 @@ fn a_store_wider_than_an_element_is_refused_by_bytes_not_by_index() {
     // An inequality the facts already state is not offered again: stating it
     // a second time cannot change what this check concludes.
     use crate::kernel::{OldMachineTerm, Proposition, Variable};
-    let i = OldMachineTerm::Variable(Variable(1));
-    let j = OldMachineTerm::Variable(Variable(2));
+    let i = OldMachineTerm::var(Variable(1));
+    let j = OldMachineTerm::var(Variable(2));
     let differ = Proposition::condition_is(
         raw_machine_comparison(MachineIntegerType::Int32, CompareRelation::Equal, &j, &i),
         false,
@@ -1645,7 +1645,7 @@ fn empty_footprint_rejects_a_fact_aliased_write_and_effect_range() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_10")]
 fn a_conditional_term_spells_its_unsigned_guard() {
-    let x = OldMachineTerm::Variable(crate::kernel::Variable(7));
+    let x = OldMachineTerm::var(crate::kernel::Variable(7));
     let term = OldMachineTerm::If {
         condition: StoredConditionTerm::unsigned_less_than(x.clone(), OldMachineTerm::constant(4)),
         then_term: Box::new(x),
@@ -1662,8 +1662,8 @@ fn a_conditional_term_spells_its_unsigned_guard() {
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_10")]
 fn a_uint32_order_is_named_as_unsigned() {
     let (x, y) = (
-        OldMachineTerm::Variable(crate::kernel::Variable(8)),
-        OldMachineTerm::Variable(crate::kernel::Variable(9)),
+        OldMachineTerm::var(crate::kernel::Variable(8)),
+        OldMachineTerm::var(crate::kernel::Variable(9)),
     );
     for (condition, kind) in [
         (
@@ -3806,7 +3806,7 @@ fn call_resource_diagnostic_distinguishes_exact_pointer_arguments_and_states() {
                             Box::new(read.clone()),
                             LoadKind::Int32,
                         )),
-                        Box::new(OldMachineTerm::Variable(Variable(993451))),
+                        Box::new(OldMachineTerm::var(Variable(993451))),
                     ),
                     4,
                 ),

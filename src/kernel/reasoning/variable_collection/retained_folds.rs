@@ -754,11 +754,11 @@ mod tests {
             SymbolicMemory::new()
                 .store(
                     address.clone(),
-                    ProgramValue::Bool(OldMachineTerm::Variable(stored)),
+                    ProgramValue::Bool(OldMachineTerm::var(stored)),
                 )
                 .store(
                     Address::symbolic(base),
-                    ProgramValue::Bool(OldMachineTerm::Variable(unrelated)),
+                    ProgramValue::Bool(OldMachineTerm::var(unrelated)),
                 ),
         );
         let point = ProgramPoint::at(&memory);
@@ -798,7 +798,7 @@ mod tests {
         let pointer = Address::new(
             AddressBase::Symbolic(base),
             AddressOffset::raw_add(
-                AddressOffset::scaled_int32_node(OldMachineTerm::Variable(index), 4),
+                AddressOffset::scaled_int32_node(OldMachineTerm::var(index), 4),
                 AddressOffset::variable(connection),
             ),
         );
@@ -806,20 +806,20 @@ mod tests {
             SymbolicMemory::new()
                 .store(
                     SymbolicMemory::global_pointer("comparison-reader-history"),
-                    ProgramValue::Int32(OldMachineTerm::Variable(state)),
+                    ProgramValue::Int32(OldMachineTerm::var(state)),
                 )
                 .store(
                     pointer.clone(),
-                    ProgramValue::Int32(OldMachineTerm::Variable(stored_connection)),
+                    ProgramValue::Int32(OldMachineTerm::var(stored_connection)),
                 ),
         );
         let writes = crate::kernel::MemoryRange::new(
             Address::symbolic(frame_base),
-            OldMachineTerm::Variable(frame_index),
+            OldMachineTerm::var(frame_index),
             OldMachineTerm::Binary {
                 format: crate::kernel::MachineIntegerType::Int32,
                 op: crate::kernel::MachineBinaryOp::Add,
-                left: Box::new(OldMachineTerm::Variable(frame_index)),
+                left: Box::new(OldMachineTerm::var(frame_index)),
                 right: Box::new(1.into()),
             },
         );
@@ -841,7 +841,7 @@ mod tests {
         );
         let typed_load = KernelTerm::variable(KernelType::Program(ProgramType::Int32), load);
         let native = [
-            OldMachineTerm::Variable(load),
+            OldMachineTerm::var(load),
             OldMachineTerm::read_named(
                 defining.program_point().for_exact_read(),
                 Box::new(pointer.clone()),
@@ -971,12 +971,12 @@ mod tests {
                 .with_block("float-read-history", 4)
                 .store(
                     SymbolicMemory::global_pointer("float-read-history"),
-                    ProgramValue::Int32(OldMachineTerm::Variable(Variable(999811))),
+                    ProgramValue::Int32(OldMachineTerm::var(Variable(999811))),
                 ),
         );
         let pointer = Address::new(
             AddressBase::Symbolic(Variable(999812)),
-            AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(999813)), 4),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(999813)), 4),
         );
         for format in [
             crate::kernel::KernelFloatType::Float32,
@@ -1015,7 +1015,7 @@ mod tests {
             crate::kernel::KernelFloatType::Float32,
             crate::kernel::KernelFloatType::Float64,
         ] {
-            let left = Box::new(OldMachineTerm::Variable(Variable(999933)));
+            let left = Box::new(OldMachineTerm::var(Variable(999933)));
             let right = Box::new(OldMachineTerm::read_named(
                 ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
                 Box::new(Address::symbolic(Variable(999934))),
@@ -1051,7 +1051,7 @@ mod tests {
             crate::kernel::KernelFloatType::Float32,
             crate::kernel::KernelFloatType::Float64,
         ] {
-            let left = Box::new(OldMachineTerm::Variable(Variable(999933)));
+            let left = Box::new(OldMachineTerm::var(Variable(999933)));
             let right = Box::new(OldMachineTerm::read_named(
                 ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
                 Box::new(Address::symbolic(Variable(999934))),
@@ -1113,7 +1113,7 @@ mod tests {
                 crate::kernel::KernelFloatType::Float32 => OldMachineTerm::constant(0),
                 crate::kernel::KernelFloatType::Float64 => OldMachineTerm::uint64_constant(0),
             };
-            for native in [OldMachineTerm::Variable(Variable(999803)), constant] {
+            for native in [OldMachineTerm::var(Variable(999803)), constant] {
                 let argument = PureFunctionArgument::Value(format.value(native));
                 let root = KernelTermImport::default().argument(&argument);
                 for mode in [
@@ -1224,12 +1224,12 @@ mod tests {
                 arguments: vec![
                     PureFunctionArgument::Integer(fold.into()),
                     PureFunctionArgument::Algebraic(nested),
-                    PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::Variable(
+                    PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(
                         Variable(999715),
                     ))),
                     PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
                         MachineIntegerType::Int32,
-                        OldMachineTerm::Variable(Variable(999716)),
+                        OldMachineTerm::var(Variable(999716)),
                     )),
                 ],
             },
@@ -1256,12 +1256,12 @@ mod tests {
                         .with_block("algebraic-reader", 8)
                         .store(
                             SymbolicMemory::global_pointer("algebraic-reader"),
-                            ProgramValue::UInt64(OldMachineTerm::Variable(Variable(999741))),
+                            ProgramValue::UInt64(OldMachineTerm::var(Variable(999741))),
                         ),
                 )),
                 pointer: Box::new(Address::new(
                     AddressBase::Symbolic(Variable(999742)),
-                    AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(999743)), 4),
+                    AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(999743)), 4),
                 )),
             },
         };
@@ -1429,12 +1429,12 @@ mod tests {
                     .with_block("bool-dependencies", 4)
                     .store(
                         crate::kernel::SymbolicMemory::global_pointer("bool-dependencies"),
-                        ProgramValue::Int32(OldMachineTerm::Variable(Variable(970_030))),
+                        ProgramValue::Int32(OldMachineTerm::var(Variable(970_030))),
                     ),
             )),
             Address::new(
                 AddressBase::Symbolic(Variable(970_031)),
-                AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(970_032)), 4),
+                AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(970_032)), 4),
             ),
         );
         let read_atom = read.operand_view().conditional().unwrap()[0].stored_field();
@@ -1444,7 +1444,7 @@ mod tests {
             value: integer.clone().into(),
             destination: format,
         };
-        let right = OldMachineTerm::Variable(Variable(970_021));
+        let right = OldMachineTerm::var(Variable(970_021));
         let overflow = crate::kernel::StoredConditionTerm::written_overflow(
             format,
             crate::kernel::OverflowOperation::Add,
@@ -1495,9 +1495,9 @@ mod tests {
                     )
                     .with_bounds(Some(SubobjectBounds::new(
                         Address::symbolic(Variable(970_011)),
-                        OldMachineTerm::Variable(Variable(970_012)),
+                        OldMachineTerm::var(Variable(970_012)),
                     )))
-                    .with_element_count(OldMachineTerm::Variable(Variable(970_013))),
+                    .with_element_count(OldMachineTerm::var(Variable(970_013))),
                 ),
                 Box::new(Pointer::new(Address::null(), ProgramType::Int32Pointer)),
             ),
@@ -1513,7 +1513,7 @@ mod tests {
                     ),
                 )),
                 Box::new(AddressOffset::scaled_int64_node(
-                    OldMachineTerm::Variable(Variable(970_007)),
+                    OldMachineTerm::var(Variable(970_007)),
                     8,
                     true,
                 )),
@@ -1526,15 +1526,12 @@ mod tests {
                             IntegerTerm::Variable(Variable(970_008)).into(),
                         )],
                     )),
-                    AddressOffset::scaled_int32_node(
-                        OldMachineTerm::Variable(Variable(970_009)),
-                        4,
-                    ),
+                    AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(970_009)), 4),
                 )),
                 Box::new(Address::new(
                     AddressBase::ExternalObject(Variable(970_010)),
                     AddressOffset::scaled_int64_node(
-                        OldMachineTerm::Variable(Variable(970_011)),
+                        OldMachineTerm::var(Variable(970_011)),
                         8,
                         false,
                     ),
@@ -1571,7 +1568,7 @@ mod tests {
             collect_boolean_variables(comparison.producer_view(), mode, &mut actual);
             assert_eq!(actual, expected, "{mode:?}");
         }
-        let argument = PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::Variable(
+        let argument = PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(
             Variable(970_004),
         )));
         let call =
@@ -1620,7 +1617,7 @@ mod tests {
                         value: integer(62),
                         destination: MachineIntegerType::Int32,
                     },
-                    &OldMachineTerm::Variable(Variable(63)),
+                    &OldMachineTerm::var(Variable(63)),
                 ],
             ),
             crate::kernel::StoredConditionTerm::boolean_equal_raw(
@@ -1678,16 +1675,16 @@ mod tests {
         let body = OldMachineTerm::Binary {
             format: MachineIntegerType::Int32,
             op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::Variable(Variable(51))),
+            left: Box::new(OldMachineTerm::var(Variable(51))),
             right: Box::new(OldMachineTerm::IntegerToMachine {
                 value: IntegerTerm::Variable(Variable(51)).into(),
                 destination: MachineIntegerType::Int32,
             }),
         };
         let source = OldMachineTerm::RangeFold {
-            start: Box::new(OldMachineTerm::Variable(Variable(52))),
-            end: Box::new(OldMachineTerm::Variable(Variable(53))),
-            initial: Box::new(OldMachineTerm::Variable(Variable(51))),
+            start: Box::new(OldMachineTerm::var(Variable(52))),
+            end: Box::new(OldMachineTerm::var(Variable(53))),
+            initial: Box::new(OldMachineTerm::var(Variable(51))),
             accumulator: Variable(51),
             item: Variable(52),
             body: Box::new(body),
@@ -1716,9 +1713,8 @@ mod tests {
 
     #[test]
     fn retained_fold_collectors_keep_call_connection_modes_query_local() {
-        let value = |n| {
-            PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::Variable(Variable(n))))
-        };
+        let value =
+            |n| PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(Variable(n))));
         let integer = |n| PureFunctionArgument::Integer(IntegerTerm::Variable(Variable(n)).into());
         let source = IntegerTerm::RangeFold {
             index: IntegerRangeFoldIndex::Integer {
@@ -1804,12 +1800,12 @@ mod tests {
                 end: variable(12),
             },
             IntegerRangeFoldIndex::Int32 {
-                start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::Variable(Variable(11))),
-                end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::Variable(Variable(12))),
+                start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(Variable(11))),
+                end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(Variable(12))),
             },
             IntegerRangeFoldIndex::UInt64 {
-                start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::Variable(Variable(11))),
-                end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::Variable(Variable(12))),
+                start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(Variable(11))),
+                end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(Variable(12))),
             },
         ] {
             let source = IntegerTerm::RangeFold {
@@ -1823,7 +1819,7 @@ mod tests {
                         variable(12),
                         IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
                             MachineIntegerType::Int32,
-                            OldMachineTerm::Variable(Variable(12)),
+                            OldMachineTerm::var(Variable(12)),
                         ))
                         .into(),
                     )
@@ -1901,20 +1897,20 @@ mod float_call_tests {
             name: "float_variables".into(),
             arguments: vec![
                 PureFunctionArgument::Integer(IntegerTerm::Variable(Variable(1008205)).into()),
-                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::Variable(
-                    Variable(1008206),
-                ))),
+                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(Variable(
+                    1008206,
+                )))),
                 PureFunctionArgument::Value(ProgramValue::Float64(
                     OldMachineTerm::ClickFunctionApplication {
                         name: "inner".into(),
                         arguments: vec![PureFunctionArgument::Value(ProgramValue::Float64(
-                            OldMachineTerm::Variable(Variable(1008207)),
+                            OldMachineTerm::var(Variable(1008207)),
                         ))],
                     },
                 )),
-                PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::Variable(
-                    Variable(1008208),
-                ))),
+                PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::var(Variable(
+                    1008208,
+                )))),
             ],
         };
         let root = crate::kernel::KernelTermImport::default()
@@ -1972,7 +1968,7 @@ mod mixed_argument_tests {
                 name: "mixed_variables".into(),
                 arguments: vec![
                     PureFunctionArgument::Integer(IntegerTerm::Variable(Variable(1008510)).into()),
-                    PureFunctionArgument::Value(ProgramValue::Float64(OldMachineTerm::Variable(
+                    PureFunctionArgument::Value(ProgramValue::Float64(OldMachineTerm::var(
                         Variable(1008511),
                     ))),
                 ],

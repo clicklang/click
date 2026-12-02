@@ -1106,11 +1106,11 @@ fn execute_step_expands_call_assign_fact_from_internal_state() {
 fn synthesizes_loaded_pointer_equality_as_pointer_comparison() {
     let owner = Address::new(
         "arg-memory".into(),
-        AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(41)), 4),
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(41)), 4),
     );
     let data = Address::new(
         "arg-memory".into(),
-        AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(42)), 4),
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(42)), 4),
     );
     let read = Address::loaded_value(&crate::kernel::intern_memory(SymbolicMemory::new()), &owner);
     let proposition = Proposition::condition_is(
@@ -1168,7 +1168,7 @@ fn synthesizes_loaded_pointer_equality_as_pointer_comparison() {
 fn synthesizes_a_reassigned_pointer_parameter_at_entry() {
     let passed = Address::new(
         "arg-memory".into(),
-        AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(43)), 4),
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(43)), 4),
     );
     let current = Address::symbolic(Variable(44));
     let proposition = Proposition::condition_is(
@@ -1207,9 +1207,9 @@ fn synthesizes_a_reassigned_pointer_parameter_at_entry() {
 #[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_05")]
 fn synthesizes_dynamically_indexed_pointer_offset_equality() {
     use crate::kernel::OffsetTree;
-    let owner_offset = AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(41)), 4);
-    let data_offset = AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(42)), 4);
-    let index = OldMachineTerm::Variable(Variable(43));
+    let owner_offset = AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(41)), 4);
+    let data_offset = AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(42)), 4);
+    let index = OldMachineTerm::var(Variable(43));
     let proposition = Proposition::condition_is(
         OldConditionTerm::AddressOffsetEqual(
             Box::new(AddressOffset::raw_add(

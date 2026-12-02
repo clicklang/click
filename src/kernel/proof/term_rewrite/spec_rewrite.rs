@@ -2219,11 +2219,11 @@ mod tests {
         };
         assert_eq!(
             left,
-            SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(binder)))
+            SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(binder)))
         );
         assert_eq!(
             right,
-            SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(free_source)))
+            SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(free_source)))
         );
     }
 
@@ -2385,7 +2385,7 @@ mod tests {
             *initial,
             SpecIntegerExpression::Term(IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
                 MachineIntegerType::Int32,
-                OldMachineTerm::Variable(free_machine),
+                OldMachineTerm::var(free_machine),
             ),))
         );
         let SpecIntegerExpression::Add(left, right) = *body else {
@@ -2395,7 +2395,7 @@ mod tests {
             *left,
             SpecIntegerExpression::Term(IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
                 MachineIntegerType::Int32,
-                OldMachineTerm::Variable(free_machine),
+                OldMachineTerm::var(free_machine),
             ),))
         );
         let SpecIntegerExpression::FromMachine(value) = *right else {

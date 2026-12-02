@@ -1368,7 +1368,7 @@ theorem add3_adds_four() {
             crate::surface::tests::raw_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &OldMachineTerm::Variable(Variable(1)),
+                &OldMachineTerm::var(Variable(1)),
                 &OldMachineTerm::constant(0),
             ),
             true,
