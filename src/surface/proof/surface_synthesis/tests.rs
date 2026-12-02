@@ -2454,6 +2454,11 @@ fn load_defining_equation_uses_saved_state() {
         ),
         true,
     );
+    let Proposition::ConditionIs(condition, true) = &requirement else {
+        unreachable!("the stored defining equation");
+    };
+    let root = condition.operand_view().root();
+    assert!(!root.has_cached_machine_leaf());
     let selector = ProgramPointSelector::Mark("saved_load_epoch".into());
     let spelled = synthesize_surface_proposition_at_entry_post_and_state(
         &requirement,
@@ -2463,6 +2468,7 @@ fn load_defining_equation_uses_saved_state() {
         Some((&retained_state, &selector)),
     )
     .expect("the explicitly saved load state must be spellable");
+    assert!(!root.has_cached_machine_leaf());
     let SyntaxProposition::At {
         selector: actual,
         proposition,
