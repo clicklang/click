@@ -1303,6 +1303,7 @@ pub(in crate::surface::proof) struct PureMatchPlan {
     locals: ProofLocals,
     site: ProofStepSite,
     induction_case: bool,
+    fixed_state_frontier: bool,
     join: Option<
         crate::kernel::proof::PropositionMatchSplit<ProofLocals, Obligation, ExecutionProofState>,
     >,
@@ -1408,17 +1409,22 @@ impl<'a> Proof<'a> {
                     .is_some_and(|setup| setup.structural_root.as_ref() == Some(&value));
             (value, order, induction_case)
         };
-        let presentation = self
-            .focused_branch()
-            .and_then(|branch| match &branch.obligation {
-                Obligation::Proposition(goal) => Some(goal.presentation.clone()),
-                _ => None,
-            })
-            .ok_or_else(|| self.step_error("pure match requires a proposition goal"))?;
+        let fixed_state_frontier = joining && self.is_fixed_state_frontier();
+        let presentation = match self.focused_obligation() {
+            Some(Obligation::Proposition(goal)) => goal.presentation.clone(),
+            Some(Obligation::Frontier(_)) if fixed_state_frontier => {
+                PropositionPresentation::default()
+            }
+            _ => return Err(self.step_error("pure match requires a proposition goal")),
+        };
         let (state, join) = if joining {
             let (state, record) = self
                 .state
-                .split_proposition_match(&value, &order)
+                .split_proposition_match(
+                    &value,
+                    &order,
+                    fixed_state_frontier.then(|| presentation.clone()),
+                )
                 .map_err(|message| self.step_error(message))?;
             (state, Some(record))
         } else {
@@ -1440,6 +1446,7 @@ impl<'a> Proof<'a> {
                 locals: self.state.locals().clone(),
                 site: self.site.clone(),
                 induction_case,
+                fixed_state_frontier,
                 join,
             },
         ))
@@ -1576,6 +1583,13 @@ impl<'a> Proof<'a> {
             .map_err(|_| {
                 proof.step_error("could not introduce the checked constructor equation")
             })?;
+        let state = if plan.fixed_state_frontier {
+            state
+                .replace_focused_obligation(Obligation::Frontier(FrontierObligation))
+                .map_err(|_| proof.step_error("constructor case lost its fact frontier"))?
+        } else {
+            state
+        };
         let mut entered = proof.with_kernel_state(state);
         if plan.induction_case {
             entered = entered.enter_structural_induction_case(

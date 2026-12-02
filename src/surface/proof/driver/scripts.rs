@@ -965,6 +965,32 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         )
     }
 
+    /// Check a step of a fixed-state script that publishes facts without
+    /// having a proposition of its own to discharge.
+    pub(in crate::surface::proof) fn run_fixed_state_fact_step(
+        &self,
+        tactic: &ProofTactic,
+    ) -> Result<Proof<'a>, ClickError> {
+        let mut end = None;
+        let mut declined = None;
+        self.run_linear_script(
+            std::slice::from_ref(tactic),
+            std::slice::from_ref(self.proof.site()),
+            &mut declined,
+            Some(&mut end),
+            !crate::surface::proof::proof_object::implicit_solve_disabled(),
+            false,
+            None,
+            None,
+        )?;
+        end.ok_or_else(|| {
+            self.proof.step_error(format!(
+                "could not check `{}` as a fixed-state proof step",
+                tactic_name(tactic)
+            ))
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn run_linear_script(
         &self,
@@ -1016,6 +1042,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             }
         };
         let pure_source = matches!(driver_proof.context.as_ref(), ProofContext::Pure(_));
+        let fixed_state_frontier = driver_proof.is_fixed_state_frontier();
         if tactics.is_empty() && !implicit_tail {
             *declined = Some(LinearScriptDecline::Shape);
             return Ok(None);
@@ -1252,7 +1279,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     let finishes = [&proof_if.then_tactics, &proof_if.else_tactics]
                         .iter()
                         .any(|body| script_finish_position(body).is_some());
-                    if pure_source && common.is_none() && (proof_if.ensuring.is_none() || finishes)
+                    if (fixed_state_frontier
+                        || pure_source && (proof_if.ensuring.is_none() || finishes))
+                        && common.is_none()
                     {
                         let interface = proof_if
                             .ensuring
@@ -1456,6 +1485,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 }
                 ProofTactic::Match(source)
                     if pure_source
+                        || fixed_state_frontier
                         || proof.focused_outcome_data().is_some()
                         || matches!(proof.context.as_ref(), ProofContext::FixedState(context)
                             if context.fixed_state.result.is_some()) =>
@@ -1468,8 +1498,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         .arms
                         .iter()
                         .any(|arm| script_finish_position(&arm.tactics).is_some());
-                    let joining =
-                        pure_source && common.is_none() && (source.ensuring.is_none() || finishes);
+                    let joining = (fixed_state_frontier
+                        || pure_source && (source.ensuring.is_none() || finishes))
+                        && common.is_none();
                     if joining {
                         let interface = source
                             .ensuring
@@ -1577,9 +1608,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         .arms()
                         .iter()
                         .any(|arm| script_finish_position(arm.tactics()).is_some());
-                    if pure_source
+                    if (fixed_state_frontier
+                        || pure_source && (proof_cases.ensuring.is_none() || finishes))
                         && common.is_none()
-                        && (proof_cases.ensuring.is_none() || finishes)
                     {
                         let interface = proof_cases
                             .ensuring

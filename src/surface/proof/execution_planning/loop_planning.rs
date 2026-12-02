@@ -464,9 +464,7 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
             ProofTactic::UnfoldFunction(application) => phase
                 .driver()
                 .apply_step(ProofStep::UnfoldFunction(application.clone()))?,
-            ProofTactic::Have(have) => {
-                check_loop_phase_have(&phase, have, "initialization", false)?.0
-            }
+            ProofTactic::Have(have) => check_loop_phase_have(&phase, have, "initialization")?,
             _ => unreachable!("only unfold and have steps are phase helpers"),
         };
         if let Some(site) = initialize_site
@@ -629,14 +627,9 @@ fn check_loop_phase_have<'a>(
     phase: &Proof<'a>,
     have: &ProofHave,
     phase_name: &str,
-    record_conclusion: bool,
-) -> Result<(Proof<'a>, Option<Proposition>), ClickError> {
+) -> Result<Proof<'a>, ClickError> {
     let scope = phase.driver().open_have(have.proposition.clone())?;
-    let conclusion = record_conclusion
-        .then(|| scope.body().goal().cloned())
-        .flatten();
-    let proof = check_loop_phase_goal(&scope, &have.checking_proof(), None, phase_name)?.join()?;
-    Ok((proof, conclusion))
+    check_loop_phase_goal(&scope, &have.checking_proof(), None, phase_name)?.join()
 }
 
 /// Source execution and smart planning share the checked scope. An explicit
@@ -996,22 +989,31 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
             .as_deref()
             .and_then(|capture| capture.nested_for_site(source.proof_site.as_ref())),
     );
-    let mut explicit_facts = Vec::new();
+    let entry_facts = phase.facts().clone();
+    let mut restated = Vec::new();
     let mut index = source
         .otherwise_source_index
         .unwrap_or(source.loop_source_index);
     for tactic in tactics {
-        let ProofTactic::Have(have) = tactic else {
-            unreachable!("otherwise was validated as a sequence of have tactics");
-        };
         phase = phase.at_source_tactic(index);
-        let checkpoint = phase.checkpoint();
-        let (next, conclusion) = check_loop_phase_have(&phase, have, "otherwise", true)?;
-        phase = next;
-        explicit_facts.extend(conclusion);
-        if let Some(site) = source.proof_site.as_ref()
-            && capture_selects_source(expansion_capture.as_deref(), site, index)
-        {
+        let selected = source
+            .proof_site
+            .as_ref()
+            .filter(|site| capture_selects_source(expansion_capture.as_deref(), site, index));
+        let checkpoint = selected.map(|_| phase.checkpoint());
+        phase = phase.driver().run_fixed_state_fact_step(tactic)?;
+        // An explicit have may restate an entry fact absent from the loop's
+        // ordinary exit facts. Preserve that written export as well.
+        if matches!(tactic, ProofTactic::Have(_)) {
+            restated.extend(
+                phase
+                    .last_checked_facts()
+                    .iter()
+                    .filter(|fact| entry_facts.contains_top_level(fact))
+                    .cloned(),
+            );
+        }
+        if let Some((site, checkpoint)) = selected.zip(checkpoint) {
             record_proof_site_tactic_expansion(
                 expansion_capture.as_deref_mut(),
                 site,
@@ -1021,9 +1023,14 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
         }
         index += source_tactic_count(std::slice::from_ref(tactic));
     }
+    let facts = phase
+        .facts()
+        .introduced_since(&entry_facts)
+        .ok_or_else(|| phase.step_error("loop otherwise lost its entry fact context"))?;
     Ok((
-        explicit_facts
+        facts
             .into_iter()
+            .chain(restated)
             .map(ExecutionPureFact::new)
             .collect(),
         phase.certificate(),
