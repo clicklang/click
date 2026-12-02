@@ -17,16 +17,18 @@ fn smaller(a: u32, b: u32) -> u32 {
     ensures result <= a and result <= b;
 } by {
     step_until(function.exit);
-    if a <= b {
+    if a <= b ensuring { fact result <= a and result <= b; } then {
         have u32::min(a, b) == a by {
             unfold(u32::min(a, b));
             close();
         }
+        have result <= a and result <= b;
     } else {
         have u32::min(a, b) == b by {
             unfold(u32::min(a, b));
             close();
         }
+        have result <= a and result <= b;
     }
 }
 
