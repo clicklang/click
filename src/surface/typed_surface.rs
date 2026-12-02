@@ -171,6 +171,14 @@ pub(crate) enum SurfaceTerm {
         arms: Vec<SurfaceMatchArm>,
         leaf_arms: Vec<bool>,
     },
+    /// A variable the parser resolved to an algebraic binder of
+    /// `algebraic_type`: its value among the algebraic bindings, or the
+    /// binder's own symbolic variable.
+    AlgebraicVariable {
+        name: super::binders::SurfaceBinder,
+        algebraic_type: super::AlgebraicTypeApplication,
+        binder_index: usize,
+    },
     /// A name bound to an algebraic value of `algebraic_type`, which
     /// lowering reads among the algebraic bindings.
     AlgebraicName {

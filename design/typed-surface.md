@@ -587,7 +587,11 @@ arm's body an algebraic term; lowering takes the result type from the first
 arm, and a match of a rigid result over a constructor is the arm it selects,
 as the Syntax lowering does. A name bound to an algebraic value whose type
 is known here elaborates to `SurfaceTerm::AlgebraicName`, which lowering
-reads among the algebraic bindings. An algebraic `if c { a } else { b }`
+reads among the algebraic bindings. A variable the parser resolved to an
+algebraic binder, with its type, elaborates to
+`SurfaceTerm::AlgebraicVariable`, which lowering reads among the algebraic
+bindings or as the binder's symbolic variable, as the Syntax lowering does.
+An algebraic `if c { a } else { b }`
 elaborates to `SurfaceTerm::AlgebraicIf`, its condition a clause and its
 branches algebraic terms, which lowering requires to have one type.
 An algebraic body's `let`, one lowering does not reduce first, elaborates to
