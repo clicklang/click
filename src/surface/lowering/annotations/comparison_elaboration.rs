@@ -113,6 +113,16 @@ impl Elaborator<'_> {
                     }
                 }
                 SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
+                    SyntaxProposition::Loadable { segment },
+                )) => {
+                    if let Some(element_width) = self.segment_element_width(segment, typing) {
+                        *node = SurfaceProposition::Loadable {
+                            segment: Box::new(segment.clone()),
+                            element_width,
+                        };
+                    }
+                }
+                SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
                     SyntaxProposition::Separate { left, right },
                 )) => {
                     if let Some(left) = self.surface_resource(left, typing)
@@ -611,6 +621,38 @@ impl AnnotationLowerer<'_> {
                     body,
                     environment,
                 )?),
+                // As the Syntax lowering reads a segment's loadability, in
+                // the state it names, at the width elaboration gave it.
+                SurfaceProposition::Loadable {
+                    segment,
+                    element_width,
+                } => {
+                    let segment_environment =
+                        self.spec_segment_environment(segment, environment)?;
+                    #[cfg(debug_assertions)]
+                    if let Ok(width) =
+                        self.contract_segment_element_width(segment, &segment_environment)
+                    {
+                        debug_assert_eq!(
+                            width, *element_width,
+                            "segment `{segment:?}` elaborates to a width lowering does not read"
+                        );
+                    }
+                    lowered.push(SpecProposition::MemoryLoadable {
+                        point: segment_environment.current_point.clone(),
+                        base: self.lower_contract_segment_base_to_spec(
+                            &segment.base,
+                            &segment_environment,
+                        )?,
+                        start: self.lower_program_expression_to_spec(
+                            &segment.start,
+                            &segment_environment,
+                        )?,
+                        end: self
+                            .lower_program_expression_to_spec(&segment.end, &segment_environment)?,
+                        element_width: *element_width,
+                    })
+                }
                 // As the Syntax lowering reads a termination atom.
                 SurfaceProposition::TerminationAtom { predicate } => {
                     lowered.push(SpecProposition::Predicate {
