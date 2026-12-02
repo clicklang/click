@@ -10,7 +10,44 @@ use super::{Proposition, PureFactContext};
 use crate::kernel::SharedIntegerTerm;
 use crate::kernel::proof::PersistentSequence;
 use crate::persistent::{PersistentMap, PersistentSet};
+use std::cell::Cell;
 use std::sync::Arc;
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum GuardedReadSelection {
+    Eager,
+    Select,
+    Skipped,
+}
+
+thread_local! {
+    static GUARDED_READ_SELECTION: Cell<GuardedReadSelection> =
+        const { Cell::new(GuardedReadSelection::Eager) };
+}
+
+struct GuardedReadSelectionScope;
+
+impl Drop for GuardedReadSelectionScope {
+    fn drop(&mut self) {
+        GUARDED_READ_SELECTION.set(GuardedReadSelection::Eager);
+    }
+}
+
+/// Check a local proposition proof with guarded reads available for selection.
+/// The caller can check the original proof with ordinary propagation if the
+/// selection missed. The child proof never modifies its parent fact store.
+pub(crate) fn with_guarded_read_selection<T>(check: impl FnOnce() -> T) -> (T, bool) {
+    if GUARDED_READ_SELECTION.get() != GuardedReadSelection::Eager {
+        return (check(), false);
+    }
+    GUARDED_READ_SELECTION.set(GuardedReadSelection::Select);
+    let _scope = GuardedReadSelectionScope;
+    let result = check();
+    (
+        result,
+        GUARDED_READ_SELECTION.get() == GuardedReadSelection::Skipped,
+    )
+}
 
 #[derive(Clone, Default)]
 struct Consequences(PersistentSequence<Arc<Proposition>>);
@@ -243,6 +280,9 @@ impl Index {
             self.watches.remove(&fact);
         }
         let read_watches = if self.defer_guarded_reads {
+            if self.guarded_read_watches.contains_key(&fact) {
+                GUARDED_READ_SELECTION.set(GuardedReadSelection::Skipped);
+            }
             None
         } else {
             let watches = self.guarded_read_watches.get(&fact).cloned();
@@ -426,8 +466,13 @@ impl Index {
 
 impl PureFactContext {
     pub(in crate::kernel) fn deferring_guarded_read_equalities(mut self) -> Self {
-        self.exact_propagation.defer_guarded_reads = true;
+        self.exact_propagation.defer_guarded_reads =
+            GUARDED_READ_SELECTION.get() != GuardedReadSelection::Eager;
         self
+    }
+
+    pub(crate) fn has_guarded_read_watches(&self) -> bool {
+        !self.exact_propagation.guarded_read_watches.is_empty()
     }
 
     /// The already constructed Boolean output since an ancestor checkpoint.
