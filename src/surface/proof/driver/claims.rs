@@ -1409,7 +1409,6 @@ mod exit_claim {
                 ClaimEvidence::Resource(checked) => {
                     Some(ClaimGoalEvidence::Resource(ClaimResourceReceipt {
                         returned_resources: checked.returned_resources().clone(),
-                        contributes_returned_resources: checked.contributes_returned_resources(),
                         defers_resource_transition: checked.defers_resource_transition(),
                     }))
                 }

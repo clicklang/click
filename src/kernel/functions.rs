@@ -21795,19 +21795,15 @@ pub(in crate::kernel) fn function_exit_memory(
 }
 
 /// Checks allocation support using a resource context that a caller has
-/// already lowered and checked.  This is the shared path for explicit
-/// `produces` claims: re-evaluating the function's declared return resources
-/// here would discard entry states such as `old(...)` and make the
-/// allocation-lifetime closer prove the same claim a second time.
+/// already lowered and checked. Both produced resources and returned borrows
+/// come from those claims, preserving the entry values the borrow used.
 pub(crate) fn unreturned_allocation_with_checked_returned_resources(
-    caller_state: &ExecutionState,
     state: &ExecutionState,
     value: &StoredExecutionValue,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
     returned_resources: &ResourceContext,
     assumptions: &PureFactContext,
-    _budget: &mut ExecutionBudget,
 ) -> Result<Option<crate::kernel::proof::LiveAllocationObligation>, RuntimeError> {
     let Some(argument_values) = arguments
         .iter()
@@ -21821,8 +21817,6 @@ pub(crate) fn unreturned_allocation_with_checked_returned_resources(
             "allocation-delta checking requires concrete symbolic contract arguments".to_string(),
         ));
     };
-    let entry_state = bind_contract_proof_arguments(caller_state, function, &argument_values)
-        .ok_or(RuntimeError::TypeMismatch)?;
     let mut output_state = with_contract_argument_views(state, function, &argument_values);
     if function.return_type() != ProgramType::Void {
         set_function_result(&mut output_state, function, value.clone());
@@ -21839,39 +21833,10 @@ pub(crate) fn unreturned_allocation_with_checked_returned_resources(
     let Some(actual) = project_exit_allocations(&output_state, function, assumptions)? else {
         return Ok(None);
     };
-    // The checked resource result lists `produces` clauses. Owned borrowed
-    // inputs are returned separately by the contract, and may contain the
-    // allocation (for example inside an authority-backed control).
-    let borrowed = function
-        .resource_requires()
-        .iter()
-        .filter(|spec| spec.role() == ResourceTransferRole::Borrow)
-        .cloned()
-        .collect::<Vec<_>>();
-    let returned = if borrowed.is_empty() {
-        returned_resources.clone()
-    } else {
-        let mut budget = ExecutionBudget::beside_live_state();
-        let (_, entry_clauses) = evaluate_function_resource_context_with_metadata(
-            &entry_state,
-            function.resource_requires(),
-            function.composite_resource_definitions(),
-            &assumptions.clone().assume_entry_clause_spans(),
-            &mut budget,
-        )
-        .map_err(|limit| RuntimeError::FunctionContract(limit.describe()))??;
-        returned_resources.clone().unchecked_with_facts(
-            entry_clauses
-                .into_iter()
-                .filter(|checked| checked.role == ResourceTransferRole::Borrow)
-                .map(|checked| checked.fact)
-                .filter(|fact| !returned_resources.satisfies_fact(fact, assumptions)),
-        )
-    };
     let Some((allocation, holder)) = unreturned_allocation_from_projection(
         &output_state,
         &actual,
-        &returned,
+        returned_resources,
         function,
         assumptions,
     )?
