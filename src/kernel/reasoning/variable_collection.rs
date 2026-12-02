@@ -973,9 +973,7 @@ fn collect_comparison_variables(
             }
         };
         match root.node() {
-            KernelTermNode::Variable(var) => {
-                collect_bitvector_variables(&OldMachineTerm::Variable(*var), variables);
-            }
+            KernelTermNode::Variable(var) => collect_machine_variable(var, variables),
             KernelTermNode::MachineLiteral(_) => {}
             KernelTermNode::MachineBinary { arguments, .. } => {
                 if seen.insert(root.id()) {

@@ -2463,11 +2463,20 @@ fn narrowing_rewrite_visits_scale_with_selected_expression() {
             .into(),
         )
     };
-    for size in [16, 64, 256] {
-        let mut rewrite = TermRewrite::for_bits(&from, &to);
-        assert_eq!(rewrite.term(&make(&from, size)), make(&to, size));
-        assert!(rewrite.changed);
-        assert_eq!(rewrite.visits, 2 + 2 * size);
+    let declared = KernelTerm::variable(
+        crate::kernel::KernelType::Program(ProgramType::UInt64),
+        Variable(91),
+    );
+    for source in [
+        MachineOperandView::from(&from),
+        MachineOperandView::Shared(&declared),
+    ] {
+        for size in [16, 64, 256] {
+            let mut rewrite = TermRewrite::for_bits(source, &to);
+            assert_eq!(rewrite.term(&make(&from, size)), make(&to, size));
+            assert!(rewrite.changed);
+            assert_eq!(rewrite.visits, 2 + 2 * size);
+        }
     }
 }
 
