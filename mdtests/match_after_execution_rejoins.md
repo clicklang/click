@@ -1,14 +1,14 @@
-# A terminal return match refuses a shared continuation
+# A bare return match rejoins
 
-Both constructors remain possible at function exit. Each arm of a bare
-match must finish its return proof, so a closer after the match is refused.
+Each constructor arm establishes its local description at the return. The
+continuation checks the common contract over the returned state.
 
-```c filename=match_after_execution_that_would_fork_is_refused.c
+```c filename=match_after_execution_rejoins.c
 int read(int* p) { return *p; }
 ```
 
 ```click
-verifying "match_after_execution_that_would_fork_is_refused.c";
+verifying "match_after_execution_rejoins.c";
 
 spec enum Tri { Zero, One, Other(int) }
 
@@ -33,5 +33,5 @@ int read(int* p) {
 ```
 
 ```expect
-fail: a proof `match` without `ensuring` finishes its proof in each arm
+pass
 ```
