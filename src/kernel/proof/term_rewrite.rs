@@ -524,16 +524,13 @@ fn replace_program_declaration_variable(value: &mut ProgramValue, variable: Vari
             };
             // A pointer binder names a block; an element count is not
             // an address and keeps its own binders.
-            *pointer = pointer.map_pointers(
-                |address| {
-                    let mut renamed = address.clone();
-                    if renamed.base == old {
-                        renamed.set_base(new.clone());
-                    }
-                    renamed
-                },
-                OldMachineTerm::clone,
-            );
+            *pointer = pointer.map_address_fields(|address| {
+                let mut renamed = address.clone();
+                if renamed.base == old {
+                    renamed.set_base(new.clone());
+                }
+                renamed
+            });
         }
         _ => {}
     }
@@ -5103,7 +5100,7 @@ impl<'a> TermRewrite<'a> {
                     v.map_address_fields(|address| self.pointer(address))
                         .with_replaced_typed_count(count)
                 } else {
-                    let count = v.len().map(|count| self.bits(count));
+                    let count = v.written_element_count().map(|count| self.bits(count));
                     v.map_pointers(
                         |address| self.pointer(address),
                         |_| count.expect("a wide pointer's rewritten count"),
@@ -7645,6 +7642,15 @@ impl<'a> TermRewrite<'a> {
             }
             true
         }
+        // A declared variable selects one name at the current rewrite node.
+        // Its registered read, when present, can also name that exact cell.
+        if let Some(variable) = source.variable() {
+            return native.written_variable() == Some(variable)
+                || (matches!(native, OldMachineTerm::MemoryLoad(..))
+                    && crate::kernel::is_load_variable(variable)
+                    && crate::kernel::registered_load_term_for_variable(variable).as_ref()
+                        == Some(native));
+        }
         let MachineOperandView::Shared(root) = source else {
             let MachineOperandView::Old(source) = source else {
                 unreachable!()
@@ -7656,18 +7662,12 @@ impl<'a> TermRewrite<'a> {
             // When a replacement crosses the native-only value boundary,
             // match that name to the exact structural read selected by the
             // caller, without choosing another state or resolving a value.
-            let (variable, read) = match (native, source) {
-                (OldMachineTerm::Variable(variable), read @ OldMachineTerm::MemoryLoad(..))
-                | (read @ OldMachineTerm::MemoryLoad(..), OldMachineTerm::Variable(variable)) => {
-                    (variable, read)
-                }
-                _ => return false,
-            };
-            return crate::kernel::eval::viewed_as_memory_load(&OldMachineTerm::Variable(
-                *variable,
-            ))
-            .as_ref()
-                == Some(read);
+            return matches!(source, OldMachineTerm::MemoryLoad(..))
+                && native.written_variable().is_some_and(|variable| {
+                    crate::kernel::is_load_variable(variable)
+                        && crate::kernel::registered_load_term_for_variable(variable).as_ref()
+                            == Some(source)
+                });
         };
         // The current rewrite visit already selected this operand. A literal
         // source has no children and matches only its exact written payload.
@@ -8049,7 +8049,7 @@ impl<'a> TermRewrite<'a> {
             if let Some(replacements) = &self.typed_variables
                 && let Some(TypedProgramValueReplacement::Pointer(replacement)) =
                     replacements.program_values.get(&slice)
-                && let Some(count) = replacement.len()
+                && let Some(count) = replacement.written_element_count()
             {
                 self.changed = true;
                 return count.clone();

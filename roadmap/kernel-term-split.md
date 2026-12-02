@@ -241,7 +241,9 @@ input, including high bits outside its format. Use
 spellings without changing the divisor's high bits or the shift count's
 format.
 
-Native word fields now hold a reference to the typed literal producer. Use
+[PR 5025](https://github.com/clicklang/click/pull/5025) removed
+`OldMachineTerm::Constant` and the old literal patterns on master at
+`db935f1fa2`. Native word fields hold a reference to the typed producer. Use
 `KernelTerm::written_machine_literal(format, bits)` for an input and
 `MachineOperandView::written_literal_bits()` to inspect its exact spelling.
 `written_word32_bits()` selects either 32-bit spelling and returns the whole
@@ -1031,6 +1033,10 @@ Capture analysis visits a conditional's stored guard and both arms in comparison
 and scaled pointer indices. Source-rewrite replay compares and rewrites the
 written conversion operands. [PR 4983](https://github.com/clicklang/click/pull/4983)
 
+The equality graph reads a stored cast at its declared destination and keeps it
+opaque at other observed widths. Fresh-variable selection visits matches inside
+conditional arms. [PR 4990](https://github.com/clicklang/click/pull/4990)
+
 Machine consumers can retain an exact result through
 `StoredMachineTerm::from_root` and `into_value`.
 [PR 4944](https://github.com/clicklang/click/pull/4944)
@@ -1041,6 +1047,7 @@ Steps 13 and 14 still depend on the native machine export boundary.
 to return a native `ProgramValue`. That output contract requires the exporter to
 rebuild `Cast`, `IntegerToMachine`, `BoolCast`, and `If` as
 `OldMachineTerm` variants. The last arm recursively exports both branches.
+The native word slots for literals and thread handles retain their producers.
 The Boolean side of a typed cast or conditional already has a stored guard.
 
 | Step | Change | Exit condition |
@@ -1157,7 +1164,8 @@ its written children even when its result format is unknown. A call builder
 can supply an untyped nested call with `WrittenWordSlot::untyped_call`.
 `slots.nested_call(index)` lends its optional result format, name and
 ordered slots directly. Selecting a child leaves both calls’ whole-word
-outputs and the child’s siblings cold.
+outputs and the child’s siblings cold. Surface raising reads retained call
+slots directly for standalone and nested word calls.
 
 Step 18 substitutes the application slots directly. Its
 [scope and alpha-key change](https://github.com/clicklang/click/pull/4968)
@@ -1185,11 +1193,19 @@ construction read the retained count. Naming a slice checks the written
 producers of both its data and count. Logical pointer equality still compares
 application identity.
 
-Step 18 still has a written count reader. `Pointer::len` returns
-`Option<&OldMachineTerm>`. For a pure slice application it reaches
-`PointerMetadata::from_kernel`, then `MachineComponent::try_written`, then
-`KernelTermExport::machine`. That exporter must currently construct
-`OldMachineTerm::PureApplicationCount` for the typed count.
+A pointer's length projection returns the stored UInt64 root. Address-only
+rewrites and frame transport keep a counted application in place. Scalar
+substitution maps its written arguments even when the slice data has a
+different producer. Pointer ordering and hashing read a counted application's
+logical identity while retaining its arguments for written diagnostics.
+A fold obligation whose accumulator occurs through a
+slice count retains the Integer binder.
+
+Explicit native outputs still need the old count constructor.
+`LoadKind::SliceCount.read_cell` returns a native `ProgramValue::UInt64` and
+uses `Pointer::written_element_count`. A native `read_over_write_value` also
+requests `KernelTermExport::machine` for a stored application's count.
+The arithmetic identity reader inspects the selected operand directly.
 
 ### Step 19 remaining machine export
 

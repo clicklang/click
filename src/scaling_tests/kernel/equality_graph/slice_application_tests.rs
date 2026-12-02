@@ -20,8 +20,14 @@ fn slice_application_counts_ignore_unrelated_applications() {
         let (application, body) = (slice_of("bytes_of", 959_000), wide(959_001, 959_002));
         let context = context.assume_condition(complete_equal(&application, &body), true);
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
-            let length = application.len().expect("a slice has a count");
-            assert_eq!(length, &count_of("bytes_of", 959_000));
+            let length = application
+                .shared()
+                .element_count_operand()
+                .expect("a slice has a count");
+            assert_eq!(
+                length.counted_application(),
+                application.whole_slice_application()
+            );
             assert!(
                 context
                     .equality_graph

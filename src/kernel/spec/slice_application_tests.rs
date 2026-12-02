@@ -82,10 +82,9 @@ fn a_slice_application_names_both_components() {
         thin.address().base,
         AddressBase::PureFunctionApplication(application(967_000))
     );
-    assert_eq!(
-        slice.len(),
-        Some(&OldMachineTerm::PureApplicationCount(application(967_000)))
-    );
+    let exports = KernelTermExport::machine_export_count();
+    assert_eq!(slice.len(), Some(root));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
     assert_eq!(evaluated(&call(bytes(), 967_000), true).1, slice);
     assert_ne!(
         evaluated(&call(bytes(), 967_001), false).1.len(),
@@ -95,7 +94,7 @@ fn a_slice_application_names_both_components() {
     let text = ProgramType::SlicePointer(SliceElement::Str);
     let (_, string) = evaluated(&call(text, 967_000), false);
     assert_eq!(string.program_type(), text);
-    assert_eq!(string.len(), slice.len());
+    assert_eq!(string.counted_application(), slice.counted_application());
 }
 
 #[test]
@@ -159,6 +158,39 @@ fn count_observations_keep_each_producers_argument_descriptor() {
             assert_eq!(count.application.payload_id(), application.payload_id());
         }
     }
+}
+
+#[test]
+fn substituting_an_independent_slice_count_preserves_both_producers() {
+    let _session = VerificationSession::enter();
+    let x = Variable(967_030);
+    let other = application(967_031);
+    let data = pure_slice_application_value(&other, SliceElement::UInt8, bytes()).as_ptr();
+    let counted = application(x.0);
+    let slice = ProgramValue::Pointer(data.with_application_count(&counted));
+    let exports = KernelTermExport::machine_export_count();
+    for (from, target) in [(Variable(967_039), x), (x, Variable(967_032))] {
+        let ProgramValue::Pointer(result) =
+            crate::kernel::reasoning::substitute_bitvector_variable_in_program_value(
+                &slice,
+                from,
+                &OldMachineTerm::Variable(target),
+            )
+        else {
+            panic!("a slice")
+        };
+        let AddressBase::PureFunctionApplication(address) = &result.address().base else {
+            panic!("slice data application")
+        };
+        assert_eq!(address.payload_id(), other.payload_id());
+        let count = result.counted_application().unwrap();
+        assert_eq!(count.arguments(), application(target.0).arguments());
+        if from != x {
+            assert_eq!(count.payload_id(), counted.payload_id());
+        }
+        assert!(result.whole_slice_application().is_none());
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 /// Substituting `y` for `x` in `bytes_of(x).len()`, or closing over and

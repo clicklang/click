@@ -1510,6 +1510,15 @@ impl KernelTerm {
         {
             return Some(observation.clone());
         }
+        if matches!(
+            operand.node(),
+            KernelTermNode::MemoryLoad {
+                written_point: true,
+                ..
+            }
+        ) {
+            return SharedMachineIntegerTerm::from_selected_read_root(*format, operand.clone());
+        }
         SharedMachineIntegerTerm::from_shared(*format, operand.clone()).or_else(|| {
             Some(SharedMachineIntegerTerm::intern(
                 *format,
@@ -2147,7 +2156,7 @@ impl KernelTermImport {
             IntegerTerm::Machine(machine) => {
                 KernelTerm::intern_native_integer(KernelTermNode::MachineObservation {
                     format: machine.ty(),
-                    operand: machine.shared_operand().cloned().unwrap_or_else(|| {
+                    operand: machine.written_root().cloned().unwrap_or_else(|| {
                         KernelTerm::machine_observation_input(machine.ty(), machine.clone(), true)
                     }),
                 })

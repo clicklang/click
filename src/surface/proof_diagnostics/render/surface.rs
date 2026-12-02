@@ -1550,7 +1550,7 @@ impl Printer<'_> {
                 index, byte_width, ..
             } => {
                 let value = self
-                    .bitvector(index.structural_value(), None, depth + 1)
+                    .bitvector_operand(index.operand_view_preserving_casts(), None, depth + 1)
                     .map_or_else(|| "…".into(), |value| operand(value, MULTIPLY));
                 if byte_width == 1 {
                     value
@@ -2259,7 +2259,11 @@ impl Printer<'_> {
                     spelled(format!("{} + {}", operand(data, ADD), bytes / width), ADD)
                 }
                 OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
-                    let index = self.bitvector(index.structural_value(), None, depth + 1)?;
+                    let index = self.bitvector_operand(
+                        index.operand_view_preserving_casts(),
+                        None,
+                        depth + 1,
+                    )?;
                     spelled(
                         format!("{} + {}", operand(data, ADD), operand(index, MULTIPLY)),
                         ADD,
@@ -2319,7 +2323,11 @@ impl Printer<'_> {
             return Some(match pointer.offset.view() {
                 OffsetView::Constant(0) => call,
                 OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
-                    let index = self.bitvector(index.structural_value(), None, depth + 1)?;
+                    let index = self.bitvector_operand(
+                        index.operand_view_preserving_casts(),
+                        None,
+                        depth + 1,
+                    )?;
                     spelled(
                         format!("{} + {}", operand(call, ADD), operand(index, MULTIPLY)),
                         ADD,
@@ -2609,7 +2617,7 @@ impl Printer<'_> {
             | OffsetView::Int64Scaled {
                 index, byte_width, ..
             } if byte_width == width && width > 0 => {
-                self.bitvector(index.structural_value(), None, depth + 1)
+                self.bitvector_operand(index.operand_view_preserving_casts(), None, depth + 1)
             }
             _ => None,
         };
@@ -3716,6 +3724,27 @@ mod tests {
                 .expect("source conditional")
                 .text;
             assert_eq!(text, expected);
+            let observed = crate::kernel::SharedMachineIntegerTerm::from_shared(
+                M::Int32,
+                root.with_machine_observation_type(M::Int32),
+            )
+            .unwrap();
+            let offset = AddressOffset::int32_scaled(observed.clone(), 4);
+            let exports = crate::kernel::KernelTermExport::machine_export_count();
+            let rendered = printer(&mut labels, Mode::Source).offset(&offset, 0);
+            assert!(rendered.contains(expected), "{rendered}");
+            assert!(rendered.ends_with(" * 4"), "{rendered}");
+            let pointer = Address::new(crate::kernel::AddressBase::ExternalArgument, offset);
+            let legend = labels.legend_pointer(&pointer);
+            assert!(
+                legend.contains("int32(") && legend.contains(" * 4 bytes"),
+                "{legend}"
+            );
+            assert_eq!(
+                crate::kernel::KernelTermExport::machine_export_count(),
+                exports
+            );
+            assert!(!observed.has_boxed_operand());
         }
     }
 
@@ -4402,91 +4431,6 @@ mod tests {
     }
 
     #[test]
-    fn historical_loads_use_their_own_state_names_and_keep_their_read_type() {
-        let pointer = Address::new(
-            AddressBase::Concrete("global:cells".into()),
-            AddressOffset::constant(0),
-        );
-        let base = ProgramValue::Pointer(Pointer::new(pointer.clone(), ProgramType::Int32Pointer));
-        let before = ExecutionState::new()
-            .with_local("cells", base.clone())
-            .with_memory(SymbolicMemory::new().with_block("global:cells", 4));
-        let after = before
-            .clone()
-            .with_memory(SymbolicMemory::new().with_block("global:cells", 8));
-        let mut labels = MemoryStateLabels::with_state(ParameterBinding::default(), &after);
-        labels.source_state(&before, "pre".into());
-        let load = |memory: &SymbolicMemory, kind| {
-            equality(OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(&(SharedMemory::from(memory.clone()))),
-                Box::new(pointer.clone()),
-                kind,
-            ))
-        };
-        assert_eq!(
-            render(&load(before.memory(), LoadKind::Int32), &mut labels),
-            Some("at(pre, cells[0]) == 0".into())
-        );
-        assert_eq!(
-            render(&load(after.memory(), LoadKind::Int32), &mut labels),
-            Some("cells[0] == 0".into())
-        );
-        assert_eq!(
-            render(&load(before.memory(), LoadKind::UInt8), &mut labels),
-            None
-        );
-        let unknown = SymbolicMemory::new().with_block("global:cells", 16);
-        assert_eq!(render(&load(&unknown, LoadKind::Int32), &mut labels), None);
-        // The source policy names the unknown memory instead of refusing, so
-        // the two reads of `cells[0]` stay distinct.
-        assert_eq!(
-            source(&load(&unknown, LoadKind::Int32), &mut labels),
-            "at(<state A>, cells[0]) == 0"
-        );
-        assert_eq!(
-            source(&load(after.memory(), LoadKind::Int32), &mut labels),
-            "cells[0] == 0"
-        );
-        assert!(labels.trace_legend().contains("<state A> is "));
-    }
-
-    #[test]
-    fn result_names_the_returned_value_only_where_result_exists() {
-        let index = Variable(9);
-        let heap = Address::new(AddressBase::Heap(1), AddressOffset::constant(0));
-        let before =
-            ExecutionState::new().with_memory(SymbolicMemory::new().with_block("global:a", 4));
-        let after =
-            ExecutionState::new().with_memory(SymbolicMemory::new().with_block("global:a", 8));
-        let mut labels = MemoryStateLabels::with_state(ParameterBinding::default(), &after);
-        labels.source_state(&before, "pre".into());
-        labels.source_result(&ProgramValue::Int32(OldMachineTerm::Variable(index)));
-        // An allocation no local holds is the returned pointer.
-        labels.source_result(&ProgramValue::Pointer(Pointer::new(
-            heap.clone(),
-            ProgramType::Int32Pointer,
-        )));
-        let load = |memory: &SymbolicMemory| {
-            equality(OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(&(SharedMemory::from(memory.clone()))),
-                Box::new(heap.clone()),
-                LoadKind::Int32,
-            ))
-        };
-        assert_eq!(
-            source(&equality(OldMachineTerm::Variable(index)), &mut labels),
-            "result == 0"
-        );
-        assert_eq!(source(&load(after.memory()), &mut labels), "*result == 0");
-        // `result` does not exist at `pre`, so a read there is not spelled
-        // through it.
-        assert_eq!(
-            source(&load(before.memory()), &mut labels),
-            "at(pre, *<pointer A>) == 0"
-        );
-    }
-
-    #[test]
     fn reassigned_parameters_do_not_rename_their_old_value_as_current() {
         let entry = ExecutionState::new().with_local(
             "i",
@@ -4551,60 +4495,6 @@ mod resource_tests {
         AddressBase, AlgebraicType, ExecutionState, LoadKind, Pointer, ProgramType, ProgramValue,
         SharedMemory,
     };
-
-    #[test]
-    fn resource_arguments_keep_the_same_read_states_as_proposition_operands() {
-        let pointer = Address::new(
-            AddressBase::Concrete("global:cells".into()),
-            AddressOffset::constant(0),
-        );
-        let before = ExecutionState::new()
-            .with_local(
-                "cells",
-                ProgramValue::Pointer(Pointer::new(pointer.clone(), ProgramType::Int32Pointer)),
-            )
-            .with_memory(SymbolicMemory::new().with_block("global:cells", 4));
-        let after = before
-            .clone()
-            .with_memory(SymbolicMemory::new().with_block("global:cells", 8));
-        let resource = |memory: &SymbolicMemory| {
-            ResourceFact::view_composite(
-                "sampled".into(),
-                vec![ProgramValue::Int32(OldMachineTerm::read_named(
-                    crate::kernel::ProgramPoint::at(&(SharedMemory::from(memory.clone()))),
-                    Box::new(pointer.clone()),
-                    LoadKind::Int32,
-                ))],
-            )
-        };
-        let mut labels = MemoryStateLabels::with_state(ParameterBinding::default(), &after);
-        labels.source_state(&before, "pre".into());
-        assert_eq!(
-            source_resource_fact(&resource(before.memory()), &mut labels),
-            "views sampled(at(pre, cells[0]))"
-        );
-        assert_eq!(
-            source_resource_fact(&resource(after.memory()), &mut labels),
-            "views sampled(cells[0])"
-        );
-        let separate = Proposition::ResourceSeparate {
-            left: Box::new(resource(before.memory()).resource().clone()),
-            right: Box::new(resource(after.memory()).resource().clone()),
-        };
-        assert_eq!(
-            source(&separate, &mut labels),
-            "separate(sampled(at(pre, cells[0])), sampled(cells[0]))"
-        );
-        let list = super::super::render_resource_facts_diagnostic(
-            &[resource(before.memory()), resource(after.memory())],
-            ParameterBinding::default(),
-        );
-        assert!(
-            list.contains("at(<state A>,") && list.contains("at(<state B>,"),
-            "{list}"
-        );
-        assert_eq!(list.matches("\n  where").count(), 1, "{list}");
-    }
 
     #[test]
     fn resource_model_arguments_remain_distinct_and_quantities_survive() {

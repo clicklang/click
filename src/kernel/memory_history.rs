@@ -6549,22 +6549,28 @@ fn transport_framed_atomic_pointer_value(
     // Only reconstructed complete words need their read provenance moved
     // alongside their numeric address. Ordinary pointers keep their origin.
     let reconstructed_word = value.address().integer_address_bits().is_some();
+    let map_address = |pointer: &Address| {
+        if reconstructed_word && let Some(read) = pointer.as_loaded_value() {
+            // The supplied endpoint names this observation. Check its one
+            // immediate frame; discovering an older version would be a hidden
+            // history search even if a previous query happened to cache it.
+            let mut target = Address::loaded_value_at(after, &read.defining_address);
+            target.set_offset(pointer.offset.clone());
+            return assumptions
+                .is_some_and(|(context, _)| {
+                    complete_pointer_reads_equal_across_frame(pointer, &target, context)
+                })
+                .then_some(target);
+        }
+        transport_framed_atomic_pointer(pointer, after, assumptions)
+    };
+    // A counted application retains its producer across a frame just like its data block.
+    if value.counted_application().is_some() {
+        let mapped = value.try_map_address_fields(map_address)?;
+        return (!crate::kernel::assumptions::reasoning_interrupted()).then_some(mapped);
+    }
     value.try_map_pointers(
-        |pointer| {
-            if reconstructed_word && let Some(read) = pointer.as_loaded_value() {
-                // The supplied endpoint names this observation. Check its one
-                // immediate frame; discovering an older version would be a hidden
-                // history search even if a previous query happened to cache it.
-                let mut target = Address::loaded_value_at(after, &read.defining_address);
-                target.set_offset(pointer.offset.clone());
-                return assumptions
-                    .is_some_and(|(context, _)| {
-                        complete_pointer_reads_equal_across_frame(pointer, &target, context)
-                    })
-                    .then_some(target);
-            }
-            transport_framed_atomic_pointer(pointer, after, assumptions)
-        },
+        map_address,
         // A wide pointer's count is a numeric child, transported as the
         // loads in an offset are: a count read across the same checked frame
         // (`design/rust-slice-values.md`, step 2b-ii-b). A slice read's data
@@ -9218,12 +9224,19 @@ mod common_boolean_transport_tests {
         )
         .with_element_count(OldMachineTerm::Variable(Variable(972_022)));
         let after = crate::kernel::ProgramPoint::of_memory(&SymbolicMemory::new());
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        let framed = transport_framed_atomic_pointer_value(&slice, &after, None).unwrap();
+        assert_eq!(framed.len(), slice.len());
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
         let source = OldConditionTerm::PointerEqual(Box::new(slice.clone()), Box::new(other));
         assert_eq!(
             transport_framed_atomic_condition(&source.clone().into(), &after, None),
             Some(source.into())
         );
-        let count = slice.len().expect("a slice has a count");
+        let count = slice.written_element_count().expect("a slice has a count");
         assert_eq!(
             transport_framed_atomic_bitvector(count, &after, None).as_ref(),
             Some(count)

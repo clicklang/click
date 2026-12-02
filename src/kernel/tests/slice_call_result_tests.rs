@@ -65,16 +65,16 @@ fn a_slice_named_by_a_variable_names_its_count() {
     assert_eq!(thin.address(), &Address::symbolic(variable));
     assert_eq!(thin.program_type(), ProgramType::UInt8Pointer);
     assert_eq!(
-        slice.len(),
-        Some(&OldMachineTerm::Variable(variable.element_count()))
+        slice.shared().element_count_operand().unwrap().variable(),
+        Some(&variable.element_count())
     );
 
     let text = ProgramType::SlicePointer(SliceElement::Str);
     let string = named_slice(text, Variable(964_011));
     assert_eq!(string.program_type(), text);
     assert_eq!(
-        string.len(),
-        Some(&OldMachineTerm::Variable(Variable(964_011).element_count()))
+        string.shared().element_count_operand().unwrap().variable(),
+        Some(&Variable(964_011).element_count())
     );
 
     // One name gives one slice; two names give two counts.
@@ -161,8 +161,8 @@ fn slice_returning_calls_name_their_counts() {
             panic!("a call result is named by its variable: {result:?}");
         };
         assert_eq!(
-            result.len(),
-            Some(&OldMachineTerm::Variable(variable.element_count()))
+            result.shared().element_count_operand().unwrap().variable(),
+            Some(&variable.element_count())
         );
     }
     assert_ne!(first.len(), second.len());

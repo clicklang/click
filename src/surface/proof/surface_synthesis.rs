@@ -1107,107 +1107,153 @@ fn record_surface_synthesis_exhaustion(category: &'static str) {
 }
 
 fn bitvector_term_exceeds_depth_limit(root: &OldMachineTerm) -> bool {
-    bitvector_operand_exceeds_depth_limit(root.into(), 0)
+    BitvectorDepth::default().written_depth(root, 0).is_none()
 }
 
-fn scaled_index_exceeds_depth_limit<T: crate::kernel::OffsetTree>(
-    offset: &T,
-    depth: usize,
-) -> bool {
-    match offset.view() {
-        OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
-            let view = index
-                .shared_operand()
-                .map(MachineOperandView::Shared)
-                .unwrap_or_else(|| index.operand_view());
-            bitvector_operand_exceeds_depth_limit(view, depth)
+#[derive(Default)]
+struct BitvectorDepth {
+    // A subtree's height is independent of the path that reached it.
+    heights: std::collections::HashMap<u64, usize>,
+}
+
+impl BitvectorDepth {
+    fn scaled_index_depth(
+        &mut self,
+        offset: &impl crate::kernel::OffsetTree,
+        parent_depth: usize,
+    ) -> Option<usize> {
+        match offset.view() {
+            OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
+                let depth = parent_depth + 1;
+                match index.shared_operand() {
+                    Some(root) => self.shared_depth(root, depth),
+                    None => self.written_depth(index.structural_value(), depth),
+                }
+            }
+            _ => Some(parent_depth),
         }
-        _ => false,
     }
-}
 
-/// Check the paths raising follows. A mixed call and an algebraic match have their
-/// own argument and arm scopes. An offset visits only its selected scaled index.
-fn bitvector_operand_exceeds_depth_limit(root: MachineOperandView<'_>, depth: usize) -> bool {
-    use crate::kernel::KernelTermNode as N;
-    let mut pending = vec![(root, depth)];
-    let mut depths = crate::id_hash::U64Map::<usize>::default();
-    while let Some((view, depth)) = pending.pop() {
+    fn shared_depth(&mut self, root: &crate::kernel::KernelTerm, depth: usize) -> Option<usize> {
+        use crate::kernel::KernelTermNode as N;
+
+        let limit = SURFACE_SYNTHESIS_DEPTH_LIMIT - 1;
+        if depth >= limit {
+            return None;
+        }
+        if let Some(height) = self.heights.get(&root.id()) {
+            let deepest = depth + height;
+            return (deepest < limit).then_some(deepest);
+        }
         crate::instrumentation::record_deterministic_work(1);
-        if depth >= SURFACE_SYNTHESIS_DEPTH_LIMIT.saturating_sub(1) {
-            return true;
-        }
-        if let MachineOperandView::Shared(root) = view {
-            if depths.get(&root.id()).is_some_and(|seen| *seen >= depth) {
-                continue;
-            }
-            depths.insert(root.id(), depth);
-            match root.node() {
-                N::MemoryLoad { address, .. } | N::IntegerAddress { address, .. } => {
-                    if scaled_index_exceeds_depth_limit(address.offset(), depth + 1) {
-                        return true;
+        // This guard bounds machine-word synthesis. Conditions and mathematical
+        // Integers have their own synthesis frames, as they do for written words.
+        let children: &[_] = match root.node() {
+            N::MachineIf { arguments } => &arguments[1..],
+            N::MachineCast { operand, .. }
+            | N::MachineUnary { operand, .. }
+            | N::FloatConvert { operand, .. }
+            | N::FloatNegate { operand } => std::slice::from_ref(operand),
+            N::MachineBinary { arguments, .. } | N::FloatBinary { arguments, .. } => arguments,
+            N::Fold(fold) => &fold.arguments,
+            N::MachineWordCall { arguments, .. } => arguments,
+            N::BoolCast { .. }
+            | N::IntegerToMachine { .. }
+            | N::ApplicationCount(_)
+            | N::ThreadHandle(_)
+            | N::Variable(_)
+            | N::MachineLiteral(_)
+            | N::Call { .. }
+            | N::Match(_) => &[],
+            _ => {
+                let deepest = match root.node() {
+                    N::MemoryLoad { address, .. } | N::IntegerAddress { address, .. } => {
+                        self.scaled_index_depth(address.offset(), depth)?
                     }
-                    continue;
-                }
-                N::FloatRead(read) => {
-                    if scaled_index_exceeds_depth_limit(read.parts().1.offset(), depth + 1) {
-                        return true;
+                    N::FloatRead(read) => {
+                        self.scaled_index_depth(read.parts().1.offset(), depth)?
                     }
-                    continue;
-                }
-                N::FloatConvert { operand, .. } | N::FloatNegate { operand } => {
-                    pending.push((MachineOperandView::Shared(operand), depth + 1));
-                    continue;
-                }
-                N::FloatBinary { arguments, .. } => {
-                    pending.extend(
-                        arguments
-                            .iter()
-                            .map(|arg| (MachineOperandView::Shared(arg), depth + 1)),
-                    );
-                    continue;
-                }
-                N::MachineObservation { operand, .. } => {
-                    pending.push((MachineOperandView::Shared(operand), depth));
-                    continue;
-                }
-                _ => {}
+                    N::MachineObservation { operand, .. } => self.shared_depth(operand, depth)?,
+                    _ => match root
+                        .retained_machine_input()
+                        .or_else(|| root.written_machine_input())
+                    {
+                        Some(word) => self.written_depth(word, depth)?,
+                        None => depth,
+                    },
+                };
+                self.heights.insert(root.id(), deepest - depth);
+                return Some(deepest);
             }
+        };
+        let mut deepest = depth;
+        for child in children {
+            deepest = deepest.max(self.shared_depth(child, depth + 1)?);
         }
-        let view = view.written_input_view();
-        if matches!(view, MachineOperandView::Old(OldMachineTerm::SharedLeaf(_))) {
-            continue;
-        }
-        if let Some((_, _, children)) = view.binary() {
-            pending.extend(children.map(|child| (child, depth + 1)));
-        } else if let Some((_, _, child)) = view.unary() {
-            pending.push((child, depth + 1));
-        } else if let Some((_, _, _, child)) = view.cast() {
-            pending.push((child, depth + 1));
-        } else if let Some((_, branches)) = view.conditional_view() {
-            pending.extend(branches.map(|child| (child, depth + 1)));
-        } else if let Some((_, _, arguments)) = view.fold() {
-            pending.extend(arguments.map(|child| (child, depth + 1)));
-        } else if let Some((_, arguments)) = view.word_call() {
-            pending.extend(arguments.iter().map(|child| (child, depth + 1)));
-        } else if let MachineOperandView::Old(OldMachineTerm::FloatArithmetic(float)) = view {
-            pending.extend(
-                float
-                    .operands()
-                    .iter()
-                    .map(|child| (MachineOperandView::Shared(child), depth + 1)),
-            );
-        } else if let Some((_, cell, _)) = view.written_read_point() {
-            if scaled_index_exceeds_depth_limit(&cell.offset, depth + 1) {
-                return true;
-            }
-        } else if let Some(cell) = view.integer_address()
-            && scaled_index_exceeds_depth_limit(cell.offset(), depth + 1)
-        {
-            return true;
-        }
+        self.heights.insert(root.id(), deepest - depth);
+        Some(deepest)
     }
-    false
+
+    fn written_depth(&mut self, root: &OldMachineTerm, depth: usize) -> Option<usize> {
+        let mut deepest = depth;
+        let mut pending = vec![(root, depth)];
+        while let Some((term, depth)) = pending.pop() {
+            if depth >= SURFACE_SYNTHESIS_DEPTH_LIMIT.saturating_sub(1) {
+                return None;
+            }
+            deepest = deepest.max(depth);
+            match term {
+                OldMachineTerm::SharedLeaf(_) | OldMachineTerm::PureApplicationCount(_) => {}
+                crate::kernel::binary_machine_term!(left, right) => {
+                    pending.push((left, depth + 1));
+                    pending.push((right, depth + 1));
+                }
+                OldMachineTerm::FloatArithmetic(operation) => {
+                    for child in operation.operands() {
+                        deepest = deepest.max(self.shared_depth(child, depth + 1)?);
+                    }
+                }
+                crate::kernel::unary_machine_term!(value) => {
+                    pending.push((value, depth + 1));
+                }
+                OldMachineTerm::If {
+                    then_term,
+                    else_term,
+                    ..
+                } => {
+                    pending.push((then_term, depth + 1));
+                    pending.push((else_term, depth + 1));
+                }
+                OldMachineTerm::RangeFold {
+                    start,
+                    end,
+                    initial,
+                    body,
+                    ..
+                } => {
+                    pending.push((start, depth + 1));
+                    pending.push((end, depth + 1));
+                    pending.push((initial, depth + 1));
+                    pending.push((body, depth + 1));
+                }
+                OldMachineTerm::PureFunctionApplication { arguments, .. } => {
+                    pending.extend(arguments.iter().map(|argument| (argument, depth + 1)));
+                }
+                OldMachineTerm::ClickFunctionApplication { .. }
+                | OldMachineTerm::AlgebraicMatch { .. }
+                | OldMachineTerm::IntegerToMachine { .. }
+                | OldMachineTerm::BoolCast { .. } => {}
+                OldMachineTerm::MemoryLoad(_, pointer, _) => {
+                    deepest = deepest.max(self.scaled_index_depth(&pointer.offset, depth)?);
+                }
+                OldMachineTerm::IntegerAddress(pointer, _) => {
+                    deepest = deepest.max(self.scaled_index_depth(&pointer.offset, depth)?);
+                }
+                OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {}
+            }
+        }
+        Some(deepest)
+    }
 }
 
 pub(in crate::surface) fn synthesize_surface_proposition(
@@ -4694,14 +4740,38 @@ fn raise_machine_word_call(
             crate::kernel::ExecutionValue::Shared(root),
         )));
     }
-    let arguments = words
-        .iter()
-        .map(|word| match word {
-            MachineOperandView::Shared(root) => {
-                raise_kernel_term(root, parameter_binding, state, bound_variables)
+    raise_machine_word_arguments(name, words, parameter_binding, state, bound_variables)
+}
+
+fn raise_machine_word_arguments(
+    name: &str,
+    words: crate::kernel::MachineCallWords<'_>,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    use crate::kernel::MachineOperandView;
+    let arguments = (0..words.len())
+        .map(|index| {
+            if let Some((nested, children)) = words.retained_untyped_call(index)
+                && crate::kernel::layout_term_spelling(nested, children.len()).is_none()
+            {
+                let _frame = SurfaceSynthesisFrame::enter("function-call")?;
+                return raise_machine_word_arguments(
+                    nested,
+                    children,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                );
             }
-            MachineOperandView::Old(word) => {
-                synthesize_surface_bitvector(word, parameter_binding, state, bound_variables)
+            match words.get(index)? {
+                MachineOperandView::Shared(root) => {
+                    raise_kernel_term(root, parameter_binding, state, bound_variables)
+                }
+                MachineOperandView::Old(word) => {
+                    synthesize_surface_bitvector(word, parameter_binding, state, bound_variables)
+                }
             }
         })
         .collect::<Option<_>>()?;
@@ -5014,6 +5084,18 @@ fn raise_kernel_term_dispatch(
             } else {
                 synthesize_surface_value(term.old_pointer_value()?, parameter_binding, state)?
             }
+        }
+        node if node.written_word_slots().is_some()
+            && matches!(term.ty(), KernelType::Program(ty)
+                if *ty != ProgramType::Bool && MachineIntegerType::from_program_type(*ty)
+                    .is_some_and(|format| format.format().bits() >= 32)) =>
+        {
+            raise_machine_word_call(
+                crate::kernel::MachineOperandView::Shared(term),
+                parameter_binding,
+                state,
+                bound_variables,
+            )?
         }
         Node::WrittenMachine(input) => {
             if input.format().format().bits() < 32 {

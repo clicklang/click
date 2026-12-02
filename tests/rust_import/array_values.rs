@@ -397,7 +397,6 @@ fn charon_whole_array_copy_live_refresh_checks_full_authority() {
 /// projection: the copy fixture's contracts read `words.0[0]` and
 /// `other.0[0]` through a reference and by value.
 #[test]
-#[ignore = "point-named reads: fails after rebasing onto the selected-read refactor; un-ignore when repaired"]
 fn charon_tuple_struct_field_is_not_a_tuple_projection() {
     let p = copy_source_after_call_project();
     let prepared = p.prepared().unwrap();
