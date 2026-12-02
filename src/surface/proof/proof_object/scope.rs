@@ -674,7 +674,7 @@ impl<'a> ProofScope<'a> {
                     })?;
                 // A pure proof has no frontier or outcome to spell the fact
                 // on; its proof locals carry the spelling instead.
-                let mut local_spelling = None;
+                let mut local_spellings = Vec::new();
                 let execution = match (self.root.context.as_ref(), &obligation) {
                     // A `have` at an execution frontier publishes what the
                     // shared mid-execution law publishes: the proposition's
@@ -760,7 +760,8 @@ impl<'a> ProofScope<'a> {
                                 .record_lowering(&proposition, &kernel)?;
                             execution = Some(Arc::new(updated));
                         } else {
-                            local_spelling = Some((proposition.clone(), kernel.clone()));
+                            local_spellings.push((proposition.clone(), kernel.clone()));
+                            local_spellings.extend(shared_spellings);
                         }
                     }
                     Obligation::Frontier(_) => {}
@@ -785,7 +786,7 @@ impl<'a> ProofScope<'a> {
                     state,
                     node,
                 };
-                if let Some((surface, kernel)) = &local_spelling {
+                for (surface, kernel) in &local_spellings {
                     successor = successor.with_local_surface_fact(surface, kernel)?;
                 }
                 if crate::surface::proof::raise_lower_audit::enabled() {

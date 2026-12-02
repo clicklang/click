@@ -731,10 +731,10 @@ incoming paths are the possible ordinary exits, and Click can express
 shared facts using the values at the joined exit.
 
 An `ensuring` interface names facts or resources each live arm must supply.
-These assertions are added to what the paths already share. The same
-rule applies to logical joins over the returned state. A fact established
-by every live arm carries forward if the enclosing proof can express it.
-Bindings introduced by an arm stay inside that arm.
+These assertions are added to what the paths already share. The same rule
+applies to logical joins in proposition proofs and over the returned state.
+A fact established by every live arm carries forward if the enclosing proof
+can express it. Bindings introduced by an arm stay inside that arm.
 See [the checked return examples](https://github.com/clicklang/click/blob/master/mdtests/return_joins_keep_common_facts.md).
 
 ### Source branches
@@ -2723,10 +2723,11 @@ and carry their common facts. With `ensuring { ... }`, each joining arm also
 establishes the interface. The continuation runs once
 (`mdtests/proof_match_arms_rejoin.md`).
 
-Arms that reach function exit can close their claims separately. A bare
-`match` in a loop's `maintain` proof still checks each arm through its
-iteration boundary. Each arm owes the invariants or exit conditions for that
-path (`mdtests/match_after_execution_finishes_each_arm.md`).
+Arms that reach function exit can close their claims separately. A direct
+function-proof arm can use `finish()` to take its own path to function exit.
+Such a `match` currently supports one continuing constructor. In a loop's
+`maintain` proof, arms that only establish facts can rejoin with a bare
+`match`. A terminal arm owes the invariants or exit conditions for its path.
 
 When a preceding proof tactic supplies a value the match uses, Click can
 select a constructor from the current return proof state
@@ -2742,10 +2743,10 @@ See [the checked return example](https://github.com/clicklang/click/blob/master/
 A `match ... ensuring` in a `maintain` body rejoins before the rest of
 the body runs (`mdtests/loop_body_proof_match_ensuring_rejoins.md`).
 
-The constructor equation is an entry assumption of the whole function only when
-the `match` ran before any C step. Pure arms prove the same current goal under
-fresh, typed payload bindings and the constructor equation; they add no
-induction hypothesis and accept no `ensuring` clause.
+The constructor equation is an entry assumption of the whole function only
+when the `match` ran before any C step. Proposition proof arms use fresh,
+typed payload bindings and the constructor equation. With `ensuring`, they
+prove the listed facts and export their common facts to the enclosing proof.
 
 Payload names are local to the written arm, including when tactics follow the
 match. The kernel reduces the goal to universally quantified constructor
@@ -2850,8 +2851,8 @@ structural declarations in one proof name the same theorem parameter and
 hypothesis; a path cannot introduce that hypothesis twice. The declaration
 may be in a proof block when that block is proving the original theorem goal.
 Expansion can therefore copy a shared declaration into earlier branches.
-Each match arm is checked by the ordinary pure-match driver, which does not accept a
-join `ensuring` interface. Expansion preserves the declaration and checked
+Each match arm is checked by the ordinary proposition-proof match driver.
+Expansion preserves the declaration and checked
 match structure and expands its helper proofs and continuations. The retired
 `induct(xs) as ih { ... }` spelling is refused.
 
@@ -2986,15 +2987,18 @@ simple work or expandable automation from its body.
 **Form:** `if P [ensuring { ... } then] { ... } else { ... }`
 
 **Core.** Split reasoning into contexts containing `P` and `not P`.
-In a proposition proof, both arms prove the focused goal. In a function
-proof, arms that reach the same live program point rejoin. Their common
-facts survive, and Click checks the continuation once. With
-`ensuring { ... } then`, each joining arm also establishes the interface.
+In a proposition proof, `ensuring { ... } then` gives both arms the listed
+facts to prove. The continuation can use those facts and any other facts
+proved by both arms. A bare split whose arms only establish facts also
+rejoins. In a function proof, arms that reach the same live
+program point rejoin. Their common facts survive, and Click checks the
+continuation once. With `ensuring { ... } then`, each joining arm also
+establishes the interface.
 
 Arms that reach different destinations can still finish separately
-(`mdtests/proof_if_one_arm_returns_and_the_other_continues.md`). In a
-`maintain` proof, a bare `if` still checks each arm through its own loop
-boundary.
+(`mdtests/proof_if_one_arm_returns_and_the_other_continues.md`). In
+`maintain`, fact-only arms can rejoin and a direct `finish()` arm can
+prove the enclosing iteration separately.
 
 An interface can name facts, owned resources and views. `owns name:
 resource(...);` names an instance the join supplies with a fresh model.
@@ -3016,10 +3020,10 @@ also close their claims separately
 **Failure, checking, and tools:**
 
 A direct function-proof arm can use `finish()` before function exit to
-prove the function's own claims and leave the join. In a proposition proof,
-`finish()` makes the arm prove the enclosing proposition in its own block.
-Expansion
-recurses into smart descendants, and profiling reports them.
+prove the function's own claims and leave the join. In a proposition proof
+without an explicit interface, `finish()` makes the arm prove the
+enclosing proposition in its own block. Expansion recurses into smart
+descendants, and profiling reports them.
 
 **Checked examples:** [`proof_if_cases.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_if_cases.md), [`proof_if_arms_rejoin.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_if_arms_rejoin.md), [`proof_if_arms_rejoin_after_c_steps.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_if_arms_rejoin_after_c_steps.md), [`proof_if_ensuring_rejoins.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_if_ensuring_rejoins.md), [`proof_if_ensuring_named_resource.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_if_ensuring_named_resource.md), [`proof_if_ensuring_named_resource_needs_fact.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_if_ensuring_named_resource_needs_fact.md)
 
@@ -3035,19 +3039,20 @@ obligation solver tries to prove it. For example, `x == 0 or x == y` and
 `y == 1` suffice for arms `x == 0` and `x == 1`. Use `if P` to split on
 a proposition you choose, since `P or not P` always holds.
 
-Each arm assumes its own disjunct. When proving a focused proposition,
-every arm proves it. In an execution proof an explicit join uses
-`cases ensuring { fact ...; owns ...; views ...; } { ... }`. The arms can
-execute different steps, then must reach a common program point and
-establish the interface. The continuation runs once. An empty interface
-`ensuring {}` requests a join with no additional assertions. After function
-exit, a join can prove facts over the shared returned state, as with
-`if ... ensuring`.
+Each arm assumes its own disjunct. In a proposition proof, an
+`ensuring` interface lists the facts every arm establishes. The continuation
+keeps those and the facts the arms already share. In an execution proof the
+interface can also name owned resources and views. The arms can execute
+different steps, then must reach a common program point and establish the
+interface. The continuation runs once. An empty interface `ensuring {}`
+requests a join with zero additional assertions. After function exit, a join
+can prove facts over the shared returned state, as with `if ... ensuring`.
 
 In a function proof, bare `cases` also rejoins when its arms reach the same
 live program point. After return, proof-only arms can rejoin over the shared
-returned state (`mdtests/cases_after_execution_rejoins.md`). A bare
-`cases` in `maintain` still closes the iteration separately in each arm.
+returned state (`mdtests/cases_after_execution_rejoins.md`). In `maintain`,
+a bare `cases` can rejoin two fact-only arms, and a direct finishing arm can
+prove the iteration separately.
 
 **Failure, checking, and tools:**
 

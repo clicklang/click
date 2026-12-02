@@ -8,6 +8,15 @@ use crate::kernel::proof::{
 };
 use std::collections::{HashMap, VecDeque};
 
+fn fact_only_proposition_arm(body: &[ProofTactic]) -> bool {
+    body.iter().all(|tactic| {
+        matches!(
+            tactic,
+            ProofTactic::Have(_) | ProofTactic::ApplyFact(_) | ProofTactic::ApplyTheorem(_)
+        )
+    })
+}
+
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum ConjunctKey {
     Indexed(PropositionIdentityKey),
@@ -175,23 +184,63 @@ impl<'a> ProofScope<'a> {
         have: &ProofHave,
         assertions: &[ProofAssertion],
     ) -> Result<Proof<'a>, ClickError> {
+        self.check_join_interface(have, assertions, false)
+    }
+
+    fn check_join_interface(
+        self,
+        have: &ProofHave,
+        assertions: &[ProofAssertion],
+        implicit_tail: bool,
+    ) -> Result<Proof<'a>, ClickError> {
         let SourceProof::Script(script) = &have.proof else {
-            unreachable!("a return join always has a case script");
+            unreachable!("a fact interface always has a case script");
         };
         let mut common = ReturnJoinFacts::default();
         let body = self
             .body()
             .driver()
-            .run_return_interface(script, &mut common)?
+            .run_return_interface(script, &mut common, implicit_tail)?
             .ok_or_else(|| {
                 self.body()
-                    .step_error("return join did not establish its interface")
+                    .step_error("joining arms did not establish their interface")
             })?;
         self.join_return_interface(body, assertions, common.into_common().collect())
     }
 }
 
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
+    /// Check a logical join by proving its interface in the constructor or
+    /// proposition arms, then publish just the facts shared by those arms.
+    fn check_logical_interface(
+        &self,
+        split: ProofTactic,
+        assertions: &[ProofAssertion],
+        implicit_tail: bool,
+    ) -> Result<Proof<'a>, ClickError> {
+        let mut facts = assertions.iter().map(|assertion| match assertion {
+            ProofAssertion::Fact(fact) => Ok(fact.clone()),
+            ProofAssertion::Resource(_) => Err(self
+                .proof
+                .step_error("a proposition proof's `ensuring` interface can only contain facts")),
+        });
+        let proposition = facts
+            .try_fold(None, |left, right| {
+                let right = right?;
+                Ok::<_, ClickError>(Some(match left {
+                    None => right,
+                    Some(left) => SyntaxProposition::And(Box::new(left), Box::new(right)),
+                }))
+            })?
+            .unwrap_or_else(|| crate::surface::bool_truth(crate::surface::bool_literal(true)));
+        let have = ProofHave {
+            proposition,
+            proof: SourceProof::Script(vec![split]),
+        };
+        self.open_have(have.proposition.clone())?
+            .check_join_interface(&have, assertions, implicit_tail)
+    }
+
     /// Checks source whose caller has already selected this Proof driver as
     /// the semantic authority. Explicit operation failures propagate instead
     /// of being converted into a compatibility miss; recursive scopes and
@@ -296,11 +345,20 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         &self,
         tactics: &[ProofTactic],
         facts: &mut ReturnJoinFacts,
+        implicit_tail: bool,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         let sites = (0..tactics.len())
             .map(|index| self.proof.site().at_block_position(index))
             .collect::<Vec<_>>();
-        self.run_linear_script(tactics, &sites, &mut None, None, false, Some(facts), None)
+        self.run_linear_script(
+            tactics,
+            &sites,
+            &mut None,
+            None,
+            implicit_tail,
+            Some(facts),
+            None,
+        )
     }
 
     fn run_return_arm(
@@ -937,6 +995,35 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     proof = selected.join()?;
                 }
                 ProofTactic::If(proof_if) => {
+                    let assertions = proof_if.ensuring.as_deref().or_else(|| {
+                        (common.is_none()
+                            && fact_only_proposition_arm(&proof_if.then_tactics)
+                            && fact_only_proposition_arm(&proof_if.else_tactics))
+                        .then_some(&[])
+                    });
+                    if let Some(assertions) = assertions {
+                        if [&proof_if.then_tactics, &proof_if.else_tactics]
+                            .iter()
+                            .any(|arm| script_finish_position(arm).is_some())
+                        {
+                            return Err(proof.step_error(
+                                "`finish()` in a proposition proof's `ensuring` split is not supported yet",
+                            ));
+                        }
+                        let mut split = proof_if.clone();
+                        split.ensuring = None;
+                        split.then_tactics.push(ProofTactic::Close);
+                        split.else_tactics.push(ProofTactic::Close);
+                        proof = proof.driver().check_logical_interface(
+                            ProofTactic::If(split),
+                            assertions,
+                            implicit_tail,
+                        )?;
+                        if let Some(capture) = nested_capture {
+                            capture.finish(&proof);
+                        }
+                        continue;
+                    }
                     let then_tactics =
                         script_arm_with_continuation(&proof_if.then_tactics, &tactics[index + 1..]);
                     let else_tactics =
@@ -1053,6 +1140,39 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         || matches!(proof.context.as_ref(), ProofContext::FixedState(context)
                             if context.fixed_state.result.is_some()) =>
                 {
+                    let assertions = source.ensuring.as_deref().or_else(|| {
+                        (common.is_none()
+                            && source
+                                .arms
+                                .iter()
+                                .all(|arm| fact_only_proposition_arm(&arm.tactics)))
+                        .then_some(&[])
+                    });
+                    if let Some(assertions) = assertions {
+                        if source
+                            .arms
+                            .iter()
+                            .any(|arm| script_finish_position(&arm.tactics).is_some())
+                        {
+                            return Err(proof.step_error(
+                                "`finish()` in a proposition proof's `ensuring` split is not supported yet",
+                            ));
+                        }
+                        let mut split = (**source).clone();
+                        split.ensuring = None;
+                        for arm in &mut split.arms {
+                            arm.tactics.push(ProofTactic::Close);
+                        }
+                        proof = proof.driver().check_logical_interface(
+                            ProofTactic::Match(Arc::new(split)),
+                            assertions,
+                            implicit_tail,
+                        )?;
+                        if let Some(capture) = nested_capture {
+                            capture.finish(&proof);
+                        }
+                        continue;
+                    }
                     let (prepared, plan) = proof.prepare_pure_match(source)?;
                     let marker = prepared.checkpoint();
                     let bodies = source
@@ -1095,10 +1215,44 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     return finish(proof, unfinished);
                 }
                 ProofTactic::Cases(proof_cases) => {
-                    if proof_cases.ensuring.is_some() {
-                        return Err(proof.step_error(
-                            "`cases ensuring` requires an execution proof; use a bare `cases` to prove a proposition",
-                        ));
+                    let assertions = proof_cases.ensuring.as_deref().or_else(|| {
+                        (common.is_none()
+                            && proof_cases
+                                .arms()
+                                .iter()
+                                .all(|arm| fact_only_proposition_arm(arm.tactics())))
+                        .then_some(&[])
+                    });
+                    if let Some(assertions) = assertions {
+                        if proof_cases
+                            .arms()
+                            .iter()
+                            .any(|arm| script_finish_position(arm.tactics()).is_some())
+                        {
+                            return Err(proof.step_error(
+                                "`finish()` in a proposition proof's `ensuring` split is not supported yet",
+                            ));
+                        }
+                        let split = proof_cases
+                            .try_map(
+                                |assumption| Ok::<_, std::convert::Infallible>(assumption.clone()),
+                                |body| {
+                                    let mut body = body.to_vec();
+                                    body.push(ProofTactic::Close);
+                                    Ok(body)
+                                },
+                            )
+                            .expect("cloning proof arms cannot fail")
+                            .with_ensuring(None);
+                        proof = proof.driver().check_logical_interface(
+                            ProofTactic::Cases(split),
+                            assertions,
+                            implicit_tail,
+                        )?;
+                        if let Some(capture) = nested_capture {
+                            capture.finish(&proof);
+                        }
+                        continue;
                     }
                     // Each arm runs its own tactics and then the rest of the
                     // script, at the source sites of its own block.
