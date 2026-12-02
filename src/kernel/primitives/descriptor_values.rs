@@ -157,14 +157,6 @@ impl Ord for StoredMachineTerm {
             _ => {}
         }
         match (self.root(), other.root()) {
-            (None, None)
-                if let (Some(a), Some(b)) = (
-                    self.0.native_machine_input(),
-                    other.0.native_machine_input(),
-                ) =>
-            {
-                a.cmp(b)
-            }
             (Some(a), Some(b)) if a == b => std::cmp::Ordering::Equal,
             _ => self.storage_key().cmp(other.storage_key()),
         }
@@ -174,6 +166,8 @@ impl std::hash::Hash for StoredMachineTerm {
     fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
         if let Some(atom) = self.0.written_machine_atom() {
             atom.hash(h);
+        } else if let Some(arithmetic) = self.0.written_arithmetic() {
+            arithmetic.hash(h);
         } else if !self
             .root()
             .is_some_and(|root| root.hash_leaf_binary_as_word(h))
@@ -300,6 +294,31 @@ mod tests {
             assert_eq!(KernelTermExport::machine_export_count(), before);
             assert!(!root.has_cached_native_argument());
         }
+    }
+
+    #[test]
+    fn hashing_a_compound_descriptor_keeps_its_written_output_cold() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let native = OldMachineTerm::Binary {
+            op: MachineBinaryOp::Add,
+            format,
+            left: Box::new(OldMachineTerm::Unary {
+                format,
+                op: MachineUnaryOp::BitwiseNot,
+                operand: Box::new(OldMachineTerm::var(Variable(10994062))),
+            }),
+            right: Box::new(OldMachineTerm::constant(7)),
+        };
+        let descriptor = StoredMachineTerm::new(format, native.clone());
+        fn hash(word: &impl Hash) -> u64 {
+            let mut state = std::hash::DefaultHasher::new();
+            word.hash(&mut state);
+            state.finish()
+        }
+        assert_eq!(hash(&descriptor), hash(&native));
+        assert!(!descriptor.0.has_written_machine_output());
+        assert_eq!(descriptor.old_form(), &native);
     }
 
     #[test]

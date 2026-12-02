@@ -1,5 +1,6 @@
 //! Borrow the written identity of a predicate operand without exporting it.
 use super::*;
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 
@@ -14,7 +15,11 @@ impl<'a> PredicateWord<'a> {
         let MachineOperandView::Shared(root) = view else {
             return None;
         };
-        let Some(WrittenWordSlot::Compound(compound)) = root.node().written_word_slot() else {
+        Self::from_slot(root.node().written_word_slot()?)
+    }
+
+    pub(in crate::kernel) fn from_slot(slot: &'a WrittenWordSlot) -> Option<Self> {
+        let WrittenWordSlot::Compound(compound) = slot else {
             return None;
         };
         compound
@@ -38,7 +43,7 @@ enum WordTokens<'a> {
 enum WordToken<'a> {
     Binary(MachineBinaryOp, MachineIntegerType),
     Unary(MachineIntegerType, MachineUnaryOp),
-    Leaf(&'a OldMachineTerm),
+    Leaf(Cow<'a, OldMachineTerm>),
 }
 
 impl<'a> Iterator for WordTokens<'a> {
@@ -50,7 +55,7 @@ impl<'a> Iterator for WordTokens<'a> {
             Self::Retained(parts) => match parts.next()? {
                 Part::Binary(operator, format) => WordToken::Binary(*operator, *format),
                 Part::Unary(format, operator) => WordToken::Unary(*format, *operator),
-                Part::Leaf(slot) => WordToken::Leaf(slot.written()),
+                Part::Atom(leaf) => WordToken::Leaf(Cow::Owned(leaf.word())),
                 _ => unreachable!("leaf arithmetic token"),
             },
             Self::Native(pending) => match pending.pop()? {
@@ -71,7 +76,7 @@ impl<'a> Iterator for WordTokens<'a> {
                     pending.push(operand);
                     WordToken::Unary(*format, *op)
                 }
-                leaf => WordToken::Leaf(leaf),
+                leaf => WordToken::Leaf(Cow::Borrowed(leaf)),
             },
         })
     }
@@ -92,9 +97,14 @@ impl WordToken<'_> {
     // the written word order. Their relative order comes from the leaf cmp.
     fn rank(&self) -> u8 {
         match self {
-            Self::Leaf(
-                OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_),
-            ) => 0,
+            Self::Leaf(word)
+                if matches!(
+                    word.as_ref(),
+                    OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_)
+                ) =>
+            {
+                0
+            }
             Self::Binary(..) => 1,
             Self::Unary(..) => 2,
             Self::Leaf(_) => 3,
