@@ -1266,6 +1266,10 @@ A recursion anchor retains each selected machine ranking word at its declared
 carrier. Variable reservation reads the stored measure, and descent checks
 recover the numeric operand chosen at that anchor's entry point.
 
+Memory-resolution equality memos and recursion guards share the prepared typed
+word keys for their selected operands. Guard reentry and incomplete-query
+handling stay within the same branch and proof scope.
+
 Step 21 remains open for the remaining compound word slots, observation inputs
 and machine-keyed maps.
 

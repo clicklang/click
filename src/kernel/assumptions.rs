@@ -29,14 +29,14 @@ use std::hash::{Hash, Hasher};
 /// These queries return numbers, so the identity can discard written source
 /// locations and declarations belonging to the input producer.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-enum NumericWordKey {
+pub(in crate::kernel) enum NumericWordKey {
     Shared(crate::kernel::equality_graph::MachineAtom),
     Atom(ScalarAtom),
     Compound(ScalarStorageKey),
 }
 
 impl NumericWordKey {
-    fn written(term: &OldMachineTerm) -> Self {
+    pub(in crate::kernel) fn written(term: &OldMachineTerm) -> Self {
         ScalarAtom::native(term)
             .map(Self::Atom)
             .unwrap_or_else(|| Self::Compound(Self::compound(term)))
@@ -10809,8 +10809,7 @@ fn pointer_in_range_for_memory_resolution(
         super::reasoning::ResolutionQuery::PointerInRange(
             pointer.clone(),
             base.clone(),
-            start.clone(),
-            end.clone(),
+            [start, end].map(NumericWordKey::written),
             element_width,
         ),
     ) else {
