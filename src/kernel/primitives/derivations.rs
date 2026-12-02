@@ -1287,7 +1287,7 @@ impl SignedOrderDerivationStep {
     ) -> Self {
         use super::super::assumptions::checked_scalar_facts::ScalarOperandKey as Key;
         let retain = |operand| match operand {
-            MachineOperandView::Old(term) => Key::written(MachineIntegerType::Int32, term),
+            MachineOperandView::Old(term) => Key::written(term),
             MachineOperandView::Shared(_) => Key::for_format(MachineIntegerType::Int32, operand),
         };
         Self {
