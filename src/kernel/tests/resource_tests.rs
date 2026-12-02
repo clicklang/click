@@ -3,7 +3,7 @@ use super::*;
 use crate::kernel::BorrowBinding;
 use crate::kernel::binary_node;
 use crate::kernel::borrows::{BorrowBindings, BorrowLedger};
-use crate::kernel::int32_constant;
+
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 /// A fold publishes read authority for the cells it consumed, attached to

@@ -16,7 +16,6 @@ use super::*;
 use crate::kernel::unary_term;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineOperandView, OverflowOperation};
 use crate::kernel::{MachineCastSpelling, cast_term};
-use crate::kernel::{bits32_constant, int64_constant, native_constant, uint64_constant};
 
 /// The width of the carrier a term's value occupies.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -289,13 +288,8 @@ pub(crate) fn term_width(term: &OldMachineTerm) -> WidthResult {
     match term {
         // A slice application's count is a `usize`.
         T::SharedLeaf(_) | T::PureApplicationCount(_) => Ok(Some(Bits64)),
-        bits32_constant!(_) => Ok(Some(Bits32)),
-        int64_constant!(_) | uint64_constant!(_) => Ok(Some(Bits64)),
-        native_constant!(format, _) => Ok(Some(match format.format().bits() {
-            8 => CarrierWidth::Bits8,
-            16 => CarrierWidth::Bits16,
-            bits => CarrierWidth::of_bits(bits),
-        })),
+        T::RetainedLiteral(leaf) => Ok(Some(CarrierWidth::of_machine_type(leaf.literal_bits().0))),
+
         T::Variable(_) | T::IntegerAddress(_, _) => Ok(None),
         crate::kernel::binary_bitvector32_term!(l, r) => {
             operands("32-bit operator", Bits32, &[l, r])
@@ -437,9 +431,8 @@ pub(crate) fn root_width(term: &OldMachineTerm) -> Option<CarrierWidth> {
     use CarrierWidth::{Bits32, Bits64};
     Some(match term {
         T::SharedLeaf(_) | T::PureApplicationCount(_) => Bits64,
-        bits32_constant!(_) => Bits32,
-        int64_constant!(_) | uint64_constant!(_) => Bits64,
-        native_constant!(format, _) => CarrierWidth::of_bits(format.format().bits()),
+        T::RetainedLiteral(leaf) => CarrierWidth::of_machine_type(leaf.literal_bits().0),
+
         T::Variable(_)
         | T::IntegerAddress(_, _)
         | T::If { .. }

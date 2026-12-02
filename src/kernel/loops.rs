@@ -3,7 +3,7 @@ use super::borrows::{
     empty_checked_borrow_evidence_sequence,
 };
 use super::prelude::*;
-use crate::kernel::int32_constant;
+
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 mod head_locals;
@@ -660,7 +660,7 @@ fn execute_modeled_pthread_mutex_paths(
         } else if initializing
             && !matches!(&path.values[1],
                 ProgramValue::Pointer(pointer) if pointer.is_null())
-            && !matches!(&path.values[1], ProgramValue::Int32(int32_constant!(0)))
+            && !matches!(&path.values[1], ProgramValue::Int32(literal_word) if matches!(literal_word.written_literal_bits(), Some((crate::kernel::MachineIntegerType::Int32, 0))))
         {
             refusal("modeled-pthread mutex init requires null attributes")
         } else {

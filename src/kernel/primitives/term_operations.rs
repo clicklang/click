@@ -5,10 +5,7 @@ use crate::kernel::binary_node;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineUnaryOp};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm, cast_term};
 use crate::kernel::{binary_term, unary_term};
-use crate::kernel::{
-    bits32_constant, constant_i64, constant_u32, constant_u64, int32_constant, int64_constant,
-    native_constant, uint64_constant,
-};
+use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
 enum Word64Equality {
     Constant(bool),
@@ -173,7 +170,7 @@ impl StoredConditionTerm {
         let (left, right) = (left.into_word32(), right.into_word32());
         if format == MachineIntegerType::UInt32
             && relation != CompareRelation::Equal
-            && let bits32_constant!(bound) = &right
+            && let Some(bound) = &right.written_word32_bits()
             && let Some(truth) = relation.holds_for_unsigned_upper_bound(
                 MachineOperandView::Old(&left).unsigned32_upper_bound(),
                 constant_u32(*bound),
@@ -589,45 +586,30 @@ fn int64_interval_fits(lower: i128, upper: i128) -> bool {
 }
 
 impl OldMachineTerm {
-    /// The `int32` constant whose bits are `bits`, the format of every
-    /// kernel-internal constant. See [`OldMachineTerm::Constant`].
-    pub const fn constant(bits: u32) -> Self {
-        Self::Constant {
-            format: MachineIntegerType::Int32,
-            bits: bits as u128,
-        }
+    /// Carry a typed literal through a native word field.
+    pub(crate) fn literal_word(format: MachineIntegerType, bits: u128) -> Self {
+        let root = KernelTerm::written_machine_literal(format, bits);
+        Self::RetainedLiteral(SharedMachineLeaf(root))
     }
 
-    /// The `uint32` constant whose bits are `bits`.
-    pub const fn uint32_constant(bits: u32) -> Self {
-        Self::Constant {
-            format: MachineIntegerType::UInt32,
-            bits: bits as u128,
-        }
+    pub fn constant(bits: u32) -> Self {
+        Self::literal_word(MachineIntegerType::Int32, bits.into())
     }
 
-    /// The `int64` constant `value`.
-    pub const fn int64_constant(value: i64) -> Self {
-        Self::Constant {
-            format: MachineIntegerType::Int64,
-            bits: value as u64 as u128,
-        }
+    pub fn uint32_constant(bits: u32) -> Self {
+        Self::literal_word(MachineIntegerType::UInt32, bits.into())
     }
 
-    /// The `uint64` constant `value`.
-    pub const fn uint64_constant(value: u64) -> Self {
-        Self::Constant {
-            format: MachineIntegerType::UInt64,
-            bits: value as u128,
-        }
+    pub fn int64_constant(value: i64) -> Self {
+        Self::literal_word(MachineIntegerType::Int64, value as u64 as u128)
     }
 
-    /// The constant `value`, at its own format.
+    pub fn uint64_constant(value: u64) -> Self {
+        Self::literal_word(MachineIntegerType::UInt64, value.into())
+    }
+
     pub fn machine_constant(value: MachineIntegerConstant) -> Self {
-        Self::Constant {
-            format: MachineIntegerType::of_format(value.format()),
-            bits: value.bits(),
-        }
+        Self::literal_word(MachineIntegerType::of_format(value.format()), value.bits())
     }
 
     /// A root constant as a checked [`MachineIntegerConstant`] of its
@@ -705,10 +687,10 @@ impl OldMachineTerm {
             }
             | Self::BoolCast { .. } => None,
 
-            native_constant!(_, _) => None,
+            Self::RetainedLiteral(_) => MachineOperandView::from(self).written_word32(),
 
-            bits32_constant!(value) => Some(constant_u32(*value)),
             Self::FloatArithmetic(_) => None,
+
             Self::Variable(_)
             | Self::MemoryLoad(_, _, _)
             | Self::IntegerAddress(_, _)
@@ -717,8 +699,6 @@ impl OldMachineTerm {
             | Self::ClickFunctionApplication { .. }
             | Self::PureApplicationCount(_)
             | Self::AlgebraicMatch { .. }
-            | int64_constant!(_)
-            | uint64_constant!(_)
             | cast_term!(Int64From32, _)
             | cast_term!(Int64FromUInt32, _)
             | cast_term!(UInt64From32, _)
@@ -762,8 +742,18 @@ impl OldMachineTerm {
     pub(in crate::kernel) fn add_const_parts(&self) -> Option<(Self, u32)> {
         match self {
             binary_term!(Int32, Add, left, right) => match (left.as_ref(), right.as_ref()) {
-                (base, int32_constant!(value)) => Some((base.clone(), constant_u32(*value))),
-                (int32_constant!(value), base) => Some((base.clone(), constant_u32(*value))),
+                (base, literal_word)
+                    if let Some((crate::kernel::MachineIntegerType::Int32, value)) =
+                        &literal_word.written_literal_bits() =>
+                {
+                    Some((base.clone(), constant_u32(*value)))
+                }
+                (literal_word, base)
+                    if let Some((crate::kernel::MachineIntegerType::Int32, value)) =
+                        &literal_word.written_literal_bits() =>
+                {
+                    Some((base.clone(), constant_u32(*value)))
+                }
                 _ => None,
             },
             _ => None,
@@ -781,7 +771,10 @@ impl OldMachineTerm {
     /// format its own nodes").
     pub(crate) fn operand32(format: MachineIntegerType, term: Self) -> Self {
         match (format, term.into_word32()) {
-            (MachineIntegerType::UInt32, int32_constant!(value)) => {
+            (MachineIntegerType::UInt32, literal_word)
+                if let Some((crate::kernel::MachineIntegerType::Int32, value)) =
+                    literal_word.written_literal_bits() =>
+            {
                 Self::uint32_constant(constant_u32(value))
             }
             (_, word) => word,
@@ -791,9 +784,11 @@ impl OldMachineTerm {
     /// `self` with a root 32-bit constant spelled in `format`; any other
     /// term unchanged.
     pub(crate) fn constant_in32(self, format: MachineIntegerType) -> Self {
-        match self.word_constant() {
-            Some(value) => Self::constant_at32(format, value),
-            None => self,
+        use MachineIntegerType::{Int32, UInt32};
+        match self.written_literal_bits() {
+            Some((Int32, bits)) if format == UInt32 => Self::uint32_constant(bits as u32),
+            Some((UInt32, bits)) if format != UInt32 => Self::constant(bits as u32),
+            _ => self,
         }
     }
 
@@ -1163,7 +1158,9 @@ impl OldMachineTerm {
             terms: &mut Vec<OldMachineTerm>,
         ) {
             match term {
-                bits32_constant!(value) => *constant ^= constant_u32(value),
+                literal_word if let Some(value) = literal_word.written_word32_bits() => {
+                    *constant ^= constant_u32(value)
+                }
                 OldMachineTerm::Binary {
                     op: MachineBinaryOp::BitwiseXor,
                     format: found,
@@ -1398,7 +1395,9 @@ enum DecodedFloat {
 
 fn float32_bits_as_const(term: &OldMachineTerm) -> Option<u32> {
     match term {
-        bits32_constant!(value) => Some(constant_u32(*value)),
+        literal_word if let Some(value) = &literal_word.written_word32_bits() => {
+            Some(constant_u32(*value))
+        }
         OldMachineTerm::FloatArithmetic(operation)
             if operation.format() == crate::kernel::KernelFloatType::Float32 =>
         {
@@ -1421,7 +1420,12 @@ fn float32_bits_as_const(term: &OldMachineTerm) -> Option<u32> {
 
 fn float64_bits_as_const(term: &OldMachineTerm) -> Option<u64> {
     match term {
-        uint64_constant!(value) => Some(constant_u64(*value)),
+        literal_word
+            if let Some((crate::kernel::MachineIntegerType::UInt64, value)) =
+                &literal_word.written_literal_bits() =>
+        {
+            Some(constant_u64(*value))
+        }
         OldMachineTerm::FloatArithmetic(operation)
             if operation.format() == crate::kernel::KernelFloatType::Float64 =>
         {
@@ -1926,8 +1930,19 @@ impl OldMachineTerm {
     pub(crate) fn int64_from_32(value: Self) -> Self {
         let value = value.into_word32();
         match value {
-            int32_constant!(value) => Self::int64_constant(i64::from(constant_u32(value) as i32)),
-            int64_constant!(_) | cast_term!(Int64From32, _) => value,
+            literal_word
+                if let Some((crate::kernel::MachineIntegerType::Int32, value)) =
+                    literal_word.written_literal_bits() =>
+            {
+                Self::int64_constant(i64::from(constant_u32(value) as i32))
+            }
+            literal_word
+                if let Some((crate::kernel::MachineIntegerType::Int64, _)) =
+                    literal_word.written_literal_bits() =>
+            {
+                literal_word
+            }
+            cast_term!(Int64From32, _) => value,
             value => OldMachineTerm::legacy_cast(MachineCastSpelling::Int64From32, Box::new(value)),
         }
     }
@@ -1937,8 +1952,18 @@ impl OldMachineTerm {
         // rescanning the operand here makes repeated conversions quadratic.
         fn root(value: OldMachineTerm) -> OldMachineTerm {
             match value {
-                uint64_constant!(bits) => OldMachineTerm::constant(constant_u64(bits) as u32),
-                int64_constant!(bits) => OldMachineTerm::constant(constant_i64(bits) as u32),
+                literal_word
+                    if let Some((crate::kernel::MachineIntegerType::UInt64, bits)) =
+                        literal_word.written_literal_bits() =>
+                {
+                    OldMachineTerm::constant(constant_u64(bits) as u32)
+                }
+                literal_word
+                    if let Some((crate::kernel::MachineIntegerType::Int64, bits)) =
+                        literal_word.written_literal_bits() =>
+                {
+                    OldMachineTerm::constant(constant_i64(bits) as u32)
+                }
                 cast_term!(UInt64From32, value)
                 | cast_term!(Int64From32, value)
                 | cast_term!(Int64FromUInt32, value)
@@ -1955,10 +1980,16 @@ impl OldMachineTerm {
                 left: a,
                 right: b,
             } => match (*a, *b) {
-                (a, uint64_constant!(b)) => {
+                (a, literal_word)
+                    if let Some((crate::kernel::MachineIntegerType::UInt64, b)) =
+                        literal_word.written_literal_bits() =>
+                {
                     Self::add(root(a), Self::constant(constant_u64(b) as u32))
                 }
-                (uint64_constant!(a), b) => {
+                (literal_word, b)
+                    if let Some((crate::kernel::MachineIntegerType::UInt64, a)) =
+                        literal_word.written_literal_bits() =>
+                {
                     Self::add(Self::constant(constant_u64(a) as u32), root(b))
                 }
                 (a, b) => root(Self::Binary {
@@ -1974,7 +2005,10 @@ impl OldMachineTerm {
                 left: a,
                 right: b,
             } => match (*a, *b) {
-                (a, uint64_constant!(b)) => {
+                (a, literal_word)
+                    if let Some((crate::kernel::MachineIntegerType::UInt64, b)) =
+                        literal_word.written_literal_bits() =>
+                {
                     Self::subtract(root(a), Self::constant(constant_u64(b) as u32))
                 }
                 (a, b) => root(Self::Binary {
@@ -1991,8 +2025,19 @@ impl OldMachineTerm {
     pub(crate) fn uint64_from_32(value: Self) -> Self {
         let value = value.into_word32();
         match value {
-            int32_constant!(value) => Self::uint64_constant(u64::from(constant_u32(value))),
-            uint64_constant!(_) | cast_term!(UInt64From32, _) => value,
+            literal_word
+                if let Some((crate::kernel::MachineIntegerType::Int32, value)) =
+                    literal_word.written_literal_bits() =>
+            {
+                Self::uint64_constant(u64::from(constant_u32(value)))
+            }
+            literal_word
+                if let Some((crate::kernel::MachineIntegerType::UInt64, _)) =
+                    literal_word.written_literal_bits() =>
+            {
+                literal_word
+            }
+            cast_term!(UInt64From32, _) => value,
             value => {
                 OldMachineTerm::legacy_cast(MachineCastSpelling::UInt64From32, Box::new(value))
             }
@@ -2002,8 +2047,19 @@ impl OldMachineTerm {
     pub(crate) fn int64_from_uint32(value: Self) -> Self {
         let value = value.into_word32();
         match value {
-            int32_constant!(value) => Self::int64_constant(i64::from(constant_u32(value))),
-            int64_constant!(_) | cast_term!(Int64FromUInt32, _) => value,
+            literal_word
+                if let Some((crate::kernel::MachineIntegerType::Int32, value)) =
+                    literal_word.written_literal_bits() =>
+            {
+                Self::int64_constant(i64::from(constant_u32(value)))
+            }
+            literal_word
+                if let Some((crate::kernel::MachineIntegerType::Int64, _)) =
+                    literal_word.written_literal_bits() =>
+            {
+                literal_word
+            }
+            cast_term!(Int64FromUInt32, _) => value,
             value => {
                 OldMachineTerm::legacy_cast(MachineCastSpelling::Int64FromUInt32, Box::new(value))
             }
@@ -2013,10 +2069,19 @@ impl OldMachineTerm {
     pub(crate) fn uint64_from_int32(value: Self) -> Self {
         let value = value.into_word32();
         match value {
-            int32_constant!(value) => {
+            literal_word
+                if let Some((crate::kernel::MachineIntegerType::Int32, value)) =
+                    literal_word.written_literal_bits() =>
+            {
                 Self::uint64_constant((constant_u32(value) as i32 as i64) as u64)
             }
-            uint64_constant!(_) | cast_term!(UInt64FromInt32, _) => value,
+            literal_word
+                if let Some((crate::kernel::MachineIntegerType::UInt64, _)) =
+                    literal_word.written_literal_bits() =>
+            {
+                literal_word
+            }
+            cast_term!(UInt64FromInt32, _) => value,
             value => {
                 OldMachineTerm::legacy_cast(MachineCastSpelling::UInt64FromInt32, Box::new(value))
             }
@@ -2025,8 +2090,19 @@ impl OldMachineTerm {
 
     pub(crate) fn uint64_from_int64(value: Self) -> Self {
         match value {
-            int64_constant!(value) => Self::uint64_constant(constant_i64(value) as u64),
-            uint64_constant!(_) | cast_term!(UInt64FromInt64, _) => value,
+            literal_word
+                if let Some((crate::kernel::MachineIntegerType::Int64, value)) =
+                    literal_word.written_literal_bits() =>
+            {
+                Self::uint64_constant(constant_i64(value) as u64)
+            }
+            literal_word
+                if let Some((crate::kernel::MachineIntegerType::UInt64, _)) =
+                    literal_word.written_literal_bits() =>
+            {
+                literal_word
+            }
+            cast_term!(UInt64FromInt64, _) => value,
             value => {
                 OldMachineTerm::legacy_cast(MachineCastSpelling::UInt64FromInt64, Box::new(value))
             }
@@ -2037,7 +2113,12 @@ impl OldMachineTerm {
     /// determines the following operators; this conversion preserves the bits.
     pub(crate) fn int64_from_uint64_bits(value: Self) -> Self {
         match value {
-            uint64_constant!(bits) => Self::int64_constant(constant_u64(bits) as i64),
+            literal_word
+                if let Some((crate::kernel::MachineIntegerType::UInt64, bits)) =
+                    literal_word.written_literal_bits() =>
+            {
+                Self::int64_constant(constant_u64(bits) as i64)
+            }
             cast_term!(UInt64FromInt64, value) => *value,
             cast_term!(UInt64From32, value) => Self::int64_from_uint32(*value),
             cast_term!(UInt64FromInt32, value) => Self::int64_from_32(*value),
@@ -2097,8 +2178,13 @@ impl OldMachineTerm {
     ) -> Self {
         let literal = |value: &Self| {
             matches!(
-                value,
-                bits32_constant!(_) | int64_constant!(_) | uint64_constant!(_)
+                value.written_literal_bits(),
+                Some((
+                    crate::kernel::MachineIntegerType::Int32
+                        | crate::kernel::MachineIntegerType::UInt32,
+                    _
+                )) | Some((crate::kernel::MachineIntegerType::Int64, _))
+                    | Some((crate::kernel::MachineIntegerType::UInt64, _))
             )
         };
         if literal(&left) && literal(&right) {
@@ -2228,7 +2314,20 @@ impl OldMachineTerm {
     /// term is one. One match on the root.
     pub(crate) fn narrow_constant_bits(&self, format: MachineIntegerType) -> Option<u128> {
         match self {
-            native_constant!(constant_format, bits) if *constant_format == format => Some(*bits),
+            literal_word
+                if let Some((
+                    constant_format @ (crate::kernel::MachineIntegerType::Int8
+                    | crate::kernel::MachineIntegerType::UInt8
+                    | crate::kernel::MachineIntegerType::Int16
+                    | crate::kernel::MachineIntegerType::UInt16
+                    | crate::kernel::MachineIntegerType::Int128
+                    | crate::kernel::MachineIntegerType::UInt128),
+                    bits,
+                )) = &literal_word.written_literal_bits()
+                    && *constant_format == format =>
+            {
+                Some(*bits)
+            }
             _ => None,
         }
     }
@@ -2425,8 +2524,18 @@ impl OldMachineTerm {
 
     pub(crate) fn uint64_add(left: Self, right: Self) -> Self {
         match (&left, &right) {
-            (uint64_constant!(0), _) => return right,
-            (_, uint64_constant!(0)) => return left,
+            (literal_word, _)
+                if let Some((crate::kernel::MachineIntegerType::UInt64, 0)) =
+                    literal_word.written_literal_bits() =>
+            {
+                return right;
+            }
+            (_, literal_word)
+                if let Some((crate::kernel::MachineIntegerType::UInt64, 0)) =
+                    literal_word.written_literal_bits() =>
+            {
+                return left;
+            }
             // `(x - c) + c` is `x`: both operations wrap modulo 2^64, so
             // the identity holds for every `x`. A fold's end restated one
             // lower and stepped back is the end itself.
@@ -2437,8 +2546,10 @@ impl OldMachineTerm {
                     left: inner,
                     right: taken,
                 },
-                uint64_constant!(added),
-            ) if matches!(taken.as_ref(), uint64_constant!(taken) if constant_u64(*taken) == constant_u64(*added)) =>
+                literal_word,
+            ) if let Some((crate::kernel::MachineIntegerType::UInt64, added)) =
+                &literal_word.written_literal_bits()
+                && matches!(&taken.as_ref().written_literal_bits(), Some((crate::kernel::MachineIntegerType::UInt64, taken)) if constant_u64(*taken) == constant_u64(*added)) =>
             {
                 return inner.as_ref().clone();
             }
@@ -2453,7 +2564,10 @@ impl OldMachineTerm {
     }
 
     pub(crate) fn uint64_subtract(left: Self, right: Self) -> Self {
-        if matches!(right, uint64_constant!(0)) {
+        if matches!(
+            right.written_literal_bits(),
+            Some((crate::kernel::MachineIntegerType::UInt64, 0))
+        ) {
             return left;
         }
         // Atomic identities avoid comparing arbitrary operand trees on this
@@ -2473,9 +2587,9 @@ impl OldMachineTerm {
                 left: inner,
                 right: added,
             },
-            uint64_constant!(taken),
-        ) = (&left, &right)
-            && matches!(added.as_ref(), uint64_constant!(added) if constant_u64(*added) == constant_u64(*taken))
+            Some((crate::kernel::MachineIntegerType::UInt64, taken)),
+        ) = (&left, &right.written_literal_bits())
+            && matches!(&added.as_ref().written_literal_bits(), Some((crate::kernel::MachineIntegerType::UInt64, added)) if constant_u64(*added) == constant_u64(*taken))
         {
             return inner.as_ref().clone();
         }
@@ -2718,9 +2832,14 @@ impl CompareRelation {
         fn wide(term: &OldMachineTerm) -> Option<OldMachineTerm> {
             match term {
                 cast_term!(UInt32From64, value) => Some(value.as_ref().clone()),
-                bits32_constant!(value) if constant_u32(*value) <= i32::MAX as u32 => Some(
-                    OldMachineTerm::uint64_constant(u64::from(constant_u32(*value))),
-                ),
+                literal_word
+                    if let Some(value) = &literal_word.written_word32_bits()
+                        && constant_u32(*value) <= i32::MAX as u32 =>
+                {
+                    Some(OldMachineTerm::uint64_constant(u64::from(constant_u32(
+                        *value,
+                    ))))
+                }
                 binary_term!(Int32, Add, left, right) if right.as_const().is_some() => {
                     let cast_term!(UInt32From64, value) = left.as_ref() else {
                         return None;

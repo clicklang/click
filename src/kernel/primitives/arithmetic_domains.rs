@@ -159,7 +159,8 @@ impl Proposition {
         // changing the carrier itself would alter structural proof identity.
         let observe = |operand: MachineOperandView<'_>| {
             if format == MachineIntegerType::Int64
-                && let Some(uint64_constant!(bits)) = operand.literal()
+                && let Some((crate::kernel::MachineIntegerType::UInt64, bits)) =
+                    operand.written_literal_bits()
             {
                 return IntegerTerm::constant(i128::from(constant_u64(bits) as i64).into());
             }
@@ -222,10 +223,7 @@ impl StoredConditionTerm {
         count: MachineOperandView<'_>,
         unsigned_count: bool,
     ) -> StoredConditionTerm {
-        if matches!(
-            left.literal(),
-            Some(OldMachineTerm::Constant { bits: 0, .. })
-        ) {
+        if matches!(left.written_literal_bits(), Some((_, 0))) {
             return StoredConditionTerm::constant(true);
         }
         let comparison_format = match (format, unsigned_count) {
@@ -298,7 +296,7 @@ impl StoredConditionTerm {
         count: OldMachineTerm,
         unsigned_count: bool,
     ) -> StoredConditionTerm {
-        if matches!(left, OldMachineTerm::Constant { bits: 0, .. }) {
+        if matches!(left.written_literal_bits(), Some((_, 0))) {
             return StoredConditionTerm::constant(true);
         }
         if unsigned_count {

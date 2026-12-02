@@ -16,9 +16,7 @@ use crate::kernel::proof::arithmetic_special::{
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{FloatClassification, Proposition};
 use crate::kernel::{OffsetTree as _, OffsetView};
-use crate::kernel::{
-    bits32_constant, constant_i64, constant_u32, constant_u64, int64_constant, uint64_constant,
-};
+use crate::kernel::{constant_i64, constant_u32, constant_u64};
 use crate::surface::{SpecialArithmeticNode, SpecializedCompositionPlan};
 
 pub(super) fn plan_special_arithmetic(
@@ -859,9 +857,22 @@ fn bounded_term_equal_count(
             (cast_term!(UInt32From64, left), cast_term!(UInt32From64, right)) => {
                 pending.push((left, right))
             }
-            (bits32_constant!(a), bits32_constant!(b)) if constant_u32(*a) == constant_u32(*b) => {}
-            (int64_constant!(a), int64_constant!(b)) if constant_i64(*a) == constant_i64(*b) => {}
-            (uint64_constant!(a), uint64_constant!(b)) if constant_u64(*a) == constant_u64(*b) => {}
+            (left_word, right_word)
+                if let Some(a) = &left_word.written_word32_bits()
+                    && let Some(b) = &right_word.written_word32_bits()
+                    && constant_u32(*a) == constant_u32(*b) => {}
+            (left_word, right_word)
+                if let Some((crate::kernel::MachineIntegerType::Int64, a)) =
+                    &left_word.written_literal_bits()
+                    && let Some((crate::kernel::MachineIntegerType::Int64, b)) =
+                        &right_word.written_literal_bits()
+                    && constant_i64(*a) == constant_i64(*b) => {}
+            (left_word, right_word)
+                if let Some((crate::kernel::MachineIntegerType::UInt64, a)) =
+                    &left_word.written_literal_bits()
+                    && let Some((crate::kernel::MachineIntegerType::UInt64, b)) =
+                        &right_word.written_literal_bits()
+                    && constant_u64(*a) == constant_u64(*b) => {}
             (OldMachineTerm::Variable(a), OldMachineTerm::Variable(b)) if a == b => {}
             (OldMachineTerm::MemoryLoad(lm, lp, lk), OldMachineTerm::MemoryLoad(rm, rp, rk)) => {
                 if lm.point() != rm.point() || lk != rk || !bounded_address_equal(lp, rp) {

@@ -5,7 +5,7 @@ use crate::kernel::CompareRelation;
 #[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::execution_value::storage_keys::OffsetKey;
-use crate::kernel::int32_constant;
+
 use crate::kernel::*;
 use crate::kernel::{
     AlgebraicBitvectorMatchArm, AlgebraicResultMatchArm, AlgebraicTerm, AlgebraicTermNode,
@@ -435,7 +435,12 @@ fn typed_field_replacement(
             return Some(TypedProgramValueReplacement::Bitvector(term.clone()));
         }
         let operand = match term {
-            int32_constant!(0 | 1) => term.clone(),
+            literal_word
+                if let Some((crate::kernel::MachineIntegerType::Int32, 0 | 1)) =
+                    literal_word.written_literal_bits() =>
+            {
+                term.clone()
+            }
             _ => match bool_operand(term)? {
                 MachineOperandView::Old(atom) => atom.clone(),
                 MachineOperandView::Shared(root) => {
@@ -1431,7 +1436,7 @@ fn collect_bitvector_carriers(term: &OldMachineTerm, variables: &mut CarrierVari
     }
     match term {
         OldMachineTerm::SharedLeaf(_) => {}
-        OldMachineTerm::Constant { .. } => {}
+        OldMachineTerm::RetainedLiteral(_) => {}
         OldMachineTerm::Variable(variable) => {
             collect_machine_variable_carriers(*variable, variables)
         }
@@ -7476,8 +7481,8 @@ impl<'a> TermRewrite<'a> {
         // Resolving a read can expose a closed comparison. Leave symbolic
         // comparisons as written for later checking.
         if self.comparison_reads.is_some()
-            && matches!(left.as_ref(), OldMachineTerm::Constant { .. })
-            && matches!(right.as_ref(), OldMachineTerm::Constant { .. })
+            && left.as_ref().written_literal_bits().is_some()
+            && right.as_ref().written_literal_bits().is_some()
         {
             return Some(StoredConditionTerm::machine_compare(
                 format,
@@ -7745,7 +7750,7 @@ impl<'a> TermRewrite<'a> {
                     }
                 }
                 KernelTermNode::MachineLiteral(literal) => {
-                    if *native != literal.old_term() {
+                    if native.written_literal_bits() != Some(literal.written_bits()) {
                         return false;
                     }
                 }
@@ -8069,7 +8074,9 @@ impl<'a> TermRewrite<'a> {
             return match to {
                 MachineOperandView::Old(term) => term.clone(),
                 MachineOperandView::Shared(root) => {
-                    KernelTermExport::machine(root).expect("shared machine replacement")
+                    root.written_machine_atom().unwrap_or_else(|| {
+                        KernelTermExport::machine(root).expect("shared machine replacement")
+                    })
                 }
             };
         }
@@ -8136,7 +8143,7 @@ impl<'a> TermRewrite<'a> {
             }
 
             OldMachineTerm::SharedLeaf(_)
-            | OldMachineTerm::Constant { .. }
+            | OldMachineTerm::RetainedLiteral(_)
             | OldMachineTerm::Variable(_) => v.clone(),
             cast_term!(UInt32From64, v) => {
                 let value = self.bits(v);
@@ -10367,7 +10374,7 @@ mod tests {
             "rewrite traversed after collection exhaustion: {visits}"
         );
         assert!(
-            matches!(&(output), term_source_0 @ Term::Bitvector32(_) if matches!((term_source_0.bitvector_native(),), (Some(int32_constant!(0)),)))
+            matches!(&(output), term_source_0 @ Term::Bitvector32(_) if term_source_0.bitvector_native().is_some_and(|word| word.written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 0))))
         );
     }
 
@@ -10390,7 +10397,7 @@ mod tests {
         assert!(exhausted);
         assert!(visits <= 8, "rewrite kept visiting siblings: {visits}");
         assert!(
-            matches!(&(output), term_source_0 @ Term::Bitvector32(_) if matches!((term_source_0.bitvector_native(),), (Some(int32_constant!(0)),)))
+            matches!(&(output), term_source_0 @ Term::Bitvector32(_) if term_source_0.bitvector_native().is_some_and(|word| word.written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 0))))
         );
     }
 

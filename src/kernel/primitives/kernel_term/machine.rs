@@ -72,8 +72,15 @@ impl KernelTerm {
 
     /// Preserve this producer's typed root through a still-native field.
     pub(crate) fn retained_machine_leaf(&self) -> Option<OldMachineTerm> {
-        matches!(self.node(), KernelTermNode::ThreadHandle(_))
-            .then(|| OldMachineTerm::SharedLeaf(SharedMachineLeaf(self.clone())))
+        match self.node() {
+            KernelTermNode::MachineLiteral(_) => Some(OldMachineTerm::RetainedLiteral(
+                SharedMachineLeaf(self.clone()),
+            )),
+            KernelTermNode::ThreadHandle(_) => {
+                Some(OldMachineTerm::SharedLeaf(SharedMachineLeaf(self.clone())))
+            }
+            _ => None,
+        }
     }
 
     /// The low bits of an arithmetic result at its written machine format.
@@ -85,6 +92,8 @@ impl KernelTerm {
         ))
     }
 
+    /// Preserve the supplied bits of an unsized word argument. A computed
+    /// machine word has already been reduced to the result width.
     pub(crate) fn written_machine_literal(format: MachineIntegerType, bits: u128) -> Self {
         Self::intern(
             KernelType::Program(format.program_type()),
@@ -442,7 +451,7 @@ pub enum KernelMachineLiteral {
     Int64(i64),
     UInt64(u64),
     Wide(MachineIntegerConstant),
-    /// Bits written in an unsized slot can exceed the width of its format tag.
+    /// An unsized input can carry more bits than the format it names.
     Unmasked(MachineIntegerType, u128),
 }
 
@@ -572,7 +581,7 @@ impl KernelMachineLiteral {
 
     pub(crate) fn old_term(&self) -> OldMachineTerm {
         let (format, bits) = self.written_bits();
-        OldMachineTerm::Constant { format, bits }
+        OldMachineTerm::literal_word(format, bits)
     }
 }
 
@@ -783,7 +792,7 @@ impl KernelTermImport {
         let arguments = words
             .iter()
             .map(|word| {
-                let (format, operand) = MachineOperandView::from(word).word_argument();
+                let (format, operand) = MachineOperandView::Old(word).word_argument();
                 if let MachineOperandView::Shared(root) = operand {
                     return Some(root.clone());
                 }
@@ -811,9 +820,8 @@ impl KernelTermImport {
         result: MachineIntegerType,
         term: &OldMachineTerm,
     ) -> Option<KernelTerm> {
-        use KernelMachineLiteral as Literal;
         use OldMachineTerm as Old;
-        if let Old::SharedLeaf(leaf) = term {
+        if let Old::RetainedLiteral(leaf) | Old::SharedLeaf(leaf) = term {
             return Some(leaf.root().with_machine_observation_type(result));
         }
         if matches!(term, Old::MemoryLoad(..))
@@ -907,9 +915,6 @@ impl KernelTermImport {
                 );
             }
             Old::Variable(value) => KernelTermNode::Variable(*value),
-            Old::Constant { format, bits } => {
-                KernelTermNode::MachineLiteral(Literal::from_term_bits(*format, *bits))
-            }
             _ => return None,
         };
         // Interning charges the one selected source node; no other bridge
@@ -976,7 +981,6 @@ impl KernelTermImport {
         result: MachineIntegerType,
         term: &OldMachineTerm,
     ) -> KernelTerm {
-        use KernelMachineLiteral as Literal;
         use KernelTermNode as Node;
         use OldMachineTerm as Old;
         crate::instrumentation::record_deterministic_work(1);
@@ -1003,7 +1007,9 @@ impl KernelTermImport {
                 return KernelTerm::application_count(application)
                     .with_machine_observation_type(result);
             }
-            Old::SharedLeaf(leaf) => return leaf.root().with_machine_observation_type(result),
+            Old::RetainedLiteral(leaf) | Old::SharedLeaf(leaf) => {
+                return leaf.root().with_machine_observation_type(result);
+            }
             Old::AlgebraicMatch { .. } => {
                 return KernelMatch::import_machine(self, result, term)
                     .expect("machine match")
@@ -1032,9 +1038,6 @@ impl KernelTermImport {
                     self.machine(result, else_term),
                 ],
             },
-            Old::Constant { format, bits } => {
-                Node::MachineLiteral(Literal::from_term_bits(*format, *bits))
-            }
             Old::Variable(variable) => Node::Variable(*variable),
             Old::BoolCast { to, value } => Node::BoolCast {
                 destination: *to,
@@ -1105,8 +1108,12 @@ mod word_call_tests {
                 source.clone(),
             ))],
         );
+        let literal = KernelTerm::machine_word(MachineIntegerType::UInt32, 5);
         let words = vec![
-            OldMachineTerm::uint32_constant(5),
+            literal
+                .with_machine_observation_type(format)
+                .retained_machine_leaf()
+                .unwrap(),
             OldMachineTerm::add(source.clone(), OldMachineTerm::constant(1)),
             handle.retained_machine_leaf().unwrap(),
             OldMachineTerm::PureApplicationCount(slice.clone()),
@@ -1120,6 +1127,7 @@ mod word_call_tests {
         let KernelTermNode::MachineWordCall { arguments, .. } = root.node() else {
             panic!("pure word call")
         };
+        assert_eq!(arguments[0], literal);
         assert_eq!(arguments[0].ty(), &KernelType::Program(ProgramType::UInt32));
         assert_eq!(arguments[1].ty(), &KernelType::Program(ProgramType::Int32));
         assert_eq!(arguments[2], handle);
@@ -1211,8 +1219,9 @@ impl KernelTermExport {
                 AddressObjectClass::new(object_class.clone()),
             ),
             Node::ApplicationCount(count) => Old::PureApplicationCount(count.application.clone()),
-            Node::ThreadHandle(_) => term.retained_machine_leaf().expect("typed leaf"),
-            Node::MachineLiteral(value) => value.old_term(),
+            Node::ThreadHandle(_) | Node::MachineLiteral(_) => {
+                term.retained_machine_leaf().expect("typed leaf")
+            }
             Node::Variable(variable) => Old::Variable(*variable),
             Node::MemoryLoad {
                 point,
@@ -1692,8 +1701,11 @@ impl KernelTerm {
             }
             // A literal can be observed through a different carrier. Lower
             // those conversions with the existing wrapper normalization.
-            let value = convert_value(source.value_from_term(literal.old_term()), destination)
-                .expect("integer conversion");
+            let value = convert_value(
+                source.value_from_term(self.retained_machine_leaf().expect("literal")),
+                destination,
+            )
+            .expect("integer conversion");
             return KernelTermImport::default().argument(&PureFunctionArgument::Value(value));
         }
         let value = match lower(source, destination, ConversionPolicy::Modular).lowering {
@@ -1734,13 +1746,12 @@ impl KernelTerm {
                 }
             }
         };
-        if let KernelTermNode::MachineLiteral(literal) = value.node() {
+        if let Some(word) = value.retained_machine_leaf()
+            && matches!(value.node(), KernelTermNode::MachineLiteral(_))
+        {
             return KernelTermImport::default().machine(
                 destination,
-                &literal
-                    .old_term()
-                    .in_format32(destination)
-                    .in_narrow_format(destination),
+                &word.in_format32(destination).in_narrow_format(destination),
             );
         }
         value.with_machine_observation_type(destination)

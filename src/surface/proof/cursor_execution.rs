@@ -4552,7 +4552,7 @@ fn word_store_source(
         Some(index)
             if index
                 .machine_word(MachineIntegerType::Int32)
-                .and_then(|word| word.literal())
+                .and_then(|word| word.written_literal_bits())
                 .is_some() =>
         {
             SyntaxTerm::ProgramExpression(index.clone())

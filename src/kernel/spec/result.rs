@@ -838,10 +838,7 @@ mod condition_output_tests {
         for (carrier, written) in [(Int32, UInt32), (UInt64, Int64), (UInt128, UInt128)] {
             for (word, expected) in [
                 (
-                    OldMachineTerm::Constant {
-                        format: written,
-                        bits: written.format().mask(),
-                    },
+                    OldMachineTerm::literal_word(written, written.format().mask()),
                     crate::kernel::WrittenMachineLeaf::Literal(written, written.format().mask()),
                 ),
                 (
@@ -903,7 +900,7 @@ mod condition_output_tests {
                     KernelTerm::variable(KernelType::Program(format.program_type()), variable),
                 ),
                 (
-                    OldMachineTerm::Constant { format, bits: 7 },
+                    OldMachineTerm::literal_word(format, 7),
                     KernelTerm::machine_word(format, 7),
                 ),
             ] {

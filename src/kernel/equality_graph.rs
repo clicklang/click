@@ -1805,6 +1805,15 @@ impl EqualityGraph {
         }
         let mut pending: Vec<_> = machine
             .into_iter()
+            // Only a variable in the reserved load range can name an address
+            // through a written machine leaf.
+            .filter(|operand| match operand.written_leaf() {
+                Some(crate::kernel::WrittenMachineLeaf::Variable(id)) => {
+                    crate::kernel::is_load_variable(&id)
+                }
+                Some(_) => false,
+                None => true,
+            })
             .map(|operand| match operand {
                 MachineOperandView::Old(term) => Work::Machine(term),
                 MachineOperandView::Shared(term) => Work::SharedMachine(term),

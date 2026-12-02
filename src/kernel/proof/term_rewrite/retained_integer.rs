@@ -731,8 +731,8 @@ mod tests {
             };
             cases.extend([
                 (format, OldMachineTerm::Variable(from)),
-                (format, OldMachineTerm::Constant { format, bits: 0 }),
-                (format, OldMachineTerm::Constant { format, bits: mask }),
+                (format, OldMachineTerm::literal_word(format, 0)),
+                (format, OldMachineTerm::literal_word(format, mask)),
             ]);
         }
         // The observation may reject a numeric literal reading and retain its

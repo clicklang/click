@@ -2854,13 +2854,13 @@ fn literal_completion_key(outcome: &FunctionOutcome) -> Option<(bool, ProgramVal
     // before the compatibility boundary; compound results are not index keys.
     if let Some(root) = value.shared() {
         return match root.node() {
-            KernelTermNode::MachineLiteral(literal) => Some((
+            KernelTermNode::MachineLiteral(_) => Some((
                 exceptional,
                 MachineIntegerType::from_program_type(value.program_type())?
-                    .value_from_term(literal.old_term()),
+                    .value_from_term(root.retained_machine_leaf()?),
             )),
             KernelTermNode::ImportedScalar(input)
-                if matches!(input.value(), OldMachineTerm::Constant { .. }) =>
+                if input.value().written_literal_bits().is_some() =>
             {
                 native_literal_completion_key(exceptional, root.program_value_native_compat()?)
             }
@@ -2896,7 +2896,7 @@ fn native_literal_completion_key(
         ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => return None,
     };
     match term {
-        OldMachineTerm::Constant { .. } => Some((exceptional, value.clone())),
+        OldMachineTerm::RetainedLiteral(_) => Some((exceptional, value.clone())),
         _ => None,
     }
 }
@@ -3379,7 +3379,7 @@ mod materialized_function_load_tests {
             assert!(retained_values_equal_for_memory_resolution(
                 &value,
                 &format
-                    .value_from_term(OldMachineTerm::Constant { format, bits: 3 })
+                    .value_from_term(OldMachineTerm::literal_word(format, 3))
                     .into(),
                 &facts
             ));

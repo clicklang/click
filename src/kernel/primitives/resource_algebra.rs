@@ -3,7 +3,7 @@ use crate::kernel::assumptions::{wide_index_binary, wide_index_comparison};
 #[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
-use crate::kernel::int32_constant;
+
 use crate::kernel::{CompareRelation, MachineCastSpelling, MachineIntegerType, OverflowOperation};
 mod observable;
 mod ownership_admission;
@@ -1735,7 +1735,7 @@ fn collect_memory_load_work_with<'a>(
                     crate::kernel::unary_machine_term!(value) => {
                         work.push(MemoryLoadFootprintWork::Term(value, depth + 1));
                     }
-                    OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_) => {}
+                    OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {}
                     // These forms can hide load-bearing children behind a
                     // separate semantic object. Until checked read evidence
                     // is exposed for that object, invalidate conservatively.
@@ -12799,10 +12799,7 @@ pub(in crate::kernel) fn checked_shared_native_range_endpoint(
         }
     }
     let literal = |value| {
-        let root = KernelTerm::retained_native_machine_operand(
-            MachineIntegerType::UInt64,
-            &OldMachineTerm::uint64_constant(value),
-        );
+        let root = KernelTerm::machine_word(MachineIntegerType::UInt64, u128::from(value));
         MachineOperandView::Shared(&root).retain(MachineIntegerType::UInt64)
     };
     let small = |value: MachineOperandView<'_>| {
@@ -12820,7 +12817,10 @@ pub(in crate::kernel) fn checked_shared_native_range_endpoint(
     {
         let (value, constant) = if let Some(constant) = small(right) {
             (base(left)?, constant)
-        } else if matches!(left.literal(), Some(int32_constant!(_))) {
+        } else if matches!(
+            left.written_literal_bits(),
+            Some((crate::kernel::MachineIntegerType::Int32, _))
+        ) {
             (base(right)?, small(left)?)
         } else {
             return None;

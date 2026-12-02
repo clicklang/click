@@ -17,7 +17,7 @@ use crate::kernel::{
     ReturnedBorrowRefusal,
 };
 use crate::kernel::{OffsetTree, OffsetView};
-use crate::kernel::{bits32_constant, int64_constant, uint64_constant};
+
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -5947,10 +5947,7 @@ fn source_load_state_for_proposition(
                 {
                     work.push(Work::Machine(body));
                     continue;
-                } else if matches!(
-                    operand.literal(),
-                    Some(bits32_constant!(_) | int64_constant!(_) | uint64_constant!(_))
-                ) {
+                } else if operand.is_written_word_literal() {
                     continue;
                 } else {
                     return Ok(None);

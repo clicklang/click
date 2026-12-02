@@ -23,10 +23,7 @@ use crate::kernel::OverflowOperation;
 use crate::kernel::binary_node;
 use crate::kernel::{MachineBinaryOp, MachineIntegerType, MachineUnaryOp};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
-use crate::kernel::{
-    bits32_constant, constant_i64, constant_u32, constant_u64, int32_constant, int64_constant,
-    uint32_constant, uint64_constant,
-};
+use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
 /// Which spelling policy a printer applies.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1211,7 +1208,7 @@ impl Printer<'_> {
                 operation,
                 OverflowOperation::Add | OverflowOperation::Subtract
             )
-            && let Some(int32_constant!(bits)) = b.literal()
+            && let Some((MachineIntegerType::Int32, bits)) = b.written_literal_bits()
         {
             let offset = constant_u32(bits) as i32 as i64;
             if offset == 0 {
@@ -1280,10 +1277,10 @@ impl Printer<'_> {
             let value = self.bitvector_operand(value, None, depth)?;
             return Some(cast("int32", value).text);
         }
-        if let Some(uint32_constant!(value)) = value.literal() {
+        if let Some((MachineIntegerType::UInt32, value)) = value.written_literal_bits() {
             return Some(constant_u32(value).to_string());
         }
-        if let Some(bits32_constant!(value)) = value.literal() {
+        if let Some(value) = value.written_word32_bits() {
             return match signed {
                 Some(true) => Some((constant_u32(value) as i32).to_string()),
                 Some(false) => Some(constant_u32(value).to_string()),
@@ -1306,8 +1303,14 @@ impl Printer<'_> {
         depth: usize,
     ) -> Option<Spelled> {
         let literal = matches!(
-            value.literal(),
-            Some(bits32_constant!(_) | int64_constant!(_) | uint64_constant!(_))
+            value.written_literal_bits(),
+            Some((
+                crate::kernel::MachineIntegerType::Int32
+                    | crate::kernel::MachineIntegerType::UInt32
+                    | crate::kernel::MachineIntegerType::Int64
+                    | crate::kernel::MachineIntegerType::UInt64,
+                _
+            ))
         );
         let own = self.hint_of(value);
         let needs_cast = !literal
@@ -1327,12 +1330,12 @@ impl Printer<'_> {
         } else {
             Some(hint)
         };
-        let spelled_value = match value.literal() {
+        let spelled_value = match value.written_literal_bits() {
             // A constant in a 64-bit comparison is written in that type.
-            Some(int64_constant!(bits)) if hint == Hint::UInt64 => {
+            Some((MachineIntegerType::Int64, bits)) if hint == Hint::UInt64 => {
                 atom(format!("{}u64", constant_i64(bits) as u64))
             }
-            Some(uint64_constant!(bits)) if hint == Hint::Int64 => {
+            Some((MachineIntegerType::UInt64, bits)) if hint == Hint::Int64 => {
                 atom(format!("{}i64", constant_u64(bits) as i64))
             }
             _ => self.operand_as(value, inner_hint, depth)?,
@@ -1560,7 +1563,7 @@ impl Printer<'_> {
         single: bool,
         depth: usize,
     ) -> Option<Spelled> {
-        if !matches!(value, OldMachineTerm::Constant { .. }) {
+        if !value.written_literal_bits().is_some() {
             return self.bitvector(value, None, depth);
         }
         if let Err(elided) = self.enter(depth) {
@@ -2459,7 +2462,8 @@ impl Printer<'_> {
                     && i64::from(bits) % width == 0
                 {
                     Some(atom((i64::from(bits) / width).to_string()))
-                } else if let Some(uint64_constant!(value)) = bytes.literal()
+                } else if let Some((MachineIntegerType::UInt64, value)) =
+                    bytes.written_literal_bits()
                     && (constant_u64(value) as i64) % width == 0
                 {
                     Some(atom(format!("{}u64", constant_u64(value) as i64 / width)))
@@ -3648,10 +3652,7 @@ mod tests {
             (M::Int64, M::Int64, u128::from(u64::MAX)),
             (M::UInt128, M::UInt128, u128::MAX),
         ] {
-            let literal = OldMachineTerm::Constant {
-                format: written,
-                bits,
-            };
+            let literal = OldMachineTerm::literal_word(written, bits);
             let root = KernelTermImport::default().machine(carrier, &literal);
             let word = SharedMachineIntegerTerm::from_shared(carrier, root).unwrap();
             let shared = PureFunctionArgument::SharedMachine(word.clone());
@@ -3686,7 +3687,7 @@ mod tests {
         ] {
             let literal = |bits| {
                 KernelTermImport::for_exact_field_inputs()
-                    .machine(format, &OldMachineTerm::Constant { format, bits })
+                    .machine(format, &OldMachineTerm::literal_word(format, bits))
             };
             let root = KernelTerm::machine_if_shared(
                 format,

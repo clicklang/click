@@ -330,7 +330,7 @@ fn transport_binary(format: T, op: O, left: KernelTerm, right: KernelTerm) -> Ke
             literal(&constant(format, a)).unwrap(),
             count,
         );
-        if matches!(result, OldMachineTerm::Constant { .. }) {
+        if result.written_literal_bits().is_some() {
             return retained(format, &result);
         }
         return KernelTerm::machine_binary_shared(format, op, [left, right]);

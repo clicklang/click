@@ -7,9 +7,6 @@ use crate::kernel::{
     KernelTerm, KernelTermNode, MachineOperandView, StoredConditionTerm, StoredMachineTerm,
 };
 use crate::kernel::{binary_term, unary_term};
-use crate::kernel::{
-    bits32_constant, constant_u32, int64_constant, native_constant, uint64_constant,
-};
 #[cfg(test)]
 #[cfg(not(feature = "fast-gate"))]
 use crate::surface::planning::solve::plan_explicit_equality_rewrites_from;
@@ -353,12 +350,12 @@ pub(in crate::surface) fn evaluate_bitvector_constant(term: &OldMachineTerm) -> 
             Some(u32::from(normalize_condition_without_assumptions(value)?))
         }
 
-        bits32_constant!(value) => Some(constant_u32(*value)),
+        OldMachineTerm::RetainedLiteral(_) => {
+            crate::kernel::MachineOperandView::from(term).written_word32()
+        }
         OldMachineTerm::FloatArithmetic(_) => None,
+
         OldMachineTerm::Variable(_)
-        | int64_constant!(_)
-        | uint64_constant!(_)
-        | native_constant!(_, _)
         | crate::kernel::binary_wide_term!(..)
         | crate::kernel::unary_wide_term!(..)
         | OldMachineTerm::RangeFold { .. }
@@ -449,7 +446,7 @@ pub(in crate::surface) fn evaluate_bitvector_constant(term: &OldMachineTerm) -> 
 pub(in crate::surface) fn normalize_bitvector(term: &OldMachineTerm) -> OldMachineTerm {
     match term {
         OldMachineTerm::SharedLeaf(_) => term.clone(),
-        OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_) => term.clone(),
+        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => term.clone(),
         OldMachineTerm::IntegerToMachine { .. } => term.clone(),
         OldMachineTerm::BoolCast { value, .. } => {
             match normalize_condition_without_assumptions(value) {

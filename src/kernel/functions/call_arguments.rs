@@ -1754,10 +1754,7 @@ mod pointer_argument_tests {
                 .into_native(),
             converted
         );
-        let raw = ProgramValue::Bool(OldMachineTerm::Constant {
-            format: MachineIntegerType::UInt8,
-            bits: 2,
-        });
+        let raw = ProgramValue::Bool(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2));
         assert_eq!(
             ExecutionValue::Native(raw.clone())
                 .retain_coerced_argument(raw.clone())

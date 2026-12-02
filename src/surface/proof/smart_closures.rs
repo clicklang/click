@@ -9,8 +9,8 @@ mod signed_intervals;
 mod signed_order;
 mod specialized;
 use crate::kernel::binary_term;
+use crate::kernel::constant_u32;
 use crate::kernel::{MachineCastSpelling, StoredConditionTerm};
-use crate::kernel::{bits32_constant, constant_u32, int64_constant, uint64_constant};
 use crate::surface::planning::solve::{SolveEvidence, plan_solve_certificate};
 
 use super::selected_arithmetic::RewriteClosers;
@@ -1706,7 +1706,10 @@ impl<'a> Proof<'a> {
             // constant (for example the `+ 1` in a bump function) that has no
             // separate source occurrence. Retain its int32 type and bits;
             // a negative decimal IntegerLiteral is not a native expression.
-            if matches!(term, bits32_constant!(_)) {
+            if crate::kernel::MachineOperandView::from(term)
+                .written_word32()
+                .is_some()
+            {
                 return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                     int32(OldMachineTerm::constant(value)),
                 )));
@@ -1716,7 +1719,7 @@ impl<'a> Proof<'a> {
         // the same variable may lower to the same raw bitvector term, but is
         // not a valid typed witness for an int32 interval node.
         for candidate in candidates.iter().rev() {
-            if let bits32_constant!(value) = term
+            if let Some(value) = &term.written_word32_bits()
                 && let SyntaxTerm::IntegerLiteral(literal) = *candidate
                 && literal.parse::<u32>().ok() == Some(constant_u32(*value))
             {
@@ -5865,7 +5868,7 @@ fn rewrite_equality_sides(equality: &Proposition) -> Option<(&OldMachineTerm, &O
 /// A machine literal: a smart `rewrite` reduces operands to literals and
 /// never expands one.
 fn is_rewrite_literal(term: &OldMachineTerm) -> bool {
-    matches!(term, OldMachineTerm::Constant { .. })
+    term.written_literal_bits().is_some()
 }
 
 #[test]

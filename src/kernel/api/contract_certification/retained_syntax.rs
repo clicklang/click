@@ -719,10 +719,10 @@ mod tests {
     fn imported_scalar_call_arguments_compare_through_borrowed_carriers() {
         let _session = VerificationSession::enter();
         let word = |bits| {
-            A::Value(ProgramValue::Bool(OldMachineTerm::Constant {
-                format: MachineIntegerType::UInt8,
+            A::Value(ProgramValue::Bool(OldMachineTerm::literal_word(
+                MachineIntegerType::UInt8,
                 bits,
-            }))
+            )))
         };
         let native = word(2);
         let imported = crate::kernel::KernelTermImport::default().argument(&native);
@@ -1033,10 +1033,10 @@ mod tests {
                 999983,
             )))),
         ));
-        let raw = A::Value(ProgramValue::Bool(OldMachineTerm::Constant {
-            format: MachineIntegerType::UInt8,
-            bits: 2,
-        }));
+        let raw = A::Value(ProgramValue::Bool(OldMachineTerm::literal_word(
+            MachineIntegerType::UInt8,
+            2,
+        )));
         cases.push((
             crate::kernel::KernelTermImport::default().argument(&raw),
             raw,
@@ -1151,10 +1151,7 @@ mod tests {
         OldConditionTerm::Compare {
             format: MachineIntegerType::UInt8,
             relation: CompareRelation::LessEqual,
-            left: Box::new(OldMachineTerm::Constant {
-                format: MachineIntegerType::UInt8,
-                bits: 48,
-            }),
+            left: Box::new(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 48)),
             right: Box::new(OldMachineTerm::ClickFunctionApplication {
                 name: "strict_digit".into(),
                 arguments: vec![A::SharedMachine(
@@ -1502,10 +1499,10 @@ mod float_call_tests {
             A::Value(ProgramValue::Bool(OldMachineTerm::Variable(Variable(
                 1008213,
             )))),
-            A::Value(ProgramValue::Bool(OldMachineTerm::Constant {
-                format: MachineIntegerType::UInt8,
-                bits: 1,
-            })),
+            A::Value(ProgramValue::Bool(OldMachineTerm::literal_word(
+                MachineIntegerType::UInt8,
+                1,
+            ))),
             A::Value(ProgramValue::Bool(OldMachineTerm::uint32_constant(1))),
             A::Value(ProgramValue::Float32(OldMachineTerm::Variable(Variable(
                 1008210,

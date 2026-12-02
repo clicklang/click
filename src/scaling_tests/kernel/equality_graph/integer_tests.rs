@@ -89,10 +89,7 @@ fn retained_call_argument_congruence_is_linear_cold_and_constant_warm() {
             crate::kernel::StoredConditionTerm::machine_compare(
                 M::UInt8,
                 crate::kernel::CompareRelation::LessEqual,
-                OldMachineTerm::Constant {
-                    format: M::UInt8,
-                    bits: 48,
-                },
+                OldMachineTerm::literal_word(M::UInt8, 48),
                 OldMachineTerm::ClickFunctionApplication {
                     name: "argument_digit".into(),
                     arguments: vec![PureFunctionArgument::SharedMachine(argument)],

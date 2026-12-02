@@ -3,7 +3,7 @@ use crate::kernel::binary_node;
 use crate::kernel::binary_term;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
-use crate::kernel::{bits32_constant, constant_i64, constant_u32, int32_constant, int64_constant};
+use crate::kernel::{constant_i64, constant_u32};
 
 impl ProgramParameter {
     pub fn new(name: impl Into<BindingName>, program_type: ProgramType) -> Self {
@@ -3441,10 +3441,13 @@ pub(crate) fn memory_range_byte_count(
 
 fn canonical_subtract(left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
     match (&left, &right) {
-        (bits32_constant!(left), bits32_constant!(right)) => {
+        (left_word, right_word)
+            if let Some(left) = &left_word.written_word32_bits()
+                && let Some(right) = &right_word.written_word32_bits() =>
+        {
             OldMachineTerm::constant(constant_u32(*left).wrapping_sub(constant_u32(*right)))
         }
-        (_, bits32_constant!(0)) => left,
+        (_, literal_word) if let Some(0) = literal_word.written_word32_bits() => left,
         _ if left == right => OldMachineTerm::constant(0),
         (
             binary_term!(Int32, Add, left_base, left_addend),
@@ -3458,12 +3461,28 @@ fn canonical_subtract(left: OldMachineTerm, right: OldMachineTerm) -> OldMachine
 
 fn canonical_multiply(left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
     match (&left, &right) {
-        (bits32_constant!(left), bits32_constant!(right)) => {
+        (left_word, right_word)
+            if let Some(left) = &left_word.written_word32_bits()
+                && let Some(right) = &right_word.written_word32_bits() =>
+        {
             OldMachineTerm::constant(constant_u32(*left).wrapping_mul(constant_u32(*right)))
         }
-        (_, bits32_constant!(1)) => left,
-        (int32_constant!(1), _) => right,
-        (_, bits32_constant!(0)) | (int32_constant!(0), _) => OldMachineTerm::constant(0),
+        (_, literal_word) if let Some(1) = literal_word.written_word32_bits() => left,
+        (literal_word, _)
+            if let Some((crate::kernel::MachineIntegerType::Int32, 1)) =
+                literal_word.written_literal_bits() =>
+        {
+            right
+        }
+        (_, literal_word) if let Some(0) = literal_word.written_word32_bits() => {
+            OldMachineTerm::constant(0)
+        }
+        (literal_word, _)
+            if let Some((crate::kernel::MachineIntegerType::Int32, 0)) =
+                literal_word.written_literal_bits() =>
+        {
+            OldMachineTerm::constant(0)
+        }
         _ => binary_node!(Int32, Multiply, Box::new(left), Box::new(right)),
     }
 }
@@ -3604,7 +3623,16 @@ pub(crate) fn scaled_span_element_width(bytes: &OldMachineTerm) -> Option<u32> {
         return None;
     };
     match (left.as_ref(), right.as_ref()) {
-        (bits32_constant!(width), _) | (_, bits32_constant!(width)) if constant_u32(*width) > 0 => {
+        (literal_word, _)
+            if let Some(width) = &literal_word.written_word32_bits()
+                && constant_u32(*width) > 0 =>
+        {
+            Some(constant_u32(*width))
+        }
+        (_, literal_word)
+            if let Some(width) = &literal_word.written_word32_bits()
+                && constant_u32(*width) > 0 =>
+        {
             Some(constant_u32(*width))
         }
         _ => None,
@@ -3800,8 +3828,17 @@ pub(crate) fn memory_range_span_guards(range: &MemoryRange) -> Vec<Proposition> 
 pub(crate) fn narrow_range_constant(value: &ProgramValue) -> Option<OldMachineTerm> {
     let value = value.numeric_value();
     let constant = match value {
-        ProgramValue::Int32(bits32_constant!(bits)) => i64::from(constant_u32(*bits) as i32),
-        ProgramValue::Int64(int64_constant!(value)) => constant_i64(*value),
+        ProgramValue::Int32(literal_word)
+            if let Some(bits) = &literal_word.written_word32_bits() =>
+        {
+            i64::from(constant_u32(*bits) as i32)
+        }
+        ProgramValue::Int64(literal_word)
+            if let Some((crate::kernel::MachineIntegerType::Int64, value)) =
+                &literal_word.written_literal_bits() =>
+        {
+            constant_i64(*value)
+        }
         ProgramValue::UInt64(term) => i64::try_from(term.uint64_as_const()?).ok()?,
         _ => return None,
     };
@@ -3897,14 +3934,21 @@ pub(crate) fn wide_range_bounds(
         // unsigned 64-bit value. A negative one becomes larger than any
         // span the range's guards allow, so the range denotes memory only
         // when its bounds are nonnegative.
-        ProgramValue::Int32(bits32_constant!(bits)) => Some(OldMachineTerm::uint64_constant(
-            constant_u32(*bits) as i32 as i64 as u64,
-        )),
+        ProgramValue::Int32(literal_word)
+            if let Some(bits) = &literal_word.written_word32_bits() =>
+        {
+            Some(OldMachineTerm::uint64_constant(
+                constant_u32(*bits) as i32 as i64 as u64,
+            ))
+        }
         ProgramValue::Int32(term) => Some(OldMachineTerm::legacy_cast(
             MachineCastSpelling::UInt64FromInt32,
             Box::new(term.clone()),
         )),
-        ProgramValue::Int64(int64_constant!(value)) => {
+        ProgramValue::Int64(literal_word)
+            if let Some((crate::kernel::MachineIntegerType::Int64, value)) =
+                &literal_word.written_literal_bits() =>
+        {
             Some(OldMachineTerm::uint64_constant(constant_i64(*value) as u64))
         }
         ProgramValue::Int64(term) => Some(OldMachineTerm::legacy_cast(

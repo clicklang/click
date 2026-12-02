@@ -1,7 +1,7 @@
 use super::*;
+use crate::kernel::constant_u32;
 use crate::kernel::{OffsetTree, OffsetView};
 use crate::kernel::{ResourceFieldSchema, ResourceTerm};
-use crate::kernel::{bits32_constant, constant_u32, int32_constant};
 
 pub(in crate::surface) fn construction_result_layout(
     parsed: &crate::languages::interface::ImportedFunction,
@@ -1041,7 +1041,10 @@ fn mark_uninitialized_resource_memory(
                 match evaluate_requirement_segment(parameter_binding, &state, segment) {
                     Ok(evaluated) => {
                         let span = match (&evaluated.start, &evaluated.end) {
-                            (bits32_constant!(start), bits32_constant!(end)) => {
+                            (left_word, right_word)
+                                if let Some(start) = &left_word.written_word32_bits()
+                                    && let Some(end) = &right_word.written_word32_bits() =>
+                            {
                                 if constant_u32(*end) <= constant_u32(*start) {
                                     continue;
                                 }
@@ -1395,7 +1398,17 @@ fn materialize_access_segment_cells(
     else {
         return Ok(memory);
     };
-    let (int32_constant!(start), bits32_constant!(end)) = (&segment.start, &segment.end) else {
+    let (
+        Some((crate::kernel::MachineIntegerType::Int32, start)),
+        Some((
+            crate::kernel::MachineIntegerType::Int32 | crate::kernel::MachineIntegerType::UInt32,
+            end,
+        )),
+    ) = (
+        &segment.start.written_literal_bits(),
+        &segment.end.written_literal_bits(),
+    )
+    else {
         return Ok(memory);
     };
     if constant_u32(*end) < constant_u32(*start) {
@@ -3462,7 +3475,12 @@ pub(in crate::surface) fn concrete_loadable_block(
             {
                 return Ok(None);
             }
-            let bits32_constant!(end) = segment.end else {
+            let Some((
+                crate::kernel::MachineIntegerType::Int32
+                | crate::kernel::MachineIntegerType::UInt32,
+                end,
+            )) = segment.end.written_literal_bits()
+            else {
                 return Ok(None);
             };
             if let Some(layout) =
@@ -3535,7 +3553,18 @@ pub(in crate::surface) fn concrete_access_resource_blocks(
         else {
             continue;
         };
-        let (int32_constant!(start), bits32_constant!(end)) = (&segment.start, &segment.end) else {
+        let (
+            Some((crate::kernel::MachineIntegerType::Int32, start)),
+            Some((
+                crate::kernel::MachineIntegerType::Int32
+                | crate::kernel::MachineIntegerType::UInt32,
+                end,
+            )),
+        ) = (
+            &segment.start.written_literal_bits(),
+            &segment.end.written_literal_bits(),
+        )
+        else {
             continue;
         };
         if constant_u32(*end) < constant_u32(*start) {
@@ -3598,8 +3627,17 @@ pub(in crate::surface) fn loadable_base_and_bytes(
                 .map_err(|message| {
                     ClickError::new(format!("could not lower `viewable` segment: {message}"))
                 })?;
-            if let (int32_constant!(start), bits32_constant!(end)) = (&segment.start, &segment.end)
-                && constant_u32(*end) < constant_u32(*start)
+            if let (
+                Some((crate::kernel::MachineIntegerType::Int32, start)),
+                Some((
+                    crate::kernel::MachineIntegerType::Int32
+                    | crate::kernel::MachineIntegerType::UInt32,
+                    end,
+                )),
+            ) = (
+                &segment.start.written_literal_bits(),
+                &segment.end.written_literal_bits(),
+            ) && constant_u32(*end) < constant_u32(*start)
             {
                 return Err(ClickError::new(format!(
                     "`viewable` segment has an end before its start: {start}..{end}",

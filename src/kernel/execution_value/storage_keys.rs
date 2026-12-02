@@ -89,7 +89,7 @@ const FLOAT64_BINARY_RANK: u8 = 16;
 const BOOL_CAST_RANK: u8 = 17;
 fn native_machine_rank(value: &OldMachineTerm) -> u8 {
     match value {
-        OldMachineTerm::Constant { .. } => 0,
+        OldMachineTerm::RetainedLiteral(_) => 0,
         OldMachineTerm::Variable(_) => 1,
         OldMachineTerm::Binary { .. } => 2,
         OldMachineTerm::Unary { .. } => 3,

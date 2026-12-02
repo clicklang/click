@@ -581,8 +581,12 @@ fn local_binding_variable_bound(binding: &LocalBinding) -> Option<Variable> {
     let LocalBinding::Object { value, .. } = binding else {
         return None;
     };
+    let word = value.machine();
+    if word.is_some_and(|(_, view)| view.written_literal_bits().is_some()) {
+        return None;
+    }
     conservative_execution_variable_bound(|variables| {
-        if let Some((_, view @ MachineOperandView::Shared(_))) = value.machine() {
+        if let Some((_, view @ MachineOperandView::Shared(_))) = word {
             visit_machine_operand_carrier_leaves_selected(view, true, true, |leaf| {
                 collect_operand_bitvector_variables(leaf, variables)
             });
@@ -2979,7 +2983,7 @@ fn collect_bitvector_integer_variables_seen(
     }
     match term {
         OldMachineTerm::SharedLeaf(_) => {}
-        OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_) => {}
+        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {}
         OldMachineTerm::MemoryLoad(_, pointer, _) => {
             collect_pointer_integer_variables(pointer.address(), variables, seen)
         }
@@ -3785,7 +3789,7 @@ pub(crate) fn collect_bitvector_variables<'a>(
 fn collect_written_bitvector_variables(term: &OldMachineTerm, variables: &mut BTreeSet<Variable>) {
     match term {
         OldMachineTerm::SharedLeaf(_) => {}
-        OldMachineTerm::Constant { .. } => {}
+        OldMachineTerm::RetainedLiteral(_) => {}
         OldMachineTerm::Variable(variable) => collect_machine_variable(variable, variables),
         OldMachineTerm::FloatArithmetic(operation) => {
             for operand in operation.written_operands() {
@@ -3911,7 +3915,7 @@ fn collect_bitvector_capture_variables_seen(
     }
     match term {
         OldMachineTerm::SharedLeaf(_) => {}
-        OldMachineTerm::Constant { .. } => {}
+        OldMachineTerm::RetainedLiteral(_) => {}
         OldMachineTerm::Variable(variable) => {
             variables.insert(*variable);
             if crate::kernel::is_load_variable(variable)
@@ -5250,7 +5254,7 @@ fn collect_bitvector_scope_summary(
     }
     match term {
         OldMachineTerm::SharedLeaf(_) => IntegerScopeSummary::default(),
-        OldMachineTerm::Constant { .. } => IntegerScopeSummary::default(),
+        OldMachineTerm::RetainedLiteral(_) => IntegerScopeSummary::default(),
         OldMachineTerm::Variable(variable) => {
             let mut summary = IntegerScopeSummary::bitvector_variable(*variable);
             if crate::kernel::is_load_variable(variable)
@@ -5912,7 +5916,7 @@ fn collect_bitvector_binder_variables_seen(
     }
     match term {
         OldMachineTerm::SharedLeaf(_) => {}
-        OldMachineTerm::Constant { .. }
+        OldMachineTerm::RetainedLiteral(_)
         | OldMachineTerm::Variable(_)
         | OldMachineTerm::MemoryLoad(_, _, _)
         | OldMachineTerm::IntegerAddress(_, _) => {}

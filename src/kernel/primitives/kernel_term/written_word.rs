@@ -61,7 +61,6 @@ pub(crate) enum WrittenWordSlot {
     /// A call builder already owns this argument and knows its result carrier.
     Produced(StoredMachineTerm),
     Variable(Variable, OnceLock<OldMachineTerm>),
-    Literal(KernelTerm, OnceLock<OldMachineTerm>),
     SharedLeaf(SharedMachineLeaf, OnceLock<OldMachineTerm>),
     Count(SharedPureApplication, OnceLock<OldMachineTerm>),
     Read(WrittenMachineRead, OnceLock<OldMachineTerm>),
@@ -78,11 +77,9 @@ impl From<OldMachineTerm> for WrittenWordSlot {
     fn from(word: OldMachineTerm) -> Self {
         match word {
             OldMachineTerm::Variable(variable) => Self::Variable(variable, OnceLock::new()),
-            OldMachineTerm::Constant { format, bits } => Self::Literal(
-                KernelTerm::written_machine_literal(format, bits),
-                OnceLock::new(),
-            ),
-            OldMachineTerm::SharedLeaf(leaf) => Self::SharedLeaf(leaf, OnceLock::new()),
+            OldMachineTerm::RetainedLiteral(leaf) | OldMachineTerm::SharedLeaf(leaf) => {
+                Self::SharedLeaf(leaf, OnceLock::new())
+            }
             OldMachineTerm::PureApplicationCount(call) => Self::Count(call, OnceLock::new()),
             other => match WrittenMachineRead::from_word(other) {
                 Ok(read) => Self::Read(read, OnceLock::new()),
@@ -99,8 +96,7 @@ impl WrittenWordSlot {
         crate::instrumentation::record_deterministic_work(1);
         match self {
             Self::Produced(producer) => (Some(producer.format()), producer.operand_view()),
-            Self::Literal(root, _) => MachineOperandView::Shared(root).word_argument(),
-            Self::SharedLeaf(leaf, _) => MachineOperandView::Shared(leaf.root()).word_argument(),
+            Self::SharedLeaf(leaf, _) => leaf.word_argument(),
             _ => MachineOperandView::from(self.written()).word_argument(),
         }
     }
@@ -113,12 +109,11 @@ impl WrittenWordSlot {
     fn written(&self) -> &OldMachineTerm {
         match self {
             Self::Produced(producer) => producer.old_form(),
-            Self::Literal(root, word) => {
-                word.get_or_init(|| root.written_machine_atom().expect("literal slot"))
-            }
-            Self::SharedLeaf(leaf, word) => {
-                word.get_or_init(|| OldMachineTerm::SharedLeaf(leaf.clone()))
-            }
+            Self::SharedLeaf(leaf, word) => word.get_or_init(|| {
+                leaf.root()
+                    .retained_machine_leaf()
+                    .expect("stored machine leaf")
+            }),
             Self::Count(call, word) => {
                 word.get_or_init(|| OldMachineTerm::PureApplicationCount(call.clone()))
             }
@@ -246,13 +241,41 @@ mod tests {
     }
 
     #[test]
+    fn unsized_and_produced_literal_arguments_keep_their_own_carriers() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let written = MachineIntegerType::UInt8;
+        let carrier = MachineIntegerType::Int64;
+        let root = KernelTerm::written_machine_literal(written, 0x101)
+            .with_machine_observation_type(carrier);
+        let native = root.retained_machine_leaf().unwrap();
+        let stored = StoredMachineTerm::from_root(root.clone()).unwrap();
+        let raw_slot = WrittenWordSlot::from(native.clone());
+        let produced_slot = WrittenWordSlot::from(stored);
+        for ((format, child), expected) in [
+            (MachineOperandView::Old(&native).word_argument(), written),
+            (raw_slot.argument(), written),
+            (produced_slot.argument(), carrier),
+        ] {
+            assert_eq!(format, Some(expected));
+            let MachineOperandView::Shared(child) = child else {
+                panic!("literal producer")
+            };
+            assert_eq!(child, &root);
+            assert_eq!(
+                MachineOperandView::Shared(child).written_literal_bits(),
+                Some((written, 0x101))
+            );
+        }
+    }
+
+    #[test]
     fn unsized_slot_keys_preserve_written_atoms_without_materializing_the_call() {
         let _session = crate::kernel::VerificationSession::enter();
         let make_call = |format, bits, id| OldMachineTerm::PureFunctionApplication {
             name: "unsized_atoms".into(),
             arguments: vec![
                 OldMachineTerm::Variable(Variable(997531)),
-                OldMachineTerm::Constant { format, bits },
+                OldMachineTerm::literal_word(format, bits),
                 KernelTerm::thread_handle(ThreadHandleId(id))
                     .retained_machine_leaf()
                     .unwrap(),
@@ -277,7 +300,7 @@ mod tests {
         let (_, slots) = root.node().written_word_slots().unwrap();
         let [
             _,
-            WrittenWordSlot::Literal(literal_root, literal),
+            WrittenWordSlot::SharedLeaf(source, literal),
             WrittenWordSlot::SharedLeaf(leaf, handle),
             WrittenWordSlot::Count(_, count),
         ] = slots
@@ -295,16 +318,16 @@ mod tests {
             panic!("typed literal producer");
         };
         assert_eq!(selected_format, format);
-        assert_eq!(selected.id(), literal_root.id());
+        assert_eq!(selected.id(), source.root().id());
         assert!(literal.get().is_none());
-        let view = MachineOperandView::Shared(literal_root);
+        let view = MachineOperandView::Shared(source.root());
         assert_eq!(view.written_literal_bits(), Some((format, 0x101)));
         assert!(view.written_literal().is_none());
-        assert_ne!(*literal_root, KernelTerm::machine_word(format, 1));
         assert_eq!(
             slots[1].word().written_literal_bits(),
             Some((format, 0x101))
         );
+        assert_ne!(*selected, KernelTerm::machine_word(format, 1));
         assert!(slots[1].word().as_machine_constant().is_none());
         assert!(count.get().is_none());
         assert_eq!(root.retained_machine_input(), Some(&original));

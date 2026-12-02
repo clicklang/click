@@ -7,8 +7,8 @@ use crate::kernel::MachineIntegerType;
 #[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
+use crate::kernel::constant_u32;
 use crate::kernel::{ExecutionFactSource, ExecutionFacts, StoredExecutionValue};
-use crate::kernel::{bits32_constant, constant_u32};
 use crate::surface::proof::driver::DriveProof as _;
 use std::sync::Arc;
 
@@ -2770,8 +2770,9 @@ fn evaluate_entry_resource_context(
                         right.as_ref().clone(),
                     )
                 }
-                bits32_constant!(bytes)
-                    if constant_u32(*bytes).is_multiple_of(ProgramType::Int32.byte_width()) =>
+                literal_word
+                    if let Some(bytes) = &literal_word.written_word32_bits()
+                        && constant_u32(*bytes).is_multiple_of(ProgramType::Int32.byte_width()) =>
                 {
                     MemoryRange::new(
                         base.clone(),

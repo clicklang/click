@@ -5,9 +5,9 @@
 //! and overflow semantics.  Mathematical integers have no C representation.
 
 use super::*;
-use crate::kernel::{MachineCastSpelling, cast_term};
 #[cfg(test)]
-use crate::kernel::{bits32_constant, constant_u32};
+use crate::kernel::constant_u32;
+use crate::kernel::{MachineCastSpelling, cast_term};
 mod machine_view;
 mod operand_correspondence;
 #[cfg(test)]
@@ -946,6 +946,15 @@ impl SharedMachineIntegerTerm {
     }
 
     pub fn intern(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
+        if let OldMachineTerm::RetainedLiteral(leaf) = &value {
+            let root = leaf.root().with_machine_observation_type(ty);
+            let shared = Self::from_shared(ty, root).expect("machine literal");
+            let MachineIntegerOperand::Shared { native_source, .. } = &shared.0.operand else {
+                unreachable!("literal observation")
+            };
+            let _ = native_source.set(MachineIntegerNativeSource::Written(value));
+            return shared;
+        }
         // Legacy callers already supply a boxed tree. Reuse its existing
         // interned observation before importing, and retain that explicit tree
         // instead of exporting it again on the first checker read.
@@ -2015,7 +2024,7 @@ pub(crate) enum ValueReading<'a> {
 }
 
 fn is_machine_constant(value: &OldMachineTerm) -> bool {
-    matches!(value, OldMachineTerm::Constant { .. })
+    value.written_literal_bits().is_some()
 }
 
 /// The value relations of an Integer observation of a conversion (rule W),
@@ -2275,11 +2284,15 @@ impl IntegerTerm {
         let (start, end) = match index {
             IntegerRangeFoldIndex::Int32 { start, end } => (
                 match start.value() {
-                    bits32_constant!(value) => Some(i64::from(constant_u32(*value) as i32)),
+                    literal_word if let Some(value) = &literal_word.written_word32_bits() => {
+                        Some(i64::from(constant_u32(*value) as i32))
+                    }
                     _ => None,
                 },
                 match end.value() {
-                    bits32_constant!(value) => Some(i64::from(constant_u32(*value) as i32)),
+                    literal_word if let Some(value) = &literal_word.written_word32_bits() => {
+                        Some(i64::from(constant_u32(*value) as i32))
+                    }
                     _ => None,
                 },
             ),
@@ -3387,7 +3400,9 @@ mod tests {
     fn range_fold_append_theorem_evaluates_both_sides_for_both_carriers() {
         fn eval_bits(term: &OldMachineTerm, bits: &BTreeMap<Variable, i64>) -> i64 {
             match term {
-                bits32_constant!(value) => constant_u32(*value) as i32 as i64,
+                literal_word if let Some(value) = &literal_word.written_word32_bits() => {
+                    constant_u32(*value) as i32 as i64
+                }
                 OldMachineTerm::Variable(variable) => bits[variable],
                 binary_term!(Int32, Add, left, right) => {
                     eval_bits(left, bits) + eval_bits(right, bits)

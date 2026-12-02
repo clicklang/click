@@ -22,7 +22,7 @@ pub(crate) use completion::{
 use super::prelude::*;
 use super::spec::walk::{SpecNode, Visit, WalkBudget, Walked, walk_spec};
 use crate::kernel::binary_term;
-use crate::kernel::{bits32_constant, constant_u32};
+use crate::kernel::constant_u32;
 use std::sync::Arc;
 
 /// Charges `units` of termination work to the ambient deterministic-work
@@ -3940,7 +3940,9 @@ fn verified_loop_ranking_measures(
 
 fn ranking_affine_form(term: &OldMachineTerm) -> (BTreeMap<OldMachineTerm, i64>, i64) {
     match term {
-        bits32_constant!(value) => (BTreeMap::new(), i64::from(constant_u32(*value) as i32)),
+        literal_word if let Some(value) = &literal_word.written_word32_bits() => {
+            (BTreeMap::new(), i64::from(constant_u32(*value) as i32))
+        }
         binary_term!(Int32, Add, left, right) => {
             let (mut terms, constant) = ranking_affine_form(left);
             let (right_terms, right_constant) = ranking_affine_form(right);

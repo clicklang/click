@@ -1,8 +1,8 @@
 use super::*;
 use crate::kernel::MachineCastSpelling;
+use crate::kernel::constant_u32;
 use crate::kernel::{CompareRelation, OverflowOperation};
 use crate::kernel::{binary_term, unary_term};
-use crate::kernel::{bits32_constant, constant_u32, int32_constant};
 
 /// Only conclusions can contribute order facts; implication guards cannot.
 /// Reject non-arithmetic universals before considering their finite domain.
@@ -1310,7 +1310,7 @@ impl SelectedFacts<'_> {
             )) => incremented
                 .add_const_base(1)
                 .and_then(|base| {
-                    let bits32_constant!(goal_bits) = goal_upper else {
+                    let Some(goal_bits) = &goal_upper.written_word32_bits() else {
                         return None;
                     };
                     self.signed_order_bound_views(MachineOperandView::Old(&base))
@@ -1470,17 +1470,19 @@ impl SelectedFacts<'_> {
                 (MachineIntegerType::Int32, CompareRelation::LessThan, [lower, value])
                 | (MachineIntegerType::Int32, CompareRelation::GreaterThan, [value, lower]),
             ) => match lower {
-                bits32_constant!(lower_bits) => (constant_u32(*lower_bits) as i32)
-                    .checked_add(1)
-                    .and_then(|successor| {
-                        self.exact_direct_order_step(
-                            &OldMachineTerm::constant(successor as u32),
-                            value,
-                            false,
-                        )
-                    })
-                    .map(Box::new)
-                    .map(AtomicPropositionDerivationEvidence::Int32SuccessorLeImpliesLt),
+                literal_word if let Some(lower_bits) = &literal_word.written_word32_bits() => {
+                    (constant_u32(*lower_bits) as i32)
+                        .checked_add(1)
+                        .and_then(|successor| {
+                            self.exact_direct_order_step(
+                                &OldMachineTerm::constant(successor as u32),
+                                value,
+                                false,
+                            )
+                        })
+                        .map(Box::new)
+                        .map(AtomicPropositionDerivationEvidence::Int32SuccessorLeImpliesLt)
+                }
                 _ => None,
             },
             _ => None,
@@ -1488,7 +1490,7 @@ impl SelectedFacts<'_> {
         let constant_lower_bound_weakening_evidence = match written_machine {
             Some((MachineIntegerType::Int32, CompareRelation::LessEqual, [goal_lower, value])) => {
                 match goal_lower {
-                    bits32_constant!(goal_bits) => self
+                    literal_word if let Some(goal_bits) = &literal_word.written_word32_bits() => self
                         .signed_order_bound_views(MachineOperandView::Old(value))
                         .find_map(|(fact_endpoint, candidate, strict, forward)| {
                             let candidate_bits = candidate.written_word32()?;
@@ -1514,15 +1516,19 @@ impl SelectedFacts<'_> {
         let negated_strict_successor_bound_evidence = match written_machine {
             Some((MachineIntegerType::Int32, CompareRelation::GreaterEqual, [value, lower])) => {
                 match lower {
-                    bits32_constant!(lower_bits) => (constant_u32(*lower_bits) as i32)
-                        .checked_add(1)
-                        .and_then(|upper| {
-                            let upper = OldMachineTerm::constant(upper as u32);
-                            let premise = Proposition::condition_is(
-                                StoredConditionTerm::signed_less_than(value.clone(), upper.clone()),
-                                false,
-                            );
-                            self.contains_assumed_exact(&premise).then(|| {
+                    literal_word if let Some(lower_bits) = &literal_word.written_word32_bits() => {
+                        (constant_u32(*lower_bits) as i32)
+                            .checked_add(1)
+                            .and_then(|upper| {
+                                let upper = OldMachineTerm::constant(upper as u32);
+                                let premise = Proposition::condition_is(
+                                    StoredConditionTerm::signed_less_than(
+                                        value.clone(),
+                                        upper.clone(),
+                                    ),
+                                    false,
+                                );
+                                self.contains_assumed_exact(&premise).then(|| {
                             AtomicPropositionDerivationEvidence::Int32NegatedStrictSuccessorBound(
                                 Box::new(SignedOrderDerivationStep::from_views(
                                     MachineOperandView::Old(&upper),
@@ -1532,7 +1538,8 @@ impl SelectedFacts<'_> {
                                 )),
                             )
                         })
-                        }),
+                            })
+                    }
                     _ => None,
                 }
             }
@@ -1988,8 +1995,17 @@ impl SelectedFacts<'_> {
                 return false;
             };
             let premise_upper = step.upper_view().literal();
-            let (Some(int32_constant!(premise_bits)), bits32_constant!(goal_bits)) =
-                (premise_upper.as_ref(), goal_upper)
+            let (
+                Some((crate::kernel::MachineIntegerType::Int32, premise_bits)),
+                Some((
+                    crate::kernel::MachineIntegerType::Int32
+                    | crate::kernel::MachineIntegerType::UInt32,
+                    goal_bits,
+                )),
+            ) = (
+                &(premise_upper.as_ref()).and_then(|word| word.written_literal_bits()),
+                &goal_upper.written_literal_bits(),
+            )
             else {
                 return false;
             };
@@ -2182,7 +2198,7 @@ impl SelectedFacts<'_> {
             else {
                 return false;
             };
-            let bits32_constant!(lower_bits) = lower else {
+            let Some(lower_bits) = &lower.written_word32_bits() else {
                 return false;
             };
             let Some(successor_bits) = (constant_u32(*lower_bits) as i32).checked_add(1) else {
@@ -2206,8 +2222,17 @@ impl SelectedFacts<'_> {
                 return false;
             };
             let premise_lower = step.lower_view().literal();
-            let (int32_constant!(goal_bits), Some(bits32_constant!(premise_bits))) =
-                (goal_lower, premise_lower.as_ref())
+            let (
+                Some((crate::kernel::MachineIntegerType::Int32, goal_bits)),
+                Some((
+                    crate::kernel::MachineIntegerType::Int32
+                    | crate::kernel::MachineIntegerType::UInt32,
+                    premise_bits,
+                )),
+            ) = (
+                &goal_lower.written_literal_bits(),
+                &(premise_lower.as_ref()).and_then(|word| word.written_literal_bits()),
+            )
             else {
                 return false;
             };
@@ -2228,7 +2253,7 @@ impl SelectedFacts<'_> {
             else {
                 return false;
             };
-            let bits32_constant!(lower_bits) = lower else {
+            let Some(lower_bits) = &lower.written_word32_bits() else {
                 return false;
             };
             let Some(upper_bits) = (constant_u32(*lower_bits) as i32).checked_add(1) else {
@@ -3955,12 +3980,18 @@ impl PureFactContext {
         // Check a literal bound before registering a possibly large model
         // getter on the other side. The equality judgments are unchanged;
         // a mismatched bound makes visiting that payload unnecessary.
-        let (first_fact, first_target, second_fact, second_target) =
-            if matches!(fact_right, bits32_constant!(_)) {
-                (fact_right, target_right, fact_left, target_left)
-            } else {
-                (fact_left, target_left, fact_right, target_right)
-            };
+        let (first_fact, first_target, second_fact, second_target) = if matches!(
+            fact_right.written_literal_bits(),
+            Some((
+                crate::kernel::MachineIntegerType::Int32
+                    | crate::kernel::MachineIntegerType::UInt32,
+                _
+            ))
+        ) {
+            (fact_right, target_right, fact_left, target_left)
+        } else {
+            (fact_left, target_left, fact_right, target_right)
+        };
         self.bitvector_terms_equal_for_transport(first_fact, first_target)
             && self.bitvector_terms_equal_for_transport(second_fact, second_target)
     }
@@ -4917,7 +4948,7 @@ pub(super) fn collect_order_index_add_terms(
                 pending.push(right);
                 pending.push(left);
             }
-            bits32_constant!(value) => {
+            literal_word if let Some(value) = &literal_word.written_word32_bits() => {
                 *constant = constant.wrapping_add(constant_u32(*value));
             }
             term => terms.push(term.clone()),
