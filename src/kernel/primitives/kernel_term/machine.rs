@@ -794,7 +794,7 @@ impl KernelTermImport {
             .map(|word| {
                 let (format, operand) = MachineOperandView::Old(word).word_argument();
                 if let MachineOperandView::Shared(root) = operand {
-                    return Some(root.clone());
+                    return Some(root.with_machine_observation_type(format?));
                 }
                 if let OldMachineTerm::PureApplicationCount(application) = word {
                     return Some(KernelTerm::application_count(application));

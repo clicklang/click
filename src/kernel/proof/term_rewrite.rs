@@ -7669,6 +7669,11 @@ impl<'a> TermRewrite<'a> {
             .as_ref()
                 == Some(read);
         };
+        // The current rewrite visit already selected this operand. A literal
+        // source has no children and matches only its exact written payload.
+        if let KernelTermNode::MachineLiteral(literal) = root.node() {
+            return native.written_literal_bits() == Some(literal.written_bits());
+        }
         let mut pending = vec![(native, root)];
         while let Some((native, shared)) = pending.pop() {
             self.visit();
