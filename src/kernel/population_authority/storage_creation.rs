@@ -2236,9 +2236,12 @@ impl CreationEvents {
                         high + delta + i64::from(amount) <= i64::from(i32::MAX)
                     });
                 let current = if delta >= 0 {
-                    OldMachineTerm::add(entry, OldMachineTerm::constant(delta as u32))
+                    OldMachineTerm::add(entry.clone(), OldMachineTerm::constant(delta as u32))
                 } else {
-                    OldMachineTerm::subtract(entry, OldMachineTerm::constant((-delta) as u32))
+                    OldMachineTerm::subtract(
+                        entry.clone(),
+                        OldMachineTerm::constant((-delta) as u32),
+                    )
                 };
                 if !bounded
                     && assumptions.exact_signed_add_overflow(&current, quantity) != Some(false)
