@@ -166,6 +166,6 @@ mod tests {
         };
         assert_eq!(selected.root().id(), leaf.root().id());
         assert!(literal.get().is_none() && count.get().is_none());
-        assert_eq!(root.written_machine_input(), Some(&original));
+        assert_eq!(root.retained_machine_input(), Some(&original));
     }
 }
