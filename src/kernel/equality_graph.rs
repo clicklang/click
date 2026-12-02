@@ -161,18 +161,36 @@ fn byte_product_offsets(
     Some((product, factors[index].clone(), stride))
 }
 
-/// Opaque observations still enter the scalar classes through their written producer.
-fn graph_written_predicate_operands<'a>(
-    operands: [MachineOperandView<'a>; 2],
-) -> Option<[std::borrow::Cow<'a, OldMachineTerm>; 2]> {
-    operands
-        .iter()
-        .any(|side| {
-            matches!(side,
-                MachineOperandView::Shared(root) if !root.is_shared_machine_operand()
-            )
-        })
-        .then(|| operands.map(MachineOperandView::written_predicate_operand))
+/// A generic scalar or argument can own the exact machine input without
+/// belonging to the graph's shared arithmetic fragment. Borrow that producer
+/// when available, and adapt only the unsupported side of a comparison.
+fn graph_written_input(
+    operand: MachineOperandView<'_>,
+) -> Option<std::borrow::Cow<'_, OldMachineTerm>> {
+    let MachineOperandView::Shared(root) = operand else {
+        return None;
+    };
+    if root.is_shared_machine_operand() {
+        return None;
+    }
+    Some(
+        root.written_machine_input()
+            .map(std::borrow::Cow::Borrowed)
+            .unwrap_or_else(|| operand.written_predicate_operand()),
+    )
+}
+
+fn with_graph_machine_operands<const N: usize, R>(
+    operands: [MachineOperandView<'_>; N],
+    visit: impl FnOnce([MachineOperandView<'_>; N]) -> R,
+) -> R {
+    let written = operands.map(graph_written_input);
+    visit(std::array::from_fn(|i| {
+        written[i]
+            .as_deref()
+            .map(MachineOperandView::Old)
+            .unwrap_or(operands[i])
+    }))
 }
 
 impl BitvectorComparisonOp {
@@ -1748,81 +1766,36 @@ impl EqualityGraph {
 
     /// Query int32 equality, addition and registered same-state load congruence.
     /// A false answer is unknown. Integer operators use typed operand classes.
-    pub(in crate::kernel) fn are_int32_equal(
+    pub(in crate::kernel) fn are_int32_equal<'a>(
         &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
     ) -> bool {
-        if left == right {
+        let operands = [left.into(), right.into()];
+        if same_graph_operand(operands) {
             return true;
         }
-        // Canonicalize before taking the lock, as the uint64 queries do:
-        // canonicalizing a load can consult this graph's own read
-        // generation, and a std mutex is not reentrant.
-        let left = exact_read_comparison_input(left);
-        let right = exact_read_comparison_input(right);
-        let mut state = self.state.lock().expect("equality graph");
-        if left == right {
-            return true;
-        }
-        self.register_int32_operands(&mut state, &left, &right);
-        let equal = state.terms.are_int32_equal(&left, &right);
-        state.close(Vec::new());
-        equal
-    }
-
-    /// Register the selected operands directly, retaining shared syntax and
-    /// the same logical-read dependencies as the native equality query.
-    pub(in crate::kernel) fn are_int32_equal_views(
-        &self,
-        left: crate::kernel::MachineOperandView<'_>,
-        right: crate::kernel::MachineOperandView<'_>,
-    ) -> bool {
-        use crate::kernel::MachineOperandView as V;
-        if let (V::Old(a), V::Old(b)) = (left, right) {
-            return self.are_int32_equal(a, b);
-        }
-        // Fixed-size leaves already have a native spelling. Preserve the
-        // direct scalar route without constructing Integer observations or
-        // exporting any shared expression.
-        let atoms = [left, right].map(|v| match v {
-            V::Old(term) => Some(std::borrow::Cow::Borrowed(term)),
-            V::Shared(_) => v
-                .literal()
-                .or_else(|| v.variable().copied().map(OldMachineTerm::Variable))
-                .map(std::borrow::Cow::Owned)
-                .or_else(|| v.read_source()),
-        });
-        if let [Some(left), Some(right)] = &atoms {
-            return self.are_int32_equal(left, right);
-        }
-
-        let written = [left, right].map(|operand| match operand {
-            V::Old(term) => Some(exact_read_comparison_input(term)),
-            V::Shared(_) => None,
-        });
-        let observations = [left, right].map(|operand| match operand {
-            V::Shared(_) => Some(crate::kernel::IntegerTerm::Machine(
-                operand.retain(crate::kernel::MachineIntegerType::Int32),
-            )),
-            V::Old(_) => None,
-        });
-        let mut state = self.state.lock().expect("equality graph");
-        self.register_expression_operands(
-            &mut state,
-            written
-                .iter()
-                .flatten()
-                .map(|term| MachineOperandView::Old(term)),
-            [],
-            observations.iter().flatten(),
-        );
-        let ids: [u64; 2] = std::array::from_fn(|i| match [left, right][i] {
-            V::Old(_) => state.terms.int32_class(written[i].as_ref().unwrap()),
-            V::Shared(root) => state.terms.shared_int32_class(root),
-        });
-        state.close(Vec::new());
-        state.terms.scalar_class_root(ids[0]) == state.terms.scalar_class_root(ids[1])
+        with_selected_graph_operands(operands, |views| {
+            let mut state = self.state.lock().expect("equality graph");
+            match views {
+                [MachineOperandView::Old(a), MachineOperandView::Old(b)] => {
+                    if a == b {
+                        return true;
+                    }
+                    self.register_int32_operands(&mut state, a, b);
+                }
+                _ => self.register_expression_operands(&mut state, views, [], []),
+            }
+            if let Some(equal) = state.terms.existing_int32_atom_equality(views) {
+                state.close(Vec::new());
+                return equal;
+            }
+            let [a, b] = state
+                .terms
+                .machine_classes(crate::kernel::CarrierWidth::Bits32, views);
+            state.close(Vec::new());
+            a == b || state.terms.scalar_class_root(a) == state.terms.scalar_class_root(b)
+        })
     }
 
     fn register_int32_operands(
@@ -2100,104 +2073,82 @@ impl EqualityGraph {
 
     /// Recover one typed handle witness from the selected word's equality
     /// class. This is a value identity lookup; the thread ledger grants rights.
-    pub(in crate::kernel) fn thread_handle_for_word(
+    pub(in crate::kernel) fn thread_handle_for_word<'a>(
         &self,
-        term: &OldMachineTerm,
+        term: impl Into<MachineOperandView<'a>>,
     ) -> Option<crate::kernel::ThreadHandleId> {
-        let term = exact_read_comparison_input(term);
-        let mut state = self.state.lock().expect("equality graph");
-        self.register_machine_operands(&mut state, &term, &term);
-        state.terms.thread_handle(&term)
+        self.with_wide_classes([term.into()], |terms, [id]| {
+            terms.thread_handle_of_class(id)
+        })
     }
 
-    pub(in crate::kernel) fn are_uint64_equal(
+    pub(in crate::kernel) fn are_uint64_equal<'a>(
         &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
     ) -> bool {
-        if left == right {
-            return true;
-        }
-        let left = exact_read_comparison_input(left);
-        let right = exact_read_comparison_input(right);
-        let mut state = self.state.lock().expect("equality graph");
-        self.register_machine_operands(&mut state, &left, &right);
-        state.terms.are_uint64_equal(&left, &right)
+        let operands = [left.into(), right.into()];
+        same_graph_operand(operands)
+            || self.with_wide_classes(operands, |terms, [a, b]| {
+                terms.class_root(a) == terms.class_root(b)
+            })
+    }
+
+    fn with_wide_classes<const N: usize, R>(
+        &self,
+        operands: [MachineOperandView<'_>; N],
+        query: impl FnOnce(&terms::TermClasses, [u64; N]) -> R,
+    ) -> R {
+        with_selected_graph_operands(operands, |views| {
+            let mut state = self.state.lock().expect("equality graph");
+            self.register_expression_operands(&mut state, views, [], []);
+            let ids = state
+                .terms
+                .machine_classes(crate::kernel::CarrierWidth::Bits64, views);
+            state.close(Vec::new());
+            query(&state.terms, ids)
+        })
     }
 
     /// Files `term` as an endpoint of a recorded true 64-bit equality, so
     /// `wide_equation_endpoints_equal_to` finds it from any equal word.
-    pub(in crate::kernel) fn record_wide_equation_endpoint(&self, term: &OldMachineTerm) {
-        let term = exact_read_comparison_input(term);
-        let mut state = self.state.lock().expect("equality graph");
-        self.register_machine_operands(&mut state, &term, &term);
-        state.terms.record_wide_equation_endpoint(&term);
+    pub(in crate::kernel) fn record_wide_equation_endpoint(&self, operand: MachineOperandView<'_>) {
+        with_selected_graph_operands([operand], |views| {
+            let mut state = self.state.lock().expect("equality graph");
+            self.register_expression_operands(&mut state, views, [], []);
+            let [id] = state
+                .terms
+                .machine_classes(crate::kernel::CarrierWidth::Bits64, views);
+            state.terms.record_wide_equation_endpoint(
+                id,
+                MachineAtom::from_operand(MachineIntegerType::UInt64, views[0]),
+            );
+        });
     }
 
-    /// The recorded 64-bit equality endpoints the graph proves equal to
-    /// `term`: one class lookup, no scan of the recorded facts.
-    fn wide_equation_endpoints_equal_to_written(
-        &self,
-        term: &OldMachineTerm,
-    ) -> Vec<OldMachineTerm> {
-        let term = exact_read_comparison_input(term);
-        let mut state = self.state.lock().expect("equality graph");
-        self.register_machine_operands(&mut state, &term, &term);
-        state
-            .terms
-            .wide_equation_endpoints_equal_to(&term)
-            .iter()
-            .cloned()
-            .collect()
-    }
-
-    /// Shared query operands retain their syntax; only the explicitly
-    /// recorded source endpoints are returned for citation.
+    /// Enumerate the recorded spellings in source syntax order for citation.
     pub(in crate::kernel) fn wide_equation_endpoints_equal_to(
         &self,
-        term: crate::kernel::MachineOperandView<'_>,
-    ) -> Vec<OldMachineTerm> {
-        use crate::kernel::MachineOperandView as V;
-        match term {
-            V::Old(term) => self.wide_equation_endpoints_equal_to_written(term),
-            V::Shared(root) => {
-                let observation = crate::kernel::IntegerTerm::Machine(
-                    term.retain(crate::kernel::MachineIntegerType::UInt64),
-                );
-                let mut state = self.state.lock().expect("equality graph");
-                self.register_expression_operands(&mut state, [], [], [&observation]);
-                let id = state.terms.shared_uint64_class(root);
-                state.close(Vec::new());
-                state
-                    .terms
-                    .wide_equation_endpoints_of_class(id)
-                    .iter()
-                    .cloned()
-                    .collect()
-            }
-        }
-    }
-
-    pub(in crate::kernel) fn uint64_constant(&self, term: &OldMachineTerm) -> Option<u64> {
-        let term = exact_read_comparison_input(term);
-        let mut state = self.state.lock().expect("equality graph");
-        self.register_machine_operands(&mut state, &term, &term);
-        state.terms.uint64_constant(&term)
+        term: MachineOperandView<'_>,
+    ) -> Vec<MachineAtom> {
+        let endpoints = self.with_wide_classes([term], |terms, [id]| {
+            terms.wide_equation_endpoints_of_class(id)
+        });
+        let mut endpoints: Vec<_> = endpoints.iter().cloned().collect();
+        endpoints.sort_by(|a, b| {
+            crate::kernel::machine_operand_syntax_cmp(a.operand_view(), b.operand_view())
+        });
+        endpoints.dedup_by(|a, b| {
+            crate::kernel::machine_operand_syntax_cmp(a.operand_view(), b.operand_view()).is_eq()
+        });
+        endpoints
     }
 
     pub(in crate::kernel) fn uint64_constant_view(
         &self,
-        term: crate::kernel::MachineOperandView<'_>,
+        term: MachineOperandView<'_>,
     ) -> Option<u64> {
-        match term {
-            crate::kernel::MachineOperandView::Old(term) => self.uint64_constant(term),
-            crate::kernel::MachineOperandView::Shared(term) => {
-                let mut state = self.state.lock().expect("equality graph");
-                let node = state.terms.shared_uint64_class(term);
-                state.close(Vec::new());
-                state.terms.uint64_constant_of_class(node)
-            }
-        }
+        self.with_wide_classes([term], |terms, [id]| terms.uint64_constant_of_class(id))
     }
 
     /// Selected explicit spellings of two numeric addresses. The maintained
@@ -2244,39 +2195,33 @@ impl EqualityGraph {
 
     /// Bounds retained on any checked equivalent int32 value. Registration
     /// visits only this term's dependencies; lookup never enumerates a class.
-    pub(in crate::kernel) fn signed_int32_interval(
+    pub(in crate::kernel) fn signed_int32_interval<'a>(
         &self,
-        term: &OldMachineTerm,
+        term: impl Into<MachineOperandView<'a>>,
     ) -> Option<(i64, i64)> {
-        // See `are_int32_equal`: canonicalize outside the lock.
-        let term = exact_read_comparison_input(term);
-        let mut state = self.state.lock().expect("equality graph");
-        let node = if !state.has_scalar_inputs {
-            match state.terms.existing_scalar_interval_node(&term) {
-                Some(existing) => existing?,
-                None => state.terms.int32_class(&term),
-            }
-        } else {
-            state.terms.int32_class(&term)
-        };
-        state.close(Vec::new());
-        state.terms.signed_int32_interval(node)
-    }
-
-    pub(in crate::kernel) fn signed_int32_interval_view(
-        &self,
-        term: crate::kernel::MachineOperandView<'_>,
-    ) -> Option<(i64, i64)> {
-        let crate::kernel::MachineOperandView::Shared(term) = term else {
-            let crate::kernel::MachineOperandView::Old(term) = term else {
-                unreachable!()
+        with_graph_machine_operands([term.into()], |[view]| {
+            let selected;
+            let view = match view {
+                MachineOperandView::Old(term) => {
+                    selected = exact_read_comparison_input(term);
+                    MachineOperandView::Old(&selected)
+                }
+                other => other,
             };
-            return self.signed_int32_interval(term);
-        };
-        let mut state = self.state.lock().expect("equality graph");
-        let node = state.terms.shared_int32_class(term);
-        state.close(Vec::new());
-        state.terms.signed_int32_interval(node)
+            let mut state = self.state.lock().expect("equality graph");
+            let node = match view {
+                MachineOperandView::Old(term) if !state.has_scalar_inputs => {
+                    match state.terms.existing_scalar_interval_node(term) {
+                        Some(existing) => existing?,
+                        None => state.terms.int32_class(term),
+                    }
+                }
+                MachineOperandView::Old(term) => state.terms.int32_class(term),
+                MachineOperandView::Shared(root) => state.terms.shared_int32_class(root),
+            };
+            state.close(Vec::new());
+            state.terms.signed_int32_interval(node)
+        })
     }
 
     pub(in crate::kernel) fn add_int32_equality_views(
@@ -2443,17 +2388,10 @@ impl EqualityGraph {
         if let Some(pair) = WrittenPointerEquality::from_condition(condition) {
             return self.prepare_pointer_equation(state, pair);
         }
-        match condition {
-            OldConditionTerm::AlgebraicEqual(a, b) => {
-                self.register_expression_operands(state, [], [a.as_ref(), b.as_ref()], []);
-            }
-            _ => {
-                if let Some((operator, a, b)) = condition.as_bitvector_comparison()
-                    && operator.registers_pointer_operands()
-                {
-                    self.register_machine_operands(state, a, b);
-                }
-            }
+        if let Some((operator, a, b)) = condition.as_bitvector_comparison()
+            && operator.registers_pointer_operands()
+        {
+            self.register_machine_operands(state, a, b);
         }
     }
 
@@ -2579,27 +2517,23 @@ impl EqualityGraph {
             }
         }
 
-        let written = graph_written_predicate_operands(operands);
-        let operands = written.as_ref().map_or(operands, |written| {
-            written
-                .each_ref()
-                .map(|operand| MachineOperandView::Old(operand))
-        });
-        let mut state = self.state.lock().expect("equality graph");
-        if operator.registers_pointer_operands() {
-            self.register_expression_operands(&mut state, operands, [], []);
-        }
-        let supported = match operator {
-            BitvectorComparisonOp::Compare(format, relation) => state
-                .terms
-                .admit_machine_comparison(format, relation, operands, value),
-            BitvectorComparisonOp::Overflows(..) => {
-                state.terms.admit_int32_add_overflow(operands, value);
-                true
+        with_graph_machine_operands(operands, |operands| {
+            let mut state = self.state.lock().expect("equality graph");
+            if operator.registers_pointer_operands() {
+                self.register_expression_operands(&mut state, operands, [], []);
             }
-        };
-        state.close(Vec::new());
-        supported
+            let supported = match operator {
+                BitvectorComparisonOp::Compare(format, relation) => state
+                    .terms
+                    .admit_machine_comparison(format, relation, operands, value),
+                BitvectorComparisonOp::Overflows(..) => {
+                    state.terms.admit_int32_add_overflow(operands, value);
+                    true
+                }
+            };
+            state.close(Vec::new());
+            supported
+        })
     }
 
     pub(in crate::kernel) fn add_integer_comparison(
@@ -2627,26 +2561,16 @@ impl EqualityGraph {
         operands: [crate::kernel::MachineOperandView<'_>; 2],
         value: bool,
     ) -> bool {
-        use crate::kernel::MachineOperandView as V;
-        let mut state = self.state.lock().expect("equality graph");
-        if !state.terms.may_know_int32_add_overflow(value) {
-            return false;
-        }
-        match operands {
-            [V::Old(left), V::Old(right)] => {
-                self.register_machine_operands(&mut state, left, right)
+        with_graph_machine_operands(operands, |operands| {
+            let mut state = self.state.lock().expect("equality graph");
+            if !state.terms.may_know_int32_add_overflow(value) {
+                return false;
             }
-            _ => {
-                for operand in operands {
-                    if let V::Old(term) = operand {
-                        self.register_machine_operands(&mut state, term, term);
-                    }
-                }
-            }
-        }
-        let result = state.terms.knows_int32_add_overflow_views(operands, value);
-        state.close(Vec::new());
-        result
+            self.register_expression_operands(&mut state, operands, [], []);
+            let result = state.terms.knows_int32_add_overflow_views(operands, value);
+            state.close(Vec::new());
+            result
+        })
     }
 
     pub(in crate::kernel) fn knows_bool_value(
@@ -2667,23 +2591,21 @@ impl EqualityGraph {
         &self,
         format: MachineIntegerType,
         relation: CompareRelation,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        operands: [MachineOperandView<'_>; 2],
         value: bool,
     ) -> bool {
-        let mut state = self.state.lock().expect("equality graph");
-        if !state.terms.may_know_machine_order(format, relation, value) {
-            return false;
-        }
-        self.register_machine_operands(&mut state, left, right);
-        let known = state.terms.knows_machine_comparison(
-            format,
-            relation,
-            [left, right].map(crate::kernel::MachineOperandView::Old),
-            value,
-        );
-        state.close(Vec::new());
-        known
+        with_graph_machine_operands(operands, |operands| {
+            let mut state = self.state.lock().expect("equality graph");
+            if !state.terms.may_know_machine_order(format, relation, value) {
+                return false;
+            }
+            self.register_expression_operands(&mut state, operands, [], []);
+            let known = state
+                .terms
+                .knows_machine_comparison(format, relation, operands, value);
+            state.close(Vec::new());
+            known
+        })
     }
 
     pub(in crate::kernel) fn knows_algebraic_condition(
@@ -2721,7 +2643,12 @@ impl EqualityGraph {
             right,
         } = condition
         {
-            return self.knows_written_machine_comparison(*format, *relation, [left, right], value);
+            return self.knows_machine_comparison(
+                *format,
+                *relation,
+                [left.as_ref(), right.as_ref()].map(MachineOperandView::Old),
+                value,
+            );
         }
         if let Some(operands) =
             crate::kernel::BooleanOperandView::Native(condition).written_algebraic_equality()
@@ -2738,13 +2665,14 @@ impl EqualityGraph {
         known
     }
 
-    pub(in crate::kernel) fn knows_written_machine_comparison(
+    pub(in crate::kernel) fn knows_machine_comparison(
         &self,
         format: MachineIntegerType,
         relation: CompareRelation,
-        [left, right]: [&OldMachineTerm; 2],
+        operands: [MachineOperandView<'_>; 2],
         value: bool,
     ) -> bool {
+        let [left, right] = operands;
         if relation == CompareRelation::Equal && value {
             match format {
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
@@ -2754,22 +2682,23 @@ impl EqualityGraph {
                 _ => {}
             }
         }
-        let operands = [left, right].map(MachineOperandView::Old);
-        let mut state = self.state.lock().expect("equality graph");
-        if !state
-            .terms
-            .may_know_machine_comparison(format, relation, operands, value)
-        {
-            return false;
-        }
-        if BitvectorComparisonOp::Compare(format, relation).registers_pointer_operands() {
-            self.register_machine_operands(&mut state, left, right);
-        }
-        let known = state
-            .terms
-            .knows_machine_comparison(format, relation, operands, value);
-        state.close(Vec::new());
-        known
+        with_graph_machine_operands(operands, |operands| {
+            let mut state = self.state.lock().expect("equality graph");
+            if !state
+                .terms
+                .may_know_machine_comparison(format, relation, operands, value)
+            {
+                return false;
+            }
+            if BitvectorComparisonOp::Compare(format, relation).registers_pointer_operands() {
+                self.register_expression_operands(&mut state, operands, [], []);
+            }
+            let known = state
+                .terms
+                .knows_machine_comparison(format, relation, operands, value);
+            state.close(Vec::new());
+            known
+        })
     }
 
     pub(in crate::kernel) fn knows_integer_comparison(
@@ -3464,7 +3393,7 @@ impl EqualityGraphState {
 }
 
 impl EqualityGraph {
-    pub(in crate::kernel) fn scalar_constant_class(
+    fn written_scalar_constant_class(
         &self,
         term: &OldMachineTerm,
     ) -> Option<(u64, crate::kernel::assumptions::SignedConstantResolution)> {
@@ -3602,8 +3531,10 @@ impl EqualityGraph {
         &self,
         term: crate::kernel::MachineOperandView<'_>,
     ) -> Option<(u64, crate::kernel::assumptions::SignedConstantResolution)> {
-        match term {
-            crate::kernel::MachineOperandView::Old(term) => self.scalar_constant_class(term),
+        with_graph_machine_operands([term], |[term]| match term {
+            crate::kernel::MachineOperandView::Old(term) => {
+                self.written_scalar_constant_class(term)
+            }
             crate::kernel::MachineOperandView::Shared(term) => {
                 let mut state = self.state.lock().expect("equality graph");
                 let node = state.terms.shared_int32_class(term);
@@ -3613,7 +3544,7 @@ impl EqualityGraph {
                     state.terms.scalar_constant_of_class(node),
                 ))
             }
-        }
+        })
     }
 
     /// The constant an atom's class is known to equal, read without
@@ -3621,17 +3552,24 @@ impl EqualityGraph {
     /// filed about it, and a compound term is not looked up. One lookup and
     /// no change to the graph, so a run's work does not depend on what an
     /// earlier query interned.
-    pub(in crate::kernel) fn known_atom_constant(&self, term: &OldMachineTerm) -> Option<i64> {
-        let term = exact_read_comparison_input(term);
-        let state = self.state.lock().expect("equality graph");
-        if !state.has_scalar_inputs {
-            return None;
-        }
-        let node = state.terms.existing_scalar_atom(&term)??;
-        match state.terms.scalar_constant_of_class(node) {
-            crate::kernel::assumptions::SignedConstantResolution::Known(value) => Some(value),
-            _ => None,
-        }
+    pub(in crate::kernel) fn known_atom_constant(
+        &self,
+        term: MachineOperandView<'_>,
+    ) -> Option<i64> {
+        with_selected_graph_operands([term], |[term]| {
+            let MachineOperandView::Old(term) = term else {
+                return None;
+            };
+            let state = self.state.lock().expect("equality graph");
+            if !state.has_scalar_inputs {
+                return None;
+            }
+            let node = state.terms.existing_scalar_atom(term)??;
+            match state.terms.scalar_constant_of_class(node) {
+                crate::kernel::assumptions::SignedConstantResolution::Known(value) => Some(value),
+                _ => None,
+            }
+        })
     }
 
     pub(in crate::kernel) fn scalar_conditional_members(&self, id: u64) -> Vec<MachineAtom> {
@@ -3641,6 +3579,43 @@ impl EqualityGraph {
             .terms
             .scalar_conditional_members(id)
     }
+}
+
+fn same_graph_operand([left, right]: [MachineOperandView<'_>; 2]) -> bool {
+    match (left, right) {
+        (MachineOperandView::Old(a), MachineOperandView::Old(b)) => a == b,
+        (MachineOperandView::Shared(a), MachineOperandView::Shared(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// Select raw read identities before locking the graph. Shared operators
+/// keep their roots, including in a mixed native/shared query.
+fn with_selected_graph_operands<const N: usize, R>(
+    operands: [MachineOperandView<'_>; N],
+    query: impl FnOnce([MachineOperandView<'_>; N]) -> R,
+) -> R {
+    with_graph_machine_operands(operands, |operands| {
+        let selected = operands.map(|operand| match operand {
+            MachineOperandView::Old(term) => Some(exact_read_comparison_input(term)),
+            MachineOperandView::Shared(_) => operand
+                .literal()
+                .or_else(|| operand.variable().copied().map(OldMachineTerm::Variable))
+                .map(|term| exact_read_comparison_input(&term))
+                .or_else(|| {
+                    operand.written_read_point()?;
+                    operand
+                        .read_source()
+                        .map(|term| exact_read_comparison_input(&term))
+                }),
+        });
+        query(std::array::from_fn(|i| {
+            selected[i]
+                .as_ref()
+                .map(MachineOperandView::Old)
+                .unwrap_or(operands[i])
+        }))
+    })
 }
 
 /// Select raw read identities without replacing reads by cached values.

@@ -573,9 +573,15 @@ fn stored_algebraic_constructor_equality_rewrites_only_its_selected_operand() {
     let uncited = equation(other.clone());
     let native = HashMap::new();
     for exported in [false, true] {
-        if exported {
-            subject.old_form();
-        }
+        let subject = if exported {
+            let root = subject.root().unwrap();
+            for child in root.children() {
+                KernelTermExport::default().algebraic(&child).unwrap();
+            }
+            KernelTermExport::stored_condition(root).unwrap()
+        } else {
+            subject.clone()
+        };
         let mut rewrite = TermRewrite::for_bits_checked(&word, &value);
         assert_eq!(rewrite.rewrite_written_field(&subject), expected);
         assert!(rewrite.changed);
@@ -599,9 +605,6 @@ fn stored_algebraic_constructor_equality_rewrites_only_its_selected_operand() {
                 subject
             );
         }
-        assert_eq!(
-            subject.root().unwrap().cached_condition_output().is_some(),
-            exported
-        );
+        assert!(subject.root().unwrap().cached_condition_output().is_none());
     }
 }

@@ -645,17 +645,17 @@ fn explicit_loop_have_checks_complete_invariant_bundle() {
     };
     let surface = body_surface.clone();
     let spec = crate::kernel::SpecProposition::Comparison {
-        left: crate::kernel::SpecExpression::Value(int32(7)),
+        left: crate::kernel::SpecExpression::value(int32(7)),
         operator: crate::kernel::ComparisonOperator::Equal,
-        right: crate::kernel::SpecExpression::Value(int32(7)),
+        right: crate::kernel::SpecExpression::value(int32(7)),
     };
     let checks = vec![
         LoopInvariantCheck::new(spec, None, None),
         LoopInvariantCheck::new(
             crate::kernel::SpecProposition::Comparison {
-                left: crate::kernel::SpecExpression::Value(int32(7)),
+                left: crate::kernel::SpecExpression::value(int32(7)),
                 operator: crate::kernel::ComparisonOperator::LessEqual,
-                right: crate::kernel::SpecExpression::Value(int32(8)),
+                right: crate::kernel::SpecExpression::value(int32(8)),
             },
             None,
             None,
@@ -780,9 +780,9 @@ fn explicit_invariant_body_scales_and_supplies_kernel_validation() {
     let arguments = [ProgramExpression::Value(int32(7))];
     let checks = vec![crate::kernel::LoopInvariantCheck::new(
         crate::kernel::SpecProposition::Comparison {
-            left: crate::kernel::SpecExpression::Value(int32(0)),
+            left: crate::kernel::SpecExpression::value(int32(0)),
             operator: crate::kernel::ComparisonOperator::LessEqual,
-            right: crate::kernel::SpecExpression::Value(int32(0)),
+            right: crate::kernel::SpecExpression::value(int32(0)),
         },
         None,
         None,

@@ -298,7 +298,7 @@ fn collect_spec_expression_carriers(
         SpecExpression::ObjectAddress(address) => {
             collect_spec_expression_carriers(&address.base, variables, integer_seen)
         }
-        SpecExpression::Value(value) => collect_program_value_carriers(value, variables),
+        SpecExpression::Value(value) => collect_stored_program_carriers(value, variables),
         SpecExpression::IntegerToMachine { value, .. } => {
             collect_spec_integer_carriers(value, variables, integer_seen)
         }
@@ -1139,7 +1139,15 @@ impl<'a> TermRewrite<'a> {
             SpecExpression::ObjectAddress(address) => SpecExpression::ObjectAddress(Box::new(
                 address.with_base(self.rewrite_spec_expression(&address.base)?),
             )),
-            SpecExpression::Value(value) => SpecExpression::Value(self.value(value)),
+            SpecExpression::Value(value) => {
+                if let Some(root) = value.root()
+                    && let Some(rewritten) = self.shared_machine_operand(root)
+                {
+                    SpecExpression::value(ExecutionValue::Shared(rewritten))
+                } else {
+                    SpecExpression::value(self.value(value.old_form()))
+                }
+            }
             SpecExpression::IntegerToMachine { value, destination } => {
                 SpecExpression::IntegerToMachine {
                     value: Box::new(self.rewrite_spec_integer(value)?),
@@ -2083,7 +2091,7 @@ mod tests {
                 destination: MachineIntegerType::Int32,
             },
             operator: ComparisonOperator::Equal,
-            right: SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(7))),
+            right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(7))),
         };
         let rewritten =
             rewrite_with_integer_replacement(source, IntegerTerm::constant_i64(7), &proposition)
@@ -2176,9 +2184,9 @@ mod tests {
             name: "q".into(),
             variable: binder,
             body: Box::new(SpecProposition::Comparison {
-                left: SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(source))),
+                left: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(source))),
                 operator: ComparisonOperator::Equal,
-                right: SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(
+                right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(
                     free_source,
                 ))),
             }),
@@ -2207,11 +2215,11 @@ mod tests {
         };
         assert_eq!(
             left,
-            SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(binder)))
+            SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(binder)))
         );
         assert_eq!(
             right,
-            SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(free_source)))
+            SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(free_source)))
         );
     }
 
@@ -2243,9 +2251,9 @@ mod tests {
             name: "q".into(),
             variable: binder,
             body: Box::new(SpecProposition::Comparison {
-                left: SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(source))),
+                left: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(source))),
                 operator: ComparisonOperator::Equal,
-                right: SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(load))),
+                right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(load))),
             }),
         };
         let program_replacements = BTreeMap::from([(
@@ -2334,10 +2342,10 @@ mod tests {
         let proposition = SpecProposition::IntegerComparison {
             left: SpecIntegerExpression::RangeFold {
                 index: SpecIntegerRangeFoldIndex::Int32 {
-                    start: Box::new(SpecExpression::Value(ProgramValue::Int32(
+                    start: Box::new(SpecExpression::value(ProgramValue::Int32(
                         OldMachineTerm::constant(0),
                     ))),
-                    end: Box::new(SpecExpression::Value(ProgramValue::Int32(
+                    end: Box::new(SpecExpression::value(ProgramValue::Int32(
                         OldMachineTerm::constant(1),
                     ))),
                 },
@@ -2347,7 +2355,7 @@ mod tests {
                 body: Box::new(SpecIntegerExpression::Add(
                     Box::new(SpecIntegerExpression::Term(IntegerTerm::var(source))),
                     Box::new(SpecIntegerExpression::FromMachine(Box::new(
-                        SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(
+                        SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(
                             fold_item,
                         ))),
                     ))),
@@ -2391,12 +2399,13 @@ mod tests {
         let SpecIntegerExpression::FromMachine(value) = *right else {
             panic!("the Int32 item lost its machine carrier")
         };
-        let SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(rewritten_item))) =
-            *value
-        else {
+        let SpecExpression::Value(rewritten) = *value else {
             panic!("the Int32 item was not rewritten as a C value")
         };
-        assert_eq!(rewritten_item, item);
+        assert_eq!(
+            rewritten.int32_word().and_then(|word| word.variable()),
+            Some(&item)
+        );
     }
 
     #[test]

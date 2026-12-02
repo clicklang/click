@@ -1,10 +1,8 @@
 use super::*;
-use crate::kernel::unary_term;
 use crate::kernel::{
     CompareRelation, KernelTerm, MachineBinaryOp, MachineIntegerType,
     MachineOperandView as Operand, MachineUnaryOp, SharedMachineIntegerTerm,
 };
-use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{OffsetTree, OffsetView};
 
 mod contract_claims;
@@ -736,116 +734,52 @@ fn certification_proves_signed_le_views(
         || assumptions.proves_stored_order_condition_for_memory_resolution(&condition, true)
 }
 
-fn collect_shallow_term_variables(term: &OldMachineTerm, variables: &mut BTreeSet<Variable>) {
-    match term {
-        OldMachineTerm::SharedLeaf(_) => {}
-        OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            ..
-        }
-        | OldMachineTerm::BoolCast { .. } => {}
-
-        OldMachineTerm::Constant { .. }
-        | cast_term!(Int64From32, _)
-        | cast_term!(Int64FromUInt32, _)
-        | cast_term!(UInt64From32, _)
-        | cast_term!(UInt32From64, _)
-        | cast_term!(UInt64FromInt32, _)
-        | cast_term!(UInt64FromInt64, _)
-        | crate::kernel::binary_wide_term!(..)
-        | crate::kernel::unary_wide_term!(..) => {}
-        OldMachineTerm::Variable(variable) => {
-            variables.insert(*variable);
-        }
-        crate::kernel::binary_bitvector32_term!(left, right) => {
-            collect_shallow_term_variables(left, variables);
-            collect_shallow_term_variables(right, variables);
-        }
-        OldMachineTerm::Float32Binary { left, right, .. }
-        | OldMachineTerm::Float64Binary { left, right, .. } => {
-            collect_shallow_term_variables(left, variables);
-            collect_shallow_term_variables(right, variables);
-        }
-        unary_term!(Bits32, BitwiseNot, inner)
-        | OldMachineTerm::Float32Negate(inner)
-        | OldMachineTerm::Float64Negate(inner) => {
-            collect_shallow_term_variables(inner, variables);
-        }
-        OldMachineTerm::If {
-            then_term,
-            else_term,
-            ..
-        } => {
-            collect_shallow_term_variables(then_term, variables);
-            collect_shallow_term_variables(else_term, variables);
-        }
-        OldMachineTerm::RangeFold {
-            start,
-            end,
-            initial,
-            body,
-            ..
-        } => {
-            collect_shallow_term_variables(start, variables);
-            collect_shallow_term_variables(end, variables);
-            collect_shallow_term_variables(initial, variables);
-            collect_shallow_term_variables(body, variables);
-        }
-        OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-            for argument in arguments {
-                collect_shallow_term_variables(argument, variables);
-            }
-        }
-        OldMachineTerm::ClickFunctionApplication { .. }
-        | OldMachineTerm::PureApplicationCount(_)
-        | OldMachineTerm::AlgebraicMatch { .. } => {}
-        // The memory state may contain a large symbolic state. Only
-        // variables outside nested loads can be the surrounding
-        // quantified index. Variables in the loaded address belong to
-        // the base expression (for example the owner parameter), not to
-        // that index.
-        OldMachineTerm::MemoryLoad(_, _, _) => {}
-        OldMachineTerm::IntegerAddress(_, _) | OldMachineTerm::IntegerToMachine { .. } => {}
-    }
-}
-
+/// Collect variables that can name a quantified index. A choice contributes
+/// both word arms. Its guard and the addresses inside nested loads are outside
+/// the index expression, as are mathematical conversions and wide operations.
 fn collect_shallow_operand_variables(term: Operand<'_>, variables: &mut BTreeSet<Variable>) {
     let mut pending = vec![term];
     let mut seen = BTreeSet::new();
     while let Some(term) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);
-        if let Operand::Old(term) = term {
-            collect_shallow_term_variables(term, variables);
-            continue;
-        }
-        let Operand::Shared(root) = term else {
-            unreachable!()
-        };
-        if !seen.insert(root.id()) {
-            continue;
-        }
-        if let Some((_, _, children)) = term.fold() {
-            pending.extend(children);
-            continue;
-        }
-        if let Some(leaf) = root.machine_conversion_leaf() {
-            collect_shallow_term_variables(leaf, variables);
-            continue;
-        }
-        if let Some(variable) = term.variable() {
-            variables.insert(*variable);
-        } else if let Some((format, _, [left, right])) = term.binary() {
-            if format.format().bits() == 32 {
-                pending.push(right);
-                pending.push(left);
+        let term = match term {
+            Operand::Shared(root) => {
+                if !seen.insert(root.id()) {
+                    continue;
+                }
+                root.retained_machine_input().map_or(term, Operand::Old)
             }
-        } else if let Some((format, MachineUnaryOp::BitwiseNot, child)) = term.unary()
-            && format.format().bits() == 32
-        {
-            pending.push(child);
+            old => old,
+        };
+        if let Some((_, arms)) = term.conditional_view() {
+            pending.extend(arms);
+        } else if let Some((_, _, children)) = term.fold() {
+            pending.extend(children);
+        } else if let Some(variable) = term.variable() {
+            variables.insert(*variable);
+        } else if let Some((format, _, children)) = term.binary() {
+            if format.format().bits() == 32 {
+                pending.extend(children);
+            }
+        } else if let Some((format, MachineUnaryOp::BitwiseNot, child)) = term.unary() {
+            if format.format().bits() == 32 {
+                pending.push(child);
+            }
+        } else if let Operand::Old(value) = term {
+            match value {
+                OldMachineTerm::Float32Binary { left, right, .. }
+                | OldMachineTerm::Float64Binary { left, right, .. } => {
+                    pending.extend([Operand::Old(left), Operand::Old(right)]);
+                }
+                OldMachineTerm::Float32Negate(inner) | OldMachineTerm::Float64Negate(inner) => {
+                    pending.push(Operand::Old(inner));
+                }
+                OldMachineTerm::PureFunctionApplication { arguments, .. } => {
+                    pending.extend(arguments.iter().map(Operand::Old));
+                }
+                _ => {}
+            }
         }
-        // Casts, wide operations, reads and Integer payloads are opaque to
-        // this binder-coordinate query, exactly as in its native rule.
     }
 }
 
@@ -2176,7 +2110,7 @@ fn program_function_contract_entry_facts(
                 let crate::kernel::ResourceFieldValue::Program(value) = argument else {
                     return None;
                 };
-                Some(Some(SpecExpression::Value(value.clone())))
+                Some(Some(SpecExpression::value(value.clone())))
             })
             .collect::<Option<Vec<_>>>()
         else {
@@ -3158,8 +3092,7 @@ pub(crate) fn propositions_alpha_equivalent(left: &Proposition, right: &Proposit
             if left_value != right_value {
                 return false;
             }
-            if let Some(equal) =
-                left_condition.logical_syntax_match(right_condition.producer_view())
+            if let Some(equal) = left_condition.exact_syntax_match(right_condition.producer_view())
             {
                 return equal;
             }
@@ -3545,6 +3478,27 @@ mod shared_contract_operand_tests {
     use crate::kernel::KernelTermExport;
 
     #[test]
+    fn quantified_index_reads_both_machine_arms_and_skips_the_guard() {
+        use crate::kernel::{KernelTermImport, StoredConditionTerm, VerificationSession};
+        let _session = VerificationSession::enter();
+        let [flag, left, right] = [1017156, 1017157, 1017158].map(Variable);
+        let choice = OldMachineTerm::if_then_else_stored(
+            StoredConditionTerm::variable(flag),
+            OldMachineTerm::Variable(left),
+            OldMachineTerm::Variable(right),
+        );
+        let root =
+            KernelTermImport::for_exact_field_inputs().machine(MachineIntegerType::Int32, &choice);
+        let exports = KernelTermExport::machine_export_count();
+        for operand in [Operand::Old(&choice), Operand::Shared(&root)] {
+            let mut found = BTreeSet::new();
+            collect_shallow_operand_variables(operand, &mut found);
+            assert_eq!(found, BTreeSet::from([left, right]));
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn shared_contract_read_matches_stored_arithmetic_without_export() {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::new(
@@ -3706,7 +3660,7 @@ mod prepared_entry_cases_tests {
         SpecProposition::Comparison {
             left: SpecExpression::ProgramExpression(expression),
             operator: ComparisonOperator::Equal,
-            right: SpecExpression::Value(crate::kernel::int32(1u32)),
+            right: SpecExpression::value(crate::kernel::int32(1u32)),
         }
     }
 
@@ -3781,7 +3735,7 @@ mod prepared_entry_cases_tests {
                         crate::kernel::program_expression::variable("flag"),
                     ),
                     operator: ComparisonOperator::NotEqual,
-                    right: SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+                    right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0))),
                 }),
                 false,
                 vec![ResourceSpec::token(

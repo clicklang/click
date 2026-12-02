@@ -63,6 +63,7 @@ impl PureFactContext {
         let view = condition.producer_view();
         if view.constant().is_some()
             || view.is_bool_value_form()
+            || view.is_value_predicate()
             || view.is_integer_comparison()
             || view.overflow().is_some()
         {
@@ -155,12 +156,17 @@ impl PureFactContext {
         }
         if atomic
             && relation != CompareRelation::Equal
-            && (self
-                .equality_graph
-                .knows_machine_order(format, relation, left, right, value)
-                || self
-                    .equality_graph
-                    .knows_machine_order(format, reversed, right, left, value))
+            && (self.equality_graph.knows_machine_order(
+                format,
+                relation,
+                [left, right].map(V::Old),
+                value,
+            ) || self.equality_graph.knows_machine_order(
+                format,
+                reversed,
+                [right, left].map(V::Old),
+                value,
+            ))
         {
             return true;
         }
@@ -248,7 +254,7 @@ impl PureFactContext {
                 target,
             );
         }
-        fact.logical_syntax_match(target).unwrap_or_else(|| {
+        fact.exact_syntax_match(target).unwrap_or_else(|| {
             self.condition_matches_after_memory_resolution(fact.old_form(), &target.native())
         })
     }
@@ -658,9 +664,6 @@ impl SelectedFacts<'_> {
             return self.decide(condition);
         }
         match condition {
-            OldConditionTerm::AlgebraicEqual(left, right) => {
-                self.decide_algebraic_equality(left, right)
-            }
             OldConditionTerm::AddressEqual(left, right) if left == right => Some(true),
             OldConditionTerm::AddressEqual(left, right)
                 if self.pointers_known_equal(left, right) =>

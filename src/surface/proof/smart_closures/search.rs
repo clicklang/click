@@ -5688,18 +5688,17 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             return kind
                                 == (MachineIntegerType::Int64, CompareRelation::Equal, true);
                         }
+                        if let Proposition::ConditionIs(field, truth) = premise
+                            && field.operand_view().float_predicate().is_some()
+                        {
+                            return *truth && field.operand_view().float_classification().is_some();
+                        }
                         matches!(
                             premise.old_condition(),
                             Some((
                                 OldConditionTerm::PointerEqual(..)
                                     | OldConditionTerm::AddressEqual(..)
-                                    | OldConditionTerm::AddressOffsetEqual(..)
-                                    | OldConditionTerm::Float32(
-                                        FloatCondition::Classification { .. }
-                                    )
-                                    | OldConditionTerm::Float64(
-                                        FloatCondition::Classification { .. }
-                                    ),
+                                    | OldConditionTerm::AddressOffsetEqual(..),
                                 true
                             ))
                         )
@@ -10532,15 +10531,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("named_returned_pointer_surface_fact");
         let view = search_input.premise_fixed_state_view()?;
-        let native_result = view.fixed_state.native_result();
-        let Some(result @ ProgramValue::Pointer(_)) = native_result.as_deref() else {
-            return None;
-        };
+        let result = view.fixed_state.result?.pointer()?;
         // Resource witnesses may have no written name but coincide with the
         // checked return value. Name that exact value, then re-lower the
         // candidate so presentation cannot change the cited premise.
         let equality = SyntaxProposition::Comparison {
-            left: SyntaxTerm::ProgramExpression(ProgramExpression::Value(result.clone())),
+            left: SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Pointer(
+                result.clone(),
+            ))),
             operator: ComparisonOperator::Equal,
             right: SyntaxTerm::Binding("result".to_string()),
         };
@@ -14019,7 +14017,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
         }
         let goal = proof.goal()?;
-        if (matches!(&goal, condition_source_0 @ Proposition::ConditionIs(_, _) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Float32(_) | OldConditionTerm::Float64(_), _))))
+        if (matches!(goal, Proposition::ConditionIs(field, _) if field.operand_view().float_predicate().is_some())
             || crate::kernel::proof::fact_reasoning::is_quotient_remainder_order(goal))
             && Self::known_bridge_using(&proof, surfaces).ok() == Some(true)
         {

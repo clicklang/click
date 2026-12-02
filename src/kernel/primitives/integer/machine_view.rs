@@ -17,7 +17,6 @@ thread_local! {
 
 pub(crate) fn clear_shared_machine_variable_cache() {
     super::operand_correspondence::clear();
-    super::observation_identity::clear();
     clear_shared_value_readings();
     KernelTerm::clear_cast_checks();
     SHARED_MACHINE_CARRIERS.with(|cache| cache.borrow_mut().clear());
@@ -819,6 +818,16 @@ impl<'a> MachineOperandView<'a> {
         Some((point.shared_memory(), address, kind))
     }
 
+    /// Inspect the original word inside a generic scalar or call argument.
+    pub(crate) fn written_input_view(self) -> Self {
+        match self {
+            Self::Shared(root) if let Some(input) = root.written_machine_input() => {
+                Self::Old(input)
+            }
+            _ => self,
+        }
+    }
+
     /// Inspect a written load, including a scalar supplied by a call argument.
     pub(crate) fn written_read_point(self) -> Option<(&'a ProgramPoint, Address, LoadKind)> {
         match self {
@@ -870,9 +879,10 @@ impl<'a> MachineOperandView<'a> {
     pub(crate) fn try_retain(self, ty: MachineIntegerType) -> Option<SharedMachineIntegerTerm> {
         match self {
             Self::Old(value) => Some(SharedMachineIntegerTerm::intern(ty, value.clone())),
-            Self::Shared(term) => {
-                SharedMachineIntegerTerm::from_shared(ty, term.with_machine_observation_type(ty))
-            }
+            Self::Shared(term) => SharedMachineIntegerTerm::arithmetic_observation(
+                ty,
+                term.with_machine_observation_type(ty),
+            ),
         }
     }
 

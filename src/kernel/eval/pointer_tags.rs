@@ -196,7 +196,6 @@ impl PureFactContext {
             return Some(value);
         }
         let view = condition.producer_view();
-        let written = condition.try_old_form();
         if view.is_integer_comparison() {
             for truth in [true, false] {
                 if let Some(source) = self.selected_comparison_source(view, truth) {
@@ -208,7 +207,16 @@ impl PureFactContext {
                 used.cite(Proposition::condition_is(condition.clone(), value));
                 return Some(value);
             }
-        } else if let Some(written) = written {
+        } else if let Some(reversed) = condition.mirrored_pointer_equality() {
+            if let Some((producer, truth)) = self
+                .condition_facts
+                .admitted_condition(condition)
+                .or_else(|| self.condition_facts.admitted_condition(&reversed))
+            {
+                used.cite(Proposition::condition_is(producer.clone(), truth));
+                return Some(truth);
+            }
+        } else if let Some(written) = condition.try_old_form() {
             for stored in [written.clone(), written.flipped()] {
                 if let Some(value) = self.condition_facts.get(&stored).copied() {
                     used.cite(Proposition::condition_is(stored, value));
@@ -227,7 +235,8 @@ impl PureFactContext {
             }
             return Some(aligned);
         }
-        if let Some(OldConditionTerm::AddressEqual(left, right)) = written {
+        if let Some([left, right]) = view.pointer_addresses() {
+            let (left, right) = (left.written().ok()?, right.written().ok()?);
             if left == right {
                 return Some(true);
             }
@@ -254,7 +263,9 @@ impl PureFactContext {
             }
         }
         let decided = if used.fast_only {
-            written.and_then(|condition| self.fast_leaf_decision(condition, &[]))
+            condition
+                .try_old_form()
+                .and_then(|condition| self.fast_leaf_decision(condition, &[]))
         } else {
             self.decide_boolean_operand(view)
         };
@@ -467,7 +478,7 @@ fn form_of_uncached(
     // One exact recorded 64-bit equality may name the word's address form,
     // as a resource fact `word == address(next) + tag` does.
     if let Some(value) = term.read_source() {
-        for (equal, fact) in assumptions.recorded_uint64_equals(&value) {
+        for (equal, fact) in assumptions.recorded_uint64_equals(value.as_ref()) {
             if let Some(form) = form_of(
                 MachineOperandView::Old(&equal),
                 assumptions,
@@ -502,11 +513,11 @@ fn form_of_uncached(
     {
         crate::instrumentation::record_deterministic_work(1);
         if term.retain(MachineIntegerType::UInt64)
-            == MachineOperandView::Old(&endpoint).retain(MachineIntegerType::UInt64)
+            == endpoint.operand_view().retain(MachineIntegerType::UInt64)
         {
             continue;
         }
-        for (equal, fact) in assumptions.recorded_uint64_equals(&endpoint) {
+        for (equal, fact) in assumptions.recorded_uint64_equals(endpoint.operand_view()) {
             if let Some(form) = form_of(
                 MachineOperandView::Old(&equal),
                 assumptions,

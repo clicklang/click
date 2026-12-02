@@ -380,6 +380,16 @@ pub(crate) enum SurfaceLetValue {
     },
 }
 
+/// The function pointer a contract predicate is applied to.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum SurfaceContractFunction {
+    /// A written function, resolved to its execution's address at the
+    /// contract's signature type.
+    Address(crate::kernel::ProgramValue),
+    /// Any other native function pointer.
+    Native(SurfaceTerm),
+}
+
 /// A resource subject, as lowering reads it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SurfaceResource {
@@ -538,6 +548,13 @@ pub(crate) enum SurfaceProposition<'s> {
     /// predicate it names.
     TerminationAtom {
         predicate: String,
+    },
+    /// The contract predicate `name` applied to a function pointer and its
+    /// value parameters' native arguments.
+    ContractPredicate {
+        predicate: String,
+        function: SurfaceContractFunction,
+        values: Vec<SurfaceTerm>,
     },
     /// `held(mutex)` of a native mutex pointer.
     MutexHeld {
@@ -738,6 +755,17 @@ impl<'s> SurfaceProposition<'s> {
                 }
                 Frame::Visit(SurfaceProposition::TerminationAtom { predicate }) => {
                     built.push(SurfaceProposition::TerminationAtom { predicate });
+                }
+                Frame::Visit(SurfaceProposition::ContractPredicate {
+                    predicate,
+                    function,
+                    values,
+                }) => {
+                    built.push(SurfaceProposition::ContractPredicate {
+                        predicate,
+                        function,
+                        values,
+                    });
                 }
                 Frame::Visit(SurfaceProposition::LittleEndian) => {
                     built.push(SurfaceProposition::LittleEndian);
@@ -974,6 +1002,28 @@ impl<'s> SurfaceProposition<'s> {
                         mutex: context_mutex,
                     },
                 ) => terms.push((mutex, context_mutex)),
+                (
+                    SurfaceProposition::ContractPredicate {
+                        predicate,
+                        function,
+                        values,
+                    },
+                    SurfaceProposition::ContractPredicate {
+                        predicate: context_predicate,
+                        function: context_function,
+                        values: context_values,
+                    },
+                ) if predicate == context_predicate && values.len() == context_values.len() => {
+                    match (function, context_function) {
+                        (
+                            SurfaceContractFunction::Native(function),
+                            SurfaceContractFunction::Native(context_function),
+                        ) => terms.push((function, context_function)),
+                        (function, context_function) if function == context_function => {}
+                        _ => return false,
+                    }
+                    terms.extend(values.iter().zip(context_values));
+                }
                 (
                     SurfaceProposition::SameAllocation { left, right },
                     SurfaceProposition::SameAllocation {

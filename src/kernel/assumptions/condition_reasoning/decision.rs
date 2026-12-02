@@ -367,8 +367,7 @@ impl PureFactContext {
                 written.each_ref().map(|operand| operand.as_ref()),
             );
         }
-        if condition.float_predicate().is_some() || condition.written_algebraic_equality().is_some()
-        {
+        if condition.is_value_predicate() {
             let field = condition.stored_field();
             let key = match condition {
                 BooleanOperandView::Shared(root) => ConditionDecisionKey::SharedBoolean(root.id()),
@@ -468,7 +467,7 @@ impl PureFactContext {
                 written.each_ref().map(|operand| operand.as_ref()),
             );
         }
-        if view.float_predicate().is_some() || view.written_algebraic_equality().is_some() {
+        if view.is_value_predicate() {
             return self.decide_value_predicate_as_written(field);
         }
         self.decide_as_written(field.try_old_form()?)
@@ -535,7 +534,7 @@ impl PureFactContext {
         if let Some([a, b]) = view.written_algebraic_equality() {
             return self.decide_algebraic_equality(a, b);
         }
-        let predicate = view.written_float_predicate()?;
+        let predicate = view.float_predicate()?;
         if let FloatCondition::Comparison {
             operator,
             left,
@@ -562,20 +561,7 @@ impl PureFactContext {
     fn decide_as_written(&self, condition: &OldConditionTerm) -> Option<bool> {
         // A cited full pointer value equality also supplies the C address
         // comparison. Keep this projection indexed and positive only.
-        if matches!(
-            condition,
-            OldConditionTerm::AddressEqual(..) | OldConditionTerm::AddressOffsetEqual(..)
-        ) && (self
-            .equality_graph
-            .admitted
-            .pointer_address_sources
-            .contains_key(&StoredConditionTerm::from_native_input(condition.clone()))
-            || self
-                .equality_graph
-                .admitted
-                .pointer_address_sources
-                .contains_key(&StoredConditionTerm::from_native_input(condition.flipped())))
-        {
+        if self.has_numeric_pointer_source(condition) {
             return Some(true);
         }
         if let OldConditionTerm::PointerEqual(left, right) = condition {
@@ -621,9 +607,6 @@ impl PureFactContext {
             return Some(value);
         }
         match condition {
-            OldConditionTerm::AlgebraicEqual(left, right) => {
-                self.decide_algebraic_equality(left, right)
-            }
             _ => {
                 if let Some(value) = self.known_condition_value(condition) {
                     return Some(value);
@@ -1551,8 +1534,12 @@ impl PureFactContext {
         self.exact_machine_comparison_value(view, format, relation, operands)
             .or_else(|| {
                 let value = [true, false].into_iter().find(|&value| {
-                    self.equality_graph
-                        .knows_written_machine_comparison(format, relation, operands, value)
+                    self.equality_graph.knows_machine_comparison(
+                        format,
+                        relation,
+                        operands.map(MachineOperandView::Old),
+                        value,
+                    )
                 })?;
                 record_implicit_consulted_premises(
                     self,
@@ -1582,13 +1569,8 @@ impl PureFactContext {
             self.equality_graph
                 .knows_integer_comparison(op, operands.each_ref(), value)
         } else if let Some((format, relation, operands)) = comparison {
-            let written = operands.map(MachineOperandView::written_predicate_operand);
-            self.equality_graph.knows_written_machine_comparison(
-                format,
-                relation,
-                written.each_ref().map(|operand| operand.as_ref()),
-                value,
-            )
+            self.equality_graph
+                .knows_machine_comparison(format, relation, operands, value)
         } else if let Some(condition) = field.try_old_form() {
             self.equality_graph.knows_condition(condition, value)
         } else {
@@ -1700,7 +1682,7 @@ impl PureFactContext {
                 written.each_ref().map(|operand| operand.as_ref()),
             );
         }
-        if view.float_predicate().is_some() || view.written_algebraic_equality().is_some() {
+        if view.is_value_predicate() {
             return self.exact_stored_condition_value(condition);
         }
         match condition.try_old_form() {
@@ -2017,7 +1999,7 @@ impl PureFactContext {
         left: MachineOperandView<'_>,
         right: MachineOperandView<'_>,
     ) -> Option<bool> {
-        if self.equality_graph.are_int32_equal_views(left, right) {
+        if self.equality_graph.are_int32_equal(left, right) {
             return Some(true);
         }
         if let Some(value) = self.exact_int32_equality_value_views(left, right) {
@@ -2034,8 +2016,8 @@ impl PureFactContext {
             return Some(false);
         }
         match (
-            self.equality_graph.direct_scalar_constant_view(left),
-            self.equality_graph.direct_scalar_constant_view(right),
+            self.equality_graph.direct_scalar_constant(left),
+            self.equality_graph.direct_scalar_constant(right),
         ) {
             (Some(left), Some(right)) => Some(left == right),
             _ => None,
@@ -2046,7 +2028,8 @@ impl PureFactContext {
         &self,
         term: &OldMachineTerm,
     ) -> Option<u32> {
-        self.equality_graph.direct_scalar_constant(term)
+        self.equality_graph
+            .direct_scalar_constant(MachineOperandView::Old(term))
     }
 
     /// Preserve the existing wide constant rules on borrowed operand roots.
@@ -2271,14 +2254,15 @@ impl PureFactContext {
         &self,
         term: &OldMachineTerm,
     ) -> Option<u64> {
-        self.equality_graph.wide_constant(self, term)
+        self.equality_graph
+            .wide_constant(self, MachineOperandView::Old(term))
     }
 
     pub(in crate::kernel) fn wide_constant_from_equalities_view(
         &self,
         term: MachineOperandView<'_>,
     ) -> Option<u64> {
-        self.equality_graph.wide_constant_view(self, term)
+        self.equality_graph.wide_constant(self, term)
     }
 
     /// Query wrapping int32 value equality maintained by the trusted graph.
@@ -2301,7 +2285,7 @@ impl PureFactContext {
         left: MachineOperandView<'_>,
         right: MachineOperandView<'_>,
     ) -> bool {
-        self.equality_graph.are_int32_equal_views(left, right)
+        self.equality_graph.are_int32_equal(left, right)
     }
 
     /// The other terms exact equality facts join to `term`: its equality
@@ -2602,16 +2586,7 @@ impl PureFactContext {
         if let Some(read) = self.shared_word_checking_form(condition.into()) {
             return read;
         }
-        if let Some(predicate) = BooleanOperandView::Native(condition).float_predicate() {
-            return predicate.map_evaluated(|term| self.simplify_bitvector_under_assumptions(term));
-        }
         match condition {
-            OldConditionTerm::AlgebraicEqual(left, right) => {
-                if let Some(value) = self.decide_algebraic_equality(left, right) {
-                    return StoredConditionTerm::constant(value);
-                }
-                StoredConditionTerm::from_native_input(condition.clone())
-            }
             OldConditionTerm::AddressOffsetEqual(left, right) => {
                 OldConditionTerm::address_offset_equal(
                     left.as_ref().clone(),
@@ -2844,9 +2819,7 @@ impl PureFactContext {
         if let Some(value) = term.word32_constant() {
             return Some(i64::from(value as i32));
         }
-        if let MachineOperandView::Old(term) = term
-            && let Some(value) = self.equality_graph.known_atom_constant(term)
-        {
+        if let Some(value) = self.equality_graph.known_atom_constant(term) {
             return Some(value);
         }
         match self.equality_graph.scalar_normalization_class_view(term)?.1 {

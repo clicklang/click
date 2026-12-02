@@ -623,9 +623,9 @@ fn instance_rewrite_refusal_retains_rejected_and_allowed_facts() {
         false,
         vec![],
         vec![SpecProposition::Comparison {
-            left: SpecExpression::Value(int32(7)),
+            left: SpecExpression::value(int32(7)),
             operator: ComparisonOperator::Equal,
-            right: SpecExpression::Value(int32(7)),
+            right: SpecExpression::value(int32(7)),
         }],
     )
     .with_instance_schema(Some(schema));
@@ -1030,7 +1030,7 @@ fn return_argument_facts_require_an_ordinary_positive_or_viewed_resource() {
         false,
         vec![],
         vec![SpecProposition::Comparison {
-            left: SpecExpression::Value(int32(1)),
+            left: SpecExpression::value(int32(1)),
             operator: ComparisonOperator::LessEqual,
             right: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable(
                 "n",
@@ -1104,7 +1104,7 @@ fn return_argument_facts_do_not_project_mutable_memory_invariants() {
                 crate::kernel::program_expression::int32_literal(0),
             )),
             operator: ComparisonOperator::Equal,
-            right: SpecExpression::Value(int32(7)),
+            right: SpecExpression::value(int32(7)),
         }],
     );
     assert!(
@@ -1408,7 +1408,7 @@ fn return_exchange_keeps_the_published_body_state() {
         vec![SpecProposition::Comparison {
             left: SpecExpression::MemoryLoad {
                 point: SpecPoint::Current,
-                pointer: Box::new(SpecExpression::Value(ProgramValue::Pointer(Pointer::new(
+                pointer: Box::new(SpecExpression::value(ProgramValue::Pointer(Pointer::new(
                     pointer.clone(),
                     ProgramType::Int32Pointer,
                 )))),
@@ -1416,7 +1416,7 @@ fn return_exchange_keeps_the_published_body_state() {
                 exact: false,
             },
             operator: ComparisonOperator::Equal,
-            right: SpecExpression::Value(int32(7)),
+            right: SpecExpression::value(int32(7)),
         }],
     )
     .with_instance_schema(Some(schema));
@@ -1520,9 +1520,9 @@ fn return_instance_guard_and_body_cannot_use_sibling_assumptions() {
     let word = OldMachineTerm::Variable(Variable(42));
     let guard = StoredConditionTerm::int32_equal(word.clone(), OldMachineTerm::constant(0));
     let condition = SpecProposition::Comparison {
-        left: SpecExpression::Value(ProgramValue::Int32(word)),
+        left: SpecExpression::value(ProgramValue::Int32(word)),
         operator: ComparisonOperator::Equal,
-        right: SpecExpression::Value(int32(0)),
+        right: SpecExpression::value(int32(0)),
     };
     for mode in 0..3 {
         let guarded = mode == 0;
@@ -2441,7 +2441,7 @@ fn interface_logical_read_does_not_establish_validity() {
     let pointer = Address::new("interface_cell".into(), AddressOffset::constant(0));
     let load = SpecExpression::MemoryLoad {
         point: SpecPoint::Current,
-        pointer: Box::new(SpecExpression::Value(ProgramValue::Pointer(Pointer::new(
+        pointer: Box::new(SpecExpression::value(ProgramValue::Pointer(Pointer::new(
             pointer,
             ProgramType::Int32Pointer,
         )))),
@@ -2511,7 +2511,7 @@ fn interface_assertion_requires_an_available_proof_not_derivability() {
     let spec = SpecProposition::Comparison {
         left: SpecExpression::ProgramExpression(ProgramExpression::Variable("x".into())),
         operator: ComparisonOperator::GreaterEqual,
-        right: SpecExpression::Value(int32(0)),
+        right: SpecExpression::value(int32(0)),
     };
     let goal = Proposition::condition_is(
         StoredConditionTerm::signed_greater_equal(term.clone(), OldMachineTerm::constant(0)),
@@ -3371,4 +3371,31 @@ fn resource_run_naming_checks_the_source_without_expanding_slots() {
     assert!(super::memory_only_adds_named_cells(&other, &named).is_err());
     let overwritten = named.store(slot, ProgramValue::Int32(OldMachineTerm::constant(7)));
     assert!(super::memory_only_adds_named_cells(&before, &overwritten).is_err());
+}
+
+#[test]
+fn named_boolean_cell_replays_the_guard_and_both_written_machine_arms() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let load = OldMachineTerm::Variable(Variable(1017110));
+    let guard =
+        crate::kernel::StoredConditionTerm::int32_equal(load.clone(), OldMachineTerm::constant(0));
+    let check = |guard, yes, no| {
+        super::cell_value_is_exactly_load(
+            &ProgramValue::Bool(OldMachineTerm::if_then_else_stored(guard, yes, no)),
+            &load,
+        )
+    };
+    let word = OldMachineTerm::constant;
+    assert!(check(guard.clone(), word(0), word(1)));
+    assert!(!check(guard.clone(), word(1), word(0)));
+    assert!(!check(
+        guard.clone(),
+        word(0),
+        OldMachineTerm::uint64_constant(1)
+    ));
+    let other = crate::kernel::StoredConditionTerm::int32_equal(
+        OldMachineTerm::Variable(Variable(1017111)),
+        word(0),
+    );
+    assert!(!check(other, word(0), word(1)));
 }

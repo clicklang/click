@@ -2207,7 +2207,7 @@ fn symbolic_resource_indices_preserve_types_equality_and_linear_transfer() {
                 Term::Algebraic(m.clone().into()),
             ),
             Proposition::condition_is(
-                OldConditionTerm::AlgebraicEqual(Box::new(m.clone()), Box::new(n.clone())),
+                crate::kernel::StoredConditionTerm::algebraic_equal(&m, &n),
                 true,
             ),
         ] {
@@ -3408,7 +3408,7 @@ fn definitional_equality_reassembles_a_composite_only_where_its_facts_hold() {
                 crate::kernel::program_expression::int32_literal(0),
             )),
             operator: ComparisonOperator::Equal,
-            right: SpecExpression::Value(int32(0)),
+            right: SpecExpression::value(int32(0)),
         }],
     );
     let folded = ResourceContext::new().unchecked_with_fact(ResourceFact::own_composite(
@@ -6434,7 +6434,7 @@ fn predicate_population_state_reads_saved_count_without_transfer_rights() {
         .unwrap();
     let expression = SpecExpression::CountedResourceCount {
         name: "member".into(),
-        arguments: vec![Some(SpecExpression::Value(ProgramValue::pointer(pointer)))],
+        arguments: vec![Some(SpecExpression::value(ProgramValue::pointer(pointer)))],
     };
     let read = |state: &ExecutionState| {
         program_evaluate_speprogram_expression_at_state(state, &expression, None, &assumptions)

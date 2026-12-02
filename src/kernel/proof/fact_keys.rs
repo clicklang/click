@@ -551,7 +551,7 @@ fn memory_erased_boolean_operand_key(
             Box::new(right.clone()),
         );
     }
-    let predicate = written_float_condition(condition)
+    let predicate = condition
         .float_predicate()
         .expect("Integer comparisons and Boolean value expressions use exact keys");
     let (format, key) = match predicate {
@@ -581,20 +581,6 @@ fn memory_erased_boolean_operand_key(
     match format {
         crate::kernel::KernelFloatType::Float32 => MemoryErasedConditionKey::Float32(key),
         crate::kernel::KernelFloatType::Float64 => MemoryErasedConditionKey::Float64(key),
-    }
-}
-
-pub(super) fn written_float_condition(
-    condition: crate::kernel::BooleanOperandView<'_>,
-) -> crate::kernel::BooleanOperandView<'_> {
-    // A native producer can retain its exact floating-point syntax on the root.
-    match condition {
-        crate::kernel::BooleanOperandView::Shared(root)
-            if let Some(native) = root.cached_condition_output() =>
-        {
-            crate::kernel::BooleanOperandView::Native(native)
-        }
-        other => other,
     }
 }
 
@@ -633,15 +619,6 @@ fn memory_erased_condition_key(condition: &OldConditionTerm) -> MemoryErasedCond
             memory_erased_pointer_key(right),
         ),
 
-        OldConditionTerm::AlgebraicEqual(left, right) => {
-            MemoryErasedConditionKey::AlgebraicEqual(left.clone(), right.clone())
-        }
-        OldConditionTerm::Float32(float_condition) => {
-            MemoryErasedConditionKey::Float32(memory_erased_float_condition_key(float_condition))
-        }
-        OldConditionTerm::Float64(float_condition) => {
-            MemoryErasedConditionKey::Float64(memory_erased_float_condition_key(float_condition))
-        }
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             MemoryErasedConditionKey::AddressOffsetEqual(
                 memory_erased_address_offset_key(left),
@@ -1036,7 +1013,10 @@ enum AlphaBitvectorKey {
     UInt64FromInt32(Box<Self>),
     UInt64FromInt64(Box<Self>),
     /// A slice application's count, keyed by its application's call.
-    PureApplicationCount(Box<Self>),
+    PureApplicationCount {
+        name: String,
+        arguments: Vec<AlphaPureFunctionArgumentKey>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -1519,6 +1499,13 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
                             unreachable!()
                         };
                         match_keys::retained_machine::<ALLOW_LOADS>(matched, bindings, next_binder)?
+                    }
+                    V::Shared(root) if let N::ApplicationCount(count) = root.node() => {
+                        alpha_application_count_key::<ALLOW_LOADS>(
+                            &count.application,
+                            bindings,
+                            next_binder,
+                        )?
                     }
                     V::Shared(root) if matches!(root.node(), N::Fold(_)) => {
                         let N::Fold(fold) = root.node() else {
@@ -2688,6 +2675,27 @@ fn alpha_pure_function_argument_key_with_bindings<const ALLOW_LOADS: bool>(
     })
 }
 
+fn alpha_application_count_key<const ALLOW_LOADS: bool>(
+    application: &crate::kernel::SharedPureApplication,
+    bindings: &mut AlphaBindings,
+    next_binder: &mut usize,
+) -> Option<AlphaBitvectorKey> {
+    Some(AlphaBitvectorKey::PureApplicationCount {
+        name: application.name().to_owned(),
+        arguments: application
+            .arguments()
+            .iter()
+            .map(|argument| {
+                alpha_pure_function_argument_key_with_bindings::<ALLOW_LOADS>(
+                    argument,
+                    bindings,
+                    next_binder,
+                )
+            })
+            .collect::<Option<_>>()?,
+    })
+}
+
 fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
     term: &OldMachineTerm,
     bindings: &mut AlphaBindings,
@@ -2870,13 +2878,7 @@ fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
             }
         }
         OldMachineTerm::PureApplicationCount(application) => {
-            AlphaBitvectorKey::PureApplicationCount(Box::new(alpha_bitvector_key_with_bindings::<
-                ALLOW_LOADS,
-            >(
-                application.native_call(),
-                bindings,
-                next_binder,
-            )?))
+            alpha_application_count_key::<ALLOW_LOADS>(application, bindings, next_binder)?
         }
         OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
             match_keys::machine::<ALLOW_LOADS>(scrutinee, arms, bindings, next_binder)?
@@ -5412,6 +5414,54 @@ mod memory_state_alpha_tests {
 }
 
 #[cfg(test)]
+#[test]
+fn count_alpha_keys_use_ordered_arguments_in_the_enclosing_binder_scope() {
+    use crate::kernel::{
+        KernelTermExport, MachineOperandView, SharedPureApplication, VerificationSession,
+    };
+
+    let _session = VerificationSession::enter();
+    let key = |name: &str, outer: Variable, free: Variable, swap: bool| {
+        let word = |variable| {
+            PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::Variable(variable)))
+        };
+        let mut arguments = vec![
+            word(outer),
+            PureFunctionArgument::Integer(IntegerTerm::Variable(outer).into()),
+            word(free),
+        ];
+        if swap {
+            arguments.swap(0, 2);
+        }
+        let call = SharedPureApplication::intern(name.to_owned(), arguments);
+        let count = KernelTerm::application_count(&call);
+        let native = OldMachineTerm::PureApplicationCount(call);
+        let mut bindings = fold_keys::bindings();
+        bindings.bitvector.insert(outer, 0);
+        bindings.integer.insert(outer, 1);
+        let before = KernelTermExport::machine_export_count();
+        let typed_key =
+            alpha_machine_key::<false>(MachineOperandView::Shared(&count), &mut bindings, &mut 2)
+                .unwrap();
+        let written_key =
+            alpha_machine_key::<false>(MachineOperandView::Old(&native), &mut bindings, &mut 2)
+                .unwrap();
+        assert_eq!(typed_key, written_key);
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+        typed_key
+    };
+    let free = Variable(83008);
+    let original = key("rows", Variable(83001), free, false);
+    assert_eq!(original, key("rows", Variable(83002), free, false));
+    assert_ne!(original, key("rows", Variable(83001), free, true));
+    assert_ne!(original, key("cols", Variable(83001), free, false));
+    assert_ne!(
+        original,
+        key("rows", Variable(83001), Variable(83009), false)
+    );
+}
+
+#[cfg(test)]
 mod machine_quantifier_identity_tests {
     use super::*;
 
@@ -5589,18 +5639,17 @@ mod float_condition_tests {
                 },
             ] {
                 let source = match format {
-                    MachineIntegerType::UInt32 => OldConditionTerm::Float32(predicate),
-                    _ => OldConditionTerm::Float64(predicate),
+                    MachineIntegerType::UInt32 => {
+                        crate::kernel::KernelFloatType::Float32.written_predicate(&predicate)
+                    }
+                    _ => crate::kernel::KernelFloatType::Float64.written_predicate(&predicate),
                 };
-                let root = crate::kernel::KernelTermImport::default().condition(&source);
-                let expected = memory_erased_condition_key(&source);
-                assert_eq!(
-                    memory_erased_boolean_operand_key(crate::kernel::BooleanOperandView::Native(
-                        &source
-                    )),
-                    expected
-                );
-                assert_stored_proposition_keys(&root, &expected);
+                let key = memory_erased_float_condition_key(&predicate);
+                let expected = match format {
+                    MachineIntegerType::UInt32 => MemoryErasedConditionKey::Float32(key),
+                    _ => MemoryErasedConditionKey::Float64(key),
+                };
+                assert_stored_proposition_keys(source.root().unwrap(), &expected);
             }
         }
     }
@@ -5700,20 +5749,26 @@ mod algebraic_condition_tests {
         let left = KernelMatch::test_scrutinee(vec![]);
         let mut right = left.clone();
         right.node = AlgebraicTermNode::Variable(Variable(998653));
-        let forward =
-            OldConditionTerm::AlgebraicEqual(Box::new(left.clone()), Box::new(right.clone()));
-        let reversed = OldConditionTerm::AlgebraicEqual(Box::new(right), Box::new(left));
-        let stored = [&forward, &reversed].map(|source| {
-            let root = KernelTermImport::default().condition(source);
-            let term = StoredConditionTerm::from_root(root.clone()).unwrap();
-            let mut written_hash = DefaultHasher::new();
-            let mut stored_hash = DefaultHasher::new();
-            source.hash(&mut written_hash);
-            term.hash(&mut stored_hash);
-            assert_eq!(written_hash.finish(), stored_hash.finish());
-            assert_stored_proposition_keys(&root, &memory_erased_condition_key(source));
-            term
-        });
+        let forward = crate::kernel::StoredConditionTerm::algebraic_equal(&left, &right);
+        let reversed = crate::kernel::StoredConditionTerm::algebraic_equal(&right, &left);
+        let stored =
+            [(&forward, &left, &right), (&reversed, &right, &left)].map(|(source, a, b)| {
+                let root = source.kernel_operand();
+                let term = StoredConditionTerm::from_root(root.clone()).unwrap();
+                let mut written_hash = DefaultHasher::new();
+                let mut stored_hash = DefaultHasher::new();
+                source.hash(&mut written_hash);
+                term.hash(&mut stored_hash);
+                assert_eq!(written_hash.finish(), stored_hash.finish());
+                assert_stored_proposition_keys(
+                    &root,
+                    &MemoryErasedConditionKey::AlgebraicEqual(
+                        Box::new(a.clone()),
+                        Box::new(b.clone()),
+                    ),
+                );
+                term
+            });
         assert_ne!(forward, reversed);
         assert_eq!(stored[0].cmp(&stored[1]), forward.cmp(&reversed));
         assert!(

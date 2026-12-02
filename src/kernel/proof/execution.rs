@@ -1288,14 +1288,20 @@ fn cell_value_is_exactly_load(value: &ProgramValue, load: &OldMachineTerm) -> bo
         | ProgramValue::Float32(term)
         | ProgramValue::Float64(term) => term == load,
         ProgramValue::Bool(term) => {
-            term == &OldMachineTerm::if_then_else_stored(
-                crate::kernel::StoredConditionTerm::int32_equal(
-                    load.clone(),
-                    OldMachineTerm::constant(0),
-                ),
+            let guard = crate::kernel::StoredConditionTerm::int32_equal(
+                load.clone(),
                 OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
-            )
+            );
+            let word = crate::kernel::MachineOperandView::from(term);
+            if let Some(is_zero) = guard.producer_view().constant() {
+                return word.literal() == Some(OldMachineTerm::constant(u32::from(!is_zero)));
+            }
+            let Some((written, [zero, one])) = word.conditional_view() else {
+                return false;
+            };
+            written.stored_field() == guard
+                && zero.literal() == Some(OldMachineTerm::constant(0))
+                && one.literal() == Some(OldMachineTerm::constant(1))
         }
         ProgramValue::Pointer(pointer) => {
             value == &crate::kernel::cell_run_value(pointer.program_type(), load.clone())

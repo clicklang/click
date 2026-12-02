@@ -78,8 +78,21 @@ impl ScalarReadComparisonIdentity {
         OldMachineTerm::read_named(self.point, self.pointer, self.kind)
     }
 
-    pub(super) fn publish(self, producer: &OldMachineTerm) -> OldMachineTerm {
-        let read = self.into_legacy_read();
+    /// The cache selects a version for a numeric cell. Its caller owns the written address.
+    pub(super) fn written_at(self, address: &Address) -> OldMachineTerm {
+        if self
+            .pointer
+            .shared()
+            .same_written_producer(address.shared())
+        {
+            self.into_legacy_read()
+        } else {
+            OldMachineTerm::read_named(self.point, address.clone(), self.kind)
+        }
+    }
+
+    pub(super) fn publish(self, producer: &OldMachineTerm, address: &Address) -> OldMachineTerm {
+        let read = self.written_at(address);
         read_observations::produced(&read, producer);
         read
     }

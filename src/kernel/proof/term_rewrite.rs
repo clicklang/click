@@ -877,6 +877,13 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
             | KernelTermNode::MachineCast { operand, .. } => {
                 pending.push((std::slice::from_ref(operand).iter(), None));
             }
+            KernelTermNode::MachineIf { arguments } => {
+                collect_condition_view_carriers(
+                    BooleanOperandView::Shared(&arguments[0]),
+                    variables,
+                );
+                pending.push((arguments[1..].iter(), None));
+            }
             KernelTermNode::BoolCast { operand, .. } => {
                 collect_condition_view_carriers(BooleanOperandView::Shared(operand), variables);
             }
@@ -1401,33 +1408,12 @@ fn collect_condition_carriers(condition: &OldConditionTerm, variables: &mut Carr
 }
 
 fn collect_predicate_carriers(condition: &OldConditionTerm, variables: &mut CarrierVariables) {
-    if let Some(predicate) = BooleanOperandView::Native(condition).float_predicate() {
-        for operand in predicate.operands() {
-            collect_bitvector_carriers(
-                operand.written_operand().expect("float operand"),
-                variables,
-            );
-            if variables.exhausted() {
-                break;
-            }
-        }
-        return;
-    }
     match condition {
         OldConditionTerm::PointerEqual(left, right) => {
             collect_complete_pointer_carriers(left.shared(), variables);
             if !variables.exhausted() {
                 collect_complete_pointer_carriers(right.shared(), variables);
             }
-        }
-
-        OldConditionTerm::AlgebraicEqual(left, right) => {
-            let mut seen = BTreeSet::new();
-            collect_algebraic_carriers_seen(left, variables, &mut seen);
-            if variables.exhausted() {
-                return;
-            }
-            collect_algebraic_carriers_seen(right, variables, &mut seen);
         }
 
         crate::kernel::binary_bitvector_condition!(left, right) => {
@@ -1451,7 +1437,6 @@ fn collect_predicate_carriers(condition: &OldConditionTerm, variables: &mut Carr
             }
             collect_pointer_carriers(right, variables);
         }
-        _ => unreachable!("float predicates are visited above"),
     }
 }
 
@@ -1641,9 +1626,6 @@ pub(in crate::kernel::proof) fn folded_machine_condition(
     condition: OldConditionTerm,
 ) -> StoredConditionTerm {
     match condition {
-        OldConditionTerm::AlgebraicEqual(left, right) => {
-            folded_stored_machine_condition(StoredConditionTerm::algebraic_equal(&left, &right))
-        }
         OldConditionTerm::Compare {
             format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
             relation: CompareRelation::Equal,
@@ -6734,7 +6716,12 @@ impl<'a> TermRewrite<'a> {
                 [true, false]
                     .into_iter()
                     .find(|value| {
-                        graph.knows_written_machine_comparison(format, relation, operands, *value)
+                        graph.knows_machine_comparison(
+                            format,
+                            relation,
+                            operands.map(MachineOperandView::Old),
+                            *value,
+                        )
                     })
                     .or_else(|| {
                         if relation != CompareRelation::Equal
@@ -6927,16 +6914,16 @@ impl<'a> TermRewrite<'a> {
         &mut self,
         view: BooleanOperandView<'_>,
     ) -> Option<StoredConditionTerm> {
-        let sides = view.written_algebraic_equality()?;
+        let originals = view.algebraic_equality()?;
         if !self.begin_condition_view_visit(view) {
             return Some(StoredConditionTerm::constant(false));
         }
         let cited = self
-            .conditions
-            .and_then(|facts| StoredConditionTerm::cited_algebraic_value(facts, sides))
-            .or_else(|| self.logical_conditions?.get(&view.stored_field()).copied())
+            .logical_conditions
+            .and_then(|facts| facts.get(&view.stored_field()).copied())
             .or_else(|| {
                 let graph = self.cited_conditions?;
+                let sides = view.written_algebraic_equality()?;
                 [true, false]
                     .into_iter()
                     .find(|&value| graph.knows_algebraic_condition(sides, value))
@@ -6950,8 +6937,8 @@ impl<'a> TermRewrite<'a> {
             self.changed = true;
             return Some(to.stored_field());
         }
+        let sides = view.written_algebraic_equality()?;
         let mut import = KernelTermImport::for_exact_field_inputs();
-        let originals = view.algebraic_equality()?;
         let [a, b] = std::array::from_fn(|i| {
             let changed = std::mem::take(&mut self.changed);
             let mapped = self.algebraic(sides[i]);
@@ -6973,23 +6960,16 @@ impl<'a> TermRewrite<'a> {
         &mut self,
         view: BooleanOperandView<'_>,
     ) -> Option<StoredConditionTerm> {
-        let predicate = view.written_float_predicate()?;
-        let view = super::fact_keys::written_float_condition(view);
+        let predicate = view.float_predicate()?;
         if !self.begin_condition_view_visit(view) {
             return Some(StoredConditionTerm::constant(false));
         }
         // The graph has no float predicate truth nodes. Only the selected
         // premise indexes can decide this occurrence.
         let cited = self
-            .conditions
+            .logical_conditions
             .filter(|facts| !facts.is_empty())
-            .and_then(|facts| view.cited_float_value(facts))
-            .or_else(|| {
-                self.logical_conditions
-                    .filter(|facts| !facts.is_empty())?
-                    .get(&view.stored_field())
-                    .copied()
-            });
+            .and_then(|facts| facts.get(&view.stored_field()).copied());
         if let Some(truth) = cited {
             return Some(StoredConditionTerm::constant(truth));
         }
@@ -7068,13 +7048,6 @@ impl<'a> TermRewrite<'a> {
     }
 
     pub(crate) fn condition(&mut self, v: &OldConditionTerm) -> StoredConditionTerm {
-        let view = BooleanOperandView::Native(v);
-        if let Some(result) = self
-            .rewrite_float_predicate(view)
-            .or_else(|| self.rewrite_algebraic_equality(view))
-        {
-            return result;
-        }
         self.reserve_condition_variables_once(v);
         if !self.begin_condition_visit() {
             return StoredConditionTerm::constant(false);
@@ -7117,7 +7090,6 @@ impl<'a> TermRewrite<'a> {
             } => {
                 return self.rewrite_machine_comparison(*format, *relation, [left, right]);
             }
-            _ => unreachable!("float and algebraic predicates are rewritten above"),
         };
         self.finish_condition(StoredConditionTerm::from_native_input(result))
     }
@@ -7535,9 +7507,9 @@ impl<'a> TermRewrite<'a> {
         let graph = self.equality_graph?;
         let known = match format {
             MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
-                graph.are_int32_equal(&left, &right)
+                graph.are_int32_equal(operands[0], operands[1])
             }
-            MachineIntegerType::Int64 => graph.are_uint64_equal(&left, &right),
+            MachineIntegerType::Int64 => graph.are_uint64_equal(operands[0], operands[1]),
             _ => false,
         };
         known.then(|| StoredConditionTerm::constant(true))
@@ -7755,21 +7727,16 @@ impl<'a> TermRewrite<'a> {
                     }
                 }
                 KernelTermNode::MachineIf { arguments } => {
-                    let OldMachineTerm::If {
-                        condition,
-                        then_term,
-                        else_term,
-                    } = native
+                    let Some((guard, [MachineOperandView::Old(yes), MachineOperandView::Old(no)])) =
+                        view.conditional_view()
                     else {
                         return false;
                     };
-                    if !BooleanOperandView::Shared(&arguments[0])
-                        .syntax_equal(condition.producer_view())
-                    {
+                    if !BooleanOperandView::Shared(&arguments[0]).syntax_equal(guard) {
                         return false;
                     }
-                    pending.push((else_term, &arguments[2]));
-                    pending.push((then_term, &arguments[1]));
+                    pending.push((no, &arguments[2]));
+                    pending.push((yes, &arguments[1]));
                 }
                 KernelTermNode::MachineBinary {
                     format,
@@ -7828,9 +7795,26 @@ impl<'a> TermRewrite<'a> {
                     }
                     pending.push((value, operand));
                 }
-                KernelTermNode::IntegerToMachine { .. }
-                | KernelTermNode::BoolCast { .. }
-                | KernelTermNode::MachineObservationInput { .. }
+                KernelTermNode::IntegerToMachine { .. } => {
+                    let identity = |operand: MachineOperandView<'_>| {
+                        let (destination, integer) = operand.integer_conversion()?;
+                        Some((
+                            destination,
+                            SharedIntegerTerm::from_root(integer.clone()).id(),
+                        ))
+                    };
+                    if identity(view) != identity(MachineOperandView::Shared(shared)) {
+                        return false;
+                    }
+                }
+                KernelTermNode::BoolCast { .. } => {
+                    if view.boolean_conversion()
+                        != MachineOperandView::Shared(shared).boolean_conversion()
+                    {
+                        return false;
+                    }
+                }
+                KernelTermNode::MachineObservationInput { .. }
                 | KernelTermNode::ApplicationCount(_)
                 | KernelTermNode::WrittenMachine(_)
                 | KernelTermNode::Call { .. }
@@ -8327,6 +8311,74 @@ mod tests {
     use crate::kernel::{
         AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType,
     };
+
+    #[test]
+    fn replay_matches_conditional_conversion_sources_without_boxing_their_operands() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let guard = StoredConditionTerm::variable(Variable(1007296));
+        let integer: SharedIntegerTerm = IntegerTerm::Variable(Variable(1007297)).into();
+        let yes = KernelTerm::integer_to_machine(format, integer.root().clone()).unwrap();
+        let no = KernelTerm::bool_cast(format, guard.kernel_operand()).unwrap();
+        let choice = KernelTerm::machine_if_shared(
+            format,
+            [guard.kernel_operand(), yes.clone(), no.clone()],
+        );
+        let written_yes = OldMachineTerm::IntegerToMachine {
+            destination: format,
+            value: integer.clone(),
+        };
+        let written_no = OldMachineTerm::BoolCast {
+            to: format,
+            value: guard.clone(),
+        };
+        let word = OldMachineTerm::constant(0);
+        let mut replay = TermRewrite::for_bits_checked(&word, &word);
+        let exports = KernelTermExport::integer_export_count();
+        let mut matches = |condition, then_term, else_term| {
+            replay.matches_machine_source(
+                &OldMachineTerm::If {
+                    condition,
+                    then_term: Box::new(then_term),
+                    else_term: Box::new(else_term),
+                },
+                MachineOperandView::Shared(&choice),
+            )
+        };
+        assert!(matches(
+            guard.clone(),
+            written_yes.clone(),
+            written_no.clone()
+        ));
+        assert!(!matches(
+            guard.clone(),
+            written_no.clone(),
+            written_yes.clone()
+        ));
+        assert!(!matches(
+            StoredConditionTerm::variable(Variable(1007298)),
+            written_yes.clone(),
+            written_no.clone()
+        ));
+        assert!(!matches(
+            guard.clone(),
+            OldMachineTerm::IntegerToMachine {
+                destination: MachineIntegerType::UInt32,
+                value: integer
+            },
+            written_no
+        ));
+        assert!(!matches(
+            guard,
+            written_yes,
+            OldMachineTerm::BoolCast {
+                to: format,
+                value: StoredConditionTerm::variable(Variable(1007299))
+            }
+        ));
+        assert_eq!(KernelTermExport::integer_export_count(), exports);
+        assert!(!yes.has_cached_machine_leaf() && !no.has_cached_machine_leaf());
+    }
 
     #[test]
     fn shared_pointer_index_reconstruction_matches_native_rules() {

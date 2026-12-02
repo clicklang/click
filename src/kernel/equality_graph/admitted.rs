@@ -11,7 +11,7 @@ pub(in crate::kernel) struct InputData {
     /// Value-level pointer origins. C address comparisons never enter this graph.
     pub(in crate::kernel) pointer_address_sources: crate::persistent::PersistentMap<
         StoredConditionTerm,
-        crate::persistent::PersistentSet<OldConditionTerm>,
+        crate::persistent::PersistentSet<StoredConditionTerm>,
     >,
     pub(in crate::kernel) provenance_graph:
         crate::kernel::pointer_provenance::ValueClasses<Address>,
@@ -62,7 +62,7 @@ pub(in crate::kernel) struct InputData {
         crate::persistent::PersistentSet<StoredConditionTerm>,
     pub(in crate::kernel) address_base_aliases: crate::persistent::PersistentMap<
         Address,
-        crate::persistent::PersistentMap<Address, OldConditionTerm>,
+        crate::persistent::PersistentMap<Address, StoredConditionTerm>,
     >,
     /// Cross-block alias endpoints grouped by object. External arguments
     /// use their offset stem, since all parameters share one block; other
@@ -87,15 +87,6 @@ pub(in crate::kernel) struct InputData {
     pub(in crate::kernel) typed_pointer_read_definitions: crate::persistent::PersistentMap<
         Variable,
         crate::persistent::PersistentMap<((u32, u32), Address), (Address, ProgramPoint)>,
-    >,
-    /// The canonical oriented edges of exact int32 premises. Several
-    /// spellings can name one edge.
-    pub(in crate::kernel) int32_graph_equalities: crate::persistent::PersistentMap<
-        (
-            crate::kernel::equality_graph::MachineAtom,
-            crate::kernel::equality_graph::MachineAtom,
-        ),
-        (),
     >,
     /// Normalized same-block pointer equalities, indexed under each offset.
     pub(in crate::kernel) pointer_offset_aliases: crate::persistent::PersistentMap<

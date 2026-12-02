@@ -4,7 +4,7 @@ use super::*;
 use crate::kernel::{MachineCastSpelling, MachineUnaryOp};
 
 #[derive(Clone, Debug)]
-pub(in crate::kernel) struct ScalarStorageKey(Arc<ScalarKeyData>);
+pub(crate) struct ScalarStorageKey(Arc<ScalarKeyData>);
 #[derive(Debug)]
 struct ScalarKeyData {
     shape: ScalarShape,
@@ -483,6 +483,7 @@ impl ScalarStorageKey {
                 point,
                 address,
                 kind,
+                ..
             } => {
                 let load = root.selected_read_load().cloned().unwrap_or_else(|| {
                     let cell = address.export().expect("retained read address");

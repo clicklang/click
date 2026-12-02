@@ -103,9 +103,9 @@ fn invariant_body_evidence_requires_exact_complete_root_and_context() {
     let checks = [0, 1].map(|value| {
         LoopInvariantCheck::new(
             SpecProposition::Comparison {
-                left: SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(value))),
+                left: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(value))),
                 operator: ComparisonOperator::LessEqual,
-                right: SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(value))),
+                right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(value))),
             },
             None,
             None,
@@ -267,9 +267,9 @@ fn invariant_bundle_closure_checks_retained_evidence_and_context_locally() {
     let checks = vec![
         LoopInvariantCheck::new(
             SpecProposition::Comparison {
-                left: SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+                left: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0))),
                 operator: ComparisonOperator::LessEqual,
-                right: SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+                right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0))),
             },
             None,
             None,
@@ -352,9 +352,9 @@ fn invariant_bundle_closure_checks_retained_evidence_and_context_locally() {
         );
         let changed_checks = vec![LoopInvariantCheck::new(
             SpecProposition::Comparison {
-                left: SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(1))),
+                left: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(1))),
                 operator: ComparisonOperator::LessEqual,
-                right: SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(1))),
+                right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(1))),
             },
             None,
             None,
@@ -719,9 +719,9 @@ fn literal_constructor_field_known_work_scales_with_the_goal() {
         };
         let goal = |last| {
             Proposition::condition_is(
-                OldConditionTerm::AlgebraicEqual(
-                    Box::new(constructor(OldMachineTerm::constant(0))),
-                    Box::new(constructor(last)),
+                crate::kernel::StoredConditionTerm::algebraic_equal(
+                    &constructor(OldMachineTerm::constant(0)),
+                    &constructor(last),
                 ),
                 false,
             )

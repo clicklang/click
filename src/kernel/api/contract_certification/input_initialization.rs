@@ -162,9 +162,9 @@ mod tests {
             let (state, function, segment, range) = fixture();
             let resource = ResourceSpec::owned_memory(segment.with_uninitialized(uninitialized))
                 .with_guard(SpecProposition::Comparison {
-                    left: SpecExpression::Value(int32(0)),
+                    left: SpecExpression::value(int32(0)),
                     operator: ComparisonOperator::Equal,
-                    right: SpecExpression::Value(int32(if active { 0 } else { 1 })),
+                    right: SpecExpression::value(int32(if active { 0 } else { 1 })),
                 });
             let function = function.with_resource_summary(vec![resource], vec![]);
             let arguments = vec![ProgramExpression::Value(

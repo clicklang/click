@@ -523,12 +523,7 @@ impl super::ProofSearch<PureFactContext> {
                     AtomicConnectedFact::Condition(condition, expected)
                         if !float
                             || (expected
-                                && matches!(
-                                    condition.try_old_form(),
-                                    Some(
-                                        OldConditionTerm::Float32(_) | OldConditionTerm::Float64(_)
-                                    )
-                                )) =>
+                                && condition.operand_view().float_predicate().is_some()) =>
                     {
                         let premise = Proposition::condition_is(condition.clone(), expected);
                         if let Some(selected) = select(&premise) {
@@ -624,7 +619,7 @@ impl super::ProofSearch<PureFactContext> {
         crate::kernel::search::record_discovery("atomic_derivation_premises");
         if !exclude_exact_goal
             && let Some(premise) = context
-                .consult_address_equality_premise(proposition)
+                .consult_pointer_equality_premise(proposition)
                 .or_else(|| {
                     context
                         .proves_exact(proposition)

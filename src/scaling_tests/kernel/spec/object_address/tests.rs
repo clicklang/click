@@ -11,7 +11,7 @@ fn typed_address_evaluation_does_not_walk_ambient_locals() {
         for index in 0..count {
             state.locals.set(format!("unrelated_{index}"), int32(index));
         }
-        let expression = address(SpecExpression::Value(pointer), false);
+        let expression = address(SpecExpression::value(pointer), false);
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             evaluate_one(SpecScope::unbound(&state, None), &expression)
         });

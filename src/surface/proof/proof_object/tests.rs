@@ -11104,9 +11104,9 @@ fn close_invariants_is_a_transactional_constant_local_proof_step() {
         let root = make_root(true);
         let checks = vec![crate::kernel::LoopInvariantCheck::new(
             crate::kernel::SpecProposition::Comparison {
-                left: crate::kernel::SpecExpression::Value(int32(0)),
+                left: crate::kernel::SpecExpression::value(int32(0)),
                 operator: crate::kernel::ComparisonOperator::LessEqual,
-                right: crate::kernel::SpecExpression::Value(int32(0)),
+                right: crate::kernel::SpecExpression::value(int32(0)),
             },
             None,
             None,

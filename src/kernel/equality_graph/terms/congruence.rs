@@ -2333,7 +2333,6 @@ impl TermClasses {
             return Self::machine_comparison_kind(*format, *relation);
         }
         Some(match condition {
-            C::AlgebraicEqual(..) => ConditionKind::AlgebraicEq,
             C::AddressEqual(..) => ConditionKind::AddressEq,
             C::PointerEqual(..) => ConditionKind::PointerEq,
             C::AddressOffsetEqual(..) => ConditionKind::OffsetEq,
@@ -2441,13 +2440,9 @@ impl TermClasses {
             return Some(self.integer_comparison_node(op, operands.each_ref()));
         }
         if let Some((operator, operands)) = operand.machine_predicate() {
-            let written = super::super::graph_written_predicate_operands(operands);
-            let operands = written.as_ref().map_or(operands, |written| {
-                written
-                    .each_ref()
-                    .map(|value| crate::kernel::MachineOperandView::Old(value))
+            return super::super::with_graph_machine_operands(operands, |operands| {
+                self.machine_predicate_node(operator, operands)
             });
-            return self.machine_predicate_node(operator, operands);
         }
         if let Some(operands) = operand.written_algebraic_equality() {
             return self.algebraic_condition_node(operands);

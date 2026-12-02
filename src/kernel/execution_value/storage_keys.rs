@@ -183,6 +183,7 @@ impl ConditionStorageKey {
                         .expect("machine predicate key"),
                 ))
             }
+            _ if let Some(key) = root.value_predicate_key() => Self::new(ConditionShape::Atom(key)),
             _ => Self::native(&BooleanOperandView::Shared(root).native()),
         }
     }
@@ -477,7 +478,8 @@ pub(in crate::kernel) use algebraic::AlgebraicStorageKey;
 pub(in crate::kernel) use algebraic::for_root as algebraic_for_root;
 
 mod scalar;
-pub(in crate::kernel) use scalar::{ArgumentKey, ArrayReadStateKey, ScalarAtom, ScalarStorageKey};
+pub(crate) use scalar::ScalarStorageKey;
+pub(in crate::kernel) use scalar::{ArgumentKey, ArrayReadStateKey, ScalarAtom};
 
 thread_local! {
     // Syntax is immutable across state restores, but a fresh verification must
