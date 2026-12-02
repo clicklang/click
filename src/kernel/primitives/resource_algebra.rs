@@ -712,10 +712,14 @@ impl ResourceContextIndex {
                     && block.proven_distinct(&AddressBase::ExternalArgument)),
             );
             if new_memory_range {
-                if self.boundary_memory.identity() == self.canonical.identity()
-                    && fact.owned_quantity_term() == Some(&OldMachineTerm::constant(1))
-                {
-                    result.boundary_memory = result.canonical.clone();
+                if fact.owned_quantity_term() == Some(&OldMachineTerm::constant(1)) {
+                    result.boundary_memory =
+                        if self.boundary_memory.identity() == self.canonical.identity() {
+                            result.canonical.clone()
+                        } else {
+                            // A unit owner already has the boundary fact's exact quantity.
+                            result.boundary_memory.with_inserted(fact, hash)
+                        };
                     if prepare_footprint {
                         result.boundary_memory.prepare_footprint();
                     }
@@ -1150,10 +1154,13 @@ impl ResourceContextIndex {
                     && block.proven_distinct(&AddressBase::ExternalArgument)),
             );
             if last_memory_range {
-                if self.boundary_memory.identity() == self.canonical.identity()
-                    && fact.owned_quantity_term() == Some(&OldMachineTerm::constant(1))
-                {
-                    result.boundary_memory = result.canonical.clone();
+                if fact.owned_quantity_term() == Some(&OldMachineTerm::constant(1)) {
+                    result.boundary_memory =
+                        if self.boundary_memory.identity() == self.canonical.identity() {
+                            result.canonical.clone()
+                        } else {
+                            result.boundary_memory.without_one(fact, hash)
+                        };
                     if prepare_footprint {
                         result.boundary_memory.prepare_footprint();
                     }
