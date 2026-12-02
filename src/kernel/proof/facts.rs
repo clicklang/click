@@ -14,9 +14,9 @@ use super::{
 use crate::kernel::CompareRelation;
 use crate::kernel::assumptions::observation_comparisons::PropositionKey;
 use crate::kernel::binary_node;
+use crate::kernel::constant_u32;
 use crate::kernel::*;
 use crate::kernel::{OffsetTree, OffsetView};
-use crate::kernel::{bits32_constant, constant_u32};
 use crate::persistent::{PersistentMap, PersistentSet};
 use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
@@ -2525,10 +2525,7 @@ fn substituted_range_span(
 
     let (count, width) = match bytes.binary()? {
         (Int32, Multiply, [count, width]) => {
-            let width = width.literal()?;
-            if !matches!(width, bits32_constant!(_)) {
-                return None;
-            }
+            width.written_word32()?;
             (count, Some(width))
         }
         (Int32, Subtract, _) => (bytes, None),
@@ -2549,7 +2546,9 @@ fn substituted_range_span(
         );
         return Some(
             match width {
-                Some(width) => binary_node!(Int32, Multiply, Box::new(count), Box::new(width)),
+                Some(width) => {
+                    binary_node!(Int32, Multiply, Box::new(count), Box::new(width.literal()?))
+                }
                 None => count,
             }
             .into(),
@@ -2575,7 +2574,10 @@ fn substituted_range_span(
             Multiply,
             [
                 count,
-                KernelTermImport::for_exact_field_inputs().machine(Int32, &width),
+                match width {
+                    Shared(root) => root.with_machine_observation_type(Int32),
+                    Old(word) => KernelTermImport::for_exact_field_inputs().machine(Int32, word),
+                },
             ],
         ),
         None => count,
@@ -2985,7 +2987,9 @@ fn collect_algebraic_term_roots(term: &AlgebraicTerm, terms: &mut BTreeSet<Algeb
 fn bitvector_equality_atom_key(term: &OldMachineTerm) -> Option<BitvectorEqualityAtomKey> {
     match term {
         // A `uint32` constant is its word's `Constant` (rule K1).
-        bits32_constant!(value) => Some(BitvectorEqualityAtomKey::Constant(constant_u32(*value))),
+        literal_word if let Some(value) = &literal_word.written_word32_bits() => {
+            Some(BitvectorEqualityAtomKey::Constant(constant_u32(*value)))
+        }
         OldMachineTerm::Variable(variable) => {
             if let Some(read) = crate::kernel::registered_load_term_for_variable(variable) {
                 bitvector_equality_atom_key(&read)
@@ -3246,7 +3250,7 @@ fn collect_bitvector_atoms(term: &OldMachineTerm, atoms: &mut BTreeSet<Bitvector
         // under `p->q == r`). Follow registered addresses a bounded number
         // of levels, so the selection stays proportional to the term.
         OldMachineTerm::Variable(variable) => collect_load_address_atoms(*variable, atoms, 0),
-        OldMachineTerm::Constant { .. } => {}
+        OldMachineTerm::RetainedLiteral(_) => {}
         OldMachineTerm::IntegerToMachine { .. } => {}
     }
 }

@@ -473,10 +473,10 @@ mod tests {
             call(PureFunctionArgument::SharedMachine(
                 SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),
             )),
-            AlgebraicValue::Program(ProgramValue::Bool(OldMachineTerm::Constant {
-                format: MachineIntegerType::UInt8,
-                bits: 2,
-            })),
+            AlgebraicValue::Program(ProgramValue::Bool(OldMachineTerm::literal_word(
+                MachineIntegerType::UInt8,
+                2,
+            ))),
             AlgebraicValue::Program(ProgramValue::Float32(OldMachineTerm::uint32_constant(
                 0x7fc00123,
             ))),

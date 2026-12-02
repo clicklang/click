@@ -333,7 +333,7 @@ fn machine_arithmetic(
     }
     // A negative literal prints with a unary minus. Specification parsing
     // reads that as Integer arithmetic, so retain its machine type explicitly.
-    if matches!(inner.machine_word(crate::kernel::MachineIntegerType::Int64).and_then(|word| word.literal()), Some(crate::kernel::int64_constant!(bits)) if crate::kernel::constant_i64(bits) < 0)
+    if matches!(inner.machine_word(crate::kernel::MachineIntegerType::Int64).and_then(|word| word.written_literal_bits()), Some((crate::kernel::MachineIntegerType::Int64, bits)) if crate::kernel::constant_i64(bits) < 0)
     {
         return Some("int64");
     }

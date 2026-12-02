@@ -4,7 +4,7 @@ use crate::kernel::binary_node;
 use crate::kernel::unary_term;
 use crate::kernel::{CompareRelation, SharedAddress, SharedAddressOffset, WrittenPointerEquality};
 use crate::kernel::{MachineCastSpelling, cast_term};
-use crate::kernel::{bits32_constant, int64_constant, native_constant, uint64_constant};
+
 use num_traits::ToPrimitive;
 
 /// One variable substitution, bitvector or pointer, as the structural walks
@@ -4205,7 +4205,8 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
 fn collect_bitvector_bound_variables(term: &OldMachineTerm, variables: &mut BTreeSet<Variable>) {
     match term {
         OldMachineTerm::SharedLeaf(_) => {}
-        bits32_constant!(_) | OldMachineTerm::Variable(_) => {}
+        OldMachineTerm::RetainedLiteral(_) => {}
+        OldMachineTerm::Variable(_) => {}
         crate::kernel::binary_bitvector32_term!(left, right) => {
             collect_bitvector_bound_variables(left, variables);
             collect_bitvector_bound_variables(right, variables);
@@ -4278,7 +4279,7 @@ fn collect_bitvector_bound_variables(term: &OldMachineTerm, variables: &mut BTre
         OldMachineTerm::IntegerToMachine { value, .. } => {
             collect_integer_bound_variables(value, variables);
         }
-        int64_constant!(_) | uint64_constant!(_) | native_constant!(_, _) => {}
+
         cast_term!(Int64From32, value)
         | OldMachineTerm::Cast {
             spelling: MachineCastSpelling::Generic,
@@ -6911,7 +6912,7 @@ fn substitute_written_bits(
     let to = substitution.operand();
     match term {
         OldMachineTerm::SharedLeaf(_) => term.clone(),
-        OldMachineTerm::Constant { .. } => term.clone(),
+        OldMachineTerm::RetainedLiteral(_) => term.clone(),
         OldMachineTerm::Variable(variable) if *variable == from => substitution.written().clone(),
         OldMachineTerm::Variable(variable) => {
             // A load variable can represent a load whose address mentions

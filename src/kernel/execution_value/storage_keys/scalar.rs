@@ -203,13 +203,19 @@ impl ArgumentKey {
     }
 }
 impl ScalarStorageKey {
+    fn written_call_shape(name: &str, slots: &[WrittenWordSlot]) -> ScalarShape {
+        ScalarShape::Application(
+            name.to_owned(),
+            slots.iter().map(Self::for_written_slot).collect(),
+        )
+    }
+
     fn for_written_slot(slot: &WrittenWordSlot) -> Self {
         match slot {
-            WrittenWordSlot::Literal(root, _) => Self::written_leaf(
-                crate::kernel::MachineOperandView::Shared(root)
-                    .written_leaf()
-                    .expect("literal slot"),
-            ),
+            WrittenWordSlot::Call(call) => {
+                let (name, slots) = call.parts();
+                Self::new(Self::written_call_shape(name, slots))
+            }
             WrittenWordSlot::SharedLeaf(leaf, _) => Self::written_leaf(leaf.written()),
             WrittenWordSlot::Count(application, _) => {
                 Self::from_atom(ScalarAtom::ApplicationCount(application.identity()))
@@ -400,17 +406,14 @@ impl ScalarStorageKey {
                     pending.push(Task::Call(name, arguments.len()));
                     pending.extend(arguments.iter().rev().map(Task::Argument));
                 }
-                Task::Term(OldMachineTerm::Constant { format, bits }) => {
-                    values.push(Self::new(ScalarShape::Atom(ScalarAtom::Constant(
-                        *format, *bits,
-                    ))));
-                }
                 Task::Term(OldMachineTerm::Variable(variable)) => {
                     values.push(Self::new(ScalarShape::Atom(ScalarAtom::Variable(
                         *variable,
                     ))));
                 }
-                Task::Term(OldMachineTerm::SharedLeaf(leaf)) => {
+                Task::Term(
+                    OldMachineTerm::SharedLeaf(leaf) | OldMachineTerm::RetainedLiteral(leaf),
+                ) => {
                     values.push(Self::written_leaf(leaf.written()));
                 }
                 Task::Term(OldMachineTerm::MemoryLoad(_, cell, kind)) => {
@@ -648,10 +651,7 @@ impl ScalarStorageKey {
                 return Self::for_written_slot(slot);
             }
             node if let Some((name, slots)) = node.written_word_slots() => {
-                ScalarShape::Application(
-                    name.to_owned(),
-                    slots.iter().map(Self::for_written_slot).collect(),
-                )
+                Self::written_call_shape(name, slots)
             }
             KernelTermNode::ImportedScalar(input) => return Self::native(input.value()),
             _ => {

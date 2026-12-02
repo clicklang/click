@@ -3,7 +3,7 @@ use crate::kernel::binary_node;
 use crate::kernel::binary_term;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
-use crate::kernel::{bits32_constant, constant_i64, constant_u32, int32_constant, int64_constant};
+use crate::kernel::{constant_i64, constant_u32};
 
 impl ProgramParameter {
     pub fn new(name: impl Into<BindingName>, program_type: ProgramType) -> Self {
@@ -2655,7 +2655,7 @@ impl MemoryRange {
 
     /// Wide bounds read signed inputs by sign extension. Two constants that
     /// fit an int32 stay narrow unless both were written as uint64.
-    pub(in crate::kernel) fn from_retained_address_bounds(
+    pub(crate) fn from_retained_address_bounds(
         base: Address,
         start: crate::kernel::ExecutionValue,
         end: crate::kernel::ExecutionValue,
@@ -3020,7 +3020,7 @@ impl MemoryRange {
     }
 
     /// Keep the existing native count spelling while retaining shared bounds.
-    pub(in crate::kernel) fn loadable_byte_count(&self) -> StoredMachineTerm {
+    pub(crate) fn loadable_byte_count(&self) -> StoredMachineTerm {
         let wide = self.kind == RangeIndexKind::UInt64;
         let format = self.kind.machine_format();
         let (start, end) = self.retained_bounds();
@@ -3460,10 +3460,13 @@ pub(crate) fn memory_range_byte_count(
 
 fn canonical_subtract(left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
     match (&left, &right) {
-        (bits32_constant!(left), bits32_constant!(right)) => {
+        (left_word, right_word)
+            if let Some(left) = &left_word.written_word32_bits()
+                && let Some(right) = &right_word.written_word32_bits() =>
+        {
             OldMachineTerm::constant(constant_u32(*left).wrapping_sub(constant_u32(*right)))
         }
-        (_, bits32_constant!(0)) => left,
+        (_, literal_word) if let Some(0) = literal_word.written_word32_bits() => left,
         _ if left == right => OldMachineTerm::constant(0),
         (
             binary_term!(Int32, Add, left_base, left_addend),
@@ -3477,12 +3480,28 @@ fn canonical_subtract(left: OldMachineTerm, right: OldMachineTerm) -> OldMachine
 
 fn canonical_multiply(left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
     match (&left, &right) {
-        (bits32_constant!(left), bits32_constant!(right)) => {
+        (left_word, right_word)
+            if let Some(left) = &left_word.written_word32_bits()
+                && let Some(right) = &right_word.written_word32_bits() =>
+        {
             OldMachineTerm::constant(constant_u32(*left).wrapping_mul(constant_u32(*right)))
         }
-        (_, bits32_constant!(1)) => left,
-        (int32_constant!(1), _) => right,
-        (_, bits32_constant!(0)) | (int32_constant!(0), _) => OldMachineTerm::constant(0),
+        (_, literal_word) if let Some(1) = literal_word.written_word32_bits() => left,
+        (literal_word, _)
+            if let Some((crate::kernel::MachineIntegerType::Int32, 1)) =
+                literal_word.written_literal_bits() =>
+        {
+            right
+        }
+        (_, literal_word) if let Some(0) = literal_word.written_word32_bits() => {
+            OldMachineTerm::constant(0)
+        }
+        (literal_word, _)
+            if let Some((crate::kernel::MachineIntegerType::Int32, 0)) =
+                literal_word.written_literal_bits() =>
+        {
+            OldMachineTerm::constant(0)
+        }
         _ => binary_node!(Int32, Multiply, Box::new(left), Box::new(right)),
     }
 }
@@ -3623,7 +3642,16 @@ pub(crate) fn scaled_span_element_width(bytes: &OldMachineTerm) -> Option<u32> {
         return None;
     };
     match (left.as_ref(), right.as_ref()) {
-        (bits32_constant!(width), _) | (_, bits32_constant!(width)) if constant_u32(*width) > 0 => {
+        (literal_word, _)
+            if let Some(width) = &literal_word.written_word32_bits()
+                && constant_u32(*width) > 0 =>
+        {
+            Some(constant_u32(*width))
+        }
+        (_, literal_word)
+            if let Some(width) = &literal_word.written_word32_bits()
+                && constant_u32(*width) > 0 =>
+        {
             Some(constant_u32(*width))
         }
         _ => None,

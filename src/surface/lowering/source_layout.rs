@@ -585,6 +585,38 @@ fn finish_loop_phase_regions(data: &mut SourceExecutionLayoutData) {
 }
 
 impl SourceExecutionLayout {
+    /// A refusal's note for a `call(function, j)` that names none of
+    /// `regions` when some of them call an instance of `function` at type
+    /// arguments, `Box::drop<box_fields::Cell>` for `Box::drop`: those
+    /// instances, which a selector names with their type arguments. Empty
+    /// otherwise. It runs only on the refusal path.
+    fn generic_call_instances<'r>(
+        &self,
+        regions: impl IntoIterator<Item = &'r usize>,
+        function: &str,
+    ) -> String {
+        let instances = regions
+            .into_iter()
+            .filter_map(|region| self.data.call_targets.get(region))
+            .filter(|target| {
+                target.as_str() != function
+                    && crate::languages::rust::names::split_type_arguments(target).0 == function
+            })
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>();
+        let Some(first) = instances.first() else {
+            return String::new();
+        };
+        let listed = instances
+            .iter()
+            .map(|instance| format!("`{instance}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "; it calls {listed}: a generic function's call is named with its type arguments, `call({first}, 0)`"
+        )
+    }
+
     pub(in crate::surface) fn is_hidden_loop_test(&self, region: usize) -> bool {
         self.data.hidden_loop_tests.contains_key(&region)
     }
@@ -2184,8 +2216,9 @@ impl SourceExecutionLayout {
                     let calls = named.regions(None, function);
                     return calls.get(*index).copied().ok_or_else(|| {
                         format!(
-                            "this function calls `{function}` {} time(s), so it has no `call({function}, {index})`",
-                            calls.len()
+                            "this function calls `{function}` {} time(s), so it has no `call({function}, {index})`{}",
+                            calls.len(),
+                            self.generic_call_instances(named.all(None), function)
                         )
                     });
                 }
@@ -2196,8 +2229,9 @@ impl SourceExecutionLayout {
                     .collect::<Vec<_>>();
                 return calls.get(*index).map(|region| **region).ok_or_else(|| {
                     format!(
-                        "this function calls `{function}` {} time(s), so it has no `call({function}, {index})`",
-                        calls.len()
+                        "this function calls `{function}` {} time(s), so it has no `call({function}, {index})`{}",
+                        calls.len(),
+                        self.generic_call_instances(&data.calls, function)
                     )
                 });
             }
@@ -2300,9 +2334,10 @@ impl SourceExecutionLayout {
                         let calls = named.regions(Some(&path), function);
                         return calls.get(*index).copied().ok_or_else(|| {
                             format!(
-                                "`{}` calls `{function}` {} time(s), so it has no `call({function}, {index})`",
+                                "`{}` calls `{function}` {} time(s), so it has no `call({function}, {index})`{}",
                                 describe(&path),
-                                calls.len()
+                                calls.len(),
+                                self.generic_call_instances(named.all(Some(&path)), function)
                             )
                         });
                     }
@@ -2312,9 +2347,10 @@ impl SourceExecutionLayout {
                         .collect::<Vec<_>>();
                     return calls.get(*index).map(|region| **region).ok_or_else(|| {
                         format!(
-                            "`{}` calls `{function}` {} time(s), so it has no `call({function}, {index})`",
+                            "`{}` calls `{function}` {} time(s), so it has no `call({function}, {index})`{}",
                             describe(&path),
-                            calls.len()
+                            calls.len(),
+                            self.generic_call_instances(own(&path), function)
                         )
                     });
                 }
@@ -3322,6 +3358,47 @@ mod source_execution_layout_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_generic_function_path_lists_the_instances_its_refusal_could_name() {
+        use crate::languages::rust::names;
+        use crate::surface::{ProgramPointKind, SourcePathStep::*};
+        let function = syntax::parse_function("void f(int32 x) { g(x); h(x); }").unwrap();
+        let mut layout = SourceExecutionLayout::for_function(&function).unwrap();
+        // The importer's names: `Box::drop<box_fields::Cell>` for `g`, and
+        // `Box::drop` called at no type arguments for no call.
+        let generic = names::qualified_name(["Box", "drop"]);
+        let mut instance = generic.clone();
+        names::push_type_argument(
+            &mut instance,
+            &names::qualified_name(["box_fields", "Cell"]),
+        );
+        let data = std::sync::Arc::get_mut(&mut layout.data).expect("a new layout is unshared");
+        let mut targets = data.call_targets.values_mut();
+        *targets.next().unwrap() = instance.clone();
+        *targets.next().unwrap() = names::qualified_name(["Box", "new"]);
+        let entry = ProgramPointKind::Entry;
+        let hint = format!(
+            "; it calls `{instance}`: a generic function's call is named with its type arguments, `call({instance}, 0)`"
+        );
+        for steps in [
+            vec![Call(generic.clone(), 0)],
+            vec![Statement(0), Call(generic.clone(), 0)],
+        ] {
+            let refusal = layout.source_path_region(&steps, entry).unwrap_err();
+            assert!(refusal.ends_with(&hint), "{refusal}");
+        }
+        // A call the statement does not make is refused with no list.
+        let refusal = layout
+            .source_path_region(&[Statement(1), Call(generic, 0)], entry)
+            .unwrap_err();
+        assert!(!refusal.contains("it calls"), "{refusal}");
+        assert!(
+            layout
+                .source_path_region(&[Call(instance, 0)], entry)
+                .is_ok()
+        );
     }
 
     #[test]

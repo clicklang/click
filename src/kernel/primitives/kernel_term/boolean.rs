@@ -980,8 +980,9 @@ impl KernelTerm {
     pub(crate) fn written_machine_atom(&self) -> Option<OldMachineTerm> {
         match self.node() {
             KernelTermNode::Variable(variable) => Some(OldMachineTerm::Variable(*variable)),
-            KernelTermNode::MachineLiteral(value) => Some(value.old_term()),
-            KernelTermNode::ThreadHandle(_) => self.retained_machine_leaf(),
+            KernelTermNode::MachineLiteral(_) | KernelTermNode::ThreadHandle(_) => {
+                self.retained_machine_leaf()
+            }
             _ => None,
         }
     }

@@ -3462,13 +3462,8 @@ mod tests {
             trace_facts: true,
         };
         let ty = MachineIntegerType::UInt128;
-        let wide = KernelTermImport::default().machine(
-            ty,
-            &OldMachineTerm::Constant {
-                format: ty,
-                bits: u128::MAX,
-            },
-        );
+        let wide =
+            KernelTermImport::default().machine(ty, &OldMachineTerm::literal_word(ty, u128::MAX));
         let var = KernelTerm::variable(KernelType::Program(ty.program_type()), variable);
         let before = KernelTermExport::machine_export_count();
         for (carrier, root, expected) in [

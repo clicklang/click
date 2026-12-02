@@ -4,7 +4,6 @@ use super::*;
 use crate::kernel::OldMachineTerm;
 use crate::kernel::assumptions::record_implicit_consulted_premises;
 use crate::kernel::{MachineCastSpelling as Cast, MachineOperandView as V, PureFactContext};
-use crate::kernel::{constant_i64, constant_u64, int64_constant, uint64_constant};
 use std::collections::{BTreeMap, BTreeSet};
 
 // Completed misses are stable only within the fact context and logical-read
@@ -67,9 +66,10 @@ impl EqualityGraph {
                 return None;
             }
             crate::instrumentation::record_deterministic_work(1);
-            let mut value = match term.literal() {
-                Some(uint64_constant!(value)) => Some(constant_u64(value)),
-                Some(int64_constant!(value)) => Some(constant_i64(value) as u64),
+            let mut value = match term.written_literal_bits() {
+                Some((MachineIntegerType::Int64 | MachineIntegerType::UInt64, bits)) => {
+                    Some(bits as u64)
+                }
                 _ => None,
             };
             if let Some((format, op, [left, right])) = term.binary()

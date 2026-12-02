@@ -4,7 +4,7 @@ use super::resource_tracker::cell_source::*;
 use crate::kernel::{BitvectorUnaryOp, MachineCastSpelling, cast_term};
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{ExecutionFactSource, ExecutionValue};
-use crate::kernel::{bits32_constant, int64_constant, native_constant, uint64_constant};
+
 use std::collections::BTreeSet;
 
 /// Results retained from the actual selected read query, never reconstructed
@@ -4819,11 +4819,7 @@ pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> boo
         match node {
             Node::Term(term, depth) => match term {
                 OldMachineTerm::SharedLeaf(_) => {}
-                bits32_constant!(_)
-                | OldMachineTerm::Variable(_)
-                | int64_constant!(_)
-                | uint64_constant!(_)
-                | native_constant!(_, _) => {}
+                OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {}
                 OldMachineTerm::MemoryLoad(_, pointer, _) => {
                     pending.push(Node::Offset(&pointer.offset, depth + 1));
                 }
@@ -5467,11 +5463,9 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
                 }
                 match term {
                     OldMachineTerm::SharedLeaf(_) => results.push(term.clone()),
-                    bits32_constant!(_)
-                    | OldMachineTerm::Variable(_)
-                    | int64_constant!(_)
-                    | uint64_constant!(_)
-                    | native_constant!(_, _) => results.push(term.clone()),
+                    OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {
+                        results.push(term.clone())
+                    }
                     OldMachineTerm::IntegerAddress(_, _) => results.push(term.clone()),
                     OldMachineTerm::If {
                         condition,
@@ -6298,7 +6292,7 @@ fn collect_operand_read_points(
 fn collect_bitvector_read_points(term: &OldMachineTerm, points: &mut Vec<ProgramPoint>) {
     match term {
         OldMachineTerm::SharedLeaf(_) => {}
-        OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_) => {}
+        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {}
         OldMachineTerm::IntegerAddress(_, _) => {}
         OldMachineTerm::MemoryLoad(point, _, _) => {
             if !points.contains(point) {
@@ -6703,7 +6697,7 @@ fn transport_framed_atomic_bitvector(
     }
     Some(match term {
         OldMachineTerm::SharedLeaf(_) => term.clone(),
-        OldMachineTerm::Constant { .. } => term.clone(),
+        OldMachineTerm::RetainedLiteral(_) => term.clone(),
         OldMachineTerm::IntegerAddress(_, _) => term.clone(),
         OldMachineTerm::Variable(variable) => {
             // A load variable transports as the load it represents:
@@ -6963,7 +6957,7 @@ fn normalize_exact_memory_loads_in_bitvector_iterative(
                         value,
                     ),
 
-                    OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_) => {
+                    OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {
                         results.push(term)
                     }
                     OldMachineTerm::Binary {

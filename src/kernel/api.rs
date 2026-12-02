@@ -16,13 +16,11 @@ pub(super) use super::resource_tracker::cell_source::*;
 use crate::kernel::ResourceDescription;
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
+use crate::kernel::constant_u32;
 use crate::kernel::proof::PropositionSource;
 use crate::kernel::{CompareRelation, OverflowOperation};
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{OffsetTree, OffsetView};
-use crate::kernel::{
-    bits32_constant, constant_u32, int64_constant, native_constant, uint64_constant,
-};
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -301,7 +299,7 @@ pub fn uint32(bits: impl Into<OldMachineTerm>) -> ProgramValue {
 /// zero-extended for `uint64`, so the value's term has the value's width.
 pub fn int64(bits: impl Into<OldMachineTerm>) -> ProgramValue {
     ProgramValue::Int64(match bits.into() {
-        bits32_constant!(bits) => {
+        literal_word if let Some(bits) = literal_word.written_word32_bits() => {
             OldMachineTerm::int64_constant(i64::from(constant_u32(bits) as i32))
         }
         term => term,
@@ -310,7 +308,9 @@ pub fn int64(bits: impl Into<OldMachineTerm>) -> ProgramValue {
 
 pub fn uint64(bits: impl Into<OldMachineTerm>) -> ProgramValue {
     ProgramValue::UInt64(match bits.into() {
-        bits32_constant!(bits) => OldMachineTerm::uint64_constant(u64::from(constant_u32(bits))),
+        literal_word if let Some(bits) = literal_word.written_word32_bits() => {
+            OldMachineTerm::uint64_constant(u64::from(constant_u32(bits)))
+        }
         term => term,
     })
 }
@@ -8519,13 +8519,10 @@ fn rewrite_int32_term_by_exact_equality(
         OldMachineTerm::ClickFunctionApplication { .. }
         | OldMachineTerm::PureApplicationCount(_)
         | OldMachineTerm::AlgebraicMatch { .. } => term.clone(),
-        bits32_constant!(_)
+        OldMachineTerm::RetainedLiteral(_)
         | OldMachineTerm::Variable(_)
         | OldMachineTerm::MemoryLoad(_, _, _)
         | OldMachineTerm::IntegerAddress(_, _)
-        | int64_constant!(_)
-        | uint64_constant!(_)
-        | native_constant!(_, _)
         | cast_term!(Int64From32, _)
         | cast_term!(Int64FromUInt32, _)
         | cast_term!(UInt64From32, _)

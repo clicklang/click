@@ -5,8 +5,8 @@
 //! and its conversion back is its own node, which the cross-format relations
 //! (R-dist with R-comp) meet with the native node.
 use super::*;
+use crate::kernel::constant_u32;
 use crate::kernel::{MachineBinaryOp, MachineUnaryOp};
-use crate::kernel::{constant_u32, int32_constant};
 
 /// Whether `format` is an 8- or 16-bit format.
 pub(in crate::kernel) fn is_narrow_format(format: MachineIntegerType) -> bool {
@@ -35,7 +35,10 @@ pub(in crate::kernel) fn narrow_operand(
             (MachineIntegerType::from_program_type(value.program_type()) == Some(format))
                 .then(|| term.clone())
         }
-        ProgramValue::Int32(int32_constant!(bits)) => {
+        ProgramValue::Int32(literal_word)
+            if let Some((crate::kernel::MachineIntegerType::Int32, bits)) =
+                &literal_word.written_literal_bits() =>
+        {
             let value = num_bigint::BigInt::from(constant_u32(*bits) as i32);
             let (low, high) = format.format().bounds();
             (value >= low && value <= high)

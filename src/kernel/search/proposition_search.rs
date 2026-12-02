@@ -25,10 +25,10 @@
 //! route or emits the proposition as an obligation.
 
 use super::SearchPermission;
+use crate::kernel::constant_u64;
 use crate::kernel::planning_api::*;
 use crate::kernel::*;
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::kernel::{constant_u64, uint64_constant};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
@@ -2584,7 +2584,10 @@ fn reduce_solve_atomic_premises(
                     },
                     OldMachineTerm::Variable(upper),
                 ) => match (base.as_ref(), amount.as_ref()) {
-                    (OldMachineTerm::Variable(base), uint64_constant!(amount)) => {
+                    (OldMachineTerm::Variable(base), literal_word)
+                        if let Some((crate::kernel::MachineIntegerType::UInt64, amount)) =
+                            &literal_word.written_literal_bits() =>
+                    {
                         Some(AtomicReductionQuery::UnsignedSubtractionLessThan(
                             *base,
                             constant_u64(*amount),

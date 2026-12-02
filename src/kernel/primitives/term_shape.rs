@@ -70,7 +70,7 @@ impl OldMachineTerm {
             } => Some((BitvectorBinaryOp::Machine(*format, *op), left, right)),
             Self::FloatArithmetic(operation) => operation.binary_spelling(),
 
-            OldMachineTerm::Constant { .. }
+            OldMachineTerm::RetainedLiteral(_)
             | Self::Variable(_)
             | Self::If { .. }
             | Self::RangeFold { .. }
@@ -112,7 +112,7 @@ impl OldMachineTerm {
             )),
             Self::FloatArithmetic(operation) => operation.unary_spelling(),
 
-            OldMachineTerm::Constant { .. }
+            OldMachineTerm::RetainedLiteral(_)
             | Self::Variable(_)
             | Self::If { .. }
             | Self::RangeFold { .. }

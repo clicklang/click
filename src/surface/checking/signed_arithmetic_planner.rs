@@ -8,6 +8,7 @@
 use crate::kernel::MachineIntegerType;
 use crate::kernel::OverflowOperation;
 use crate::kernel::binary_node;
+use crate::kernel::constant_u32;
 use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
 use crate::kernel::proof::signed_arithmetic::{
     SignedArithmeticAtom, SignedArithmeticCarrier, SignedArithmeticClaim,
@@ -17,7 +18,6 @@ use crate::kernel::proof::signed_arithmetic::{
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{OldMachineTerm, Proposition, StoredConditionTerm};
 use crate::kernel::{binary_term, unary_term};
-use crate::kernel::{bits32_constant, constant_u32};
 use num_bigint::BigInt;
 use num_traits::{One, ToPrimitive, Zero};
 use std::collections::{BTreeMap, HashMap};
@@ -402,7 +402,7 @@ fn decomposed_affine_difference(
     while let Some((term, coefficient)) = pending.pop() {
         charge_work(coefficient.bits() as usize + 1)?;
         match term {
-            bits32_constant!(value) => {
+            literal_word if let Some(value) = &literal_word.written_word32_bits() => {
                 let value = BigInt::from(constant_u32(*value) as i32);
                 charge_bigint_binary_work(&coefficient, &value)?;
                 let product = &coefficient * &value;
@@ -2027,7 +2027,8 @@ impl<'a> Planner<'a> {
         let mut pending = vec![term];
         while let Some(term) = pending.pop() {
             match term {
-                OldMachineTerm::Variable(_) | bits32_constant!(_) => {}
+                literal_word if literal_word.written_word32_bits().is_some() => {}
+                OldMachineTerm::Variable(_) => {}
                 OldMachineTerm::MemoryLoad(..)
                     if SignedArithmeticAtom::from_term(term).is_some() => {}
                 cast_term!(UInt32From64, _) if SignedArithmeticAtom::from_term(term).is_some() => {}
@@ -2071,7 +2072,9 @@ impl<'a> Planner<'a> {
             charge_work(1)?;
             match task {
                 Task::Visit(term, allow_direct) => match term {
-                    bits32_constant!(_) => results.push(self.interval_atom(term)?),
+                    literal_word if literal_word.written_word32_bits().is_some() => {
+                        results.push(self.interval_atom(term)?)
+                    }
                     binary_term!(Int32, Add, left, right)
                     | binary_term!(Int32, Subtract, left, right)
                     | binary_term!(Int32, Multiply, left, right) => {

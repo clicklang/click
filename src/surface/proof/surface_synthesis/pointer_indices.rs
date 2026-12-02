@@ -110,7 +110,7 @@ pub(super) fn load_free(root: V<'_>) -> bool {
                 },
                 V::Old(term) => match term {
                     OldMachineTerm::SharedLeaf(_)
-                    | OldMachineTerm::Constant { .. }
+                    | OldMachineTerm::RetainedLiteral(_)
                     | OldMachineTerm::Variable(_) => {}
                     OldMachineTerm::IntegerAddress(pointer, _) => pending.extend(
                         pointer

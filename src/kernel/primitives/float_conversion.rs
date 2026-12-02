@@ -310,9 +310,7 @@ pub(crate) fn numeric_float_conversion_types(name: &str) -> Option<(ProgramType,
 /// Rebuilders already visit children: do not scan a symbolic subtree here.
 fn constant_conversion(name: &str, operand: &OldMachineTerm) -> Option<OldMachineTerm> {
     crate::instrumentation::record_deterministic_work(1);
-    if !matches!(operand, OldMachineTerm::Constant { .. })
-        || name.len() > "c_float64_to_float64".len()
-    {
+    if !operand.written_literal_bits().is_some() || name.len() > "c_float64_to_float64".len() {
         return None;
     }
     let (source, target) = numeric_float_conversion_types(name)?;
@@ -326,7 +324,7 @@ pub(in crate::kernel) fn fold_numeric_conversion(
     target: ProgramType,
     operand: &OldMachineTerm,
 ) -> Option<OldMachineTerm> {
-    if !matches!(operand, OldMachineTerm::Constant { .. }) {
+    if !operand.written_literal_bits().is_some() {
         return None;
     }
     match (source, target) {

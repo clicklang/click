@@ -8,10 +8,7 @@ use crate::kernel::{CheckedPopulationAuthorityExchange, ExecutionValue};
 use crate::kernel::{CompareRelation, OverflowOperation};
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{binary_term, unary_term};
-use crate::kernel::{
-    constant_i64, constant_u32, constant_u64, int32_constant, int64_constant, native_constant,
-    uint32_constant, uint64_constant,
-};
+use crate::kernel::{constant_i64, constant_u32, constant_u64};
 use std::fmt::Write;
 
 fn memory_havoc_write_set_identity(mutable_ranges: &[MemoryRange]) -> String {
@@ -353,7 +350,10 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                 crate::instrumentation::record_deterministic_work(1);
                 match term {
                     OldMachineTerm::SharedLeaf(leaf) => {
-                        let _ = write!(identity, "thread-handle:{:?};", leaf.thread_id());
+                        let id = MachineOperandView::Shared(leaf.root())
+                            .thread_handle()
+                            .expect("thread handle");
+                        let _ = write!(identity, "thread-handle:{id:?};");
                     }
                     OldMachineTerm::PureApplicationCount(application) => {
                         let _ = write!(identity, "tpcount{};", application.id());
@@ -369,21 +369,21 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         tasks.push(HavocIdentityTask::Bitvector(value.as_ref().clone()));
                     }
 
-                    native_constant!(format, bits) => {
-                        let _ = write!(identity, "twc{:?}:{:032x};", format.format(), bits);
-                    }
-
-                    int32_constant!(value) => {
-                        let _ = write!(identity, "tc{value};", value = constant_u32(value));
-                    }
-                    uint32_constant!(value) => {
-                        let _ = write!(identity, "tuc{value};", value = constant_u32(value));
-                    }
-                    int64_constant!(value) => {
-                        let _ = write!(identity, "ti64c{value};", value = constant_i64(value));
-                    }
-                    uint64_constant!(value) => {
-                        let _ = write!(identity, "tu64c{value};", value = constant_u64(value));
+                    OldMachineTerm::RetainedLiteral(leaf) => {
+                        use crate::kernel::MachineIntegerType as M;
+                        let crate::kernel::WrittenMachineLeaf::Literal(format, bits) =
+                            leaf.written()
+                        else {
+                            unreachable!("retained literal")
+                        };
+                        match format {
+                            M::Int32 => write!(identity, "tc{};", constant_u32(bits)),
+                            M::UInt32 => write!(identity, "tuc{};", constant_u32(bits)),
+                            M::Int64 => write!(identity, "ti64c{};", constant_i64(bits)),
+                            M::UInt64 => write!(identity, "tu64c{};", constant_u64(bits)),
+                            _ => write!(identity, "twc{:?}:{bits:032x};", format.format()),
+                        }
+                        .expect("writing to a String");
                     }
                     OldMachineTerm::Variable(variable) => {
                         if !push_registered_load(

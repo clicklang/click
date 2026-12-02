@@ -312,6 +312,8 @@ impl Hash for KernelApplicationCount {
 pub struct KernelImportedScalar {
     carrier: ProgramType,
     source: ImportedScalarSource,
+    /// Prepared before interning so hashing an observed word never opens its producer.
+    machine_key: Option<crate::kernel::execution_value::storage_keys::ScalarStorageKey>,
 }
 
 #[derive(Clone, Debug)]
@@ -371,6 +373,11 @@ impl PartialEq for KernelImportedScalar {
         if self.carrier != other.carrier {
             return false;
         }
+        match (&self.machine_key, &other.machine_key) {
+            (Some(left), Some(right)) => return left == right,
+            (None, None) => {}
+            _ => return false,
+        }
         match (&self.source, &other.source) {
             (ImportedScalarSource::Exact(a), ImportedScalarSource::Exact(b)) => Arc::ptr_eq(a, b),
             (
@@ -393,6 +400,10 @@ impl Hash for KernelImportedScalar {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.carrier.hash(state);
         self.is_exact().hash(state);
+        if let Some(key) = &self.machine_key {
+            key.hash(state);
+            return;
+        }
         match &self.source {
             ImportedScalarSource::Exact(value) => Arc::as_ptr(value).hash(state),
             ImportedScalarSource::Call {
@@ -1141,7 +1152,10 @@ impl KernelTerm {
     /// Reuse the existing root-owned compatibility slot; cloning or retaining
     /// the stored value never requests this reading.
     pub(crate) fn program_value_native_compat(&self) -> Option<&ProgramValue> {
-        if matches!(self.node(), KernelTermNode::ThreadHandle(_)) {
+        if matches!(
+            self.node(),
+            KernelTermNode::ThreadHandle(_) | KernelTermNode::MachineLiteral(_)
+        ) {
             // An output word retains this root. Its owner provides the cache.
             return None;
         }
@@ -1901,6 +1915,7 @@ impl KernelTerm {
         let node = if let Some((carrier, _)) = KernelImportedScalar::call_input(&slot) {
             KernelTermNode::ImportedScalar(KernelImportedScalar {
                 carrier,
+                machine_key: None,
                 source: ImportedScalarSource::Call {
                     argument: slot,
                     observed: false,
@@ -1917,6 +1932,7 @@ impl KernelTerm {
             KernelType::Program(ty),
             KernelTermNode::ImportedScalar(KernelImportedScalar {
                 carrier: ty,
+                machine_key: None,
                 source: ImportedScalarSource::Exact(Arc::new(WrittenWordInput::new(value.clone()))),
             }),
         )
@@ -1938,6 +1954,8 @@ impl KernelTerm {
             self.ty().clone(),
             KernelTermNode::ImportedScalar(KernelImportedScalar {
                 carrier: input.carrier,
+                machine_key: MachineIntegerType::from_program_type(input.carrier)
+                    .map(|_| self.scalar_storage_key()),
                 source,
             }),
         )
@@ -2074,10 +2092,11 @@ impl KernelTermImport {
                 ProgramValue::Float32(bits) => self.float(KernelFloatType::Float32, bits),
                 ProgramValue::Float64(bits) => self.float(KernelFloatType::Float64, bits),
                 ProgramValue::Bool(word) => match word {
-                    OldMachineTerm::Constant {
-                        format: MachineIntegerType::UInt8,
-                        bits,
-                    } if *bits <= 1 => KernelTerm::boolean_literal(*bits != 0),
+                    word if let Some((MachineIntegerType::UInt8, bits @ 0..=1)) =
+                        word.written_literal_bits() =>
+                    {
+                        KernelTerm::boolean_literal(bits != 0)
+                    }
                     OldMachineTerm::Variable(variable) => {
                         KernelTerm::variable(KernelType::Program(ProgramType::Bool), *variable)
                     }
@@ -2237,6 +2256,33 @@ mod tests {
             cold
         };
         assert_eq!(export(), export());
+    }
+
+    #[test]
+    fn exporting_a_stored_literal_lends_its_root_without_retaining_it_forever() {
+        let bits = (1_u128 << 127) | 0xc3b9_004e_78a1;
+        let format = MachineIntegerType::UInt128;
+        let root = KernelTerm::machine_word(format, bits)
+            .with_machine_observation_type(MachineIntegerType::Int128);
+        let weak = root.downgrade();
+        let borrowed = MachineOperandView::Shared(&root).literal().unwrap();
+        let MachineOperandView::Shared(borrowed_root) = MachineOperandView::from(&borrowed) else {
+            panic!("literal compatibility input lost its producer")
+        };
+        assert_eq!(borrowed_root, &root);
+        drop(borrowed);
+        let stored = StoredMachineTerm::from_root(root.clone()).unwrap();
+        let output = stored.old_form();
+        assert_eq!(output.written_literal_bits(), Some((format, bits)));
+        assert_eq!(
+            KernelTermImport::default().machine(MachineIntegerType::Int128, output),
+            root
+        );
+        assert!(!root.has_cached_native_argument());
+        drop(root);
+        assert!(weak.upgrade().is_some());
+        drop(stored);
+        assert!(weak.upgrade().is_none());
     }
 
     #[test]
@@ -2857,12 +2903,6 @@ impl KernelTermExport {
         }
         if let Some(value) = term.boolean_value() {
             return Ok(PureFunctionArgument::Value(value));
-        }
-        if let KernelTermNode::MachineLiteral(literal) = term.node()
-            && let KernelType::Program(ty) = term.ty()
-            && let Some(carrier) = MachineIntegerType::from_program_type(*ty)
-        {
-            return Ok(PureFunctionArgument::Value(literal.value_at(carrier)));
         }
         // A typed variable is already a complete native leaf descriptor.
         // Reading it does not invoke an expression-tree exporter.

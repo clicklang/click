@@ -4,7 +4,6 @@
 use super::*;
 use crate::kernel::binary_node;
 use crate::kernel::eval::{ContainingIntegerCell, containing_integer_cell, integer_cell_byte};
-use crate::kernel::{int32_constant, native_constant};
 
 fn word(offset: i64) -> Address {
     Address::new(
@@ -191,10 +190,7 @@ fn byte_assembly_refuses_untyped_other_types_missing_bytes_and_other_orders() {
 /// Whether a load produced a constant byte, which only the byte view (or an
 /// exact one-byte cell) can do in these memories.
 fn is_constant_byte(outcome: &ExpressionOutcome) -> bool {
-    matches!(
-        outcome,
-        ExpressionOutcome::Value(ProgramValue::UInt8(native_constant!(_, _)))
-    )
+    matches!(outcome, ExpressionOutcome::Value(ProgramValue::UInt8(literal_word)) if matches!(literal_word.written_literal_bits(), Some((crate::kernel::MachineIntegerType::Int8 | crate::kernel::MachineIntegerType::UInt8 | crate::kernel::MachineIntegerType::Int16 | crate::kernel::MachineIntegerType::UInt16 | crate::kernel::MachineIntegerType::Int128 | crate::kernel::MachineIntegerType::UInt128, _))))
 }
 
 fn is_load_type_mismatch(outcome: &ExpressionOutcome) -> bool {
@@ -484,7 +480,11 @@ fn a_32_bit_read_of_the_other_signedness_is_the_sign_cast_of_the_word() {
                 kind.read_cell(&cell),
                 Some(read.value_from_term(expected.clone()))
             );
-            if matches!(term, int32_constant!(_)) && cast.is_some() {
+            if matches!(
+                term.written_literal_bits(),
+                Some((crate::kernel::MachineIntegerType::Int32, _))
+            ) && cast.is_some()
+            {
                 assert_eq!(expected.constant32(), Some(u32::MAX));
             }
         }

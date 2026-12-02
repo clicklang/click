@@ -292,17 +292,11 @@ fn boolean_lowering_preserves_logical_roots_and_exact_c_carriers() {
     let condition = crate::kernel::StoredConditionTerm::variable(Variable(999991));
     let cases = [
         (
-            OldMachineTerm::Constant {
-                format: MachineIntegerType::UInt8,
-                bits: 0,
-            },
+            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 0),
             true,
         ),
         (
-            OldMachineTerm::Constant {
-                format: MachineIntegerType::UInt8,
-                bits: 1,
-            },
+            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
             true,
         ),
         (
@@ -310,17 +304,11 @@ fn boolean_lowering_preserves_logical_roots_and_exact_c_carriers() {
             true,
         ),
         (
-            OldMachineTerm::Constant {
-                format: MachineIntegerType::UInt8,
-                bits: 2,
-            },
+            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
             false,
         ),
         (
-            OldMachineTerm::Constant {
-                format: MachineIntegerType::UInt32,
-                bits: 1,
-            },
+            OldMachineTerm::literal_word(MachineIntegerType::UInt32, 1),
             false,
         ),
         (OldMachineTerm::Variable(Variable(999992)), false),
@@ -342,17 +330,15 @@ fn boolean_lowering_preserves_logical_roots_and_exact_c_carriers() {
     for (word, logical) in cases {
         // The C evaluator rejects malformed Bool values before this handoff.
         // Specification payloads must still preserve those exact carriers.
-        let valid_c_value = matches!(
-            &word,
-            OldMachineTerm::Constant {
-                format: MachineIntegerType::UInt8,
-                bits: 0 | 1
-            } | OldMachineTerm::Variable(_)
-                | OldMachineTerm::BoolCast {
-                    to: MachineIntegerType::UInt8,
-                    ..
-                }
-        );
+        let valid_c_value = word.bool_constant_value().is_some()
+            || matches!(
+                &word,
+                OldMachineTerm::Variable(_)
+                    | OldMachineTerm::BoolCast {
+                        to: MachineIntegerType::UInt8,
+                        ..
+                    }
+            );
         let value = ProgramValue::Bool(word);
         let mut expressions = vec![SpecExpression::value(value.clone())];
         if valid_c_value {
@@ -806,10 +792,7 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
             Variable(999964),
         ))),
         SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::Bool(
-            OldMachineTerm::Constant {
-                format: MachineIntegerType::UInt8,
-                bits: 1,
-            },
+            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
         ))),
         SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::Pointer(
             pointer.clone(),
@@ -899,10 +882,7 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
     for value in [
         ProgramValue::Void,
         ProgramValue::Pointer(pointer),
-        ProgramValue::Bool(OldMachineTerm::Constant {
-            format: MachineIntegerType::UInt8,
-            bits: 2,
-        }),
+        ProgramValue::Bool(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2)),
     ] {
         let arguments = vec![SpecCallArgument::Native(PureFunctionArgument::Value(
             value.clone(),

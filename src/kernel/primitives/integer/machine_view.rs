@@ -470,6 +470,10 @@ impl OldMachineTerm {
         MachineOperandView::from(self).written_literal_bits()
     }
 
+    pub(crate) fn written_word32_bits(&self) -> Option<u128> {
+        MachineOperandView::from(self).written_word32_bits()
+    }
+
     /// Borrow a binder or a registered read name from a written word slot.
     pub(crate) fn written_variable(&self) -> Option<&Variable> {
         MachineOperandView::from(self).variable()
@@ -479,7 +483,9 @@ impl OldMachineTerm {
 impl<'a> From<&'a OldMachineTerm> for MachineOperandView<'a> {
     fn from(value: &'a OldMachineTerm) -> Self {
         match value {
-            OldMachineTerm::SharedLeaf(leaf) => Self::Shared(leaf.root()),
+            OldMachineTerm::RetainedLiteral(leaf) | OldMachineTerm::SharedLeaf(leaf) => {
+                Self::Shared(leaf.root())
+            }
             _ => Self::Old(value),
         }
     }
@@ -602,15 +608,34 @@ impl<'a> MachineCallWords<'a> {
     }
 
     /// Borrow an argument with the result format supplied by its own producer, if known.
+    /// To descend into a call without requesting its whole word, use [`Self::nested_call`].
     pub(in crate::kernel) fn argument(
         &self,
         index: usize,
     ) -> Option<(Option<MachineIntegerType>, MachineOperandView<'a>)> {
         Some(match self {
             Self::Written(slots) => slots.get(index)?.argument(),
-            Self::Native(words) => MachineOperandView::from(words.get(index)?).word_argument(),
+            Self::Native(words) => MachineOperandView::Old(words.get(index)?).word_argument(),
             Self::Shared(words) => MachineOperandView::Shared(words.get(index)?).word_argument(),
         })
+    }
+
+    /// Borrow the selected call's own format, name and argument slots. A retained
+    /// call with no result carrier can lend its children before it has any native output.
+    pub(in crate::kernel) fn nested_call(
+        &self,
+        index: usize,
+    ) -> Option<(Option<MachineIntegerType>, &'a str, MachineCallWords<'a>)> {
+        if let Self::Written(slots) = self
+            && let WrittenWordSlot::Call(call) = slots.get(index)?
+        {
+            crate::instrumentation::record_deterministic_work(1);
+            let (name, children) = call.parts();
+            return Some((None, name, Self::Written(children)));
+        }
+        let (format, operand) = self.argument(index)?;
+        let (name, children) = operand.word_call()?;
+        Some((format, name, children))
     }
 
     pub(crate) fn iter(
@@ -648,9 +673,10 @@ impl<'a> MachineOperandView<'a> {
             Self::Old(written) => written,
         };
         Some(match written {
-            OldMachineTerm::SharedLeaf(leaf) => return Self::Shared(leaf.root()).written_leaf(),
+            OldMachineTerm::RetainedLiteral(leaf) | OldMachineTerm::SharedLeaf(leaf) => {
+                return Some(leaf.written());
+            }
             OldMachineTerm::Variable(var) => Leaf::Variable(*var),
-            OldMachineTerm::Constant { format, bits } => Leaf::Literal(*format, *bits),
             _ => return None,
         })
     }
@@ -680,13 +706,12 @@ impl<'a> MachineOperandView<'a> {
                 KernelType::Program(ty) => MachineIntegerType::from_program_type(*ty),
                 _ => None,
             },
-            Self::Old(OldMachineTerm::SharedLeaf(leaf)) => {
-                return Self::Shared(leaf.root()).word_argument();
+            Self::Old(OldMachineTerm::RetainedLiteral(leaf) | OldMachineTerm::SharedLeaf(leaf)) => {
+                return leaf.word_argument();
             }
             Self::Old(OldMachineTerm::PureApplicationCount(_)) => Some(MachineIntegerType::UInt64),
             Self::Old(
-                OldMachineTerm::Constant { format, .. }
-                | OldMachineTerm::Unary { format, .. }
+                OldMachineTerm::Unary { format, .. }
                 | OldMachineTerm::Binary { format, .. }
                 | OldMachineTerm::Cast { to: format, .. }
                 | OldMachineTerm::BoolCast { to: format, .. }
@@ -1320,6 +1345,12 @@ impl<'a> MachineOperandView<'a> {
         }
     }
 
+    /// A literal at either 32- or 64-bit word width, with either signedness.
+    pub(crate) fn is_written_word_literal(self) -> bool {
+        self.written_literal_bits()
+            .is_some_and(|(format, _)| matches!(format.format().bits(), 32 | 64))
+    }
+
     /// The literal at this root, keeping its written width and signedness.
     pub(crate) fn written_literal(self) -> Option<KernelMachineLiteral> {
         if let Self::Shared(root) = self
@@ -1339,13 +1370,10 @@ impl<'a> MachineOperandView<'a> {
         }
 
         match self {
-            Self::Shared(term) => match term.node() {
-                KernelTermNode::MachineLiteral(value) => {
-                    crate::instrumentation::record_deterministic_work(1);
-                    Some(value.old_term())
-                }
-                _ => None,
-            },
+            Self::Shared(term) if matches!(term.node(), KernelTermNode::MachineLiteral(_)) => {
+                crate::instrumentation::record_deterministic_work(1);
+                term.retained_machine_leaf()
+            }
             Self::Old(value) if is_machine_constant(value) => Some(value.clone()),
             _ => None,
         }
@@ -1384,11 +1412,17 @@ impl<'a> MachineOperandView<'a> {
 
     /// The two written 32-bit literal forms. Constant-valued operations retain
     /// their own roots and are read separately by `word32_constant`.
-    pub(crate) fn written_word32(self) -> Option<u32> {
+    /// Full payload of either written 32-bit spelling, including high bits
+    /// supplied by unsized word slots. Exact zero and one tests compare this value.
+    pub(crate) fn written_word32_bits(self) -> Option<u128> {
         match self.written_literal_bits()? {
-            (MachineIntegerType::Int32 | MachineIntegerType::UInt32, bits) => Some(bits as u32),
+            (MachineIntegerType::Int32 | MachineIntegerType::UInt32, bits) => Some(bits),
             _ => None,
         }
+    }
+
+    pub(crate) fn written_word32(self) -> Option<u32> {
+        self.written_word32_bits().map(|bits| bits as u32)
     }
 
     pub(crate) fn word32_constant(self) -> Option<u32> {
@@ -1622,7 +1656,7 @@ mod tests {
             MachineIntegerType::UInt32,
             MachineIntegerType::Int64,
         ] {
-            let input = OldMachineTerm::Constant { format, bits };
+            let input = OldMachineTerm::literal_word(format, bits);
             let root = KernelTermImport::default().machine(MachineIntegerType::UInt64, &input);
             let view = MachineOperandView::Shared(&root);
             assert_eq!(view.written_literal_bits(), Some((format, bits)));
@@ -1645,10 +1679,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         for source in formats {
             let bits = source.format().mask();
-            let native = OldMachineTerm::Constant {
-                format: source,
-                bits,
-            };
+            let native = OldMachineTerm::literal_word(source, bits);
             assert_eq!(native.written_literal_bits(), Some((source, bits)));
             let typed = KernelTerm::machine_word(source, bits);
             let before = KernelTermExport::machine_export_count();
@@ -1679,6 +1710,39 @@ mod tests {
         let sum =
             KernelTerm::machine_binary_shared(Int32, MachineBinaryOp::Add, [one.clone(), one]);
         assert_eq!(MachineOperandView::Shared(&sum).written_literal(), None);
+    }
+
+    #[test]
+    fn unsized_literal_roots_keep_high_bits_across_native_word_slots() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let bits = (1u128 << 100) | 1;
+        for format in [
+            MachineIntegerType::Int8,
+            MachineIntegerType::UInt32,
+            MachineIntegerType::Int64,
+        ] {
+            let root = KernelTerm::written_machine_literal(format, bits);
+            let view = MachineOperandView::Shared(&root);
+            assert_eq!(view.written_literal_bits(), Some((format, bits)));
+            assert!(view.written_literal().is_none());
+            assert_ne!(root, KernelTerm::machine_word(format, bits));
+            let stored = root.retained_machine_leaf().unwrap();
+            assert_eq!(stored.written_literal_bits(), Some((format, bits)));
+            assert_eq!(KernelTermExport::machine(&root).unwrap(), stored);
+            assert!(stored.as_machine_constant().is_none());
+            let before = KernelTermExport::machine_export_count();
+            let observed = SharedMachineIntegerTerm::intern(MachineIntegerType::UInt64, stored);
+            assert_eq!(
+                observed.value().written_literal_bits(),
+                Some((format, bits))
+            );
+            let MachineOperandView::Shared(producer) = MachineOperandView::from(observed.value())
+            else {
+                panic!("expected the supplied literal producer");
+            };
+            assert_eq!(producer, &root);
+            assert_eq!(KernelTermExport::machine_export_count(), before);
+        }
     }
 
     #[test]

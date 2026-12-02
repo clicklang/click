@@ -1,9 +1,9 @@
 use super::prelude::*;
 use super::{ResourceDescription, ResourceFieldSchema};
+use crate::kernel::constant_u32;
 use crate::kernel::eval::SpecDivision;
 use crate::kernel::{CompareRelation, MachineOperandView, ProgramPoint, StoredPointerOffset};
 use crate::kernel::{OffsetTree, OffsetView};
-use crate::kernel::{bits32_constant, constant_u32, int32_constant};
 
 mod existential;
 pub(in crate::kernel) mod predicate_dependencies;
@@ -2846,7 +2846,7 @@ fn integer_carrier_in_bitvector(term: &OldMachineTerm, variable: Variable) -> bo
         // composite machine expression can still hide a registered load
         // whose pointer carries an Integer, so retain the scope rather than
         // returning an unsound negative for that opaque case.
-        return !matches!(term, OldMachineTerm::Constant { .. });
+        return !term.written_literal_bits().is_some();
     };
     if !crate::kernel::is_load_variable(load) {
         return false;
@@ -5905,7 +5905,7 @@ fn evaluate_spec_integer_pure_function_application_paths_in(
 /// An element index scaled to bytes, folded when the index is a constant.
 fn canonical_scaled_offset(value: OldMachineTerm, byte_width: i64) -> AddressOffset {
     match value {
-        bits32_constant!(value) => {
+        literal_word if let Some(value) = literal_word.written_word32_bits() => {
             AddressOffset::constant((constant_u32(value) as i32 as i64) * byte_width)
         }
         value => AddressOffset::scaled_int32_node(value, byte_width),
@@ -11477,7 +11477,10 @@ fn native_narrow_comparison_operands(
         _ => None,
     };
     let literal = |format: MachineIntegerType, value: &ProgramValue| match value {
-        ProgramValue::Int32(int32_constant!(bits)) => {
+        ProgramValue::Int32(literal_word)
+            if let Some((crate::kernel::MachineIntegerType::Int32, bits)) =
+                &literal_word.written_literal_bits() =>
+        {
             let value = i128::from(constant_u32(*bits) as i32);
             let (low, high) = format.format().bounds();
             (num_bigint::BigInt::from(value) >= low && num_bigint::BigInt::from(value) <= high)

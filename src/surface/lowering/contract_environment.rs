@@ -5,8 +5,8 @@
 //! kernel's, through the elaborated spec form.
 
 use super::*;
+use crate::kernel::constant_u32;
 use crate::kernel::{OffsetTree, OffsetView};
-use crate::kernel::{bits32_constant, constant_u32};
 use crate::surface::diagnostics::describe_program_point_ref;
 
 pub(in crate::surface) fn array_refs_at_point(
@@ -323,7 +323,7 @@ pub(in crate::surface) fn scale_int32_offset(
     byte_width: i64,
 ) -> AddressOffset {
     match value {
-        bits32_constant!(value) => {
+        literal_word if let Some(value) = literal_word.written_word32_bits() => {
             AddressOffset::constant((constant_u32(value) as i32 as i64) * byte_width)
         }
         value => AddressOffset::scaled_int32_node(value, byte_width),

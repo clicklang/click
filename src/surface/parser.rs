@@ -11,7 +11,7 @@ mod rust_literals;
 mod rust_reference_authority;
 mod rust_type_resources;
 use super::names;
-use crate::kernel::{bits32_constant, constant_u32};
+use crate::kernel::constant_u32;
 mod rust_syntax;
 mod rust_trait_objects;
 mod spec_arithmetic;
@@ -18970,7 +18970,7 @@ impl Parser {
             Some(Token::UInt64Number(value)) => Ok(CExpression::UInt64Literal(value)),
             Some(Token::CharLiteral(value)) => Ok(
                 match self.character_constant_value(value)? {
-                    ProgramValue::Int32(bits32_constant!(bits)) => CExpression::Int32Literal(constant_u32(bits)),
+                    ProgramValue::Int32(literal_word) if let Some(bits) = literal_word.written_word32_bits() => CExpression::Int32Literal(constant_u32(bits)),
                     _ => CExpression::UInt8Literal(value),
                 },
             ),

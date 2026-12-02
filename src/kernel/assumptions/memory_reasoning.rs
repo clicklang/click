@@ -1,8 +1,8 @@
 use super::*;
 use crate::kernel::binary_term;
+use crate::kernel::constant_u32;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
-use crate::kernel::{bits32_constant, constant_u32, int32_constant};
 
 fn written_order_operand(
     view: MachineOperandView<'_>,
@@ -144,12 +144,21 @@ use crate::kernel::scaled_span_element_width;
 fn endpoint_base_and_shift(term: &OldMachineTerm) -> (&OldMachineTerm, i64) {
     match term {
         binary_term!(Int32, Add, left, right) => match (left.as_ref(), right.as_ref()) {
-            (base, bits32_constant!(shift)) => (base, i64::from(constant_u32(*shift) as i32)),
-            (int32_constant!(shift), base) => (base, i64::from(constant_u32(*shift) as i32)),
+            (base, literal_word) if let Some(shift) = &literal_word.written_word32_bits() => {
+                (base, i64::from(constant_u32(*shift) as i32))
+            }
+            (literal_word, base)
+                if let Some((crate::kernel::MachineIntegerType::Int32, shift)) =
+                    &literal_word.written_literal_bits() =>
+            {
+                (base, i64::from(constant_u32(*shift) as i32))
+            }
             _ => (term, 0),
         },
         binary_term!(Int32, Subtract, left, right) => match right.as_ref() {
-            bits32_constant!(shift) => (left.as_ref(), -i64::from(constant_u32(*shift) as i32)),
+            literal_word if let Some(shift) = &literal_word.written_word32_bits() => {
+                (left.as_ref(), -i64::from(constant_u32(*shift) as i32))
+            }
             _ => (term, 0),
         },
         _ => (term, 0),
@@ -211,7 +220,14 @@ fn structural_constant_byte_span(bytes: &OldMachineTerm) -> Option<u32> {
     crate::instrumentation::record_deterministic_work(1);
     match bytes {
         binary_term!(Int32, Multiply, left, right) => match (left.as_ref(), right.as_ref()) {
-            (count, bits32_constant!(width)) | (int32_constant!(width), count) => {
+            (count, literal_word) if let Some(width) = &literal_word.written_word32_bits() => {
+                constant_element_count(count)
+                    .map(|count| (count as u32).wrapping_mul(constant_u32(*width)))
+            }
+            (literal_word, count)
+                if let Some((crate::kernel::MachineIntegerType::Int32, width)) =
+                    &literal_word.written_literal_bits() =>
+            {
                 constant_element_count(count)
                     .map(|count| (count as u32).wrapping_mul(constant_u32(*width)))
             }
@@ -535,7 +551,12 @@ impl PureFactContext {
                 Proposition::MemoryLoadable {
                     bytes, wide: false, ..
                 } => match bytes.old_form() {
-                    int32_constant!(held) => Some(constant_u32(*held)),
+                    literal_word
+                        if let Some((crate::kernel::MachineIntegerType::Int32, held)) =
+                            &literal_word.written_literal_bits() =>
+                    {
+                        Some(constant_u32(*held))
+                    }
                     _ => None,
                 },
                 _ => None,
@@ -2567,6 +2588,14 @@ impl PureFactContext {
         }
         let contains = |pointer: &Address| {
             structural_element_index(pointer, range.base(), width, self).is_some_and(|index| {
+                if let (Some(start), Some(at), Some(end)) = (
+                    MachineOperandView::from(range.start()).written_word32(),
+                    index.operand_view().written_word32(),
+                    MachineOperandView::from(range.end()).written_word32(),
+                ) {
+                    let at = at as i32;
+                    return start as i32 <= at && at < end as i32;
+                }
                 self.proves_range_bound(index_comparison(
                     CompareRelation::LessEqual,
                     MachineOperandView::Old(range.start()),
@@ -3409,9 +3438,7 @@ impl PureFactContext {
         else {
             return false;
         };
-        if !matches!(low.literal(), Some(bits32_constant!(0)))
-            || !matches!(one.literal(), Some(bits32_constant!(1)))
-        {
+        if low.written_word32() != Some(0) || one.written_word32() != Some(1) {
             return false;
         }
         // The canonical load index is keyed by the written word. Only the
@@ -5137,6 +5164,22 @@ impl PureFactContext {
                 .unwrap_or_else(|| pointer.clone())
         };
         let pointer = &resolved;
+        // A byte-indexed range uses the same units as the access. Wider
+        // elements have their own logical slot rule, including pointer reads.
+        if byte_width > 0
+            && element_width == 1
+            && pointer.base == base.base
+            && let (Some(at), Some(origin), Some(start), Some(end)) = (
+                pointer.offset.as_const(),
+                base.offset.as_const(),
+                MachineOperandView::from(start).written_word32(),
+                MachineOperandView::from(end).written_word32(),
+            )
+        {
+            let delta = i128::from(at) - i128::from(origin);
+            return i128::from(start as i32) <= delta
+                && delta + i128::from(byte_width) <= i128::from(end as i32);
+        }
         if byte_width > 0 && byte_width < element_width {
             let available = MemoryRange::new_with_element_width(
                 base.clone(),
@@ -5197,12 +5240,6 @@ impl PureFactContext {
                 authorized_access_element_length(byte_width, element_width)
             }
         {
-            let access_length = OldMachineTerm::constant(logical_access_length);
-            let access_end = index_binary(
-                MachineBinaryOp::Add,
-                index.operand_view(),
-                MachineOperandView::Old(&access_length),
-            );
             let exact_within_range = match (
                 super::exact_signed_constant_view(index.operand_view(), self),
                 super::exact_signed_constant(start, self),
@@ -5226,12 +5263,19 @@ impl PureFactContext {
                     proves_order(MachineOperandView::Old(start), index.operand_view(), false)
                         && proves_order(index.operand_view(), MachineOperandView::Old(end), true)
                 } else {
-                    proves_order(MachineOperandView::Old(start), index.operand_view(), false)
-                        && proves_order(
-                            access_end.operand_view(),
+                    proves_order(MachineOperandView::Old(start), index.operand_view(), false) && {
+                        let length = KernelTerm::int32_literal(logical_access_length);
+                        let end_index = index_binary(
+                            MachineBinaryOp::Add,
+                            index.operand_view(),
+                            MachineOperandView::Shared(&length),
+                        );
+                        proves_order(
+                            end_index.operand_view(),
                             MachineOperandView::Old(end),
                             false,
                         )
+                    }
                 };
             if within_range {
                 return true;

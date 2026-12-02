@@ -1,9 +1,9 @@
 use super::*;
 use crate::kernel::OldMachineTerm;
 use crate::kernel::binary_term;
+use crate::kernel::constant_u32;
 use crate::kernel::machine_integer::comparison::condition_for_operand_views;
 use crate::kernel::{OffsetTree, OffsetView};
-use crate::kernel::{bits32_constant, constant_u32};
 
 mod division_domains;
 #[cfg(test)]
@@ -480,9 +480,18 @@ pub(in crate::kernel) fn evaluate_program_add_paths(
 pub(super) fn fold_program_int32_constant_increment(mut path: ExpressionPath) -> ExpressionPath {
     if let ExpressionOutcome::Value(ProgramValue::Int32(binary_term!(Int32, Add, base, increment))) =
         &path.outcome
-        && let (binary_term!(Int32, Add, inner, addend), bits32_constant!(increment)) =
-            (base.as_ref(), increment.as_ref())
-        && let bits32_constant!(addend) = addend.as_ref()
+        && let (
+            binary_term!(Int32, Add, inner, addend),
+            Some((
+                crate::kernel::MachineIntegerType::Int32
+                | crate::kernel::MachineIntegerType::UInt32,
+                increment,
+            )),
+        ) = (base.as_ref(), &increment.as_ref().written_literal_bits())
+        && let Some((
+            crate::kernel::MachineIntegerType::Int32 | crate::kernel::MachineIntegerType::UInt32,
+            addend,
+        )) = &addend.as_ref().written_literal_bits()
         && let Some(sum) =
             (constant_u32(*addend) as i32).checked_add(constant_u32(*increment) as i32)
     {
@@ -4390,8 +4399,17 @@ fn owed_guard_paths(
 /// it does not reassociate the C expression or discard intermediate guards.
 /// Keep the combined offset signed-representable for interval reconstruction.
 fn program_int32_add_value(left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
-    if let (binary_term!(Int32, Add, base, trailing), bits32_constant!(right)) = (&left, &right)
-        && let bits32_constant!(trailing) = trailing.as_ref()
+    if let (
+        binary_term!(Int32, Add, base, trailing),
+        Some((
+            crate::kernel::MachineIntegerType::Int32 | crate::kernel::MachineIntegerType::UInt32,
+            right,
+        )),
+    ) = (&left, &right.written_literal_bits())
+        && let Some((
+            crate::kernel::MachineIntegerType::Int32 | crate::kernel::MachineIntegerType::UInt32,
+            trailing,
+        )) = &trailing.as_ref().written_literal_bits()
         && let Some(offset) =
             (constant_u32(*trailing) as i32).checked_add(constant_u32(*right) as i32)
     {

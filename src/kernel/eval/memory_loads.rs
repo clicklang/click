@@ -2,7 +2,6 @@ use super::*;
 use crate::kernel::MachineCastSpelling;
 use crate::kernel::{BooleanOperandView, CompareRelation};
 use crate::kernel::{OffsetTree, OffsetView};
-use crate::kernel::{bits32_constant, int64_constant, native_constant, uint64_constant};
 
 fn retained_cell_conversion(source: &ExecutionValue, value: ProgramValue) -> ExecutionValue {
     if source.shared().is_some_and(|root| {
@@ -5208,17 +5207,14 @@ fn select_scalar_reads_impl(
                     *may_have_pointer = match term {
                         OldMachineTerm::Binary { .. }
                         | OldMachineTerm::Unary { .. }
-                        | OldMachineTerm::Constant { .. } => false,
+                        | OldMachineTerm::RetainedLiteral(_) => false,
                         OldMachineTerm::Variable(variable) => is_load_variable(variable),
                         _ => true,
                     };
                 }
                 match term {
                     OldMachineTerm::SharedLeaf(_) => term_results.push(term.clone()),
-                    bits32_constant!(_)
-                    | int64_constant!(_)
-                    | uint64_constant!(_)
-                    | native_constant!(_, _) => term_results.push(term.clone()),
+                    OldMachineTerm::RetainedLiteral(_) => term_results.push(term.clone()),
                     OldMachineTerm::Variable(variable) => {
                         term_results.push(
                             registered_load_term_for_variable(variable)
@@ -5601,11 +5597,7 @@ fn shared_float_mentions_a_memory_load(root: &KernelTerm) -> bool {
 pub(in crate::kernel) fn term_mentions_a_memory_load(term: &OldMachineTerm) -> bool {
     match term {
         OldMachineTerm::SharedLeaf(_) => false,
-        bits32_constant!(_)
-        | OldMachineTerm::Variable(_)
-        | int64_constant!(_)
-        | uint64_constant!(_)
-        | native_constant!(_, _) => false,
+        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => false,
         OldMachineTerm::MemoryLoad(_, _, _) => true,
         OldMachineTerm::IntegerAddress(pointer, _) => pointer
             .offset

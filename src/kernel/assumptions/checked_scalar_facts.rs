@@ -51,7 +51,12 @@ impl ScalarOperandKey {
         let literal = (ty.format().bits() == 32)
             .then(|| view.literal())
             .flatten()
-            .filter(|literal| matches!(literal, crate::kernel::uint32_constant!(_)))
+            .filter(|literal| {
+                matches!(
+                    literal.written_literal_bits(),
+                    Some((crate::kernel::MachineIntegerType::UInt32, _))
+                )
+            })
             .map(OldMachineTerm::constant_word32);
         let view = literal
             .as_ref()
@@ -71,7 +76,7 @@ impl ScalarOperandKey {
                 // cold/warm accounting; only compound operands avoid a walk.
                 if matches!(
                     term,
-                    OldMachineTerm::Variable(_) | OldMachineTerm::Constant { .. }
+                    OldMachineTerm::Variable(_) | OldMachineTerm::RetainedLiteral(_)
                 ) && let Some(shared) =
                     crate::kernel::KernelTermImport::default().machine_arithmetic(ty, term)
                 {

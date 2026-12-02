@@ -1,7 +1,7 @@
 use super::*;
+use crate::kernel::constant_u64;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
-use crate::kernel::{constant_u64, uint64_constant};
 
 impl PureFactContext {
     #[cfg(test)]
@@ -3036,7 +3036,7 @@ impl PureFactContext {
                 }
                 if let Some((MachineIntegerType::UInt64, MachineBinaryOp::Subtract, [inner, taken])) =
                     value.binary()
-                    && matches!(taken.literal(), Some(uint64_constant!(taken)) if constant_u64(taken) == constant)
+                    && matches!(taken.written_literal_bits(), Some((crate::kernel::MachineIntegerType::UInt64, taken)) if constant_u64(taken) == constant)
                 {
                     return Some(inner.retain(format));
                 }

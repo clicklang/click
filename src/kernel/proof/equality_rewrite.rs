@@ -137,9 +137,9 @@ use crate::kernel::CompareRelation;
 use crate::kernel::OldMachineTerm;
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
+use crate::kernel::constant_u32;
 use crate::kernel::*;
 use crate::kernel::{OffsetTree, OffsetView};
-use crate::kernel::{bits32_constant, constant_u32, int64_constant, uint64_constant};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -1118,16 +1118,26 @@ fn rewrite_term(
     // matching, checked 32-to-64-bit cast of the cited constant; the
     // replacement keeps that cast, including its signedness. Never
     // identify a full-width literal by truncating it to 32 bits.
-    if let bits32_constant!(_) = from {
+    if from.written_word32_bits().is_some() {
         let casts: &[fn(OldMachineTerm) -> OldMachineTerm] = match term {
-            int64_constant!(_) => &[
-                OldMachineTerm::int64_from_32,
-                OldMachineTerm::int64_from_uint32,
-            ],
-            uint64_constant!(_) => &[
-                OldMachineTerm::uint64_from_32,
-                OldMachineTerm::uint64_from_int32,
-            ],
+            literal_word
+                if let Some((crate::kernel::MachineIntegerType::Int64, _)) =
+                    literal_word.written_literal_bits() =>
+            {
+                &[
+                    OldMachineTerm::int64_from_32,
+                    OldMachineTerm::int64_from_uint32,
+                ]
+            }
+            literal_word
+                if let Some((crate::kernel::MachineIntegerType::UInt64, _)) =
+                    literal_word.written_literal_bits() =>
+            {
+                &[
+                    OldMachineTerm::uint64_from_32,
+                    OldMachineTerm::uint64_from_int32,
+                ]
+            }
             _ => &[],
         };
         for cast in casts {
@@ -1151,18 +1161,28 @@ fn rewrite_term(
         binary_term!(Int32, Add, left, right) => {
             let (left, right) = binary(left, right);
             match (left.as_ref(), right.as_ref()) {
-                (bits32_constant!(first), bits32_constant!(second)) => OldMachineTerm::constant(
-                    constant_u32(*first).wrapping_add(constant_u32(*second)),
-                ),
+                (left_word, right_word)
+                    if let Some(first) = &left_word.written_word32_bits()
+                        && let Some(second) = &right_word.written_word32_bits() =>
+                {
+                    OldMachineTerm::constant(
+                        constant_u32(*first).wrapping_add(constant_u32(*second)),
+                    )
+                }
                 _ => binary_node!(Int32, Add, left, right),
             }
         }
         binary_term!(Int32, Subtract, left, right) => {
             let (left, right) = binary(left, right);
             match (left.as_ref(), right.as_ref()) {
-                (bits32_constant!(first), bits32_constant!(second)) => OldMachineTerm::constant(
-                    constant_u32(*first).wrapping_sub(constant_u32(*second)),
-                ),
+                (left_word, right_word)
+                    if let Some(first) = &left_word.written_word32_bits()
+                        && let Some(second) = &right_word.written_word32_bits() =>
+                {
+                    OldMachineTerm::constant(
+                        constant_u32(*first).wrapping_sub(constant_u32(*second)),
+                    )
+                }
                 _ => binary_node!(Int32, Subtract, left, right),
             }
         }
@@ -1263,7 +1283,7 @@ fn rewrite_term(
                 rewritten
             }
         }
-        OldMachineTerm::Constant { .. } => term.clone(),
+        OldMachineTerm::RetainedLiteral(_) => term.clone(),
         term => match (term.as_binary(), term.as_unary()) {
             (
                 Some((
@@ -1280,7 +1300,11 @@ fn rewrite_term(
             ) if op.is_bitvector32() => {
                 let left = rewrite_term(left, from, to);
                 let right = rewrite_term(right, from, to);
-                if matches!((&left, &right), (bits32_constant!(_), bits32_constant!(_))) {
+                if [&left, &right].into_iter().all(|word| {
+                    crate::kernel::MachineOperandView::from(word)
+                        .written_word32()
+                        .is_some()
+                }) {
                     op.build(left, right)
                 } else {
                     op.build_raw(left, right)
@@ -1838,7 +1862,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 | OldMachineTerm::PureApplicationCount(_)
                 | OldMachineTerm::AlgebraicMatch { .. }
                 | OldMachineTerm::IntegerToMachine { .. }
-                | OldMachineTerm::Constant { .. } => term.clone(),
+                | OldMachineTerm::RetainedLiteral(_) => term.clone(),
                 term => match (term.as_binary(), term.as_unary()) {
                     // The 32-bit word operators are rebuilt as bare nodes, the rest
                     // through their smart constructors.
@@ -2589,8 +2613,12 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
                 CompareRelation::Equal,
             ) = operator
-                && matches!(rewritten_left, bits32_constant!(_))
-                && matches!(rewritten_right, bits32_constant!(_))
+                && MachineOperandView::from(&rewritten_left)
+                    .written_word32()
+                    .is_some()
+                && MachineOperandView::from(&rewritten_right)
+                    .written_word32()
+                    .is_some()
                 && (&rewritten_left != goal_left || &rewritten_right != goal_right)
             {
                 // The outer rewrite already folds closed word equalities.

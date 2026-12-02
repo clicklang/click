@@ -5,9 +5,9 @@
 //! and overflow semantics.  Mathematical integers have no C representation.
 
 use super::*;
-use crate::kernel::{MachineCastSpelling, cast_term};
 #[cfg(test)]
-use crate::kernel::{bits32_constant, constant_u32};
+use crate::kernel::constant_u32;
+use crate::kernel::{MachineCastSpelling, cast_term};
 mod machine_view;
 mod operand_correspondence;
 #[cfg(test)]
@@ -163,6 +163,10 @@ struct PreparedApplicationArguments {
 #[derive(Clone, Eq, PartialEq, Hash)]
 enum PureApplicationArgumentKey {
     Machine(SharedMachineIntegerTerm),
+    Float(
+        ProgramType,
+        crate::kernel::execution_value::storage_keys::ScalarStorageKey,
+    ),
     Other(PureFunctionArgument),
     BooleanCall(Arc<PureApplicationIdentity>),
     Array(crate::kernel::execution_value::storage_keys::ArrayArgumentKey),
@@ -190,6 +194,15 @@ impl PureApplicationArgumentKey {
                     pointer,
                     *element_type,
                 ),
+            );
+        }
+        if let PureFunctionArgument::Value(
+            value @ (ProgramValue::Float32(word) | ProgramValue::Float64(word)),
+        ) = argument
+        {
+            return Self::Float(
+                value.program_type(),
+                crate::kernel::execution_value::storage_keys::ScalarStorageKey::native(word),
             );
         }
         match argument.machine_identity() {
@@ -946,6 +959,15 @@ impl SharedMachineIntegerTerm {
     }
 
     pub fn intern(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
+        if let OldMachineTerm::RetainedLiteral(leaf) = &value {
+            let root = leaf.root().with_machine_observation_type(ty);
+            let shared = Self::from_shared(ty, root).expect("machine literal");
+            let MachineIntegerOperand::Shared { native_source, .. } = &shared.0.operand else {
+                unreachable!("literal observation")
+            };
+            let _ = native_source.set(MachineIntegerNativeSource::Written(value));
+            return shared;
+        }
         // Legacy callers already supply a boxed tree. Reuse its existing
         // interned observation before importing, and retain that explicit tree
         // instead of exporting it again on the first checker read.
@@ -2015,7 +2037,7 @@ pub(crate) enum ValueReading<'a> {
 }
 
 fn is_machine_constant(value: &OldMachineTerm) -> bool {
-    matches!(value, OldMachineTerm::Constant { .. })
+    value.written_literal_bits().is_some()
 }
 
 /// The value relations of an Integer observation of a conversion (rule W),
@@ -2275,11 +2297,15 @@ impl IntegerTerm {
         let (start, end) = match index {
             IntegerRangeFoldIndex::Int32 { start, end } => (
                 match start.value() {
-                    bits32_constant!(value) => Some(i64::from(constant_u32(*value) as i32)),
+                    literal_word if let Some(value) = &literal_word.written_word32_bits() => {
+                        Some(i64::from(constant_u32(*value) as i32))
+                    }
                     _ => None,
                 },
                 match end.value() {
-                    bits32_constant!(value) => Some(i64::from(constant_u32(*value) as i32)),
+                    literal_word if let Some(value) = &literal_word.written_word32_bits() => {
+                        Some(i64::from(constant_u32(*value) as i32))
+                    }
                     _ => None,
                 },
             ),
@@ -2714,6 +2740,56 @@ mod tests {
             .expect("conditional observation")
         };
         assert_eq!(observe(stored), observe(native));
+    }
+
+    #[test]
+    fn float_argument_keys_distinguish_written_carriers_and_keep_each_reads_point() {
+        for exact_first in [true, false] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let point = crate::kernel::ExecutionState::new()
+                .begin_function_entry_memory()
+                .program_point();
+            let address = Address::symbolic(Variable(997553));
+            let call = |value| {
+                SharedPureApplication::intern(
+                    "float_argument".into(),
+                    vec![PureFunctionArgument::Value(value)],
+                )
+            };
+            let [first, second] = [exact_first, !exact_first].map(|exact| {
+                let at = if exact {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone().for_indexed_cell_read()
+                };
+                call(ProgramValue::Float32(OldMachineTerm::read_named(
+                    at,
+                    address.clone(),
+                    LoadKind::Float32,
+                )))
+            });
+            assert_eq!(first, second);
+            for (application, exact) in [(second, !exact_first), (first, exact_first)] {
+                let PureFunctionArgument::Value(ProgramValue::Float32(OldMachineTerm::MemoryLoad(
+                    at,
+                    _,
+                    _,
+                ))) = application.argument(0)
+                else {
+                    panic!("written float read")
+                };
+                assert_eq!(at.is_exact_read(), exact);
+            }
+            let literal = OldMachineTerm::uint32_constant(0x7fc0_0001);
+            let a = call(ProgramValue::Float32(literal.clone()));
+            for other in [
+                ProgramValue::Float32(OldMachineTerm::uint32_constant(0x7fc0_0002)),
+                ProgramValue::Float32(OldMachineTerm::constant(0x7fc0_0001)),
+                ProgramValue::Float64(literal),
+            ] {
+                assert_ne!(a, call(other));
+            }
+        }
     }
 
     #[test]
@@ -3381,7 +3457,9 @@ mod tests {
     fn range_fold_append_theorem_evaluates_both_sides_for_both_carriers() {
         fn eval_bits(term: &OldMachineTerm, bits: &BTreeMap<Variable, i64>) -> i64 {
             match term {
-                bits32_constant!(value) => constant_u32(*value) as i32 as i64,
+                literal_word if let Some(value) = &literal_word.written_word32_bits() => {
+                    constant_u32(*value) as i32 as i64
+                }
                 OldMachineTerm::Variable(variable) => bits[variable],
                 binary_term!(Int32, Add, left, right) => {
                     eval_bits(left, bits) + eval_bits(right, bits)

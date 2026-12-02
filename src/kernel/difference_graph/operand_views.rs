@@ -3,7 +3,7 @@ use super::*;
 use std::collections::BTreeMap;
 pub(super) mod cache;
 use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey as Key;
-use crate::kernel::uint64_constant;
+
 use crate::kernel::{MachineCastSpelling as E, MachineOperandView as V};
 use cache::{Answer, Kind, QueryKey, Read};
 
@@ -906,36 +906,35 @@ fn word_domain_view(term: V<'_>) -> Domain {
     if let V::Old(term) = term {
         return word_domain(term);
     }
-    if matches!(term.literal(), Some(uint64_constant!(_)))
-        || matches!(
-            term.binary(),
-            Some((
-                MachineIntegerType::UInt64,
-                MachineBinaryOp::Add
-                    | MachineBinaryOp::Subtract
-                    | MachineBinaryOp::Multiply
-                    | MachineBinaryOp::Divide
-                    | MachineBinaryOp::Remainder
-                    | MachineBinaryOp::BitwiseAnd
-                    | MachineBinaryOp::BitwiseOr
-                    | MachineBinaryOp::BitwiseXor,
-                _
-            ))
-        )
-        || matches!(
-            term.cast(),
-            Some((
-                E::UInt64From32 | E::UInt64FromInt32 | E::UInt64FromInt64,
-                _,
-                _,
-                _
-            ))
-        )
-        || matches!(
-            term.unary(),
-            Some((MachineIntegerType::UInt64, MachineUnaryOp::BitwiseNot, _))
-        )
-    {
+    if matches!(
+        term.written_literal_bits(),
+        Some((crate::kernel::MachineIntegerType::UInt64, _))
+    ) || matches!(
+        term.binary(),
+        Some((
+            MachineIntegerType::UInt64,
+            MachineBinaryOp::Add
+                | MachineBinaryOp::Subtract
+                | MachineBinaryOp::Multiply
+                | MachineBinaryOp::Divide
+                | MachineBinaryOp::Remainder
+                | MachineBinaryOp::BitwiseAnd
+                | MachineBinaryOp::BitwiseOr
+                | MachineBinaryOp::BitwiseXor,
+            _
+        ))
+    ) || matches!(
+        term.cast(),
+        Some((
+            E::UInt64From32 | E::UInt64FromInt32 | E::UInt64FromInt64,
+            _,
+            _,
+            _
+        ))
+    ) || matches!(
+        term.unary(),
+        Some((MachineIntegerType::UInt64, MachineUnaryOp::BitwiseNot, _))
+    ) {
         Domain::UInt64
     } else {
         Domain::Int64

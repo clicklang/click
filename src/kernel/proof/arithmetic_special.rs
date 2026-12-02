@@ -12,10 +12,7 @@ use crate::kernel::{CompareRelation, OffsetTree, OffsetView, OverflowOperation};
 use crate::kernel::{IntegerTerm, MachineIntegerType, PureFactContext};
 use crate::kernel::{MachineBinaryOp, MachineUnaryOp};
 use crate::kernel::{MachineCastSpelling, cast_term};
-use crate::kernel::{
-    bits32_constant, constant_i64, constant_u32, constant_u64, int32_constant, int64_constant,
-    native_constant, uint64_constant,
-};
+use crate::kernel::{constant_i64, constant_u32, constant_u64};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -139,7 +136,7 @@ fn bitvector_payload(root: &OldMachineTerm) -> Option<usize> {
             return None;
         }
         match term {
-            OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_) => {}
+            OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {}
             // Integer operands are already interned by shallow identity.
             OldMachineTerm::IntegerToMachine { .. } => {}
             OldMachineTerm::FloatArithmetic(operation) => {
@@ -438,17 +435,30 @@ fn legacy_bitvector_equal_after_payload_check(
             | (cast_term!(UInt32From64, left), cast_term!(UInt32From64, right)) => {
                 pending.push((left, right));
             }
-            (bits32_constant!(left), bits32_constant!(right)) => {
+            (left_word, right_word)
+                if let Some(left) = &left_word.written_word32_bits()
+                    && let Some(right) = &right_word.written_word32_bits() =>
+            {
                 if constant_u32(*left) != constant_u32(*right) {
                     return false;
                 }
             }
-            (int64_constant!(left), int64_constant!(right)) => {
+            (left_word, right_word)
+                if let Some((crate::kernel::MachineIntegerType::Int64, left)) =
+                    &left_word.written_literal_bits()
+                    && let Some((crate::kernel::MachineIntegerType::Int64, right)) =
+                        &right_word.written_literal_bits() =>
+            {
                 if constant_i64(*left) != constant_i64(*right) {
                     return false;
                 }
             }
-            (uint64_constant!(left), uint64_constant!(right)) => {
+            (left_word, right_word)
+                if let Some((crate::kernel::MachineIntegerType::UInt64, left)) =
+                    &left_word.written_literal_bits()
+                    && let Some((crate::kernel::MachineIntegerType::UInt64, right)) =
+                        &right_word.written_literal_bits() =>
+            {
                 if constant_u64(*left) != constant_u64(*right) {
                     return false;
                 }
@@ -463,7 +473,26 @@ fn legacy_bitvector_equal_after_payload_check(
                     return false;
                 }
             }
-            (native_constant!(left_format, left), native_constant!(right_format, right)) => {
+            (left_word, right_word)
+                if let Some((
+                    left_format @ (crate::kernel::MachineIntegerType::Int8
+                    | crate::kernel::MachineIntegerType::UInt8
+                    | crate::kernel::MachineIntegerType::Int16
+                    | crate::kernel::MachineIntegerType::UInt16
+                    | crate::kernel::MachineIntegerType::Int128
+                    | crate::kernel::MachineIntegerType::UInt128),
+                    left,
+                )) = left_word.written_literal_bits()
+                    && let Some((
+                        right_format @ (crate::kernel::MachineIntegerType::Int8
+                        | crate::kernel::MachineIntegerType::UInt8
+                        | crate::kernel::MachineIntegerType::Int16
+                        | crate::kernel::MachineIntegerType::UInt16
+                        | crate::kernel::MachineIntegerType::Int128
+                        | crate::kernel::MachineIntegerType::UInt128),
+                        right,
+                    )) = right_word.written_literal_bits() =>
+            {
                 if (left_format, left) != (right_format, right) {
                     return false;
                 }
@@ -1504,7 +1533,9 @@ fn pointer_translation(
             while let Some(part) = parts.pop() {
                 let atom = match part {
                     OffsetPart::Scaled(value, width) => {
-                        if let Some(int32_constant!(bits)) = value.literal() {
+                        if let Some((crate::kernel::MachineIntegerType::Int32, bits)) =
+                            value.written_literal_bits()
+                        {
                             let value = i128::from(constant_u32(bits) as i32) * i128::from(width);
                             let Some(next) = constant.checked_add(sign * value) else {
                                 return false;
@@ -1998,13 +2029,25 @@ fn bounded_term_hashes(roots: &[&OldMachineTerm]) -> Option<HashMap<usize, u64>>
                 (format, op).hash(&mut hasher);
             }
             // So is a constant's format: one variant spells every constant.
-            if let OldMachineTerm::Constant { format, .. } = term {
+            if let Some((format, _)) = term.written_literal_bits() {
                 format.hash(&mut hasher);
             }
             match term {
-                bits32_constant!(value) => constant_u32(*value).hash(&mut hasher),
-                int64_constant!(value) => constant_i64(*value).hash(&mut hasher),
-                uint64_constant!(value) => constant_u64(*value).hash(&mut hasher),
+                literal_word if let Some(value) = &literal_word.written_word32_bits() => {
+                    constant_u32(*value).hash(&mut hasher)
+                }
+                literal_word
+                    if let Some((crate::kernel::MachineIntegerType::Int64, value)) =
+                        &literal_word.written_literal_bits() =>
+                {
+                    constant_i64(*value).hash(&mut hasher)
+                }
+                literal_word
+                    if let Some((crate::kernel::MachineIntegerType::UInt64, value)) =
+                        &literal_word.written_literal_bits() =>
+                {
+                    constant_u64(*value).hash(&mut hasher)
+                }
                 OldMachineTerm::Variable(value) => value.hash(&mut hasher),
                 OldMachineTerm::MemoryLoad(memory, pointer, kind) => {
                     memory.shared_memory().arena_id().hash(&mut hasher);

@@ -15,7 +15,6 @@ use crate::kernel::{CompareRelation, OverflowOperation};
 use crate::kernel::{IntegerComparisonOperator, MachineBinaryOp, SharedIntegerTerm};
 use crate::kernel::{MachineCastSpelling, cast_op};
 use crate::kernel::{binary_term, unary_term};
-use crate::kernel::{bits32_constant, int64_constant, uint64_constant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum ArgumentTag {
@@ -148,8 +147,13 @@ fn add_sub_cancel_operand(term: &T) -> Option<&T> {
                 | (MachineBinaryOp::Subtract, MachineBinaryOp::Add)
         )
         && matches!(
-            added.as_ref(),
-            bits32_constant!(_) | int64_constant!(_) | uint64_constant!(_)
+            added.as_ref().written_literal_bits(),
+            Some((
+                crate::kernel::MachineIntegerType::Int32
+                    | crate::kernel::MachineIntegerType::UInt32,
+                _
+            )) | Some((crate::kernel::MachineIntegerType::Int64, _))
+                | Some((crate::kernel::MachineIntegerType::UInt64, _))
         )
         && added == right)
         .then_some(base.as_ref())
@@ -972,8 +976,20 @@ impl TermClasses {
                             MachineIntegerType::Int64 | MachineIntegerType::UInt64
                         )
                     {
-                        let zero = |t: &T| matches!(t, int64_constant!(0) | uint64_constant!(0));
-                        let one = |t: &T| matches!(t, int64_constant!(1) | uint64_constant!(1));
+                        let zero = |t: &T| {
+                            matches!(
+                                t.written_literal_bits(),
+                                Some((crate::kernel::MachineIntegerType::Int64, 0))
+                                    | Some((crate::kernel::MachineIntegerType::UInt64, 0))
+                            )
+                        };
+                        let one = |t: &T| {
+                            matches!(
+                                t.written_literal_bits(),
+                                Some((crate::kernel::MachineIntegerType::Int64, 1))
+                                    | Some((crate::kernel::MachineIntegerType::UInt64, 1))
+                            )
+                        };
                         let identity = match op {
                             MachineBinaryOp::Add if zero(left) => Some(right.as_ref()),
                             MachineBinaryOp::Add | MachineBinaryOp::Subtract if zero(right) => {
@@ -1255,7 +1271,17 @@ impl TermClasses {
                             crate::kernel::MachineIntegerType::UInt16
                         };
                         let atom = match term {
-                            crate::kernel::native_constant!(_, bits) => {
+                            literal_word
+                                if let Some((
+                                    crate::kernel::MachineIntegerType::Int8
+                                    | crate::kernel::MachineIntegerType::UInt8
+                                    | crate::kernel::MachineIntegerType::Int16
+                                    | crate::kernel::MachineIntegerType::UInt16
+                                    | crate::kernel::MachineIntegerType::Int128
+                                    | crate::kernel::MachineIntegerType::UInt128,
+                                    bits,
+                                )) = &literal_word.written_literal_bits() =>
+                            {
                                 T::narrow_constant(canonical, *bits)
                             }
                             _ => term.clone(),
@@ -1484,6 +1510,16 @@ impl TermClasses {
         node
     }
 
+    fn narrow_cast_constant(&mut self, bits: u32) -> u64 {
+        if let Some(&id) = self.narrow_cast_constants.get(&bits) {
+            return id;
+        }
+        let literal = crate::kernel::KernelTerm::int32_literal(bits);
+        let id = self.intern_shared_machine(&literal, W::Bits32);
+        self.narrow_cast_constants.insert(bits, id);
+        id
+    }
+
     /// The narrow cast node, and the union of its 32-bit widening at its
     /// word's format with its rule-K7' word, not yet joined. The cast is a
     /// value of its own width, so the word joins its widening, never the
@@ -1550,7 +1586,7 @@ impl TermClasses {
                 MachineIntegerType::UInt32,
             )
         };
-        let mask = self.intern_typed_machine(&T::constant(mask), W::Bits32);
+        let mask = self.narrow_cast_constant(mask);
         let mut carrier = self.intern_node(Node::Int32Binary(
             Int32Binary::Other(B::Machine(
                 crate::kernel::MachineIntegerType::Int32,
@@ -1561,7 +1597,7 @@ impl TermClasses {
         ));
         if let Some(sign) = sign {
             // `bitwise_xor` orders a constant before the masked word.
-            let sign = self.intern_typed_machine(&T::constant(sign), W::Bits32);
+            let sign = self.narrow_cast_constant(sign);
             let flipped =
                 self.intern_node(Node::Int32Binary(Int32Binary::BitwiseXor, sign, carrier));
             carrier = self.intern_node(Node::Int32Binary(
