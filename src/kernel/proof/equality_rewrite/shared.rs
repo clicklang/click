@@ -691,6 +691,12 @@ pub(super) fn rewrite<'a>(
 ) -> Option<KernelTerm> {
     let (from, to) = (from.into(), to.into());
     let from_has_load = crate::kernel::eval::operand_mentions_a_memory_load(from);
+    // A load-free compound source cannot be a literal or an ordinary variable.
+    // Preserve those siblings without asking the written leaf walker for the pattern.
+    let shared_compound = matches!(from, MachineOperandView::Shared(_))
+        && !from_has_load
+        && from.variable().is_none()
+        && from.literal().is_none();
     let root_has_load = root.has_machine_reads()
         || if root.has_machine_conversions() {
             crate::kernel::shared_machine_conversion_leaves(root, || {
@@ -879,6 +885,12 @@ pub(super) fn rewrite<'a>(
                 *destination,
                 values[&operand.id()].clone(),
             ),
+            KernelTermNode::MachineLiteral(_) if shared_compound => term.clone(),
+            KernelTermNode::Variable(variable)
+                if shared_compound && !crate::kernel::is_load_variable(variable) =>
+            {
+                term.clone()
+            }
             _ => rewrite_retained_leaf(term, &rewrite_leaf)?,
         }
         .with_machine_observation_type(ty);

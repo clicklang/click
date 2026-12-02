@@ -2742,8 +2742,15 @@ mod tests {
             bytes: StoredMachineTerm::from_root(root).unwrap(),
             wide: false,
         };
-        let input = goal(source);
-        let expected = goal(replacement);
+        let count = |selected| {
+            KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Subtract,
+                [selected, variable(991_944)],
+            )
+        };
+        let input = goal(count(source));
+        let expected = goal(count(replacement));
         let exports = KernelTermExport::machine_export_count();
         let rewritten = rewrite_atomic_proposition_by_exact_equality(&input, &equality).unwrap();
         assert_eq!(KernelTermExport::machine_export_count(), exports);
