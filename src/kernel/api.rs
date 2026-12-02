@@ -5487,15 +5487,21 @@ pub(crate) fn prove_symbolic_loop_exit_with_proven_phases(
     )
 }
 
+pub(crate) enum LoopOtherwiseExit {
+    Joining(ExecutionFacts),
+    Finishing(ExecutionFacts),
+}
+
 /// Checks an explicit proof at the false-guard frontier. The caller gets
 /// that frontier's checked facts and the caller's record index for a unique
-/// checked false-guard path, if available. It returns the facts its proof added.
+/// checked false-guard path, if available. The proof may keep a separate
+/// checked successor for its own continuation.
 pub(crate) type LoopOtherwiseProof<'a> = dyn FnMut(
         &ExecutionState,
         &ExecutionState,
         &ExecutionFacts,
         Option<usize>,
-    ) -> Option<ExecutionFacts>
+    ) -> Option<LoopOtherwiseExit>
     + 'a;
 
 /// Checks the source interface for a loop join. The mask selects checked

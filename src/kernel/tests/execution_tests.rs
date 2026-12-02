@@ -1752,6 +1752,40 @@ fn loop_exit_rule_with_proven_preservation_does_not_reverify_the_body() {
 }
 
 #[test]
+fn false_guard_can_keep_a_checked_successor_separate_from_break() {
+    let state = ExecutionState::new().with_local("flag", int32(OldMachineTerm::var(Variable(1))));
+    let statement = program_while_with_invariant_checks(
+        crate::kernel::program_expression::variable("flag"),
+        Vec::new(),
+        Vec::new(),
+        ProgramStatement::Break,
+    );
+    let (execution, rule) = prove_symbolic_loop_exit_with_proven_phases_using_budget(
+        state,
+        statement,
+        PureFactContext::new(),
+        ExecutionEnvironment::new(),
+        false,
+        false,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        &[],
+        Some(&mut |_, _, _, _| Some(LoopOtherwiseExit::Finishing(ExecutionFacts::default()))),
+        None,
+        &mut ExecutionBudget::default(),
+    );
+    let rule = rule.expect("the checked loop rule keeps both exits");
+    assert_eq!(execution.paths().len(), 2);
+    assert_eq!(
+        (0..2)
+            .filter(|&index| rule.loop_guard_finishes(index))
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn loop_exit_with_unproven_preservation_does_not_produce_rule() {
     let state = ExecutionState::new().with_local("i", int32(u32::MAX));
     let statement = program_while_with_invariant_checks(

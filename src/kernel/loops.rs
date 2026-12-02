@@ -2671,6 +2671,7 @@ fn retained_loop_invariant_correspondence(
     LoopInvariantCorrespondence {
         invariants: (!correspondence.is_empty()).then(|| correspondence.into()),
         iterations: None,
+        finishes_guard_proof: false,
     }
 }
 
@@ -4884,16 +4885,39 @@ fn execute_program_loop_exit_paths(
         };
         if let Some(((state, mut facts, mut obligations, evidence, _), points_index)) = false_exit {
             let proven = prove(&head.entry, &state, &facts, points_index);
+            let finishes = matches!(proven, Some(LoopOtherwiseExit::Finishing(_)));
             facts = facts.filtered(ExecutionPureFact::is_public);
-            if let Some(proven) = proven {
-                facts.extend(proven);
-            } else {
-                obligations.push(
-                    ProofObligation::verification_condition(false_equals_true_proposition())
-                        .with_context("loop otherwise proof failed"),
-                );
+            match proven {
+                Some(LoopOtherwiseExit::Joining(proven) | LoopOtherwiseExit::Finishing(proven)) => {
+                    facts.extend(proven);
+                }
+                None => {
+                    obligations.push(
+                        ProofObligation::verification_condition(false_equals_true_proposition())
+                            .with_context("loop otherwise proof failed"),
+                    );
+                }
             }
-            early_exit_entries.insert(0, (state, facts, obligations, evidence, None));
+            let exit = (state, facts, obligations, evidence, None);
+            if finishes {
+                if let Some(mut path) = join_loop_exits(
+                    &head,
+                    body,
+                    &Default::default(),
+                    &binders,
+                    vec![exit],
+                    assumptions,
+                    None,
+                    LoopExitFactsMode::Common,
+                    variables,
+                    budget,
+                ) {
+                    path.loop_invariant_correspondence.finishes_guard_proof = true;
+                    paths.push(path);
+                }
+            } else {
+                early_exit_entries.insert(0, exit);
+            }
         }
     }
     if let Some(path) = join_loop_exits(

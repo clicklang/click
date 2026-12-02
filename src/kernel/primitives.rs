@@ -17318,20 +17318,21 @@ pub(super) struct LValuePath {
     pub(super) obligations: Vec<ProofObligation>,
 }
 
-/// Source correspondence describes a checked path without distinguishing
-/// semantically identical paths. The empty form allocates nothing, and cloning
-/// a loop path shares its output-sized mapping.
+/// Source correspondence for a checked loop exit. The guard proof's
+/// destination distinguishes separate continuations. Index correspondence
+/// and iteration spellings do not affect path equality.
 #[derive(Clone, Debug, Default)]
 pub(super) struct LoopInvariantCorrespondence {
     pub(super) invariants: Option<std::sync::Arc<[(usize, Proposition)]>>,
     /// The loop head's pass count, `iterations`, which the path's facts
     /// state over: spelled `loop(i).iterations` past the loop.
     pub(super) iterations: Option<IntegerTerm>,
+    pub(super) finishes_guard_proof: bool,
 }
 
 impl PartialEq for LoopInvariantCorrespondence {
-    fn eq(&self, _other: &Self) -> bool {
-        true
+    fn eq(&self, other: &Self) -> bool {
+        self.finishes_guard_proof == other.finishes_guard_proof
     }
 }
 

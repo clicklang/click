@@ -740,7 +740,7 @@ fn advance_execution_proof_statement(
             ) {
                 Ok((facts, certificate)) => {
                     otherwise_certificate = Some(certificate);
-                    Some(facts)
+                    Some(crate::kernel::LoopOtherwiseExit::Joining(facts))
                 }
                 Err(error) => {
                     otherwise_error = Some(locate_loop_phase_error(
