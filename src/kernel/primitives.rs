@@ -2746,7 +2746,7 @@ impl Pointer {
         let ProgramType::SlicePointer(element) = slice_type else {
             panic!("internal error: a slice read at the thin type `{slice_type:?}`");
         };
-        let count = OldMachineTerm::read_named(point, cell.clone(), LoadKind::SliceCount);
+        let count = KernelMemoryRead::at(point, cell).written_scalar(LoadKind::SliceCount);
         let OldMachineTerm::MemoryLoad(_, read, _) = &count else {
             unreachable!("a named read is a memory load");
         };
@@ -5157,11 +5157,8 @@ impl AlgebraicTermNode {
         pointer: &Address,
         algebraic_type: &AlgebraicType,
     ) -> OldMachineTerm {
-        crate::kernel::OldMachineTerm::read_named(
-            point.clone(),
-            pointer.clone(),
-            LoadKind::of_algebraic(algebraic_type),
-        )
+        KernelMemoryRead::at(point.clone(), pointer)
+            .written_scalar(LoadKind::of_algebraic(algebraic_type))
     }
 
     /// The [`AlgebraicTermNode::MemoryLoad`] whose carrier a rewrite of
