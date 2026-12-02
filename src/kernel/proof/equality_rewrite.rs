@@ -577,7 +577,8 @@ fn rewrite_with_admitted_equality_reading(
                                 continue;
                             }
                             let view = condition.producer_view();
-                            let condition = if view.overflow().is_some()
+                            let condition = if view.comparison().is_some()
+                                || view.overflow().is_some()
                                 || view.float_predicate().is_some()
                                 || view.algebraic_equality().is_some()
                             {
