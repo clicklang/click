@@ -4748,11 +4748,17 @@ fn prove_program_condition_fact_transport_with_assumptions(
 /// cells resolve to their values and remaining loads use the canonical
 /// memory for their pointer.
 pub(crate) fn canonicalize_atomic_loads(term: &OldMachineTerm) -> OldMachineTerm {
-    let key = match canonical_word_key(term) {
-        CanonicalWordInput::Unchanged => return term.clone(),
-        CanonicalWordInput::Rewrite(key) => key,
-    };
-    if let Some(key) = &key
+    match canonical_word_key(term) {
+        CanonicalWordInput::Unchanged => term.clone(),
+        CanonicalWordInput::Rewrite(key) => canonicalize_atomic_loads_for_key(term, key.as_ref()),
+    }
+}
+
+pub(in crate::kernel) fn canonicalize_atomic_loads_for_key(
+    term: &OldMachineTerm,
+    key: Option<&CanonicalWordKey>,
+) -> OldMachineTerm {
+    if let Some(key) = key
         && let Some(hit) = ATOMIC_LOADS_CACHE.with(|cache| cache.borrow().get(key).cloned())
     {
         return hit;
@@ -4764,7 +4770,7 @@ pub(crate) fn canonicalize_atomic_loads(term: &OldMachineTerm) -> OldMachineTerm
         || canonicalize_atomic_loads_deep(term),
     );
     if let Some(key) = key {
-        ATOMIC_LOADS_CACHE.with(|cache| cache.borrow_mut().insert(key, result.clone()));
+        ATOMIC_LOADS_CACHE.with(|cache| cache.borrow_mut().insert(key.clone(), result.clone()));
     }
     result
 }

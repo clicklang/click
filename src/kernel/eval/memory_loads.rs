@@ -4756,7 +4756,8 @@ pub(crate) fn canonical_term(term: &OldMachineTerm) -> OldMachineTerm {
     {
         return hit;
     }
-    let structural = crate::kernel::memory_history::canonicalize_atomic_loads(term);
+    let structural =
+        crate::kernel::memory_history::canonicalize_atomic_loads_for_key(term, key.as_ref());
     // Register the live observation before its projected form can claim the
     // load's origin. Keep the established projected canonical identity.
     if matches!(term, OldMachineTerm::MemoryLoad(..))
