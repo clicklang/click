@@ -6903,6 +6903,34 @@ impl AnnotationLowerer<'_> {
         }
     }
 
+    /// A resource's scalar field read as a native value: its fixed value
+    /// where the field is fixed here, or the projection of the instance.
+    pub(super) fn lower_native_resource_field(
+        &mut self,
+        access: &crate::surface::ResourceFieldAccess,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecExpression, String> {
+        let Some(ClickType::Program(interface_type)) = &access.click_type else {
+            return Err("expected a scalar resource field".into());
+        };
+        if let Some(value) = self.fixed_resource_field(access, environment)? {
+            let AlgebraicValue::Program(value) = value else {
+                return Err("resource field type mismatch".into());
+            };
+            return Ok(SpecExpression::value(value));
+        }
+        Ok(SpecExpression::ResourceField {
+            projection: crate::kernel::ResourceFieldProjection {
+                identity: access.identity,
+                children: access.children.clone(),
+                field_name: access.projected_name(),
+                field_index: access.field_index,
+                at_entry: environment.at_function_entry,
+            },
+            program_type: interface_type.to_kernel_type(),
+        })
+    }
+
     fn lower_contract_expression_to_spec(
         &mut self,
         expression: &SyntaxTerm,
@@ -7128,25 +7156,7 @@ impl AnnotationLowerer<'_> {
                 Ok(SpecExpression::value(value))
             }
             SyntaxTerm::ResourceField(access) => {
-                let Some(ClickType::Program(interface_type)) = &access.click_type else {
-                    return Err("expected a scalar resource field".into());
-                };
-                if let Some(value) = self.fixed_resource_field(access, environment)? {
-                    let AlgebraicValue::Program(value) = value else {
-                        return Err("resource field type mismatch".into());
-                    };
-                    return Ok(SpecExpression::value(value));
-                }
-                Ok(SpecExpression::ResourceField {
-                    projection: crate::kernel::ResourceFieldProjection {
-                        identity: access.identity,
-                        children: access.children.clone(),
-                        field_name: access.projected_name(),
-                        field_index: access.field_index,
-                        at_entry: environment.at_function_entry,
-                    },
-                    program_type: interface_type.to_kernel_type(),
-                })
+                self.lower_native_resource_field(access, environment)
             }
             SyntaxTerm::SequenceLiteral(_) | SyntaxTerm::SequenceConcat(_, _) => {
                 Err("a sequence value is only valid as an operand of `==` or `!=`".to_string())
