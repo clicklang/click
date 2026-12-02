@@ -554,6 +554,20 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         Ok(Some(next))
     }
 
+    /// Continue search for an unchanged goal after direct logical closure missed.
+    pub(in crate::surface::proof) fn try_solve_closure_after_logical_miss(
+        &self,
+    ) -> Result<Option<ProofScope<'a>>, ClickError> {
+        let mut next = self.proof.clone();
+        let Some(body) =
+            crate::kernel::search::ProofSearch::try_solve_closure_after_logical_miss(&next.body)?
+        else {
+            return Ok(None);
+        };
+        next.body = body;
+        Ok(Some(next))
+    }
+
     /// A stated arithmetic subgoal closed by arithmetic alone
     /// (the body's `try_arithmetic_fact_closure`).
     pub(in crate::surface::proof) fn try_arithmetic_fact_closure(

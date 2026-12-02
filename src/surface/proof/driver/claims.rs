@@ -3289,7 +3289,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
                 } else if let Some(scope) = (scope).driver().try_direct_logical_closure()? {
                     Some(scope)
                 } else {
-                    (scope).driver().try_solve_closure()?
+                    (scope).driver().try_solve_closure_after_logical_miss()?
                 })
                 });
                 let selected_scope = match selected_scope {

@@ -653,7 +653,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     }
                     identities
                 }
-                None => search_input.clone(),
+                // The lower bound already missed with this proof state.
+                None => return Ok(None),
             },
         };
         for bound in [&lower, &upper] {
