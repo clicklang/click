@@ -375,9 +375,7 @@ fn machine_observation_round_trip_ignores_unrelated_equalities() {
         };
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             assert!(graph.are_uint64_equal(&converted, &source));
-            assert!(
-                !graph.are_uint64_equal(&converted, &OldMachineTerm::var(Variable(989832)))
-            );
+            assert!(!graph.are_uint64_equal(&converted, &OldMachineTerm::var(Variable(989832))));
         });
         samples.push(work);
     }

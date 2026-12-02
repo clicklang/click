@@ -193,10 +193,7 @@ fn displaced_full_pointer_rewrite_scales_with_the_selected_offset() {
             let delta = (0..size).fold(AddressOffset::constant(0), |offset, index| {
                 AddressOffset::add(
                     offset,
-                    AddressOffset::scale_int32(
-                        OldMachineTerm::var(Variable(920_000 + index)),
-                        1,
-                    ),
+                    AddressOffset::scale_int32(OldMachineTerm::var(Variable(920_000 + index)), 1),
                 )
             });
             let input =

@@ -250,9 +250,7 @@ fn selected_wide_read_congruence_preserves_history_width_and_scales() {
         }
         memory = memory.store(
             owned_pointer.clone(),
-            ProgramValue::UInt64(OldMachineTerm::var(Variable(
-                90_000 + u64::from(count),
-            ))),
+            ProgramValue::UInt64(OldMachineTerm::var(Variable(90_000 + u64::from(count)))),
         );
         let kept = CallKeptOwnership::new(
             ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(memory_range(

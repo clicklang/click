@@ -12,10 +12,7 @@ fn executed_body_return_axis(axis: &str) {
             if axis == "same-block aliases" {
                 Address::new(
                     AddressBase::ExternalArgument,
-                    AddressOffset::scale_int32(
-                        OldMachineTerm::var(Variable(9_910_000 + index)),
-                        4,
-                    ),
+                    AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_910_000 + index)), 4),
                 )
             } else {
                 Address::symbolic(Variable(9_910_000 + index))

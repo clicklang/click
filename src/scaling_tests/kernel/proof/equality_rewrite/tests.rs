@@ -52,14 +52,13 @@ fn pointer_rewrite_integer_reads_preserves_state_kind_and_scales() {
             };
             // The read identity preserves only its original cell. The observed
             // origin is needed when the equality exposes the alias address.
-            let source =
-                OldMachineTerm::var(crate::kernel::load_variable_for_cell_with_origin(
-                    &crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
-                    &p,
-                    LoadKind::UInt8,
-                    1,
-                    &crate::kernel::ProgramPoint::starting_at(&memory),
-                ));
+            let source = OldMachineTerm::var(crate::kernel::load_variable_for_cell_with_origin(
+                &crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
+                &p,
+                LoadKind::UInt8,
+                1,
+                &crate::kernel::ProgramPoint::starting_at(&memory),
+            ));
             let target = read(&memory, &q, LoadKind::UInt8);
             let later = memory.clone().store(q.clone(), crate::kernel::uint8(99));
             let other_memory_state = read(&later, &q, LoadKind::UInt8);

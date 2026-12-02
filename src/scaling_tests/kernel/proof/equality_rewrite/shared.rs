@@ -13,14 +13,11 @@ fn exact_rewrite_keeps_cold_and_growing_shared_goals() {
                         KernelTerm::variable(KernelType::Program(ty.program_type()), y);
                     let goal = |root: KernelTerm| {
                         let value = if fold {
-                            let start =
-                                SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(x))
-                                    // The endpoint wrapper currently uses an Int32
-                                    // observation tag even for UInt64 fold syntax.
-                                    .with_shared_operand(
-                                        root.with_machine_observation_type(T::Int32),
-                                    )
-                                    .unwrap();
+                            let start = SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(x))
+                                // The endpoint wrapper currently uses an Int32
+                                // observation tag even for UInt64 fold syntax.
+                                .with_shared_operand(root.with_machine_observation_type(T::Int32))
+                                .unwrap();
                             let end = SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(
                                 Variable(1006303),
                             ));
@@ -167,10 +164,8 @@ fn opaque_sources_match_growing_sources_and_shared_goals_linearly() {
                 };
                 let mut source = leaf.clone();
                 for n in 0..size {
-                    source = OldMachineTerm::add(
-                        source,
-                        OldMachineTerm::var(Variable(1006800 + n)),
-                    );
+                    source =
+                        OldMachineTerm::add(source, OldMachineTerm::var(Variable(1006800 + n)));
                 }
                 let mut root = retained(ty, if hit { &source } else { &leaf });
                 let to = OldMachineTerm::var(Variable(1006703));

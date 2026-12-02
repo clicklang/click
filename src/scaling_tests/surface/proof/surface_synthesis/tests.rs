@@ -859,8 +859,7 @@ fn shared_overflow_spelling_does_not_export_growing_operands() {
         let root = KernelTerm::boolean_overflow_raw(
             format,
             OverflowOperation::Add,
-            [&operand, &OldMachineTerm::var(variable)]
-                .map(|word| import.machine(format, word)),
+            [&operand, &OldMachineTerm::var(variable)].map(|word| import.machine(format, word)),
         );
         let names = (BTreeMap::<_, String>::from([(variable, "x".into())]))
             .into_iter()

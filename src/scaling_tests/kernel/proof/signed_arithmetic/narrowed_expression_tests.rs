@@ -10,10 +10,7 @@ fn narrowed_native_expression_identity_work_scales_with_selected_expression() {
     for count in [16, 32, 64, 128] {
         let mut value = OldMachineTerm::var(Variable(100));
         for i in 0..count {
-            value = OldMachineTerm::uint64_subtract(
-                value,
-                OldMachineTerm::var(Variable(1000 + i)),
-            );
+            value = OldMachineTerm::uint64_subtract(value, OldMachineTerm::var(Variable(1000 + i)));
         }
         let narrow = OldMachineTerm::uint32_from_64(value);
         let (atom, work) = crate::instrumentation::measure_deterministic_work(|| {

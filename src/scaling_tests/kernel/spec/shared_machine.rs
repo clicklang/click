@@ -7,9 +7,8 @@ fn unsigned_production_and_single_export_are_linear_beside_unrelated_terms() {
             .map(|i| KernelTerm::variable(KernelType::Integer, Variable(980000 + i)))
             .collect::<Vec<_>>();
         for size in [16, 64, 256] {
-            let mut expression = SpecExpression::value(ProgramValue::UInt64(
-                OldMachineTerm::var(Variable(981000)),
-            ));
+            let mut expression =
+                SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::var(Variable(981000))));
             for _ in 0..size {
                 expression = SpecExpression::Add(
                     Box::new(expression),
@@ -135,9 +134,8 @@ fn nested_signed_preparation_retains_obligations_without_prefix_exports() {
 #[test]
 fn a_deferred_operand_rejects_one_preparation_without_importing_prefixes() {
     for size in [16, 64, 256] {
-        let mut expression = SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::var(
-            Variable(983000),
-        )));
+        let mut expression =
+            SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::var(Variable(983000))));
         for _ in 0..size {
             expression = SpecExpression::Add(
                 Box::new(expression),
@@ -168,9 +166,8 @@ fn partial_division_production_retains_prefixes_and_debts() {
         let mut costs = Vec::new();
         for size in [16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
-            let mut expression = SpecExpression::value(ProgramValue::Int64(
-                OldMachineTerm::var(Variable(991910)),
-            ));
+            let mut expression =
+                SpecExpression::value(ProgramValue::Int64(OldMachineTerm::var(Variable(991910))));
             for _ in 0..size {
                 expression = SpecExpression::Divide(
                     Box::new(expression),
@@ -202,9 +199,8 @@ fn signed_shift_production_retains_prefixes_and_debts() {
     let mut costs = Vec::new();
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut expression = SpecExpression::value(ProgramValue::Int64(OldMachineTerm::var(
-            Variable(991920),
-        )));
+        let mut expression =
+            SpecExpression::value(ProgramValue::Int64(OldMachineTerm::var(Variable(991920))));
         for _ in 0..size {
             expression = SpecExpression::ShiftLeft(
                 Box::new(expression),
@@ -331,9 +327,8 @@ fn deferred_opaque_shift_domains_keep_shared_prefixes() {
             );
             let mut value =
                 SpecValue::Shared(KernelTerm::retained_native_machine_operand(format, &leaf));
-            let right = SpecValue::Native(ProgramValue::UInt64(OldMachineTerm::var(
-                Variable(992241),
-            )));
+            let right =
+                SpecValue::Native(ProgramValue::UInt64(OldMachineTerm::var(Variable(992241))));
             let mut execution = ExecutionBudget::new();
             let mut budget = SpecEvaluation::logical(&mut execution);
             budget.program_definedness = true;

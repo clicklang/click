@@ -274,11 +274,8 @@ fn initialized_range_order_collection_does_not_enumerate_elements() {
             assert!(
                 !context.proposition_proves_condition(
                     &source,
-                    StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::var(var),
-                        7u32.into()
-                    )
-                    .producer_view(),
+                    StoredConditionTerm::signed_less_than(OldMachineTerm::var(var), 7u32.into())
+                        .producer_view(),
                     true,
                 )
             );

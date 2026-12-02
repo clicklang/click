@@ -40,11 +40,7 @@ fn symbolic_footprint_selection_does_not_scan_same_base_ranges() {
                     resources.symbolic_range_read_supported(&required, &facts, None),
                     Some(true)
                 );
-                let uncertain = range(
-                    &alias,
-                    0u32.into(),
-                    OldMachineTerm::var(Variable(950_000)),
-                );
+                let uncertain = range(&alias, 0u32.into(), OldMachineTerm::var(Variable(950_000)));
                 assert_eq!(
                     resources.symbolic_range_read_supported(&uncertain, &facts, None),
                     None

@@ -74,8 +74,7 @@ fn exact_float_bounds_check_only_the_input_endpoint() {
 fn signed_product_bound_checks_only_the_exact_guards() {
     let _session = VerificationSession::enter();
     let ty = MachineIntegerType::Int32;
-    let observed =
-        |id| IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(id))).unwrap();
+    let observed = |id| IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(id))).unwrap();
     let x = observed(995725);
     let y = observed(995726);
     let maximum = IntegerTerm::constant_i64(i64::from(i32::MAX));

@@ -899,9 +899,9 @@ fn quantified_fact_query_scales_near_linearly_with_unrelated_quantified_facts() 
                         StoredConditionTerm::int32_equal(
                             OldMachineTerm::read_named(
                                 ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
-                                Box::new(data.offset_by_int32_elements(OldMachineTerm::var(
-                                    fact_index,
-                                ))),
+                                Box::new(
+                                    data.offset_by_int32_elements(OldMachineTerm::var(fact_index)),
+                                ),
                                 crate::kernel::LoadKind::Int32,
                             ),
                             OldMachineTerm::constant(7),
@@ -1895,11 +1895,7 @@ fn finite_forall_requested_prefix_has_constant_work_across_domain_sizes() {
         let goal = forall_int32(
             k,
             Proposition::Implies(
-                Box::new(int32_half_open_bound(
-                    &OldMachineTerm::var(k),
-                    0,
-                    width,
-                )),
+                Box::new(int32_half_open_bound(&OldMachineTerm::var(k), 0, width)),
                 Box::new(Proposition::condition_is(
                     crate::kernel::StoredConditionTerm::constant(true),
                     true,

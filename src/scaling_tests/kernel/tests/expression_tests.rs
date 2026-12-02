@@ -321,8 +321,8 @@ fn narrow_value_range_construction_ignores_unrelated_order_facts() {
 fn rust_bool_values_do_not_split_paths() {
     let mut previous = None;
     for size in [4usize, 8, 16, 32] {
-        let mut state = ExecutionState::new()
-            .with_local("limit", int32(OldMachineTerm::var(Variable(50))));
+        let mut state =
+            ExecutionState::new().with_local("limit", int32(OldMachineTerm::var(Variable(50))));
         let mut statement = program_skip();
         for index in 0..size {
             state = state

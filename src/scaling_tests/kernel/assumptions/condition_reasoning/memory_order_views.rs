@@ -113,10 +113,7 @@ fn aligned_shared_sums_check_selected_read_authority_in_linear_work() {
         let base = Address::new("framed-sums".into(), AddressOffset::constant(0));
         let pointers: Vec<_> = (0..size)
             .map(|index| {
-                base.offset_by_elements(
-                    OldMachineTerm::var(Variable(996_100 + index as u64)),
-                    4,
-                )
+                base.offset_by_elements(OldMachineTerm::var(Variable(996_100 + index as u64)), 4)
             })
             .collect();
         let mut context = PureFactContext::new();

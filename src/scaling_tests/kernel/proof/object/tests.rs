@@ -463,9 +463,7 @@ fn pure_match_and_payload_freshening_ignore_unrelated_facts() {
             &(0..size)
                 .map(|i| Proposition::Predicate {
                     name: format!("unrelated_match_{i}"),
-                    arguments: vec![Term::Bitvector32(
-                        OldMachineTerm::var(Variable(i)).into(),
-                    )],
+                    arguments: vec![Term::Bitvector32(OldMachineTerm::var(Variable(i)).into())],
                 })
                 .collect::<Vec<_>>(),
         );
@@ -1294,10 +1292,8 @@ fn known_quantified_identity_uses_selected_keys() {
                 name: "quantified_identity".into(),
                 arguments: vec![
                     Term::ProgramValue(
-                        (crate::kernel::ProgramValue::Int32(OldMachineTerm::var(Variable(
-                            binder,
-                        ))))
-                        .into(),
+                        (crate::kernel::ProgramValue::Int32(OldMachineTerm::var(Variable(binder))))
+                            .into(),
                     ),
                     Term::ProgramValue(
                         (crate::kernel::ProgramValue::Int32(OldMachineTerm::constant(index)))
@@ -1376,10 +1372,8 @@ fn apply_fact_quantified_sources_use_selected_alpha_keys() {
                 name: "selected_body".into(),
                 arguments: vec![
                     Term::ProgramValue(
-                        (crate::kernel::ProgramValue::Int32(OldMachineTerm::var(Variable(
-                            binder,
-                        ))))
-                        .into(),
+                        (crate::kernel::ProgramValue::Int32(OldMachineTerm::var(Variable(binder))))
+                            .into(),
                     ),
                     Term::ProgramValue(
                         (crate::kernel::ProgramValue::Int32(OldMachineTerm::constant(value)))

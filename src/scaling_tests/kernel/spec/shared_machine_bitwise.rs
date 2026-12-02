@@ -36,8 +36,8 @@ fn retained_xor_normalizes_only_its_selected_component_without_exports() {
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt32;
-        let mut root = KernelTermImport::default()
-            .machine(format, &OldMachineTerm::var(Variable(993480)));
+        let mut root =
+            KernelTermImport::default().machine(format, &OldMachineTerm::var(Variable(993480)));
         for index in 1..size {
             let next = KernelTermImport::default()
                 .machine(format, &OldMachineTerm::var(Variable(993480 + index)));
@@ -48,8 +48,7 @@ fn retained_xor_normalizes_only_its_selected_component_without_exports() {
             );
         }
         let left: SpecValue = root.into();
-        let right: SpecValue =
-            ProgramValue::UInt32(OldMachineTerm::var(Variable(993480))).into();
+        let right: SpecValue = ProgramValue::UInt32(OldMachineTerm::var(Variable(993480))).into();
         let mut execution = ExecutionBudget::new();
         let budget = SpecEvaluation::logical(&mut execution);
         let exports = KernelTermExport::machine_export_count();
@@ -61,11 +60,8 @@ fn retained_xor_normalizes_only_its_selected_component_without_exports() {
         let ProgramValue::UInt32(native) = native else {
             panic!("word");
         };
-        let expected = OldMachineTerm::bitwise_xor_at(
-            format,
-            native,
-            OldMachineTerm::var(Variable(993480)),
-        );
+        let expected =
+            OldMachineTerm::bitwise_xor_at(format, native, OldMachineTerm::var(Variable(993480)));
         assert_eq!(
             SpecValue::from(result.value).into_native(),
             ProgramValue::UInt32(expected)

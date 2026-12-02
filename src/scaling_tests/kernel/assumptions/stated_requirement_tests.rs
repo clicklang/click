@@ -148,9 +148,7 @@ fn a_32_bit_equality_is_one_fact_at_either_signedness() {
                     OldConditionTerm::Compare {
                         format: MachineIntegerType::UInt32,
                         relation: CompareRelation::Equal,
-                        left: Box::new(OldMachineTerm::var(Variable(
-                            32_000 + u64::from(index),
-                        ))),
+                        left: Box::new(OldMachineTerm::var(Variable(32_000 + u64::from(index)))),
                         right: Box::new(OldMachineTerm::constant(index)),
                     },
                     true,

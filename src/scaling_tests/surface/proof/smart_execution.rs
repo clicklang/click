@@ -41,9 +41,9 @@ fn prepared_pure_application_ignores_unrelated_facts() {
     for size in [4usize, 16, 64, 256] {
         let mut values = ProgramValueBindings::from([(
             "x".into(),
-            ProgramValue::Int32(crate::kernel::OldMachineTerm::var(
-                crate::kernel::Variable(90_000),
-            )),
+            ProgramValue::Int32(crate::kernel::OldMachineTerm::var(crate::kernel::Variable(
+                90_000,
+            ))),
         )]);
         let point = crate::kernel::ProgramPoint::starting_at(&crate::kernel::SymbolicMemory::new());
         let arrays = ClickArrayRefs::new();

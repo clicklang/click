@@ -1837,10 +1837,8 @@ fn nested_float_call_carriers_keep_shared_arguments_in_linear_work() {
         let format = KernelFloatType::Float64;
         let word = Variable(982811);
         let integer = Variable(982812);
-        let machine = SharedMachineIntegerTerm::intern(
-            MachineIntegerType::Int32,
-            OldMachineTerm::var(word),
-        );
+        let machine =
+            SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, OldMachineTerm::var(word));
         let argument = PureFunctionArgument::SharedMachine(machine.clone());
         let mut root = KernelTerm::float_call(
             format,

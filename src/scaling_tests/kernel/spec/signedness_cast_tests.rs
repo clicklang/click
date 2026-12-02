@@ -6,8 +6,8 @@ fn signedness_casts_retain_growing_prefixes_without_exports() {
         let mut previous = None;
         for size in [16, 64, 256] {
             let _session = VerificationSession::enter();
-            let mut root = KernelTermImport::default()
-                .machine(signed, &OldMachineTerm::var(Variable(995425)));
+            let mut root =
+                KernelTermImport::default().machine(signed, &OldMachineTerm::var(Variable(995425)));
             let exports = KernelTermExport::machine_export_count();
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..size {

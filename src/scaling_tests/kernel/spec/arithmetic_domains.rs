@@ -89,9 +89,9 @@ fn native_existential_domains_scale_with_claims_not_ambient_facts() {
             );
         }
         let claim = |i| {
-            let value = SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(
-                Variable(694_000 + i),
-            )));
+            let value = SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(Variable(
+                694_000 + i,
+            ))));
             SpecProposition::ExistsInt32 {
                 name: "k".into(),
                 variable: Variable(694_000 + i),

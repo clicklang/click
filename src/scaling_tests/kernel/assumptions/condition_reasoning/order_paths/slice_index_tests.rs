@@ -320,10 +320,7 @@ fn uint64_slice_index_transport_is_sound_and_ignores_unrelated_bounds() {
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::uint64_greater_equal(
-                index,
-                OldMachineTerm::var(Variable(991002)),
-            ),
+            StoredConditionTerm::uint64_greater_equal(index, OldMachineTerm::var(Variable(991002))),
             true,
         );
     assert_eq!(

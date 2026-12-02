@@ -239,8 +239,8 @@ fn retained_machine_rewrite_admission_reads_only_comparison_roots() {
         let mut previous = None;
         for size in [16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
-            let mut root = KernelTermImport::default()
-                .machine(format, &OldMachineTerm::var(Variable(995454)));
+            let mut root =
+                KernelTermImport::default().machine(format, &OldMachineTerm::var(Variable(995454)));
             let leaf = root.clone();
             for _ in 0..size {
                 root = KernelTerm::machine_binary_shared(

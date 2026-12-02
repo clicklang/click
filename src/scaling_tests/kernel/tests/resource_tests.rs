@@ -2721,10 +2721,7 @@ fn returned_scalar_and_bytewise_padding_rejoin_over_symbolic_objects() {
         for index in 0..size {
             let base = Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(
-                    OldMachineTerm::var(Variable(88_300 + index as u64)),
-                    4,
-                ),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(88_300 + index as u64)), 4),
             );
             pieces.push(ResourceFact::own_memory(MemoryRange::new(
                 base.offset_by_bytes(8),

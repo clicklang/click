@@ -128,9 +128,7 @@ fn closed_comparison_conditionals_ignore_unrelated_facts() {
                 ));
             }
             let expression = closed_comparison_if(
-                SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::var(Variable(
-                    999710,
-                )))),
+                SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::var(Variable(999710)))),
                 SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(3))),
                 operator,
                 truth,
@@ -427,9 +425,8 @@ fn nested_reflexive_conditionals_lower_with_linear_work() {
             let _session = VerificationSession::enter();
             let value =
                 |n| SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(n)));
-            let guard_value = SpecExpression::value(ProgramValue::UInt64(
-                OldMachineTerm::var(Variable(999960)),
-            ));
+            let guard_value =
+                SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::var(Variable(999960))));
             let mut layer = (1..=size).map(|n| value(n as u64)).collect::<Vec<_>>();
             // Grow the explicit source, keeping nesting logarithmic.
             while layer.len() > 1 {

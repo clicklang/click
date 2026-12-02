@@ -69,9 +69,8 @@ fn symmetric_memory_condition_matches_ignore_other_facts() {
                 let mut samples = Vec::new();
                 for size in [8u64, 16, 32] {
                     let _session = crate::kernel::VerificationSession::enter();
-                    let term = |id| {
-                        OldMachineTerm::add(OldMachineTerm::var(Variable(id)), 1u32.into())
-                    };
+                    let term =
+                        |id| OldMachineTerm::add(OldMachineTerm::var(Variable(id)), 1u32.into());
                     let condition = |left, right, relation| OldConditionTerm::Compare {
                         format,
                         relation,
@@ -127,8 +126,7 @@ fn equivalent_equality_spellings_use_bounded_lookups() {
         let mut samples = Vec::new();
         for size in [8u64, 16, 32] {
             let _session = crate::kernel::VerificationSession::enter();
-            let word =
-                |id| OldMachineTerm::add(OldMachineTerm::var(Variable(id)), 1u32.into());
+            let word = |id| OldMachineTerm::add(OldMachineTerm::var(Variable(id)), 1u32.into());
             let comparison = |format, left, right| OldConditionTerm::Compare {
                 format,
                 relation: Equal,
@@ -522,10 +520,7 @@ fn conditional_transport_reuses_shared_arms_and_requires_selected_equality() {
         }
         let empty = PureFactContext::new();
         let facts = empty.clone().assume_condition_field(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(a),
-                OldMachineTerm::var(b),
-            ),
+            StoredConditionTerm::int32_equal(OldMachineTerm::var(a), OldMachineTerm::var(b)),
             true,
         );
         let exports = KernelTermExport::machine_export_count();

@@ -1136,17 +1136,11 @@ fn fixed_overlapping_ranges_ignore_unrelated_separation_facts() {
         for index in 0..size {
             let a = Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(
-                    OldMachineTerm::var(Variable(9_894_000 + index * 2)),
-                    4,
-                ),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_894_000 + index * 2)), 4),
             );
             let b = Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(
-                    OldMachineTerm::var(Variable(9_894_001 + index * 2)),
-                    4,
-                ),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_894_001 + index * 2)), 4),
             );
             facts = facts.assume_proposition(Proposition::ResourceSeparate {
                 left: Box::new(Resource::Memory(MemoryRange::new(

@@ -37,9 +37,7 @@ fn compact_scalar_arrays_copy_uniform_values_without_expanding_storage_or_work()
         );
         assert_eq!(
             memory.load(&pointer("local:array-target", i64::from(count - 1) * 4)),
-            ExpressionOutcome::Value(ProgramValue::UInt32(OldMachineTerm::var(Variable(
-                912_345
-            ))))
+            ExpressionOutcome::Value(ProgramValue::UInt32(OldMachineTerm::var(Variable(912_345))))
         );
         assert!(memory.has_initialized_bytes_at(&pointer("local:array-target", 0), count * 4));
         let mutated = memory.clone().store(
@@ -245,9 +243,7 @@ fn scalar_array_states_preserve_sparse_lanes_without_length_work() {
         assert_eq!(changed.load(&target), ExpressionOutcome::Value(lane));
         assert_eq!(
             changed.load(&pointer("local:array-source", 4)),
-            ExpressionOutcome::Value(ProgramValue::UInt32(OldMachineTerm::var(Variable(
-                912_345
-            ))))
+            ExpressionOutcome::Value(ProgramValue::UInt32(OldMachineTerm::var(Variable(912_345))))
         );
         samples.push((count, work));
     }

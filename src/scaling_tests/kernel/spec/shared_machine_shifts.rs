@@ -44,13 +44,11 @@ fn check_c_shift_prefix_scaling(
         let _session = VerificationSession::enter();
         let mut execution = ExecutionBudget::new();
         let budget = SpecEvaluation::logical(&mut execution);
-        let SpecValue::Shared(mut left) =
-            input(a, &OldMachineTerm::var(Variable(995476)), true)
+        let SpecValue::Shared(mut left) = input(a, &OldMachineTerm::var(Variable(995476)), true)
         else {
             panic!()
         };
-        let SpecValue::Shared(mut count) =
-            input(b, &OldMachineTerm::var(Variable(995477)), true)
+        let SpecValue::Shared(mut count) = input(b, &OldMachineTerm::var(Variable(995477)), true)
         else {
             panic!()
         };
@@ -88,8 +86,8 @@ fn retained_int64_order_uses_root_width_bounds_without_walking_prefixes() {
     for size in [16, 64, 256] {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int64;
-        let mut root = KernelTermImport::default()
-            .machine(format, &OldMachineTerm::var(Variable(995478)));
+        let mut root =
+            KernelTermImport::default().machine(format, &OldMachineTerm::var(Variable(995478)));
         let one = KernelTermImport::default().machine(format, &OldMachineTerm::int64_constant(1));
         for _ in 0..size {
             root = KernelTerm::machine_binary_shared(

@@ -145,8 +145,7 @@ fn shared_machine_prefix_registration_is_linear_and_branch_local() {
             let mut term =
                 KernelTerm::variable(KernelType::Program(ProgramType::Int64), Variable(980000));
             let other =
-                IntegerTerm::from_machine(format, OldMachineTerm::var(Variable(980001)))
-                    .unwrap();
+                IntegerTerm::from_machine(format, OldMachineTerm::var(Variable(980001))).unwrap();
             let mut retained = Vec::new();
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..size {
