@@ -2342,28 +2342,35 @@ impl<'a> Proof<'a> {
         unfold_surface_predicates(predicates, elaborated.as_ref().unwrap_or(surface), names)
     }
 
-    /// Apply one checked kernel step on
-    /// iterated guarded ownership. The kernel performs the step from the
-    /// running state; this reads only its operands.
-    pub(super) fn apply_execution_iterated_step(
+    /// Read the explicit operands at the selected state, then let the
+    /// kernel perform and retain the ownership exchange.
+    pub(super) fn apply_iterated_step(
         &self,
         tactic: &IteratedTactic,
     ) -> Result<CheckedFocusedTransition, ClickError> {
         let name = tactic.name();
         let ProofContext::Execution(context) = self.context.as_ref() else {
-            return Err(self.step_error(format!("`{name}` requires an execution-frontier proof")));
+            return Err(self.step_error(format!("`{name}` requires a resource proof")));
         };
-        self.require_execution_frontier(&format!("`{name}`"))?;
+        let outcome = match self.focused_obligation() {
+            Some(Obligation::FunctionOutcome(goal)) => Some(goal),
+            _ => {
+                self.require_execution_frontier(&format!("`{name}`"))?;
+                None
+            }
+        };
+        let view = if outcome.is_some() {
+            self.outcome_fixed_state_view()
+        } else {
+            self.execution_frontier_fixed_state_view()
+        }
+        .ok_or_else(|| self.step_error("iterated ownership lost its proof state"))?;
         let mut execution = self
             .execution()
             .cloned()
-            .ok_or_else(|| self.step_error("execution-frontier proof lost its semantic state"))?;
-        if execution.core.frontier.is_at_function_exit() {
-            return Err(self.step_error(format!(
-                "`{name}` must run before execution reaches function exit"
-            )));
-        }
-        let state = &*execution.core.state;
+            .ok_or_else(|| self.step_error("iterated ownership lost its execution state"))?;
+        let frame = view.fixed_state;
+        let state = frame.state;
         let evaluate = |expression: &SyntaxTerm| {
             let expression = self.substitute_fixed_state_locals_in_expression(expression)?;
             let names = contract_expression_referenced_names(&expression);
@@ -2375,12 +2382,7 @@ impl<'a> Proof<'a> {
                 ContractEnvironment::new(&values, &array_refs)
                     .with_parameters(context.parameter_binding()),
                 BTreeMap::new(),
-                FixedStateFrame::new(
-                    context.old_reference_state(&execution.core.frontier, state),
-                    state,
-                    None,
-                    &execution.presentation.recorded_states,
-                ),
+                frame,
                 context.spec_definitions,
                 &BTreeSet::new(),
             )
@@ -2390,21 +2392,23 @@ impl<'a> Proof<'a> {
             IteratedTactic::Unfold(target) => (target, true),
             IteratedTactic::Fold(target) => (target, false),
         };
-        let selected = match &target.point {
-            Some(point) => selected_program_state(
-                point,
-                context.old_reference_state(&execution.core.frontier, state),
-                &execution.presentation.recorded_states,
-            )
-            .map_err(|message| self.step_error(message))?,
-            None => state,
+        let (selected, result) = match &target.point {
+            Some(point) => (
+                selected_program_state(point, frame.pre_state, frame.recorded_states)
+                    .map_err(|message| self.step_error(message))?,
+                None,
+            ),
+            None => (state, frame.result),
         };
+        let resource =
+            self.substitute_fixed_state_locals_in_resource_arguments(&target.resource)?;
         let template = iterated_template_for_resource(
             context.resource_environment,
-            &target.resource,
+            &resource,
             name,
             context.parameter_binding(),
             selected,
+            result,
             context.claim_label,
             context.tactic_index,
             self.facts().assumptions(),
@@ -2425,23 +2429,38 @@ impl<'a> Proof<'a> {
         } else {
             crate::kernel::IteratedStep::FoldClause { template }
         };
-        let after = execution
-            .core
-            .record_iterated_step(self.facts(), step)
-            .map_err(|message| {
-                self.step_error(format!(
-                    "`{}` refused: {message}",
-                    crate::surface::printing::describe_iterated_tactic(tactic)
-                ))
-            })?;
-        execution.core.state = after.into();
-        let branch = self
+        let refuse = |message| {
+            self.step_error(format!(
+                "`{}` refused: {message}",
+                crate::surface::printing::describe_iterated_tactic(tactic)
+            ))
+        };
+        let original = self
             .focused_branch()
-            .expect("an iterated ownership step requires an open goal")
-            .with_state(BranchState {
+            .expect("iterated ownership has an open goal");
+        let obligation = if let Some(goal) = outcome {
+            let after = execution
+                .core
+                .record_return_iterated_step(goal.path_index, &goal.data.core, self.facts(), &step)
+                .map_err(refuse)?;
+            let mut goal = goal.clone();
+            Arc::make_mut(&mut goal.data).core.state = after.into();
+            Obligation::FunctionOutcome(goal)
+        } else {
+            execution.core.state = execution
+                .core
+                .record_iterated_step(self.facts(), step)
+                .map_err(refuse)?
+                .into();
+            original.obligation.clone()
+        };
+        let branch = OpenBranch::new(
+            obligation,
+            BranchState {
                 facts: self.facts().clone(),
                 execution: Some(Arc::new(execution)),
-            });
+            },
+        );
         Ok(CheckedFocusedTransition {
             locals: self.state().locals().clone(),
             branch: Some(branch),

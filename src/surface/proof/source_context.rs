@@ -80,6 +80,7 @@ impl SourceContext {
             Self::PostExecution => matches!(
                 tactic,
                 ProofTactic::UserTactic(_)
+                    | ProofTactic::Iterated(_)
                     | ProofTactic::FoldResource(_)
                     | ProofTactic::UnfoldResource(_)
                     | ProofTactic::UnfoldWitnesses {

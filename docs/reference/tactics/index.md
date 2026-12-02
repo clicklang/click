@@ -3542,12 +3542,13 @@ clause, which supplies the memory range at the current `int32` index `i`.
 
 Write `at(point, resource(args))[i]` to select the clause using arguments
 at a recorded program point. The index, guard, and ownership transfer use
-the current state. The operation runs at an execution frontier before
-function exit. Expansion retains the indexed form.
+the current state. These operations can run at the execution frontier
+or on the selected return outcome. Expansion retains the indexed form.
 
 **Checked examples:** [Strided slot and saved arguments](https://github.com/clicklang/click/blob/master/mdtests/indexed_iterated_ownership.md),
 [Allocation](https://github.com/clicklang/click/blob/master/mdtests/iterated_ownership_allocate_one.md),
-[Release](https://github.com/clicklang/click/blob/master/mdtests/iterated_ownership_release_one.md).
+[Release](https://github.com/clicklang/click/blob/master/mdtests/iterated_ownership_release_one.md),
+[Refolding after return](https://github.com/clicklang/click/blob/master/mdtests/iterated_ownership_after_return.md).
 
 ### Whole-clause resource unfolding and folding
 
@@ -3563,8 +3564,9 @@ function exit. Expansion retains the indexed form.
   guard is false. First open the outer resource if it is folded and restore
   any open slots with indexed `fold`.
 
-Both forms run at an execution frontier before function exit. Write
-`at(point, resource(args))[..]` to select the clause using saved arguments.
+Both forms can run at the execution frontier or on the selected return
+outcome. Write `at(point, resource(args))[..]` to select the clause using
+saved arguments.
 The guards and ownership transfer use the current state. Expansion retains
 the whole-clause form.
 

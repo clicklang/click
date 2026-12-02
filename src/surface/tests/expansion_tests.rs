@@ -29683,6 +29683,35 @@ fn whole_iterated_clause_expands_and_rechecks_after_initialization_loop() {
     check_whole_iterated_clause_expansion(&source, &sources);
 }
 
+#[test]
+fn returning_iterated_ownership_expands_and_rechecks() {
+    let (source, sources) = mdtest_sources("mdtests/iterated_ownership_after_return.md");
+    let sources = crate::cli::source_refs(&sources);
+    for (claim, fold, unfold) in [
+        (
+            "pick_slot.contract",
+            "fold(arena_slots(data, free_slots, capacity)[result]);",
+            "unfold(at(args, arena_slots(data, free_slots, capacity))[result]);",
+        ),
+        (
+            "package.contract",
+            "fold(arena_slots(result, free_slots, capacity)[..]);",
+            "unfold(at(args, arena_slots(data, free_slots, capacity))[..]);",
+        ),
+    ] {
+        let expanded = expand_c_claim_source_by_label(&source, &sources, claim)
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+        assert!(
+            expanded.contains(fold) && expanded.contains(unfold),
+            "{expanded}"
+        );
+        crate::surface::check_audit_claim(claim, true, || {
+            verify_c_sources(&expanded, &sources).map_err(|error| error.report())
+        })
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+    }
+}
+
 fn check_whole_iterated_clause_expansion(source: &str, sources: &[(&str, &str)]) {
     let expanded = expand_c_claim_source_by_label(source, sources, "init_cells.contract")
         .unwrap_or_else(|error| panic!("{}", error.report()));
