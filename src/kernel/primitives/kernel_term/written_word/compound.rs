@@ -47,7 +47,7 @@ impl From<AlgebraicValue> for WrittenMatchBinding {
 }
 
 impl WrittenMatchBinding {
-    fn written(&self) -> AlgebraicValue {
+    pub(in crate::kernel) fn written(&self) -> AlgebraicValue {
         match self {
             Self::Program(value) => AlgebraicValue::Program(value.old_form().clone()),
             Self::Integer(value) => AlgebraicValue::Integer(value.old_form().clone()),
