@@ -14,7 +14,10 @@ fn component_read_under_unrelated_facts(size: u64) -> usize {
         };
         assumptions = assumptions.assume_condition_field(
             StoredConditionTerm::uint64_equal(
-                unrelated.len().expect("a wide pointer").clone(),
+                unrelated
+                    .written_element_count()
+                    .expect("a wide pointer")
+                    .clone(),
                 OldMachineTerm::uint64_constant(index),
             ),
             true,

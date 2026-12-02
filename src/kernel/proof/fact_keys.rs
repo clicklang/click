@@ -160,7 +160,11 @@ fn memory_erased_pointer_key(pointer: &Pointer) -> MemoryErasedPointerKey {
             )
         }),
         bounds_known: pointer.bounds_are_known(),
-        count: crate::kernel::PointerMetadataKey(pointer.len().map(memory_erased_bitvector_key)),
+        count: crate::kernel::PointerMetadataKey(
+            pointer
+                .written_element_count()
+                .map(memory_erased_bitvector_key),
+        ),
     }
 }
 

@@ -3313,14 +3313,36 @@ pub(crate) fn begin_load_origin_epoch() {
 /// its address. The read retains its version, so this holds
 /// at every point; it depends on the memory, never on facts.
 pub(crate) fn read_over_write_value(term: &OldMachineTerm) -> Option<OldMachineTerm> {
+    with_read_over_write_operand(term, |operand| {
+        Some(match operand {
+            MachineOperandView::Old(written) => written.clone(),
+            MachineOperandView::Shared(root) => KernelTermExport::machine(root)
+                .expect("the selected slice count has a written machine value"),
+        })
+    })
+}
+
+/// Inspect the selected stored operand while its cell is borrowed. A counted
+/// application carries its original argument slots into the caller.
+pub(in crate::kernel) fn with_read_over_write_operand<T>(
+    term: &OldMachineTerm,
+    inspect: impl FnOnce(MachineOperandView<'_>) -> Option<T>,
+) -> Option<T> {
     let OldMachineTerm::MemoryLoad(memory, pointer, kind) = viewed_as_memory_load(term)? else {
         return None;
     };
     // A slice's count is the count of the slice memory shows stored in the
     // whole cell, never a word of it.
     if kind == LoadKind::SliceCount {
-        let count = stored_slice_of_load(pointer.load())?.len()?.clone();
-        return (count != *term).then_some(count);
+        let slice = stored_slice_of_load(pointer.load())?;
+        if slice.counted_application().is_some() {
+            return inspect(MachineOperandView::Shared(slice.len()?));
+        }
+        let written = slice.written_element_count()?;
+        if written == term {
+            return None;
+        }
+        return inspect(MachineOperandView::Old(written));
     }
     let stored = memory.shared_memory().known_value(&pointer).or_else(|| {
         memory
@@ -3328,8 +3350,11 @@ pub(crate) fn read_over_write_value(term: &OldMachineTerm) -> Option<OldMachineT
             .known_value(&stored_pointer_address(&pointer)?)
     })?;
     let read = kind.read_cell(&stored)?;
-    let value = crate::kernel::spec::program_value_bitvector_term(&read)?;
-    (value != *term).then_some(value)
+    let value = crate::kernel::spec::program_value_bitvector_input(&read)?;
+    if value == term {
+        return None;
+    }
+    inspect(MachineOperandView::Old(value))
 }
 
 /// `address` with its base read through the pointer read-over-write
@@ -3810,7 +3835,7 @@ fn slice_read_side_over_write_value(side: &Pointer) -> Option<Pointer> {
     let resolved = if let Some(application) = side.counted_application() {
         data.with_application_count(application)
     } else {
-        let count = side.len()?;
+        let count = side.written_element_count()?;
         data.with_element_count(read_over_write_value(count).unwrap_or_else(|| count.clone()))
     };
     Some(resolved.with_type(side.program_type()))
@@ -6913,6 +6938,14 @@ mod tests {
         let mixed = read.as_ptr().with_application_count(&calls[1]);
         let before = KernelTermExport::machine_export_count();
         assert!(mixed.slice_read_load().is_none());
+        assert_eq!(
+            with_read_over_write_operand(read.written_element_count().unwrap(), |operand| {
+                operand
+                    .counted_application()
+                    .map(SharedPureApplication::payload_id)
+            }),
+            Some(calls[0].payload_id()),
+        );
         for (source, call) in [(&read, &calls[0]), (&mixed, &calls[1])] {
             let resolved = slice_read_side_over_write_value(source).expect("stored slice data");
             assert_eq!(resolved.as_ptr(), stored.as_ptr());

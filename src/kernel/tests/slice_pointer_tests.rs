@@ -319,12 +319,18 @@ fn substitution_keeps_a_slice_type() {
     let _session = VerificationSession::enter();
     let text = wide(960_050, 960_051).with_type(ProgramType::SlicePointer(SliceElement::Str));
     let mapped = text.map_pointers(Address::clone, |_| count(960_052));
-    assert_eq!(mapped.len(), Some(&count(960_052)));
+    assert_eq!(
+        mapped.shared().element_count_operand().unwrap().variable(),
+        Some(&Variable(960_052))
+    );
     assert_eq!(mapped.program_type(), text.program_type());
     let mapped = text
         .try_map_pointers(|address| Some(address.clone()), |_| Some(count(960_053)))
         .unwrap();
-    assert_eq!(mapped.len(), Some(&count(960_053)));
+    assert_eq!(
+        mapped.shared().element_count_operand().unwrap().variable(),
+        Some(&Variable(960_053))
+    );
     assert_eq!(mapped.program_type(), text.program_type());
     let respelled = text.map_addresses(Address::clone, |_| count(960_054));
     assert_eq!(respelled.program_type(), text.program_type());

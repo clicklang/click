@@ -169,6 +169,7 @@ pub(crate) fn folded_operation_word(
 
 /// The operation and operands of `value`, a word read at `ty`, when it is a
 /// machine `+`, `-` or `*` at `ty`.
+#[cfg(test)]
 pub(crate) fn word_operation(
     ty: MachineIntegerType,
     value: &OldMachineTerm,

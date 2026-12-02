@@ -1486,7 +1486,14 @@ pub(super) fn evaluate_native_expression_paths(
             state,
             slice,
             "`.len()`",
-            |slice| ProgramValue::UInt64(slice.len().expect("a wide pointer").clone()),
+            |slice| {
+                ProgramValue::UInt64(
+                    slice
+                        .written_element_count()
+                        .expect("a wide pointer")
+                        .clone(),
+                )
+            },
             assumptions,
             budget,
         )?,

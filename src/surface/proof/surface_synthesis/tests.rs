@@ -11360,7 +11360,7 @@ fn a_string_slice_raises_with_its_own_operations() {
     );
     assert_eq!(
         synthesize_surface_bitvector(
-            text.len().unwrap(),
+            text.written_element_count().unwrap(),
             ParameterBinding::default(),
             &ExecutionState::new(),
             &BTreeMap::new(),

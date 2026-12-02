@@ -71,7 +71,7 @@ fn a_constructed_slice_has_its_parts_as_components() {
     };
     assert!(slice.is_wide());
     assert_eq!(slice.program_type(), bytes());
-    assert_eq!(slice.len(), Some(&count(968_001)));
+    assert_eq!(slice.written_element_count(), Some(&count(968_001)));
     assert_eq!(ProgramValue::Pointer(slice.as_ptr()), thin(968_000));
 
     assert_eq!(
@@ -97,7 +97,12 @@ fn a_named_slice_rebuilds_from_its_components() {
     let length = evaluated(&SpecExpression::SliceLength(value(named.clone()))).unwrap();
     assert_eq!(
         length,
-        ProgramValue::UInt64(slice.len().expect("a wide pointer").clone())
+        ProgramValue::UInt64(
+            slice
+                .written_element_count()
+                .expect("a wide pointer")
+                .clone()
+        )
     );
     let ProgramValue::UInt64(OldMachineTerm::Variable(variable)) = &length else {
         panic!("a named slice's count is a variable: {length:?}");

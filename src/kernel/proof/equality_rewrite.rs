@@ -3567,7 +3567,7 @@ mod tests {
             assert_eq!(left.bounds_owner(), Some(&from));
             assert_eq!(left.bounds().unwrap().start(), &to);
             assert_eq!(
-                left.len(),
+                left.written_element_count(),
                 Some(&OldMachineTerm::read_named(
                     point.clone(),
                     to.clone(),
