@@ -1422,6 +1422,23 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_solve_closure");
+        Self::try_solve_closure_from(search_input, false)
+    }
+
+    pub(in crate::surface::proof) fn try_solve_closure_after_logical_miss(
+        search_input: &Proof<'a>,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_solve_closure_after_logical_miss");
+        Self::try_solve_closure_from(search_input, true)
+    }
+
+    fn try_solve_closure_from(
+        search_input: &Proof<'a>,
+        direct_logical_missed: bool,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_solve_closure_from");
         if crate::surface::proof::implicit_solve_scope::checked_only() {
             return Err(search_input.step_error(
                 "checked-only verification forbids close(); write its proof steps explicitly",
@@ -1432,7 +1449,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // exact failed question once (`with_closure_failure_memo`).
         crate::kernel::search::proposition_search::with_solve_atomic_reduction_cache(|| {
             crate::kernel::with_closure_failure_memo(|| {
-                crate::kernel::search::ProofSearch::try_solve_closure_strategies(search_input)
+                Self::try_solve_closure_strategies(search_input, direct_logical_missed)
             })
         })
         .map_err(|error| search_input.attach_step_diagnostic(error))
@@ -3086,14 +3103,16 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
 
     pub(in crate::surface::proof) fn try_solve_closure_strategies(
         search_input: &Proof<'a>,
+        direct_logical_missed: bool,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_solve_closure_strategies");
         let mut scope = attempt::search_scope("solve closure");
         // Prefer the whole `known` closure, including computation, before
         // decomposing the goal or searching for another derivation.
-        if let Some(proof) =
-            attempt::candidate_outcome(search_input.driver().apply_step(ProofStep::Known))?
+        if !direct_logical_missed
+            && let Some(proof) =
+                attempt::candidate_outcome(search_input.driver().apply_step(ProofStep::Known))?
         {
             scope.succeed();
             return Ok(Some(proof));
@@ -3140,8 +3159,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             scope.succeed();
             return Ok(Some(proof));
         }
-        if let Some(proof) =
-            crate::kernel::search::ProofSearch::try_direct_logical_closure(search_input)?
+        if !direct_logical_missed
+            && let Some(proof) =
+                crate::kernel::search::ProofSearch::try_direct_logical_closure(search_input)?
         {
             scope.succeed();
             return Ok(Some(proof));
@@ -6166,24 +6186,27 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // every earlier relational claim on that variable to the planner's
         // bounded premise slice. Keep that slice local even in a contract
         // with hundreds of independently checked outcomes.
+        let plan = |premises: &[Proposition]| {
+            plan_arithmetic(ArithmeticEngine::SignedInt32, goal, premises)
+                .and_then(ArithmeticPlan::signed_int32)
+        };
         let mut available =
             indexed_constant_arithmetic_premises(search_input.facts().assumptions(), goal);
-        let compact_plan = plan_arithmetic(ArithmeticEngine::SignedInt32, goal, &available)
-            .and_then(ArithmeticPlan::signed_int32);
+        let mut compact_plan = plan(&available);
         // If the literal bounds miss, retain the existing relational-bound
         // and equality routes.
         if compact_plan.is_none() {
-            available = crate::kernel::search::ProofSearch::indexed_arithmetic_premises(
+            let (bounds, _) = crate::kernel::search::ProofSearch::indexed_arithmetic_premises(
                 search_input,
                 goal,
                 false,
-            )
-            .0;
+            );
+            if bounds != available {
+                available = bounds;
+                compact_plan = plan(&available);
+            }
         }
-        let plan = if let Some(plan) = compact_plan.or_else(|| {
-            plan_arithmetic(ArithmeticEngine::SignedInt32, goal, &available)
-                .and_then(ArithmeticPlan::signed_int32)
-        }) {
+        let plan = if let Some(plan) = compact_plan {
             plan
         } else {
             let (expanded, has_equalities) =
@@ -6194,12 +6217,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 );
             // Without a selected equality, the second traversal follows the
             // same bounds graph and cannot change the first planning miss.
-            if !has_equalities {
+            if !has_equalities || expanded == available {
                 return None;
             }
             available = expanded;
-            plan_arithmetic(ArithmeticEngine::SignedInt32, goal, &available)
-                .and_then(ArithmeticPlan::signed_int32)?
+            plan(&available)?
         };
         let planned_premises = available.len();
         let mut pairs = Vec::new();
@@ -8576,12 +8598,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     .map(Some);
             }
         }
-        if let Some(proof) = crate::kernel::search::ProofSearch::try_cell_frame_transport_closure(
-            search_input,
-            surface_goal,
-        )? {
-            return Ok(Some(proof));
-        }
+        // The caller already tried framing the same cell on this goal.
         // Outcome transport is a general closure. Extending it to fixed-state
         // and mid-execution proposition scopes is needed for opaque Click
         // applications, whose state arguments cannot be refreshed by
