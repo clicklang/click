@@ -4,10 +4,22 @@ use super::*;
 fn identity_match_check_scales_with_its_constructor_fields() {
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let value = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Integer; size]);
         let bindings = (0..size)
-            .map(|i| AlgebraicValue::Integer(IntegerTerm::var(Variable(992_000 + i as u64))))
+            .map(|i| {
+                let variable = Variable(992_000 + i as u64);
+                match i % 3 {
+                    0 => AlgebraicValue::Integer(IntegerTerm::var(variable)),
+                    1 => {
+                        AlgebraicValue::Program(ProgramValue::Int128(OldMachineTerm::var(variable)))
+                    }
+                    _ => AlgebraicValue::Program(ProgramValue::UInt128(OldMachineTerm::var(
+                        variable,
+                    ))),
+                }
+            })
             .collect::<Vec<_>>();
+        let value =
+            KernelMatch::test_scrutinee(bindings.iter().map(AlgebraicValue::value_type).collect());
         let mut matched = value.clone();
         matched.node = AlgebraicTermNode::Match {
             scrutinee: Box::new(value.clone()),
