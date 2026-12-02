@@ -1628,14 +1628,11 @@ impl Printer<'_> {
                 Some(cast(machine_type_spelling(to), condition))
             };
         }
-        if let Some((destination, operand)) = view.integer_conversion() {
+        if let Some((destination, operand)) = view.stored_integer_conversion() {
             if !self.source_mode() {
                 return None;
             }
-            let value = crate::kernel::KernelTermExport::default()
-                .integer(operand)
-                .ok()?;
-            let value = self.integer(&value, depth)?;
+            let value = self.integer(&operand, depth)?;
             return Some(atom(format!(
                 "to_{}({})",
                 machine_type_spelling(destination),

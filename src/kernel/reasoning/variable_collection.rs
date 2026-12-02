@@ -4412,7 +4412,20 @@ fn collect_integer_bitvector_capture_variables(
                     shared_machine_conversion_leaves(root, || !checked_collection_checkpoint())
                 {
                     for (_, leaf) in leaves.iter() {
-                        if let KernelTermNode::Match(fold) = leaf.node() {
+                        let operand = MachineOperandView::Shared(leaf);
+                        if let Some((_, integer)) = operand.stored_integer_conversion() {
+                            collect_shared_integer_bitvector_capture_variables(
+                                &integer,
+                                variables,
+                                integer_seen,
+                            );
+                        } else if let Some((_, guard)) = operand.boolean_conversion() {
+                            collect_condition_capture_variables(
+                                guard.variable_collection_view(),
+                                variables,
+                                integer_seen,
+                            );
+                        } else if let KernelTermNode::Match(fold) = leaf.node() {
                             retained_matches::collect_match_variables(
                                 fold,
                                 retained_folds::FoldVariableRead::MachineCapture,
@@ -4805,6 +4818,9 @@ fn collect_machine_operand_scope_summary(
     if operand.literal().is_some() {
         return IntegerScopeSummary::default();
     }
+    if let Some(summary) = conversion_scope_summary(operand, summaries) {
+        return summary;
+    }
     if let Some(leaf) = root.machine_conversion_leaf() {
         return collect_bitvector_scope_summary(leaf, summaries);
     }
@@ -4825,19 +4841,25 @@ fn collect_machine_operand_scope_summary(
             if checked_collection_checkpoint() {
                 return IntegerScopeSummary::default();
             }
-            summary.merge(if let KernelTermNode::Fold(fold) = leaf.node() {
-                collect_fold_scope_summary(fold, summaries)
-            } else if matches!(leaf.node(), KernelTermNode::FloatConvert { .. }) {
-                collect_bitvector_scope_summary(
-                    &KernelTermExport::machine(leaf).expect("float conversion"),
-                    summaries,
-                )
-            } else {
-                collect_bitvector_scope_summary(
-                    leaf.machine_conversion_leaf().expect("conversion leaf"),
-                    summaries,
-                )
-            });
+            summary.merge(
+                if let Some(summary) =
+                    conversion_scope_summary(MachineOperandView::Shared(leaf), summaries)
+                {
+                    summary
+                } else if let KernelTermNode::Fold(fold) = leaf.node() {
+                    collect_fold_scope_summary(fold, summaries)
+                } else if matches!(leaf.node(), KernelTermNode::FloatConvert { .. }) {
+                    collect_bitvector_scope_summary(
+                        &KernelTermExport::machine(leaf).expect("float conversion"),
+                        summaries,
+                    )
+                } else {
+                    collect_bitvector_scope_summary(
+                        leaf.machine_conversion_leaf().expect("conversion leaf"),
+                        summaries,
+                    )
+                },
+            );
         }
     }
     if let Some(reads) = shared_machine_read_leaves(root, || !checked_collection_checkpoint()) {
@@ -4870,6 +4892,20 @@ fn collect_machine_operand_scope_summary(
         }
     }
     summary
+}
+
+fn conversion_scope_summary(
+    operand: MachineOperandView<'_>,
+    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+) -> Option<IntegerScopeSummary> {
+    if let Some((_, value)) = operand.stored_integer_conversion() {
+        return Some(collect_integer_scope_summary_shared(&value, summaries));
+    }
+    let (_, guard) = operand.boolean_conversion()?;
+    Some(collect_condition_scope_summary(
+        guard.variable_collection_view(),
+        summaries,
+    ))
 }
 
 fn collect_fold_scope_summary(

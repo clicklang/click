@@ -775,6 +775,14 @@ impl<'a> MachineOperandView<'a> {
         ))
     }
 
+    /// The written Integer handle for consumers that keep or traverse the operand.
+    pub(crate) fn stored_integer_conversion(
+        self,
+    ) -> Option<(MachineIntegerType, SharedIntegerTerm)> {
+        self.integer_conversion()
+            .map(|(destination, root)| (destination, SharedIntegerTerm::from_root(root.clone())))
+    }
+
     pub(crate) fn integer_conversion_destination(self) -> Option<MachineIntegerType> {
         self.integer_conversion()
             .map(|(destination, _)| destination)

@@ -78,10 +78,8 @@ fn collect_machine_operand_carriers(
     if let Some(leaves) = shared_machine_conversion_leaves(root, || variables.visit()) {
         for (_, leaf) in leaves.iter() {
             match leaf.node() {
-                KernelTermNode::IntegerToMachine { operand, .. }
-                    if operand.is_mathematical_integer() =>
-                {
-                    collect_mathematical_integer_carriers(operand, variables);
+                KernelTermNode::IntegerToMachine { .. } => {
+                    collect_integer_conversion_carriers(leaf, variables);
                 }
                 KernelTermNode::IntegerAddress { address, .. } => {
                     collect_shared_address_carriers(address, variables);
@@ -887,16 +885,8 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
             KernelTermNode::BoolCast { operand, .. } => {
                 collect_condition_view_carriers(BooleanOperandView::Shared(operand), variables);
             }
-            KernelTermNode::IntegerToMachine { operand, .. } => {
-                let written =
-                    crate::kernel::machine_integer::comparison::written_integer_operand_root(
-                        operand,
-                    );
-                collect_integer_shared_carriers(
-                    &SharedIntegerTerm::from_root(written.clone()),
-                    variables,
-                    &mut BTreeSet::new(),
-                );
+            KernelTermNode::IntegerToMachine { .. } => {
+                collect_integer_conversion_carriers(term, variables);
             }
             KernelTermNode::FloatLiteral { .. }
             | KernelTermNode::MachineLiteral(_)
@@ -969,6 +959,13 @@ fn collect_mathematical_integer_carriers(root: &KernelTerm, variables: &mut Carr
             _ => unreachable!("mathematical Integer operand"),
         }
     }
+}
+
+fn collect_integer_conversion_carriers(root: &KernelTerm, variables: &mut CarrierVariables) {
+    let (_, integer) = MachineOperandView::Shared(root)
+        .stored_integer_conversion()
+        .expect("Integer conversion");
+    collect_integer_shared_carriers(&integer, variables, &mut BTreeSet::new());
 }
 
 fn collect_integer_shared_carriers(
@@ -7796,14 +7793,9 @@ impl<'a> TermRewrite<'a> {
                     pending.push((value, operand));
                 }
                 KernelTermNode::IntegerToMachine { .. } => {
-                    let identity = |operand: MachineOperandView<'_>| {
-                        let (destination, integer) = operand.integer_conversion()?;
-                        Some((
-                            destination,
-                            SharedIntegerTerm::from_root(integer.clone()).id(),
-                        ))
-                    };
-                    if identity(view) != identity(MachineOperandView::Shared(shared)) {
+                    if view.stored_integer_conversion()
+                        != MachineOperandView::Shared(shared).stored_integer_conversion()
+                    {
                         return false;
                     }
                 }
