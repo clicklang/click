@@ -316,15 +316,7 @@ impl SpecElaborationContext {
         &self,
         name: &Q,
     ) -> Option<ProgramType> {
-        self.values.get(name).and_then(|value| match value {
-            SpecExpression::Value(value) => value.value().pointer()?.program_type().pointee_type(),
-            // Any other bound value reads at its own type's pointee, such as
-            // a generated binder bound to its cast to the declared pointer.
-            value => spec_expression_click_type(value)?
-                .interface_type()?
-                .to_kernel_type()
-                .pointee_type(),
-        })
+        self.values.get(name).and_then(bound_value_pointee_type)
     }
 
     /// The type of a name bound to a program value, as a program binding
@@ -8316,6 +8308,32 @@ impl AnnotationLowerer<'_> {
                     parameter,
                     self.null_pointer_argument(definition, parameter, environment),
                 )),
+                crate::surface::SurfaceArgument::ArrayRef { array, view } => {
+                    let memory_independent = self
+                        .spec_definitions
+                        .functions
+                        .is_memory_independent(definition.name());
+                    let mut array_ref = self.lower_surface_array_ref(array, environment)?;
+                    // A character array of the other signedness is passed
+                    // as the parameter's own element pointer.
+                    if let Some(view) = view
+                        && let Some(pointer_type) = view.pointer_to()
+                    {
+                        array_ref.pointer =
+                            SpecExpression::Cast(Box::new(array_ref.pointer), pointer_type);
+                        array_ref.element_type = *view;
+                    }
+                    Ok(object_pointer_argument(
+                        parameter,
+                        crate::kernel::SpecPureFunctionArgument::ArrayRef {
+                            // A function that reads no memory reads its
+                            // pointer arguments at no state.
+                            point: (!memory_independent).then_some(array_ref.point),
+                            pointer: array_ref.pointer,
+                            element_type: array_ref.element_type,
+                        },
+                    ))
+                }
                 crate::surface::SurfaceArgument::Native(argument) => {
                     let value = self.lower_surface_native(argument, environment)?;
                     Ok(object_pointer_argument(
@@ -10759,6 +10777,19 @@ fn subslice_parts(
         SyntaxTerm::Add(Box::new(data), Box::new(start.clone())),
         SyntaxTerm::Subtract(Box::new(end.clone()), Box::new(start.clone())),
     )
+}
+
+/// The type a bound value points to: a pointer value's pointee, and any
+/// other value's own type's pointee, such as a generated binder bound to its
+/// cast to the pointer type its binder declared.
+fn bound_value_pointee_type(value: &SpecExpression) -> Option<ProgramType> {
+    match value {
+        SpecExpression::Value(value) => value.value().pointer()?.program_type().pointee_type(),
+        value => spec_expression_click_type(value)?
+            .interface_type()?
+            .to_kernel_type()
+            .pointee_type(),
+    }
 }
 
 fn spec_expression_click_type(expression: &SpecExpression) -> Option<ClickType> {
