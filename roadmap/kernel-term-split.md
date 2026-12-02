@@ -1233,6 +1233,11 @@ Supplied machine observations keep a typed written slot alongside their
 numeric identity. A selected call recovers its own argument read point. Mixed
 arithmetic can use the observation without exporting the shared operand DAG.
 
+Machine local bindings and outcomes retain their written word producers.
+Local-name indexing and execution-variable reservation read the selected type,
+fingerprint and literal directly. Native and typed observations share the local
+key while explicit output keeps the original word.
+
 Step 21 remains open for the remaining compound word slots, observation inputs
 and machine-keyed maps.
 
