@@ -4836,15 +4836,14 @@ fn lower_spec_sequence_membership_at_state_in(
             ) else {
                 continue;
             };
-            let proposition = if retain
-                && retained_sequence_element_type(element_path.value.program_type())
-            {
+            let element: StoredProgramValue = element_path.value.clone().into();
+            let proposition = if retain && retained_sequence_element_type(element.program_type()) {
                 Proposition::SequenceMembership {
-                    element: element_path.value.clone().into(),
+                    element,
                     sequence: sequence_path.value,
                 }
             } else {
-                sequence_membership_disjunction(&element_path.value.native(), &sequence_path.value)
+                sequence_membership_disjunction(&element, &sequence_path.value)
             };
             paths.push(SpecPropositionPath {
                 introductions: Vec::new(),
@@ -4858,15 +4857,26 @@ fn lower_spec_sequence_membership_at_state_in(
 }
 
 fn sequence_member_comparisons<'a>(
-    element: &'a ProgramValue,
+    element: &'a StoredProgramValue,
     sequence: &'a SequenceTerm,
 ) -> impl Iterator<Item = Proposition> + 'a {
-    sequence_elements(sequence).filter_map(|member| {
-        program_value_comparison_proposition(element, ComparisonOperator::Equal, member)
+    let mut members = sequence_elements(sequence);
+    std::iter::from_fn(move || members.next_slot()).filter_map(move |(values, index)| {
+        retained_sequence_word64_equality(Some(element.value()), values.retained_value_ref(index))
+            .or_else(|| {
+                program_value_comparison_proposition(
+                    element.old_form(),
+                    ComparisonOperator::Equal,
+                    values.get(index)?,
+                )
+            })
     })
 }
 
-fn sequence_membership_disjunction(element: &ProgramValue, sequence: &SequenceTerm) -> Proposition {
+fn sequence_membership_disjunction(
+    element: &StoredProgramValue,
+    sequence: &SequenceTerm,
+) -> Proposition {
     sequence_member_comparisons(element, sequence)
         .reduce(|left, right| Proposition::Or(Box::new(left), Box::new(right)))
         .unwrap_or_else(|| {
@@ -4878,10 +4888,7 @@ pub(crate) fn sequence_membership_view(proposition: &Proposition) -> Option<Prop
     let Proposition::SequenceMembership { element, sequence } = proposition else {
         return None;
     };
-    Some(sequence_membership_disjunction(
-        element.old_form(),
-        sequence,
-    ))
+    Some(sequence_membership_disjunction(element, sequence))
 }
 
 pub(crate) fn sequence_nonmembership_components(
@@ -4890,14 +4897,12 @@ pub(crate) fn sequence_nonmembership_components(
     let Proposition::SequenceMembership { element, sequence } = proposition else {
         return None;
     };
-    Some(
-        sequence_member_comparisons(element.old_form(), sequence).map(|claim| {
-            let Proposition::ConditionIs(condition, truth) = claim else {
-                unreachable!("machine integer membership")
-            };
-            Proposition::condition_is(condition, !truth)
-        }),
-    )
+    Some(sequence_member_comparisons(element, sequence).map(|claim| {
+        let Proposition::ConditionIs(condition, truth) = claim else {
+            unreachable!("machine integer membership")
+        };
+        Proposition::condition_is(condition, !truth)
+    }))
 }
 
 pub(super) fn sequence_elements(sequence: &SequenceTerm) -> SequenceElements<'_> {
@@ -5049,7 +5054,7 @@ pub(crate) fn checks_retained_sequence_comparison(
         proves(&condition, truth == expected)
     };
     if let Proposition::SequenceMembership { element, sequence } = equation {
-        let mut components = sequence_member_comparisons(element.old_form(), sequence);
+        let mut components = sequence_member_comparisons(element, sequence);
         return Some(if expected {
             components.any(check)
         } else {
@@ -5082,30 +5087,18 @@ fn finite_sequence_equalities(
     loop {
         match (left.next_slot(), right.next_slot()) {
             (Some((left, left_index)), Some((right, right_index))) => {
-                let retained = || {
-                    let (MachineIntegerType::UInt64, left) =
-                        left.retained_value_ref(left_index)?.machine()?
-                    else {
-                        return None;
-                    };
-                    let (MachineIntegerType::UInt64, right) =
-                        right.retained_value_ref(right_index)?.machine()?
-                    else {
-                        return None;
-                    };
-                    let condition = StoredConditionTerm::machine_compare_views(
-                        MachineIntegerType::UInt64,
-                        CompareRelation::Equal,
-                        [left, right],
-                    );
-                    Some(Proposition::condition_is(condition, true))
-                };
-                equalities.push(retained().or_else(|| {
-                    integer_sequence_element_equality(
-                        left.get(left_index)?,
-                        right.get(right_index)?,
+                equalities.push(
+                    retained_sequence_word64_equality(
+                        left.retained_value_ref(left_index),
+                        right.retained_value_ref(right_index),
                     )
-                })?);
+                    .or_else(|| {
+                        integer_sequence_element_equality(
+                            left.get(left_index)?,
+                            right.get(right_index)?,
+                        )
+                    })?,
+                );
             }
             (None, None) => break,
             _ => {
@@ -5117,6 +5110,24 @@ fn finite_sequence_equalities(
         }
     }
     Some(equalities)
+}
+
+fn retained_sequence_word64_equality(
+    left: Option<&ExecutionValue>,
+    right: Option<&ExecutionValue>,
+) -> Option<Proposition> {
+    let (MachineIntegerType::UInt64, left) = left?.machine()? else {
+        return None;
+    };
+    let (MachineIntegerType::UInt64, right) = right?.machine()? else {
+        return None;
+    };
+    let condition = StoredConditionTerm::machine_compare_views(
+        MachineIntegerType::UInt64,
+        CompareRelation::Equal,
+        [left, right],
+    );
+    Some(Proposition::condition_is(condition, true))
 }
 
 fn balance_sequence_equalities(mut equalities: Vec<Proposition>) -> Proposition {
@@ -11052,7 +11063,7 @@ pub(super) fn single_condition(proposition: &Proposition) -> Option<(SingleCondi
             Some((SingleCondition::Stored(condition.clone()), *truth))
         }
         Proposition::SequenceMembership { element, sequence } => {
-            let mut comparisons = sequence_member_comparisons(element.old_form(), sequence);
+            let mut comparisons = sequence_member_comparisons(element, sequence);
             match (comparisons.next(), comparisons.next()) {
                 (None, _) => Some((
                     SingleCondition::Stored(StoredConditionTerm::constant(false)),

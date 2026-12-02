@@ -271,6 +271,20 @@ fn checked_wide_sequence_equality_keeps_the_selected_read_without_native_output(
         assert!(selected.written_read_key() == point.written_read_key());
         assert_eq!(cell, address);
         assert_eq!(kind, LoadKind::Bits64);
+        let membership = Proposition::SequenceMembership {
+            element: ExecutionValue::Shared(root.clone()).into(),
+            sequence: sequence(zero.clone()),
+        };
+        for expected in [true, false] {
+            assert_eq!(
+                checks_retained_sequence_comparison(&membership, expected, |comparison, truth| {
+                    assert_eq!(comparison.root(), condition.root());
+                    assert_eq!(truth, expected);
+                    true
+                }),
+                Some(true)
+            );
+        }
         assert!(!root.has_cached_native_argument());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(
