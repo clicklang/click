@@ -171,6 +171,23 @@ impl WrittenWordSlot {
         }
     }
 
+    pub(in crate::kernel) fn written_leaf(&self) -> Option<WrittenMachineLeaf> {
+        match self {
+            Self::Variable(variable, _) => Some(WrittenMachineLeaf::Variable(*variable)),
+            Self::SharedLeaf(leaf, _) => Some(leaf.written()),
+            Self::Produced(producer) => producer.operand_view().written_leaf(),
+            _ => None,
+        }
+    }
+
+    pub(in crate::kernel) fn has_written_source(&self) -> bool {
+        match self {
+            Self::Variable(..) | Self::SharedLeaf(..) | Self::Binary(..) => false,
+            Self::Compound(word) => word.has_written_source(),
+            _ => true,
+        }
+    }
+
     pub(in crate::kernel) fn written_read_point(
         &self,
     ) -> Option<(&ProgramPoint, Address, LoadKind)> {
@@ -189,7 +206,7 @@ impl WrittenWordSlot {
         self.written()
     }
 
-    fn written(&self) -> &OldMachineTerm {
+    pub(in crate::kernel) fn written(&self) -> &OldMachineTerm {
         match self {
             Self::Produced(producer) => producer.old_form(),
             Self::Call(call) => call.word(),

@@ -1197,6 +1197,10 @@ Pure applications key algebraic and other descriptor arguments by typed
 identity. An equal constructor argument can share an application key while
 each call keeps the read point written in its own argument.
 
+Stored memory cells keep compound word producers in their selected slots.
+Equal cell keys can share a memory identity while each branch raises the
+read point stored by its own producer, including after a sibling write.
+
 Step 21 remains open for the remaining compound word slots, observation inputs
 and machine-keyed maps.
 

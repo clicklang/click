@@ -503,6 +503,10 @@ impl StoredMemoryValue {
     }
     pub(in crate::kernel) fn keeps_written_machine_producer(&self) -> bool {
         match &self.0.value {
+            StoredProgramPayload::Machine {
+                written: WrittenMachineProducer::Word(word),
+                ..
+            } => word.has_written_source(),
             StoredProgramPayload::Machine { written, .. } => {
                 matches!(
                     written,
@@ -602,7 +606,7 @@ impl StoredMemoryValue {
         };
         Self(std::sync::Arc::new(StoredMemoryData {
             word_output: Default::default(),
-            value: StoredProgramPayload::new(value),
+            value: StoredProgramPayload::memory(value),
             key: Default::default(),
             observed,
         }))
@@ -1359,6 +1363,7 @@ enum WrittenMachineProducer {
     Address(Box<Address>, AddressObjectClass),
     MixedCall(SharedPureApplication),
     Binary(WrittenLeafBinary),
+    Word(Box<crate::kernel::primitives::WrittenWordSlot>),
     IntegerConversion(SharedIntegerTerm, MachineIntegerType),
 }
 
@@ -1498,6 +1503,7 @@ impl WrittenMachineProducer {
         let word = match self {
             Self::Variable(variable) => OldMachineTerm::var(*variable),
             Self::Binary(operation) => operation.word(),
+            Self::Word(slot) => slot.word().clone(),
             Self::MixedCall(call) => call.native_call().clone(),
             Self::IntegerConversion(value, destination) => OldMachineTerm::IntegerToMachine {
                 value: value.clone(),
@@ -1523,6 +1529,7 @@ impl WrittenMachineProducer {
             }
             Self::Address(address, _) => ScalarStorageKey::integer_address(address),
             Self::Binary(operation) => operation.key(),
+            Self::Word(slot) => ScalarStorageKey::for_written_slot(slot),
             Self::MixedCall(call) => ScalarStorageKey::mixed_call(call),
             Self::IntegerConversion(value, destination) => {
                 ScalarStorageKey::integer_conversion(value, *destination)
@@ -1532,6 +1539,22 @@ impl WrittenMachineProducer {
 }
 
 impl StoredProgramPayload {
+    fn memory(value: ExecutionValue) -> Self {
+        let stored = Self::new(value);
+        let Self::Value(ExecutionValue::Native(value)) = stored else {
+            return stored;
+        };
+        let program_type = value.program_type();
+        let (crate::kernel::integer_c_value!(word)) = value else {
+            return Self::Value(value.into());
+        };
+        Self::Machine {
+            carrier: MachineIntegerType::from_program_type(program_type).expect("machine carrier"),
+            written: WrittenMachineProducer::Word(Box::new(word.into())),
+            output: Default::default(),
+        }
+    }
+
     fn new(value: ExecutionValue) -> Self {
         let ExecutionValue::Native(native) = value else {
             return Self::Value(value);
@@ -1633,7 +1656,7 @@ impl StoredProgramPayload {
                 None => return Self::Value(wrap_exact_machine_value(carrier, word).into()),
             },
             OldMachineTerm::Variable(variable) => WrittenMachineProducer::Variable(variable),
-            other => return Self::Value(wrap_exact_machine_value(carrier, other).into()),
+            word => return Self::Value(wrap_exact_machine_value(carrier, word).into()),
         };
         Self::Machine {
             carrier,
@@ -1783,7 +1806,9 @@ impl RetainedProgramValue {
                 WrittenMachineProducer::Read(read) => read.producer(*carrier),
                 // A common numeric call can erase the written value envelope.
                 // The selected application slots supply the exact output.
-                WrittenMachineProducer::MixedCall(_) | WrittenMachineProducer::Binary(_) => None,
+                WrittenMachineProducer::MixedCall(_)
+                | WrittenMachineProducer::Binary(_)
+                | WrittenMachineProducer::Word(_) => None,
                 WrittenMachineProducer::IntegerConversion(value, destination) => {
                     KernelTerm::integer_to_machine(*destination, value.root().clone())
                         .ok()

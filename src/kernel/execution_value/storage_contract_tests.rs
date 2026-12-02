@@ -84,6 +84,82 @@ fn stored_integer_conversion_keeps_its_operand_destination_and_outer_carrier() {
 }
 
 #[test]
+fn compound_memory_words_keep_the_written_read_with_cold_keys() {
+    for exact_first in [false, true] {
+        let _session = VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let address = Address::symbolic(Variable(997560));
+        let words = [exact_first, !exact_first].map(|exact| {
+            let point = if exact {
+                point.clone().for_exact_read()
+            } else {
+                point.clone().for_indexed_cell_read()
+            };
+            ProgramValue::Int32(OldMachineTerm::Unary {
+                format: MachineIntegerType::Int32,
+                op: MachineUnaryOp::BitwiseNot,
+                operand: Box::new(OldMachineTerm::read_named(
+                    point,
+                    address.clone(),
+                    LoadKind::Int32,
+                )),
+            })
+        });
+        let cells = words.each_ref().map(|word| {
+            let key = ProgramStorageKey::native(word);
+            let cell = StoredMemoryValue::from(word.clone());
+            assert_eq!(cell.identity(), &key);
+            cell
+        });
+        assert_eq!(cells[0], cells[1]);
+        assert_eq!(cells[0].cmp(&cells[1]), std::cmp::Ordering::Equal);
+        assert_eq!(hash(&cells[0]), hash(&cells[1]));
+        for (cell, exact) in [(&cells[1], !exact_first), (&cells[0], exact_first)] {
+            let StoredProgramPayload::Machine {
+                written: WrittenMachineProducer::Word(_),
+                output,
+                ..
+            } = &cell.0.value
+            else {
+                panic!("retained compound word");
+            };
+            assert!(output.get().is_none());
+            let ProgramValue::Int32(OldMachineTerm::Unary { operand, .. }) = cell.native() else {
+                panic!("written complement");
+            };
+            let OldMachineTerm::MemoryLoad(point, _, _) = operand.as_ref() else {
+                panic!("written read");
+            };
+            assert_eq!(point.is_exact_read(), exact);
+        }
+
+        let target = Address::symbolic(Variable(997562));
+        let unrelated = Address::symbolic(Variable(997563));
+        let base = SymbolicMemory::new();
+        let [first, second] = words.map(|word| base.clone().store(target.clone(), word));
+        assert_eq!(first, second);
+        let second = second.store(
+            unrelated,
+            ProgramValue::UInt32(OldMachineTerm::uint32_constant(1)),
+        );
+        for (branch, exact) in [(&second, !exact_first), (&first, exact_first)] {
+            let point = ProgramPoint::starting_at(branch);
+            let Some(ProgramValue::Int32(OldMachineTerm::Unary { operand, .. })) =
+                point.memory().indexed_stored_value(&target)
+            else {
+                panic!("written branch complement");
+            };
+            let OldMachineTerm::MemoryLoad(selected, _, _) = operand.as_ref() else {
+                panic!("branch's written read");
+            };
+            assert_eq!(selected.is_exact_read(), exact);
+        }
+    }
+}
+
+#[test]
 fn stored_binary_values_keep_the_operation_format_and_the_written_bits_of_each_leaf() {
     let _session = VerificationSession::enter();
     let literal = OldMachineTerm::literal_word(MachineIntegerType::UInt8, 0x101);
