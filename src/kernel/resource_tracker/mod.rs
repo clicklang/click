@@ -1829,7 +1829,7 @@ fn collect_argument_reads(argument: &PureFunctionArgument, reads: &mut Vec<Resou
 
 fn collect_bitvector_reads(term: &OldMachineTerm, reads: &mut Vec<ResourceRead>) {
     match term {
-        OldMachineTerm::MemoryLoad(..) | OldMachineTerm::Variable(_) => {
+        OldMachineTerm::MemoryLoad(..) | OldMachineTerm::RetainedVariable(_) => {
             if let Some(read) = crate::kernel::eval::scalar_read_observation(
                 crate::kernel::MachineOperandView::Old(term),
             ) {

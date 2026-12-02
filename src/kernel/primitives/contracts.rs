@@ -3230,7 +3230,7 @@ impl MemoryRange {
             _ => return None,
         };
         let base = pointer.with_offset(base_offset);
-        let index = OldMachineTerm::Variable(variable);
+        let index = OldMachineTerm::var(variable);
         let reconstructed = match kind {
             RangeIndexKind::Int32 => base.offset_by_elements(index, element_width),
             RangeIndexKind::UInt64 => {

@@ -2685,7 +2685,7 @@ mod mandatory_integer_obligation_tests {
     #[test]
     fn bare_word_order_obligation_uses_its_stored_comparison() {
         let _session = crate::kernel::VerificationSession::enter();
-        let word = OldMachineTerm::Variable(Variable(991_205));
+        let word = OldMachineTerm::var(Variable(991_205));
         let condition = StoredConditionTerm::written_machine_comparison_with_raw_reads(
             MachineIntegerType::Int32,
             CompareRelation::LessEqual,
@@ -2712,7 +2712,7 @@ mod mandatory_integer_obligation_tests {
     #[test]
     fn bare_wide_equality_obligation_keeps_its_graph_shortcut() {
         let _session = crate::kernel::VerificationSession::enter();
-        let [left, right] = [991_206, 991_207].map(|id| OldMachineTerm::Variable(Variable(id)));
+        let [left, right] = [991_206, 991_207].map(|id| OldMachineTerm::var(Variable(id)));
         let equality = |format| {
             StoredConditionTerm::written_machine_comparison_with_raw_reads(
                 format,
@@ -2955,7 +2955,7 @@ mod mandatory_integer_obligation_tests {
     #[test]
     fn prepared_path_effect_fragment_keeps_fresh_rebuild_ordering() {
         let condition = StoredConditionTerm::int32_equal(
-            OldMachineTerm::Variable(Variable(912_347)),
+            OldMachineTerm::var(Variable(912_347)),
             OldMachineTerm::constant(3),
         );
         let base = PureFactContext::new();
@@ -3004,7 +3004,7 @@ mod mandatory_integer_obligation_tests {
     #[test]
     fn prepared_path_delta_rejects_a_conflicting_pure_successor() {
         let condition = StoredConditionTerm::int32_equal(
-            OldMachineTerm::Variable(Variable(912_345)),
+            OldMachineTerm::var(Variable(912_345)),
             OldMachineTerm::constant(3),
         );
         let base = PureFactContext::new();
@@ -3060,8 +3060,8 @@ mod native_observation_guard_tests {
     #[test]
     fn stored_execution_overflow_guard_uses_exact_path_facts_and_graph_bounds() {
         let _session = crate::kernel::VerificationSession::enter();
-        let left = OldMachineTerm::Variable(Variable(912_836));
-        let right = OldMachineTerm::Variable(Variable(912_837));
+        let left = OldMachineTerm::var(Variable(912_836));
+        let right = OldMachineTerm::var(Variable(912_837));
         let written = StoredConditionTerm::signed_subtract_overflows(left.clone(), right.clone());
         let reversed = StoredConditionTerm::signed_subtract_overflows(right, left.clone());
         let context = PureFactContext::new();
@@ -3099,8 +3099,8 @@ mod native_observation_guard_tests {
     #[test]
     fn stored_execution_overflow_guard_retries_a_path_disjunction() {
         let _session = crate::kernel::VerificationSession::enter();
-        let left = OldMachineTerm::Variable(Variable(912_838));
-        let right = OldMachineTerm::Variable(Variable(912_839));
+        let left = OldMachineTerm::var(Variable(912_838));
+        let right = OldMachineTerm::var(Variable(912_839));
         let first = Proposition::condition_is(
             StoredConditionTerm::int32_equal(
                 left.clone(),
@@ -3182,10 +3182,10 @@ mod native_observation_guard_tests {
         use crate::kernel::machine_integer::comparison::condition_for_operand_views;
         let _session = crate::kernel::VerificationSession::enter();
         let left = OldMachineTerm::add(
-            OldMachineTerm::Variable(Variable(912_811)),
-            OldMachineTerm::Variable(Variable(912_812)),
+            OldMachineTerm::var(Variable(912_811)),
+            OldMachineTerm::var(Variable(912_812)),
         );
-        let right = OldMachineTerm::Variable(Variable(912_813));
+        let right = OldMachineTerm::var(Variable(912_813));
         let differs = |term, constant| {
             Proposition::condition_is(
                 condition_for_operand_views(
@@ -3221,16 +3221,16 @@ mod native_observation_guard_tests {
         let pointer = |id| {
             Address::new(
                 "alias-overflow".into(),
-                AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(id)), 4),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
             )
         };
         let [left, right] = [912_814, 912_815].map(pointer);
         let later = intern_memory(memory.memory().clone().store(
             right.clone(),
-            ProgramValue::Int32(OldMachineTerm::Variable(Variable(912_816))),
+            ProgramValue::Int32(OldMachineTerm::var(Variable(912_816))),
         ));
         let named = |memory: &crate::kernel::ProgramPoint, pointer: &Address| {
-            OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_cell_with_origin(
+            OldMachineTerm::var(crate::kernel::eval::load_variable_for_cell_with_origin(
                 memory,
                 pointer,
                 LoadKind::Int32,
@@ -3297,7 +3297,7 @@ mod native_observation_guard_tests {
             MachineIntegerType::Int64,
             MachineIntegerType::UInt64,
         ] {
-            let variable = |id| OldMachineTerm::Variable(Variable(id));
+            let variable = |id| OldMachineTerm::var(Variable(id));
             let expression = OldMachineTerm::Binary {
                 format,
                 op: MachineBinaryOp::Add,
@@ -3393,7 +3393,7 @@ mod native_observation_guard_tests {
     }
 
     fn equalities(ty: MachineIntegerType) -> (StoredConditionTerm, StoredConditionTerm) {
-        let value = OldMachineTerm::Variable(Variable(912_801));
+        let value = OldMachineTerm::var(Variable(912_801));
         let native = match ty {
             MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
                 StoredConditionTerm::int32_equal(value.clone(), OldMachineTerm::constant(0))
@@ -3439,7 +3439,7 @@ mod native_observation_guard_tests {
             let not_equal = crate::kernel::IntegerComparisonOperator::NotEqual
                 .condition(left.as_ref().clone(), right.as_ref().clone());
             let other = crate::kernel::IntegerComparisonOperator::Equal.condition(
-                IntegerTerm::from_machine(ty, OldMachineTerm::Variable(Variable(912_802))).unwrap(),
+                IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(912_802))).unwrap(),
                 IntegerTerm::constant_i64(0),
             );
             for truth in [false, true] {
@@ -3498,10 +3498,10 @@ mod native_observation_guard_tests {
                 OldMachineTerm::logical_machine_binary(
                     ty,
                     MachineBinaryOp::Multiply,
-                    OldMachineTerm::Variable(Variable(984001)),
-                    OldMachineTerm::Variable(Variable(984002)),
+                    OldMachineTerm::var(Variable(984001)),
+                    OldMachineTerm::var(Variable(984002)),
                 ),
-                OldMachineTerm::Variable(Variable(984003)),
+                OldMachineTerm::var(Variable(984003)),
             );
             let exports = KernelTermExport::machine_export_count();
             let empty = PureFactContext::new().defer_non_exact_condition_reasoning();
@@ -3578,7 +3578,7 @@ mod shared_reconstruction_tests {
     fn shared_scaled_element_guards_preserve_signedness_and_stride() {
         for ty in [T::Int32, T::Int64, T::UInt64] {
             let _session = crate::kernel::VerificationSession::enter();
-            let variable = OldMachineTerm::Variable(Variable(1081101));
+            let variable = OldMachineTerm::var(Variable(1081101));
             let root = KernelTerm::retained_machine_operand(ty, V::Old(&variable));
             let root = KernelTerm::machine_binary_shared(
                 ty,
@@ -3612,7 +3612,7 @@ mod shared_reconstruction_tests {
     #[test]
     fn shared_offset_reconstruction_keeps_residues_and_width_refusals() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(1018201));
+        let x = OldMachineTerm::var(Variable(1018201));
         let index = S::index(
             T::Int32,
             OldMachineTerm::add(x.clone(), OldMachineTerm::constant(1)),
@@ -3697,8 +3697,8 @@ mod shared_reconstruction_tests {
     #[test]
     fn shared_rebuilt_element_sum_needs_nonoverflow_evidence() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(1018204));
-        let y = OldMachineTerm::Variable(Variable(1018205));
+        let x = OldMachineTerm::var(Variable(1018204));
+        let y = OldMachineTerm::var(Variable(1018205));
         let offset = AddressOffset::raw_add(
             scaled(S::index(T::Int32, x.clone()), 4, false),
             scaled(S::index(T::Int32, y.clone()), 4, false),
@@ -3784,7 +3784,7 @@ mod certified_merge_tests {
     #[test]
     fn certified_merge_keeps_already_known_facts_and_the_original_prefix() {
         let condition = StoredConditionTerm::int32_equal(
-            OldMachineTerm::Variable(Variable(1024000)),
+            OldMachineTerm::var(Variable(1024000)),
             OldMachineTerm::constant(7),
         );
         let proposition = Proposition::condition_is(condition.clone(), true);

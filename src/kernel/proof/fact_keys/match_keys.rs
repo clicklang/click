@@ -171,7 +171,7 @@ mod tests {
                 .map(|index| AlgebraicBitvectorMatchArm {
                     variant: format!("Arm{index}"),
                     bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
-                        OldMachineTerm::Variable(Variable(bound)),
+                        OldMachineTerm::var(Variable(bound)),
                     ))],
                     body: OldMachineTerm::var(Variable(bound)),
                     binding_names: Default::default(),

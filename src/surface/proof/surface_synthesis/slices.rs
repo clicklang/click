@@ -460,17 +460,17 @@ pub(super) fn raise_slice_count(
                     crate::kernel::SliceElement::Str,
                 ),
         ),
-        OldMachineTerm::Variable(counted)
+        OldMachineTerm::RetainedVariable(counted)
             if let Some((slice, element)) =
-                call_result_slice(&Address::symbolic(counted.counted_slice()?), state) =>
+                call_result_slice(&Address::symbolic(counted.variable().counted_slice()?), state) =>
         {
             (slice, element == crate::kernel::SliceElement::Str)
         }
-        OldMachineTerm::Variable(counted)
+        OldMachineTerm::RetainedVariable(counted)
             // A slice no binder or parameter names, which a slice local
             // holds: the program's own `local.len()`, as `slice_variable`
             // names the slice.
-            if let Some(local) = counted
+            if let Some(local) = counted.variable()
                 .counted_slice()
                 .filter(|variable| {
                     folds::binder_name(false, *variable).is_none()
@@ -481,7 +481,8 @@ pub(super) fn raise_slice_count(
         {
             return Some(local);
         }
-        OldMachineTerm::Variable(counted) => {
+        OldMachineTerm::RetainedVariable(counted) => {
+let counted = counted.variable();
             let variable = counted.counted_slice()?;
             (
                 slice_variable(variable, parameter_binding, state, bound_variables)?,

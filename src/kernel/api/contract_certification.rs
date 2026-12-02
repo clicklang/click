@@ -2964,12 +2964,12 @@ fn freshen_proposition_bodies(
             substitute_bitvector_variable_in_proposition(
                 left_body,
                 left_binder,
-                &OldMachineTerm::Variable(fresh),
+                &OldMachineTerm::var(fresh),
             ),
             substitute_bitvector_variable_in_proposition(
                 right_body,
                 right_binder,
-                &OldMachineTerm::Variable(fresh),
+                &OldMachineTerm::var(fresh),
             ),
         )
     }
@@ -3022,11 +3022,7 @@ pub(crate) fn substitute_quantified_body_capture_free(
             let body = crate::kernel::quantifiers::rename_slice_count(body, binder, target, sort);
             substitute_pointer_variable_in_proposition(&body, binder, &pointer)
         } else {
-            substitute_bitvector_variable_in_proposition(
-                body,
-                binder,
-                &OldMachineTerm::Variable(target),
-            )
+            substitute_bitvector_variable_in_proposition(body, binder, &OldMachineTerm::var(target))
         },
     )
 }
@@ -3370,14 +3366,16 @@ fn names_of_one_cell_framed(
     right: &OldMachineTerm,
     assumptions: &PureFactContext,
 ) -> bool {
-    let (OldMachineTerm::Variable(left_variable), OldMachineTerm::Variable(right_variable)) =
-        (left, right)
+    let (
+        OldMachineTerm::RetainedVariable(left_variable),
+        OldMachineTerm::RetainedVariable(right_variable),
+    ) = (left, right)
     else {
         return false;
     };
     let (Some(left), Some(right)) = (
-        crate::kernel::eval::registered_load_origin_term_for_variable(left_variable),
-        crate::kernel::eval::registered_load_origin_term_for_variable(right_variable),
+        crate::kernel::eval::registered_load_origin_term_for_variable(left_variable.variable()),
+        crate::kernel::eval::registered_load_origin_term_for_variable(right_variable.variable()),
     ) else {
         return false;
     };

@@ -215,7 +215,7 @@ impl PureFactContext {
         let mut upper: Option<(i64, IndexedSignedOrderBoundEvidence)> = None;
         for source in self
             .checked_order_bounds
-            .constant_evidence_sources(&OldMachineTerm::Variable(variable))
+            .constant_evidence_sources(&OldMachineTerm::var(variable))
             .into_iter()
             .flatten()
         {
@@ -284,7 +284,7 @@ impl PureFactContext {
         &self,
         variable: Variable,
     ) -> Option<(i64, DirectBitvectorEqualityEvidence)> {
-        let term = OldMachineTerm::Variable(variable);
+        let term = OldMachineTerm::var(variable);
         let (value, variable_evidence) = self.signed_constant_evidence(&term)?;
         Some((
             value,
@@ -2650,7 +2650,7 @@ impl PureFactContext {
         match term {
             OldMachineTerm::SharedLeaf(_) => term.clone(),
             OldMachineTerm::RetainedLiteral(_) => term.clone(),
-            OldMachineTerm::Variable(variable) => OldMachineTerm::Variable(*variable),
+            OldMachineTerm::RetainedVariable(variable) => OldMachineTerm::var(*variable.variable()),
             cast_term!(UInt32From64, value) => match self.wide_constant_from_equalities(value) {
                 Some(bits) => OldMachineTerm::constant(bits as u32),
                 None => {
@@ -2821,7 +2821,7 @@ impl PureFactContext {
         let Some((variable, constant)) = pair(left, right).or_else(|| pair(right, left)) else {
             return false;
         };
-        let term = OldMachineTerm::Variable(variable);
+        let term = OldMachineTerm::var(variable);
         let Some((lower, upper)) = self.indexed_constant_interval(&term) else {
             return false;
         };
@@ -3723,8 +3723,8 @@ mod shared_order_pipeline_tests {
             fn $name() {
                 let _session = crate::kernel::VerificationSession::enter();
                 let format = MachineIntegerType::$format;
-                let x = OldMachineTerm::Variable(Variable(997601));
-                let y = OldMachineTerm::Variable(Variable(997602));
+                let x = OldMachineTerm::var(Variable(997601));
+                let y = OldMachineTerm::var(Variable(997602));
                 let terms = [x.clone(), y, 0u32.into(), 1u32.into(), 7u32.into()].map(|right| {
                     OldMachineTerm::logical_machine_binary(format, Op::$op, x.clone(), right)
                 });
@@ -3762,8 +3762,8 @@ mod shared_order_pipeline_tests {
             fn $name() {
                 let _session = crate::kernel::VerificationSession::enter();
                 let format = MachineIntegerType::$format;
-                let x = OldMachineTerm::Variable(Variable(997601));
-                let y = OldMachineTerm::Variable(Variable(997602));
+                let x = OldMachineTerm::var(Variable(997601));
+                let y = OldMachineTerm::var(Variable(997602));
                 let mut terms = vec![x.clone(), y.clone()];
                 for inner in [Op::Add, Op::Subtract, Op::BitwiseXor] {
                     let inner =

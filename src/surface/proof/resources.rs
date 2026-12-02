@@ -5908,7 +5908,7 @@ void child_release(struct child* obj) {
         let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
         let memory = SymbolicMemory::new();
         let index = Variable(2_000_000);
-        let index_term = || Box::new(OldMachineTerm::Variable(index));
+        let index_term = || Box::new(OldMachineTerm::var(index));
         let below = |end: u32| {
             Proposition::condition_is(
                 crate::surface::tests::raw_machine_comparison(
@@ -6046,7 +6046,7 @@ void child_release(struct child* obj) {
             Proposition::condition_is(condition, true)
         };
         let span = if symbolic_range {
-            OldMachineTerm::Variable(Variable(2_000_017))
+            OldMachineTerm::var(Variable(2_000_017))
         } else {
             OldMachineTerm::constant(1)
         };
@@ -6870,7 +6870,7 @@ mod fold_quantity_activity_tests {
                     raw_machine_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::LessEqual,
-                        &OldMachineTerm::Variable(Variable(9_810_000 + index)),
+                        &OldMachineTerm::var(Variable(9_810_000 + index)),
                         &100u32.into(),
                     ),
                     true,
@@ -6899,7 +6899,7 @@ mod fold_quantity_activity_tests {
     #[test]
     fn symbolic_counts_require_checked_zero_or_positive_facts() {
         let _session = crate::kernel::VerificationSession::enter();
-        let count = OldMachineTerm::Variable(Variable(9_820_001));
+        let count = OldMachineTerm::var(Variable(9_820_001));
         assert_eq!(
             fold_resource_quantity_activity(&count, &PureFactContext::new()),
             (false, false)

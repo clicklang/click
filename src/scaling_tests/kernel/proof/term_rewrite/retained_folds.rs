@@ -11,7 +11,7 @@ fn common_fold_rewrite_scales_with_shared_children_without_machine_exports() {
             } else {
                 KernelTerm::retained_machine_operand(
                     format,
-                    MachineOperandView::Old(&OldMachineTerm::Variable(Variable(70))),
+                    MachineOperandView::Old(&OldMachineTerm::var(Variable(70))),
                 )
             };
             for _ in 0..size {
@@ -48,8 +48,8 @@ fn common_fold_rewrite_scales_with_shared_children_without_machine_exports() {
                 [zero.clone(), zero, body.clone(), body],
             )
             .unwrap();
-            let from = OldMachineTerm::Variable(Variable(90));
-            let to = OldMachineTerm::Variable(Variable(91));
+            let from = OldMachineTerm::var(Variable(90));
+            let to = OldMachineTerm::var(Variable(91));
             let mut rewrite = TermRewrite::for_bits(&from, &to);
             let exports = KernelTermExport::machine_export_count();
             let (result, work) =

@@ -46,10 +46,10 @@ fn retained_signedness_casts_match_native_terms_and_boundary_constants() {
             let high = num_bigint::BigInt::from(1u8)
                 << (width - u32::from(source.format().is_signed())) as usize;
             let mut leaves = vec![
-                OldMachineTerm::Variable(Variable(995420)),
+                OldMachineTerm::var(Variable(995420)),
                 OldMachineTerm::opaque_conversion(
                     "cast_boundary",
-                    OldMachineTerm::Variable(Variable(995421)),
+                    OldMachineTerm::var(Variable(995421)),
                 ),
             ];
             for value in [

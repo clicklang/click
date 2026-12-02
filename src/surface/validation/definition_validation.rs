@@ -3649,8 +3649,8 @@ mod read_authority_tests {
             ProgramExpression::value(int32(0)),
             bound.clone(),
         ));
-        let index_value = OldMachineTerm::Variable(Variable(12_001));
-        let bound_value = OldMachineTerm::Variable(Variable(12_002));
+        let index_value = OldMachineTerm::var(Variable(12_001));
+        let bound_value = OldMachineTerm::var(Variable(12_002));
         let assumptions = PureFactContext::new()
             .assume_proposition(Proposition::condition_is(
                 raw_machine_comparison(

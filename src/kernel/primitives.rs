@@ -130,6 +130,46 @@ impl std::fmt::Debug for SharedMachineLeaf {
     }
 }
 
+/// A machine variable carried through a native word slot. Word identity uses
+/// the variable declaration regardless of the type at which it was observed.
+#[derive(Clone, Debug)]
+pub struct RetainedMachineVariable(KernelTerm);
+
+impl RetainedMachineVariable {
+    pub(crate) fn root(&self) -> &KernelTerm {
+        &self.0
+    }
+
+    pub(crate) fn variable(&self) -> &Variable {
+        let KernelTermNode::Variable(variable) = self.root().node() else {
+            unreachable!("retained machine variable")
+        };
+        variable
+    }
+}
+
+impl PartialEq for RetainedMachineVariable {
+    fn eq(&self, other: &Self) -> bool {
+        self.variable() == other.variable()
+    }
+}
+impl Eq for RetainedMachineVariable {}
+impl PartialOrd for RetainedMachineVariable {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for RetainedMachineVariable {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.variable().cmp(other.variable())
+    }
+}
+impl Hash for RetainedMachineVariable {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.variable().hash(state);
+    }
+}
+
 pub(crate) const LITTLE_ENDIAN_PREDICATE_NAME: &str = "__click_little_endian";
 
 pub(crate) const SAME_ALLOCATION_PREDICATE_NAME: &str = "__click_same_allocation";
@@ -1200,7 +1240,7 @@ pub enum OldMachineTerm {
     /// A typed literal producer held in a native word slot. Its position
     /// preserves the written scalar order and hash used by stored facts.
     RetainedLiteral(SharedMachineLeaf),
-    Variable(Variable),
+    RetainedVariable(RetainedMachineVariable),
     /// `left op right`, both operands read at `format`. Signed and unsigned
     /// division, remainder and right shift are told apart by the format, not
     /// the operator; a shift count is its own operand of any width. The
@@ -1341,7 +1381,9 @@ impl std::fmt::Debug for OldMachineTerm {
                 .debug_tuple("PureApplicationCount")
                 .field(application)
                 .finish(),
-            Self::Variable(variable) => f.debug_tuple("Variable").field(variable).finish(),
+            Self::RetainedVariable(leaf) => {
+                f.debug_tuple("Variable").field(leaf.variable()).finish()
+            }
             Self::Binary {
                 op,
                 format,

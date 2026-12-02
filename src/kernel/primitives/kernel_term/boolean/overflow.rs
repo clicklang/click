@@ -153,7 +153,7 @@ mod tests {
         [Add, Subtract, Multiply, Divide, ShiftLeft]
     }
     fn values(format: MachineIntegerType) -> Vec<OldMachineTerm> {
-        let mut values = vec![OldMachineTerm::Variable(Variable(999201))];
+        let mut values = vec![OldMachineTerm::var(Variable(999201))];
         for value in [0, 1, 31, 32, 63, 64] {
             values.push(OldMachineTerm::machine_constant(
                 MachineIntegerConstant::from_signed(format.format(), value).unwrap(),

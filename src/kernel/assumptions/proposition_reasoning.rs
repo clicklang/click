@@ -841,7 +841,7 @@ impl PureFactContext {
         }
         let mut conjuncts = Vec::new();
         conjuncts_of(body, &mut conjuncts);
-        let bound = OldMachineTerm::Variable(var);
+        let bound = OldMachineTerm::var(var);
         let mut witnesses = Vec::new();
         for conjunct in &conjuncts {
             let Proposition::ConditionIs(condition, true) = conjunct else {
@@ -3261,7 +3261,7 @@ impl PureFactContext {
                 && !self.proves_without_prop_facts(&substitute_bitvector_variable_in_proposition(
                     source_antecedent,
                     **source_var,
-                    &OldMachineTerm::Variable(var),
+                    &OldMachineTerm::var(var),
                 ))
             {
                 continue;
@@ -3274,7 +3274,7 @@ impl PureFactContext {
             record_implicit_consulted_premises(self, source);
             let value = if *reversed { left } else { right };
             return Some((
-                substitute_bitvector_variable(value, **source_var, &OldMachineTerm::Variable(var)),
+                substitute_bitvector_variable(value, **source_var, &OldMachineTerm::var(var)),
                 truth,
             ));
         }
@@ -3320,7 +3320,7 @@ impl PureFactContext {
             crate::kernel::reasoning::collect_boolean_bitvector_variables(target, &mut variables);
             return variables
                 .into_iter()
-                .map(|var| StoredMachineTerm::from(OldMachineTerm::Variable(var)))
+                .map(|var| StoredMachineTerm::from(OldMachineTerm::var(var)))
                 .collect();
         }
         fn collect_offset_candidates(
@@ -3497,7 +3497,7 @@ impl PureFactContext {
             bound: Variable,
             candidates: &mut BTreeSet<StoredMachineTerm>,
         ) {
-            if matches!(pattern, OldMachineTerm::Variable(variable) if *variable == bound) {
+            if pattern.written_variable() == Some(&bound) {
                 candidates.insert(target.clone().into());
                 return;
             }
@@ -3627,7 +3627,7 @@ impl PureFactContext {
             candidates.extend(
                 variables
                     .into_iter()
-                    .map(|var| StoredMachineTerm::from(OldMachineTerm::Variable(var))),
+                    .map(|var| StoredMachineTerm::from(OldMachineTerm::var(var))),
             );
             if format != MachineIntegerType::Int32 {
                 return candidates;
@@ -3663,7 +3663,7 @@ impl PureFactContext {
                 candidates.extend(
                     variables
                         .into_iter()
-                        .map(|var| StoredMachineTerm::from(OldMachineTerm::Variable(var))),
+                        .map(|var| StoredMachineTerm::from(OldMachineTerm::var(var))),
                 );
             }
             // Compare a narrow condition at the signed int32 widening of its exact
@@ -3725,7 +3725,7 @@ impl PureFactContext {
         candidates.extend(
             variables
                 .into_iter()
-                .map(|var| StoredMachineTerm::from(OldMachineTerm::Variable(var))),
+                .map(|var| StoredMachineTerm::from(OldMachineTerm::var(var))),
         );
         if matches!(
             condition.as_ref(),
@@ -4137,7 +4137,7 @@ impl PureFactContext {
                     .map(std::borrow::Cow::Borrowed)
                     .or_else(|| {
                         view.literal()
-                            .or_else(|| view.variable().copied().map(OldMachineTerm::Variable))
+                            .or_else(|| view.variable().copied().map(OldMachineTerm::var))
                             .map(std::borrow::Cow::Owned)
                     }),
             }
@@ -5050,7 +5050,7 @@ mod constant_prefix_certificate_tests {
         assert!(!context.checks_exact_signed_order_path(&path, &3u32.into(), &upper, false));
         assert!(!context.checks_exact_signed_order_path(
             &path,
-            &OldMachineTerm::Variable(Variable(999_482)),
+            &OldMachineTerm::var(Variable(999_482)),
             &upper,
             false,
         ));

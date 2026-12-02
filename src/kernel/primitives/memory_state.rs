@@ -385,12 +385,13 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         }
                         .expect("writing to a String");
                     }
-                    OldMachineTerm::Variable(variable) => {
+                    OldMachineTerm::RetainedVariable(variable) => {
+                        let variable = variable.variable();
                         if !push_registered_load(
                             &mut identity,
                             &mut tasks,
                             &mut active_loads,
-                            variable,
+                            *variable,
                         ) {
                             let _ = write!(identity, "tv{};", variable.0);
                         }
@@ -11816,7 +11817,7 @@ impl ExecutionState {
         // The candidates are the scalar locals bound to the variable, found
         // through the held-term index; each must still hold it in current
         // memory at its slot's start. The first such slot answers.
-        let term = OldMachineTerm::Variable(variable);
+        let term = OldMachineTerm::var(variable);
         let mut held = None;
         for name in self.locals.names_holding_integer(&term) {
             if crate::instrumentation::deadline_exceeded() {

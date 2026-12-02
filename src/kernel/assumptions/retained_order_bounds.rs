@@ -222,7 +222,7 @@ fn equal_order_bound_keys_keep_each_branch_admitted_read() {
             .program_point();
         let address = Address::symbolic(Variable(9182));
         let format = MachineIntegerType::Int32;
-        let right = OldMachineTerm::Variable(Variable(9183));
+        let right = OldMachineTerm::var(Variable(9183));
         let read = |exact| {
             let selected = if exact {
                 point.clone().for_exact_read()

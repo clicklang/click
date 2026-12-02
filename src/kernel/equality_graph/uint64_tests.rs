@@ -314,7 +314,7 @@ fn machine_observation_cast_round_trip_is_congruent_inside_arithmetic() {
         let _session = crate::kernel::VerificationSession::enter();
         let leaf = OldMachineTerm::PureFunctionApplication {
             name: "opaque_round_trip_probe".into(),
-            arguments: vec![OldMachineTerm::Variable(Variable(989801))],
+            arguments: vec![OldMachineTerm::var(Variable(989801))],
         };
         let observed = SharedMachineIntegerTerm::intern(format, leaf.clone());
         let round_trip = OldMachineTerm::IntegerToMachine {

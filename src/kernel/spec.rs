@@ -2662,20 +2662,26 @@ fn evaluate_spec_integer_expression_paths_in(
 /// interned states uses their O(1) identity equality; arbitrary memory
 /// contents are never traversed here.
 pub(crate) fn is_verified_load_variable_defining_fact(proposition: &Proposition) -> bool {
-    let Some([OldMachineTerm::Variable(variable), right]) = proposition.written_machine_equality()
+    let Some([OldMachineTerm::RetainedVariable(variable), right]) =
+        proposition.written_machine_equality()
     else {
         return false;
     };
-    if !crate::kernel::is_load_variable(variable) {
+    if !crate::kernel::is_load_variable(variable.variable()) {
         return false;
     }
-    let Some(descriptor) = crate::kernel::eval::registered_load_term_for_variable(variable) else {
+    let Some(descriptor) =
+        crate::kernel::eval::registered_load_term_for_variable(variable.variable())
+    else {
         return false;
     };
     // A produced definition uses the registered read handle on both sides.
     // Retained raw definitions must still name its exact state and kind.
     match right {
-        OldMachineTerm::Variable(read) => read == variable,
+        OldMachineTerm::RetainedVariable(read) => {
+            let read = read.variable();
+            read == variable.variable()
+        }
         raw @ OldMachineTerm::MemoryLoad(_, _, _) => descriptor == *raw,
         _ => false,
     }
@@ -2775,7 +2781,7 @@ fn integer_carrier_in_pointer_offset(offset: &AddressOffset, variable: Variable)
     match offset.view() {
         OffsetView::Constant(_) => false,
         OffsetView::Variable(load) => {
-            integer_carrier_in_bitvector(&OldMachineTerm::Variable(load), variable)
+            integer_carrier_in_bitvector(&OldMachineTerm::var(load), variable)
         }
         OffsetView::Add(left, right) => {
             integer_carrier_in_pointer_offset(left, variable)
@@ -2793,7 +2799,7 @@ fn integer_carrier_in_stored_offset(offset: &StoredPointerOffset, variable: Vari
     !root.visit_root_while(|node| {
         let carries_integer = match node {
             KernelAddressOffset::Variable(load) => {
-                integer_carrier_in_bitvector(&OldMachineTerm::Variable(*load), variable)
+                integer_carrier_in_bitvector(&OldMachineTerm::var(*load), variable)
             }
             node => node.index().is_some_and(|index| {
                 integer_carrier_in_machine_operand(
@@ -2808,7 +2814,7 @@ fn integer_carrier_in_stored_offset(offset: &StoredPointerOffset, variable: Vari
 
 fn integer_carrier_in_machine_operand(operand: MachineOperandView<'_>, variable: Variable) -> bool {
     if let Some(load) = operand.variable() {
-        integer_carrier_in_bitvector(&OldMachineTerm::Variable(*load), variable)
+        integer_carrier_in_bitvector(&OldMachineTerm::var(*load), variable)
     } else {
         // A composite can hide a registered read carrying the accumulator.
         operand.written_literal_bits().is_none()
@@ -2935,7 +2941,7 @@ fn integer_carrier_in_integer(term: &IntegerTerm, variable: Variable) -> bool {
         IntegerTerm::Machine(machine) => {
             let view = machine.operand_view();
             if let Some(load) = view.variable() {
-                integer_carrier_in_bitvector(&OldMachineTerm::Variable(*load), variable)
+                integer_carrier_in_bitvector(&OldMachineTerm::var(*load), variable)
             } else {
                 // The existing conservative rule keeps every composite carrier.
                 // Only a literal can be discarded here; inspecting descendants
@@ -9931,8 +9937,7 @@ fn spec_if_comparison_retention(
     ) {
         return (false, false);
     }
-    if matches!((left, right), (OldMachineTerm::Variable(a), OldMachineTerm::Variable(b)) if a == b)
-    {
+    if matches!((left.written_variable(), right.written_variable()), (Some(a), Some(b)) if a == b) {
         return (true, false);
     }
     if format.format().bits() == 64 && relation == CompareRelation::Equal {
@@ -10738,7 +10743,7 @@ fn symbolic_int32_fold_scope<'a>(
     let mut body_scope = bindings::Scope::new(scope, [accumulator, item]);
     body_scope.bind_program_local(
         accumulator,
-        int32(OldMachineTerm::Variable(spec_fold_bound_variable(
+        int32(OldMachineTerm::var(spec_fold_bound_variable(
             accumulator,
             0,
         )))
@@ -10746,7 +10751,7 @@ fn symbolic_int32_fold_scope<'a>(
     );
     body_scope.bind_program_local(
         item,
-        int32(OldMachineTerm::Variable(spec_fold_bound_variable(item, 1))).into(),
+        int32(OldMachineTerm::var(spec_fold_bound_variable(item, 1))).into(),
     );
     body_scope
 }
@@ -11749,7 +11754,7 @@ mod assumed_arithmetic_domain_tests {
         let evaluate = |assumptions: &PureFactContext| {
             apply_spec_arithmetic(
                 crate::kernel::MachineBinaryOp::Multiply,
-                ProgramValue::Int32(OldMachineTerm::Variable(Variable(994_020))),
+                ProgramValue::Int32(OldMachineTerm::var(Variable(994_020))),
                 ProgramValue::Int32(OldMachineTerm::constant(4)),
                 ExecutionFacts::default(),
                 vec![inherited.clone()],
@@ -11799,7 +11804,7 @@ mod shared_fold_operand_tests {
                     OldMachineTerm::constant(value as u32)
                 };
                 let root = KernelTermImport::default().machine(MachineIntegerType::Int32, &literal);
-                SharedIntegerRangeEndpoint::intern(OldMachineTerm::Variable(Variable(998000)))
+                SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(Variable(998000)))
                     .with_shared_operand(root)
                     .unwrap()
             };

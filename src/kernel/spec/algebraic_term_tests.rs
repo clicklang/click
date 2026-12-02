@@ -1118,7 +1118,7 @@ fn model_argument_guard_query_does_not_materialize_stored_models() {
             variant: "Some".into(),
             fields: vec![SpecAlgebraicValue::Program(SpecExpression::Subtract(
                 Box::new(SpecExpression::value(ProgramValue::Int32(
-                    OldMachineTerm::Variable(Variable(90_001)),
+                    OldMachineTerm::var(Variable(90_001)),
                 ))),
                 Box::new(SpecExpression::value(int32(1))),
             ))],

@@ -87,9 +87,11 @@ impl KernelTermImport {
             // Exact field carriers retain the producer's written name. A
             // registered name and its structural read have different native
             // reader scopes and must not share a selected output slot.
-            OldMachineTerm::Variable(variable)
-                if !self.exact_field_inputs && crate::kernel::eval::is_load_variable(variable) =>
+            OldMachineTerm::RetainedVariable(variable)
+                if !self.exact_field_inputs
+                    && crate::kernel::eval::is_load_variable(variable.variable()) =>
             {
+                let variable = variable.variable();
                 self.machine_input_requires_export = true;
                 crate::kernel::eval::registered_scalar_read_term(variable, format)
             }
@@ -721,7 +723,7 @@ mod tests {
             );
             let (name, descriptor) = crate::kernel::eval::load_variable_for_term(&read).unwrap();
             let written = SharedMachineIntegerTerm::intern(format, OldMachineTerm::var(name));
-            assert!(matches!(written.value(), OldMachineTerm::Variable(_)));
+            assert_eq!(written.value().written_variable(), Some(&name));
             let mut facts = crate::kernel::ExecutionFacts::new();
             let index = crate::kernel::canonicalized_offset_index_term(
                 OldMachineTerm::var(name),

@@ -113,9 +113,7 @@ pub(super) fn load_free(root: V<'_>) -> bool {
                     _ => return false,
                 },
                 V::Old(term) => match term {
-                    OldMachineTerm::SharedLeaf(_)
-                    | OldMachineTerm::RetainedLiteral(_)
-                    | OldMachineTerm::Variable(_) => continue,
+                    word if V::from(word).written_leaf().is_some() => continue,
                     OldMachineTerm::IntegerAddress(pointer, _) => pointer,
                     OldMachineTerm::FloatArithmetic(operation) => {
                         pending.extend(operation.written_operands().map(V::Old));
@@ -153,7 +151,7 @@ mod tests {
             Box::new(Address::symbolic(Variable(1014000))),
             crate::kernel::LoadKind::Int32,
         );
-        let variable = OldMachineTerm::Variable(Variable(1014001));
+        let variable = OldMachineTerm::var(Variable(1014001));
         let cases = vec![
             (variable.clone(), true),
             (load.clone(), false),

@@ -112,16 +112,16 @@ fn checked_order_store_crossing_ignores_unrelated_order_facts() {
     let samples = [4_u64, 16, 64, 256, 1024]
         .into_iter()
         .map(|size| {
-            let index = OldMachineTerm::Variable(Variable(92_000_000 + size * 10 + 1));
-            let length = OldMachineTerm::Variable(Variable(92_000_000 + size * 10 + 2));
+            let index = OldMachineTerm::var(Variable(92_000_000 + size * 10 + 1));
+            let length = OldMachineTerm::var(Variable(92_000_000 + size * 10 + 2));
             let written = symbolic_element_pointer(&index);
             let kept = symbolic_element_pointer(&length);
             let mut context = PureFactContext::new();
             for unrelated in 0..size {
                 context = context.assume_condition_field(
                     StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::Variable(Variable(93_000_000 + unrelated * 2)),
-                        OldMachineTerm::Variable(Variable(93_000_000 + unrelated * 2 + 1)),
+                        OldMachineTerm::var(Variable(93_000_000 + unrelated * 2)),
+                        OldMachineTerm::var(Variable(93_000_000 + unrelated * 2 + 1)),
                     ),
                     true,
                 );
@@ -377,7 +377,7 @@ fn named_state_alias_equality_does_not_depend_on_sibling_observation_origins() {
         for index in 0..unrelated {
             assumptions = assumptions.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(978_100 + index)),
+                    OldMachineTerm::var(Variable(978_100 + index)),
                     OldMachineTerm::constant(index as u32),
                 ),
                 true,
@@ -395,7 +395,7 @@ fn named_state_alias_equality_does_not_depend_on_sibling_observation_origins() {
                 &crate::kernel::ProgramPoint::starting_at((origin).memory()),
             )
         });
-        let [left_load, right_load] = variables.map(OldMachineTerm::Variable);
+        let [left_load, right_load] = variables.map(OldMachineTerm::var);
         let (witness, work) = crate::instrumentation::measure_deterministic_work(|| {
             let capture = CheckedLoadEqualityCapture::start();
             assert!(checked_origin_load_equality(
@@ -472,7 +472,7 @@ fn kept_range_lookup_follows_exact_aliases_without_scanning_unrelated_members() 
     let input = |name| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(name)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(name)), 4),
         )
     };
     let base = input(979_000);
@@ -672,11 +672,11 @@ fn stored_field_value_uses_indexed_base_aliases() {
     let _session = crate::kernel::VerificationSession::enter();
     let left = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(105_001)), 4),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(105_001)), 4),
     );
     let right = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(105_002)), 4),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(105_002)), 4),
     );
     let write = left.offset_by_bytes(16);
     let read = right.offset_by_bytes(16);
@@ -737,7 +737,7 @@ fn aliased_store_byte_frame_checks_width_context_and_scales() {
     let base = |id| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(id)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
         )
     };
     let left = base(106_001);
@@ -866,7 +866,7 @@ fn graph_aliased_range_membership_checks_complete_access_and_scales() {
     let base = |id| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(id)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
         )
     };
     let write_base = base(160_001);
@@ -1145,7 +1145,7 @@ fn preliminary_byte_gap_uses_only_stated_endpoint_order() {
         for extra in 0..size {
             context = context.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(97_400 + extra)),
+                    OldMachineTerm::var(Variable(97_400 + extra)),
                     (extra as u32).into(),
                 ),
                 true,
@@ -1316,7 +1316,7 @@ fn an_unrelated_view_does_not_walk_pointer_read_history() {
             C_POINTER_BYTE_WIDTH,
             &crate::kernel::ProgramPoint::starting_at((&retained_state).memory()),
         );
-        let pointer = Address::loaded(&OldMachineTerm::Variable(variable)).unwrap();
+        let pointer = Address::loaded(&OldMachineTerm::var(variable)).unwrap();
         context.register_pointer_read(&pointer, &retained_state, &field);
         let ranges = ResourceContext::new_with_equalities(&context)
             .unchecked_with_fact(ResourceFact::view_memory(memory_range(field, 0, 2)));

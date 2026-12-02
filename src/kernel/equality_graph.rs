@@ -1807,7 +1807,9 @@ impl EqualityGraph {
         // address. Only enqueue children that the pointer walk can register.
         let machine_child = |term: &'a OldMachineTerm| match term {
             OldMachineTerm::RetainedLiteral(_) => None,
-            OldMachineTerm::Variable(variable) if !crate::kernel::is_load_variable(variable) => {
+            OldMachineTerm::RetainedVariable(variable)
+                if !crate::kernel::is_load_variable(variable.variable()) =>
+            {
                 None
             }
             _ => Some(Work::Machine(term)),
@@ -1956,7 +1958,7 @@ impl EqualityGraph {
                             pending.push(Work::SharedMachine(operand))
                         }
                         N::Variable(variable) => {
-                            let leaf = OldMachineTerm::Variable(*variable);
+                            let leaf = OldMachineTerm::var(*variable);
                             if let Some((_, pointer)) =
                                 terms::uint64_read(&leaf).or_else(|| terms::int32_read(&leaf))
                             {
@@ -3566,7 +3568,7 @@ fn with_selected_graph_operands<const N: usize, R>(
             MachineOperandView::Old(term) => Some(exact_read_comparison_input(term)),
             MachineOperandView::Shared(_) => operand
                 .literal()
-                .or_else(|| operand.variable().copied().map(OldMachineTerm::Variable))
+                .or_else(|| operand.variable().copied().map(OldMachineTerm::var))
                 .map(|term| exact_read_comparison_input(&term))
                 .or_else(|| {
                     operand.written_read_point()?;

@@ -417,7 +417,7 @@ mod tests {
         let call = SharedPureApplication::intern(
             "slice".into(),
             vec![PureFunctionArgument::Value(ProgramValue::Int32(
-                OldMachineTerm::Variable(Variable(999985)),
+                OldMachineTerm::var(Variable(999985)),
             ))],
         );
         let native = OldMachineTerm::opaque_conversion(
@@ -574,7 +574,7 @@ mod float_call_tests {
             OldMachineTerm::ClickFunctionApplication {
                 name: "float_index".into(),
                 arguments: vec![PureFunctionArgument::Value(ProgramValue::Float32(
-                    OldMachineTerm::Variable(Variable(1008209)),
+                    OldMachineTerm::var(Variable(1008209)),
                 ))],
             },
         );
@@ -612,8 +612,8 @@ mod float_call_identity_tests {
                         crate::kernel::KernelFloatType::Float32.written_binary(
                             operator,
                             [
-                                &OldMachineTerm::Variable(Variable(1008213)),
-                                &OldMachineTerm::Variable(Variable(1008214)),
+                                &OldMachineTerm::var(Variable(1008213)),
+                                &OldMachineTerm::var(Variable(1008214)),
                             ],
                         ),
                     ))],

@@ -247,7 +247,7 @@ fn pure_pointer_capture_cache_does_not_hide_a_free_occurrence_after_a_fold() {
     let application = call(
         "select",
         vec![PureFunctionArgument::Value(ProgramValue::Int32(
-            OldMachineTerm::Variable(item),
+            OldMachineTerm::var(item),
         ))],
     );
     let observed = OldMachineTerm::ClickFunctionApplication {

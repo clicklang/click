@@ -1734,7 +1734,7 @@ mod tests {
         };
         assert!(
             crate::kernel::proof::fact_reasoning::condition_polarity_equivalent(
-                &claim(OldMachineTerm::Variable(read)),
+                &claim(OldMachineTerm::var(read)),
                 &claim(7u32.into())
             )
         );

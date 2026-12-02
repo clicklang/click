@@ -352,7 +352,7 @@ mod tests {
         ] {
             let native = OldMachineTerm::PureFunctionApplication {
                 name: name.into(),
-                arguments: vec![OldMachineTerm::Variable(Variable(999973))],
+                arguments: vec![OldMachineTerm::var(Variable(999973))],
             };
             let operand = KernelTerm::variable(KernelType::Program(source), Variable(999973));
             let root = KernelTerm::numeric_float_convert(target, source, operand).unwrap();

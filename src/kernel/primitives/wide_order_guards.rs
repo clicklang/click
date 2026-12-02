@@ -174,9 +174,9 @@ mod tests {
     #[test]
     fn shared_wide_guards_preserve_native_premises_and_refusals() {
         let _session = crate::kernel::VerificationSession::enter();
-        let n = B::uint64_add(B::Variable(Variable(998121)), B::Variable(Variable(998124)));
-        let k = B::uint64_add(B::Variable(Variable(998122)), B::Variable(Variable(998125)));
-        let r = B::Variable(Variable(998123));
+        let n = B::uint64_add(B::var(Variable(998121)), B::var(Variable(998124)));
+        let k = B::uint64_add(B::var(Variable(998122)), B::var(Variable(998125)));
+        let r = B::var(Variable(998123));
         let next = B::uint64_add(k.clone(), B::uint64_constant(1));
         let difference = B::uint64_subtract(n.clone(), k.clone());
         let cases = [

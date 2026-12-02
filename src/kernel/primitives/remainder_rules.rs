@@ -293,12 +293,12 @@ mod tests {
         };
         use crate::kernel::{KernelTermExport, KernelTermImport, MachineOperandView as V};
         let _session = crate::kernel::VerificationSession::enter();
-        let n = B::add(B::Variable(Variable(990101)), B::Variable(Variable(990102)));
-        let d = B::add(B::Variable(Variable(990103)), B::constant(1));
+        let n = B::add(B::var(Variable(990101)), B::var(Variable(990102)));
+        let d = B::add(B::var(Variable(990103)), B::constant(1));
         let narrow = B::machine_integer_cast(
             MachineIntegerType::UInt16,
             MachineIntegerType::UInt32,
-            B::Variable(Variable(990104)),
+            B::var(Variable(990104)),
         );
         for n in [n, narrow, B::constant(5)] {
             for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
@@ -374,8 +374,8 @@ mod tests {
 
     #[test]
     fn quotient_and_remainder_bounds_need_every_signed_range_guard() {
-        let n = B::Variable(Variable(100));
-        let d = B::Variable(Variable(101));
+        let n = B::var(Variable(100));
+        let d = B::var(Variable(101));
         for result in [
             binary_node!(Int32, Divide, Box::new(n.clone()), Box::new(d.clone())),
             binary_node!(UInt32, Divide, Box::new(n.clone()), Box::new(d.clone())),
@@ -424,7 +424,7 @@ mod tests {
 
     #[test]
     fn remainder_rewrites_require_nonnegative_and_full_width_guards() {
-        let n = B::Variable(Variable(100));
+        let n = B::var(Variable(100));
         let d = B::constant(4);
         let input = B::remainder(B::subtract(n.clone(), d.clone()), d.clone());
         let guard = StoredConditionTerm::signed_less_equal(d.clone(), n.clone());
@@ -478,7 +478,7 @@ mod tests {
 
     #[test]
     fn remainder_small_dividend_needs_both_signed_bounds() {
-        let n = B::Variable(Variable(100));
+        let n = B::var(Variable(100));
         let input = B::remainder(n.clone(), B::constant(4));
         let lower = StoredConditionTerm::signed_less_equal(B::constant(0), n.clone());
         let upper = StoredConditionTerm::signed_less_than(n.clone(), B::constant(4));

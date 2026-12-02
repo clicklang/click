@@ -19,7 +19,7 @@ pub(super) fn format(domain: Domain) -> MachineIntegerType {
 
 fn atom(term: V<'_>) -> Option<OldMachineTerm> {
     term.literal()
-        .or_else(|| term.variable().copied().map(OldMachineTerm::Variable))
+        .or_else(|| term.variable().copied().map(OldMachineTerm::var))
 }
 pub(super) fn constant_view(domain: Domain, term: V<'_>) -> Option<i128> {
     constant(domain, &term.literal()?)
@@ -134,11 +134,9 @@ impl DifferenceGraph {
         term: &OldMachineTerm,
         node: NodeId,
     ) -> Option<crate::kernel::KernelTerm> {
-        let named_read = matches!(term, OldMachineTerm::Variable(variable)
-            if crate::kernel::is_load_variable(variable));
-        if !named_read && matches!(term, OldMachineTerm::Variable(_))
-            || V::Old(term).written_literal_bits().is_some()
-        {
+        let variable = term.written_variable();
+        let named_read = variable.is_some_and(crate::kernel::is_load_variable);
+        if !named_read && variable.is_some() || V::Old(term).written_literal_bits().is_some() {
             self.shared_queries.invalidate(Read::Operand(
                 domain,
                 Key::for_format(format(domain), V::Old(term)),

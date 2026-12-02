@@ -81,7 +81,8 @@ fn read_identity(view: View<'_>) -> Option<crate::kernel::KernelTerm> {
         View::Shared(term) if view.read().is_some() => {
             Some(term.with_machine_observation_type(MachineIntegerType::Int32))
         }
-        View::Old(OldMachineTerm::Variable(variable)) => {
+        View::Old(OldMachineTerm::RetainedVariable(variable)) => {
+            let variable = variable.variable();
             crate::kernel::eval::registered_scalar_read_term(variable, MachineIntegerType::Int32)
         }
         View::Old(value @ OldMachineTerm::MemoryLoad(..)) => {

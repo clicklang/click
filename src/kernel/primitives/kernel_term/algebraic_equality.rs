@@ -194,7 +194,7 @@ mod tests {
             fields: vec![
                 AlgebraicValue::Program(ProgramValue::Pointer(pointer)),
                 AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::add(
-                    OldMachineTerm::Variable(Variable(999671)),
+                    OldMachineTerm::var(Variable(999671)),
                     OldMachineTerm::constant(1),
                 ))),
             ],

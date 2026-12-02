@@ -131,7 +131,7 @@ impl<'a> ScalarReadDescriptor<'a> {
                     address == original_pointer && kind == original_kind
                 })
         };
-        if let OldMachineTerm::Variable(variable) = &canonical {
+        if let Some(variable) = canonical.written_variable() {
             registered_load_term_for_variable(variable).filter(&same_cell)
         } else if same_cell(&canonical) {
             let (point, address, _) = crate::kernel::MachineOperandView::Old(&canonical)
@@ -142,7 +142,7 @@ impl<'a> ScalarReadDescriptor<'a> {
                 .known_value(address)
                 .and_then(|value| crate::kernel::spec::program_value_bitvector_term(&value))
                 .and_then(|value| match value {
-                    OldMachineTerm::Variable(variable) => {
+                    word if let Some(variable) = word.written_variable().copied() => {
                         registered_load_term_for_variable(&variable)
                     }
                     held => Some(held),

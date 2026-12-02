@@ -6,8 +6,7 @@ fn untyped_nested_call_lends_one_slot_with_whole_call_and_sibling_outputs_cold()
     let _session = crate::kernel::VerificationSession::enter();
     let x = Variable(997550);
     for arity in [2, 64, 1024] {
-        let variables =
-            || (0..arity).map(|i| OldMachineTerm::Variable(Variable(998000 + i as u64)));
+        let variables = || (0..arity).map(|i| OldMachineTerm::var(Variable(998000 + i as u64)));
         let call = |name: &str, arguments| OldMachineTerm::PureFunctionApplication {
             name: name.into(),
             arguments,
@@ -16,10 +15,7 @@ fn untyped_nested_call_lends_one_slot_with_whole_call_and_sibling_outputs_cold()
             "f",
             vec![call(
                 "g",
-                vec![
-                    OldMachineTerm::Variable(x),
-                    call("large", variables().collect()),
-                ],
+                vec![OldMachineTerm::var(x), call("large", variables().collect())],
             )],
         );
         let root =

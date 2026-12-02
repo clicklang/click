@@ -32,7 +32,7 @@ fn fold_laws_retain_cold_shared_endpoint_dags() {
             let accumulator = Variable(1005102);
             let body = IntegerTerm::add(
                 IntegerTerm::Variable(accumulator),
-                IntegerTerm::from_machine(format, OldMachineTerm::Variable(item)).unwrap(),
+                IntegerTerm::from_machine(format, OldMachineTerm::var(item)).unwrap(),
             );
             let exports = KernelTermExport::machine_export_count();
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {

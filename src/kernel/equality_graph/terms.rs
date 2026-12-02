@@ -246,11 +246,13 @@ pub(super) fn uint64_read(term: &crate::kernel::OldMachineTerm) -> Option<(Progr
         T::MemoryLoad(memory, pointer, LoadKind::Bits64) => {
             Some((memory.point().clone(), pointer.address().clone()))
         }
-        T::Variable(variable)
-            if crate::kernel::registered_load_kind_for_variable(variable)
+        T::RetainedVariable(variable)
+            if crate::kernel::registered_load_kind_for_variable(variable.variable())
                 == Some(LoadKind::Bits64)
-                && crate::kernel::registered_load_bytes_for_variable(variable) == Some(8) =>
+                && crate::kernel::registered_load_bytes_for_variable(variable.variable())
+                    == Some(8) =>
         {
+            let variable = variable.variable();
             let (point, address) =
                 crate::kernel::eval::registered_load_point_for_variable(variable)?;
             Some((

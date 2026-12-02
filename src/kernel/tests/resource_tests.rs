@@ -4461,7 +4461,7 @@ fn resource_model_arm_selection_decides_only_entailed_arms() {
         &ty,
         "Filled",
         vec![AlgebraicValue::Program(ProgramValue::Int32(
-            OldMachineTerm::Variable(Variable(77)),
+            OldMachineTerm::var(Variable(77)),
         ))],
     );
     let witnessed =

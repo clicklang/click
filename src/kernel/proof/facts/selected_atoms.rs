@@ -324,8 +324,8 @@ mod tests {
                 binding_names: Default::default(),
                 body: OldMachineTerm::If {
                     condition: StoredConditionTerm::int32_equal(
-                        OldMachineTerm::Variable(Variable(1005397)),
-                        OldMachineTerm::Variable(Variable(1005398)),
+                        OldMachineTerm::var(Variable(1005397)),
+                        OldMachineTerm::var(Variable(1005398)),
                     ),
                     then_term: Box::new(OldMachineTerm::constant(1)),
                     else_term: Box::new(OldMachineTerm::constant(0)),
@@ -357,7 +357,7 @@ mod tests {
             body: Box::new(OldMachineTerm::ClickFunctionApplication {
                 name: "opaque_body".into(),
                 arguments: vec![PureFunctionArgument::Value(ProgramValue::Int32(
-                    OldMachineTerm::Variable(Variable(1005393)),
+                    OldMachineTerm::var(Variable(1005393)),
                 ))],
             }),
         };
@@ -378,7 +378,7 @@ mod tests {
         let call = OldMachineTerm::ClickFunctionApplication {
             name: "ordinary_opaque_call".into(),
             arguments: vec![PureFunctionArgument::Value(ProgramValue::Int32(
-                OldMachineTerm::Variable(Variable(1005394)),
+                OldMachineTerm::var(Variable(1005394)),
             ))],
         };
         let call_atom = bitvector_equality_atom_key(&call).expect("opaque call atom");

@@ -76,14 +76,12 @@ fn nested_machine_fold_producers_retain_children_without_native_exports() {
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
         let zero = ExecutionValue::Native(ProgramValue::Int32(OldMachineTerm::constant(0)));
-        let end = ExecutionValue::Native(ProgramValue::Int32(OldMachineTerm::Variable(Variable(
-            981001,
-        ))));
+        let end =
+            ExecutionValue::Native(ProgramValue::Int32(OldMachineTerm::var(Variable(981001))));
         let before = KernelTermExport::machine_export_count();
         let (value, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let mut value = ExecutionValue::Native(ProgramValue::Int32(OldMachineTerm::Variable(
-                Variable(981002),
-            )));
+            let mut value =
+                ExecutionValue::Native(ProgramValue::Int32(OldMachineTerm::var(Variable(981002))));
             for _ in 0..size {
                 value = crate::kernel::spec::symbolic_spec_range_fold_value(
                     zero.clone(),
@@ -130,7 +128,7 @@ fn empty_machine_fold_check_skips_growing_callback() {
         for index in 0..unrelated {
             facts = facts.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(990_000 + index)),
+                    OldMachineTerm::var(Variable(990_000 + index)),
                     OldMachineTerm::constant(13),
                 ),
                 true,
@@ -190,7 +188,7 @@ fn literal_range_projection_check_ignores_trip_count() {
         for index in 0..unrelated {
             facts = facts.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(981_300 + index)),
+                    OldMachineTerm::var(Variable(981_300 + index)),
                     OldMachineTerm::constant(7),
                 ),
                 true,

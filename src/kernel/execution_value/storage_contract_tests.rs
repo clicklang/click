@@ -257,7 +257,7 @@ fn compound_memory_words_keep_the_written_read_with_cold_keys() {
 fn stored_binary_values_keep_the_operation_format_and_the_written_bits_of_each_leaf() {
     let _session = VerificationSession::enter();
     let literal = OldMachineTerm::literal_word(MachineIntegerType::UInt8, 0x101);
-    let variable = OldMachineTerm::Variable(Variable(997551));
+    let variable = OldMachineTerm::var(Variable(997551));
     for [left, right] in [[literal.clone(), variable.clone()], [variable, literal]] {
         let word = OldMachineTerm::Binary {
             op: crate::kernel::MachineBinaryOp::Subtract,
@@ -412,8 +412,8 @@ fn scalar_atom_keys_find_native_and_typed_entries_in_either_direction() {
         OldMachineTerm::literal_word(MachineIntegerType::UInt128, 1 << 100),
         OldMachineTerm::uint64_constant(7),
         OldMachineTerm::uint64_constant(8),
-        OldMachineTerm::Variable(Variable(998801)),
-        OldMachineTerm::Variable(Variable(998802)),
+        OldMachineTerm::var(Variable(998801)),
+        OldMachineTerm::var(Variable(998802)),
         KernelTerm::thread_handle(ThreadHandleId(7))
             .retained_machine_leaf()
             .unwrap(),
@@ -586,7 +586,7 @@ fn equal_match_keys_recover_each_arms_written_binding_name() {
                 arms: vec![AlgebraicBitvectorMatchArm {
                     variant: "Arm".into(),
                     bindings: vec![AlgebraicValue::Integer(binding.clone())],
-                    body: OldMachineTerm::Variable(Variable(998940)),
+                    body: OldMachineTerm::var(Variable(998940)),
                     binding_names: BindingNames::written(&[name.to_owned()]),
                 }],
             })
@@ -651,7 +651,7 @@ fn stored_range_folds_keep_each_bounds_read_point_and_body_declaration() {
                     address.clone(),
                     LoadKind::Int32,
                 )),
-                end: Box::new(OldMachineTerm::Variable(item)),
+                end: Box::new(OldMachineTerm::var(item)),
                 initial: Box::new(OldMachineTerm::constant(0)),
                 accumulator,
                 item,
@@ -683,7 +683,7 @@ fn stored_range_folds_keep_each_bounds_read_point_and_body_declaration() {
                 panic!("written fold");
             };
             assert_eq!((*a, *i), (accumulator, item));
-            assert_eq!(**end, OldMachineTerm::Variable(item));
+            assert_eq!(**end, OldMachineTerm::var(item));
             assert_eq!(**initial, OldMachineTerm::constant(0));
             let OldMachineTerm::MemoryLoad(selected, _, _) = start.as_ref() else {
                 panic!("bound read")
@@ -863,7 +863,7 @@ fn word_call_storage_borrows_unsized_arguments_and_their_exact_read_points() {
             let load = written_cell.load().clone();
             let call = OldMachineTerm::PureFunctionApplication {
                 name: "word_source".into(),
-                arguments: vec![OldMachineTerm::Variable(variable), read],
+                arguments: vec![OldMachineTerm::var(variable), read],
             };
             (
                 StoredMemoryValue::from(ProgramValue::UInt8(call)),
@@ -881,8 +881,9 @@ fn word_call_storage_borrows_unsized_arguments_and_their_exact_read_points() {
             assert_eq!(root.ty(), &KernelType::Program(ProgramType::UInt8));
             let (name, slots) = stored.operand_view().word_call().unwrap();
             assert_eq!(name, "word_source");
-            assert!(
-                matches!(slots.get(0), Some(MachineOperandView::Old(OldMachineTerm::Variable(v))) if *v == variable)
+            assert_eq!(
+                slots.get(0).and_then(MachineOperandView::variable),
+                Some(&variable)
             );
             let Some(MachineOperandView::Old(OldMachineTerm::MemoryLoad(
                 selected,
@@ -908,7 +909,7 @@ fn program_bool_storage_keys_use_the_written_call_slots() {
     let value = ProgramValue::Bool(OldMachineTerm::PureFunctionApplication {
         name: "boolean_storage_input".into(),
         arguments: vec![
-            OldMachineTerm::Variable(Variable(998697)),
+            OldMachineTerm::var(Variable(998697)),
             OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
         ],
     });
@@ -939,7 +940,7 @@ fn nonnumeric_storage_keys_preserve_native_pairwise_order_and_hash_classes() {
         OldMachineTerm::Binary {
             format: MachineIntegerType::UInt8,
             op: MachineBinaryOp::BitwiseAnd,
-            left: Box::new(OldMachineTerm::Variable(Variable(998601))),
+            left: Box::new(OldMachineTerm::var(Variable(998601))),
             right: Box::new(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1)),
         },
         OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
@@ -1097,7 +1098,7 @@ fn integer_condition_storage_keys_preserve_written_order_and_hash() {
 fn stored_float_guards_enter_propositions_and_boolean_arguments_as_cold_roots() {
     use crate::kernel::{FloatClassification, FloatCondition, KernelFloatType};
     let _session = VerificationSession::enter();
-    let word = OldMachineTerm::Variable(Variable(998699));
+    let word = OldMachineTerm::var(Variable(998699));
     for (format, classification) in [
         (KernelFloatType::Float32, FloatClassification::Nan),
         (KernelFloatType::Float64, FloatClassification::Finite),
@@ -1354,7 +1355,7 @@ fn algebraic_storage_keys_preserve_native_order_and_carrier_classes() {
                 998733,
             )))],
             vec![AlgebraicValue::Program(ProgramValue::Bool(
-                OldMachineTerm::Variable(Variable(998734)),
+                OldMachineTerm::var(Variable(998734)),
             ))],
         ] {
             values.push(make(AlgebraicTermNode::Constructor {

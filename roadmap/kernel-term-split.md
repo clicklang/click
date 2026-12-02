@@ -274,6 +274,16 @@ deleting `OldMachineTerm::Variable` left nine production errors in
   typed machine result can use `StoredMachineTerm::from_root(root)` and
   `into_value()` as described above.
 
+After deletion, a native word field that names a declaration uses
+`OldMachineTerm::var(id)`. The word holds a typed variable root. Its
+equality, ordering and hash use the declaration ID. A field that knows its
+carrier wraps the word with `machine::wrap_exact(format, word)`, including
+for `Int128` and `UInt128`. Read the declaration with
+`word.written_variable()`. A match binder keeps that identity even if a load
+registered the same ID. Execution callers that select a read keep the
+selected read root. Typed callers can pass their original root through
+`StoredMachineTerm::from_root`.
+
 The step 4a deletion probe at `cb12c0a370` removed only the enum arm and ran
 `cargo check --all-targets --features fast-gate`. The compiler reported the
 missing arm at 70 distinct lines across 38 files, including tests. Two
@@ -1098,7 +1108,7 @@ The Boolean side of a typed cast or conditional already has a stored guard.
 | 8 | Migrate Float32 and Float64 conditions and algebraic equality. | Completed. Construction, substitution, proof search and replay use stored float predicates and algebraic equality operands. All three old variants are deleted. Coverage includes unordered comparisons, both read-site insertion orders, exact cited rewrites and constructor equality. |
 | 9 | Cut over Boolean owners at the kernel and frontend boundaries. | Completed. Proposition storage, machine conditionals and Boolean arguments retain typed Boolean roots. The native input storage is gone. Surface lowering, raising and diagnostics round-trip all 19 forms. |
 | 10 | Delete `OldConditionTerm`. | Delete the enum, old Boolean output caches and compatibility accessors. Production and test targets compile without the type. If a machine owner still embeds it, record that dependency under step 9. |
-| 11 | Migrate machine constants, variables and thread handles. | Construction, inspection and rendering use typed roots for these leaves. Delete their old construction paths. Preserve literal bits, format and thread identity. |
+| 11 | Migrate machine constants, variables and thread handles. | Construction, inspection and rendering use typed roots. The three old leaf variants are deleted. Written literals retain every bit and their declared format. Variable and thread handles retain their respective identities. |
 | 12 | Migrate binary and unary arithmetic. | Evaluation, simplification and proof arithmetic read typed operator operands. Delete old recursive operator construction in these paths. Check signed operations, shift counts and deep-tree work. |
 | 13 | Migrate machine cast, Integer-to-machine conversion and Boolean cast. | Lowering, normalization and replay share typed conversion rules. Delete old cast construction and matching. Check signed extension, truncation, and the written source and result formats. |
 | 14 | Migrate machine conditionals. | Both branches and the condition remain typed from lowering through evaluation and raising. Delete the old conditional constructor and branch walkers. |

@@ -3812,7 +3812,7 @@ fn equality_transport_reaches_chains_and_arithmetic_terms() {
         assumptions.decide_boolean_operand(
             StoredConditionTerm::signed_less_than(
                 OldMachineTerm::add(
-                    OldMachineTerm::Variable(Variable(89)),
+                    OldMachineTerm::var(Variable(89)),
                     OldMachineTerm::constant(1),
                 ),
                 OldMachineTerm::constant(8),

@@ -436,7 +436,7 @@ mod tests {
                 fields: vec![
                     AlgebraicValue::Program(ProgramValue::Pointer(pointer)),
                     AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::add(
-                        OldMachineTerm::Variable(Variable(999621)),
+                        OldMachineTerm::var(Variable(999621)),
                         OldMachineTerm::constant(1),
                     ))),
                 ],
@@ -450,12 +450,12 @@ mod tests {
                             Address::symbolic(Variable(999623)),
                             ProgramType::Int32Pointer,
                         ))),
-                        AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::Variable(
+                        AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::var(
                             Variable(999624),
                         ))),
                     ],
                     binding_names: Default::default(),
-                    body: OldMachineTerm::Variable(Variable(999622)),
+                    body: OldMachineTerm::var(Variable(999622)),
                 }],
             }
         };

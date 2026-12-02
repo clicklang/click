@@ -394,10 +394,7 @@ pub(in crate::kernel) fn retained_comparison_operands(
         && let [Some(left), Some(right)] = variables
         && left == right
     {
-        [
-            OldMachineTerm::Variable(left),
-            OldMachineTerm::Variable(right),
-        ]
+        [OldMachineTerm::var(left), OldMachineTerm::var(right)]
     } else if format.format().bits() == 64
         && let [Some(left), Some(right)] = operands.map(pointer_address_operand)
         && left == right
@@ -503,7 +500,7 @@ fn comparison_leaf_operand(
 ) -> Option<OldMachineTerm> {
     operand
         .literal()
-        .or_else(|| operand.variable().copied().map(OldMachineTerm::Variable))
+        .or_else(|| operand.variable().copied().map(OldMachineTerm::var))
 }
 
 /// Read a bounded bitwise, shift, unsigned arithmetic, or word cast operand.
@@ -787,7 +784,7 @@ fn condition_for_operand_views_in(
         V::Shared(root) => root
             .machine_constant_reading()
             .map(|literal| literal.old_term())
-            .or_else(|| operand.variable().copied().map(OldMachineTerm::Variable))
+            .or_else(|| operand.variable().copied().map(OldMachineTerm::var))
             .or_else(|| root.machine_read_leaf().cloned())
             .or_else(|| {
                 // C promotions of narrow variables and signedness casts of
@@ -807,7 +804,7 @@ fn condition_for_operand_views_in(
                 }
                 let word = match operand.node() {
                     crate::kernel::KernelTermNode::Variable(variable) => {
-                        OldMachineTerm::Variable(*variable)
+                        OldMachineTerm::var(*variable)
                     }
                     crate::kernel::KernelTermNode::MachineCast {
                         encoding: crate::kernel::MachineCastSpelling::UInt32From64,
@@ -815,7 +812,7 @@ fn condition_for_operand_views_in(
                         ..
                     } if sign_cast => OldMachineTerm::legacy_cast(
                         crate::kernel::MachineCastSpelling::UInt32From64,
-                        Box::new(OldMachineTerm::Variable(*V::Shared(operand).variable()?)),
+                        Box::new(OldMachineTerm::var(*V::Shared(operand).variable()?)),
                     ),
                     _ => return None,
                 };

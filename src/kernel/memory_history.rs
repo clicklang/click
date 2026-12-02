@@ -3462,7 +3462,8 @@ pub(crate) fn pointer_load_offset_proven_equal(
     };
     let load = match source.as_ref() {
         load @ OldMachineTerm::MemoryLoad(_, _, _) => Some(load.clone()),
-        OldMachineTerm::Variable(variable) => {
+        OldMachineTerm::RetainedVariable(variable) => {
+            let variable = variable.variable();
             crate::kernel::eval::registered_load_origin_term_for_variable(variable)
         }
         _ => None,
@@ -4181,7 +4182,7 @@ pub(crate) fn resolve_prerequisite_loads_along_memory_derivations(
         else {
             continue;
         };
-        if form == OldMachineTerm::Variable(variable) {
+        if form == OldMachineTerm::var(variable) {
             continue;
         }
         resolved = crate::kernel::reasoning::substitute_bitvector_variable_in_proposition(
@@ -4879,6 +4880,9 @@ pub(in crate::kernel) fn canonical_word_key(term: &OldMachineTerm) -> CanonicalW
             }
             OldMachineTerm::PureApplicationCount(app) => CanonicalSource::Count(app.clone()),
             OldMachineTerm::SharedLeaf(leaf) => CanonicalSource::Root(leaf.root().clone()),
+            OldMachineTerm::RetainedVariable(variable) => {
+                CanonicalSource::Root(variable.root().clone())
+            }
             _ => return Rewrite(Some(CanonicalWordKey::Atom(atom))),
         };
         return Rewrite(Some(CanonicalWordKey::SelectedAtom(atom, source)));
@@ -4936,7 +4940,10 @@ fn shallow_canonical_sources(term: &OldMachineTerm, sources: &mut Vec<CanonicalS
                 OldMachineTerm::SharedLeaf(leaf) => {
                     sources.push(CanonicalSource::Root(leaf.root().clone()))
                 }
-                OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {}
+                OldMachineTerm::RetainedVariable(variable) => {
+                    sources.push(CanonicalSource::Root(variable.root().clone()))
+                }
+                OldMachineTerm::RetainedLiteral(_) => {}
                 OldMachineTerm::MemoryLoad(point, pointer, _) => {
                     sources.push(CanonicalSource::Read(
                         point.point().clone(),
@@ -5109,7 +5116,8 @@ pub(crate) fn wide_loads_have_same_canonical_value(
     assumptions: &PureFactContext,
 ) -> bool {
     let origin = |term: &OldMachineTerm| match term {
-        OldMachineTerm::Variable(variable) => {
+        OldMachineTerm::RetainedVariable(variable) => {
+            let variable = variable.variable();
             crate::kernel::eval::registered_load_origin_term_for_variable(variable)
         }
         OldMachineTerm::MemoryLoad(..) => Some(term.clone()),
@@ -5144,7 +5152,8 @@ pub(crate) fn wide_read_has_recorded_value(
     assumptions: &PureFactContext,
 ) -> bool {
     let origin = |term: &OldMachineTerm| match term {
-        OldMachineTerm::Variable(variable) => {
+        OldMachineTerm::RetainedVariable(variable) => {
+            let variable = variable.variable();
             crate::kernel::eval::registered_load_origin_term_for_variable(variable)
         }
         OldMachineTerm::MemoryLoad(..) => crate::kernel::eval::scalar_read_observation(
@@ -5166,7 +5175,8 @@ pub(crate) fn wide_read_has_recorded_value(
     // first live origin. Check those selected observations, then retain the
     // original route for facts whose earlier origin is the useful one.
     let latest = |term: &OldMachineTerm| match term {
-        OldMachineTerm::Variable(variable) => {
+        OldMachineTerm::RetainedVariable(variable) => {
+            let variable = variable.variable();
             crate::kernel::eval::latest_wide_load_observation(variable)
         }
         OldMachineTerm::MemoryLoad(..) => {
@@ -5365,7 +5375,8 @@ pub(crate) fn narrow_read_has_recorded_value(
         right = right_value;
     }
     let origin = |term: &OldMachineTerm| match term {
-        OldMachineTerm::Variable(variable) => {
+        OldMachineTerm::RetainedVariable(variable) => {
+            let variable = variable.variable();
             crate::kernel::eval::registered_load_origin_term_for_variable(variable)
         }
         OldMachineTerm::MemoryLoad(..) => Some(term.clone()),
@@ -5591,7 +5602,7 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
                 }
                 match term {
                     OldMachineTerm::SharedLeaf(_) => results.push(term.clone()),
-                    OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {
+                    OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {
                         results.push(term.clone())
                     }
                     OldMachineTerm::IntegerAddress(_, _) => results.push(term.clone()),
@@ -6420,7 +6431,7 @@ fn collect_operand_read_points(
 fn collect_bitvector_read_points(term: &OldMachineTerm, points: &mut Vec<ProgramPoint>) {
     match term {
         OldMachineTerm::SharedLeaf(_) => {}
-        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {}
+        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {}
         OldMachineTerm::IntegerAddress(_, _) => {}
         OldMachineTerm::MemoryLoad(point, _, _) => {
             if !points.contains(point) {
@@ -6719,11 +6730,13 @@ fn transport_framed_atomic_pointer(
         // scalar load variables. Ordinary symbolic pointers have no producer
         // metadata and stay unchanged.
         match transport_framed_atomic_bitvector(
-            &OldMachineTerm::Variable(*variable),
+            &OldMachineTerm::var(*variable),
             after,
             assumptions,
         )? {
-            OldMachineTerm::Variable(variable) => AddressBase::Symbolic(variable),
+            OldMachineTerm::RetainedVariable(variable) => {
+                AddressBase::Symbolic(*variable.variable())
+            }
             _ => return None,
         }
     } else if let AddressBase::PureFunctionApplication(application) = &pointer.base
@@ -6833,7 +6846,8 @@ fn transport_framed_atomic_bitvector(
         OldMachineTerm::SharedLeaf(_) => term.clone(),
         OldMachineTerm::RetainedLiteral(_) => term.clone(),
         OldMachineTerm::IntegerAddress(_, _) => term.clone(),
-        OldMachineTerm::Variable(variable) => {
+        OldMachineTerm::RetainedVariable(variable) => {
+            let variable = variable.variable();
             // A load variable transports as the load it represents:
             // when frame evidence rewrites that load to the post-effect
             // state, the fact is rewritten with the post-point load
@@ -6854,7 +6868,7 @@ fn transport_framed_atomic_bitvector(
                     && let Some((renamed, _)) =
                         crate::kernel::eval::load_variable_for_term(&transported)
                 {
-                    OldMachineTerm::Variable(renamed)
+                    OldMachineTerm::var(renamed)
                 } else {
                     term.clone()
                 }
@@ -7091,7 +7105,7 @@ fn normalize_exact_memory_loads_in_bitvector_iterative(
                         value,
                     ),
 
-                    OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {
+                    OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {
                         results.push(term)
                     }
                     OldMachineTerm::Binary {
@@ -9375,7 +9389,7 @@ mod common_boolean_transport_tests {
         let application = crate::kernel::SharedPureApplication::intern(
             "slice_of".into(),
             vec![crate::kernel::PureFunctionArgument::Value(
-                ProgramValue::Int32(OldMachineTerm::Variable(Variable(972_020))),
+                ProgramValue::Int32(OldMachineTerm::var(Variable(972_020))),
             )],
         );
         let slice = crate::kernel::spec::pure_slice_application_value(

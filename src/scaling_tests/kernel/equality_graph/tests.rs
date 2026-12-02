@@ -393,8 +393,8 @@ fn offset_queries_retain_typed_read_definitions_and_keep_blocks_distinct() {
     };
     let xv = variable(&p);
     let yv = variable(&q);
-    let x = Address::loaded(&OldMachineTerm::Variable(xv)).unwrap();
-    let y = Address::loaded(&OldMachineTerm::Variable(yv)).unwrap();
+    let x = Address::loaded(&OldMachineTerm::var(xv)).unwrap();
+    let y = Address::loaded(&OldMachineTerm::var(yv)).unwrap();
     // A typed read is named by its defining state and address, not by
     // its storage block or a scaled offset.
     for (value, address) in [(&x, &p), (&y, &q)] {
@@ -422,7 +422,7 @@ fn offset_queries_retain_typed_read_definitions_and_keep_blocks_distinct() {
         &x,
         &Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(yv), 4)
+            AddressOffset::scale_int32(OldMachineTerm::var(yv), 4)
         )
     ));
     // New unrelated definitions must not make rediscovery visit more than
@@ -567,7 +567,7 @@ fn late_typed_load_merges_scale_with_existing_storage_relative_bridges() {
                 let p = at(symbolic(810_000 + i), 0);
                 let q = at(symbolic(820_000 + i), 0);
                 let old_value = |address: &Address| {
-                    Address::loaded(&OldMachineTerm::Variable(
+                    Address::loaded(&OldMachineTerm::var(
                         crate::kernel::load_variable_for_cell_with_origin(
                             &point,
                             address,

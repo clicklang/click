@@ -249,7 +249,7 @@ fn constructor_partition_fixture_with_type(
         "entry",
         vec![],
         ProgramStatement::Return(ProgramExpression::value(ProgramValue::Int32(
-            OldMachineTerm::Variable(algebraic_binder(0)),
+            OldMachineTerm::var(algebraic_binder(0)),
         ))),
     );
     let mut core = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());

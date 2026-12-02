@@ -553,7 +553,7 @@ pub struct StoredConditionTerm(KernelTerm);
 fn is_literal_or_variable(term: &OldMachineTerm) -> bool {
     matches!(
         term,
-        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_)
+        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_)
     )
 }
 
@@ -639,7 +639,8 @@ fn written_arithmetic_operand(
                 }
                 // A written variable keeps its name, including a registered
                 // load name. The parent supplies its result format.
-                OldMachineTerm::Variable(variable) => {
+                OldMachineTerm::RetainedVariable(variable) => {
+                    let variable = variable.variable();
                     retain_numeric_import &= !crate::kernel::is_load_variable(variable);
                     operands.push(KernelTerm::variable(
                         KernelType::Program(result.program_type()),
@@ -1987,7 +1988,7 @@ mod protocol_value_tests {
             MachineIntegerType::Int32,
             OldMachineTerm::PureFunctionApplication {
                 name: "opaque_displacement".into(),
-                arguments: vec![OldMachineTerm::Variable(Variable(998985))],
+                arguments: vec![OldMachineTerm::var(Variable(998985))],
             },
         );
         let source = AddressOffset::int32_scaled(index.clone(), 4);

@@ -1888,7 +1888,7 @@ fn records_checked_surface_forms_for_lowered_propositions() {
     let surface = SyntaxProposition::And(Box::new(left.clone()), Box::new(right.clone()));
     let values = ProgramValueBindings::from([(
         "x".to_string(),
-        ProgramValue::Int32(OldMachineTerm::Variable(Variable(42))),
+        ProgramValue::Int32(OldMachineTerm::var(Variable(42))),
     )]);
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
@@ -1939,7 +1939,7 @@ fn records_checked_surface_forms_for_lowered_propositions() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_15")]
 fn surface_synthesis_qualifies_a_c_local_named_result() {
-    let local = OldMachineTerm::Variable(Variable(42));
+    let local = OldMachineTerm::var(Variable(42));
     let proposition = Proposition::condition_is(
         raw_machine_comparison(
             MachineIntegerType::Int32,
@@ -5409,7 +5409,7 @@ fn a_conjunct_of_one_source_facts_lowering_finds_that_fact() {
         raw_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &OldMachineTerm::Variable(Variable(984_500)),
+            &OldMachineTerm::var(Variable(984_500)),
             &OldMachineTerm::constant(1),
         ),
         true,
@@ -5418,7 +5418,7 @@ fn a_conjunct_of_one_source_facts_lowering_finds_that_fact() {
         raw_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            &OldMachineTerm::Variable(Variable(984_501)),
+            &OldMachineTerm::var(Variable(984_501)),
             &OldMachineTerm::constant(7),
         ),
         true,
@@ -5451,7 +5451,7 @@ fn a_conjunct_of_one_source_facts_lowering_finds_that_fact() {
         raw_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &OldMachineTerm::Variable(Variable(984_502)),
+            &OldMachineTerm::var(Variable(984_502)),
             &OldMachineTerm::constant(2),
         ),
         true,
@@ -5525,8 +5525,8 @@ fn synthesized_signed_difference_preserves_its_type_without_literals() {
             &right,
         )
     };
-    let hi = OldMachineTerm::Variable(Variable(984_600));
-    let lo = OldMachineTerm::Variable(Variable(984_601));
+    let hi = OldMachineTerm::var(Variable(984_600));
+    let lo = OldMachineTerm::var(Variable(984_601));
     let difference = OldMachineTerm::subtract_at(MachineIntegerType::Int32, hi.clone(), lo.clone());
     let original =
         Proposition::condition_is(less_equal(OldMachineTerm::constant(0), difference), true);

@@ -74,7 +74,7 @@ fn wide_casts_match_all_existing_integer_directions() {
             }
             let (min, max) = source.format().bounds();
             let mut leaves = vec![
-                OldMachineTerm::Variable(Variable(995700)),
+                OldMachineTerm::var(Variable(995700)),
                 word(source, 0.into()),
                 word(source, min),
                 word(source, max),

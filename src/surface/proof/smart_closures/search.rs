@@ -77,7 +77,8 @@ fn goal_comparison_reads(
     };
     let load = |term: &OldMachineTerm| {
         let load = match term {
-            OldMachineTerm::Variable(variable) => {
+            OldMachineTerm::RetainedVariable(variable) => {
+                let variable = variable.variable();
                 crate::kernel::registered_load_term_for_variable(variable)?
             }
             term => term.clone(),
@@ -6062,7 +6063,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 continue;
             }
             let assumptions = search_input.facts().assumptions();
-            let term = OldMachineTerm::Variable(variable);
+            let term = OldMachineTerm::var(variable);
             // A `uint32` goal's bounds are `uint32` orders, filed in their
             // own index.
             let entries = assumptions
@@ -7162,7 +7163,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 for (endpoint, other, strict, forward) in search_input
                     .facts()
                     .assumptions()
-                    .signed_order_bound_entries(&OldMachineTerm::Variable(*variable))
+                    .signed_order_bound_entries(&OldMachineTerm::var(*variable))
                 {
                     let (left, right) = if forward {
                         (endpoint, other)
@@ -7217,9 +7218,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         MachineIntegerType::Int32,
                         CompareRelation::LessThan,
                         [
-                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::Variable(
-                                variable,
-                            )),
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
                             pivot.operand_view(),
                         ],
                     ),
@@ -7898,7 +7897,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         };
         let load = match right {
-            OldMachineTerm::Variable(variable) => {
+            OldMachineTerm::RetainedVariable(variable) => {
+                let variable = variable.variable();
                 crate::kernel::registered_load_term_for_variable(variable)
             }
             term => Some(term.clone()),
@@ -8266,7 +8266,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let load_address =
                 |term: &OldMachineTerm, valid_kind: fn(crate::kernel::LoadKind) -> bool| {
                     let load = match term {
-                        OldMachineTerm::Variable(variable) => {
+                        OldMachineTerm::RetainedVariable(variable) => {
+                            let variable = variable.variable();
                             crate::kernel::registered_load_term_for_variable(variable)?
                         }
                         term => term.clone(),
@@ -8836,7 +8837,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         };
         let load = |term: &OldMachineTerm| match term {
-            OldMachineTerm::Variable(variable) => {
+            OldMachineTerm::RetainedVariable(variable) => {
+                let variable = variable.variable();
                 crate::kernel::registered_load_term_for_variable(variable)
             }
             OldMachineTerm::MemoryLoad(..) => Some(term.clone()),
@@ -9640,7 +9642,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 | ProgramValue::Int64(term)
                 | ProgramValue::UInt64(term)
                 | ProgramValue::Bool(term),
-            ) => *term == OldMachineTerm::Variable(var),
+            ) => *term == OldMachineTerm::var(var),
             _ => false,
         };
         // The written pattern and the value it describes, in either order.
@@ -9700,7 +9702,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             | ProgramValue::Int64(term)
             | ProgramValue::UInt64(term)
             | ProgramValue::Bool(term) => match term {
-                OldMachineTerm::Variable(variable) => Some(*variable),
+                OldMachineTerm::RetainedVariable(variable) => Some(*variable.variable()),
                 _ => None,
             },
             _ => None,
@@ -12849,7 +12851,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                                 ProgramValue::Int64(value.clone()),
                             )))
                         }
-                        OldMachineTerm::Variable(variable) => {
+                        OldMachineTerm::RetainedVariable(variable) => {
+                            let variable = variable.variable();
                             let Some(goal) = search_input.proposition_obligation() else {
                                 continue;
                             };

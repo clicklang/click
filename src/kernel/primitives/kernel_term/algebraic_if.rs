@@ -43,7 +43,7 @@ mod tests {
         let application = SharedPureApplication::intern(
             "algebraic_guard".into(),
             vec![PureFunctionArgument::Value(ProgramValue::Int32(
-                OldMachineTerm::Variable(Variable(999723)),
+                OldMachineTerm::var(Variable(999723)),
             ))],
         );
         let call = StoredConditionTerm::from_written_call(&application).kernel_operand();

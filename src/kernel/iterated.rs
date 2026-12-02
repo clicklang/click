@@ -511,7 +511,7 @@ fn every_guard(
     iterated: &IteratedMemory,
     assumptions: &PureFactContext,
 ) -> Result<Option<bool>, String> {
-    let index = OldMachineTerm::Variable(ITERATED_GUARD_INDEX);
+    let index = OldMachineTerm::var(ITERATED_GUARD_INDEX);
     let hypotheses = assumptions
         .clone()
         .assume_proposition(Proposition::condition_is(

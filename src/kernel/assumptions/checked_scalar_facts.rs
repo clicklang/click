@@ -138,7 +138,7 @@ impl ScalarOperandKey {
                 // cold/warm accounting; only compound operands avoid a walk.
                 if matches!(
                     term,
-                    OldMachineTerm::Variable(_) | OldMachineTerm::RetainedLiteral(_)
+                    OldMachineTerm::RetainedVariable(_) | OldMachineTerm::RetainedLiteral(_)
                 ) && let Some(root) =
                     crate::kernel::KernelTermImport::default().machine_arithmetic(ty, term)
                 {

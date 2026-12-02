@@ -79,7 +79,7 @@ fn collect_offset_load_variables_from_term(
 ) {
     match term {
         OldMachineTerm::SharedLeaf(_) | OldMachineTerm::PureApplicationCount(_) => {}
-        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {}
+        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {}
         OldMachineTerm::MemoryLoad(_, pointer, _) => {
             collect_offset_load_variables_from_offset(&pointer.offset.clone(), load_variables);
         }
@@ -157,7 +157,8 @@ fn assert_scaled_index_free_of_raw_loads(
     match term {
         OldMachineTerm::SharedLeaf(_) | OldMachineTerm::PureApplicationCount(_) => {}
         OldMachineTerm::RetainedLiteral(_) => {}
-        OldMachineTerm::Variable(variable) => {
+        OldMachineTerm::RetainedVariable(variable) => {
+            let variable = variable.variable();
             if crate::kernel::is_load_variable(variable) {
                 load_variables.insert(*variable);
             }
@@ -224,7 +225,7 @@ fn assert_load_variables_have_defining_facts(
     for load_variable in load_variables {
         let defined = facts.fact_iter().any(|fact| {
             crate::kernel::is_load_variable_defining_fact(&fact.proposition)
-                && matches!(&fact.proposition(), condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.written_machine_comparison(), Some((MachineIntegerType::Int32, CompareRelation::Equal, [left, _], _)) if (matches!(left, OldMachineTerm::Variable(variable) if variable == load_variable))))
+                && matches!(&fact.proposition(), condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.written_machine_comparison(), Some((MachineIntegerType::Int32, CompareRelation::Equal, [left, _], _)) if (left.written_variable() == Some(load_variable))))
         });
         assert!(
             defined,
@@ -381,7 +382,7 @@ fn canonical_term_is_idempotent_for_every_term_shape() {
         OldMachineTerm::constant(3),
         OldMachineTerm::int64_constant(3),
         OldMachineTerm::uint64_constant(3),
-        OldMachineTerm::Variable(Variable(30_001)),
+        OldMachineTerm::var(Variable(30_001)),
         machine_binary!(Int32, Add, load.clone(), u32_value.clone()),
         machine_binary!(Int32, Subtract, load.clone(), u32_value.clone()),
         machine_binary!(Int32, Multiply, load.clone(), u32_value.clone()),
@@ -1346,7 +1347,7 @@ fn a_store_through_a_wrapping_index_sum_is_placed_by_the_word_itself() {
     let wrapping = binary_node!(
         Int32,
         Add,
-        Box::new(OldMachineTerm::Variable(Variable(7_960_101))),
+        Box::new(OldMachineTerm::var(Variable(7_960_101))),
         Box::new(OldMachineTerm::constant(0x8000_0000)),
     );
     let (kept, _) = crate::kernel::reasoning::run_slots_kept_by_store(
@@ -1364,7 +1365,7 @@ fn a_store_through_a_wrapping_index_sum_is_placed_by_the_word_itself() {
     let neighbour = binary_node!(
         Int32,
         Add,
-        Box::new(OldMachineTerm::Variable(Variable(7_960_102))),
+        Box::new(OldMachineTerm::var(Variable(7_960_102))),
         Box::new(OldMachineTerm::constant(1)),
     );
     let (kept, _) = crate::kernel::reasoning::run_slots_kept_by_store(

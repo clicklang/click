@@ -935,9 +935,9 @@ theorem black_color_is_black(color: Color) {
 
     #[test]
     fn native_rewrite_operands_survive_integer_source_expansion() {
-        let used = OldMachineTerm::Variable(Variable(920_001));
-        let capacity = OldMachineTerm::Variable(Variable(920_002));
-        let slots = OldMachineTerm::Variable(Variable(920_003));
+        let used = OldMachineTerm::var(Variable(920_001));
+        let capacity = OldMachineTerm::var(Variable(920_002));
+        let slots = OldMachineTerm::var(Variable(920_003));
         let kernel = Proposition::condition_is(
             crate::surface::tests::raw_machine_comparison(
                 MachineIntegerType::Int32,

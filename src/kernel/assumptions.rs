@@ -299,11 +299,13 @@ fn terms_equal_with_load_atoms(
         (OldMachineTerm::MemoryLoad(_, _, _), OldMachineTerm::MemoryLoad(_, _, _)) => {
             loads_match(left, right)
         }
-        (OldMachineTerm::Variable(variable), load @ OldMachineTerm::MemoryLoad(..)) => {
+        (OldMachineTerm::RetainedVariable(variable), load @ OldMachineTerm::MemoryLoad(..)) => {
+            let variable = variable.variable();
             crate::kernel::registered_load_origin_term_for_variable(variable)
                 .is_some_and(|origin| loads_match(&origin, load))
         }
-        (load @ OldMachineTerm::MemoryLoad(..), OldMachineTerm::Variable(variable)) => {
+        (load @ OldMachineTerm::MemoryLoad(..), OldMachineTerm::RetainedVariable(variable)) => {
+            let variable = variable.variable();
             crate::kernel::registered_load_origin_term_for_variable(variable)
                 .is_some_and(|origin| loads_match(load, &origin))
         }
@@ -312,11 +314,13 @@ fn terms_equal_with_load_atoms(
         // crossed only in context. Compare through the first-seen origin
         // states, which are DAG-connected; the canonical placeholder form
         // is unsuited to frame checks.
-        (OldMachineTerm::Variable(a), OldMachineTerm::Variable(b))
-            if a != b
-                && crate::kernel::is_load_variable(a)
-                && crate::kernel::is_load_variable(b) =>
+        (OldMachineTerm::RetainedVariable(a), OldMachineTerm::RetainedVariable(b))
+            if a.variable() != b.variable()
+                && crate::kernel::is_load_variable(a.variable())
+                && crate::kernel::is_load_variable(b.variable()) =>
         {
+            let a = a.variable();
+            let b = b.variable();
             if loads_match(left, right) {
                 return true;
             }
@@ -371,7 +375,7 @@ fn terms_equal_with_load_atoms(
 fn operand_load_leaf(operand: crate::kernel::MachineOperandView<'_>) -> Option<OldMachineTerm> {
     use crate::kernel::MachineOperandView as V;
     if let Some(variable) = operand.variable() {
-        return Some(OldMachineTerm::Variable(*variable));
+        return Some(OldMachineTerm::var(*variable));
     }
     match operand {
         V::Shared(term) => term.machine_read_leaf().cloned(),
@@ -2764,7 +2768,9 @@ fn hash_memory_blind_bitvector<H: std::hash::Hasher>(term: &OldMachineTerm, hash
             }
         }
 
-        OldMachineTerm::Variable(variable) => std::hash::Hash::hash(variable, hasher),
+        OldMachineTerm::RetainedVariable(variable) => {
+            std::hash::Hash::hash(variable.variable(), hasher)
+        }
         OldMachineTerm::MemoryLoad(_, pointer, kind) => {
             std::hash::Hash::hash(kind, hasher);
             hash_memory_blind_pointer(pointer, hasher)
@@ -2978,7 +2984,7 @@ fn collect_bitvector_memory_load_keys(
 ) {
     match term {
         OldMachineTerm::SharedLeaf(_) => {}
-        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {}
+        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {}
         OldMachineTerm::MemoryLoad(_, pointer, kind) => {
             // Integer reads name fixed versions, just as the former reserved
             // variables did. This legacy load-time transport index is only
@@ -3367,7 +3373,7 @@ fn collect_bitvector_memory_loads_with_width(
             seen_integers,
         ),
 
-        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => Ok(()),
+        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => Ok(()),
         OldMachineTerm::MemoryLoad(..) => collect_memory_read_descriptor(
             MachineOperandView::Old(term),
             current_memory,
@@ -5507,18 +5513,19 @@ impl PureFactContext {
             let Some((
                 _,
                 [
-                    OldMachineTerm::Variable(variable),
+                    OldMachineTerm::RetainedVariable(variable),
                     OldMachineTerm::MemoryLoad(..),
                 ],
             )) = condition.written_machine_predicate_operands()
             else {
                 continue;
             };
-            let Some(kind) = crate::kernel::registered_load_kind_for_variable(variable) else {
+            let Some(kind) = crate::kernel::registered_load_kind_for_variable(variable.variable())
+            else {
                 continue;
             };
-            if let Some(definitions) = prior_typed_reads.get(variable) {
-                let name = OldMachineTerm::Variable(*variable);
+            if let Some(definitions) = prior_typed_reads.get(variable.variable()) {
+                let name = OldMachineTerm::var(*variable.variable());
                 for ((_, address), (pointer_value, point)) in definitions.iter() {
                     crate::instrumentation::record_deterministic_work(1);
                     let read = crate::kernel::KernelMemoryRead::at(point.clone(), address)
@@ -5535,7 +5542,12 @@ impl PureFactContext {
                     {
                         // The filed definition keeps the point it was read
                         // at.
-                        self.file_typed_pointer_read(*variable, point, address, pointer_value);
+                        self.file_typed_pointer_read(
+                            *variable.variable(),
+                            point,
+                            address,
+                            pointer_value,
+                        );
                     }
                 }
             }
@@ -10027,7 +10039,7 @@ impl PropositionDerivation {
                 equality,
                 body,
             } => {
-                let variable_term = OldMachineTerm::Variable(*variable);
+                let variable_term = OldMachineTerm::var(*variable);
                 let constant = signed_i64_bitvector_constant(*value);
                 let Ok(expected) =
                     crate::kernel::reasoning::substitute_machine_constant_in_pure_proposition(
@@ -12218,12 +12230,16 @@ fn generated_load_binding_matches_proposition(
     else {
         return true;
     };
-    let Some([OldMachineTerm::Variable(proposition_variable), right]) =
-        proposition.written_machine_equality()
+    let Some(
+        [
+            OldMachineTerm::RetainedVariable(proposition_variable),
+            right,
+        ],
+    ) = proposition.written_machine_equality()
     else {
         return false;
     };
-    if proposition_variable != variable {
+    if proposition_variable.variable() != variable {
         return false;
     }
     match right {
@@ -12232,7 +12248,8 @@ fn generated_load_binding_matches_proposition(
                 && proposition_pointer.as_ref() == pointer
                 && load == right
         }
-        OldMachineTerm::Variable(read) => {
+        OldMachineTerm::RetainedVariable(read) => {
+            let read = read.variable();
             // The source-level read uses its registered handle. Compare its
             // descriptor by indexed lookup, retaining exact epoch and width;
             // no equality facts can authorize this producer metadata.
@@ -12777,9 +12794,9 @@ fn aliased_overflow_operands(
     let holds = |memory: &SharedMemory, pointer: &Address, variable: &Variable| {
         matches!(
             memory.known_value(pointer),
-            Some(ProgramValue::Int32(OldMachineTerm::Variable(held))
-                | ProgramValue::Int64(OldMachineTerm::Variable(held))
-                | ProgramValue::UInt64(OldMachineTerm::Variable(held))) if held == *variable
+            Some(ProgramValue::Int32(OldMachineTerm::RetainedVariable(held))
+                | ProgramValue::Int64(OldMachineTerm::RetainedVariable(held))
+                | ProgramValue::UInt64(OldMachineTerm::RetainedVariable(held))) if *held.variable() == *variable
         )
     };
     if !same_cell
@@ -13586,7 +13603,7 @@ mod integer_observation_tests {
             binary_node!(
                 Int32,
                 Add,
-                Box::new(OldMachineTerm::Variable(Variable(812))),
+                Box::new(OldMachineTerm::var(Variable(812))),
                 Box::new(OldMachineTerm::constant(1)),
             ),
         )
@@ -15231,8 +15248,7 @@ mod shared_load_atom_comparison_tests {
                 let exports = KernelTermExport::machine_export_count();
                 let calls = std::cell::Cell::new(0);
                 let accept = |l: &OldMachineTerm, r: &OldMachineTerm| {
-                    if let (OldMachineTerm::Variable(left), OldMachineTerm::Variable(right)) =
-                        (l, r)
+                    if let (Some(left), Some(right)) = (l.written_variable(), r.written_variable())
                     {
                         assert_eq!((*left, *right), (a, b));
                         // This authority recognizes origin states only. The
@@ -15325,7 +15341,7 @@ mod shared_load_atom_comparison_tests {
             let ProgramValue::Int32(word) = observation.numeric_value() else {
                 unreachable!()
             };
-            if let OldMachineTerm::Variable(v) = word {
+            if let Some(v) = word.written_variable() {
                 *v
             } else {
                 crate::kernel::eval::load_variable_for_term(word)

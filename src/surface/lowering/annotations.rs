@@ -5670,9 +5670,9 @@ impl AnnotationLowerer<'_> {
             self.quantifier_producer,
         )?;
         let item_carrier = if wide {
-            ProgramValue::UInt64(OldMachineTerm::Variable(variable))
+            ProgramValue::UInt64(OldMachineTerm::var(variable))
         } else {
-            ProgramValue::Int32(OldMachineTerm::Variable(variable))
+            ProgramValue::Int32(OldMachineTerm::var(variable))
         };
         let item_value = SpecExpression::value(item_carrier.clone());
         let mut body_environment = environment.clone();
@@ -6726,7 +6726,7 @@ impl AnnotationLowerer<'_> {
                 } else {
                     (start, end, false)
                 };
-                let item_term = OldMachineTerm::Variable(item_variable);
+                let item_term = OldMachineTerm::var(item_variable);
                 body_environment.values.insert(
                     item.clone(),
                     SpecExpression::value(if unsigned64 {
@@ -11203,7 +11203,7 @@ mod integer_source_quantifier_tests {
             .with_block(heap_pointer.base.clone(), 4)
             .store(
                 heap_pointer,
-                ProgramValue::Int32(OldMachineTerm::Variable(unrelated_heap_variable)),
+                ProgramValue::Int32(OldMachineTerm::var(unrelated_heap_variable)),
             );
         let captured_array = SpecIntegerExpression::PureFunctionApplication {
             name: "captured_array_value".to_string(),
@@ -11259,7 +11259,7 @@ mod integer_source_quantifier_tests {
             crate::kernel::Variable::produced(crate::kernel::Producer::ProofQuantifier, 17),
         ] {
             let captured =
-                ProgramValue::UInt64(crate::kernel::OldMachineTerm::Variable(captured_variable));
+                ProgramValue::UInt64(crate::kernel::OldMachineTerm::var(captured_variable));
             for embedded in [false, true] {
                 let mut proposition = proposition.clone();
                 if embedded {
@@ -11305,7 +11305,7 @@ mod integer_source_quantifier_tests {
                 assert_eq!(
                     right,
                     SpecExpression::value(ProgramValue::UInt64(
-                        crate::kernel::OldMachineTerm::Variable(variable)
+                        crate::kernel::OldMachineTerm::var(variable)
                     ))
                 );
             }

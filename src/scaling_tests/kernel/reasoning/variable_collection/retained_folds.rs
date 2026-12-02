@@ -229,7 +229,7 @@ fn cached_integer_condition_variable_readers_reuse_the_produced_operands() {
         let _session = crate::kernel::VerificationSession::enter();
         let machine = IntegerTerm::from_machine(
             MachineIntegerType::UInt64,
-            OldMachineTerm::Variable(Variable(979101)),
+            OldMachineTerm::var(Variable(979101)),
         )
         .unwrap();
         let mut operand = KernelTerm::integer_operation(
@@ -294,13 +294,13 @@ fn minted_scalar_comparison_readers_reuse_selected_native_read_work() {
     use crate::kernel::{BooleanOperandView, CompareRelation, OldMachineTerm, StoredConditionTerm};
     for size in [16, 64, 256] {
         let _session = VerificationSession::enter();
-        let mut offset = OldMachineTerm::Variable(Variable(979200));
+        let mut offset = OldMachineTerm::var(Variable(979200));
         for n in 1..size {
             offset = OldMachineTerm::Binary {
                 format: MachineIntegerType::Int32,
                 op: MachineBinaryOp::Add,
                 left: Box::new(offset),
-                right: Box::new(OldMachineTerm::Variable(Variable(979200 + n))),
+                right: Box::new(OldMachineTerm::var(Variable(979200 + n))),
             };
         }
         let memory = crate::kernel::intern_memory(crate::kernel::SymbolicMemory::new());

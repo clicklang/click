@@ -675,7 +675,8 @@ impl OldMachineTerm {
     }
 
     pub fn var(var: Variable) -> Self {
-        Self::Variable(var)
+        let root = KernelTerm::variable(KernelType::Program(ProgramType::Int32), var);
+        Self::RetainedVariable(RetainedMachineVariable(root))
     }
 
     pub(crate) fn as_const(&self) -> Option<u32> {
@@ -691,7 +692,7 @@ impl OldMachineTerm {
 
             Self::FloatArithmetic(_) => None,
 
-            Self::Variable(_)
+            Self::RetainedVariable(_)
             | Self::MemoryLoad(_, _, _)
             | Self::IntegerAddress(_, _)
             | Self::IntegerToMachine { .. }
@@ -2573,7 +2574,7 @@ impl OldMachineTerm {
         // Atomic identities avoid comparing arbitrary operand trees on this
         // constructor's hot path. Compound operands can use the checked lemma
         // for a symbolic variable through ordinary substitution.
-        if let (Self::Variable(a), Self::Variable(b)) = (&left, &right)
+        if let (Self::RetainedVariable(a), Self::RetainedVariable(b)) = (&left, &right)
             && a == b
         {
             return Self::uint64_constant(0);
@@ -5804,7 +5805,8 @@ pub(crate) fn first_unavailable_connective_side<'a>(
 fn canonical_pointer_read(bits: &OldMachineTerm) -> Option<OldMachineTerm> {
     let read = match bits {
         OldMachineTerm::MemoryLoad(..) => crate::kernel::eval::canonical_scalar_read(bits),
-        OldMachineTerm::Variable(variable) => {
+        OldMachineTerm::RetainedVariable(variable) => {
+            let variable = variable.variable();
             crate::kernel::registered_load_term_for_variable(variable)?
         }
         _ => return None,
@@ -5877,11 +5879,7 @@ mod format_range_premise_tests {
             assert!(!at_least(lo as i64 + 1), "{source:?}");
         }
         // A 32-bit value's word has no narrower range to lend.
-        assert!(!holds(
-            GreaterEqual,
-            OldMachineTerm::Variable(Variable(9)),
-            -128
-        ));
+        assert!(!holds(GreaterEqual, OldMachineTerm::var(Variable(9)), -128));
     }
     #[test]
     fn shared_format_ranges_preserve_true_false_and_unknown_without_exports() {

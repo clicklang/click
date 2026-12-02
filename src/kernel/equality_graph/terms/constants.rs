@@ -30,7 +30,7 @@ impl TermClasses {
                 .variables
                 .get(&self.root(id))
                 .copied()
-                .map(OldMachineTerm::Variable),
+                .map(OldMachineTerm::var),
         }
     }
 

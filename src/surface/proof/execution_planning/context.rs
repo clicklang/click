@@ -902,7 +902,7 @@ fn has_explicit_existential_byte_range(proposition: &Proposition) -> bool {
     else {
         return false;
     };
-    let index = OldMachineTerm::Variable(**var);
+    let index = OldMachineTerm::var(**var);
     let mut work = vec![body.as_ref()];
     let mut visited = 0;
     while let Some(part) = work.pop() {
@@ -1361,7 +1361,7 @@ mod tests {
             raw_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &OldMachineTerm::Variable(Variable(1 << 40)),
+                &OldMachineTerm::var(Variable(1 << 40)),
                 &OldMachineTerm::constant(0),
             ),
             true,
@@ -1404,7 +1404,7 @@ mod tests {
         let application = SharedPureApplication::intern(
             "static_load_argument".into(),
             vec![PureFunctionArgument::Value(ProgramValue::Int32(
-                OldMachineTerm::Variable(variable),
+                OldMachineTerm::var(variable),
             ))],
         );
         let call = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
@@ -1475,7 +1475,7 @@ mod tests {
             raw_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &OldMachineTerm::Variable(dynamic_variable),
+                &OldMachineTerm::var(dynamic_variable),
                 &OldMachineTerm::constant(0),
             ),
             true,
@@ -1542,7 +1542,7 @@ mod tests {
 
         let successor_overflows = |variable| {
             crate::kernel::StoredConditionTerm::signed_add_overflows(
-                OldMachineTerm::Variable(variable),
+                OldMachineTerm::var(variable),
                 OldMachineTerm::constant(1),
             )
         };
@@ -1654,7 +1654,7 @@ mod tests {
             && let Proposition::MemoryLoadable { base, .. } = consequent.as_mut()
         {
             base.set_offset(AddressOffset::scaled_int32_node(
-                OldMachineTerm::Variable(Variable(1 << 40)),
+                OldMachineTerm::var(Variable(1 << 40)),
                 1,
             ));
         }

@@ -976,7 +976,7 @@ mod shared_operand_tests {
         use crate::kernel::{MachineBinaryOp, MachineIntegerConstant, Variable};
         let _session = crate::kernel::VerificationSession::enter();
         for source in super::super::FORMATS {
-            let mut words = vec![OldMachineTerm::Variable(Variable(982105))];
+            let mut words = vec![OldMachineTerm::var(Variable(982105))];
             if source.format().bits() < 128 {
                 for op in [
                     MachineBinaryOp::Add,
@@ -1004,7 +1004,7 @@ mod shared_operand_tests {
             if matches!(source.format().bits(), 32 | 64) {
                 words.push(OldMachineTerm::PureFunctionApplication {
                     name: "cast_opaque_word".to_string(),
-                    arguments: vec![OldMachineTerm::Variable(Variable(982105))],
+                    arguments: vec![OldMachineTerm::var(Variable(982105))],
                 });
                 words.push(OldMachineTerm::Cast {
                     spelling: MachineCastSpelling::Generic,
@@ -1018,7 +1018,7 @@ mod shared_operand_tests {
                     let original = IntegerTerm::from_machine(source, word.clone()).unwrap();
                     let mut candidates = vec![
                         word.clone(),
-                        OldMachineTerm::Variable(Variable(982106)),
+                        OldMachineTerm::var(Variable(982106)),
                         OldMachineTerm::machine_integer_cast(source, destination, word.clone()),
                         convert_term(source, destination, word.clone()),
                     ];
@@ -1049,7 +1049,7 @@ mod shared_operand_tests {
         };
         let _session = crate::kernel::VerificationSession::enter();
         for source in super::super::FORMATS {
-            let mut words = vec![OldMachineTerm::Variable(Variable(982104))];
+            let mut words = vec![OldMachineTerm::var(Variable(982104))];
             let (min, max) = source.format().bounds();
             for n in [0.into(), 1.into(), min, max] {
                 words.push(

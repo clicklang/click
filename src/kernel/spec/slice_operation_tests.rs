@@ -104,10 +104,15 @@ fn a_named_slice_rebuilds_from_its_components() {
                 .clone()
         )
     );
-    let ProgramValue::UInt64(OldMachineTerm::Variable(variable)) = &length else {
+    let ProgramValue::UInt64(variable) = &length else {
         panic!("a named slice's count is a variable: {length:?}");
     };
-    assert_eq!(variable.counted_slice(), Some(Variable(968_010)));
+    assert_eq!(
+        variable
+            .written_variable()
+            .and_then(Variable::counted_slice),
+        Some(Variable(968_010))
+    );
     let data = evaluated(&SpecExpression::SliceData(value(named.clone()))).unwrap();
     assert_eq!(
         evaluated(&SpecExpression::SliceFromRawParts {

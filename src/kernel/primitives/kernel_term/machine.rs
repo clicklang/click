@@ -79,8 +79,16 @@ impl KernelTerm {
             KernelTermNode::ThreadHandle(_) => {
                 Some(OldMachineTerm::SharedLeaf(SharedMachineLeaf(self.clone())))
             }
+            KernelTermNode::Variable(_) if self.is_machine_variable() => Some(
+                OldMachineTerm::RetainedVariable(RetainedMachineVariable(self.clone())),
+            ),
             _ => None,
         }
+    }
+
+    pub(crate) fn is_machine_variable(&self) -> bool {
+        matches!(self.node(), KernelTermNode::Variable(_))
+            && matches!(self.ty(), KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some())
     }
 
     /// The low bits of an arithmetic result at its written machine format.
@@ -854,7 +862,9 @@ impl KernelTermImport {
             return Some(leaf.root().with_machine_observation_type(result));
         }
         if matches!(term, Old::MemoryLoad(..))
-            || matches!(term, Old::Variable(v) if crate::kernel::registered_load_kind_for_variable(v).is_some())
+            || term.written_variable().is_some_and(|variable| {
+                crate::kernel::registered_load_kind_for_variable(variable).is_some()
+            })
         {
             return self.scalar_read(result, term);
         }
@@ -943,7 +953,7 @@ impl KernelTermImport {
                         .with_machine_observation_type(result),
                 );
             }
-            Old::Variable(value) => KernelTermNode::Variable(*value),
+            Old::RetainedVariable(variable) => KernelTermNode::Variable(*variable.variable()),
             _ => return None,
         };
         // Interning charges the one selected source node; no other bridge
@@ -1067,7 +1077,7 @@ impl KernelTermImport {
                     self.machine(result, else_term),
                 ],
             },
-            Old::Variable(variable) => Node::Variable(*variable),
+            Old::RetainedVariable(variable) => Node::Variable(*variable.variable()),
             Old::BoolCast { to, value } => Node::BoolCast {
                 destination: *to,
                 operand: self.stored_condition(value),
@@ -1251,7 +1261,10 @@ impl KernelTermExport {
             Node::ThreadHandle(_) | Node::MachineLiteral(_) => {
                 term.retained_machine_leaf().expect("typed leaf")
             }
-            Node::Variable(variable) => Old::Variable(*variable),
+            Node::Variable(_) if term.is_machine_variable() => {
+                term.retained_machine_leaf().expect("machine variable")
+            }
+            Node::Variable(variable) => Old::var(*variable),
             Node::MemoryLoad {
                 point,
                 address,
@@ -1449,7 +1462,7 @@ mod tests {
         ];
         for (spelling, source, destination) in casts {
             let constructor = |value| Old::legacy_cast(spelling, value);
-            let operand = Old::Variable(Variable(991103));
+            let operand = Old::var(Variable(991103));
             let value = PureFunctionArgument::Value(wrap_exact(
                 destination,
                 constructor(Box::new(operand.clone())),

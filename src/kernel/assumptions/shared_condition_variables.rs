@@ -61,7 +61,8 @@ impl Index {
                             shared = true;
                             root.clone()
                         }
-                        MachineOperandView::Old(OldMachineTerm::Variable(variable)) => {
+                        MachineOperandView::Old(OldMachineTerm::RetainedVariable(variable)) => {
+                            let variable = variable.variable();
                             KernelTerm::variable(
                                 KernelType::Program(value.ty().program_type()),
                                 *variable,

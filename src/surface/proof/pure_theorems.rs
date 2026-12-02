@@ -543,7 +543,7 @@ pub(super) fn pure_induction_hypothesis(
         substitute_int32_variable_in_proposition(
             proposition,
             *current_variable,
-            OldMachineTerm::Variable(variable),
+            OldMachineTerm::var(variable),
         )
     };
     let mut body = substitute(&opaque_goal);
@@ -907,10 +907,10 @@ fn pure_theorem_parameter_values_with_generic_pointers(
             let interface_type = parameter.click_type().interface_type()?;
             let value = match interface_type {
                 InterfaceType::Int128 => {
-                    ProgramValue::Int128(OldMachineTerm::Variable(Variable(index as u64)))
+                    ProgramValue::Int128(OldMachineTerm::var(Variable(index as u64)))
                 }
                 InterfaceType::UInt128 => {
-                    ProgramValue::UInt128(OldMachineTerm::Variable(Variable(index as u64)))
+                    ProgramValue::UInt128(OldMachineTerm::var(Variable(index as u64)))
                 }
                 InterfaceType::Parameter(name) => crate::kernel::symbolic_call_result(
                     ProgramType::Parameter(name),
@@ -936,7 +936,7 @@ fn pure_theorem_parameter_values_with_generic_pointers(
                     Address::new(
                         AddressBase::ExternalArgument,
                         scale_int32_offset(
-                            OldMachineTerm::Variable(Variable::produced(
+                            OldMachineTerm::var(Variable::produced(
                                 crate::kernel::Producer::PointerArgument,
                                 index as u64,
                             )),
@@ -946,47 +946,47 @@ fn pure_theorem_parameter_values_with_generic_pointers(
                     interface_type.to_kernel_type(),
                 ),
                 InterfaceType::Int8 => {
-                    ProgramValue::Int8(OldMachineTerm::Variable(Variable(index as u64)))
+                    ProgramValue::Int8(OldMachineTerm::var(Variable(index as u64)))
                 }
                 InterfaceType::Int16 => {
-                    ProgramValue::Int16(OldMachineTerm::Variable(Variable(index as u64)))
+                    ProgramValue::Int16(OldMachineTerm::var(Variable(index as u64)))
                 }
                 InterfaceType::Int32 => {
-                    ProgramValue::Int32(OldMachineTerm::Variable(Variable(index as u64)))
+                    ProgramValue::Int32(OldMachineTerm::var(Variable(index as u64)))
                 }
                 InterfaceType::UInt32 => {
-                    ProgramValue::UInt32(OldMachineTerm::Variable(Variable(index as u64)))
+                    ProgramValue::UInt32(OldMachineTerm::var(Variable(index as u64)))
                 }
                 InterfaceType::Char(crate::languages::c::syntax::PlainChar::Unsigned) => {
-                    ProgramValue::UInt8(OldMachineTerm::Variable(Variable(index as u64)))
+                    ProgramValue::UInt8(OldMachineTerm::var(Variable(index as u64)))
                 }
                 InterfaceType::Char(crate::languages::c::syntax::PlainChar::Signed) => {
-                    ProgramValue::Int8(OldMachineTerm::Variable(Variable(index as u64)))
+                    ProgramValue::Int8(OldMachineTerm::var(Variable(index as u64)))
                 }
                 InterfaceType::UInt8 => {
-                    ProgramValue::UInt8(OldMachineTerm::Variable(Variable(index as u64)))
+                    ProgramValue::UInt8(OldMachineTerm::var(Variable(index as u64)))
                 }
                 InterfaceType::UInt16 => {
-                    ProgramValue::UInt16(OldMachineTerm::Variable(Variable(index as u64)))
+                    ProgramValue::UInt16(OldMachineTerm::var(Variable(index as u64)))
                 }
                 InterfaceType::Int64(_) => {
-                    ProgramValue::Int64(OldMachineTerm::Variable(Variable(index as u64)))
+                    ProgramValue::Int64(OldMachineTerm::var(Variable(index as u64)))
                 }
                 InterfaceType::UInt64(_) => {
-                    ProgramValue::UInt64(OldMachineTerm::Variable(Variable(index as u64)))
+                    ProgramValue::UInt64(OldMachineTerm::var(Variable(index as u64)))
                 }
                 InterfaceType::Float32 => {
-                    ProgramValue::Float32(OldMachineTerm::Variable(Variable(index as u64)))
+                    ProgramValue::Float32(OldMachineTerm::var(Variable(index as u64)))
                 }
                 InterfaceType::Float64 => {
-                    ProgramValue::Float64(OldMachineTerm::Variable(Variable(index as u64)))
+                    ProgramValue::Float64(OldMachineTerm::var(Variable(index as u64)))
                 }
                 InterfaceType::Int8Pointer | InterfaceType::Int8Array(_) => {
                     ProgramValue::typed_pointer(
                         Address::new(
                             AddressBase::ExternalArgument,
                             scale_int32_offset(
-                                OldMachineTerm::Variable(Variable::produced(
+                                OldMachineTerm::var(Variable::produced(
                                     crate::kernel::Producer::PointerArgument,
                                     index as u64,
                                 )),
@@ -1001,7 +1001,7 @@ fn pure_theorem_parameter_values_with_generic_pointers(
                         Address::new(
                             AddressBase::ExternalArgument,
                             scale_int32_offset(
-                                OldMachineTerm::Variable(Variable::produced(
+                                OldMachineTerm::var(Variable::produced(
                                     crate::kernel::Producer::PointerArgument,
                                     index as u64,
                                 )),
@@ -1016,7 +1016,7 @@ fn pure_theorem_parameter_values_with_generic_pointers(
                         Address::new(
                             AddressBase::ExternalArgument,
                             scale_int32_offset(
-                                OldMachineTerm::Variable(Variable::produced(
+                                OldMachineTerm::var(Variable::produced(
                                     crate::kernel::Producer::PointerArgument,
                                     index as u64,
                                 )),
@@ -1031,7 +1031,7 @@ fn pure_theorem_parameter_values_with_generic_pointers(
                         Address::new(
                             AddressBase::ExternalArgument,
                             scale_int32_offset(
-                                OldMachineTerm::Variable(Variable::produced(
+                                OldMachineTerm::var(Variable::produced(
                                     crate::kernel::Producer::PointerArgument,
                                     index as u64,
                                 )),
@@ -1048,7 +1048,7 @@ fn pure_theorem_parameter_values_with_generic_pointers(
                     Address::new(
                         AddressBase::ExternalArgument,
                         scale_int32_offset(
-                            OldMachineTerm::Variable(Variable::produced(
+                            OldMachineTerm::var(Variable::produced(
                                 crate::kernel::Producer::PointerArgument,
                                 index as u64,
                             )),
@@ -1062,7 +1062,7 @@ fn pure_theorem_parameter_values_with_generic_pointers(
                         Address::new(
                             AddressBase::ExternalArgument,
                             scale_int32_offset(
-                                OldMachineTerm::Variable(Variable::produced(
+                                OldMachineTerm::var(Variable::produced(
                                     crate::kernel::Producer::PointerArgument,
                                     index as u64,
                                 )),
@@ -1077,7 +1077,7 @@ fn pure_theorem_parameter_values_with_generic_pointers(
                         Address::new(
                             AddressBase::ExternalArgument,
                             scale_int32_offset(
-                                OldMachineTerm::Variable(Variable::produced(
+                                OldMachineTerm::var(Variable::produced(
                                     crate::kernel::Producer::PointerArgument,
                                     index as u64,
                                 )),
@@ -1092,7 +1092,7 @@ fn pure_theorem_parameter_values_with_generic_pointers(
                         Address::new(
                             AddressBase::ExternalArgument,
                             scale_int32_offset(
-                                OldMachineTerm::Variable(Variable::produced(
+                                OldMachineTerm::var(Variable::produced(
                                     crate::kernel::Producer::PointerArgument,
                                     index as u64,
                                 )),
@@ -1107,7 +1107,7 @@ fn pure_theorem_parameter_values_with_generic_pointers(
                         Address::new(
                             AddressBase::ExternalArgument,
                             scale_int32_offset(
-                                OldMachineTerm::Variable(Variable::produced(
+                                OldMachineTerm::var(Variable::produced(
                                     crate::kernel::Producer::PointerArgument,
                                     index as u64,
                                 )),
@@ -1122,7 +1122,7 @@ fn pure_theorem_parameter_values_with_generic_pointers(
                         Address::new(
                             AddressBase::ExternalArgument,
                             scale_int32_offset(
-                                OldMachineTerm::Variable(Variable::produced(
+                                OldMachineTerm::var(Variable::produced(
                                     crate::kernel::Producer::PointerArgument,
                                     index as u64,
                                 )),
@@ -1137,7 +1137,7 @@ fn pure_theorem_parameter_values_with_generic_pointers(
                         Address::new(
                             AddressBase::ExternalArgument,
                             scale_int32_offset(
-                                OldMachineTerm::Variable(Variable::produced(
+                                OldMachineTerm::var(Variable::produced(
                                     crate::kernel::Producer::PointerArgument,
                                     index as u64,
                                 )),
@@ -1152,7 +1152,7 @@ fn pure_theorem_parameter_values_with_generic_pointers(
                         Address::new(
                             AddressBase::ExternalArgument,
                             scale_int32_offset(
-                                OldMachineTerm::Variable(Variable::produced(
+                                OldMachineTerm::var(Variable::produced(
                                     crate::kernel::Producer::PointerArgument,
                                     index as u64,
                                 )),
@@ -1172,7 +1172,7 @@ fn pure_theorem_parameter_values_with_generic_pointers(
                         Address::new(
                             AddressBase::ExternalArgument,
                             scale_int32_offset(
-                                OldMachineTerm::Variable(Variable::produced(
+                                OldMachineTerm::var(Variable::produced(
                                     crate::kernel::Producer::PointerArgument,
                                     index as u64,
                                 )),
@@ -1203,7 +1203,7 @@ fn pure_theorem_parameter_values_with_generic_pointers(
                         Address::new(
                             AddressBase::ExternalArgument,
                             scale_int32_offset(
-                                OldMachineTerm::Variable(Variable::produced(
+                                OldMachineTerm::var(Variable::produced(
                                     crate::kernel::Producer::PointerArgument,
                                     index as u64,
                                 )),
@@ -1221,7 +1221,7 @@ fn pure_theorem_parameter_values_with_generic_pointers(
                     Address::new(
                         AddressBase::ExternalArgument,
                         scale_int32_offset(
-                            OldMachineTerm::Variable(Variable::produced(
+                            OldMachineTerm::var(Variable::produced(
                                 crate::kernel::Producer::PointerArgument,
                                 index as u64,
                             )),
@@ -1510,7 +1510,9 @@ fn verify_theorem_ensure(
         .parameters()
         .iter()
         .map(|parameter| match context.values.get(parameter.name()) {
-            Some(ProgramValue::Int32(OldMachineTerm::Variable(variable))) => Some(*variable),
+            Some(ProgramValue::Int32(OldMachineTerm::RetainedVariable(variable))) => {
+                Some(*variable.variable())
+            }
             _ => None,
         })
         .collect::<Option<Vec<_>>>();
@@ -3322,7 +3324,7 @@ mod tests {
     fn axiom_comparison_states_each_order_as_less_than_or_less_equal() {
         use crate::kernel::{MachineOperandView, StoredConditionTerm};
         let _session = crate::kernel::VerificationSession::enter();
-        let word = |index| OldMachineTerm::Variable(crate::kernel::Variable(index));
+        let word = |index| OldMachineTerm::var(crate::kernel::Variable(index));
         let fact = |condition| Proposition::condition_is(condition, true);
         let signed_greater = StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,

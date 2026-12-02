@@ -542,7 +542,7 @@ fn observable_unary_import_preserves_arbitrary_count_and_current_custody() {
         .import_observable_contract_population(&description, 1)
         .unwrap();
     let count = entry.observe_symbolic(&description).unwrap();
-    assert!(matches!(count.entry_count, OldMachineTerm::Variable(_)));
+    assert!(count.entry_count.written_variable().is_some());
     assert_eq!(count.entry_owned_members, 1);
     assert_eq!(
         entry
@@ -1793,7 +1793,7 @@ fn checked_control_import_observes_only_its_exact_entry_population() {
         .observe_symbolic(&description)
         .unwrap()
         .entry_count;
-    assert!(matches!(arbitrary_count, OldMachineTerm::Variable(_)));
+    assert!(arbitrary_count.written_variable().is_some());
     assert_ne!(arbitrary_count, OldMachineTerm::constant(0));
     assert_eq!(
         arbitrary_count,
@@ -2749,7 +2749,7 @@ mod wildcard_scope_tests {
             .import_opaque_wildcard_population(&scope, &member)
             .unwrap();
         let total = imported.observe_symbolic(&scope).unwrap().entry_count;
-        assert!(matches!(total, OldMachineTerm::Variable(_)));
+        assert!(total.written_variable().is_some());
         assert!(imported.owns_imported_population_member(&member));
         assert!(!imported.owns_imported_population_member(&scope));
         assert_eq!(
@@ -2824,7 +2824,7 @@ mod wildcard_scope_tests {
             .import_opaque_wildcard_population(&scope, &member)
             .unwrap();
         let count = entry.observe_symbolic(&scope).unwrap();
-        assert!(matches!(count.entry_count, OldMachineTerm::Variable(_)));
+        assert!(count.entry_count.written_variable().is_some());
         assert_eq!(count.entry_owned_members, 1);
         let death = |events: &CreationEvents, candidate: &ResourceDescription| {
             events.checked_member_exchange(&AddressBase::ExternalArgument, candidate, false)
@@ -2885,7 +2885,7 @@ mod wildcard_scope_tests {
         // proof derives `0` from an empty total with the
         // `population_member_count_zero` law.
         let exact = entry.observe_exact_member(&member).unwrap().entry_count;
-        assert!(matches!(exact, OldMachineTerm::Variable(_)));
+        assert!(exact.written_variable().is_some());
         assert_ne!(exact, total);
         let child = entry.enter_call();
         let away = entry
@@ -3028,7 +3028,7 @@ mod wildcard_scope_tests {
             .import_opaque_wildcard_authority(&scope)
             .unwrap();
         let count = entry.observe_symbolic(&scope).unwrap();
-        assert!(matches!(count.entry_count, OldMachineTerm::Variable(_)));
+        assert!(count.entry_count.written_variable().is_some());
         assert_eq!(count.entry_owned_members, 0);
         assert!(!entry.owns_imported_population_member(&member));
         let bounded = PureFactContext::new().assume_condition_field(
@@ -3224,7 +3224,7 @@ mod wildcard_scope_tests {
             .unwrap();
         let exact = entry.observe_exact_member(&member).unwrap();
         let total = entry.observe_symbolic(&scope).unwrap();
-        assert!(matches!(exact.entry_count, OldMachineTerm::Variable(_)));
+        assert!(exact.entry_count.written_variable().is_some());
         assert_ne!(exact.entry_count, total.entry_count);
         assert_eq!(exact.entry_owned_members, 1);
         assert_eq!(exact.delta, 0);
@@ -3930,7 +3930,7 @@ fn check_named_authority_import(arity: Option<usize>) {
         );
         let exact_count = arity.map(|_| {
             let observed = entry.observe_exact_member(&exact).unwrap();
-            assert!(matches!(observed.entry_count, OldMachineTerm::Variable(_)));
+            assert!(observed.entry_count.written_variable().is_some());
             assert_eq!(observed.delta, 0);
             assert_eq!(observed.entry_owned_members, 0);
             assert_eq!(
@@ -3940,7 +3940,7 @@ fn check_named_authority_import(arity: Option<usize>) {
             observed.entry_count
         });
         let count = entry.observe_symbolic(&description).unwrap();
-        assert!(matches!(count.entry_count, OldMachineTerm::Variable(_)));
+        assert!(count.entry_count.written_variable().is_some());
         assert_eq!(count.entry_owned_members, 0);
         assert_eq!(count.delta, 0);
         assert!(!entry.owns_population_member(&description));
@@ -4152,7 +4152,7 @@ fn imported_named_exact_counts_refuse_unresolved_neighbor_effects() {
             "ticket".into(),
             vec![
                 anchor.clone().into(),
-                ProgramValue::Int32(OldMachineTerm::Variable(Variable(tag))).into(),
+                ProgramValue::Int32(OldMachineTerm::var(Variable(tag))).into(),
             ]
             .into(),
             schema.clone(),

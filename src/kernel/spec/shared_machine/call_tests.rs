@@ -14,7 +14,7 @@ fn call(format: MachineIntegerType, name: &str) -> KernelTerm {
     let application = SharedPureApplication::intern(
         name.into(),
         vec![PureFunctionArgument::Value(ProgramValue::Int32(
-            OldMachineTerm::Variable(Variable(995810)),
+            OldMachineTerm::var(Variable(995810)),
         ))],
     );
     KernelTermImport::default().machine_call(format, &application)

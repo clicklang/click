@@ -136,7 +136,7 @@ mod tests {
                         },
                         initial: IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
                             MachineIntegerType::Int32,
-                            OldMachineTerm::Variable(Variable(2)),
+                            OldMachineTerm::var(Variable(2)),
                         ))
                         .into(),
                         accumulator: Variable(4),
@@ -213,14 +213,14 @@ mod tests {
             arms: vec![AlgebraicBitvectorMatchArm {
                 variant: "Arm".into(),
                 bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
-                    OldMachineTerm::Variable(Variable(2)),
+                    OldMachineTerm::var(Variable(2)),
                 ))],
                 binding_names: Default::default(),
                 body: OldMachineTerm::Binary {
                     format: MachineIntegerType::Int32,
                     op: MachineBinaryOp::Add,
-                    left: Box::new(OldMachineTerm::Variable(Variable(2))),
-                    right: Box::new(OldMachineTerm::Variable(Variable(3))),
+                    left: Box::new(OldMachineTerm::var(Variable(2))),
+                    right: Box::new(OldMachineTerm::var(Variable(3))),
                 },
             }],
         };

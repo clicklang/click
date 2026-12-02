@@ -427,7 +427,7 @@ fn narrow_call_bounds_preserve_retained_argument_observation_identity() {
     let length = |name: &str| OldMachineTerm::ClickFunctionApplication {
         name: name.into(),
         arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt64(
-            OldMachineTerm::Variable(Variable(982811)),
+            OldMachineTerm::var(Variable(982811)),
         ))],
     };
     let subtract = |left, right| OldMachineTerm::Binary {

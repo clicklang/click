@@ -1233,8 +1233,8 @@ fn conditional_catch_has_a_continuing_call_outcome_and_a_terminal_one() {
         ExecutionState::new(),
         caller,
         vec![
-            ProgramExpression::value(bool_value(OldMachineTerm::Variable(Variable(80_001)))),
-            ProgramExpression::value(bool_value(OldMachineTerm::Variable(Variable(80_002)))),
+            ProgramExpression::value(bool_value(OldMachineTerm::var(Variable(80_001)))),
+            ProgramExpression::value(bool_value(OldMachineTerm::var(Variable(80_002)))),
         ],
         PureFactContext::new(),
         ExecutionEnvironment::new().with_function((helper).with_inline_body()),
@@ -2594,11 +2594,10 @@ fn a_post_join_allocation_never_reuses_a_join_abstracted_variable() {
     )
     .expect("the arms have one deterministic abstraction");
     let local_native_output_2533 = abstraction.state.locals().get_native("picked");
-    let Some(ProgramValue::Int32(OldMachineTerm::Variable(abstracted))) =
-        local_native_output_2533.as_deref()
-    else {
+    let Some(ProgramValue::Int32(word)) = local_native_output_2533.as_deref() else {
         panic!("a local the arms disagree on abstracts to one symbolic int32");
     };
+    let abstracted = word.written_variable().expect("written machine variable");
 
     // Keeping the arms' counter is exactly the bug: the first identity a
     // budget built from it hands out is the one the join just issued.
@@ -2750,11 +2749,10 @@ fn a_rebound_binder_field_never_reuses_a_havocked_local_variable() {
             &mut budget,
         )
         .expect("the execution's counter is nowhere near its ceiling");
-        let Some(ResourceFieldValue::Program(ProgramValue::Int32(OldMachineTerm::Variable(field)))) =
-            fields.get(0)
-        else {
+        let Some(ResourceFieldValue::Program(ProgramValue::Int32(word))) = fields.get(0) else {
             panic!("an int32 model field is one symbolic int32: {fields:?}");
         };
+        let field = word.written_variable().expect("written machine variable");
         assert_ne!(
             local, *field,
             "a re-bound binder's model field took the same kernel variable as a havocked local"

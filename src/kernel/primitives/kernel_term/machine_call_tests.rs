@@ -7,7 +7,7 @@ fn machine_call_roots_preserve_types_arguments_and_native_roundtrips() {
     let native = SharedPureApplication::intern(
         "f".into(),
         vec![PureFunctionArgument::Value(ProgramValue::UInt32(
-            OldMachineTerm::Variable(Variable(995800)),
+            OldMachineTerm::var(Variable(995800)),
         ))],
     );
     let retained = SharedPureApplication::intern(
@@ -174,7 +174,7 @@ fn common_call_numeric_identity_matches_native_without_changing_payloads() {
         let application = SharedPureApplication::intern(
             "numeric_call".into(),
             vec![PureFunctionArgument::Value(ProgramValue::UInt32(
-                OldMachineTerm::Variable(Variable(995820)),
+                OldMachineTerm::var(Variable(995820)),
             ))],
         );
         let root = KernelTermImport::default().machine_call(format, &application);
@@ -201,7 +201,7 @@ fn native_call_import_before_shared_production_keeps_argument_handles() {
         let argument = crate::kernel::binary_node!(
             Int32,
             Add,
-            Box::new(OldMachineTerm::Variable(Variable(995942))),
+            Box::new(OldMachineTerm::var(Variable(995942))),
             Box::new(OldMachineTerm::constant(1))
         );
         let application = SharedPureApplication::intern(

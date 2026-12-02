@@ -38,7 +38,7 @@ fn symbolic_stores_into_compact_arrays_scale_with_represented_cells() {
                 .store(beside.clone(), value.clone())
                 .store(after.clone(), value.clone())
                 .store(separate.clone(), value.clone());
-            let index = OldMachineTerm::Variable(Variable(925_002));
+            let index = OldMachineTerm::var(Variable(925_002));
             let assumptions = if bounded {
                 let range = |base: &Address, elements: u32| {
                     ResourceFact::own_memory(MemoryRange::new_with_element_width(
@@ -381,7 +381,7 @@ fn normalizing_64_bit_allocation_tokens_in_distinct_heap_blocks_is_linear() {
     for size in SIZES {
         let _session = crate::kernel::VerificationSession::enter();
         let resources = (0..size as u64).fold(ResourceContext::new(), |resources, identity| {
-            let count = OldMachineTerm::Variable(Variable((1 << 40) + identity));
+            let count = OldMachineTerm::var(Variable((1 << 40) + identity));
             resources.unchecked_with_fact(ResourceFact::own_heap_allocation(
                 heap_cell(identity, 0),
                 &wide_allocation_size(&count),
@@ -546,8 +546,8 @@ fn one_store_into_a_64_bit_heap_block_is_logarithmic_in_unrelated_64_bit_allocat
     let mut samples = Vec::new();
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let count = |identity: u64| OldMachineTerm::Variable(Variable((1 << 40) + identity));
-        let index = OldMachineTerm::Variable(Variable(1 << 41));
+        let count = |identity: u64| OldMachineTerm::var(Variable((1 << 40) + identity));
+        let index = OldMachineTerm::var(Variable(1 << 41));
         // The allocation's admission bound and the store's index bound.
         let assumptions = PureFactContext::new()
             .assume_condition_field(
@@ -638,11 +638,11 @@ fn one_field_store_into_a_64_bit_struct_array_block_is_logarithmic_in_unrelated_
     let mut samples = Vec::new();
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let count = |identity: u64| OldMachineTerm::Variable(Variable((1 << 40) + identity));
+        let count = |identity: u64| OldMachineTerm::var(Variable((1 << 40) + identity));
         let bytes = |identity: u64| {
             OldMachineTerm::uint64_multiply(count(identity), OldMachineTerm::uint64_constant(8))
         };
-        let index = OldMachineTerm::Variable(Variable(1 << 41));
+        let index = OldMachineTerm::var(Variable(1 << 41));
         let assumptions = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::uint64_less_equal(
@@ -958,7 +958,7 @@ fn owned_parameter_objects_and_a_region_store(
     let parameter = |id: u64| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(id)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
         )
     };
     let objects = (0..count)
@@ -966,8 +966,8 @@ fn owned_parameter_objects_and_a_region_store(
         .collect::<Vec<_>>();
     let region = parameter(97_900);
     let data = parameter(97_901);
-    let length = OldMachineTerm::Variable(Variable(97_902));
-    let index = OldMachineTerm::Variable(Variable(97_903));
+    let length = OldMachineTerm::var(Variable(97_902));
+    let index = OldMachineTerm::var(Variable(97_903));
     let field = |object: &Address| object.offset_by_elements(OldMachineTerm::constant(1), 4);
     let mut cells = objects.iter().map(field).collect::<Vec<_>>();
     cells.push(field(&region));
@@ -1110,7 +1110,7 @@ fn consecutive_reallocating_calls_cost_the_same_each() {
     let external = |variable: u64| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(variable)), 4),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(variable)), 4),
         )
     };
     let int32_range = |base: &Address, end: u32| {
@@ -1238,7 +1238,7 @@ fn retirement_admits_a_view_of_a_kept_owned_range() {
     let external = |variable: u64| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(variable)), 4),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(variable)), 4),
         )
     };
     let int32_range = |base: &Address, end: u32| {
@@ -1305,8 +1305,7 @@ fn retirement_admits_a_view_of_a_kept_owned_range() {
 /// accumulates about objects a query does not name.
 fn unrelated_condition_facts(count: usize) -> PureFactContext {
     (0..count as u64).fold(PureFactContext::new(), |facts, index| {
-        let variable =
-            |offset: u64| OldMachineTerm::Variable(Variable(96_000 + 3 * index + offset));
+        let variable = |offset: u64| OldMachineTerm::var(Variable(96_000 + 3 * index + offset));
         facts
             .assume_condition_field(
                 StoredConditionTerm::signed_less_equal(
@@ -1333,9 +1332,9 @@ fn unrelated_condition_facts(count: usize) -> PureFactContext {
 #[test]
 fn condition_fact_queries_ignore_unrelated_facts() {
     let (low, high, alias) = (
-        OldMachineTerm::Variable(Variable(95_001)),
-        OldMachineTerm::Variable(Variable(95_002)),
-        OldMachineTerm::Variable(Variable(95_003)),
+        OldMachineTerm::var(Variable(95_001)),
+        OldMachineTerm::var(Variable(95_002)),
+        OldMachineTerm::var(Variable(95_003)),
     );
     let symbolic = Address::new(
         AddressBase::Symbolic(Variable(95_004)),
@@ -1343,7 +1342,7 @@ fn condition_fact_queries_ignore_unrelated_facts() {
     );
     let argument = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(95_005)), 4),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(95_005)), 4),
     );
     let mut samples = Vec::new();
     for size in [8, 16, 32, 64] {
@@ -1430,7 +1429,7 @@ fn condition_fact_queries_ignore_unrelated_facts() {
 fn external_object(identity: u64) -> Address {
     Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(identity)), 4),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(identity)), 4),
     )
 }
 
@@ -1658,9 +1657,9 @@ fn a_call_kept_instance_range_is_placed_in_work_linear_in_its_body() {
         // `data[start..start + 1]`, spelled through the instance's field.
         let range = MemoryRange::new(
             external_object(DATA),
-            OldMachineTerm::Variable(Variable(START_FIELD)),
+            OldMachineTerm::var(Variable(START_FIELD)),
             OldMachineTerm::add(
-                OldMachineTerm::Variable(Variable(START_FIELD)),
+                OldMachineTerm::var(Variable(START_FIELD)),
                 OldMachineTerm::constant(1),
             ),
         );
@@ -1670,8 +1669,8 @@ fn a_call_kept_instance_range_is_placed_in_work_linear_in_its_body() {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::Variable(Variable(START_LOAD)),
-                    &OldMachineTerm::Variable(Variable(START_FIELD)),
+                    &OldMachineTerm::var(Variable(START_LOAD)),
+                    &OldMachineTerm::var(Variable(START_FIELD)),
                 ],
             ),
             true,
@@ -1680,7 +1679,7 @@ fn a_call_kept_instance_range_is_placed_in_work_linear_in_its_body() {
             (
                 StoredConditionTerm::signed_less_equal(
                     OldMachineTerm::constant(0),
-                    OldMachineTerm::Variable(Variable(REGION + 1 + index as u64)),
+                    OldMachineTerm::var(Variable(REGION + 1 + index as u64)),
                 ),
                 true,
             )
@@ -1692,7 +1691,7 @@ fn a_call_kept_instance_range_is_placed_in_work_linear_in_its_body() {
             None,
         );
         let assumptions = PureFactContext::new();
-        let cell = data(OldMachineTerm::Variable(Variable(START_LOAD)));
+        let cell = data(OldMachineTerm::var(Variable(START_LOAD)));
         let (held, work) = crate::instrumentation::measure_deterministic_work(|| {
             kept.holds_access(&cell, 4, &assumptions)
         });
@@ -1721,8 +1720,8 @@ fn symbolic_range_membership_ignores_unrelated_index_bounds() {
     for size in [16, 32, 64, 128] {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::symbolic(Variable(94_100));
-        let index = OldMachineTerm::Variable(Variable(94_101));
-        let end = OldMachineTerm::Variable(Variable(94_102));
+        let index = OldMachineTerm::var(Variable(94_101));
+        let end = OldMachineTerm::var(Variable(94_102));
         let range = memory_range(base.clone(), 0, end.clone());
         let pointer = base.offset_by_int32_elements(index.clone());
         let mut facts = PureFactContext::new()
@@ -1743,7 +1742,7 @@ fn symbolic_range_membership_ignores_unrelated_index_bounds() {
                 true,
             );
         for i in 0..size {
-            let unrelated = OldMachineTerm::Variable(Variable(95_000 + i));
+            let unrelated = OldMachineTerm::var(Variable(95_000 + i));
             facts = facts
                 .assume_condition_field(
                     StoredConditionTerm::signed_less_equal(0.into(), unrelated.clone()),
@@ -1762,9 +1761,7 @@ fn symbolic_range_membership_ignores_unrelated_index_bounds() {
             };
             (
                 contains(&pointer),
-                contains(
-                    &base.offset_by_int32_elements(OldMachineTerm::Variable(Variable(99_999))),
-                ),
+                contains(&base.offset_by_int32_elements(OldMachineTerm::var(Variable(99_999)))),
             )
         });
         assert_eq!(verdicts, (true, false));
@@ -1789,8 +1786,8 @@ fn wide_range_membership_ignores_unrelated_index_bounds() {
     for size in [64, 128, 256, 512] {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::symbolic(Variable(96_100));
-        let index = OldMachineTerm::Variable(Variable(96_101));
-        let end = OldMachineTerm::Variable(Variable(96_102));
+        let index = OldMachineTerm::var(Variable(96_101));
+        let end = OldMachineTerm::var(Variable(96_102));
         let range = MemoryRange::new_wide(
             base.clone(),
             OldMachineTerm::uint64_constant(0),
@@ -1811,7 +1808,7 @@ fn wide_range_membership_ignores_unrelated_index_bounds() {
                 true,
             );
         for i in 0..size {
-            let unrelated = OldMachineTerm::Variable(Variable(97_000 + i));
+            let unrelated = OldMachineTerm::var(Variable(97_000 + i));
             facts = facts.assume_condition_field(
                 StoredConditionTerm::uint64_less_than(unrelated, end.clone()),
                 true,
@@ -1825,7 +1822,7 @@ fn wide_range_membership_ignores_unrelated_index_bounds() {
             };
             (
                 contains(&at(index.clone())),
-                contains(&at(OldMachineTerm::Variable(Variable(99_998)))),
+                contains(&at(OldMachineTerm::var(Variable(99_998)))),
             )
         });
         assert_eq!(verdicts, (true, false));
@@ -1951,7 +1948,7 @@ fn extending_a_cloned_context_leaves_the_original_propositions() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn wide_order_walk_ignores_uint64_bounds_of_other_indices() {
-    let variable = |id: u64| OldMachineTerm::Variable(Variable(97_600 + id));
+    let variable = |id: u64| OldMachineTerm::var(Variable(97_600 + id));
     let (x, n) = (variable(0), variable(1));
     let four = OldMachineTerm::uint64_constant(4);
     let bounded = |facts: PureFactContext, index: &OldMachineTerm| {
@@ -1992,7 +1989,7 @@ fn wide_order_walk_ignores_uint64_bounds_of_other_indices() {
 /// covering query is one lookup whatever the array's size.
 #[test]
 fn an_unplaced_store_records_a_local_array_as_one_run() {
-    let index = OldMachineTerm::Variable(Variable(7_001));
+    let index = OldMachineTerm::var(Variable(7_001));
     let mut samples = Vec::new();
     for size in SIZES {
         let _session = crate::kernel::VerificationSession::enter();
@@ -2051,8 +2048,8 @@ fn wide_shifted_suffix_coverage_ignores_unrelated_bounds() {
     for size in [0, 64, 128, 512] {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::symbolic(Variable(983_300));
-        let n = OldMachineTerm::Variable(Variable(983_301));
-        let count = OldMachineTerm::Variable(Variable(983_302));
+        let n = OldMachineTerm::var(Variable(983_301));
+        let count = OldMachineTerm::var(Variable(983_302));
         let available = MemoryRange::new_wide(
             base.clone(),
             OldMachineTerm::uint64_constant(0),
@@ -2091,7 +2088,7 @@ fn wide_shifted_suffix_coverage_ignores_unrelated_bounds() {
         for i in 0..size {
             facts = facts.assume_condition_field(
                 StoredConditionTerm::uint64_less_equal(
-                    OldMachineTerm::Variable(Variable(984_000 + i)),
+                    OldMachineTerm::var(Variable(984_000 + i)),
                     n.clone(),
                 ),
                 true,
@@ -2148,7 +2145,7 @@ fn wide_range_observer_transport_ignores_unrelated_equalities() {
                 scaling_cell("global:beside-wide-observer", 0),
                 ProgramValue::UInt64(OldMachineTerm::uint64_constant(9)),
             ));
-            let observer = OldMachineTerm::Variable(Variable(985_002));
+            let observer = OldMachineTerm::var(Variable(985_002));
             let mut facts = PureFactContext::new().assume_condition_field(
                 StoredConditionTerm::uint64_equal(observer.clone(), before),
                 true,
@@ -2160,7 +2157,7 @@ fn wide_range_observer_transport_ignores_unrelated_equalities() {
             if same_value_class {
                 facts = facts.assume_condition_field(
                     StoredConditionTerm::uint64_equal(
-                        OldMachineTerm::Variable(Variable(985_003)),
+                        OldMachineTerm::var(Variable(985_003)),
                         OldMachineTerm::uint64_constant(3),
                     ),
                     true,
@@ -2169,7 +2166,7 @@ fn wide_range_observer_transport_ignores_unrelated_equalities() {
             for index in 0..size {
                 facts = facts.assume_condition_field(
                     StoredConditionTerm::uint64_equal(
-                        OldMachineTerm::Variable(Variable(986_000 + index)),
+                        OldMachineTerm::var(Variable(986_000 + index)),
                         OldMachineTerm::uint64_constant(if same_value_class {
                             3
                         } else {
@@ -2259,7 +2256,7 @@ fn sequential_owned_parameter_stores_ignore_earlier_cached_fields() {
                     Address::new(
                         AddressBase::ExternalArgument,
                         AddressOffset::scale_int32(
-                            OldMachineTerm::Variable(Variable(980_000 + index as u64)),
+                            OldMachineTerm::var(Variable(980_000 + index as u64)),
                             4,
                         ),
                     )
@@ -2367,7 +2364,7 @@ fn a_symbolic_store_skips_locals_whose_address_is_never_taken() {
 /// their recorded-equality classes, whatever the number of unrelated facts.
 #[test]
 fn open_sided_condition_queries_read_only_their_variables_facts() {
-    let variable = |id: u64| OldMachineTerm::Variable(Variable(96_000 + id));
+    let variable = |id: u64| OldMachineTerm::var(Variable(96_000 + id));
     let successor = |term: OldMachineTerm| OldMachineTerm::add(term, OldMachineTerm::constant(1));
     let (a, x, y) = (variable(0), variable(1), variable(2));
     let mut samples = Vec::new();
@@ -2417,7 +2414,7 @@ fn direct_literal_checks_do_not_walk_related_equality_classes() {
         let mut samples = Vec::new();
         for size in [8u64, 32, 128] {
             let _session = crate::kernel::VerificationSession::enter();
-            let var = |i| OldMachineTerm::Variable(Variable(990_000 + i));
+            let var = |i| OldMachineTerm::var(Variable(990_000 + i));
             let mut facts = PureFactContext::new();
             for i in 1..=size {
                 let (a, b) = match shape {
@@ -2560,7 +2557,7 @@ fn store_preservation_ignores_unrelated_owned_members() {
 
 #[test]
 fn store_distinctness_does_not_search_same_block_range_candidates() {
-    let index = |i| OldMachineTerm::Variable(Variable(998_000 + i));
+    let index = |i| OldMachineTerm::var(Variable(998_000 + i));
     let pointer = |i| {
         Address::new(
             AddressBase::ExternalArgument,
@@ -2639,7 +2636,7 @@ fn wide_store_index_lookup_ignores_unrelated_facts_and_same_array_cells() {
         } else {
             MachineIntegerType::Int64
         };
-        let index = |i: u64| OldMachineTerm::Variable(Variable(999_100 + i));
+        let index = |i: u64| OldMachineTerm::var(Variable(999_100 + i));
         let pointer = |i: u64| {
             Address::new(
                 AddressBase::ExternalArgument,
@@ -2869,7 +2866,7 @@ fn store_byte_gap_bounds_recorded_order_walks() {
         let mut samples = Vec::new();
         for size in [4u64, 16, 64] {
             let _session = crate::kernel::VerificationSession::enter();
-            let index = |i| OldMachineTerm::Variable(Variable(999_800 + i));
+            let index = |i| OldMachineTerm::var(Variable(999_800 + i));
             let pointer = |i| {
                 Address::new(
                     AddressBase::ExternalArgument,
@@ -3364,7 +3361,7 @@ fn symbolic_store_into_loaded_run_bounds_logical_slot_work() {
                 .with_block(base.base.clone(), count * 4)
                 .with_seeded_cells(base.clone(), 4, ProgramType::Int32, 0, count, source);
             assert_eq!(memory.cells.runs_in_block(&base.base).count(), 1);
-            let index = OldMachineTerm::Variable(Variable(999_900));
+            let index = OldMachineTerm::var(Variable(999_900));
             let facts = if bounded {
                 PureFactContext::new()
                     .assume_condition_field(

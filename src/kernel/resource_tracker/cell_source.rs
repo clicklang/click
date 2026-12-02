@@ -295,13 +295,13 @@ pub(in crate::kernel) fn unsigned_index_in_range(
     let index = value.clone();
     let end_term = OldMachineTerm::uint64_constant(end as u64);
     let last = OldMachineTerm::uint64_constant((end - 1) as u64);
-    let atom = index.operand_view().literal().or_else(|| {
-        index
-            .operand_view()
-            .variable()
-            .copied()
-            .map(OldMachineTerm::Variable)
-    });
+    let written_atom = matches!(
+        index.operand_view().written_leaf(),
+        Some(
+            crate::kernel::WrittenMachineLeaf::Literal(..)
+                | crate::kernel::WrittenMachineLeaf::Variable(_)
+        )
+    );
     let guard_index = index.clone();
     let guards = [
         (CompareRelation::LessThan, end_term.clone(), false),
@@ -311,15 +311,12 @@ pub(in crate::kernel) fn unsigned_index_in_range(
     ]
     .into_iter()
     .map(move |(relation, bound, reverse)| {
-        let index = atom
-            .as_ref()
-            .map(MachineOperandView::Old)
-            .unwrap_or_else(|| guard_index.operand_view());
+        let index = guard_index.operand_view();
         let mut operands = [index, MachineOperandView::Old(&bound)];
         if reverse {
             operands.swap(0, 1);
         }
-        if atom.is_some() {
+        if written_atom {
             return StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::UInt64,
                 relation,
@@ -2034,8 +2031,8 @@ mod wide_range_reader_tests {
         let signed_index = binary_node!(
             Int32,
             Add,
-            Box::new(OldMachineTerm::Variable(Variable(984_301))),
-            Box::new(OldMachineTerm::Variable(Variable(984_302))),
+            Box::new(OldMachineTerm::var(Variable(984_301))),
+            Box::new(OldMachineTerm::var(Variable(984_302))),
         );
         let signed_access = base.offset_by_elements(signed_index, 4);
         assert!(PointerInRangeEvidence::for_pointer(&signed_access, &wide, &facts).is_none());

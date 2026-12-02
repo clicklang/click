@@ -345,7 +345,7 @@ mod tests {
                 if destination.format().contains(source.format()) {
                     assert!(
                         narrowed_cast_identity(
-                            &OldMachineTerm::Variable(Variable(1)),
+                            &OldMachineTerm::var(Variable(1)),
                             source,
                             destination
                         )

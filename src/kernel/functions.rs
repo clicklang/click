@@ -15257,7 +15257,7 @@ fn resource_body_fact_is_established(
         );
         let endpoints = [left.clone(), right.clone()]
             .into_iter()
-            .chain(variables.into_iter().map(OldMachineTerm::Variable));
+            .chain(variables.into_iter().map(OldMachineTerm::var));
         for endpoint in endpoints {
             for (alias, evidence) in established
                 .exact_uint64_equalities(crate::kernel::MachineOperandView::Old(&endpoint))

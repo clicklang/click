@@ -757,7 +757,7 @@ pub enum MachineIntegerType {
 
 impl MachineIntegerType {
     pub fn symbolic_value(self, variable: Variable) -> ProgramValue {
-        let term = OldMachineTerm::Variable(variable);
+        let term = OldMachineTerm::var(variable);
         match self {
             Self::Int8 => ProgramValue::Int8(term),
             Self::Int16 => ProgramValue::Int16(term),
@@ -3917,10 +3917,10 @@ mod tests {
             "counted".to_string(),
             vec![
                 crate::kernel::PureFunctionArgument::Value(ProgramValue::Int32(
-                    OldMachineTerm::Variable(start),
+                    OldMachineTerm::var(start),
                 )),
                 crate::kernel::PureFunctionArgument::Value(ProgramValue::Int32(
-                    OldMachineTerm::Variable(end),
+                    OldMachineTerm::var(end),
                 )),
             ],
         ));
@@ -4058,7 +4058,10 @@ mod tests {
                 literal_word if let Some(value) = &literal_word.written_word32_bits() => {
                     constant_u32(*value) as i32 as i64
                 }
-                OldMachineTerm::Variable(variable) => bits[variable],
+                OldMachineTerm::RetainedVariable(variable) => {
+                    let variable = variable.variable();
+                    bits[variable]
+                }
                 binary_term!(Int32, Add, left, right) => {
                     eval_bits(left, bits) + eval_bits(right, bits)
                 }

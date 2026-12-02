@@ -1735,7 +1735,7 @@ fn collect_memory_load_work_with<'a>(
                     crate::kernel::unary_machine_term!(value) => {
                         work.push(MemoryLoadFootprintWork::Term(value, depth + 1));
                     }
-                    OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {}
+                    OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {}
                     // These forms can hide load-bearing children behind a
                     // separate semantic object. Until checked read evidence
                     // is exposed for that object, invalidate conservatively.

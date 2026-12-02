@@ -34,8 +34,8 @@ fn specification_subtraction_widens_coordinates_and_retains_pointer_provenance()
     assert_eq!(
         paths[0].value.clone().into_native(),
         ProgramValue::Int64(OldMachineTerm::int64_subtract(
-            OldMachineTerm::int64_from_32(OldMachineTerm::Variable(Variable(32_001))),
-            OldMachineTerm::int64_from_32(OldMachineTerm::Variable(Variable(32_000))),
+            OldMachineTerm::int64_from_32(OldMachineTerm::var(Variable(32_001))),
+            OldMachineTerm::int64_from_32(OldMachineTerm::var(Variable(32_000))),
         ))
     );
     assert!(paths[0].facts.contains(&ExecutionPureFact::condition(

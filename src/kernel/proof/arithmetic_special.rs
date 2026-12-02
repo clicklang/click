@@ -136,7 +136,7 @@ fn bitvector_payload(root: &OldMachineTerm) -> Option<usize> {
             return None;
         }
         match term {
-            OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {}
+            OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {}
             // Integer operands are already interned by shallow identity.
             OldMachineTerm::IntegerToMachine { .. } => {}
             OldMachineTerm::FloatArithmetic(operation) => {
@@ -463,7 +463,9 @@ fn legacy_bitvector_equal_after_payload_check(
                     return false;
                 }
             }
-            (OldMachineTerm::Variable(left), OldMachineTerm::Variable(right)) => {
+            (OldMachineTerm::RetainedVariable(left), OldMachineTerm::RetainedVariable(right)) => {
+                let left = left.variable();
+                let right = right.variable();
                 if left != right {
                     return false;
                 }
@@ -2048,7 +2050,7 @@ fn bounded_term_hashes(roots: &[&OldMachineTerm]) -> Option<HashMap<usize, u64>>
                 {
                     constant_u64(*value).hash(&mut hasher)
                 }
-                OldMachineTerm::Variable(value) => value.hash(&mut hasher),
+                OldMachineTerm::RetainedVariable(value) => value.variable().hash(&mut hasher),
                 OldMachineTerm::MemoryLoad(memory, pointer, kind) => {
                     memory.shared_memory().arena_id().hash(&mut hasher);
                     kind.hash(&mut hasher);
@@ -3683,8 +3685,8 @@ fn signed_product_guard_requirements(
     if needs_quotient_guard {
         // This rule covers scalar variables, so building the native
         // quotient key never exports a potentially large operand DAG.
-        let x = OldMachineTerm::Variable(*x.operand_view().variable()?);
-        let y = OldMachineTerm::Variable(*y.operand_view().variable()?);
+        let x = OldMachineTerm::var(*x.operand_view().variable()?);
+        let y = OldMachineTerm::var(*y.operand_view().variable()?);
         let numerator = match width {
             MachineIntegerType::Int32 => OldMachineTerm::constant(endpoint as u32),
             _ => OldMachineTerm::int64_constant(endpoint),
@@ -5173,7 +5175,7 @@ mod tests {
                 format,
                 &OldMachineTerm::PureFunctionApplication {
                     name: "finite_float_operand".into(),
-                    arguments: vec![OldMachineTerm::Variable(Variable(895019))],
+                    arguments: vec![OldMachineTerm::var(Variable(895019))],
                 },
             );
             let other =
@@ -5786,7 +5788,7 @@ mod unsigned_widening_tests {
             &widened,
             &OldMachineTerm::legacy_cast(
                 MachineCastSpelling::UInt64From32,
-                Box::new(OldMachineTerm::Variable(Variable(994_102)))
+                Box::new(OldMachineTerm::var(Variable(994_102)))
             )
         ));
         assert!(!bitvector_equal(

@@ -216,7 +216,8 @@ impl PureFactContext {
         // This resolver also handles 8-bit, 16-bit, and 64-bit loads. Only a
         // four-byte integer read may use the int32 graph for its value.
         let is_four_byte_load = |load: &OldMachineTerm| match load {
-            OldMachineTerm::Variable(variable) => {
+            OldMachineTerm::RetainedVariable(variable) => {
+                let variable = variable.variable();
                 crate::kernel::registered_load_kind_for_variable(variable)
                     .is_some_and(LoadKind::is_word32)
             }

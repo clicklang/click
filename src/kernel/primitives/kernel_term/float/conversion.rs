@@ -186,14 +186,14 @@ mod tests {
             ] {
                 let literals = match source {
                     KernelFloatType::Float32 => vec![
-                        OldMachineTerm::Variable(Variable(999970)),
+                        OldMachineTerm::var(Variable(999970)),
                         OldMachineTerm::constant(0x3fc00000),
                         OldMachineTerm::constant(0x80000000),
                         OldMachineTerm::constant(0x7f800000),
                         OldMachineTerm::constant(0x7fc00001),
                     ],
                     KernelFloatType::Float64 => vec![
-                        OldMachineTerm::Variable(Variable(999970)),
+                        OldMachineTerm::var(Variable(999970)),
                         OldMachineTerm::uint64_constant(0x3ff8000000000000),
                         OldMachineTerm::uint64_constant(0x8000000000000000),
                         OldMachineTerm::uint64_constant(0x7ff0000000000000),
@@ -236,7 +236,7 @@ mod tests {
         ] {
             let native = OldMachineTerm::PureFunctionApplication {
                 name: name.into(),
-                arguments: vec![OldMachineTerm::Variable(Variable(999971))],
+                arguments: vec![OldMachineTerm::var(Variable(999971))],
             };
             let root = KernelTermImport::default().machine(target, &native);
             assert!(matches!(root.node(), KernelTermNode::ImportedScalar(_)));
@@ -265,7 +265,7 @@ mod tests {
                 }
                 let native = OldMachineTerm::PureFunctionApplication {
                     name: float_conversion_name(source, target),
-                    arguments: vec![OldMachineTerm::Variable(Variable(999960))],
+                    arguments: vec![OldMachineTerm::var(Variable(999960))],
                 };
                 let root = KernelTermImport::default().float(target, &native);
                 let count = KernelTermExport::machine_export_count();

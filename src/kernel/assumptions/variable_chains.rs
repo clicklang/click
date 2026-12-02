@@ -240,13 +240,13 @@ impl PureFactContext {
                 })
         };
         if let Some(span) = upper_span {
-            let first = OldMachineTerm::Variable(*span.members.front()?);
+            let first = OldMachineTerm::var(*span.members.front()?);
             if upper.variable() != V::Old(&first).variable() && direct(lower, V::Old(&first)) {
                 return Some(true);
             }
         }
         if let Some(span) = lower_span {
-            let last = OldMachineTerm::Variable(*span.members.back()?);
+            let last = OldMachineTerm::var(*span.members.back()?);
             if lower.variable() != V::Old(&last).variable() && direct(V::Old(&last), upper) {
                 return Some(true);
             }

@@ -123,8 +123,9 @@ impl PureFactContext {
         value: bool,
     ) -> bool {
         let scalar_atom = |term: &OldMachineTerm| match term {
-            literal_word if literal_word.written_word32_bits().is_some() => true,
-            OldMachineTerm::Variable(variable) => {
+            literal_word if let Some(_) = literal_word.written_word32_bits() => true,
+            OldMachineTerm::RetainedVariable(variable) => {
+                let variable = variable.variable();
                 crate::kernel::eval::registered_load_for_variable(variable).is_none()
             }
             _ => false,

@@ -511,7 +511,7 @@ mod tests {
             bounds.width(),
             &KernelTerm::retained_machine_operand(
                 MachineIntegerType::Int32,
-                MachineOperandView::Old(&OldMachineTerm::Variable(Variable(1000005))),
+                MachineOperandView::Old(&OldMachineTerm::var(Variable(1000005))),
             )
         );
         let qualifiers = shared.node().qualifiers.as_ref().unwrap();

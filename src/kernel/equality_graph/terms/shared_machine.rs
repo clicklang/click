@@ -495,7 +495,7 @@ impl TermClasses {
                     term.machine_conversion_leaf().expect("conversion leaf"),
                     width,
                 ),
-                N::Variable(variable) => self.intern_typed_machine(&T::Variable(*variable), width),
+                N::Variable(variable) => self.intern_typed_machine(&T::var(*variable), width),
                 N::MachineLiteral(_) => {
                     crate::instrumentation::record_deterministic_work(1);
                     self.intern_typed_machine(
@@ -576,7 +576,7 @@ mod tests {
                     "c_float32_to_{}",
                     crate::kernel::program_type_spelling(format.program_type())
                 ),
-                T::Variable(Variable(999974)),
+                T::var(Variable(999974)),
             );
             let root = KernelTerm::numeric_float_convert(
                 format.program_type(),
@@ -649,8 +649,8 @@ mod tests {
             assert!(root.cached_condition_output().is_none());
             shared
         };
-        let x = T::Variable(Variable(995851));
-        let y = T::Variable(Variable(995852));
+        let x = T::var(Variable(995851));
+        let y = T::var(Variable(995852));
         let left = register(&x);
         let right = register(&y);
         assert_ne!(classes.root(left), classes.root(right));
@@ -686,9 +686,9 @@ mod tests {
         for format in crate::kernel::machine_integer::FORMATS {
             let application = SharedPureApplication::intern(
                 "registered_call".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Int32(
-                    T::Variable(Variable(995850)),
-                ))],
+                vec![PureFunctionArgument::Value(ProgramValue::Int32(T::var(
+                    Variable(995850),
+                )))],
             );
             let root = KernelTermImport::default().machine_call(format, &application);
             let native = T::ClickFunctionApplication {
@@ -718,8 +718,8 @@ mod tests {
                 R::GreaterEqual,
             ] {
                 let _session = crate::kernel::VerificationSession::enter();
-                let variable = T::Variable(Variable(982410));
-                let other = T::Variable(Variable(982411));
+                let variable = T::var(Variable(982410));
+                let other = T::var(Variable(982411));
                 let left = T::Binary {
                     format,
                     op: MachineBinaryOp::Add,
@@ -783,7 +783,7 @@ mod tests {
     #[test]
     fn shared_registration_preserves_cross_width_opaque_identities() {
         for format in crate::kernel::machine_integer::FORMATS {
-            let variable = T::Variable(Variable(982401));
+            let variable = T::var(Variable(982401));
             let literal = if format.format().bits() <= 32 {
                 T::constant(1)
             } else {
@@ -870,7 +870,7 @@ mod tests {
             MachineIntegerType::UInt64,
         ] {
             let width = W::of_machine_type(format);
-            let variable = |id| T::Variable(Variable(id));
+            let variable = |id| T::var(Variable(id));
             let constant = |n: i32| {
                 format
                     .constant_term(
@@ -934,7 +934,7 @@ mod tests {
                     spelling: MachineCastSpelling::Generic,
                     from: source,
                     to: destination,
-                    value: Box::new(T::Variable(Variable(985101))),
+                    value: Box::new(T::var(Variable(985101))),
                 };
                 let root = KernelTermImport::default()
                     .machine_arithmetic(destination, &boxed)

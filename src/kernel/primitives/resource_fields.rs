@@ -517,7 +517,7 @@ mod tests {
     fn field_projection_retains_the_existing_program_producer() {
         let _session = VerificationSession::enter();
         let fields = ResourceFieldValues::from_minted(vec![AlgebraicValue::Program(
-            ProgramValue::UInt32(OldMachineTerm::Variable(Variable(10993306))),
+            ProgramValue::UInt32(OldMachineTerm::var(Variable(10993306))),
         )]);
         let root = fields.program_value(0).unwrap().shared().unwrap().clone();
         let value = instance(fields, ProgramType::UInt32);
@@ -572,7 +572,7 @@ mod tests {
             };
             let variable = Variable(10993307);
             let fields = ResourceFieldValues::from_minted(vec![AlgebraicValue::Program(wrap(
-                OldMachineTerm::Variable(variable),
+                OldMachineTerm::var(variable),
             ))]);
             let root = fields.program_value(0).unwrap().shared().unwrap().clone();
             let proposition = Proposition::ResourceViewable {

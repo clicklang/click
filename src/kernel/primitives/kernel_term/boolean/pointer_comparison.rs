@@ -76,12 +76,12 @@ mod tests {
                 &memory,
                 &crate::kernel::SymbolicMemory::global_pointer("raw-pointer"),
             ),
-            Address::from_integer_address(OldMachineTerm::Variable(Variable(999002))),
+            Address::from_integer_address(OldMachineTerm::var(Variable(999002))),
             Address::new(
                 AddressBase::PureFunctionApplication(SharedPureApplication::intern(
                     "raw_pointer_call".into(),
                     vec![PureFunctionArgument::Value(ProgramValue::Int32(
-                        OldMachineTerm::Variable(Variable(999002)),
+                        OldMachineTerm::var(Variable(999002)),
                     ))],
                 )),
                 AddressOffset::constant(0),

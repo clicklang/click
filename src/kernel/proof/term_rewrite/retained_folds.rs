@@ -76,22 +76,22 @@ mod tests {
 
     #[test]
     fn common_machine_fold_rewrite_matches_native_capture_and_scope() {
-        let source = OldMachineTerm::Variable(Variable(31));
+        let source = OldMachineTerm::var(Variable(31));
         for replacement in [
             OldMachineTerm::constant(7),
-            OldMachineTerm::Variable(Variable(32)),
+            OldMachineTerm::var(Variable(32)),
         ] {
             let native = OldMachineTerm::RangeFold {
                 start: Box::new(source.clone()),
                 end: Box::new(OldMachineTerm::constant(9)),
-                initial: Box::new(OldMachineTerm::Variable(Variable(32))),
+                initial: Box::new(OldMachineTerm::var(Variable(32))),
                 accumulator: Variable(32),
                 item: Variable(33),
                 body: Box::new(binary_node!(
                     Int32,
                     Add,
                     Box::new(source.clone()),
-                    Box::new(OldMachineTerm::Variable(Variable(32))),
+                    Box::new(OldMachineTerm::var(Variable(32))),
                 )),
             };
             let fold = KernelFold::import_machine(&native).unwrap();

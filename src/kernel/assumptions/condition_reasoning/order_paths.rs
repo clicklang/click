@@ -135,7 +135,7 @@ impl PureFactContext {
         // Materialize these fixed-size atoms, never an arithmetic operand.
         let atom = |view: MachineOperandView<'_>| {
             view.literal()
-                .or_else(|| view.variable().copied().map(OldMachineTerm::Variable))
+                .or_else(|| view.variable().copied().map(OldMachineTerm::var))
         };
         let (Some(lower), Some(upper)) = (atom(lower), atom(upper)) else {
             return None;
@@ -177,8 +177,8 @@ impl PureFactContext {
             }
             _ => return false,
         };
-        if !matches!(term, OldMachineTerm::Variable(variable)
-            if !crate::kernel::eval::is_load_variable(variable))
+        if !matches!(term, OldMachineTerm::RetainedVariable(variable)
+            if !crate::kernel::eval::is_load_variable(variable.variable()))
         {
             return false;
         }

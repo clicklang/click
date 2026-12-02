@@ -161,8 +161,8 @@ fn integer_existential_scopes_definedness_with_its_witness() {
                         binary_node!(
                             Int32,
                             Add,
-                            Box::new(OldMachineTerm::Variable(left)),
-                            Box::new(OldMachineTerm::Variable(right)),
+                            Box::new(OldMachineTerm::var(left)),
+                            Box::new(OldMachineTerm::var(right)),
                         ),
                     ))
                     .into(),
@@ -645,9 +645,12 @@ fn empty_integer_fold_preserves_shape_without_live_load_obligation() {
     };
     let load_pointer = match machine.value() {
         OldMachineTerm::MemoryLoad(_, pointer, _) => pointer.as_ref().clone(),
-        OldMachineTerm::Variable(load) => crate::kernel::eval::registered_load_for_variable(load)
-            .map(|(_, pointer)| pointer)
-            .expect("registered symbolic load must retain its pointer"),
+        OldMachineTerm::RetainedVariable(load) => {
+            let load = load.variable();
+            crate::kernel::eval::registered_load_for_variable(load)
+                .map(|(_, pointer)| pointer)
+                .expect("registered symbolic load must retain its pointer")
+        }
         _ => panic!("empty fold body lost its symbolic load"),
     };
     assert_eq!(load_pointer, missing_pointer);
@@ -944,8 +947,8 @@ fn integer_to_machine_symbolic_values_keep_carrier_and_range_obligations() {
         Proposition::signed_arithmetic_domain(
             MachineIntegerType::Int32,
             MachineBinaryOp::Add,
-            &OldMachineTerm::Variable(left),
-            &OldMachineTerm::Variable(right),
+            &OldMachineTerm::var(left),
+            &OldMachineTerm::var(right),
         )
     )));
     assert_eq!(paths[0].obligations.len(), 3);
@@ -963,8 +966,8 @@ fn integer_to_machine_symbolic_values_keep_carrier_and_range_obligations() {
                 == &Proposition::signed_arithmetic_domain(
                     MachineIntegerType::Int32,
                     MachineBinaryOp::Add,
-                    &OldMachineTerm::Variable(left),
-                    &OldMachineTerm::Variable(right),
+                    &OldMachineTerm::var(left),
+                    &OldMachineTerm::var(right),
                 ))
     );
 }

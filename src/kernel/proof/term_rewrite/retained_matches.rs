@@ -531,14 +531,13 @@ mod tests {
             MachineIntegerType::UInt128,
         ] {
             let ty = format.program_type();
-            let binding = AlgebraicValue::Program(
-                format.value_from_term(OldMachineTerm::Variable(Variable(7))),
-            );
+            let binding =
+                AlgebraicValue::Program(format.value_from_term(OldMachineTerm::var(Variable(7))));
             let mut scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ty)]);
             scrutinee.node = AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),
                 fields: vec![AlgebraicValue::Program(
-                    format.value_from_term(OldMachineTerm::Variable(Variable(8))),
+                    format.value_from_term(OldMachineTerm::var(Variable(8))),
                 )],
             };
             let native = OldMachineTerm::AlgebraicMatch {
@@ -547,7 +546,7 @@ mod tests {
                     variant: "Arm".into(),
                     bindings: vec![binding],
                     binding_names: Default::default(),
-                    body: OldMachineTerm::Variable(Variable(7)),
+                    body: OldMachineTerm::var(Variable(7)),
                 }],
             };
             let common =
@@ -559,7 +558,7 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 KernelTermExport::machine(&result).unwrap(),
-                OldMachineTerm::Variable(Variable(8))
+                OldMachineTerm::var(Variable(8))
             );
         }
         let mut scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Integer]);
@@ -636,13 +635,13 @@ mod tests {
                 variant: "Arm".into(),
                 binding_names: Default::default(),
                 bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
-                    OldMachineTerm::Variable(Variable(2)),
+                    OldMachineTerm::var(Variable(2)),
                 ))],
                 body: OldMachineTerm::Binary {
                     format: MachineIntegerType::Int32,
                     op: MachineBinaryOp::Add,
-                    left: Box::new(OldMachineTerm::Variable(Variable(1))),
-                    right: Box::new(OldMachineTerm::Variable(Variable(2))),
+                    left: Box::new(OldMachineTerm::var(Variable(1))),
+                    right: Box::new(OldMachineTerm::var(Variable(2))),
                 },
             }],
         };
@@ -653,8 +652,8 @@ mod tests {
         )
         .unwrap();
         for target in [Variable(1), Variable(2)] {
-            let source = OldMachineTerm::Variable(target);
-            let replacement = OldMachineTerm::Variable(Variable(2));
+            let source = OldMachineTerm::var(target);
+            let replacement = OldMachineTerm::var(Variable(2));
             let mut old = TermRewrite::for_bits(&source, &replacement);
             let expected = old.bits(&native);
             assert_eq!(old.refusal(), None);
@@ -800,8 +799,8 @@ mod tests {
         let source = OldMachineTerm::Binary {
             format: MachineIntegerType::Int32,
             op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::Variable(Variable(1))),
-            right: Box::new(OldMachineTerm::Variable(Variable(2))),
+            left: Box::new(OldMachineTerm::var(Variable(1))),
+            right: Box::new(OldMachineTerm::var(Variable(2))),
         };
         let native = OldMachineTerm::AlgebraicMatch {
             scrutinee: Box::new(KernelMatch::test_scrutinee(vec![
@@ -811,7 +810,7 @@ mod tests {
                 variant: "Arm".into(),
                 binding_names: Default::default(),
                 bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
-                    OldMachineTerm::Variable(Variable(2)),
+                    OldMachineTerm::var(Variable(2)),
                 ))],
                 body: source.clone(),
             }],

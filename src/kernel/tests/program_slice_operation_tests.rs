@@ -99,12 +99,15 @@ fn a_named_slice_rebuilds_from_its_components() {
         Box::new(ProgramExpression::SliceLength(value(named.clone()))),
     );
     assert_eq!(evaluated_value(&rebuilt), named);
-    let ProgramValue::UInt64(OldMachineTerm::Variable(length)) =
+    let ProgramValue::UInt64(length) =
         evaluated_value(&ProgramExpression::SliceLength(value(named)))
     else {
         panic!("a named slice's count is its counted variable");
     };
-    assert_eq!(length.counted_slice(), Some(Variable(975_010)));
+    assert_eq!(
+        length.written_variable().and_then(Variable::counted_slice),
+        Some(Variable(975_010))
+    );
 }
 
 /// A component read of a thin pointer or a scalar is a type mismatch that

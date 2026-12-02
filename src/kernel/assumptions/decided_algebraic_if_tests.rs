@@ -44,7 +44,7 @@ pub(super) fn some(variable: u64) -> AlgebraicTerm {
     term(AlgebraicTermNode::Constructor {
         variant: "Some".into(),
         fields: vec![AlgebraicValue::Program(ProgramValue::UInt32(
-            OldMachineTerm::Variable(Variable(variable)),
+            OldMachineTerm::var(Variable(variable)),
         ))],
     })
 }

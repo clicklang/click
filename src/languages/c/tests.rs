@@ -6880,8 +6880,8 @@ fn c_syntax_targets_kernel_max_body() {
 
     let a = crate::kernel::Variable(30);
     let b = crate::kernel::Variable(31);
-    let a_bits = crate::kernel::OldMachineTerm::Variable(a);
-    let b_bits = crate::kernel::OldMachineTerm::Variable(b);
+    let a_bits = crate::kernel::OldMachineTerm::var(a);
+    let b_bits = crate::kernel::OldMachineTerm::var(b);
     let condition = crate::kernel::program_max_lt_condition(a_bits.clone(), b_bits.clone());
     let state = crate::kernel::ExecutionState::new()
         .with_local(
@@ -6909,7 +6909,7 @@ fn c_syntax_targets_kernel_max_body() {
                 state: Box::new(state.clone()),
                 statement: Box::new(statement),
                 outcome: crate::kernel::StatementOutcome::Return {
-                    value: crate::kernel::int32(crate::kernel::OldMachineTerm::Variable(b)).into(),
+                    value: crate::kernel::int32(crate::kernel::OldMachineTerm::var(b)).into(),
                     state: Box::new(state),
                 },
             }),

@@ -753,9 +753,9 @@ fn evaluate_logical_memory_load_paths_unbridged(
                 })
                 .and_then(|stored| {
                     let complete_pointer = matches!(&stored, ProgramValue::Pointer(_))
-                        || matches!(&stored, ProgramValue::Int32(OldMachineTerm::Variable(variable))
-                        if registered_load_kind_for_variable(variable) == Some(LoadKind::Int32)
-                            && registered_load_bytes_for_variable(variable)
+                        || matches!(&stored, ProgramValue::Int32(OldMachineTerm::RetainedVariable(variable))
+                        if registered_load_kind_for_variable(variable.variable()) == Some(LoadKind::Int32)
+                            && registered_load_bytes_for_variable(variable.variable())
                                 == Some(crate::kernel::C_POINTER_BYTE_WIDTH));
                     canonicalized_pointer_value_from_int_cell(
                         memory,
@@ -851,7 +851,7 @@ fn retained_cell_holds_its_own_read(value: &ExecutionValue, pointer: &Address) -
             AddressKey::native(pointer) == AddressKey::shared(read.parts().1)
         }
         KernelTermNode::Variable(variable) if value.program_type() != ProgramType::Bool => {
-            native_read(&OldMachineTerm::Variable(*variable))
+            native_read(&OldMachineTerm::var(*variable))
         }
         KernelTermNode::ImportedScalar(input) => native_read(input.value()),
         _ => root.retained_machine_input().is_some_and(native_read),
@@ -2398,10 +2398,15 @@ fn canonicalized_pointer_value_from_int_cell(
                 (None, Some(canonical_scalar_read(bits)))
             }
         }
-        ProgramValue::Int32(OldMachineTerm::Variable(variable)) if is_load_variable(variable) => (
-            (purpose == LoadPurpose::VolatileProgram).then_some(*variable),
-            registered_load_term_for_variable(variable),
-        ),
+        ProgramValue::Int32(OldMachineTerm::RetainedVariable(variable))
+            if is_load_variable(variable.variable()) =>
+        {
+            let variable = variable.variable();
+            (
+                (purpose == LoadPurpose::VolatileProgram).then_some(*variable),
+                registered_load_term_for_variable(variable),
+            )
+        }
         _ => return None,
     };
     // The selected cached value already names its defining read. An address
@@ -3106,13 +3111,17 @@ pub(crate) fn is_load_variable_defining_fact(proposition: &Proposition) -> bool 
     };
     match operands {
         [
-            OldMachineTerm::Variable(variable),
+            OldMachineTerm::RetainedVariable(variable),
             OldMachineTerm::MemoryLoad(_, _, _),
-        ] => is_load_variable(variable),
+        ] => is_load_variable(variable.variable()),
         [
-            OldMachineTerm::Variable(variable),
-            OldMachineTerm::Variable(read),
-        ] => variable == read && is_load_variable(variable),
+            OldMachineTerm::RetainedVariable(variable),
+            OldMachineTerm::RetainedVariable(read),
+        ] => {
+            let variable = variable.variable();
+            let read = read.variable();
+            variable == read && is_load_variable(variable)
+        }
         _ => false,
     }
 }
@@ -3561,7 +3570,7 @@ fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
     let replacements = variables
         .into_iter()
         .filter(is_load_variable)
-        .map(OldMachineTerm::Variable)
+        .map(OldMachineTerm::var)
         .chain(reads)
         .filter_map(|read| read_over_write_value(&read).map(|value| (read, value)));
     let mut resolved =
@@ -4611,7 +4620,7 @@ pub(crate) fn registered_load_origin_point_for_variable(
     variable: &Variable,
 ) -> Option<(ProgramPoint, Address)> {
     let read = scalar_read_observation(crate::kernel::MachineOperandView::Old(
-        &OldMachineTerm::Variable(*variable),
+        &OldMachineTerm::var(*variable),
     ))?;
     Some((read.origin?, read.pointer))
 }
@@ -4622,7 +4631,7 @@ pub(crate) fn registered_load_origin_term_for_variable(
     variable: &Variable,
 ) -> Option<OldMachineTerm> {
     let read = scalar_read_observation(crate::kernel::MachineOperandView::Old(
-        &OldMachineTerm::Variable(*variable),
+        &OldMachineTerm::var(*variable),
     ))?;
     Some(crate::kernel::KernelMemoryRead::at(read.origin?, &read.pointer).written_scalar(read.kind))
 }
@@ -4705,7 +4714,9 @@ pub(crate) fn loaded_pointer_read_heap_identities(load: &Load) -> Option<Vec<u64
 pub(crate) fn viewed_as_memory_load(term: &OldMachineTerm) -> Option<OldMachineTerm> {
     match term {
         OldMachineTerm::MemoryLoad(_, _, _) => Some(term.clone()),
-        OldMachineTerm::Variable(variable) => registered_load_term_for_variable(variable),
+        OldMachineTerm::RetainedVariable(variable) => {
+            registered_load_term_for_variable(variable.variable())
+        }
         _ => None,
     }
 }
@@ -5327,14 +5338,17 @@ fn select_scalar_reads_impl(
                         OldMachineTerm::Binary { .. }
                         | OldMachineTerm::Unary { .. }
                         | OldMachineTerm::RetainedLiteral(_) => false,
-                        OldMachineTerm::Variable(variable) => is_load_variable(variable),
+                        OldMachineTerm::RetainedVariable(variable) => {
+                            is_load_variable(variable.variable())
+                        }
                         _ => true,
                     };
                 }
                 match term {
                     OldMachineTerm::SharedLeaf(_) => term_results.push(term.clone()),
                     OldMachineTerm::RetainedLiteral(_) => term_results.push(term.clone()),
-                    OldMachineTerm::Variable(variable) => {
+                    OldMachineTerm::RetainedVariable(variable) => {
+                        let variable = variable.variable();
                         term_results.push(
                             registered_load_term_for_variable(variable)
                                 .unwrap_or_else(|| term.clone()),
@@ -5716,7 +5730,7 @@ fn shared_float_mentions_a_memory_load(root: &KernelTerm) -> bool {
 pub(in crate::kernel) fn term_mentions_a_memory_load(term: &OldMachineTerm) -> bool {
     match term {
         OldMachineTerm::SharedLeaf(_) => false,
-        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => false,
+        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => false,
         OldMachineTerm::MemoryLoad(_, _, _) => true,
         OldMachineTerm::IntegerAddress(pointer, _) => pointer
             .offset
@@ -6583,15 +6597,15 @@ fn load_variable_for_term_uncached(bits: &OldMachineTerm) -> Option<(Variable, O
         // the canonical state is projected from, holds it, so the cell is
         // asked of the canonical state. Only a read of the same address
         // and kind qualifies, so no stored value replaces a read.
-        if let Some(OldMachineTerm::Variable(held)) = memory
+        if let Some(OldMachineTerm::RetainedVariable(held)) = memory
             .memory()
             .known_value(pointer)
             .and_then(|value| crate::kernel::spec::program_value_bitvector_term(&value))
-            && is_load_variable(&held)
-            && registered_load_for_variable(&held).is_some_and(|(_, at)| at == **pointer)
-            && registered_load_kind_for_variable(&held) == Some(*kind)
+            && is_load_variable(held.variable())
+            && registered_load_for_variable(held.variable()).is_some_and(|(_, at)| at == **pointer)
+            && registered_load_kind_for_variable(held.variable()) == Some(*kind)
         {
-            return Some((held, bits.clone()));
+            return Some((*held.variable(), bits.clone()));
         }
         return Some((
             load_variable_for_cell_with_origin(
@@ -6718,7 +6732,7 @@ fn record_load_variable_defining_fact_with_source_and_pointer(
             StoredConditionTerm::written_machine_comparison_with_raw_reads(
                 format,
                 CompareRelation::Equal,
-                [&OldMachineTerm::Variable(variable), read.as_ref()].map(MachineOperandView::Old),
+                [&OldMachineTerm::var(variable), read.as_ref()].map(MachineOperandView::Old),
             ),
             true,
         )
@@ -8876,7 +8890,7 @@ mod tests {
             let proposition = facts[0].proposition();
             let Some(
                 [
-                    OldMachineTerm::Variable(written_name),
+                    written_name,
                     OldMachineTerm::MemoryLoad(written_point, address, LoadKind::Int32),
                 ],
             ) = proposition.written_machine_equality()
@@ -8886,7 +8900,7 @@ mod tests {
             let AddressBase::AutomaticLocal { binding, .. } = &address.base else {
                 panic!("expected the written local");
             };
-            assert_eq!(*written_name, variable);
+            assert_eq!(written_name.written_variable(), Some(&variable));
             assert_eq!(written_point.read_version_id(), point.read_version_id());
             assert_eq!(binding.spelling(), Some(name));
             assert_eq!(binding.program_type(), Some(ty));
@@ -11356,7 +11370,7 @@ mod pointer_comparison_tests {
         );
         let (name, _) = load_variable_for_term(&raw).expect("the integer read has a version name");
         assert_eq!(
-            read_over_write_value(&OldMachineTerm::Variable(name)),
+            read_over_write_value(&OldMachineTerm::var(name)),
             Some(37u32.into())
         );
     }

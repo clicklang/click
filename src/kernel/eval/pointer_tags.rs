@@ -1651,7 +1651,7 @@ mod retained_tag_tests {
         assert!(used.complete);
         assert!(
             tagged_address_form(
-                &OldMachineTerm::Variable(Variable(992582)),
+                &OldMachineTerm::var(Variable(992582)),
                 &context,
                 &mut UsedFacts::new()
             )

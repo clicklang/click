@@ -673,7 +673,7 @@ pub(super) fn plan_explicit_forall_goal_from_premises(
         let Some(mut plan) = plan_explicit_universal_conclusion_discharge(
             kernel,
             surface,
-            OldMachineTerm::Variable(goal_witness),
+            OldMachineTerm::var(goal_witness),
             &SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 (binder_name.clone()).into(),
             )),
@@ -4521,7 +4521,7 @@ mod shared_goal_spelling_tests {
                 raw_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessEqual,
-                    &OldMachineTerm::Variable(variable),
+                    &OldMachineTerm::var(variable),
                     &OldMachineTerm::constant(10),
                 ),
                 true,

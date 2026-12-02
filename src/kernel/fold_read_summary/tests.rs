@@ -25,7 +25,7 @@ fn int(value: u32) -> SpecExpression {
 }
 
 fn item() -> SpecExpression {
-    SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(ITEM)))
+    SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(ITEM)))
 }
 
 fn read_at(elements: SpecExpression) -> SpecExpression {
@@ -398,7 +398,7 @@ fn a_changed_body_under_one_name_poisons_the_registry_until_reset() {
 // ---------------------------------------------------------------------------
 
 fn bv(variable: u32) -> OldMachineTerm {
-    OldMachineTerm::Variable(Variable(u64::from(variable)))
+    OldMachineTerm::var(Variable(u64::from(variable)))
 }
 
 /// An `int32` array parameter's base, spelled as the kernel spells one.
@@ -1158,10 +1158,7 @@ fn fold_transport_crosses_unconditional_cache_forgetting_but_not_an_overlapping_
 fn shared_fold_indices_require_exact_bounds_without_export() {
     use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineBinaryOp};
     let _session = enter_fold_read_test();
-    let native = OldMachineTerm::add(
-        OldMachineTerm::Variable(ITEM),
-        OldMachineTerm::Variable(ITEM),
-    );
+    let native = OldMachineTerm::add(OldMachineTerm::var(ITEM), OldMachineTerm::var(ITEM));
     let x = KernelTerm::variable(KernelType::Program(ProgramType::Int32), ITEM);
     let root = KernelTerm::machine_binary_shared(
         MachineIntegerType::Int32,

@@ -248,7 +248,7 @@ pub(super) fn unary(format: T, op: MachineUnaryOp, operand: KernelTerm) -> Kerne
 
 fn leaf(term: &KernelTerm) -> Option<OldMachineTerm> {
     if let Some(variable) = MachineOperandView::Shared(term).variable() {
-        Some(OldMachineTerm::Variable(*variable))
+        Some(OldMachineTerm::var(*variable))
     } else {
         literal(term)
             .or_else(|| term.machine_read_leaf().cloned())

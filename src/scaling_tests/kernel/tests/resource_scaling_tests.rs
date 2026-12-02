@@ -205,7 +205,7 @@ fn private_owner_projection_does_not_republish_discarded_pairings() {
         for index in 0..size {
             assumptions = assumptions.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(93_800 + index as u64)),
+                    OldMachineTerm::var(Variable(93_800 + index as u64)),
                     OldMachineTerm::constant(index as u32),
                 ),
                 true,
@@ -823,7 +823,7 @@ fn a_kept_cell_is_placed_without_visiting_unrelated_ranges() {
     let object = |identity: u64| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(identity)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(identity)), 4),
         )
     };
     let field = |identity: u64, bytes: i64| {
@@ -865,8 +865,8 @@ fn int32_equal(left: u64, right: u64) -> crate::kernel::StoredConditionTerm {
         MachineIntegerType::Int32,
         CompareRelation::Equal,
         [
-            &OldMachineTerm::Variable(Variable(left)),
-            &OldMachineTerm::Variable(Variable(right)),
+            &OldMachineTerm::var(Variable(left)),
+            &OldMachineTerm::var(Variable(right)),
         ],
     )
 }
@@ -883,11 +883,11 @@ fn joining_ranges_by_a_proved_endpoint_ignores_unrelated_equalities() {
             variable_range(
                 heap_base(TARGET_HEAP),
                 OldMachineTerm::constant(0),
-                OldMachineTerm::Variable(Variable(end)),
+                OldMachineTerm::var(Variable(end)),
             ),
             variable_range(
                 heap_base(TARGET_HEAP),
-                OldMachineTerm::Variable(Variable(start)),
+                OldMachineTerm::var(Variable(start)),
                 OldMachineTerm::constant(16),
             ),
         ]);
@@ -909,18 +909,18 @@ fn joining_ranges_by_a_proved_endpoint_ignores_unrelated_equalities() {
             variable_range(
                 heap_base(TARGET_HEAP + 1),
                 OldMachineTerm::constant(0),
-                OldMachineTerm::Variable(Variable(end)),
+                OldMachineTerm::var(Variable(end)),
             ),
             variable_range(
                 heap_base(TARGET_HEAP + 1),
-                OldMachineTerm::Variable(Variable(end)),
+                OldMachineTerm::var(Variable(end)),
                 OldMachineTerm::constant(16),
             ),
         ]);
         assert_eq!(warm.normalized(&assumptions).facts().len(), 1);
         assert!(assumptions.int32_values_known_equal(
-            &OldMachineTerm::Variable(Variable(end)),
-            &OldMachineTerm::Variable(Variable(start)),
+            &OldMachineTerm::var(Variable(end)),
+            &OldMachineTerm::var(Variable(start)),
         ));
         let (normalized, work) = crate::instrumentation::measure_deterministic_work(|| {
             frame.clone().normalized(&assumptions)
@@ -1000,7 +1000,7 @@ fn retirement_stale_check_ignores_unrelated_kept_resources() {
 fn parameter_base(identity: u64) -> Address {
     Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(identity)), 4),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(identity)), 4),
     )
 }
 
@@ -1167,14 +1167,14 @@ fn parameter_validity_still_refuses_related_overlaps() {
     let pinned = PureFactContext::new()
         .assume_condition_field(
             StoredConditionTerm::int32_equal(
-                OldMachineTerm::Variable(Variable(other)),
+                OldMachineTerm::var(Variable(other)),
                 OldMachineTerm::constant(7),
             ),
             true,
         )
         .assume_condition_field(
             StoredConditionTerm::int32_equal(
-                OldMachineTerm::Variable(Variable(target)),
+                OldMachineTerm::var(Variable(target)),
                 OldMachineTerm::constant(7),
             ),
             true,
@@ -1371,7 +1371,7 @@ fn normalizing_external_ranges_compares_only_related_bases() {
             let base = Address::new(
                 AddressBase::ExternalArgument,
                 AddressOffset::scale_int32(
-                    OldMachineTerm::Variable(Variable(9 * TARGET_HEAP + index)),
+                    OldMachineTerm::var(Variable(9 * TARGET_HEAP + index)),
                     4,
                 ),
             );
@@ -1639,7 +1639,7 @@ fn slot_definitions() -> Vec<CompositeResourceDefinition> {
 fn external_descriptor(identity: u64) -> Address {
     Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(identity)), 4),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(identity)), 4),
     )
 }
 
@@ -1823,7 +1823,7 @@ fn a_store_forgets_a_folded_instance_cell_it_does_not_open() {
 fn shared_view_offset_alias_lookup_is_indexed_and_preserves_occurrences() {
     let base = symbolic_base(TARGET_HEAP);
     let alias = symbolic_base(2 * TARGET_HEAP);
-    let index = OldMachineTerm::Variable(Variable(3 * TARGET_HEAP));
+    let index = OldMachineTerm::var(Variable(3 * TARGET_HEAP));
     let displaced = base.offset_by_elements(index.clone(), 1);
     let facts = PureFactContext::new()
         .assume_condition(address_equal(alias.clone(), displaced), true)
@@ -2181,7 +2181,7 @@ fn observable_projection_tracks_supported_views_caches_and_owner_retirement() {
 fn argument_base(variable: u64) -> Address {
     Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(variable)), 4),
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(variable)), 4),
     )
 }
 
@@ -2207,7 +2207,7 @@ fn footprint_composition_does_not_decide_every_alias_pair() {
         ResourceFact::own_memory(MemoryRange::new(
             argument_base(ARRAY),
             OldMachineTerm::constant(0),
-            OldMachineTerm::Variable(Variable(LENGTH)),
+            OldMachineTerm::var(Variable(LENGTH)),
         )),
     ];
     let mut samples = Vec::new();
@@ -2223,8 +2223,8 @@ fn footprint_composition_does_not_decide_every_alias_pair() {
             };
             facts.assume_condition_field(
                 StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::Variable(Variable(below)),
-                    OldMachineTerm::Variable(Variable(997_000 + index)),
+                    OldMachineTerm::var(Variable(below)),
+                    OldMachineTerm::var(Variable(997_000 + index)),
                 ),
                 true,
             )
@@ -2290,13 +2290,8 @@ fn selected_ownership_overlap_ignores_ambient_aliases() {
                     true,
                 )
         });
-        let range = |base| {
-            MemoryRange::new(
-                base,
-                0u32.into(),
-                OldMachineTerm::Variable(Variable(998_002)),
-            )
-        };
+        let range =
+            |base| MemoryRange::new(base, 0u32.into(), OldMachineTerm::var(Variable(998_002)));
         let left = range(left);
         let right = range(right);
         let (overlaps, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -2640,7 +2635,7 @@ fn matched_input_argument_views_ignore_unrelated_definitions_and_owners() {
 /// symbolic endpoint, after the one indexed supplier is selected.
 #[test]
 fn respelling_a_wide_struct_range_is_logarithmic_in_unrelated_and_same_block_ranges() {
-    let count = |identity: u64| OldMachineTerm::Variable(Variable((1 << 40) + identity));
+    let count = |identity: u64| OldMachineTerm::var(Variable((1 << 40) + identity));
     let bytes = |identity: u64| {
         OldMachineTerm::uint64_multiply(count(identity), OldMachineTerm::uint64_constant(8))
     };
@@ -2655,7 +2650,7 @@ fn respelling_a_wide_struct_range_is_logarithmic_in_unrelated_and_same_block_ran
             Address::new(
                 AddressBase::Heap(TARGET_HEAP),
                 AddressOffset::scaled_int64_node(
-                    OldMachineTerm::Variable(Variable((1 << 41) + index)),
+                    OldMachineTerm::var(Variable((1 << 41) + index)),
                     8,
                     true,
                 ),
@@ -2665,7 +2660,7 @@ fn respelling_a_wide_struct_range_is_logarithmic_in_unrelated_and_same_block_ran
             8,
         )
     };
-    let index = OldMachineTerm::Variable(Variable(1 << 42));
+    let index = OldMachineTerm::var(Variable(1 << 42));
     let bounded = PureFactContext::new()
         .assume_condition_field(
             StoredConditionTerm::uint64_less_equal(

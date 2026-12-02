@@ -1209,7 +1209,7 @@ fn execute_modeled_pthread_create_paths(
                                     budget,
                                 )?;
                                 let status =
-                                    OldMachineTerm::Variable(budget.allocate_kernel_variable()?);
+                                    OldMachineTerm::var(budget.allocate_kernel_variable()?);
                                 let result = ProgramValue::Int32(status.clone());
                                 call_result = Some(result.clone());
                                 let ModeledCreateStatus::CallResult(call) = status_destination
@@ -3083,10 +3083,10 @@ impl LoopExitRestatement {
                     )
                 }),
         );
-        if let (Some(OldMachineTerm::Variable(from)), Some(to)) =
+        if let (Some(OldMachineTerm::RetainedVariable(from)), Some(to)) =
             (scalar_bitvector(held), scalar_bitvector(fresh))
         {
-            self.renamings.push((*from, to.clone()));
+            self.renamings.push((*from.variable(), to.clone()));
         }
     }
 
@@ -4105,19 +4105,19 @@ fn fresh_loop_local_value(
     }
     let variable = variables.next_in(budget)?;
     Ok(Some(match program_type {
-        ProgramType::Bool => ProgramValue::Bool(OldMachineTerm::Variable(variable)),
-        ProgramType::Int8 => int8(OldMachineTerm::Variable(variable)),
-        ProgramType::Int16 => int16(OldMachineTerm::Variable(variable)),
-        ProgramType::Int32 => int32(OldMachineTerm::Variable(variable)),
-        ProgramType::UInt8 => uint8(OldMachineTerm::Variable(variable)),
-        ProgramType::UInt16 => uint16(OldMachineTerm::Variable(variable)),
-        ProgramType::UInt32 => uint32(OldMachineTerm::Variable(variable)),
-        ProgramType::Int64 => ProgramValue::Int64(OldMachineTerm::Variable(variable))
+        ProgramType::Bool => ProgramValue::Bool(OldMachineTerm::var(variable)),
+        ProgramType::Int8 => int8(OldMachineTerm::var(variable)),
+        ProgramType::Int16 => int16(OldMachineTerm::var(variable)),
+        ProgramType::Int32 => int32(OldMachineTerm::var(variable)),
+        ProgramType::UInt8 => uint8(OldMachineTerm::var(variable)),
+        ProgramType::UInt16 => uint16(OldMachineTerm::var(variable)),
+        ProgramType::UInt32 => uint32(OldMachineTerm::var(variable)),
+        ProgramType::Int64 => ProgramValue::Int64(OldMachineTerm::var(variable))
             .complete_word(Address::symbolic(variable)),
-        ProgramType::UInt64 => ProgramValue::UInt64(OldMachineTerm::Variable(variable))
+        ProgramType::UInt64 => ProgramValue::UInt64(OldMachineTerm::var(variable))
             .complete_word(Address::symbolic(variable)),
-        ProgramType::Float32 => ProgramValue::Float32(OldMachineTerm::Variable(variable)),
-        ProgramType::Float64 => ProgramValue::Float64(OldMachineTerm::Variable(variable)),
+        ProgramType::Float32 => ProgramValue::Float32(OldMachineTerm::var(variable)),
+        ProgramType::Float64 => ProgramValue::Float64(OldMachineTerm::var(variable)),
         ProgramType::FunctionPointer(_) => {
             ProgramValue::typed_pointer(Address::symbolic_function(variable), program_type)
         }

@@ -799,7 +799,7 @@ fn a_modular_call_preserves_sparse_caller_reservations() {
     };
     assert_eq!(
         value.native().as_ref(),
-        &ProgramValue::Int32(OldMachineTerm::Variable(Variable(base + 2))),
+        &ProgramValue::Int32(OldMachineTerm::var(Variable(base + 2))),
     );
     assert_eq!(budget.next_kernel_variable(), 3);
 }

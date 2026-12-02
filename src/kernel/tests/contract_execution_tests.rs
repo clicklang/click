@@ -293,7 +293,7 @@ fn early_return_paths_share_guard_fact_storage() {
         let execution = prove_symbolic_program_function_execution_paths(
             ExecutionState::new(),
             function,
-            vec![ProgramExpression::value(int32(OldMachineTerm::Variable(
+            vec![ProgramExpression::value(int32(OldMachineTerm::var(
                 Variable(960_000),
             )))],
             PureFactContext::new(),
@@ -923,7 +923,7 @@ fn symbolic_execution_reports_branch_facts() {
                 state: Box::new(state.clone()),
                 statement: Box::new(program_max_body()),
                 outcome: StatementOutcome::Return {
-                    value: int32(OldMachineTerm::Variable(b)).into(),
+                    value: int32(OldMachineTerm::var(b)).into(),
                     state: Box::new(state.clone()),
                 },
             }),
@@ -946,7 +946,7 @@ fn symbolic_execution_reports_branch_facts() {
                 state: Box::new(state.clone()),
                 statement: Box::new(program_max_body()),
                 outcome: StatementOutcome::Return {
-                    value: int32(OldMachineTerm::Variable(a)).into(),
+                    value: int32(OldMachineTerm::var(a)).into(),
                     state: Box::new(state),
                 },
             }),
@@ -1114,8 +1114,8 @@ fn symbolic_add_uses_exact_intervals_to_rule_out_overflow() {
                 binary_node!(
                     Int32,
                     Add,
-                    Box::new(OldMachineTerm::Variable(left)),
-                    Box::new(OldMachineTerm::Variable(right)),
+                    Box::new(OldMachineTerm::var(left)),
+                    Box::new(OldMachineTerm::var(right)),
                 ),
                 OldMachineTerm::constant(2),
             ),
@@ -2393,11 +2393,11 @@ fn bool_cast_range_is_rule_c1_of_the_cast() {
     );
     assert_eq!(program_bool_cast_range_facts(&bool_value(5)), None);
     assert_eq!(
-        program_bool_cast_range_facts(&ProgramValue::Bool(OldMachineTerm::Variable(Variable(2)))),
+        program_bool_cast_range_facts(&ProgramValue::Bool(OldMachineTerm::var(Variable(2)))),
         None
     );
     assert_eq!(
-        program_bool_cast_range_facts(&int32(OldMachineTerm::Variable(Variable(2)))),
+        program_bool_cast_range_facts(&int32(OldMachineTerm::var(Variable(2)))),
         None
     );
 }
@@ -3753,7 +3753,7 @@ fn symbolic_caller_state() -> ExecutionState {
 /// The entry `drain` is anchored at: its parameter bound to the same symbolic
 /// value the caller state holds, which is what makes M0 that value.
 fn symbolic_entry_arguments() -> Vec<ProgramExpression> {
-    vec![ProgramExpression::value(int32(OldMachineTerm::Variable(
+    vec![ProgramExpression::value(int32(OldMachineTerm::var(
         Variable(31_000),
     )))]
 }

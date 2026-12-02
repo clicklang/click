@@ -14,7 +14,7 @@ fn bound_variable_collection_keeps_shared_fold_endpoints_and_scopes() {
             let native = OldMachineTerm::Binary {
                 format,
                 op: MachineBinaryOp::Add,
-                left: Box::new(OldMachineTerm::Variable(item)),
+                left: Box::new(OldMachineTerm::var(item)),
                 right: Box::new(OldMachineTerm::IntegerToMachine {
                     value: IntegerTerm::Variable(converted).into(),
                     destination: format,
@@ -97,7 +97,7 @@ fn fold_step_substitution_retains_shared_item_replacements() {
             let body = IntegerTerm::add(
                 IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
                     format,
-                    OldMachineTerm::Variable(item),
+                    OldMachineTerm::var(item),
                 )),
                 IntegerTerm::Variable(accumulator),
             );

@@ -113,7 +113,7 @@ pub(in crate::kernel::equality_graph) fn has_machine_operands(term: &T) -> bool 
                 | T::IntegerToMachine { .. }
                 | T::MemoryLoad(..)
         )
-        || matches!(term, T::Variable(variable) if crate::kernel::is_load_variable(variable))
+        || matches!(term, T::RetainedVariable(variable) if crate::kernel::is_load_variable(variable.variable()))
 }
 
 /// A local wrapping identity used only by the comparison graph. Literal

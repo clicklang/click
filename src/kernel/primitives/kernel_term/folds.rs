@@ -433,7 +433,7 @@ mod tests {
 
     #[test]
     fn fold_payload_roundtrips_preserve_ranges_binders_and_unreduced_bodies() {
-        let start = SharedIntegerRangeEndpoint::intern(OldMachineTerm::Variable(Variable(10)));
+        let start = SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(Variable(10)));
         let end = SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0));
         let indices = [
             IntegerRangeFoldIndex::Int32 {
@@ -478,7 +478,7 @@ mod tests {
             initial: Box::new(OldMachineTerm::constant(7)),
             accumulator: Variable(11),
             item: Variable(12),
-            body: Box::new(OldMachineTerm::Variable(Variable(11))),
+            body: Box::new(OldMachineTerm::var(Variable(11))),
         };
         let common = KernelFold::import_machine(&native).unwrap();
         assert_eq!(common.export_machine().unwrap(), native);
@@ -532,14 +532,14 @@ mod producer_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let make = |guard, branch| OldMachineTerm::RangeFold {
             start: Box::new(OldMachineTerm::constant(0)),
-            end: Box::new(OldMachineTerm::Variable(Variable(991131))),
+            end: Box::new(OldMachineTerm::var(Variable(991131))),
             initial: Box::new(OldMachineTerm::constant(0)),
             accumulator: Variable(991132),
             item: Variable(991133),
             body: Box::new(OldMachineTerm::If {
                 condition: crate::kernel::StoredConditionTerm::variable(Variable(guard)),
-                then_term: Box::new(OldMachineTerm::Variable(Variable(branch))),
-                else_term: Box::new(OldMachineTerm::Variable(Variable(991132))),
+                then_term: Box::new(OldMachineTerm::var(Variable(branch))),
+                else_term: Box::new(OldMachineTerm::var(Variable(991132))),
             }),
         };
         let first = make(991134, 991135);
@@ -573,16 +573,16 @@ mod producer_tests {
         let acc = Variable(991122);
         let native = OldMachineTerm::RangeFold {
             start: Box::new(OldMachineTerm::constant(0)),
-            end: Box::new(OldMachineTerm::Variable(free)),
-            initial: Box::new(OldMachineTerm::Variable(acc)),
+            end: Box::new(OldMachineTerm::var(free)),
+            initial: Box::new(OldMachineTerm::var(acc)),
             accumulator: acc,
             item: Variable(991123),
             body: Box::new(OldMachineTerm::add(
-                OldMachineTerm::Variable(free),
-                OldMachineTerm::Variable(acc),
+                OldMachineTerm::var(free),
+                OldMachineTerm::var(acc),
             )),
         };
-        let replacement = OldMachineTerm::Variable(acc);
+        let replacement = OldMachineTerm::var(acc);
         let expected =
             crate::kernel::reasoning::substitute_bitvector_variable(&native, free, &replacement);
         let root = KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
@@ -612,8 +612,8 @@ mod producer_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let accumulator = Variable(991141);
         let item = Variable(991142);
-        let seed = OldMachineTerm::Variable(item);
-        let body = OldMachineTerm::add(OldMachineTerm::Variable(accumulator), seed.clone());
+        let seed = OldMachineTerm::var(item);
+        let body = OldMachineTerm::add(OldMachineTerm::var(accumulator), seed.clone());
         let native = OldMachineTerm::RangeFold {
             start: Box::new(OldMachineTerm::constant(2)),
             end: Box::new(OldMachineTerm::constant(3)),
@@ -644,10 +644,7 @@ mod producer_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let accumulator = Variable(991101);
         let item = Variable(991102);
-        let body = OldMachineTerm::add(
-            OldMachineTerm::Variable(accumulator),
-            OldMachineTerm::Variable(item),
-        );
+        let body = OldMachineTerm::add(OldMachineTerm::var(accumulator), OldMachineTerm::var(item));
         for (start, end) in [(0, 0), (0, 1), (0, 4), (4, 0), ((-2_i32) as u32, 1)] {
             let native = OldMachineTerm::RangeFold {
                 start: Box::new(OldMachineTerm::constant(start)),
@@ -675,12 +672,12 @@ mod producer_tests {
             start: Box::new(OldMachineTerm::constant(0)),
             end: Box::new(OldMachineTerm::PureFunctionApplication {
                 name: "fold_end".into(),
-                arguments: vec![OldMachineTerm::Variable(Variable(991111))],
+                arguments: vec![OldMachineTerm::var(Variable(991111))],
             }),
             initial: Box::new(OldMachineTerm::constant(0)),
             accumulator: Variable(991112),
             item: Variable(991113),
-            body: Box::new(OldMachineTerm::Variable(Variable(991112))),
+            body: Box::new(OldMachineTerm::var(Variable(991112))),
         };
         let first = KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
         let second = KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
@@ -738,7 +735,7 @@ mod producer_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let call = OldMachineTerm::PureFunctionApplication {
             name: "opaque_fold_bound".into(),
-            arguments: vec![OldMachineTerm::Variable(Variable(990001))],
+            arguments: vec![OldMachineTerm::var(Variable(990001))],
         };
         let endpoint = SharedIntegerRangeEndpoint::intern(call.clone());
         assert!(endpoint.machine_operand().shared_operand().is_none());
@@ -767,7 +764,7 @@ mod producer_tests {
         let changed = produce(SharedIntegerRangeEndpoint::intern(
             OldMachineTerm::PureFunctionApplication {
                 name: "opaque_fold_bound".into(),
-                arguments: vec![OldMachineTerm::Variable(Variable(990004))],
+                arguments: vec![OldMachineTerm::var(Variable(990004))],
             },
         ));
         assert_ne!(

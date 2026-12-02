@@ -42,7 +42,7 @@ pub(crate) fn algebraic_value_variable<'a>(
         }) => Some(*variable),
         crate::kernel::ResourceFieldValue::Program(value) => {
             match crate::kernel::spec::program_value_bitvector_term(value) {
-                Some(OldMachineTerm::Variable(variable)) => Some(variable),
+                Some(OldMachineTerm::RetainedVariable(variable)) => Some(*variable.variable()),
                 _ => None,
             }
         }

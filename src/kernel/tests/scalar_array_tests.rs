@@ -44,9 +44,7 @@ fn scalar_array_copy_after_partial_call_keeps_known_lanes_and_rejects_bad_storag
         .unwrap();
     assert_eq!(
         copied.load(&target),
-        ExpressionOutcome::Value(ProgramValue::UInt32(OldMachineTerm::Variable(Variable(
-            912_345
-        )),))
+        ExpressionOutcome::Value(ProgramValue::UInt32(OldMachineTerm::var(Variable(912_345)),))
     );
     assert_ne!(
         copied.load(&pointer("local:array-target", 4)),

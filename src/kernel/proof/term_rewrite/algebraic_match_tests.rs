@@ -255,7 +255,7 @@ fn algebraic_conditional_is_one_branch_once_its_condition_is_decided() {
         MachineIntegerType::Int32,
         CompareRelation::Equal,
         [
-            &OldMachineTerm::Variable(Variable(7)),
+            &OldMachineTerm::var(Variable(7)),
             &OldMachineTerm::constant(0),
         ],
     );
@@ -276,7 +276,7 @@ fn algebraic_conditional_is_one_branch_once_its_condition_is_decided() {
     assert!(matches!(conditional.node, AlgebraicTermNode::If { .. }));
     // Substituting the compared variable decides the condition, and the
     // rewrite leaves the selected branch.
-    let variable = OldMachineTerm::Variable(Variable(7));
+    let variable = OldMachineTerm::var(Variable(7));
     let (zero_value, one_value) = (OldMachineTerm::constant(0), OldMachineTerm::constant(1));
     let mut zero = TermRewrite::for_bits(&variable, &zero_value);
     assert_eq!(zero.algebraic(&conditional), empty());
