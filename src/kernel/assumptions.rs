@@ -4561,7 +4561,7 @@ impl PureFactContext {
             return;
         };
         let [left, right] = operands;
-        self.equality_graph.add_uint64_equality_views(left, right);
+        self.equality_graph.add_uint64_equality(left, right);
     }
 
     pub(in crate::kernel) fn uint64_values_known_equal(
@@ -4594,13 +4594,13 @@ impl PureFactContext {
             [left, right],
         )) = condition.producer_view().comparison()
         {
-            self.equality_graph.add_int32_equality_views(left, right);
+            self.equality_graph.add_int32_equality(left, right);
         } else if let Some((left, right)) = condition.true_pointer_offset_sides()
             && let Some((left, right)) = shared_element_index_from_offset(left, 4)
                 .zip(shared_element_index_from_offset(right, 4))
         {
             self.equality_graph
-                .add_int32_equality_views(left.operand_view(), right.operand_view());
+                .add_int32_equality(left.operand_view(), right.operand_view());
         }
     }
 
