@@ -7,7 +7,7 @@
 use super::*;
 #[cfg(test)]
 use crate::kernel::constant_u32;
-use crate::kernel::execution_value::storage_keys::{AddressKey, ScalarAtom};
+use crate::kernel::execution_value::storage_keys::{AddressKey, ArgumentKey, ScalarAtom};
 use crate::kernel::{MachineCastSpelling, cast_term};
 mod arithmetic_imports;
 mod machine_view;
@@ -176,7 +176,8 @@ enum PureApplicationArgumentKey {
         ProgramType,
         crate::kernel::execution_value::storage_keys::ScalarStorageKey,
     ),
-    Other(PureFunctionArgument),
+    AlgebraicVariable(AlgebraicType, Variable),
+    Descriptor(ArgumentKey),
     BooleanCall(Arc<PureApplicationIdentity>),
     Array(crate::kernel::execution_value::storage_keys::ArrayArgumentKey),
 }
@@ -214,9 +215,16 @@ impl PureApplicationArgumentKey {
                 crate::kernel::execution_value::storage_keys::ScalarStorageKey::native(word),
             );
         }
+        if let PureFunctionArgument::Algebraic(AlgebraicTerm {
+            algebraic_type,
+            node: AlgebraicTermNode::Variable(variable),
+        }) = argument
+        {
+            return Self::AlgebraicVariable(algebraic_type.clone(), *variable);
+        }
         match argument.machine_identity() {
             Some(value) => Self::Machine(value),
-            None => Self::Other(argument.clone()),
+            None => Self::Descriptor(ArgumentKey::native(argument)),
         }
     }
 }
