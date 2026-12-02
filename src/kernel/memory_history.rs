@@ -5820,7 +5820,7 @@ mod condition_fact_graph_equivalence_tests {
     use super::*;
 
     fn var(id: u64) -> OldMachineTerm {
-        OldMachineTerm::Variable(Variable(id))
+        OldMachineTerm::var(Variable(id))
     }
 
     fn less_than(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
@@ -5835,7 +5835,7 @@ mod condition_fact_graph_equivalence_tests {
         let pointer =
             |index| Address::new("fact-graph".into(), AddressOffset::scale_int32(index, 4));
         let load = |memory: &SharedMemory, index| {
-            OldMachineTerm::Variable(crate::kernel::load_variable_for_cell_with_origin(
+            OldMachineTerm::var(crate::kernel::load_variable_for_cell_with_origin(
                 &crate::kernel::ProgramPoint::starting_at((memory).memory()),
                 &pointer(index),
                 crate::kernel::LoadKind::Int32,
@@ -7760,7 +7760,7 @@ mod opaque_pointer_frame_tests {
         let field = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(128));
         let possible_write = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(9_880_201)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_880_201)), 4),
         );
         let stored = Address::symbolic(Variable(9_880_202));
         let memory = SymbolicMemory::new().store(
@@ -7937,11 +7937,11 @@ mod opaque_pointer_frame_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let address = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(9_880_401)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_880_401)), 4),
         );
         let write = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(9_880_402)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_880_402)), 4),
         );
         let alias = Proposition::condition_is(
             OldConditionTerm::address_equal(write.clone(), address.clone()),
@@ -8012,7 +8012,7 @@ mod opaque_pointer_frame_tests {
         }
         let unknown = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(9_880_403)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_880_403)), 4),
         );
         let forgotten = projected_read(source.memory().without_possible_aliasing_cells(
             &unknown,
@@ -8440,10 +8440,10 @@ mod reversed_history_queries {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::new(
             "conditional-history".into(),
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(9_840_000)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_840_000)), 4),
         );
-        let read_index = OldMachineTerm::Variable(Variable(9_840_001));
-        let write_index = OldMachineTerm::Variable(Variable(9_840_002));
+        let read_index = OldMachineTerm::var(Variable(9_840_001));
+        let write_index = OldMachineTerm::var(Variable(9_840_002));
         let pointer = base.offset_by_elements(read_index.clone(), 4);
         crate::kernel::eval::declare_load_access_width(&pointer, 4);
         let write = base.offset_by_elements(write_index.clone(), 4);
@@ -8652,7 +8652,7 @@ fn certified_scalar_store_equations_name_the_read_at_its_actual_width() {
         let term = OldMachineTerm::logical_machine_binary(
             format,
             crate::kernel::MachineBinaryOp::Add,
-            OldMachineTerm::Variable(Variable(989_778)),
+            OldMachineTerm::var(Variable(989_778)),
             one,
         );
         let value = match format {
@@ -8710,7 +8710,7 @@ fn certified_scalar_store_equations_name_the_read_at_its_actual_width() {
 fn a_store_equation_admitted_before_a_typed_read_joins_reads_at_equal_indexes() {
     use crate::kernel::{ExecutionFacts, ExecutionPureFact, PureFactContext};
     let _session = crate::kernel::VerificationSession::enter();
-    let variable = |id| OldMachineTerm::Variable(Variable(id));
+    let variable = |id| OldMachineTerm::var(Variable(id));
     let cell = |index| {
         Address::new(
             "array".into(),
@@ -8787,8 +8787,8 @@ mod retained_offset_evidence_tests {
     #[test]
     fn retained_offset_matching_keeps_native_value_rules() {
         let _session = VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(1018801));
-        let y = OldMachineTerm::Variable(Variable(1018802));
+        let x = OldMachineTerm::var(Variable(1018801));
+        let y = OldMachineTerm::var(Variable(1018802));
         let pairs = [
             (x.clone(), y.clone()),
             (
@@ -8871,7 +8871,7 @@ mod retained_offset_evidence_tests {
                 .is_none()
         );
         let arithmetic = offset(
-            &OldMachineTerm::add(OldMachineTerm::Variable(Variable(1018813)), 1u32.into()),
+            &OldMachineTerm::add(OldMachineTerm::var(Variable(1018813)), 1u32.into()),
             4,
         );
         assert!(!evidence.checks(&a, &arithmetic, &facts));
@@ -9036,7 +9036,7 @@ mod common_boolean_transport_tests {
                     ),
                 )),
                 Box::new(AddressOffset::scaled_int64_node(
-                    OldMachineTerm::Variable(Variable(972_002)),
+                    OldMachineTerm::var(Variable(972_002)),
                     8,
                     true,
                 )),
@@ -9058,8 +9058,8 @@ mod common_boolean_transport_tests {
                 MachineIntegerType::UInt64,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::Variable(Variable(972_001)),
-                    &OldMachineTerm::Variable(Variable(972_001)),
+                    &OldMachineTerm::var(Variable(972_001)),
+                    &OldMachineTerm::var(Variable(972_001)),
                 ],
             ),
         ] {
@@ -9194,7 +9194,7 @@ mod common_boolean_transport_tests {
                 Address::symbolic(Variable(pointer)),
                 ProgramType::UInt8Pointer,
             )
-            .with_element_count(OldMachineTerm::Variable(Variable(count)))
+            .with_element_count(OldMachineTerm::var(Variable(count)))
         };
         let source = OldConditionTerm::PointerEqual(
             Box::new(wide(972_010, 972_011)),
@@ -9231,7 +9231,7 @@ mod common_boolean_transport_tests {
             Address::symbolic(Variable(972_021)),
             ProgramType::UInt8Pointer,
         )
-        .with_element_count(OldMachineTerm::Variable(Variable(972_022)));
+        .with_element_count(OldMachineTerm::var(Variable(972_022)));
         let after = crate::kernel::ProgramPoint::of_memory(&SymbolicMemory::new());
         let exports = crate::kernel::KernelTermExport::machine_export_count();
         let framed = transport_framed_atomic_pointer_value(&slice, &after, None).unwrap();
@@ -9391,7 +9391,7 @@ fn the_equation_for_an_indexed_store_names_its_written_point() {
     let before = ExecutionState::new().with_memory(
         SymbolicMemory::new().with_declared_scalar_block(slot.base.clone(), 8, ProgramType::UInt64),
     );
-    let value = ProgramValue::UInt64(OldMachineTerm::Variable(Variable(989_793)));
+    let value = ProgramValue::UInt64(OldMachineTerm::var(Variable(989_793)));
     let after = before
         .clone()
         .with_memory(before.memory().clone().store(slot.clone(), value.clone()));

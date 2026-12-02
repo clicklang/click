@@ -7,7 +7,7 @@ fn section_read_supply_preserves_zero_and_unknown_owned_quantities() {
     let facts = PureFactContext::new();
     for (quantity, readable) in [
         (OldMachineTerm::constant(0), false),
-        (OldMachineTerm::Variable(Variable(8_991_701)), false),
+        (OldMachineTerm::var(Variable(8_991_701)), false),
         (OldMachineTerm::constant(1), true),
     ] {
         let supplied = ResourceFact::own_quantity(Resource::Memory(range.clone()), quantity);
@@ -208,7 +208,7 @@ fn symbolic_memory_waiters_keep_conservative_block_fallback() {
     let dependency = ResourceFact::view_memory(MemoryRange::new(
         base.clone(),
         OldMachineTerm::constant(0),
-        OldMachineTerm::Variable(Variable(9_901)),
+        OldMachineTerm::var(Variable(9_901)),
     ));
     let supplied = ResourceFact::view_memory(MemoryRange::new(
         base,
@@ -238,7 +238,7 @@ fn concrete_waiter_block_fallback_registers_and_unregisters_symmetrically() {
     let symbolic_supplied = ResourceFact::view_memory(MemoryRange::new(
         base,
         OldMachineTerm::constant(0),
-        OldMachineTerm::Variable(Variable(9_902)),
+        OldMachineTerm::var(Variable(9_902)),
     ));
     let mut dependencies = vec![Vec::new()];
     let mut waiters = ResourceClauseWaiterIndex::default();

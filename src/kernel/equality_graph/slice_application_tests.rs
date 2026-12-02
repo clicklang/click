@@ -8,7 +8,7 @@ use super::wide_pointer_tests::{complete_equal, count, wide};
 use super::*;
 
 pub(super) fn argument(id: u64) -> OldMachineTerm {
-    OldMachineTerm::Variable(Variable(id))
+    OldMachineTerm::var(Variable(id))
 }
 
 /// `name(x)` for the `int32` variable `x`.

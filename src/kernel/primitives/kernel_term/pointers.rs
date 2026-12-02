@@ -473,7 +473,7 @@ mod tests {
                 true,
                 Some(SubobjectBounds::new(
                     Address::symbolic(Variable(1000004)),
-                    OldMachineTerm::Variable(Variable(1000005)),
+                    OldMachineTerm::var(Variable(1000005)),
                 )),
                 Some(Address::symbolic(Variable(1000003))),
             ),
@@ -607,7 +607,7 @@ mod tests {
     }
 
     fn count(id: u64) -> OldMachineTerm {
-        OldMachineTerm::Variable(Variable(id))
+        OldMachineTerm::var(Variable(id))
     }
     fn hash_of(value: &impl Hash) -> u64 {
         let mut state = std::collections::hash_map::DefaultHasher::new();
@@ -765,7 +765,7 @@ mod tests {
             crate::kernel::reasoning::substitute_bitvector_variable(
                 term,
                 from,
-                &OldMachineTerm::Variable(to),
+                &OldMachineTerm::var(to),
             )
         });
         assert_eq!(

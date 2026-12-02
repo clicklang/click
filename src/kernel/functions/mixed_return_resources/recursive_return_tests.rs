@@ -109,7 +109,7 @@ fn recursive_empty_and_undecided_guards_retain_the_correct_finite_boundary() {
     let facts = PureFactContext::new();
     for (remaining, opaque) in [
         (OldMachineTerm::constant(0), false),
-        (OldMachineTerm::Variable(Variable(8_860_001)), true),
+        (OldMachineTerm::var(Variable(8_860_001)), true),
     ] {
         let evaluated = recursive_output(Address::symbolic(Variable(8_860_002)), remaining, &facts);
         let source = evaluated.occurrences[0].source;

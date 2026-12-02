@@ -10,7 +10,7 @@ use crate::kernel::VerificationSession;
 use crate::kernel::machine_integer::representation::narrow_cast_word;
 
 fn var(id: u64) -> OldMachineTerm {
-    OldMachineTerm::Variable(Variable(id))
+    OldMachineTerm::var(Variable(id))
 }
 
 /// The `int32` and `uint32` widenings of the narrow `value` of `format`.

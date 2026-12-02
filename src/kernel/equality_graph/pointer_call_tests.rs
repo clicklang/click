@@ -8,7 +8,7 @@ fn call(name: &str, arguments: Vec<PureFunctionArgument>) -> Address {
     )
 }
 fn word(id: u64) -> OldMachineTerm {
-    OldMachineTerm::Variable(Variable(id))
+    OldMachineTerm::var(Variable(id))
 }
 fn argument(id: u64) -> PureFunctionArgument {
     PureFunctionArgument::Value(ProgramValue::Int32(word(id)))

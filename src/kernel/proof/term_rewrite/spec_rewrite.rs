@@ -2190,16 +2190,14 @@ mod tests {
             name: "q".into(),
             variable: binder,
             body: Box::new(SpecProposition::Comparison {
-                left: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(source))),
+                left: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(source))),
                 operator: ComparisonOperator::Equal,
-                right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(
-                    free_source,
-                ))),
+                right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(free_source))),
             }),
         };
         let program_replacements = BTreeMap::from([(
             source,
-            TypedProgramValueReplacement::Bitvector(OldMachineTerm::Variable(binder)),
+            TypedProgramValueReplacement::Bitvector(OldMachineTerm::var(binder)),
         )]);
         let integer_replacements = BTreeMap::new();
         let algebraic_replacements = BTreeMap::new();
@@ -2257,14 +2255,14 @@ mod tests {
             name: "q".into(),
             variable: binder,
             body: Box::new(SpecProposition::Comparison {
-                left: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(source))),
+                left: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(source))),
                 operator: ComparisonOperator::Equal,
-                right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(load))),
+                right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(load))),
             }),
         };
         let program_replacements = BTreeMap::from([(
             source,
-            TypedProgramValueReplacement::Bitvector(OldMachineTerm::Variable(binder)),
+            TypedProgramValueReplacement::Bitvector(OldMachineTerm::var(binder)),
         )]);
         let integer_replacements = BTreeMap::new();
         let algebraic_replacements = BTreeMap::new();
@@ -2343,7 +2341,7 @@ mod tests {
         let fold_item = free_machine;
         let replacement = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
             MachineIntegerType::Int32,
-            OldMachineTerm::Variable(free_machine),
+            OldMachineTerm::var(free_machine),
         ));
         let proposition = SpecProposition::IntegerComparison {
             left: SpecIntegerExpression::RangeFold {
@@ -2361,9 +2359,7 @@ mod tests {
                 body: Box::new(SpecIntegerExpression::Add(
                     Box::new(SpecIntegerExpression::Term(IntegerTerm::var(source))),
                     Box::new(SpecIntegerExpression::FromMachine(Box::new(
-                        SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(
-                            fold_item,
-                        ))),
+                        SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(fold_item))),
                     ))),
                 )),
             },

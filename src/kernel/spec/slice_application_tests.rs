@@ -10,7 +10,7 @@ fn bytes() -> ProgramType {
 }
 
 fn int32(id: u64) -> OldMachineTerm {
-    OldMachineTerm::Variable(Variable(id))
+    OldMachineTerm::var(Variable(id))
 }
 
 fn application(id: u64) -> SharedPureApplication {
@@ -174,7 +174,7 @@ fn substituting_an_independent_slice_count_preserves_both_producers() {
             crate::kernel::reasoning::substitute_bitvector_variable_in_program_value(
                 &slice,
                 from,
-                &OldMachineTerm::Variable(target),
+                &OldMachineTerm::var(target),
             )
         else {
             panic!("a slice")
@@ -206,8 +206,8 @@ fn rewriting_a_count_rewrites_its_application() {
         SliceElement::UInt8,
         bytes(),
     ));
-    let source = OldMachineTerm::Variable(x);
-    let replacement = OldMachineTerm::Variable(y);
+    let source = OldMachineTerm::var(x);
+    let replacement = OldMachineTerm::var(y);
     let mut rewrite =
         crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, &replacement);
     let checked = rewrite

@@ -53,7 +53,7 @@ pub(super) fn tag(variable: u64) -> crate::kernel::StoredConditionTerm {
         MachineIntegerType::Int32,
         CompareRelation::Equal,
         [
-            &OldMachineTerm::Variable(Variable(variable)),
+            &OldMachineTerm::var(Variable(variable)),
             &OldMachineTerm::constant(0),
         ],
     )
@@ -74,8 +74,8 @@ fn values_equal(left: u64, right: u64) -> crate::kernel::StoredConditionTerm {
         MachineIntegerType::Int32,
         CompareRelation::Equal,
         [
-            &OldMachineTerm::Variable(Variable(left)),
-            &OldMachineTerm::Variable(Variable(right)),
+            &OldMachineTerm::var(Variable(left)),
+            &OldMachineTerm::var(Variable(right)),
         ],
     )
 }
@@ -127,8 +127,8 @@ fn a_later_fact_reads_a_decided_conditional_at_its_branch() {
 fn decided_overflow_guard_reads_its_selected_branch_without_export() {
     let _session = crate::kernel::VerificationSession::enter();
     let guard = StoredConditionTerm::signed_add_overflows(
-        OldMachineTerm::Variable(Variable(985206)),
-        OldMachineTerm::Variable(Variable(985207)),
+        OldMachineTerm::var(Variable(985206)),
+        OldMachineTerm::var(Variable(985207)),
     );
     let view = term(AlgebraicTermNode::If {
         condition: guard.clone(),
@@ -153,8 +153,8 @@ mod scaling_tests {
 fn decided_machine_guard_preserves_its_stored_comparison() {
     let _session = crate::kernel::VerificationSession::enter();
     let guard = StoredConditionTerm::signed_less_than(
-        OldMachineTerm::Variable(Variable(985210)),
-        OldMachineTerm::Variable(Variable(985211)),
+        OldMachineTerm::var(Variable(985210)),
+        OldMachineTerm::var(Variable(985211)),
     );
     let view = term(AlgebraicTermNode::If {
         condition: guard.clone(),
@@ -178,8 +178,8 @@ fn decided_native_guards_reduce_shared_remainders_without_export() {
     let _session = crate::kernel::VerificationSession::enter();
     let ty = MachineIntegerType::UInt64;
     let n = OldMachineTerm::uint64_add(
-        OldMachineTerm::Variable(Variable(985201)),
-        OldMachineTerm::Variable(Variable(985202)),
+        OldMachineTerm::var(Variable(985201)),
+        OldMachineTerm::var(Variable(985202)),
     );
     let guard =
         StoredConditionTerm::uint64_less_than(n.clone(), OldMachineTerm::uint64_constant(5));

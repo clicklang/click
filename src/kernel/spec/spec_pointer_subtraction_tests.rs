@@ -5,7 +5,7 @@ fn specification_subtraction_widens_coordinates_and_retains_pointer_provenance()
     let external = |variable| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(variable)), 4),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(variable)), 4),
         )
     };
     let left = external(32_000);

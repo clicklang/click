@@ -39,7 +39,7 @@ fn wide_storage_exact_typed_store_and_load_preserve_all_bits() {
         literal(crate::kernel::program_expression::uint128_literal(
             (1u128 << 127) | (1u128 << 65) | 1,
         )),
-        ProgramValue::Int128(OldMachineTerm::Variable(Variable(152_001))),
+        ProgramValue::Int128(OldMachineTerm::var(Variable(152_001))),
     ] {
         let ty = value.program_type();
         let state = ExecutionState::new().with_memory(
@@ -210,7 +210,7 @@ fn wide_storage_frame_transport_uses_all_sixteen_bytes() {
                 Box::new(address(0)),
                 LoadKind::Int128,
             ),
-            OldMachineTerm::Variable(Variable(152_003)),
+            OldMachineTerm::var(Variable(152_003)),
         )
     };
     let assumptions = PureFactContext::new();
@@ -258,7 +258,7 @@ fn wide_order_frame_transport_matches_across_a_disjoint_store() {
                 Box::new(address(0)),
                 LoadKind::Bits64,
             ),
-            OldMachineTerm::Variable(Variable(152_004)),
+            OldMachineTerm::var(Variable(152_004)),
         )
     };
     assert!(

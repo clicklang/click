@@ -338,9 +338,9 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         for name in ["c_float32_to_int32", "c_float32_to_uint64"] {
             let native =
-                OldMachineTerm::opaque_conversion(name, OldMachineTerm::Variable(Variable(998209)));
+                OldMachineTerm::opaque_conversion(name, OldMachineTerm::var(Variable(998209)));
             let different =
-                OldMachineTerm::opaque_conversion(name, OldMachineTerm::Variable(Variable(998210)));
+                OldMachineTerm::opaque_conversion(name, OldMachineTerm::var(Variable(998210)));
             let expected = written(&native);
             assert_ne!(expected, written(&different));
             assert!(!expected.requires_checked_match());
@@ -359,7 +359,7 @@ mod tests {
         for condition in [
             crate::kernel::StoredConditionTerm::variable(Variable(998203)),
             StoredConditionTerm::int32_equal(
-                OldMachineTerm::Variable(Variable(998204)),
+                OldMachineTerm::var(Variable(998204)),
                 OldMachineTerm::constant(0),
             ),
             crate::kernel::IntegerComparisonOperator::Equal.written(
@@ -369,7 +369,7 @@ mod tests {
         ] {
             let native = OldMachineTerm::If {
                 condition,
-                then_term: Box::new(OldMachineTerm::Variable(Variable(998206))),
+                then_term: Box::new(OldMachineTerm::var(Variable(998206))),
                 else_term: Box::new(OldMachineTerm::constant(1)),
             };
             for format in crate::kernel::machine_integer::FORMATS {
@@ -406,8 +406,8 @@ mod tests {
                 let native = OldMachineTerm::Binary {
                     format,
                     op,
-                    left: Box::new(OldMachineTerm::Variable(Variable(998201))),
-                    right: Box::new(OldMachineTerm::Variable(Variable(998202))),
+                    left: Box::new(OldMachineTerm::var(Variable(998201))),
+                    right: Box::new(OldMachineTerm::var(Variable(998202))),
                 };
                 let shared = KernelTermImport::default()
                     .machine_arithmetic(format, &native)
@@ -500,7 +500,7 @@ mod tests {
         let native = OldMachineTerm::Binary {
             format,
             op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::Variable(variable)),
+            left: Box::new(OldMachineTerm::var(variable)),
             right: Box::new(OldMachineTerm::constant(1)),
         };
         let shared = KernelTermImport::default()

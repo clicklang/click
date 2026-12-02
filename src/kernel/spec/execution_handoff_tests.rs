@@ -15,7 +15,7 @@ fn adapter(expression: &SpecExpression) -> Vec<ExpressionPath<SpecValue>> {
 fn sum(format: MachineIntegerType) -> SpecExpression {
     SpecExpression::Add(
         Box::new(SpecExpression::value(
-            format.value_from_term(OldMachineTerm::Variable(Variable(998252))),
+            format.value_from_term(OldMachineTerm::var(Variable(998252))),
         )),
         Box::new(SpecExpression::value(format.value_from_term(
             match format {
@@ -231,10 +231,10 @@ fn specification_machine_expression_handoff_keeps_the_execution_root() {
     ] {
         let source = ProgramExpression::Add(
             Box::new(ProgramExpression::value(
-                format.value_from_term(OldMachineTerm::Variable(Variable(999997))),
+                format.value_from_term(OldMachineTerm::var(Variable(999997))),
             )),
             Box::new(ProgramExpression::value(
-                format.value_from_term(OldMachineTerm::Variable(Variable(999998))),
+                format.value_from_term(OldMachineTerm::var(Variable(999998))),
             )),
         );
         let state = ExecutionState::new();
@@ -311,7 +311,7 @@ fn boolean_lowering_preserves_logical_roots_and_exact_c_carriers() {
             OldMachineTerm::literal_word(MachineIntegerType::UInt32, 1),
             false,
         ),
-        (OldMachineTerm::Variable(Variable(999992)), false),
+        (OldMachineTerm::var(Variable(999992)), false),
         (
             OldMachineTerm::BoolCast {
                 to: MachineIntegerType::UInt8,
@@ -466,7 +466,7 @@ fn pointer_lowering_keeps_producers_and_complete_metadata() {
     .with_bounds_owner(Some(Address::symbolic(Variable(999983))))
     .with_bounds(Some(SubobjectBounds::new(
         Address::symbolic(Variable(999984)),
-        OldMachineTerm::Variable(Variable(999985)),
+        OldMachineTerm::var(Variable(999985)),
     )))
     .with_object_type_evidence(Some(ObjectTypeEvidence::parameter(class, 3, 999986, false)));
     let payload = source.shared().clone();
@@ -675,7 +675,7 @@ fn float_lowering_conversions_preserve_bits_roots_and_path_context() {
             KernelFloatType::Float64 => OldMachineTerm::uint64_constant(bits),
         };
         let mut values = literals.into_iter().map(literal).collect::<Vec<_>>();
-        values.push(OldMachineTerm::Variable(Variable(999970)));
+        values.push(OldMachineTerm::var(Variable(999970)));
         values.push(format.written_negate(&literal(0)));
         values.push(match format {
             KernelFloatType::Float32 => crate::kernel::KernelFloatType::Float32.written_binary(
@@ -939,7 +939,7 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
         ))],
     );
     let variable = Variable(999968);
-    let pointer = ProgramValue::Int32(OldMachineTerm::Variable(variable));
+    let pointer = ProgramValue::Int32(OldMachineTerm::var(variable));
     let outer = |pointer: ProgramValue| {
         call(
             "outer_array_guard",
@@ -1033,7 +1033,7 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
 #[test]
 fn spec_if_retention_keeps_raw_machine_guards_cold_at_each_width() {
     let _session = crate::kernel::VerificationSession::enter();
-    let variable = OldMachineTerm::Variable(Variable(992185));
+    let variable = OldMachineTerm::var(Variable(992185));
     for (format, left, right, logical, checked) in [
         (
             MachineIntegerType::Int32,

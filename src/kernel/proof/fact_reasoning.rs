@@ -2255,7 +2255,7 @@ mod tests {
     fn overflow_polarity_forms_keep_the_written_operands_without_export() {
         use super::*;
         let _session = VerificationSession::enter();
-        let operands = [895163, 895164].map(|id| OldMachineTerm::Variable(Variable(id)));
+        let operands = [895163, 895164].map(|id| OldMachineTerm::var(Variable(id)));
         let [left, right] = operands.each_ref().map(MachineOperandView::Old);
         let field = StoredConditionTerm::written_overflow(
             MachineIntegerType::Int32,
@@ -2511,7 +2511,7 @@ mod tests {
                     panic!("expected negative mirror")
                 };
                 assert_eq!(mirrored.root(), expected.root());
-                let unused = OldMachineTerm::Variable(Variable(895014));
+                let unused = OldMachineTerm::var(Variable(895014));
                 let rewritten = super::super::term_rewrite::TermRewrite::for_bits(&unused, &unused)
                     .proposition(&claim);
                 let (result, false) = condition_claim(&rewritten).unwrap() else {
@@ -2618,7 +2618,7 @@ mod tests {
     fn listed_signed_order_chain_requires_connected_edges_and_strictness() {
         use super::*;
 
-        let terms = [701, 702, 703, 704].map(|id| OldMachineTerm::Variable(Variable(id)));
+        let terms = [701, 702, 703, 704].map(|id| OldMachineTerm::var(Variable(id)));
         let order = |from: usize, to: usize, strict| {
             let left = terms[from].clone();
             let right = terms[to].clone();
@@ -2650,8 +2650,8 @@ mod tests {
     fn scalar_read_bridge_selects_only_positive_word32_equalities_without_export() {
         use super::*;
         let _session = VerificationSession::enter();
-        let left = OldMachineTerm::Variable(Variable(1005260));
-        let right = OldMachineTerm::Variable(Variable(1005261));
+        let left = OldMachineTerm::var(Variable(1005260));
+        let right = OldMachineTerm::var(Variable(1005261));
         for (format, relation, truth, accepts) in [
             (
                 MachineIntegerType::UInt32,
@@ -2709,8 +2709,8 @@ mod tests {
         use super::*;
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let x = OldMachineTerm::Variable(Variable(1005250));
-        let y = OldMachineTerm::Variable(Variable(1005251));
+        let x = OldMachineTerm::var(Variable(1005250));
+        let y = OldMachineTerm::var(Variable(1005251));
         let observed = |word| IntegerTerm::Machine(SharedMachineIntegerTerm::intern(format, word));
         let retained = crate::kernel::IntegerComparisonOperator::LessThan
             .condition(observed(x.clone()), observed(y.clone()));
@@ -2746,7 +2746,7 @@ mod tests {
         let remainder = OldMachineTerm::machine_binary(
             MachineIntegerType::Int32,
             MachineBinaryOp::Remainder,
-            OldMachineTerm::Variable(Variable(1005290)),
+            OldMachineTerm::var(Variable(1005290)),
             OldMachineTerm::constant(2),
         );
         let native = StoredConditionTerm::int32_equal(remainder, OldMachineTerm::constant(0));
@@ -2785,7 +2785,7 @@ mod tests {
             let native = OldMachineTerm::machine_binary(
                 format,
                 MachineBinaryOp::Subtract,
-                OldMachineTerm::Variable(Variable(1005200)),
+                OldMachineTerm::var(Variable(1005200)),
                 constant(1),
             );
             let root = KernelTermImport::default()
@@ -2952,7 +2952,7 @@ mod tests {
             MachineIntegerType::Int64,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::Variable(Variable(90_000)),
+                &OldMachineTerm::var(Variable(90_000)),
                 &OldMachineTerm::uint64_constant(0),
             ],
         );
@@ -2966,8 +2966,8 @@ mod tests {
         let eq = |a, b| {
             Proposition::condition_is(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(a)),
-                    OldMachineTerm::Variable(Variable(b)),
+                    OldMachineTerm::var(Variable(a)),
+                    OldMachineTerm::var(Variable(b)),
                 ),
                 true,
             )
@@ -3038,10 +3038,7 @@ mod tests {
             AddressBase::ExternalArgument,
             AddressOffset::raw_add(
                 AddressOffset::raw_add(
-                    AddressOffset::scaled_int32_node(
-                        OldMachineTerm::Variable(Variable(100_000)),
-                        4,
-                    ),
+                    AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(100_000)), 4),
                     AddressOffset::constant(8),
                 ),
                 AddressOffset::constant(4),
@@ -3054,7 +3051,7 @@ mod tests {
         let quantified = |retained_state: &crate::kernel::SharedMemory, binder: Variable| {
             let pointer = Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scaled_int32_node(OldMachineTerm::Variable(binder), 4),
+                AddressOffset::scaled_int32_node(OldMachineTerm::var(binder), 4),
             );
             let load = load_variable_for_cell_with_origin(
                 &crate::kernel::ProgramPoint::starting_at((retained_state).memory()),
@@ -3069,7 +3066,7 @@ mod tests {
                 Sort::ProgramInt32,
                 Proposition::condition_is(
                     StoredConditionTerm::int32_equal(
-                        OldMachineTerm::Variable(load),
+                        OldMachineTerm::var(load),
                         OldMachineTerm::constant(7),
                     ),
                     true,
@@ -3098,7 +3095,7 @@ mod tests {
         let pointer = Address::new("cell".into(), AddressOffset::constant(0));
         let memory = SymbolicMemory::new().with_block("cell", 4).store(
             pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::Variable(Variable(11))),
+            ProgramValue::Int32(OldMachineTerm::var(Variable(11))),
         );
         let proposition = |binder| {
             crate::kernel::quantifiers::test_forall(
@@ -3115,7 +3112,7 @@ mod tests {
                                 pointer.clone(),
                                 crate::kernel::LoadKind::Int32,
                             ),
-                            &OldMachineTerm::Variable(Variable(binder)),
+                            &OldMachineTerm::var(Variable(binder)),
                         ],
                     ),
                     true,
@@ -3162,10 +3159,8 @@ mod tests {
             &crate::kernel::ProgramPoint::starting_at((&intern_memory(after.clone())).memory()),
         );
 
-        let unchanged = OriginsUnchanged::new(&assumptions).decide(
-            OldMachineTerm::Variable(left),
-            OldMachineTerm::Variable(right),
-        );
+        let unchanged = OriginsUnchanged::new(&assumptions)
+            .decide(OldMachineTerm::var(left), OldMachineTerm::var(right));
         assert!(
             unchanged,
             "the effect fact should transport the preserved cell"
@@ -3207,8 +3202,8 @@ mod tests {
         );
         let (changed_unchanged, events) = crate::instrumentation::collect(|| {
             OriginsUnchanged::new(&PureFactContext::new()).decide(
-                OldMachineTerm::Variable(changed_left),
-                OldMachineTerm::Variable(changed_right),
+                OldMachineTerm::var(changed_left),
+                OldMachineTerm::var(changed_right),
             )
         });
         assert!(
@@ -3237,10 +3232,7 @@ mod tests {
                         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                             MachineIntegerType::Int32,
                             CompareRelation::Equal,
-                            [
-                                &OldMachineTerm::Variable(outer),
-                                &OldMachineTerm::Variable(free),
-                            ],
+                            [&OldMachineTerm::var(outer), &OldMachineTerm::var(free)],
                         ),
                         true,
                     )),
@@ -3252,10 +3244,7 @@ mod tests {
                             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                                 MachineIntegerType::Int32,
                                 CompareRelation::Equal,
-                                [
-                                    &OldMachineTerm::Variable(inner),
-                                    &OldMachineTerm::Variable(outer),
-                                ],
+                                [&OldMachineTerm::var(inner), &OldMachineTerm::var(outer)],
                             ),
                             true,
                         ),
@@ -3303,7 +3292,7 @@ mod tests {
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     [
-                        &OldMachineTerm::Variable(Variable(1)),
+                        &OldMachineTerm::var(Variable(1)),
                         &OldMachineTerm::constant(value),
                     ],
                 ),
@@ -3321,10 +3310,7 @@ mod tests {
                         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                             MachineIntegerType::Int32,
                             CompareRelation::LessThan,
-                            [
-                                &OldMachineTerm::Variable(binder),
-                                &OldMachineTerm::Variable(bound),
-                            ],
+                            [&OldMachineTerm::var(binder), &OldMachineTerm::var(bound)],
                         ),
                         true,
                     ),
@@ -3416,7 +3402,7 @@ mod tests {
                 ProgramPoint::at(&memory),
                 Address::new(
                     "p".into(),
-                    AddressOffset::scaled_int32_node(OldMachineTerm::Variable(index), 4),
+                    AddressOffset::scaled_int32_node(OldMachineTerm::var(index), 4),
                 ),
                 crate::kernel::LoadKind::Int32,
             )
@@ -3430,7 +3416,7 @@ mod tests {
                     crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
-                        [&term, &OldMachineTerm::Variable(index)],
+                        [&term, &OldMachineTerm::var(index)],
                     ),
                     true,
                 ),
@@ -3459,15 +3445,12 @@ mod tests {
     fn quantified_check_key_canonicalizes_range_fold_binders() {
         let universal = |index: Variable, accumulator: Variable, item: Variable| {
             let fold = crate::kernel::KernelFold::checked_machine_word(
-                OldMachineTerm::Variable(index),
-                OldMachineTerm::add(OldMachineTerm::Variable(index), OldMachineTerm::constant(4)),
+                OldMachineTerm::var(index),
+                OldMachineTerm::add(OldMachineTerm::var(index), OldMachineTerm::constant(4)),
                 OldMachineTerm::constant(0),
                 accumulator,
                 item,
-                OldMachineTerm::add(
-                    OldMachineTerm::Variable(accumulator),
-                    OldMachineTerm::Variable(item),
-                ),
+                OldMachineTerm::add(OldMachineTerm::var(accumulator), OldMachineTerm::var(item)),
             );
             crate::kernel::quantifiers::test_forall(
                 Default::default(),
@@ -3508,7 +3491,7 @@ mod tests {
     fn fold_body_separation_fact_matches_across_store_states() {
         let owner_base = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(100_000)), 4),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(100_000)), 4),
         );
         let owner_field = |bytes: i64| {
             Address::new(
@@ -4085,7 +4068,7 @@ mod integer_reflexivity_tests {
             IntegerTerm::Variable(Variable(920)),
             IntegerTerm::from_machine(
                 MachineIntegerType::Int32,
-                OldMachineTerm::Variable(Variable(920)),
+                OldMachineTerm::var(Variable(920)),
             )
             .unwrap(),
         ] {
@@ -4189,7 +4172,7 @@ mod integer_reflexivity_tests {
                 IntegerTerm::var(left_accumulator),
                 IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
                     MachineIntegerType::Int32,
-                    OldMachineTerm::Variable(left_item),
+                    OldMachineTerm::var(left_item),
                 )),
             ),
         );
@@ -4201,7 +4184,7 @@ mod integer_reflexivity_tests {
                 IntegerTerm::var(right_accumulator),
                 IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
                     MachineIntegerType::Int32,
-                    OldMachineTerm::Variable(right_item),
+                    OldMachineTerm::var(right_item),
                 )),
             ),
         );
@@ -4225,7 +4208,7 @@ mod integer_reflexivity_tests {
             let accumulator = Variable(seed);
             let item = Variable(seed + 1);
             let pointer = Address::new("listed-fold".into(), AddressOffset::constant(0))
-                .offset_by_typed_elements(OldMachineTerm::Variable(item), 4, false, false);
+                .offset_by_typed_elements(OldMachineTerm::var(item), 4, false, false);
             integer_fold(
                 int32_index(),
                 accumulator,
@@ -4353,10 +4336,10 @@ mod integer_reflexivity_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let condition = StoredConditionTerm::signed_add_overflows(
             OldMachineTerm::add(
-                OldMachineTerm::Variable(Variable(975011)),
-                OldMachineTerm::Variable(Variable(975012)),
+                OldMachineTerm::var(Variable(975011)),
+                OldMachineTerm::var(Variable(975012)),
             ),
-            OldMachineTerm::Variable(Variable(975013)),
+            OldMachineTerm::var(Variable(975013)),
         );
         let goal = Proposition::condition_is(condition, false);
         let bounds =
@@ -4582,8 +4565,8 @@ mod integer_reflexivity_tests {
 
     #[test]
     fn normalize_using_reverses_int32_equality_and_disequality() {
-        let left = OldMachineTerm::Variable(Variable(95_302));
-        let right = OldMachineTerm::Variable(Variable(95_303));
+        let left = OldMachineTerm::var(Variable(95_302));
+        let right = OldMachineTerm::var(Variable(95_303));
         for value in [true, false] {
             let premise = Proposition::condition_is(
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
@@ -4638,7 +4621,7 @@ mod integer_reflexivity_tests {
         let integer_item = Variable(99_000);
         let machine_item = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
             MachineIntegerType::Int32,
-            OldMachineTerm::Variable(integer_item),
+            OldMachineTerm::var(integer_item),
         ));
         let integer_bound = integer_fold(
             integer_index(),
@@ -4676,8 +4659,8 @@ mod uint64_loop_tests {
 
     #[test]
     fn uint64_equality_certificate_requires_both_order_premises() {
-        let a = OldMachineTerm::Variable(Variable(981001));
-        let b = OldMachineTerm::Variable(Variable(981002));
+        let a = OldMachineTerm::var(Variable(981001));
+        let b = OldMachineTerm::var(Variable(981002));
         let goal =
             Proposition::condition_is(StoredConditionTerm::int64_equal(a.clone(), b.clone()), true);
         let le = Proposition::condition_is(
@@ -4695,9 +4678,9 @@ mod uint64_loop_tests {
 
     #[test]
     fn uint64_subtraction_upper_bound_requires_no_wrap_and_the_upper_bound() {
-        let length = OldMachineTerm::Variable(Variable(981_011));
-        let removed = OldMachineTerm::Variable(Variable(981_012));
-        let upper = OldMachineTerm::Variable(Variable(981_013));
+        let length = OldMachineTerm::var(Variable(981_011));
+        let removed = OldMachineTerm::var(Variable(981_012));
+        let upper = OldMachineTerm::var(Variable(981_013));
         let difference = OldMachineTerm::Binary {
             format: MachineIntegerType::UInt64,
             op: MachineBinaryOp::Subtract,
@@ -4754,10 +4737,10 @@ mod uint64_loop_tests {
 
     #[test]
     fn uint64_partial_restoration_requires_both_subtraction_and_addition_bounds() {
-        let whole = OldMachineTerm::Variable(Variable(981_021));
-        let removed = OldMachineTerm::Variable(Variable(981_022));
-        let restored = OldMachineTerm::Variable(Variable(981_023));
-        let upper = OldMachineTerm::Variable(Variable(981_024));
+        let whole = OldMachineTerm::var(Variable(981_021));
+        let removed = OldMachineTerm::var(Variable(981_022));
+        let restored = OldMachineTerm::var(Variable(981_023));
+        let upper = OldMachineTerm::var(Variable(981_024));
         let difference = OldMachineTerm::uint64_subtract(whole.clone(), removed.clone());
         let premises = [
             Proposition::condition_is(
@@ -5103,7 +5086,7 @@ mod index_sum_offset_tests {
     use crate::kernel::proof::PureFactStore;
 
     pub(super) fn index(id: u64) -> OldMachineTerm {
-        OldMachineTerm::Variable(Variable(id))
+        OldMachineTerm::var(Variable(id))
     }
 
     pub(super) fn scaled(id: u64, byte_width: i64) -> AddressOffset {

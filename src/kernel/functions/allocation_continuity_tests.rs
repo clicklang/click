@@ -26,7 +26,7 @@ fn int32_continuity(
 fn continuity_refuses_allocation_sizes_of_different_formats() {
     let base = Address::new(AddressBase::Heap(930_200), AddressOffset::constant(0));
     let other = Address::new(AddressBase::Heap(930_201), AddressOffset::constant(0));
-    let count = OldMachineTerm::Variable(Variable(930_202));
+    let count = OldMachineTerm::var(Variable(930_202));
     let wide = AllocationSize::new(
         OldMachineTerm::uint64_multiply(count.clone(), OldMachineTerm::uint64_constant(4)),
         AllocationSizeKind::UInt64,
@@ -59,7 +59,7 @@ fn continuity_refuses_allocation_sizes_of_different_formats() {
     );
     let other_wide = AllocationSize::new(
         OldMachineTerm::uint64_multiply(
-            OldMachineTerm::Variable(Variable(930_204)),
+            OldMachineTerm::var(Variable(930_204)),
             OldMachineTerm::uint64_constant(4),
         ),
         AllocationSizeKind::UInt64,
@@ -197,7 +197,7 @@ fn contract_retirement_invalidates_creation_history_even_with_replacement() {
             .unwrap()
             .created_here(&base.base)
     );
-    let replacement_bytes = OldMachineTerm::Variable(Variable(930_101));
+    let replacement_bytes = OldMachineTerm::var(Variable(930_101));
     assert!(matches!(
         int32_continuity(
             &base,
@@ -255,7 +255,7 @@ fn contract_retirement_invalidates_creation_history_even_with_replacement() {
 fn external_pointer(variable: u64) -> Address {
     Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(variable)), 4),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(variable)), 4),
     )
 }
 
@@ -374,7 +374,7 @@ fn allocation_size_continuity_uses_graph_with_state_scope() {
     let before = crate::kernel::intern_memory(SymbolicMemory::new().with_block("alloc-size", 8));
     let pointer = |index| Address::new("alloc-size".into(), AddressOffset::scale_int32(index, 4));
     let load = |memory: &SharedMemory, index| {
-        OldMachineTerm::Variable(crate::kernel::load_variable_for_cell_with_origin(
+        OldMachineTerm::var(crate::kernel::load_variable_for_cell_with_origin(
             &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             &pointer(index),
             crate::kernel::LoadKind::Int32,
@@ -383,8 +383,8 @@ fn allocation_size_continuity_uses_graph_with_state_scope() {
         ))
     };
     let (a, b) = (
-        OldMachineTerm::Variable(Variable(930_010)),
-        OldMachineTerm::Variable(Variable(930_011)),
+        OldMachineTerm::var(Variable(930_010)),
+        OldMachineTerm::var(Variable(930_011)),
     );
     let after = crate::kernel::intern_memory(before.memory().clone().store(
         pointer(b.clone()),
@@ -542,8 +542,8 @@ mod scaling_tests {
 /// entry clause, a held body) is assumed.
 #[test]
 fn a_contract_uint64_allocation_size_needs_the_no_wrap_decision() {
-    let count = OldMachineTerm::Variable(Variable(930_300));
-    let other = OldMachineTerm::Variable(Variable(930_301));
+    let count = OldMachineTerm::var(Variable(930_300));
+    let other = OldMachineTerm::var(Variable(930_301));
     let product =
         OldMachineTerm::uint64_multiply(count.clone(), OldMachineTerm::uint64_constant(4));
     let unbounded = PureFactContext::new();

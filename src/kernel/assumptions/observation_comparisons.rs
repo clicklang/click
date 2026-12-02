@@ -705,7 +705,7 @@ mod compound_observation_lookup_tests {
             let sum = OldMachineTerm::Binary {
                 format,
                 op: MachineBinaryOp::Add,
-                left: OldMachineTerm::Variable(Variable(991450)).into(),
+                left: OldMachineTerm::var(Variable(991450)).into(),
                 right: OldMachineTerm::constant_at32(format, 1).into(),
             };
             let fact = |shared, second, truth| {
@@ -749,7 +749,7 @@ mod compound_observation_lookup_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
         let source = IntegerComparisonOperator::LessThan.written(
-            IntegerTerm::from_machine(ty, OldMachineTerm::Variable(Variable(991447)))
+            IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(991447)))
                 .unwrap()
                 .into(),
             IntegerTerm::constant_i64(7).into(),
@@ -836,8 +836,8 @@ mod compound_observation_lookup_tests {
                 let operand = OldMachineTerm::Binary {
                     format,
                     op: MachineBinaryOp::Add,
-                    left: OldMachineTerm::Variable(Variable(989101)).into(),
-                    right: OldMachineTerm::Variable(Variable(989102)).into(),
+                    left: OldMachineTerm::var(Variable(989101)).into(),
+                    right: OldMachineTerm::var(Variable(989102)).into(),
                 };
                 let bound = crate::kernel::machine_integer::range::constant_word(
                     format,
@@ -955,8 +955,8 @@ mod compound_observation_lookup_tests {
             OldMachineTerm::logical_machine_binary(
                 ty,
                 MachineBinaryOp::Multiply,
-                OldMachineTerm::Variable(Variable(989001)),
-                OldMachineTerm::Variable(Variable(989002)),
+                OldMachineTerm::var(Variable(989001)),
+                OldMachineTerm::var(Variable(989002)),
             ),
             OldMachineTerm::constant(u32::MAX),
         );

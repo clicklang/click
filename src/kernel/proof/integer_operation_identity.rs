@@ -117,8 +117,8 @@ mod tests {
         lo: BigInt,
         hi: BigInt,
     ) -> (Vec<Proposition>, Proposition, IntegerTerm) {
-        let left = OldMachineTerm::Variable(Variable(171_001));
-        let right = OldMachineTerm::Variable(Variable(171_002));
+        let left = OldMachineTerm::var(Variable(171_001));
+        let right = OldMachineTerm::var(Variable(171_002));
         let observe =
             |value: &OldMachineTerm| IntegerTerm::from_machine(ty, value.clone()).unwrap();
         let value = if subtract {
@@ -219,8 +219,8 @@ mod tests {
 
     #[test]
     fn integer_operation_identity_refuses_mismatched_operations_types_and_polarity() {
-        let left = OldMachineTerm::Variable(Variable(171_001));
-        let right = OldMachineTerm::Variable(Variable(171_002));
+        let left = OldMachineTerm::var(Variable(171_001));
+        let right = OldMachineTerm::var(Variable(171_002));
         let (premises, goal, value) = inputs(
             Ty::Int32,
             false,

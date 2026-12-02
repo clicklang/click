@@ -665,7 +665,7 @@ mod tests {
     }
 
     fn variable(id: u64) -> OldMachineTerm {
-        OldMachineTerm::Variable(Variable(id))
+        OldMachineTerm::var(Variable(id))
     }
 
     #[test]

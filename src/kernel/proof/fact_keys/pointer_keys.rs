@@ -391,7 +391,7 @@ mod tests {
                 OldMachineTerm::Binary {
                     format: MachineIntegerType::Int32,
                     op: MachineBinaryOp::Add,
-                    left: OldMachineTerm::Variable(Variable(1010002)).into(),
+                    left: OldMachineTerm::var(Variable(1010002)).into(),
                     right: OldMachineTerm::constant(4).into(),
                 },
             )))
@@ -408,7 +408,7 @@ mod tests {
             MachineIntegerType::UInt64,
         ] {
             let scalar =
-                SharedMachineIntegerTerm::index(ty, OldMachineTerm::Variable(Variable(1010003)));
+                SharedMachineIntegerTerm::index(ty, OldMachineTerm::var(Variable(1010003)));
             let scaled = if matches!(ty, MachineIntegerType::Int32 | MachineIntegerType::UInt32) {
                 AddressOffset::int32_scaled(scalar, -4)
             } else {

@@ -5119,8 +5119,8 @@ mod tests {
     fn signed_addition_bounds_checks_each_intermediate_and_both_citations() {
         use crate::kernel::{StoredConditionTerm, Variable, VerificationSession};
         let _session = VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(895021));
-        let y = OldMachineTerm::Variable(Variable(895022));
+        let x = OldMachineTerm::var(Variable(895021));
+        let y = OldMachineTerm::var(Variable(895022));
         let number = |value: i32| OldMachineTerm::constant(value as u32);
         let add = |left, right| OldMachineTerm::Binary {
             format: MachineIntegerType::Int32,
@@ -5231,7 +5231,7 @@ mod tests {
             VerificationSession,
         };
         let _session = VerificationSession::enter();
-        let x = OldMachineTerm::Variable(crate::kernel::Variable(1081201));
+        let x = OldMachineTerm::var(crate::kernel::Variable(1081201));
         let mut native = x.clone();
         let mut root = KernelTerm::retained_machine_operand(MachineIntegerType::Int32, V::Old(&x));
         for depth in 0..9 {
@@ -5305,7 +5305,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let term = OldMachineTerm::add(
-            OldMachineTerm::Variable(Variable(986307)),
+            OldMachineTerm::var(Variable(986307)),
             OldMachineTerm::constant(2),
         );
         let left = KernelTermImport::default()
@@ -5353,7 +5353,7 @@ mod tests {
                 OverflowOperation::Divide,
             ] {
                 use crate::kernel::{MachineOperandView, StoredConditionTerm};
-                let left = OldMachineTerm::Variable(crate::kernel::Variable(986302));
+                let left = OldMachineTerm::var(crate::kernel::Variable(986302));
                 let right = match format {
                     MachineIntegerType::Int64 | MachineIntegerType::UInt64 => {
                         OldMachineTerm::int64_constant(1)
@@ -5421,7 +5421,7 @@ mod tests {
             (MachineIntegerType::Int32, SignedDefinedWidth::Int32),
             (MachineIntegerType::Int64, SignedDefinedWidth::Int64),
         ] {
-            let term = OldMachineTerm::Variable(Variable(982601));
+            let term = OldMachineTerm::var(Variable(982601));
             for constant in [-5, 0, 7] {
                 let literal = if format == MachineIntegerType::Int32 {
                     OldMachineTerm::constant(constant as u32)
@@ -5488,7 +5488,7 @@ mod tests {
         use crate::kernel::{IntegerTerm, MachineIntegerConstant, MachineIntegerType, Variable};
         let native_cast = |source, destination, variable| OldMachineTerm::Cast {
             spelling: MachineCastSpelling::Generic,
-            value: Box::new(OldMachineTerm::Variable(Variable(variable))),
+            value: Box::new(OldMachineTerm::var(Variable(variable))),
             from: source,
             to: destination,
         };
@@ -5581,14 +5581,14 @@ mod tests {
             Box::new(deep_pointer(pointer_depth)),
             crate::kernel::AddressObjectClass::NONE,
         );
-        let variable = OldMachineTerm::Variable(crate::kernel::Variable(394));
+        let variable = OldMachineTerm::var(crate::kernel::Variable(394));
         let mut tagged = address;
         for index in 0..tag_depth {
             tagged = OldMachineTerm::Binary {
                 format: MachineIntegerType::UInt64,
                 op: MachineBinaryOp::Add,
                 left: Box::new(tagged),
-                right: Box::new(OldMachineTerm::Variable(crate::kernel::Variable(
+                right: Box::new(OldMachineTerm::var(crate::kernel::Variable(
                     (400 + index) as u64,
                 ))),
             };
@@ -5613,7 +5613,7 @@ mod tests {
         let wide = OldMachineTerm::Binary {
             format: MachineIntegerType::UInt64,
             op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::Variable(crate::kernel::Variable(1))),
+            left: Box::new(OldMachineTerm::var(crate::kernel::Variable(1))),
             right: Box::new(OldMachineTerm::uint64_constant(1)),
         };
         let bound = Proposition::condition_is(
@@ -5631,7 +5631,7 @@ mod tests {
     fn pointer_scalar_bounds_read_written_order_without_exporting_the_predicate() {
         use crate::kernel::{MachineOperandView, StoredConditionTerm, Variable};
         let _session = crate::kernel::VerificationSession::enter();
-        let value = OldMachineTerm::Variable(Variable(188_549));
+        let value = OldMachineTerm::var(Variable(188_549));
         let condition = StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::GreaterThan,
@@ -5715,16 +5715,14 @@ mod tests {
                 Box::new(pointer(AddressOffset::constant(0))),
                 crate::kernel::AddressObjectClass::NONE,
             );
-            let variable = OldMachineTerm::Variable(crate::kernel::Variable(294));
+            let variable = OldMachineTerm::var(crate::kernel::Variable(294));
             let mut tagged = address;
             for index in 0..depth {
                 tagged = OldMachineTerm::Binary {
                     format: MachineIntegerType::UInt64,
                     op: MachineBinaryOp::Add,
                     left: Box::new(tagged),
-                    right: Box::new(OldMachineTerm::Variable(crate::kernel::Variable(
-                        300 + index,
-                    ))),
+                    right: Box::new(OldMachineTerm::var(crate::kernel::Variable(300 + index))),
                 };
             }
             let form = tagged_form(
@@ -5780,7 +5778,7 @@ mod unsigned_widening_tests {
 
     #[test]
     fn widened_operand_identity_preserves_leaf_and_conversion_identity() {
-        let value = OldMachineTerm::Variable(Variable(994_101));
+        let value = OldMachineTerm::var(Variable(994_101));
         let widened =
             OldMachineTerm::legacy_cast(MachineCastSpelling::UInt64From32, Box::new(value.clone()));
         assert!(bitvector_equal(&widened, &widened));

@@ -5027,7 +5027,7 @@ mod pointer_integer_tests {
             cast(member_word.clone(), ProgramType::VoidPointer, &context).unwrap(),
             ProgramValue::Pointer(member.with_type(ProgramType::VoidPointer))
         );
-        let variable = OldMachineTerm::Variable(Variable(991_003));
+        let variable = OldMachineTerm::var(Variable(991_003));
         let context = context.assume_condition_field(
             StoredConditionTerm::uint64_equal(
                 variable.clone(),
@@ -5168,7 +5168,7 @@ mod packed_word_contract_tests {
 
     #[test]
     fn complete_word_narrowing_uses_its_numeric_equality() {
-        let bits = OldMachineTerm::Variable(Variable(997_020));
+        let bits = OldMachineTerm::var(Variable(997_020));
         let context = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::uint64_equal(bits.clone(), OldMachineTerm::uint64_constant(41)),
             true,
@@ -5190,7 +5190,7 @@ mod packed_word_contract_tests {
     #[test]
     fn incoming_word_carriers_need_full_equality() {
         let _session = crate::kernel::VerificationSession::enter();
-        let bits = OldMachineTerm::Variable(Variable(997_001));
+        let bits = OldMachineTerm::var(Variable(997_001));
         let word =
             ProgramValue::UInt64(bits.clone()).complete_word(Address::symbolic(Variable(997_002)));
         let other = ProgramValue::UInt64(bits).complete_word(Address::symbolic(Variable(997_003)));
@@ -5231,7 +5231,7 @@ mod packed_word_contract_tests {
     fn modified_incoming_word_tag_bits_must_be_cleared_before_casting() {
         let _session = crate::kernel::VerificationSession::enter();
         let context = PureFactContext::new();
-        let word = ProgramValue::UInt64(OldMachineTerm::Variable(Variable(997_010)))
+        let word = ProgramValue::UInt64(OldMachineTerm::var(Variable(997_010)))
             .complete_word(Address::symbolic(Variable(997_011)));
         let original = cast(word.clone(), &context);
         let value_of = |paths: Vec<ExpressionPath>| {

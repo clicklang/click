@@ -166,7 +166,7 @@ fn reads_of_different_bytes_are_not_related() {
 fn a_native_sign_cast_constant_decides_its_operand() {
     use MachineIntegerType::{Int8, UInt8};
     let _session = crate::kernel::VerificationSession::enter();
-    let operand = OldMachineTerm::Variable(Variable(612_201));
+    let operand = OldMachineTerm::var(Variable(612_201));
     let signed = OldMachineTerm::signed_byte(operand.clone());
     for (signed_value, unsigned_value) in BYTE_PAIRS {
         let context = PureFactContext::new().assume_condition_field(

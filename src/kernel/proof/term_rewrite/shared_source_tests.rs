@@ -21,7 +21,7 @@ fn retained_sources_match_native_syntax_without_export() {
         T::Int64,
         T::UInt64,
     ] {
-        let variable = OldMachineTerm::Variable(Variable(992500));
+        let variable = OldMachineTerm::var(Variable(992500));
         let literal = OldMachineTerm::literal_word(format, 3);
         let sum = OldMachineTerm::Binary {
             format,
@@ -41,7 +41,7 @@ fn retained_sources_match_native_syntax_without_export() {
         };
         for source in [variable.clone(), literal.clone(), sum, cast, conversion] {
             let retained = imported(format, &source);
-            let replacement = OldMachineTerm::Variable(Variable(992502));
+            let replacement = OldMachineTerm::var(Variable(992502));
             let retained_replacement = imported(format, &replacement);
             for goal in [
                 source.clone(),
@@ -51,7 +51,7 @@ fn retained_sources_match_native_syntax_without_export() {
                     left: source.clone().into(),
                     right: source.clone().into(),
                 },
-                OldMachineTerm::Variable(Variable(992503)),
+                OldMachineTerm::var(Variable(992503)),
             ] {
                 let mut baseline = TermRewrite::for_bits_checked(&source, &replacement);
                 let expected = baseline.bits(&goal);
@@ -99,7 +99,7 @@ fn retained_sources_preserve_fold_shadowing_capture_and_refusal() {
     let item = Variable(992510);
     let other = Variable(992511);
     let format = MachineIntegerType::Int32;
-    let source_variable = OldMachineTerm::Variable(item);
+    let source_variable = OldMachineTerm::var(item);
     let goal = IntegerTerm::range_fold(
         IntegerRangeFoldIndex::Int32 {
             start: SharedIntegerRangeEndpoint::intern(source_variable.clone()),
@@ -110,16 +110,16 @@ fn retained_sources_preserve_fold_shadowing_capture_and_refusal() {
         item,
         IntegerTerm::from_machine(
             format,
-            OldMachineTerm::add(source_variable.clone(), OldMachineTerm::Variable(other)),
+            OldMachineTerm::add(source_variable.clone(), OldMachineTerm::var(other)),
         )
         .unwrap(),
     );
     for (source, replacement) in [
-        (source_variable.clone(), OldMachineTerm::Variable(other)),
-        (OldMachineTerm::Variable(other), source_variable.clone()),
+        (source_variable.clone(), OldMachineTerm::var(other)),
+        (OldMachineTerm::var(other), source_variable.clone()),
         (
             OldMachineTerm::add(source_variable, OldMachineTerm::constant(1)),
-            OldMachineTerm::Variable(other),
+            OldMachineTerm::var(other),
         ),
     ] {
         let retained = imported(format, &source);
@@ -147,11 +147,11 @@ fn retained_sources_preserve_fold_shadowing_capture_and_refusal() {
 fn opaque_sources_and_replacements_keep_observations_and_fold_endpoints() {
     let _session = VerificationSession::enter();
     for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
-        let x = OldMachineTerm::Variable(Variable(992520));
+        let x = OldMachineTerm::var(Variable(992520));
         let replacement = OldMachineTerm::If {
             condition: crate::kernel::StoredConditionTerm::variable(Variable(992521)),
             then_term: x.clone().into(),
-            else_term: OldMachineTerm::Variable(Variable(992522)).into(),
+            else_term: OldMachineTerm::var(Variable(992522)).into(),
         };
         for (x, replacement) in [(x.clone(), replacement.clone()), (replacement, x)] {
             let sum = OldMachineTerm::Binary {
@@ -164,7 +164,7 @@ fn opaque_sources_and_replacements_keep_observations_and_fold_endpoints() {
             for source in [
                 x.clone(),
                 sum.clone(),
-                OldMachineTerm::Variable(Variable(992523)),
+                OldMachineTerm::var(Variable(992523)),
             ] {
                 let expected = TermRewrite::for_bits_checked(&source, &replacement).bits(&sum);
                 let root =
@@ -214,15 +214,15 @@ fn opaque_source_matching_preserves_existing_fold_scope_refusals() {
     for binds_source in [false, true] {
         let source = OldMachineTerm::If {
             condition: crate::kernel::StoredConditionTerm::variable(Variable(992532)),
-            then_term: OldMachineTerm::Variable(if binds_source { item } else { other }).into(),
-            else_term: OldMachineTerm::Variable(Variable(992533)).into(),
+            then_term: OldMachineTerm::var(if binds_source { item } else { other }).into(),
+            else_term: OldMachineTerm::var(Variable(992533)).into(),
         };
         let to = if binds_source {
             OldMachineTerm::constant(7)
         } else {
-            OldMachineTerm::Variable(item)
+            OldMachineTerm::var(item)
         };
-        let native = OldMachineTerm::add(source.clone(), OldMachineTerm::Variable(item));
+        let native = OldMachineTerm::add(source.clone(), OldMachineTerm::var(item));
         let body: SharedIntegerTerm = IntegerTerm::Machine(
             SharedMachineIntegerTerm::from_shared(
                 ty,
@@ -263,8 +263,7 @@ fn rewritten_opaque_observations_match_fresh_lowering_without_exports() {
     let format = MachineIntegerType::UInt64;
     let source = OldMachineTerm::integer_address(Address::symbolic(Variable(992560)));
     let replacement = OldMachineTerm::integer_address(Address::symbolic(Variable(992561)));
-    let sum =
-        |address| OldMachineTerm::uint64_add(address, OldMachineTerm::Variable(Variable(992562)));
+    let sum = |address| OldMachineTerm::uint64_add(address, OldMachineTerm::var(Variable(992562)));
     let input = IntegerTerm::from_machine(format, sum(source.clone())).unwrap();
     let expected = IntegerTerm::from_machine(format, sum(replacement.clone())).unwrap();
     let exports = KernelTermExport::machine_export_count();

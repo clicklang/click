@@ -46,7 +46,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = KernelMatch::test_scrutinee(vec![]).algebraic_type;
         let word = OldMachineTerm::add(
-            OldMachineTerm::Variable(Variable(999701)),
+            OldMachineTerm::var(Variable(999701)),
             OldMachineTerm::constant(1),
         );
         let pointer = Pointer::new(
@@ -106,9 +106,9 @@ mod tests {
             ProgramValue::Parameter(Box::new(parameter)),
             ProgramValue::Bool(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1)),
             ProgramValue::Bool(OldMachineTerm::constant(7)),
-            ProgramValue::Bool(OldMachineTerm::Variable(Variable(999713))),
+            ProgramValue::Bool(OldMachineTerm::var(Variable(999713))),
             ProgramValue::UInt16(OldMachineTerm::constant(0xffff)),
-            ProgramValue::Int128(OldMachineTerm::Variable(Variable(999712))),
+            ProgramValue::Int128(OldMachineTerm::var(Variable(999712))),
             ProgramValue::Float32(OldMachineTerm::uint32_constant(0x7fc01234)),
             ProgramValue::Float64(OldMachineTerm::uint64_constant(1 << 63)),
         ];

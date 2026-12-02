@@ -177,7 +177,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let observation = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
             MachineIntegerType::Int32,
-            OldMachineTerm::Variable(Variable(1009701)),
+            OldMachineTerm::var(Variable(1009701)),
         ));
         let expected = IntegerTerm::Add(observation.into(), IntegerTerm::constant_i64(7).into());
         let source: SharedIntegerTerm = expected.clone().into();

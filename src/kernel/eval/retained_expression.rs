@@ -870,7 +870,7 @@ mod tests {
         )));
         let index = ProgramExpression::Add(
             Box::new(ProgramExpression::value(ProgramValue::Int32(
-                OldMachineTerm::Variable(Variable(1023001)),
+                OldMachineTerm::var(Variable(1023001)),
             ))),
             Box::new(ProgramExpression::value(ProgramValue::Int32(
                 OldMachineTerm::constant(2),
@@ -881,9 +881,8 @@ mod tests {
             panic!("index value");
         };
         let index_root = index_value.shared().unwrap();
-        let wide = ProgramExpression::value(ProgramValue::UInt64(OldMachineTerm::Variable(
-            Variable(1023002),
-        )));
+        let wide =
+            ProgramExpression::value(ProgramValue::UInt64(OldMachineTerm::var(Variable(1023002))));
         let expressions = vec![
             ProgramExpression::Add(Box::new(pointer.clone()), Box::new(index.clone())),
             ProgramExpression::Add(Box::new(index), Box::new(pointer.clone())),
@@ -1154,7 +1153,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
             let variable =
-                |v| ProgramExpression::value(format.value(OldMachineTerm::Variable(Variable(v))));
+                |v| ProgramExpression::value(format.value(OldMachineTerm::var(Variable(v))));
             for negate in [ProgramExpression::FloatNegate, ProgramExpression::Negate] {
                 let expression = negate(Box::new(ProgramExpression::Subtract(
                     Box::new(variable(10993901)),
@@ -1207,7 +1206,7 @@ mod tests {
             LoadKind::Int32,
             4,
         );
-        let word = OldMachineTerm::Variable(variable);
+        let word = OldMachineTerm::var(variable);
         let read = KernelTermImport::default().machine(MachineIntegerType::Int32, &word);
         let declared = KernelTerm::variable(
             crate::kernel::KernelType::Program(ProgramType::Int32),
@@ -1275,7 +1274,7 @@ mod tests {
                     WrittenMachineLeaf::Literal(format, bits),
                 ),
                 (
-                    format.value_from_term(OldMachineTerm::Variable(variable)),
+                    format.value_from_term(OldMachineTerm::var(variable)),
                     WrittenMachineLeaf::Variable(variable),
                 ),
             ] {
@@ -1319,7 +1318,7 @@ mod tests {
                     OldMachineTerm::uint64_constant(n)
                 }
             };
-            let variable = OldMachineTerm::Variable(Variable(991101));
+            let variable = OldMachineTerm::var(Variable(991101));
             let terms = [
                 constant(0),
                 constant(1),
@@ -1358,7 +1357,7 @@ mod tests {
             ))),
             then_branch: Box::new(ProgramExpression::BitwiseXor(
                 Box::new(ProgramExpression::value(ProgramValue::UInt32(
-                    OldMachineTerm::Variable(Variable(991103)),
+                    OldMachineTerm::var(Variable(991103)),
                 ))),
                 Box::new(ProgramExpression::value(ProgramValue::UInt32(
                     OldMachineTerm::uint32_constant(7),
@@ -1389,7 +1388,7 @@ mod tests {
         ));
         let expression = ProgramExpression::Ternary {
             condition: Box::new(ProgramExpression::value(ProgramValue::Int32(
-                OldMachineTerm::Variable(Variable(1026202)),
+                OldMachineTerm::var(Variable(1026202)),
             ))),
             then_branch: Box::new(ProgramExpression::value(left)),
             else_branch: Box::new(ProgramExpression::value(right)),
@@ -1555,8 +1554,8 @@ mod tests {
     #[test]
     fn retained_bitwise_and_preserves_tag_facts_and_missing_bound_refusals() {
         let _session = crate::kernel::VerificationSession::enter();
-        let word = OldMachineTerm::Variable(Variable(998272));
-        let tag = OldMachineTerm::Variable(Variable(998273));
+        let word = OldMachineTerm::var(Variable(998272));
+        let tag = OldMachineTerm::var(Variable(998273));
         let lower = StoredConditionTerm::signed_less_equal(0u32.into(), tag.clone());
         let upper = StoredConditionTerm::signed_less_equal(tag.clone(), 1u32.into());
         let empty = PureFactContext::new();
@@ -1660,7 +1659,7 @@ mod tests {
             MachineIntegerType::UInt64,
         ] {
             let left = ProgramExpression::value(
-                format.value_from_term(OldMachineTerm::Variable(Variable(998300))),
+                format.value_from_term(OldMachineTerm::var(Variable(998300))),
             );
             for count in [-1i32, 0, 1, 7, 8, 16, 32, 64] {
                 let right = ProgramExpression::value(ProgramValue::Int32(
@@ -1704,7 +1703,7 @@ mod tests {
             MachineIntegerType::UInt16,
         ] {
             for right in [
-                format.value_from_term(OldMachineTerm::Variable(Variable(998301))),
+                format.value_from_term(OldMachineTerm::var(Variable(998301))),
                 ProgramValue::Int32(OldMachineTerm::constant(3)),
                 ProgramValue::Int32(OldMachineTerm::constant(70000)),
                 ProgramValue::UInt64(OldMachineTerm::uint64_constant(3)),
@@ -1712,7 +1711,7 @@ mod tests {
                 let expression = narrow_expression(
                     ProgramExpression::Add(
                         Box::new(ProgramExpression::value(
-                            format.value_from_term(OldMachineTerm::Variable(Variable(998300))),
+                            format.value_from_term(OldMachineTerm::var(Variable(998300))),
                         )),
                         Box::new(ProgramExpression::value(right)),
                     ),
@@ -1740,14 +1739,14 @@ mod tests {
     #[test]
     fn retained_rust_shift_discharges_only_established_count_domains() {
         let _session = crate::kernel::VerificationSession::enter();
-        let count = OldMachineTerm::Variable(Variable(998302));
+        let count = OldMachineTerm::var(Variable(998302));
         let bound = StoredConditionTerm::unsigned_less_than(
             count.clone(),
             OldMachineTerm::uint32_constant(8),
         );
         let expression = ProgramExpression::RustShiftLeft(
             Box::new(ProgramExpression::value(ProgramValue::Int8(
-                OldMachineTerm::Variable(Variable(998303)),
+                OldMachineTerm::var(Variable(998303)),
             ))),
             Box::new(ProgramExpression::value(ProgramValue::UInt32(count))),
         );
@@ -1893,7 +1892,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let statement = ProgramStatement::Return(ProgramExpression::Multiply(
             Box::new(ProgramExpression::value(ProgramValue::UInt32(
-                OldMachineTerm::Variable(Variable(998330)),
+                OldMachineTerm::var(Variable(998330)),
             ))),
             Box::new(ProgramExpression::value(ProgramValue::UInt32(
                 OldMachineTerm::uint32_constant(3),
@@ -2106,7 +2105,7 @@ mod tests {
         for source in formats {
             let sign_bit = 1u128 << (source.format().bits() - 1);
             for word in [
-                OldMachineTerm::Variable(Variable(998328)),
+                OldMachineTerm::var(Variable(998328)),
                 source
                     .constant_term(crate::kernel::MachineIntegerConstant::from_term_bits(
                         source.format(),

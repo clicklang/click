@@ -322,7 +322,7 @@ mod tests {
         };
         let shared = SharedMachineIntegerTerm::index(
             MachineIntegerType::UInt32,
-            opaque(OldMachineTerm::Variable(variable)),
+            opaque(OldMachineTerm::var(variable)),
         );
         let application = SharedPureApplication::intern(
             "opaque_guard".into(),

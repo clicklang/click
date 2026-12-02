@@ -26,8 +26,8 @@ fn checked_index_substitution_reprojects_the_selected_scalar_read() {
         ),
         ProgramValue::Int32(OldMachineTerm::constant(7)),
     ));
-    let from = OldMachineTerm::Variable(Variable(3_219_010));
-    let to = OldMachineTerm::Variable(Variable(3_219_011));
+    let from = OldMachineTerm::var(Variable(3_219_010));
+    let to = OldMachineTerm::var(Variable(3_219_011));
     let address = |index: OldMachineTerm| {
         Address::new(
             AddressBase::ExternalArgument,
@@ -112,7 +112,7 @@ fn integer_fold(accumulator: Variable, item: Variable, body: IntegerTerm) -> Int
 fn machine_variable(variable: Variable) -> IntegerTerm {
     IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
         MachineIntegerType::Int32,
-        OldMachineTerm::Variable(variable),
+        OldMachineTerm::var(variable),
     ))
 }
 
@@ -143,7 +143,7 @@ fn checked_program_substitution_reserves_free_integer_in_registered_load_pointer
         ),
     );
     let fold = integer_fold(accumulator, free_integer, machine_variable(source));
-    let source_term = OldMachineTerm::Variable(source);
+    let source_term = OldMachineTerm::var(source);
     let replacement_term = binary_node!(
         Int32,
         Add,
@@ -193,12 +193,12 @@ fn checked_program_substitution_reserves_free_program_in_registered_load_pointer
         &memory,
         &Address::new(
             AddressBase::Concrete("registered-load-capture".into()),
-            AddressOffset::scaled_int32_node(OldMachineTerm::Variable(free_c), 4),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(free_c), 4),
         ),
     );
     let fold = int32_fold(accumulator, free_c, machine_variable(source));
-    let source_term = OldMachineTerm::Variable(source);
-    let replacement_term = OldMachineTerm::Variable(load);
+    let source_term = OldMachineTerm::var(source);
+    let replacement_term = OldMachineTerm::var(load);
     let mut rewrite = TermRewrite::for_bits_checked(&source_term, &replacement_term);
     rewrite.enable_registered_load_resolution();
     let output = rewrite.term(&Term::Integer(fold.into()));
@@ -228,7 +228,7 @@ fn checked_registered_load_rewrite_remints_nested_direct_offset() {
     let source = Variable(3_230_000);
     let inner_pointer = Address::new(
         AddressBase::Concrete("registered-load-capture".into()),
-        AddressOffset::scaled_int32_node(OldMachineTerm::Variable(source), 4),
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(source), 4),
     );
     let inner = exact_load(&memory, &inner_pointer);
     let outer = exact_load(
@@ -239,7 +239,7 @@ fn checked_registered_load_rewrite_remints_nested_direct_offset() {
         ),
     );
     let input = Term::Integer(machine_variable(outer).into());
-    let source_term = OldMachineTerm::Variable(source);
+    let source_term = OldMachineTerm::var(source);
     let replacement_term = OldMachineTerm::constant(9);
     let mut rewrite = TermRewrite::for_bits_checked(&source_term, &replacement_term);
     rewrite.enable_registered_load_resolution();
@@ -371,7 +371,7 @@ fn named_read_replacement_reaches_a_shared_integer_observation() {
     let _session = crate::kernel::VerificationSession::enter();
     let memory = memory();
     let address = Address::symbolic(Variable(3_219_000));
-    let source = OldMachineTerm::Variable(exact_load(&memory, &address));
+    let source = OldMachineTerm::var(exact_load(&memory, &address));
     let replacement = OldMachineTerm::constant(7);
     let observed = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
         MachineIntegerType::Int32,

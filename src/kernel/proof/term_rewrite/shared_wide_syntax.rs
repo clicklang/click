@@ -232,8 +232,8 @@ mod tests {
         let _session = VerificationSession::enter();
         for format in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
             let context = PureFactContext::new();
-            let x = OldMachineTerm::Variable(Variable(989601));
-            let y = OldMachineTerm::Variable(Variable(989602));
+            let x = OldMachineTerm::var(Variable(989601));
+            let y = OldMachineTerm::var(Variable(989602));
             let literal = |v: i64| {
                 crate::kernel::machine_integer::range::constant_word(format, &v.into()).unwrap()
             };
@@ -303,7 +303,7 @@ mod tests {
         for format in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
             for observed in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
                 for value in [
-                    OldMachineTerm::Variable(Variable(989612)),
+                    OldMachineTerm::var(Variable(989612)),
                     OldMachineTerm::int64_constant(0),
                     OldMachineTerm::uint64_constant(1),
                 ] {
@@ -330,7 +330,7 @@ mod tests {
     fn wide_checking_masks_decide_without_exporting_the_shared_tree() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
-        let x = imported(format, OldMachineTerm::Variable(Variable(989611)));
+        let x = imported(format, OldMachineTerm::var(Variable(989611)));
         let raw = |op, a, b| KernelTerm::machine_binary_shared(format, op, [a, b]);
         let masked = raw(MachineBinaryOp::BitwiseAnd, x.clone(), word(1));
         let tagged = raw(MachineBinaryOp::BitwiseOr, masked, word(3));

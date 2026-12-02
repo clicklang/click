@@ -3060,7 +3060,7 @@ mod tests {
         let conditional = |binder, body| {
             observe(OldMachineTerm::If {
                 condition: crate::kernel::IntegerComparisonOperator::Equal
-                    .condition(observe(OldMachineTerm::Variable(guard)), zero.clone()),
+                    .condition(observe(OldMachineTerm::var(guard)), zero.clone()),
                 then_term: Box::new(OldMachineTerm::AlgebraicMatch {
                     scrutinee: Box::new(AlgebraicTerm {
                         algebraic_type: AlgebraicType::parameter("Payload".into()),
@@ -3101,8 +3101,8 @@ mod tests {
                 for left in [guard, Variable(1_000 + n)] {
                     facts = facts.with_fact(Proposition::condition_is(
                         crate::kernel::IntegerComparisonOperator::LessThan.condition(
-                            observe(OldMachineTerm::Variable(left)),
-                            observe(OldMachineTerm::Variable(Variable(2_000 + n))),
+                            observe(OldMachineTerm::var(left)),
+                            observe(OldMachineTerm::var(Variable(2_000 + n))),
                         ),
                         true,
                     ));
@@ -3129,7 +3129,7 @@ mod tests {
         use crate::kernel::{IntegerTerm, MachineIntegerType, VerificationSession};
         let _session = VerificationSession::enter();
         let observe = |value| {
-            IntegerTerm::from_machine(MachineIntegerType::Int32, OldMachineTerm::Variable(value))
+            IntegerTerm::from_machine(MachineIntegerType::Int32, OldMachineTerm::var(value))
                 .unwrap()
         };
         let x = Variable(10);
@@ -3459,7 +3459,7 @@ mod tests {
         let body = Proposition::condition_is(
             StoredConditionTerm::signed_less_equal(
                 OldMachineTerm::constant(0),
-                OldMachineTerm::Variable(bound),
+                OldMachineTerm::var(bound),
             ),
             true,
         );
@@ -3491,7 +3491,7 @@ mod tests {
             .with_fact(Proposition::condition_is(
                 StoredConditionTerm::signed_less_equal(
                     OldMachineTerm::constant(0),
-                    OldMachineTerm::Variable(witness),
+                    OldMachineTerm::var(witness),
                 ),
                 true,
             ))
@@ -3578,10 +3578,7 @@ mod tests {
                             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                                 MachineIntegerType::Int32,
                                 CompareRelation::LessEqual,
-                                [
-                                    &OldMachineTerm::constant(0),
-                                    &OldMachineTerm::Variable(variable),
-                                ],
+                                [&OldMachineTerm::constant(0), &OldMachineTerm::var(variable)],
                             ),
                             true,
                         )),
@@ -3590,7 +3587,7 @@ mod tests {
                                 MachineIntegerType::Int32,
                                 CompareRelation::LessEqual,
                                 [
-                                    &OldMachineTerm::Variable(variable),
+                                    &OldMachineTerm::var(variable),
                                     &OldMachineTerm::constant(16),
                                 ],
                             ),
@@ -3601,7 +3598,7 @@ mod tests {
                         point: Default::default(),
                         memory,
                         base: Address::new("alpha".into(), AddressOffset::constant(0)),
-                        bytes: (OldMachineTerm::Variable(variable)).into(),
+                        bytes: (OldMachineTerm::var(variable)).into(),
                         wide: false,
                     }),
                 ),
@@ -3634,11 +3631,8 @@ mod tests {
                 item,
                 IntegerTerm::add(
                     IntegerTerm::var(accumulator),
-                    IntegerTerm::from_machine(
-                        MachineIntegerType::Int32,
-                        OldMachineTerm::Variable(item),
-                    )
-                    .unwrap(),
+                    IntegerTerm::from_machine(MachineIntegerType::Int32, OldMachineTerm::var(item))
+                        .unwrap(),
                 ),
             )
         };

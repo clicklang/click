@@ -125,7 +125,7 @@ fn integer_order_truth_follows_aliases_without_merging_unrelated_true_facts() {
 #[test]
 fn integer_observations_keep_machine_types_and_read_states() {
     let _session = crate::kernel::VerificationSession::enter();
-    let bits = OldMachineTerm::Variable(Variable(920_131));
+    let bits = OldMachineTerm::var(Variable(920_131));
     let signed = I::from_machine(M::Int32, bits.clone()).unwrap();
     let unsigned = I::from_machine(M::UInt32, bits).unwrap();
     let graph = EqualityGraph::default();
@@ -228,7 +228,7 @@ fn literal_integer_identities_join_classes_without_rewriting_terms() {
 fn fold_endpoint_congruence_keeps_the_bound_body_exact() {
     use crate::kernel::{IntegerRangeFoldIndex, MachineBinaryOp as Op};
     let _session = crate::kernel::VerificationSession::enter();
-    let endpoint = OldMachineTerm::Variable(Variable(989_781));
+    let endpoint = OldMachineTerm::var(Variable(989_781));
     let predecessor = OldMachineTerm::logical_machine_binary(
         M::Int32,
         Op::Subtract,
@@ -267,7 +267,7 @@ fn integer_residue_projection_matches_the_legacy_wrapped_consequences() {
         Operation, modular::wrapped_equality_of_integer_equality,
     };
     let _session = crate::kernel::VerificationSession::enter();
-    let observe = |n| I::from_machine(M::Int32, OldMachineTerm::Variable(Variable(n))).unwrap();
+    let observe = |n| I::from_machine(M::Int32, OldMachineTerm::var(Variable(n))).unwrap();
     let (x, y, z) = (observe(982700), observe(982701), observe(982702));
     let mut expressions = vec![x.clone(), I::Negate(x.clone().into())];
     for op in Operation::ALL {
@@ -307,7 +307,7 @@ fn integer_residue_projection_matches_the_legacy_wrapped_consequences() {
             );
             let parent = graph.clone();
             graph.add_int32_equality(
-                &OldMachineTerm::Variable(Variable(982702)),
+                &OldMachineTerm::var(Variable(982702)),
                 &OldMachineTerm::constant(7),
             );
             assert!(parent.are_int32_equal(a, b));
@@ -318,8 +318,8 @@ fn integer_residue_projection_matches_the_legacy_wrapped_consequences() {
 #[test]
 fn integer_residue_consequence_needs_its_source() {
     let _session = crate::kernel::VerificationSession::enter();
-    let x = OldMachineTerm::Variable(Variable(982703));
-    let y = OldMachineTerm::Variable(Variable(982704));
+    let x = OldMachineTerm::var(Variable(982703));
+    let y = OldMachineTerm::var(Variable(982704));
     let source = eq(
         I::Subtract(
             I::from_machine(M::Int32, x.clone()).unwrap().into(),
@@ -346,7 +346,7 @@ fn constant_residue_projection_preserves_the_operation_alias_route() {
         modular::wrapped_equality_of_integer_equality,
     };
     let _session = crate::kernel::VerificationSession::enter();
-    let x = I::from_machine(M::Int32, OldMachineTerm::Variable(Variable(982709))).unwrap();
+    let x = I::from_machine(M::Int32, OldMachineTerm::var(Variable(982709))).unwrap();
     let exact = I::Subtract(x.clone().into(), x.into());
     let condition = crate::kernel::IntegerComparisonOperator::Equal
         .written(exact.into(), I::constant_i64(0).into());
@@ -407,7 +407,7 @@ fn cited_mathematical_guards_share_native_and_retained_call_observations() {
             )
             .expect("shared arithmetic"),
         );
-        let left = I::from_machine(M::UInt64, OldMachineTerm::Variable(Variable(982799))).unwrap();
+        let left = I::from_machine(M::UInt64, OldMachineTerm::var(Variable(982799))).unwrap();
         for truth in [false, true] {
             let left: SharedIntegerTerm = left.clone().into();
             let native: SharedIntegerTerm = native.clone().into();
@@ -437,7 +437,7 @@ fn narrow_call_bounds_preserve_retained_argument_observation_identity() {
         right: Box::new(right),
     };
     let index = subtract(
-        OldMachineTerm::Variable(Variable(982812)),
+        OldMachineTerm::var(Variable(982812)),
         subtract(length("padded_length"), length("decimal_length")),
     );
     let retained = SharedMachineIntegerTerm::from_shared(

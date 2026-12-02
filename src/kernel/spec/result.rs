@@ -725,9 +725,7 @@ mod pointer_observation_tests {
             Some(&PureFunctionArgument::Value(numeric.clone())),
             "opaque call arguments keep their exact native descriptor"
         );
-        let other = SpecValue::Native(ProgramValue::UInt64(OldMachineTerm::Variable(Variable(
-            1024902,
-        ))));
+        let other = SpecValue::Native(ProgramValue::UInt64(OldMachineTerm::var(Variable(1024902))));
         assert_eq!(
             projected
                 .comparison(ComparisonOperator::Equal, &other)
@@ -860,7 +858,7 @@ mod condition_output_tests {
             4,
         );
         let format = MachineIntegerType::Int32;
-        let word = OldMachineTerm::Variable(variable);
+        let word = OldMachineTerm::var(variable);
         let selected = KernelTermImport::default().machine(format, &word);
         let declared = KernelTerm::from_written_machine_leaf(format, &word).unwrap();
         assert_ne!(selected, declared);
@@ -907,7 +905,7 @@ mod condition_output_tests {
                     crate::kernel::WrittenMachineLeaf::Literal(written, written.format().mask()),
                 ),
                 (
-                    OldMachineTerm::Variable(variable),
+                    OldMachineTerm::var(variable),
                     crate::kernel::WrittenMachineLeaf::Variable(variable),
                 ),
             ] {
@@ -961,7 +959,7 @@ mod condition_output_tests {
             let variable = Variable(1_099_385);
             for (word, root) in [
                 (
-                    OldMachineTerm::Variable(variable),
+                    OldMachineTerm::var(variable),
                     KernelTerm::variable(KernelType::Program(format.program_type()), variable),
                 ),
                 (
@@ -1154,17 +1152,17 @@ mod condition_output_tests {
             IntegerTerm::constant_i64(7),
             IntegerTerm::from_machine(
                 MachineIntegerType::Int32,
-                OldMachineTerm::Variable(Variable(10993726)),
+                OldMachineTerm::var(Variable(10993726)),
             )
             .unwrap(),
             IntegerTerm::from_machine(
                 MachineIntegerType::UInt64,
-                OldMachineTerm::Variable(Variable(10993727)),
+                OldMachineTerm::var(Variable(10993727)),
             )
             .unwrap(),
             IntegerTerm::from_machine(
                 MachineIntegerType::UInt128,
-                OldMachineTerm::Variable(Variable(10993729)),
+                OldMachineTerm::var(Variable(10993729)),
             )
             .unwrap(),
             IntegerTerm::Add(
@@ -1244,8 +1242,8 @@ mod condition_output_tests {
         let native = ProgramValue::Int32(OldMachineTerm::Binary {
             format,
             op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::Variable(Variable(10993746))),
-            right: Box::new(OldMachineTerm::Variable(Variable(10993746))),
+            left: Box::new(OldMachineTerm::var(Variable(10993746))),
+            right: Box::new(OldMachineTerm::var(Variable(10993746))),
         });
         let mut expected = path.proposition.clone();
         let Proposition::Predicate { arguments, .. } = &mut expected else {

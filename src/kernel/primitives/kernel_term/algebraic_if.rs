@@ -59,7 +59,7 @@ mod tests {
             a
         );
         assert_eq!(call.boolean_call_application().unwrap(), application);
-        let word = OldMachineTerm::Variable(Variable(999724));
+        let word = OldMachineTerm::var(Variable(999724));
         let limit = OldMachineTerm::uint32_constant(0x8000_0000);
         let shifted = OldMachineTerm::Binary {
             format: MachineIntegerType::UInt32,

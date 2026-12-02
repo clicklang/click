@@ -247,8 +247,8 @@ mod tests {
                             condition: crate::kernel::StoredConditionTerm::variable(Variable(
                                 1007101,
                             )),
-                            then_term: OldMachineTerm::Variable(Variable(1007102)).into(),
-                            else_term: OldMachineTerm::Variable(Variable(1007103)).into(),
+                            then_term: OldMachineTerm::var(Variable(1007102)).into(),
+                            else_term: OldMachineTerm::var(Variable(1007103)).into(),
                         },
                     )),
                 ] {

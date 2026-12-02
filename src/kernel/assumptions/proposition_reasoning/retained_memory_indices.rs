@@ -117,7 +117,7 @@ fn state_indices_preserve_native_syntax_and_frame_limits() {
             OldMachineTerm::uint32_constant(1),
             false,
         ),
-        (OldMachineTerm::Variable(Variable(994100)), before, false),
+        (OldMachineTerm::var(Variable(994100)), before, false),
     ] {
         assert_eq!(context.bitvector_terms_state_equivalent(&a, &b), expected);
         assert_eq!(

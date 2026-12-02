@@ -133,7 +133,7 @@ fn conditional_overflow_obligations_keep_the_shared_arithmetic_operands() {
     use crate::kernel::{KernelTerm, KernelTermExport, KernelTermImport, MachineOperandView};
     let _session = crate::kernel::VerificationSession::enter();
     let format = MachineIntegerType::Int32;
-    let x = OldMachineTerm::Variable(Variable(994732));
+    let x = OldMachineTerm::var(Variable(994732));
     let product = OldMachineTerm::multiply(x.clone(), x.clone());
     let roots = [&product, &x].map(|term| {
         KernelTermImport::default()
@@ -6903,7 +6903,7 @@ mod word_tag_tests {
     fn word() -> (OldMachineTerm, ProgramValue) {
         let bits = OldMachineTerm::legacy_cast(
             MachineCastSpelling::UInt64From32,
-            Box::new(OldMachineTerm::Variable(Variable(997_070))),
+            Box::new(OldMachineTerm::var(Variable(997_070))),
         );
         let value =
             ProgramValue::UInt64(bits.clone()).complete_word(Address::symbolic(Variable(997_071)));
@@ -6958,8 +6958,8 @@ mod word_tag_tests {
 
     #[test]
     fn tag_clearing_equations_require_bounds_and_no_carry() {
-        let word = OldMachineTerm::Variable(Variable(997_090));
-        let tag = OldMachineTerm::Variable(Variable(997_091));
+        let word = OldMachineTerm::var(Variable(997_090));
+        let tag = OldMachineTerm::var(Variable(997_091));
         let lower = StoredConditionTerm::signed_less_equal(0u32.into(), tag.clone());
         let upper = StoredConditionTerm::signed_less_equal(tag.clone(), 1u32.into());
         let empty = PureFactContext::new();

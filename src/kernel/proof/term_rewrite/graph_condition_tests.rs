@@ -3,7 +3,7 @@ use crate::kernel::CompareRelation;
 use crate::kernel::equality_graph::EqualityGraph;
 
 fn offset(id: u64) -> AddressOffset {
-    AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(id)), 4)
+    AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(id)), 4)
 }
 
 fn guard() -> StoredConditionTerm {
@@ -123,7 +123,7 @@ fn stored_pointer_words_supply_order_guards_and_graph_operands() {
         Address::symbolic(Variable(99834)),
         ProgramType::Int32Pointer,
     );
-    let [a, b] = [99835, 99836].map(|id| OldMachineTerm::Variable(Variable(id)));
+    let [a, b] = [99835, 99836].map(|id| OldMachineTerm::var(Variable(id)));
     let source = KernelTerm::pointer_equal_raw([&a, &b].map(|word| {
         pointer
             .clone()
@@ -200,8 +200,8 @@ fn check_binder_bodies(scalar: bool) {
     let guard = || {
         if scalar {
             StoredConditionTerm::int32_equal(
-                OldMachineTerm::Variable(Variable(51)),
-                OldMachineTerm::Variable(Variable(52)),
+                OldMachineTerm::var(Variable(51)),
+                OldMachineTerm::var(Variable(52)),
             )
         } else {
             guard()
@@ -214,8 +214,8 @@ fn check_binder_bodies(scalar: bool) {
     };
     let mut graph = graph();
     graph.add_int32_equality(
-        &OldMachineTerm::Variable(Variable(51)),
-        &OldMachineTerm::Variable(Variable(52)),
+        &OldMachineTerm::var(Variable(51)),
+        &OldMachineTerm::var(Variable(52)),
     );
     let cited = HashMap::from([(guard(), true)]);
     let native = HashMap::new();
@@ -261,8 +261,7 @@ fn check_binder_bodies(scalar: bool) {
         algebraic_type,
         node: AlgebraicTermNode::Variable(Variable(70)),
     };
-    let binding =
-        AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::Variable(Variable(51))));
+    let binding = AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::var(Variable(51))));
     let machine_match = OldMachineTerm::AlgebraicMatch {
         scrutinee: Box::new(scrutinee.clone()),
         arms: vec![AlgebraicBitvectorMatchArm {
@@ -303,9 +302,9 @@ fn check_binder_bodies(scalar: bool) {
 
 #[test]
 fn int32_graph_conditions_do_not_cross_sorts_or_admit_disequality() {
-    let a = OldMachineTerm::Variable(Variable(81));
-    let b = OldMachineTerm::Variable(Variable(82));
-    let c = OldMachineTerm::Variable(Variable(83));
+    let a = OldMachineTerm::var(Variable(81));
+    let b = OldMachineTerm::var(Variable(82));
+    let c = OldMachineTerm::var(Variable(83));
     let context = PureFactContext::new()
         .assume_condition_field(StoredConditionTerm::int32_equal(a.clone(), b.clone()), true)
         .assume_condition_field(
@@ -562,8 +561,8 @@ fn stored_algebraic_constructor_equality_rewrites_only_its_selected_operand() {
         };
         StoredConditionTerm::algebraic_equal(&scrutinee, &constructor)
     };
-    let word = OldMachineTerm::Variable(Variable(93060));
-    let other = OldMachineTerm::Variable(Variable(93061));
+    let word = OldMachineTerm::var(Variable(93060));
+    let other = OldMachineTerm::var(Variable(93061));
     let value = OldMachineTerm::constant(7);
     let subject = equation(word.clone());
     let expected = equation(value.clone());

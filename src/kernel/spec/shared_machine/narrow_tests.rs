@@ -74,7 +74,7 @@ fn annotated_narrow_results_match_native_modular_arithmetic() {
             }
         }
         let native =
-            SpecValue::Native(format.value_from_term(OldMachineTerm::Variable(Variable(995462))));
+            SpecValue::Native(format.value_from_term(OldMachineTerm::var(Variable(995462))));
         for n in [low - 1u8, high + 1u8] {
             let outside = ProgramValue::Int32(
                 crate::kernel::machine_integer::range::constant_word(MachineIntegerType::Int32, &n)
@@ -83,9 +83,8 @@ fn annotated_narrow_results_match_native_modular_arithmetic() {
             .into();
             assert!(narrow::apply(format, MachineBinaryOp::Add, &native, &outside).is_none());
         }
-        let different = SpecValue::Native(ProgramValue::Int32(OldMachineTerm::Variable(Variable(
-            995463,
-        ))));
+        let different =
+            SpecValue::Native(ProgramValue::Int32(OldMachineTerm::var(Variable(995463))));
         assert!(narrow::apply(format, MachineBinaryOp::Add, &native, &different).is_none());
         assert!(narrow::apply(format, MachineBinaryOp::Divide, &native, &native).is_none());
     }
@@ -96,7 +95,7 @@ fn annotated_narrow_evaluator_retains_nested_results() {
     for format in FORMATS {
         for op in OPS {
             let leaf = SpecExpression::value(
-                format.value_from_term(OldMachineTerm::Variable(Variable(995464))),
+                format.value_from_term(OldMachineTerm::var(Variable(995464))),
             );
             let inner = SpecExpression::NarrowArithmetic(
                 Box::new(expression(op, leaf.clone(), leaf.clone())),

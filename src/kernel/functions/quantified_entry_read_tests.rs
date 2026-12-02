@@ -187,7 +187,7 @@ fn symbolic_quantity_keeps_the_entry_field_read_through_materialization() {
     let _session = crate::kernel::VerificationSession::enter();
     let pool = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(38_500)), 4),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(38_500)), 4),
     );
     let capacity = pool.offset_by_bytes(4);
     let view = ResourceFact::view_memory(MemoryRange::new(

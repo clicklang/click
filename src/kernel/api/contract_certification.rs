@@ -3484,8 +3484,8 @@ mod shared_contract_operand_tests {
         let [flag, left, right] = [1017156, 1017157, 1017158].map(Variable);
         let choice = OldMachineTerm::if_then_else_stored(
             StoredConditionTerm::variable(flag),
-            OldMachineTerm::Variable(left),
-            OldMachineTerm::Variable(right),
+            OldMachineTerm::var(left),
+            OldMachineTerm::var(right),
         );
         let root =
             KernelTermImport::for_exact_field_inputs().machine(MachineIntegerType::Int32, &choice);
@@ -3506,7 +3506,7 @@ mod shared_contract_operand_tests {
             AddressOffset::constant(0),
         );
         let written = OldMachineTerm::add(
-            OldMachineTerm::Variable(Variable(1017151)),
+            OldMachineTerm::var(Variable(1017151)),
             OldMachineTerm::constant(7),
         );
         let before = crate::kernel::SymbolicMemory::new().with_block("contract-expression-cell", 4);
@@ -3554,7 +3554,7 @@ mod shared_contract_operand_tests {
                 .with_block("contract-index", 4)
                 .store(
                     pointer.clone(),
-                    ProgramValue::Int32(OldMachineTerm::Variable(Variable(id))),
+                    ProgramValue::Int32(OldMachineTerm::var(Variable(id))),
                 );
             crate::kernel::OldMachineTerm::read_named(
                 ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
@@ -3573,8 +3573,8 @@ mod shared_contract_operand_tests {
         let left = offset(a.clone());
         let right = offset(b.clone());
         let equation = StoredConditionTerm::int32_equal(
-            OldMachineTerm::Variable(Variable(1017152)),
-            OldMachineTerm::Variable(Variable(1017153)),
+            OldMachineTerm::var(Variable(1017152)),
+            OldMachineTerm::var(Variable(1017153)),
         );
         let empty = PureFactContext::new();
         let related = empty.clone().assume_condition_field(equation.clone(), true);
@@ -3600,7 +3600,7 @@ mod shared_contract_operand_tests {
     #[test]
     fn shared_byte_offsets_keep_bounds_and_width_authority() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(1017121));
+        let x = OldMachineTerm::var(Variable(1017121));
         let offset = AddressOffset::int32_scaled(
             SharedMachineIntegerTerm::index(MachineIntegerType::Int32, x.clone()),
             4,
@@ -3677,7 +3677,7 @@ mod prepared_entry_cases_tests {
         )
         .with_contract(vec![ternary_requirement()], vec![], vec![], vec![], true);
         let state = ExecutionState::new();
-        let flag = OldMachineTerm::Variable(Variable(100));
+        let flag = OldMachineTerm::var(Variable(100));
         let open_entry = |flag, y| {
             program_function_contract_entry(
                 &state,
@@ -3690,7 +3690,7 @@ mod prepared_entry_cases_tests {
         };
         open_entry(OldMachineTerm::constant(0), OldMachineTerm::constant(1))
             .expect("flag = 0, y = 1 satisfies the precondition");
-        let entry = open_entry(flag.clone(), OldMachineTerm::Variable(Variable(101)))
+        let entry = open_entry(flag.clone(), OldMachineTerm::var(Variable(101)))
             .expect("a symbolic conditional is a single entry requirement");
         let flag_is_zero =
             StoredConditionTerm::int32_equal(flag.clone(), OldMachineTerm::constant(0));
@@ -3715,8 +3715,7 @@ mod prepared_entry_cases_tests {
         for index in 0..guards {
             let name = format!("guarded_{index}");
             let parameter = format!("flag_{index}");
-            let value =
-                ProgramValue::Int32(OldMachineTerm::Variable(Variable(600_000 + index as u64)));
+            let value = ProgramValue::Int32(OldMachineTerm::var(Variable(600_000 + index as u64)));
             parameters.push(program_parameter(&parameter, ProgramType::Int32));
             arguments.push(ProgramExpression::value(value.clone()));
             requirements.push(ResourceSpec::composite(

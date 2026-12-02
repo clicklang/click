@@ -254,7 +254,7 @@ mod tests {
     use crate::kernel::{OffsetTree, ProgramValue, SymbolicMemory, Variable};
 
     fn variable(id: u64) -> OldMachineTerm {
-        OldMachineTerm::Variable(Variable(id))
+        OldMachineTerm::var(Variable(id))
     }
 
     /// The anchors the generated offsets are built on: a scaled parameter

@@ -978,9 +978,9 @@ fn heap_free_deallocates_the_complete_block_and_rejects_double_free() {
 #[test]
 fn consuming_a_whole_range_drops_state_equivalent_prefix_residues() {
     let owner = Address::new("owner".into(), AddressOffset::constant(0));
-    let held_start = OldMachineTerm::Variable(Variable(90_001));
-    let required_start = OldMachineTerm::Variable(Variable(90_002));
-    let length = OldMachineTerm::Variable(Variable(90_003));
+    let held_start = OldMachineTerm::var(Variable(90_001));
+    let required_start = OldMachineTerm::var(Variable(90_002));
+    let length = OldMachineTerm::var(Variable(90_003));
     let held = ResourceFact::own_memory(MemoryRange::new(
         owner.clone(),
         held_start.clone(),
@@ -1193,11 +1193,11 @@ fn separated_persistent_view_survives_free() {
 fn free_of_external_allocation_forgets_cells_without_separation() {
     let allocation_base = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(908_000)), 4),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(908_000)), 4),
     );
     let unrelated = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(908_001)), 4),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(908_001)), 4),
     );
     let memory = SymbolicMemory::new()
         .store(unrelated.clone(), int32(37))
@@ -1692,11 +1692,11 @@ fn free_null_needs_no_allocation_resources() {
 fn free_preserves_a_separate_recursive_tail_with_the_same_symbolic_block() {
     let base = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(909_000)), 4),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(909_000)), 4),
     );
     let tail = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(909_001)), 4),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(909_001)), 4),
     );
     let tail_resource = ResourceFact::own_composite(
         "allocated_list".to_string(),
@@ -1740,7 +1740,7 @@ fn nullable_owner_contract(
 ) -> (ExecutionState, ProgramFunction, Vec<ProgramExpression>) {
     let pointer = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(910_000)), 4),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(910_000)), 4),
     );
     let pointer_value = ProgramValue::pointer(pointer.clone());
     let pointer_expression =
@@ -2591,7 +2591,7 @@ fn an_unplaced_heap_store_keeps_the_elements_it_may_alias_initialized() {
         panic!("allocation should assign a pointer");
     };
     let base = pointer.address().clone();
-    let index = OldMachineTerm::Variable(Variable(925_001));
+    let index = OldMachineTerm::var(Variable(925_001));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
             StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
@@ -2781,7 +2781,7 @@ fn size_t_heap_allocation_with_zeroed(
     facts: &[StoredConditionTerm],
     zeroed: bool,
 ) -> (Vec<StatementExecutionPath>, Option<ExecutionState>) {
-    let n = OldMachineTerm::Variable(Variable(1 << 40));
+    let n = OldMachineTerm::var(Variable(1 << 40));
     let state = ExecutionState::new()
         .with_population_creation_tracking()
         .with_local("p", ProgramValue::pointer(Address::null()))
@@ -2833,7 +2833,7 @@ fn size_t_heap_allocation_with_zeroed(
 /// wide, counted in elements (`design/heap-allocation-sizes.md`, stage 2).
 #[test]
 fn a_bounded_size_t_element_count_makes_a_64_bit_block() {
-    let n = OldMachineTerm::Variable(Variable(1 << 40));
+    let n = OldMachineTerm::var(Variable(1 << 40));
     let (_, success) = size_t_heap_allocation(&[
         StoredConditionTerm::uint64_greater_than(n.clone(), OldMachineTerm::uint64_constant(0)),
         StoredConditionTerm::uint64_less_equal(n.clone(), OldMachineTerm::uint64_constant(100)),
@@ -2865,7 +2865,7 @@ fn a_bounded_size_t_element_count_makes_a_64_bit_block() {
 /// product the facts do not prove exact; neither is narrowed or wrapped.
 #[test]
 fn an_unbounded_size_t_element_count_is_refused() {
-    let n = OldMachineTerm::Variable(Variable(1 << 40));
+    let n = OldMachineTerm::var(Variable(1 << 40));
     for facts in [
         vec![StoredConditionTerm::uint64_greater_than(
             n.clone(),
@@ -2894,7 +2894,7 @@ fn an_unbounded_size_t_element_count_is_refused() {
 /// 4-byte block, not `n` elements.
 #[test]
 fn a_wrapping_size_t_product_is_the_wrapped_block() {
-    let n = OldMachineTerm::Variable(Variable(1 << 40));
+    let n = OldMachineTerm::var(Variable(1 << 40));
     let (_, success) = size_t_heap_allocation(&[StoredConditionTerm::uint64_equal(
         n,
         OldMachineTerm::uint64_constant((1 << 62) + 1),
@@ -2915,7 +2915,7 @@ fn a_wrapping_size_t_product_is_the_wrapped_block() {
 /// (`design/heap-allocation-sizes.md`, stage 4).
 #[test]
 fn a_bounded_size_t_calloc_count_makes_a_zeroed_64_bit_block() {
-    let n = OldMachineTerm::Variable(Variable(1 << 40));
+    let n = OldMachineTerm::var(Variable(1 << 40));
     let (_, success) = size_t_heap_allocation_with_zeroed(
         &[
             StoredConditionTerm::uint64_greater_than(n.clone(), OldMachineTerm::uint64_constant(0)),
@@ -2957,7 +2957,7 @@ fn a_bounded_size_t_calloc_count_makes_a_zeroed_64_bit_block() {
 /// a count with no upper bound.
 #[test]
 fn a_size_t_calloc_count_whose_product_may_wrap_is_refused() {
-    let n = OldMachineTerm::Variable(Variable(1 << 40));
+    let n = OldMachineTerm::var(Variable(1 << 40));
     for facts in [
         vec![StoredConditionTerm::uint64_equal(
             n.clone(),
@@ -2987,8 +2987,8 @@ fn a_size_t_calloc_count_whose_product_may_wrap_is_refused() {
 /// exact 64-bit size `m * 4u64` and a wide range.
 #[test]
 fn a_64_bit_block_reallocates_to_a_64_bit_size() {
-    let n = OldMachineTerm::Variable(Variable(1 << 40));
-    let m = OldMachineTerm::Variable(Variable((1 << 40) + 1));
+    let n = OldMachineTerm::var(Variable(1 << 40));
+    let m = OldMachineTerm::var(Variable((1 << 40) + 1));
     let facts = [
         StoredConditionTerm::uint64_greater_than(n.clone(), OldMachineTerm::uint64_constant(0)),
         StoredConditionTerm::uint64_less_equal(n.clone(), OldMachineTerm::uint64_constant(100)),

@@ -3806,7 +3806,7 @@ fn joint_planner_empty_views_need_no_backing_or_borrow() {
     let assumptions = PureFactContext::new();
     let resources = ResourceContext::new();
     let (ledger, caller, callee) = participants();
-    let endpoint = OldMachineTerm::Variable(Variable(71_003));
+    let endpoint = OldMachineTerm::var(Variable(71_003));
     for view in [
         memory(0, 0, false),
         symbolic_memory(endpoint.clone(), endpoint, false),
@@ -3848,7 +3848,7 @@ fn joint_planner_proven_empty_owners_need_no_supplier_or_effect() {
     let assumptions = PureFactContext::new();
     let resources = ResourceContext::new();
     let (ledger, caller, callee) = participants();
-    let end = OldMachineTerm::Variable(Variable(71_004));
+    let end = OldMachineTerm::var(Variable(71_004));
     let range = symbolic_memory(0u32.into(), end.clone(), true);
     let empty = assumptions
         .clone()
@@ -3887,7 +3887,7 @@ fn joint_planner_refuses_an_uncovered_symbolic_view_without_consuming_state() {
     let (ledger, caller, callee) = participants();
     let before = ledger.clone();
     let symbolic = symbolic_memory(
-        OldMachineTerm::Variable(Variable(71_001)),
+        OldMachineTerm::var(Variable(71_001)),
         OldMachineTerm::constant(4),
         false,
     );
@@ -3910,7 +3910,7 @@ fn joint_planner_refuses_an_uncovered_symbolic_view_without_consuming_state() {
 #[test]
 fn joint_planner_backs_a_covered_symbolic_view_with_its_whole_owner() {
     let assumptions = PureFactContext::new();
-    let end = OldMachineTerm::Variable(Variable(71_002));
+    let end = OldMachineTerm::var(Variable(71_002));
     let owner = symbolic_memory(OldMachineTerm::constant(0), end.clone(), true);
     let caller_resources = ResourceContext::new().unchecked_with_fact(owner.clone());
     let (ledger, caller, callee) = participants();
@@ -3945,7 +3945,7 @@ fn joint_planner_backs_a_covered_symbolic_view_with_its_whole_owner() {
 #[test]
 fn joint_planner_shares_one_borrow_between_two_covered_symbolic_views() {
     let assumptions = PureFactContext::new();
-    let end = OldMachineTerm::Variable(Variable(71_003));
+    let end = OldMachineTerm::var(Variable(71_003));
     let owner = symbolic_memory(OldMachineTerm::constant(0), end.clone(), true);
     let caller_resources = ResourceContext::new().unchecked_with_fact(owner);
     let (ledger, caller, callee) = participants();
@@ -4330,7 +4330,7 @@ fn nested_view_reborrow_pins_parent_and_restores_exact_binding() {
 fn nested_view_reborrow_accepts_checked_offset_alias_and_preserves_authority() {
     let base = crate::kernel::Address::symbolic(Variable(72_000));
     let alias = crate::kernel::Address::symbolic(Variable(72_001));
-    let offset = OldMachineTerm::Variable(Variable(72_002));
+    let offset = OldMachineTerm::var(Variable(72_002));
     let empty = PureFactContext::new();
     let assumptions = empty
         .clone()

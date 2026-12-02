@@ -519,7 +519,7 @@ mod read_trace_tests {
         let checkpoint = graph.read_equality_checkpoint();
         let point = ProgramPoint::at(&memory);
         let cell = pointer(305_002);
-        let word = OldMachineTerm::Variable(Variable(305_003));
+        let word = OldMachineTerm::var(Variable(305_003));
         let narrow = OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::Int32);
         let wide = OldMachineTerm::read_named(point, cell, LoadKind::Bits64);
         assert!(graph.add_int32_equality(&narrow, &word));
@@ -559,7 +559,7 @@ mod read_trace_tests {
         ))
         .retain(MachineIntegerType::Int32);
         let variable =
-            V::Old(&OldMachineTerm::Variable(Variable(305_001))).retain(MachineIntegerType::Int32);
+            V::Old(&OldMachineTerm::var(Variable(305_001))).retain(MachineIntegerType::Int32);
         let one = V::Old(&OldMachineTerm::constant(1)).retain(MachineIntegerType::Int32);
         let sum = KernelTerm::machine_binary_shared(
             MachineIntegerType::Int32,
@@ -584,7 +584,7 @@ mod read_trace_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         let cell = pointer(305_010);
-        let value = OldMachineTerm::Variable(Variable(305_011));
+        let value = OldMachineTerm::var(Variable(305_011));
         for (format, kind) in [
             (MachineIntegerType::Int32, LoadKind::Int32),
             (MachineIntegerType::Int64, LoadKind::Bits64),
@@ -639,7 +639,7 @@ mod read_trace_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let [x, y, z] = [305_020, 305_021, 305_022].map(|id| {
-            KernelTermImport::default().machine(format, &OldMachineTerm::Variable(Variable(id)))
+            KernelTermImport::default().machine(format, &OldMachineTerm::var(Variable(id)))
         });
         let sum =
             KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [x.clone(), y.clone()]);
@@ -665,7 +665,7 @@ mod read_trace_tests {
             LoadKind::Int32,
         );
         let (variable, _) = crate::kernel::load_variable_for_term(&load).unwrap();
-        let read = AddressOffset::scaled_int32_node(OldMachineTerm::Variable(variable), 4);
+        let read = AddressOffset::scaled_int32_node(OldMachineTerm::var(variable), 4);
         let target = AddressOffset::constant(8);
         let checkpoint = graph.read_equality_checkpoint();
         graph.add_offset_equality(&read, &target);

@@ -3041,11 +3041,11 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
         let lower = OldMachineTerm::add(
-            OldMachineTerm::Variable(Variable(991421)),
-            OldMachineTerm::Variable(Variable(991422)),
+            OldMachineTerm::var(Variable(991421)),
+            OldMachineTerm::var(Variable(991422)),
         );
-        let cursor = OldMachineTerm::Variable(Variable(991423));
-        let end = OldMachineTerm::Variable(Variable(991424));
+        let cursor = OldMachineTerm::var(Variable(991423));
+        let end = OldMachineTerm::var(Variable(991424));
         let observe = |value: &OldMachineTerm| {
             IntegerTerm::Machine(
                 SharedMachineIntegerTerm::from_shared(
@@ -3116,8 +3116,8 @@ mod tests {
         let query = Address::new(
             AddressBase::ExternalArgument,
             AddressOffset::add(
-                AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(989_811)), 4),
-                AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(989_812)), 4),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(989_811)), 4),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(989_812)), 4),
             ),
         );
         let equality = Proposition::condition_is(
@@ -3139,10 +3139,10 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(989_100)), 1),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(989_100)), 1),
         );
-        let narrow = base.offset_by_elements(OldMachineTerm::Variable(Variable(989_101)), 1);
-        let index = OldMachineTerm::Variable(Variable(989_102));
+        let narrow = base.offset_by_elements(OldMachineTerm::var(Variable(989_101)), 1);
+        let index = OldMachineTerm::var(Variable(989_102));
         let wide = base.offset_by_typed_elements(index.clone(), 1, true, true);
         let query = Address::symbolic(Variable(989_103));
         let aliases = PureFactContext::new()
@@ -3214,9 +3214,9 @@ mod tests {
     fn native_suffix_view_authorizes_its_first_byte() {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0))
-            .offset_by_elements(OldMachineTerm::Variable(Variable(983_710)), 1);
-        let whole = OldMachineTerm::Variable(Variable(983_711));
-        let remaining = OldMachineTerm::Variable(Variable(983_712));
+            .offset_by_elements(OldMachineTerm::var(Variable(983_710)), 1);
+        let whole = OldMachineTerm::var(Variable(983_711));
+        let remaining = OldMachineTerm::var(Variable(983_712));
         let available = MemoryRange::new_wide(
             base.clone(),
             OldMachineTerm::uint64_constant(0),
@@ -3310,16 +3310,16 @@ mod tests {
         let parent = Address::symbolic(Variable(4000000));
         let model = Address::symbolic(Variable(4065536));
         let old_read = parent.with_offset(AddressOffset::scale_int32(
-            OldMachineTerm::Variable(Variable(1542185793994)),
+            OldMachineTerm::var(Variable(1542185793994)),
             4,
         ));
         let cursor = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(2035320285104)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(2035320285104)), 4),
         );
         let parameter = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(100000)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(100000)), 4),
         );
         let facts = PureFactContext::new()
             .assume_condition_field(
@@ -3382,16 +3382,16 @@ mod tests {
         let parent = Address::symbolic(Variable(4000000));
         let model = Address::symbolic(Variable(4065536));
         let old_read = parent.with_offset(AddressOffset::scale_int32(
-            OldMachineTerm::Variable(Variable(1542185793994)),
+            OldMachineTerm::var(Variable(1542185793994)),
             4,
         ));
         let cursor = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(2035320285104)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(2035320285104)), 4),
         );
         let parameter = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(100000)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(100000)), 4),
         );
         let facts = PureFactContext::new()
             .assume_condition_field(OldConditionTerm::address_equal(parameter, parent), true)

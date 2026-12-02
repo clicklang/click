@@ -1058,7 +1058,7 @@ mod tests {
     fn machine_item(item: u64) -> IntegerTerm {
         IntegerTerm::from_machine(
             crate::kernel::MachineIntegerType::Int32,
-            crate::kernel::OldMachineTerm::Variable(Variable(item)),
+            crate::kernel::OldMachineTerm::var(Variable(item)),
         )
         .expect("a symbolic Int32 item should be a machine observation")
     }
@@ -1186,8 +1186,7 @@ mod tests {
     #[test]
     fn a_disequality_bounds_only_at_a_type_endpoint() {
         use crate::kernel::{MachineIntegerType, OldMachineTerm, SharedMachineIntegerTerm};
-        let value =
-            |ty| SharedMachineIntegerTerm::intern(ty, OldMachineTerm::Variable(Variable(97301)));
+        let value = |ty| SharedMachineIntegerTerm::intern(ty, OldMachineTerm::var(Variable(97301)));
         let differs = |ty, constant: i64| {
             Proposition::condition_is(
                 crate::kernel::IntegerComparisonOperator::Equal.condition(

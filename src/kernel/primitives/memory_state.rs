@@ -771,7 +771,7 @@ mod call_havoc_local_retention_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let mut import = KernelTermImport::default();
-        let left = OldMachineTerm::Variable(Variable(941_088));
+        let left = OldMachineTerm::var(Variable(941_088));
         let right = OldMachineTerm::constant(7);
         for (left, right, expected) in [
             (&left, &right, "cso(tv941088;,tc7;)"),
@@ -856,7 +856,7 @@ mod call_havoc_local_retention_tests {
         assert!(!after.has_initialized_bytes_at(&at(8), 4));
         let named = after.clone().materialize_named_cell(
             at(0),
-            ProgramValue::Int32(OldMachineTerm::Variable(Variable(944_016))),
+            ProgramValue::Int32(OldMachineTerm::var(Variable(944_016))),
         );
         assert!(
             named.known_value(&at(0)).is_none(),
@@ -1226,7 +1226,7 @@ mod forget_cached_values_tests {
         // A symbolic offset into a block that holds a cell is not separated
         // from it by any constant.
         let symbolic = base.with_offset(AddressOffset::scaled_int32_node(
-            OldMachineTerm::Variable(Variable(944_105)),
+            OldMachineTerm::var(Variable(944_105)),
             4,
         ));
         assert!(memory.is_zeroed_heap_address(&symbolic, 4, &facts));
@@ -12563,7 +12563,7 @@ mod initialization_record_tests {
             Address::symbolic(Variable(924_041)),
             Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(924_042)), 4),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(924_042)), 4),
             ),
         ] {
             for seeded in [false, true] {
@@ -12625,7 +12625,7 @@ mod initialization_record_tests {
     fn unplaced(block: &str) -> Address {
         Address::new(
             AddressBase::from(block),
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(924_001)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(924_001)), 4),
         )
     }
 
@@ -12756,7 +12756,7 @@ mod initialization_record_tests {
     fn an_element_index_the_facts_bound_reads_a_covering_run() {
         let block = "local:record-index";
         let forgotten = forgotten_pair(block);
-        let index = OldMachineTerm::Variable(Variable(924_004));
+        let index = OldMachineTerm::var(Variable(924_004));
         let read = Address::new(
             AddressBase::from(block),
             AddressOffset::scale_int32(index.clone(), 4),
@@ -12809,7 +12809,7 @@ mod initialization_record_tests {
         let block = "local:record-cells";
         let written = written_pair(block);
         assert!(!written.has_initialized_bytes_at(&element(block, 0), 8));
-        let index = OldMachineTerm::Variable(Variable(924_007));
+        let index = OldMachineTerm::var(Variable(924_007));
         let read = Address::new(
             AddressBase::from(block),
             AddressOffset::scale_int32(index.clone(), 4),
@@ -12906,7 +12906,7 @@ mod local_variable_spelling_tests {
     #[test]
     fn recorded_slice_counts_name_only_their_own_written_argument_producer() {
         let _session = crate::kernel::VerificationSession::enter();
-        let word = OldMachineTerm::Variable(Variable(971_030));
+        let word = OldMachineTerm::var(Variable(971_030));
         let applications = [
             PureFunctionArgument::Value(ProgramValue::Int32(word.clone())),
             PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
@@ -12965,8 +12965,8 @@ mod local_variable_spelling_tests {
 
     #[test]
     fn held_term_index_agrees_with_a_scan_of_the_bindings() {
-        let x = OldMachineTerm::Variable(Variable(971_020));
-        let y = OldMachineTerm::Variable(Variable(971_021));
+        let x = OldMachineTerm::var(Variable(971_020));
+        let y = OldMachineTerm::var(Variable(971_021));
         // Terms that share a fingerprint (same root and operand roots) but
         // differ deeper, beside equal terms held by several locals.
         let deep = |term: OldMachineTerm| {
@@ -13028,7 +13028,7 @@ mod local_variable_spelling_tests {
     #[test]
     fn local_variable_spelling_uses_current_memory_and_stable_slot_order() {
         let variable = Variable(971_010);
-        let value = ProgramValue::UInt64(OldMachineTerm::Variable(variable));
+        let value = ProgramValue::UInt64(OldMachineTerm::var(variable));
         let state = scalar(
             scalar(ExecutionState::new(), "z", value.clone()),
             "a",

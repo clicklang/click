@@ -2788,8 +2788,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let from = Address::symbolic(Variable(998_950));
         let other_base = Address::symbolic(Variable(998_951));
-        let other_offset =
-            from.offset_by_int32_elements(OldMachineTerm::Variable(Variable(998_953)));
+        let other_offset = from.offset_by_int32_elements(OldMachineTerm::var(Variable(998_953)));
         for (to, format, relation, kind, bytes) in [
             (
                 &other_base,
@@ -2826,7 +2825,7 @@ mod tests {
             let point = ProgramPoint::at(&memory).for_exact_read();
             let load =
                 crate::kernel::eval::scalar_read_for_exact_cell_at(&point, &from, kind, bytes);
-            let bound = OldMachineTerm::Variable(Variable(998_952));
+            let bound = OldMachineTerm::var(Variable(998_952));
             let goal = Proposition::condition_is(
                 StoredConditionTerm::written_machine_comparison_with_raw_reads(
                     format,
@@ -2888,8 +2887,8 @@ mod tests {
             MachineIntegerType::UInt64,
         ] {
             let _session = VerificationSession::enter();
-            let x = OldMachineTerm::Variable(Variable(1081001));
-            let y = OldMachineTerm::Variable(Variable(1081002));
+            let x = OldMachineTerm::var(Variable(1081001));
+            let y = OldMachineTerm::var(Variable(1081002));
             let root = KernelTerm::retained_machine_operand(ty, MachineOperandView::Old(&x));
             let root =
                 KernelTerm::machine_binary_shared(ty, MachineBinaryOp::Add, [root.clone(), root]);
@@ -2943,10 +2942,10 @@ mod tests {
         for bytes in [4, 8] {
             let _session = VerificationSession::enter();
             let memory = intern_memory(SymbolicMemory::new());
-            let index = OldMachineTerm::Variable(Variable(73_001));
+            let index = OldMachineTerm::var(Variable(73_001));
             let base = Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(73_002)), 4),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(73_002)), 4),
             );
             let address = base.offset_by_int32_elements(index.clone());
             crate::kernel::eval::record_load_access_width(memory.memory(), &address, bytes);
@@ -3180,7 +3179,7 @@ mod tests {
     #[test]
     fn integer_rewrite_reaches_observations_beside_an_already_rewritten_integer_leaf() {
         use MachineIntegerType::{Int32, Int64, UInt32, UInt64};
-        let word = OldMachineTerm::Variable(Variable(74_001));
+        let word = OldMachineTerm::var(Variable(74_001));
         let target: SharedIntegerTerm = IntegerTerm::var(Variable(74_002)).into();
         let bound: SharedIntegerTerm = IntegerTerm::constant_i64(10).into();
         for ty in [Int32, UInt32, Int64, UInt64] {
@@ -3277,7 +3276,7 @@ mod tests {
     #[test]
     fn integer_rewrite_keeps_other_observation_formats_and_operands_in_compounds() {
         use MachineIntegerType::{Int32, Int64, UInt32, UInt64};
-        let word = OldMachineTerm::Variable(Variable(74_101));
+        let word = OldMachineTerm::var(Variable(74_101));
         let target: SharedIntegerTerm = IntegerTerm::var(Variable(74_102)).into();
         let bound: SharedIntegerTerm = IntegerTerm::constant_i64(10).into();
         for source_ty in [Int32, UInt32, Int64, UInt64] {
@@ -3327,7 +3326,7 @@ mod tests {
                 observed_old_condition(
                     source_ty,
                     1,
-                    OldMachineTerm::Variable(Variable(74_103)),
+                    OldMachineTerm::var(Variable(74_103)),
                     observed_native_bound(source_ty),
                 ),
                 true,
@@ -3339,7 +3338,7 @@ mod tests {
     #[test]
     fn integer_observation_rewrite_keeps_quantifier_capture_checks() {
         let variable = Variable(74_151);
-        let word = OldMachineTerm::Variable(variable);
+        let word = OldMachineTerm::var(variable);
         let source = IntegerTerm::from_machine(MachineIntegerType::Int32, word.clone()).unwrap();
         let cited = integer_equality(source, IntegerTerm::var(Variable(74_152)));
         let goal = crate::kernel::quantifiers::test_forall(
@@ -3363,9 +3362,9 @@ mod tests {
     fn modular_rewrite_substitutes_inside_a_signed_observation() {
         let _session = VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
-        let i = OldMachineTerm::Variable(Variable(1007180));
-        let count = OldMachineTerm::Variable(Variable(1007181));
-        let start = OldMachineTerm::Variable(Variable(1007182));
+        let i = OldMachineTerm::var(Variable(1007180));
+        let count = OldMachineTerm::var(Variable(1007181));
+        let start = OldMachineTerm::var(Variable(1007182));
         let observe = |value| IntegerTerm::from_machine(ty, value).unwrap();
         let cited = integer_equality(
             observe(i.clone()),
@@ -3441,7 +3440,7 @@ mod tests {
         let (name, _) = crate::kernel::eval::load_variable_for_term(&byte).unwrap();
         let format = MachineIntegerType::Int32;
         let literal = OldMachineTerm::constant(u32::MAX);
-        for operand in [byte, OldMachineTerm::Variable(name)] {
+        for operand in [byte, OldMachineTerm::var(name)] {
             let written = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
                 CompareRelation::Equal,
@@ -3669,7 +3668,7 @@ mod tests {
     fn nonreflexive_address_rewrite_uses_the_shared_premise() {
         let _session = VerificationSession::enter();
         let source = Address::symbolic(Variable(982851)).with_offset(AddressOffset::scale_int32(
-            OldMachineTerm::Variable(Variable(982854)),
+            OldMachineTerm::var(Variable(982854)),
             1,
         ));
         let target = Address::symbolic(Variable(982852)).offset_by_bytes(7);
@@ -3730,8 +3729,8 @@ mod tests {
     /// rewrite search never stacks σ(σ(x)) or files `x` at `uint32`.
     #[test]
     fn a_sign_cast_equality_with_its_operand_is_a_vacuous_rewrite() {
-        let x = OldMachineTerm::Variable(Variable(73_101));
-        let tag = OldMachineTerm::Variable(Variable(73_102));
+        let x = OldMachineTerm::var(Variable(73_101));
+        let tag = OldMachineTerm::var(Variable(73_102));
         let sigma_x = OldMachineTerm::sign_cast32(
             MachineIntegerType::Int32,
             MachineIntegerType::UInt32,
@@ -3773,15 +3772,15 @@ mod tests {
 
     #[test]
     fn integer_rewrite_presentation_accepts_only_the_same_normalized_claim() {
-        let index = OldMachineTerm::Variable(Variable(9901));
+        let index = OldMachineTerm::var(Variable(9901));
         let value = IntegerTerm::from_machine(
             MachineIntegerType::UInt64,
-            OldMachineTerm::Variable(Variable(9902)),
+            OldMachineTerm::var(Variable(9902)),
         )
         .unwrap();
         let other = IntegerTerm::from_machine(
             MachineIntegerType::UInt64,
-            OldMachineTerm::Variable(Variable(9903)),
+            OldMachineTerm::var(Variable(9903)),
         )
         .unwrap();
         let observed = IntegerTerm::from_machine(MachineIntegerType::Int32, index.clone()).unwrap();
@@ -3837,8 +3836,8 @@ mod tests {
     #[test]
     fn native_equality_rewrite_retains_folded_literal_widening() {
         let source = OldMachineTerm::constant(u32::MAX);
-        let replacement = OldMachineTerm::Variable(Variable(193_024));
-        let value = OldMachineTerm::Variable(Variable(193_025));
+        let replacement = OldMachineTerm::var(Variable(193_024));
+        let value = OldMachineTerm::var(Variable(193_025));
         let cited = equality(source.clone(), replacement.clone());
         let facts = PureFactStore::default().with_fact(cited.clone());
         for (folded, lifted) in [
@@ -3898,8 +3897,8 @@ mod tests {
 
     #[test]
     fn native_equality_rewrite_recovers_unsigned_32_bit_order_bias() {
-        let value = OldMachineTerm::Variable(Variable(193_026));
-        let divisor = OldMachineTerm::Variable(Variable(193_027));
+        let value = OldMachineTerm::var(Variable(193_026));
+        let divisor = OldMachineTerm::var(Variable(193_027));
         for source in [65521, 0x8000_0001, u32::MAX] {
             let source = OldMachineTerm::constant(source);
             let cited = equality(source.clone(), divisor.clone());
@@ -3945,7 +3944,7 @@ mod tests {
         let replacement = OldMachineTerm::logical_machine_binary(
             MachineIntegerType::Int32,
             MachineBinaryOp::Add,
-            OldMachineTerm::Variable(Variable(193_025)),
+            OldMachineTerm::var(Variable(193_025)),
             OldMachineTerm::constant(1),
         );
         let cited = equality(read.clone(), replacement.clone());
@@ -3991,8 +3990,8 @@ mod tests {
 
     #[test]
     fn native_equality_rewrite_enters_integer_observation_bounds() {
-        let x = OldMachineTerm::Variable(Variable(193_022));
-        let y = OldMachineTerm::Variable(Variable(193_023));
+        let x = OldMachineTerm::var(Variable(193_022));
+        let y = OldMachineTerm::var(Variable(193_023));
         let cited = equality(x.clone(), y.clone());
         let observe = |value| IntegerTerm::from_machine(MachineIntegerType::UInt32, value).unwrap();
         use IntegerComparisonOperator as Op;
@@ -4225,9 +4224,8 @@ mod tests {
         );
         // One bitvector carrier can be observed at several widths and signs.
         // Equalities between its int64 observations grant no cross-type match.
-        let observe = |ty| {
-            IntegerTerm::from_machine(ty, OldMachineTerm::Variable(Variable(193_015))).unwrap()
-        };
+        let observe =
+            |ty| IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(193_015))).unwrap();
         let wide = integer_equality(observe(MachineIntegerType::Int64), y.clone());
         for ty in [
             MachineIntegerType::Int32,
@@ -4350,7 +4348,7 @@ mod tests {
                 OldMachineTerm::Binary {
                     format: MachineIntegerType::Int64,
                     op: MachineBinaryOp::Add,
-                    left: Box::new(OldMachineTerm::Variable(Variable(193_043))),
+                    left: Box::new(OldMachineTerm::var(Variable(193_043))),
                     right: Box::new(term),
                 },
             ));
@@ -4397,8 +4395,8 @@ mod tests {
 
     #[test]
     fn checked_rewrite_requires_the_cited_equality_in_its_own_context() {
-        let x = OldMachineTerm::Variable(Variable(901));
-        let y = OldMachineTerm::Variable(Variable(902));
+        let x = OldMachineTerm::var(Variable(901));
+        let y = OldMachineTerm::var(Variable(902));
         let one = OldMachineTerm::constant(1);
         let cited = equality(x.clone(), y.clone());
         let goal = equality(x.clone(), one.clone());
@@ -4421,8 +4419,8 @@ mod tests {
 
     #[test]
     fn checked_rewrite_rejects_forged_presentation_without_changing_result() {
-        let x = OldMachineTerm::Variable(Variable(911));
-        let y = OldMachineTerm::Variable(Variable(912));
+        let x = OldMachineTerm::var(Variable(911));
+        let y = OldMachineTerm::var(Variable(912));
         let cited = equality(x.clone(), y.clone());
         let facts = PureFactStore::from_ordered(std::slice::from_ref(&cited));
         let goal = equality(x, OldMachineTerm::constant(3));
@@ -4554,7 +4552,7 @@ mod tests {
         let before = SymbolicMemory::new().with_block("compound-rewrite-work", 8);
         let after = before.clone().store(
             pointer.clone(),
-            ProgramValue::UInt64(OldMachineTerm::Variable(Variable(933_000))),
+            ProgramValue::UInt64(OldMachineTerm::var(Variable(933_000))),
         );
         let expression = |memory: &SymbolicMemory, size| {
             let mut term = OldMachineTerm::read_named(
@@ -4567,7 +4565,7 @@ mod tests {
                     format: MachineIntegerType::UInt64,
                     op: MachineBinaryOp::BitwiseXor,
                     left: Box::new(term),
-                    right: Box::new(OldMachineTerm::Variable(Variable(931_000 + index))),
+                    right: Box::new(OldMachineTerm::var(Variable(931_000 + index))),
                 };
             }
             term
@@ -4597,11 +4595,11 @@ mod tests {
             for ambient in [4, 16, 64, 256] {
                 let mut facts = PureFactStore::from_ordered(std::slice::from_ref(&cited));
                 for i in 0..ambient {
-                    let other = OldMachineTerm::Variable(Variable(930_000 + i));
+                    let other = OldMachineTerm::var(Variable(930_000 + i));
                     facts = facts.with_fact(equality(other, OldMachineTerm::constant(i as u32)));
                     facts = facts.with_fact(eq(
                         expression(&before, 0),
-                        OldMachineTerm::Variable(Variable(932_000 + i)),
+                        OldMachineTerm::var(Variable(932_000 + i)),
                     ));
                 }
                 crate::kernel::eval::clear_load_canonicalization_caches();
@@ -4649,8 +4647,8 @@ mod tests {
                 crate::kernel::LoadKind::Int32,
             )
         };
-        let x = OldMachineTerm::Variable(Variable(931));
-        let y = OldMachineTerm::Variable(Variable(932));
+        let x = OldMachineTerm::var(Variable(931));
+        let y = OldMachineTerm::var(Variable(932));
         let cited = equality(x.clone(), y.clone());
         let facts = PureFactStore::from_ordered(std::slice::from_ref(&cited));
         let mut result = facts
@@ -4686,7 +4684,7 @@ mod tests {
                 true,
             )
         };
-        let variable = |id| OldMachineTerm::Variable(id);
+        let variable = |id| OldMachineTerm::var(id);
         let quantified = |body| {
             crate::kernel::quantifiers::test_forall(
                 Default::default(),
@@ -4776,8 +4774,7 @@ mod wide_range_reader_tests {
     #[test]
     fn wide_resource_bounds_survive_offset_and_scalar_rewriting() {
         let _session = crate::kernel::VerificationSession::enter();
-        let offset =
-            AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(984_700)), 4);
+        let offset = AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(984_700)), 4);
         let base = Address::new(
             crate::kernel::AddressBase::Symbolic(Variable(984_701)),
             offset.clone(),
@@ -4804,10 +4801,7 @@ mod wide_range_reader_tests {
         assert_eq!(range.kind(), crate::kernel::RangeIndexKind::UInt64);
         assert_eq!(range.bound_terms(), wide.bound_terms());
         let scalar_eq = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::Variable(Variable(984_700)),
-                0u32.into(),
-            ),
+            StoredConditionTerm::int32_equal(OldMachineTerm::var(Variable(984_700)), 0u32.into()),
             true,
         );
         let rewritten = rewrite_atomic_proposition_by_exact_equality(&goal, &scalar_eq).unwrap();
@@ -4825,7 +4819,7 @@ mod wide_bound_equality_reader_tests {
     #[test]
     fn wide_range_bound_substitution_requires_full_width_equality() {
         let _session = crate::kernel::VerificationSession::enter();
-        let end = OldMachineTerm::Variable(Variable(985_900));
+        let end = OldMachineTerm::var(Variable(985_900));
         let wide = MemoryRange::new_wide(
             Address::symbolic(Variable(985_901)),
             OldMachineTerm::uint64_constant(0),
@@ -4935,8 +4929,8 @@ mod numeric_address_annotation_tests {
             Address::symbolic(Variable(998_822)),
         );
         check(
-            Address::from_integer_address(OldMachineTerm::Variable(Variable(998_823))),
-            Address::from_integer_address(OldMachineTerm::Variable(Variable(998_824))),
+            Address::from_integer_address(OldMachineTerm::var(Variable(998_823))),
+            Address::from_integer_address(OldMachineTerm::var(Variable(998_824))),
         );
     }
 }
@@ -4944,7 +4938,7 @@ mod numeric_address_annotation_tests {
 #[cfg(test)]
 #[test]
 fn float_conversion_equality_rewrite_normalizes_the_rebuilt_conversion() {
-    let variable = OldMachineTerm::Variable(Variable(999952));
+    let variable = OldMachineTerm::var(Variable(999952));
     let source = OldMachineTerm::opaque_conversion("c_int32_to_float32", variable.clone());
     assert_eq!(
         rewrite_term(&source, &variable, &OldMachineTerm::constant(1)),

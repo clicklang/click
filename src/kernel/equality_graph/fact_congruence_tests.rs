@@ -24,7 +24,7 @@ fn complete_pointer_representative_exposes_a_stored_callback() {
 }
 
 fn var(id: u64) -> OldMachineTerm {
-    OldMachineTerm::Variable(Variable(id))
+    OldMachineTerm::var(Variable(id))
 }
 fn call(name: &str, arguments: Vec<PureFunctionArgument>) -> OldMachineTerm {
     OldMachineTerm::ClickFunctionApplication {
@@ -515,8 +515,8 @@ fn pointer_comparison_preserves_base_evidence_through_aliases_and_scopes() {
 // Reduced from the expanded zlib cursor join: two symbolic loop values meet
 // a native C argument through signed prefix counts and a native length.
 fn selected_cursor_chain() -> (Proposition, Vec<Proposition>) {
-    let total = OldMachineTerm::Variable(Variable(2));
-    let remaining = OldMachineTerm::Variable(Variable(1_000_002));
+    let total = OldMachineTerm::var(Variable(2));
+    let remaining = OldMachineTerm::var(Variable(1_000_002));
     let after = OldMachineTerm::Binary {
         format: MachineIntegerType::UInt64,
         op: MachineBinaryOp::Subtract,
@@ -547,7 +547,7 @@ fn selected_cursor_chain() -> (Proposition, Vec<Proposition>) {
     let original = Pointer::new(
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(100_001)), 1),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(100_001)), 1),
         ),
         ProgramType::UInt8Pointer,
     );
@@ -709,7 +709,7 @@ fn selected_native_cursor_normalization_is_stable_across_context_orders() {
     let original = Pointer::new(
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(100_001)), 1),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(100_001)), 1),
         ),
         ProgramType::UInt8Pointer,
     );
@@ -724,8 +724,8 @@ fn selected_native_cursor_normalization_is_stable_across_context_orders() {
     let cursor = root
         .clone()
         .with_address(root.address().offset_by_bytes(16));
-    let first = OldMachineTerm::Variable(Variable(10));
-    let second = OldMachineTerm::Variable(Variable(11));
+    let first = OldMachineTerm::var(Variable(10));
+    let second = OldMachineTerm::var(Variable(11));
     let at_first = original
         .clone()
         .with_address(original.address().with_offset(AddressOffset::add(

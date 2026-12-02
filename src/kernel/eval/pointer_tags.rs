@@ -961,7 +961,7 @@ mod exact_word_address_tests {
     fn tag_bound_views_preserve_literal_masks_and_unknown_shapes() {
         use crate::kernel::{KernelTermExport, KernelTermImport};
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = || OldMachineTerm::Variable(Variable(985301));
+        let variable = || OldMachineTerm::var(Variable(985301));
         let constant = OldMachineTerm::uint64_constant;
         let binary =
             |format, op, left: OldMachineTerm, right: OldMachineTerm| OldMachineTerm::Binary {
@@ -1261,7 +1261,7 @@ mod exact_word_address_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::symbolic(Variable(980020));
         let class = CAccessClass::Scalar(CScalarClass::Int);
-        let word = OldMachineTerm::Variable(Variable(980021));
+        let word = OldMachineTerm::var(Variable(980021));
         let premise = Proposition::condition_is(
             StoredConditionTerm::uint64_equal(
                 word.clone(),
@@ -1314,10 +1314,10 @@ mod exact_word_address_tests {
     fn compound_word_address_requires_origin_and_stops_at_cyclic_equations() {
         let _session = crate::kernel::VerificationSession::enter();
         let expression = OldMachineTerm::uint64_bitwise_and(
-            OldMachineTerm::Variable(Variable(980001)),
+            OldMachineTerm::var(Variable(980001)),
             OldMachineTerm::uint64_constant(!3),
         );
-        let alias = OldMachineTerm::Variable(Variable(980002));
+        let alias = OldMachineTerm::var(Variable(980002));
         for assumptions in [
             PureFactContext::new(),
             PureFactContext::new().assume_condition_field(
@@ -1355,8 +1355,8 @@ mod exact_word_address_tests {
                 let value = OldMachineTerm::Binary {
                     format,
                     op: MachineBinaryOp::Add,
-                    left: OldMachineTerm::Variable(Variable(985321)).into(),
-                    right: OldMachineTerm::Variable(Variable(985322)).into(),
+                    left: OldMachineTerm::var(Variable(985321)).into(),
+                    right: OldMachineTerm::var(Variable(985322)).into(),
                 };
                 let constant = |n| {
                     crate::kernel::machine_integer::range::constant_word(
@@ -1446,7 +1446,7 @@ mod exact_word_address_tests {
     #[test]
     fn symbolic_tag_bounds_require_nonnegative_and_upper_premises() {
         let _session = crate::kernel::VerificationSession::enter();
-        let tag = OldMachineTerm::Variable(Variable(980_011));
+        let tag = OldMachineTerm::var(Variable(980_011));
         let converted = OldMachineTerm::legacy_cast(
             MachineCastSpelling::UInt64FromInt32,
             Box::new(tag.clone()),
@@ -1508,8 +1508,8 @@ mod retained_tag_tests {
         let ty = MachineIntegerType::UInt64;
         let p = Address::symbolic(Variable(986001));
         let q = Address::symbolic(Variable(986002));
-        let x = OldMachineTerm::Variable(Variable(986003));
-        let y = OldMachineTerm::Variable(Variable(986004));
+        let x = OldMachineTerm::var(Variable(986003));
+        let y = OldMachineTerm::var(Variable(986004));
         let opaque = OldMachineTerm::integer_address(q);
         let source = Proposition::condition_is(
             StoredConditionTerm::uint64_equal(
@@ -1523,7 +1523,7 @@ mod retained_tag_tests {
         );
         let parent = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::uint64_equal(
-                OldMachineTerm::Variable(Variable(986005)),
+                OldMachineTerm::var(Variable(986005)),
                 OldMachineTerm::integer_address(Address::symbolic(Variable(986006))),
             ),
             true,
@@ -1573,9 +1573,9 @@ mod retained_tag_tests {
         let p = Address::symbolic(Variable(986040));
         let q = Address::symbolic(Variable(986041));
         let opaque = OldMachineTerm::integer_address(Address::symbolic(Variable(986042)));
-        let x = OldMachineTerm::Variable(Variable(986043));
-        let y = OldMachineTerm::Variable(Variable(986044));
-        let suffix = OldMachineTerm::Variable(Variable(986045));
+        let x = OldMachineTerm::var(Variable(986043));
+        let y = OldMachineTerm::var(Variable(986044));
+        let suffix = OldMachineTerm::var(Variable(986045));
         let source = |word, pointer| {
             StoredConditionTerm::uint64_equal(
                 word,
@@ -1625,7 +1625,7 @@ mod retained_tag_tests {
     fn native_word_reads_a_retained_address_equation() {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::UInt64;
-        let word = OldMachineTerm::Variable(Variable(992580));
+        let word = OldMachineTerm::var(Variable(992580));
         let pointer = Address::symbolic(Variable(992581));
         let tagged = OldMachineTerm::uint64_add(
             OldMachineTerm::integer_address(pointer.clone()),

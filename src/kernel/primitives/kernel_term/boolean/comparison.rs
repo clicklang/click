@@ -210,7 +210,7 @@ mod tests {
                 less.operand_view().constant(),
                 Some(format == MachineIntegerType::Int128)
             );
-            let x = OldMachineTerm::Variable(Variable(971_109));
+            let x = OldMachineTerm::var(Variable(971_109));
             let reflexive = compare(CompareRelation::Equal, x.clone(), x.clone());
             assert_eq!(reflexive.operand_view().constant(), Some(true));
             let equal = compare(CompareRelation::Equal, x, literal(high_bit));
@@ -246,7 +246,7 @@ mod tests {
                 StoredConditionTerm::signed_greater_equal,
             ),
         ];
-        let x = OldMachineTerm::Variable(Variable(971_110));
+        let x = OldMachineTerm::var(Variable(971_110));
         for (relation, compare) in orders {
             let minimum = OldMachineTerm::uint32_constant(i32::MIN as u32);
             let closed = compare(minimum.clone(), OldMachineTerm::constant(1));
@@ -288,7 +288,7 @@ mod tests {
     fn surface_word32_comparisons_keep_signed_relations_and_written_operands() {
         use crate::kernel::{Address, LoadKind, ProgramPoint, SymbolicMemory};
         let _session = crate::kernel::VerificationSession::enter();
-        let word = OldMachineTerm::Variable(Variable(971_113));
+        let word = OldMachineTerm::var(Variable(971_113));
         let sum = OldMachineTerm::add(word, OldMachineTerm::constant(1));
         let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
         let read = OldMachineTerm::read_named(
@@ -361,7 +361,7 @@ mod tests {
     #[test]
     fn unsigned_word_orders_keep_mask_boundaries_and_equality_keeps_its_format() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(971_111));
+        let x = OldMachineTerm::var(Variable(971_111));
         let masked = OldMachineTerm::bitwise_and(x.clone(), OldMachineTerm::uint32_constant(255));
         let bound = |bits| OldMachineTerm::uint32_constant(bits);
         let below = StoredConditionTerm::unsigned_less_than(masked.clone(), bound(256));
@@ -393,7 +393,7 @@ mod tests {
     fn retained_comparison_constructors_match_native_reductions() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in crate::kernel::machine_integer::FORMATS {
-            let variable = OldMachineTerm::Variable(Variable(971_100));
+            let variable = OldMachineTerm::var(Variable(971_100));
             let constant = |value| {
                 OldMachineTerm::machine_constant(
                     MachineIntegerConstant::from_signed(format.format(), value).unwrap(),
@@ -502,7 +502,7 @@ mod tests {
             right: Box::new(right),
         };
         let values = [
-            OldMachineTerm::Variable(Variable(971_106)),
+            OldMachineTerm::var(Variable(971_106)),
             OldMachineTerm::int64_constant(-1),
             OldMachineTerm::uint64_constant(0),
             binary(
@@ -546,7 +546,7 @@ mod tests {
     #[test]
     fn unsigned_word64_mask_proves_only_a_strictly_larger_bound() {
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = OldMachineTerm::Variable(Variable(971_115));
+        let variable = OldMachineTerm::var(Variable(971_115));
         let mask = OldMachineTerm::uint64_constant(7);
         for (left, right) in [(variable.clone(), mask.clone()), (mask.clone(), variable)] {
             let masked = OldMachineTerm::Binary {
@@ -635,12 +635,12 @@ mod tests {
                 MachineIntegerConstant::from_signed(format.format(), 1).unwrap(),
             );
             let term = if format.format().bits() == 128 {
-                OldMachineTerm::Variable(variable)
+                OldMachineTerm::var(variable)
             } else {
                 OldMachineTerm::Binary {
                     format,
                     op: MachineBinaryOp::Add,
-                    left: Box::new(OldMachineTerm::Variable(variable)),
+                    left: Box::new(OldMachineTerm::var(variable)),
                     right: Box::new(zero.clone()),
                 }
             };

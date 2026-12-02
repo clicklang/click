@@ -128,7 +128,7 @@ fn wide_scalar_symbolic_identity_substitution_and_observation_preserve_type() {
         let native_outcome = outcome.old_form();
         let outcome = &native_outcome;
         assert_eq!(outcome, &ExpressionOutcome::Value(value.clone()));
-        let term = OldMachineTerm::Variable(variable);
+        let term = OldMachineTerm::var(variable);
         let observation = IntegerTerm::from_machine(ty, term).unwrap();
         let IntegerTerm::Machine(observed) = observation else {
             unreachable!()
@@ -347,7 +347,7 @@ fn wide_cast_widening_preserves_integer_observation_but_narrowing_does_not() {
         MachineIntegerType::Int64,
         MachineIntegerType::UInt64,
     ] {
-        let term = OldMachineTerm::Variable(Variable(149_003));
+        let term = OldMachineTerm::var(Variable(149_003));
         let wide =
             OldMachineTerm::machine_integer_cast(source, MachineIntegerType::Int128, term.clone());
         // The observation keeps its widening as written; its value is the
@@ -357,7 +357,7 @@ fn wide_cast_widening_preserves_integer_observation_but_narrowing_does_not() {
         assert_ne!(observed, original);
         assert_eq!(observed.value_read(), &original);
     }
-    let term = OldMachineTerm::Variable(Variable(149_004));
+    let term = OldMachineTerm::var(Variable(149_004));
     let narrowed = OldMachineTerm::machine_integer_cast(
         MachineIntegerType::UInt128,
         MachineIntegerType::Int64,
@@ -480,7 +480,7 @@ fn wide_cast_specification_signed_narrowing_keeps_both_range_obligations() {
                 assumptions,
             )
         };
-    let value = ProgramValue::Int128(OldMachineTerm::Variable(Variable(149_005)));
+    let value = ProgramValue::Int128(OldMachineTerm::var(Variable(149_005)));
     let mut obligations = Vec::new();
     let result = coerce_program_value_to_type(
         value,
@@ -514,7 +514,7 @@ fn wide_cast_specification_signed_narrowing_keeps_both_range_obligations() {
         }
         let mut remaining = Vec::new();
         let result = coerce_program_value_to_type(
-            ProgramValue::Int128(OldMachineTerm::Variable(Variable(149_005))),
+            ProgramValue::Int128(OldMachineTerm::var(Variable(149_005))),
             ProgramType::Int64,
             &mut remaining,
             &assumptions,
@@ -523,7 +523,7 @@ fn wide_cast_specification_signed_narrowing_keeps_both_range_obligations() {
         assert_eq!(result.program_type(), ProgramType::Int64);
         assert_eq!(remaining.len(), 2 - provided);
     }
-    let value = ProgramValue::Int128(OldMachineTerm::Variable(Variable(149_005)));
+    let value = ProgramValue::Int128(OldMachineTerm::var(Variable(149_005)));
     assert!(
         crate::kernel::machine_integer::conversion::convert_value(value, MachineIntegerType::Int64)
             .is_some()
@@ -567,7 +567,7 @@ fn wide_cast_hostile_metadata_and_word_payloads_are_rejected_locally() {
             spelling: MachineCastSpelling::Generic,
             from: MachineIntegerType::Int64,
             to: MachineIntegerType::UInt128,
-            value: Box::new(OldMachineTerm::Variable(Variable(149_006))),
+            value: Box::new(OldMachineTerm::var(Variable(149_006))),
         },
         OldMachineTerm::Cast {
             spelling: MachineCastSpelling::Generic,
@@ -646,7 +646,7 @@ fn wide_cast_canonicalization_keeps_source_load_width_and_memory_dependencies() 
 
 #[test]
 fn uint64_to_int64_specification_cast_requires_exact_representable_range() {
-    let bits = OldMachineTerm::Variable(Variable(149_100));
+    let bits = OldMachineTerm::var(Variable(149_100));
     let mut none = Vec::new();
     assert_eq!(
         crate::kernel::eval::coerce_program_value_to_type(

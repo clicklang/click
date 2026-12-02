@@ -1,7 +1,7 @@
 use super::*;
 use crate::kernel::binary_node;
 fn var(id: u64) -> OldMachineTerm {
-    OldMachineTerm::Variable(Variable(id))
+    OldMachineTerm::var(Variable(id))
 }
 fn add(left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
     binary_node!(Int32, Add, Box::new(left), Box::new(right))

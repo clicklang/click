@@ -90,7 +90,7 @@ fn forgotten_local_packet(
     // `source[u] = …` for an index the facts do not place: every cell
     // and view of the block may be the one it writes.
     let unplaced = source.with_offset(AddressOffset::scale_int32(
-        OldMachineTerm::Variable(Variable(925_001)),
+        OldMachineTerm::var(Variable(925_001)),
         4,
     ));
     let memory = memory.without_possible_aliasing_cells(&unplaced, 4, &PureFactContext::new());

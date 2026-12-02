@@ -2,13 +2,13 @@ use super::*;
 use crate::kernel::MachineCastSpelling;
 use crate::kernel::binary_node;
 fn var(id: u64) -> OldMachineTerm {
-    OldMachineTerm::Variable(Variable(id))
+    OldMachineTerm::var(Variable(id))
 }
 fn address(id: u64) -> Address {
     Address::new("array".into(), AddressOffset::scale_int32(var(id), 4))
 }
 fn load(memory: &SharedMemory, pointer: &Address, bytes: u32) -> OldMachineTerm {
-    OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
+    OldMachineTerm::var(crate::kernel::eval::load_variable_for_exact_cell(
         &crate::kernel::ProgramPoint::starting_at((memory).memory()),
         pointer,
         crate::kernel::LoadKind::Int32,
@@ -29,7 +29,7 @@ fn arithmetic_pointer_registration_keeps_named_reads_under_unary_and_binary_word
         (MachineIntegerType::Int32, LoadKind::Int32, 4),
         (MachineIntegerType::Int64, LoadKind::Bits64, 8),
     ] {
-        let named = OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
+        let named = OldMachineTerm::var(crate::kernel::eval::load_variable_for_exact_cell(
             &point, &pointer, kind, bytes,
         ));
         let word = OldMachineTerm::machine_binary(
@@ -62,7 +62,7 @@ fn a_16_bit_constant_decides_the_other_read_of_its_cell() {
     let _session = crate::kernel::VerificationSession::enter();
     let point = crate::kernel::ProgramPoint::starting_at(memory().memory());
     let read = |kind| {
-        OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
+        OldMachineTerm::var(crate::kernel::eval::load_variable_for_exact_cell(
             &point,
             &address(1),
             kind,
@@ -125,7 +125,7 @@ fn widening_chains_are_related_with_constant_work_per_widening() {
     let _session = crate::kernel::VerificationSession::enter();
     let point = crate::kernel::ProgramPoint::starting_at(memory().memory());
     let read = |index: u64| {
-        OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
+        OldMachineTerm::var(crate::kernel::eval::load_variable_for_exact_cell(
             &point,
             &address(10_000 + index),
             crate::kernel::LoadKind::UInt8,

@@ -29,11 +29,7 @@ fn stored_float_words_keep_exact_literal_bits_and_the_selected_operation() {
             panic!("float operation")
         };
         let root = selected.root();
-        for word in [
-            operation,
-            literal,
-            OldMachineTerm::Variable(Variable(997550)),
-        ] {
+        for word in [operation, literal, OldMachineTerm::var(Variable(997550))] {
             let original = match format {
                 KernelFloatType::Float32 => ProgramValue::Float32(word),
                 KernelFloatType::Float64 => ProgramValue::Float64(word),
@@ -143,7 +139,7 @@ fn descriptor_leaf_keys_do_not_materialize_written_outputs() {
     for word in [
         OldMachineTerm::constant(19),
         OldMachineTerm::uint64_constant(19),
-        OldMachineTerm::Variable(Variable(998845)),
+        OldMachineTerm::var(Variable(998845)),
     ] {
         let native = ProgramValue::UInt64(word.clone());
         let stored = RetainedProgramValue::from(native.clone());
@@ -632,7 +628,7 @@ fn nonnumeric_storage_keys_preserve_native_pairwise_order_and_hash_classes() {
             .retained_machine_leaf()
             .unwrap(),
         OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
-        OldMachineTerm::Variable(Variable(998601)),
+        OldMachineTerm::var(Variable(998601)),
         OldMachineTerm::bool_cast_stored(
             MachineIntegerType::UInt8,
             crate::kernel::StoredConditionTerm::variable(Variable(998602)),
@@ -683,7 +679,7 @@ fn nonnumeric_storage_keys_preserve_native_pairwise_order_and_hash_classes() {
 #[test]
 fn float_storage_preserves_exact_call_argument_carrier_distinctions() {
     let _session = VerificationSession::enter();
-    let word = OldMachineTerm::Variable(Variable(998610));
+    let word = OldMachineTerm::var(Variable(998610));
     let arguments = [
         PureFunctionArgument::Value(ProgramValue::UInt32(word.clone())),
         PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
@@ -789,7 +785,7 @@ fn boolean_value_owners_retain_and_release_the_machine_comparison_root() {
         let weak = {
             let _session = VerificationSession::enter();
             let format = MachineIntegerType::Int32;
-            let left = OldMachineTerm::Variable(Variable(998677));
+            let left = OldMachineTerm::var(Variable(998677));
             let right = OldMachineTerm::constant(3);
             let field = StoredConditionTerm::written_machine_comparison(
                 format,
@@ -969,7 +965,7 @@ fn algebraic_storage_keys_preserve_native_order_and_carrier_classes() {
             }));
         }
     }
-    let word = OldMachineTerm::Variable(Variable(998735));
+    let word = OldMachineTerm::var(Variable(998735));
     for arg in [
         PureFunctionArgument::Value(ProgramValue::Int32(word.clone())),
         PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
@@ -1174,9 +1170,9 @@ fn pointer_storage_keys_preserve_the_complete_native_identity_tuple() {
             AddressOffset::variable(Variable(998752)),
             AddressOffset::constant(1),
         ),
-        AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(998753)), 4),
-        AddressOffset::scaled_int64_node(OldMachineTerm::Variable(Variable(998754)), 8, false),
-        AddressOffset::scaled_int64_node(OldMachineTerm::Variable(Variable(998754)), 8, true),
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(998753)), 4),
+        AddressOffset::scaled_int64_node(OldMachineTerm::var(Variable(998754)), 8, false),
+        AddressOffset::scaled_int64_node(OldMachineTerm::var(Variable(998754)), 8, true),
     ] {
         values.push(Pointer::new(
             other.with_offset(offset),
@@ -1251,7 +1247,7 @@ fn deep_pointer_storage_keys_use_a_small_stack() {
 #[test]
 fn memory_numeric_keys_keep_native_syntax_instead_of_local_observations() {
     let _session = VerificationSession::enter();
-    let word = OldMachineTerm::Variable(Variable(998795));
+    let word = OldMachineTerm::var(Variable(998795));
     let call = |arg| {
         ProgramValue::UInt32(OldMachineTerm::ClickFunctionApplication {
             name: "memory_carrier_key".into(),

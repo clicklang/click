@@ -528,7 +528,7 @@ mod tests {
     use crate::kernel::PureFactContext;
 
     fn var(index: u64) -> OldMachineTerm {
-        OldMachineTerm::Variable(Variable(986_100 + index))
+        OldMachineTerm::var(Variable(986_100 + index))
     }
 
     /// A deterministic stream of facts over a few variables, constants, sums
@@ -584,7 +584,7 @@ mod tests {
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
                     [
-                        &OldMachineTerm::Variable(Variable(
+                        &OldMachineTerm::var(Variable(
                             crate::kernel::eval::LOAD_VARIABLE_RANGE.start + self.next() % 2,
                         )),
                         &right,
@@ -627,7 +627,7 @@ mod tests {
         let format = MachineIntegerType::Int32;
         let mut import = KernelTermImport::default();
         let operands = [8_758_301, 8_758_302]
-            .map(|id| import.machine(format, &OldMachineTerm::Variable(Variable(id))));
+            .map(|id| import.machine(format, &OldMachineTerm::var(Variable(id))));
         let written =
             KernelTerm::boolean_overflow_raw(format, OverflowOperation::Subtract, operands.clone());
         let reversed = KernelTerm::boolean_overflow_raw(

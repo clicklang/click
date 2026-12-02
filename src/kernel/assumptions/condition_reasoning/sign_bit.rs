@@ -463,7 +463,7 @@ mod tests {
     use crate::kernel::{KernelTermExport, KernelTermImport, MachineBinaryOp as Op, Variable};
 
     fn variable(n: u64) -> OldMachineTerm {
-        OldMachineTerm::Variable(Variable(n))
+        OldMachineTerm::var(Variable(n))
     }
     fn sum(format: Ty) -> OldMachineTerm {
         OldMachineTerm::Binary {

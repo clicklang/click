@@ -1,8 +1,8 @@
 #[test]
 fn balanced_unit_sum_domain_requires_all_three_original_domains() {
     use crate::kernel::StoredConditionTerm;
-    let a = OldMachineTerm::Variable(Variable(100));
-    let b = OldMachineTerm::Variable(Variable(101));
+    let a = OldMachineTerm::var(Variable(100));
+    let b = OldMachineTerm::var(Variable(101));
     let one = OldMachineTerm::constant(1);
     let guards = [
         StoredConditionTerm::signed_add_overflows(a.clone(), b.clone()),
@@ -386,7 +386,7 @@ fn constructor_partition_witnesses_avoid_source_facts_and_previous_matches() {
     let occupied = algebraic_binder(1);
     let root = PureFactStore::from_ordered(&[Proposition::Equal(
         crate::kernel::Term::ProgramValue(
-            ProgramValue::Int32(OldMachineTerm::Variable(occupied)).into(),
+            ProgramValue::Int32(OldMachineTerm::var(occupied)).into(),
         ),
         crate::kernel::Term::ProgramValue(int32(0).into()),
     )]);
@@ -419,10 +419,8 @@ fn constructor_partition_witnesses_avoid_source_facts_and_previous_matches() {
 fn constructor_partition_witnesses_avoid_the_region_state_and_issued_variables() {
     let (_, value) = constructor_partition_fixture(2);
     let occupied = algebraic_binder(0);
-    let state = ExecutionState::new().with_local(
-        "cursor",
-        ProgramValue::Int32(OldMachineTerm::Variable(occupied)),
-    );
+    let state = ExecutionState::new()
+        .with_local("cursor", ProgramValue::Int32(OldMachineTerm::var(occupied)));
     let core = ExecutionProofCore::at_entry(state, ExecutionFrontier::default());
     let root = PureFactStore::default();
     let env = crate::kernel::ExecutionEnvironment::new();
@@ -725,7 +723,7 @@ fn return_proof_publication_shares_candidate_fact_and_effect_objects() {
             .map(|index| {
                 ExecutionPureFact::new(Proposition::condition_is(
                     crate::kernel::StoredConditionTerm::int32_equal(
-                        crate::kernel::OldMachineTerm::Variable(crate::kernel::Variable(index)),
+                        crate::kernel::OldMachineTerm::var(crate::kernel::Variable(index)),
                         crate::kernel::OldMachineTerm::constant(0),
                     ),
                     false,
@@ -735,7 +733,7 @@ fn return_proof_publication_shares_candidate_fact_and_effect_objects() {
         let state = ExecutionState::new();
         let effects: ExecutionFacts = [ExecutionPureFact::certified(Proposition::condition_is(
             crate::kernel::StoredConditionTerm::int32_equal(
-                crate::kernel::OldMachineTerm::Variable(crate::kernel::Variable(1_000_000)),
+                crate::kernel::OldMachineTerm::var(crate::kernel::Variable(1_000_000)),
                 crate::kernel::OldMachineTerm::constant(0),
             ),
             true,
@@ -821,7 +819,7 @@ fn returned_proposition_event(
 fn return_proposition_rejects_sibling_assumptions_and_other_memory() {
     let fact = Proposition::condition_is(
         crate::kernel::StoredConditionTerm::int32_equal(
-            OldMachineTerm::Variable(Variable(42)),
+            OldMachineTerm::var(Variable(42)),
             OldMachineTerm::constant(0),
         ),
         true,
@@ -933,7 +931,7 @@ fn return_proposition_accepts_materialized_reads_without_widening_or_value_facts
     let valid = read(memory.clone(), pointer.clone(), OldMachineTerm::constant(4));
     let bad_value = Proposition::condition_is(
         crate::kernel::StoredConditionTerm::int32_equal(
-            OldMachineTerm::Variable(Variable(43)),
+            OldMachineTerm::var(Variable(43)),
             OldMachineTerm::constant(7),
         ),
         true,
@@ -1018,9 +1016,9 @@ fn return_proposition_accepts_the_store_loadability_of_a_pointer_cell() {
 #[test]
 fn return_argument_facts_require_an_ordinary_positive_or_viewed_resource() {
     use crate::kernel::{ComparisonOperator, SpecExpression, SpecProposition, program_parameter};
-    let value = ProgramValue::Int32(OldMachineTerm::Variable(Variable(42)));
+    let value = ProgramValue::Int32(OldMachineTerm::var(Variable(42)));
     let fact = Proposition::condition_is(
-        StoredConditionTerm::signed_less_equal(1.into(), OldMachineTerm::Variable(Variable(42))),
+        StoredConditionTerm::signed_less_equal(1.into(), OldMachineTerm::var(Variable(42))),
         true,
     );
     let definition = CompositeResourceDefinition::new(
@@ -1517,7 +1515,7 @@ fn return_instance_guard_and_body_cannot_use_sibling_assumptions() {
         vec![int32(7).into(), AlgebraicValue::Algebraic(model.clone())].into(),
     )
     .unwrap();
-    let word = OldMachineTerm::Variable(Variable(42));
+    let word = OldMachineTerm::var(Variable(42));
     let guard = StoredConditionTerm::int32_equal(word.clone(), OldMachineTerm::constant(0));
     let condition = SpecProposition::Comparison {
         left: SpecExpression::value(ProgramValue::Int32(word)),
@@ -2064,7 +2062,7 @@ fn checked_composite_events_reject_forged_resources_facts_memory_and_definitions
         &CheckedCallEvents::default(),
     )
     .expect("the exact folded-to-body representation change should check");
-    let variable = OldMachineTerm::Variable(Variable(400));
+    let variable = OldMachineTerm::var(Variable(400));
     let strong = Proposition::condition_is(
         StoredConditionTerm::signed_greater_than(variable.clone(), OldMachineTerm::constant(0)),
         true,
@@ -2361,7 +2359,7 @@ fn branch_split_obligations_require_evidence_on_each_named_arm() {
     use crate::kernel::ProofObligation;
     let state = ExecutionState::new();
     let condition = ProgramExpression::value(int32(1));
-    let x = OldMachineTerm::Variable(Variable(930_000));
+    let x = OldMachineTerm::var(Variable(930_000));
     let strong = Proposition::condition_is(
         StoredConditionTerm::signed_greater_than(x.clone(), OldMachineTerm::constant(0)),
         true,
@@ -2504,7 +2502,7 @@ fn interface_logical_read_does_not_establish_validity() {
 
 #[test]
 fn interface_assertion_requires_an_available_proof_not_derivability() {
-    let term = OldMachineTerm::Variable(Variable(949_000));
+    let term = OldMachineTerm::var(Variable(949_000));
     let state = ExecutionState::new().with_local("x", ProgramValue::Int32(term.clone()));
     let spec = SpecProposition::Comparison {
         left: SpecExpression::ProgramExpression(ProgramExpression::Variable("x".into())),
@@ -2973,7 +2971,7 @@ fn branch_interface_comparisons_retain_exact_shared_source_authority() {
         MachineIntegerType::UInt64,
     ] {
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = |id| OldMachineTerm::Variable(Variable(id));
+        let variable = |id| OldMachineTerm::var(Variable(id));
         let expression = OldMachineTerm::Binary {
             format,
             op: MachineBinaryOp::Add,
@@ -3317,7 +3315,7 @@ fn resource_run_naming_checks_the_source_without_expanding_slots() {
 #[test]
 fn named_boolean_cell_replays_the_guard_and_both_written_machine_arms() {
     let _session = crate::kernel::VerificationSession::enter();
-    let load = OldMachineTerm::Variable(Variable(1017110));
+    let load = OldMachineTerm::var(Variable(1017110));
     let guard =
         crate::kernel::StoredConditionTerm::int32_equal(load.clone(), OldMachineTerm::constant(0));
     let check = |guard, yes, no| {
@@ -3335,7 +3333,7 @@ fn named_boolean_cell_replays_the_guard_and_both_written_machine_arms() {
         OldMachineTerm::uint64_constant(1)
     ));
     let other = crate::kernel::StoredConditionTerm::int32_equal(
-        OldMachineTerm::Variable(Variable(1017111)),
+        OldMachineTerm::var(Variable(1017111)),
         word(0),
     );
     assert!(!check(other, word(0), word(1)));

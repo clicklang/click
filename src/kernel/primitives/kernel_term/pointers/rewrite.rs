@@ -294,11 +294,11 @@ mod tests {
         let item = Variable(1004011);
         let native = OldMachineTerm::RangeFold {
             start: Box::new(OldMachineTerm::constant(0)),
-            end: Box::new(OldMachineTerm::Variable(free)),
+            end: Box::new(OldMachineTerm::var(free)),
             initial: Box::new(OldMachineTerm::constant(0)),
             accumulator: Variable(1004012),
             item,
-            body: Box::new(OldMachineTerm::Variable(item)),
+            body: Box::new(OldMachineTerm::var(item)),
         };
         let index = KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
         let offset = KernelAddressOffset::Int32Scaled {
@@ -320,8 +320,8 @@ mod tests {
                 result.ok_or("unsupported shared child")
             }
         }
-        let from = OldMachineTerm::Variable(free);
-        let to = OldMachineTerm::Variable(item);
+        let from = OldMachineTerm::var(free);
+        let to = OldMachineTerm::var(item);
         let mut scoped = TermRewrite::for_bits_checked(&from, &to);
         let exports = KernelTermExport::machine_export_count();
         let output = address.try_rewrite(&mut Scoped(&mut scoped)).unwrap();

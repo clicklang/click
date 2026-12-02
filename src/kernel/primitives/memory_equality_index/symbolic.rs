@@ -491,8 +491,8 @@ mod tests {
     fn symbolic_support_selects_exact_footprints_and_checks_selected_bounds() {
         let base = Address::symbolic(Variable(910_000));
         let alias = Address::symbolic(Variable(910_001));
-        let n = OldMachineTerm::Variable(Variable(910_002));
-        let k = OldMachineTerm::Variable(Variable(910_003));
+        let n = OldMachineTerm::var(Variable(910_002));
+        let k = OldMachineTerm::var(Variable(910_003));
         let empty = PureFactContext::new();
         let facts = empty
             .clone()
@@ -571,8 +571,8 @@ mod tests {
     fn symbolic_byte_read_consumer_preserves_width_bounds_and_authority() {
         let base = Address::symbolic(Variable(962_000));
         let alias = Address::symbolic(Variable(962_001));
-        let n = OldMachineTerm::Variable(Variable(962_002));
-        let k = OldMachineTerm::Variable(Variable(962_003));
+        let n = OldMachineTerm::var(Variable(962_002));
+        let k = OldMachineTerm::var(Variable(962_003));
         let empty = PureFactContext::new();
         let equal = empty.clone().assume_condition_field(
             OldConditionTerm::address_equal(base.clone(), alias.clone()),
@@ -651,7 +651,7 @@ mod tests {
     #[test]
     fn symbolic_supplier_access_modes_remain_separate() {
         let base = Address::symbolic(Variable(930_000));
-        let n = OldMachineTerm::Variable(Variable(930_001));
+        let n = OldMachineTerm::var(Variable(930_001));
         let facts = PureFactContext::new();
         let required = range(&base, 0u32.into(), n);
         let view = ResourceFact::view_memory(required.clone());
@@ -697,8 +697,8 @@ mod tests {
     fn symbolic_footprints_follow_endpoint_equalities_and_state_origins() {
         let slot = Address::symbolic(Variable(940_000));
         let alias = Address::symbolic(Variable(940_001));
-        let n = OldMachineTerm::Variable(Variable(940_002));
-        let m = OldMachineTerm::Variable(Variable(940_003));
+        let n = OldMachineTerm::var(Variable(940_002));
+        let m = OldMachineTerm::var(Variable(940_003));
         let retained_state = crate::kernel::intern_memory(SymbolicMemory::new());
         let loaded = Address::loaded_value(&retained_state, &slot);
         let loaded_alias = Address::loaded_value(&retained_state, &alias);
@@ -714,7 +714,7 @@ mod tests {
         let other = ResourceFact::view_memory(range(
             &loaded,
             0u32.into(),
-            OldMachineTerm::Variable(Variable(940_004)),
+            OldMachineTerm::var(Variable(940_004)),
         ));
         let resources = ResourceContext::new_with_equalities(&empty)
             .unchecked_with_fact(held)
@@ -775,7 +775,7 @@ mod wide_range_reader_tests {
         let wide = MemoryRange::new_wide(
             base.clone(),
             OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::Variable(Variable(985_202)),
+            OldMachineTerm::var(Variable(985_202)),
             1,
         );
         let facts = PureFactContext::new()

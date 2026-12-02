@@ -62,7 +62,7 @@ fn newly_closed_word32_arithmetic_has_the_same_value_for_native_and_shared_sourc
             [i64::from(u32::MAX), 0, i64::from(i32::MAX)],
         ),
     ] {
-        let variable = OldMachineTerm::Variable(Variable(992590));
+        let variable = OldMachineTerm::var(Variable(992590));
         let word = |n: i64| {
             crate::kernel::machine_integer::range::constant_word(format, &n.into()).unwrap()
         };
@@ -113,7 +113,7 @@ fn newly_closed_word32_arithmetic_keeps_undefined_values_opaque() {
         (T::Int32, O::ShiftRight, 9, 32),
         (T::UInt32, O::ShiftRight, 9, 32),
     ] {
-        let variable = OldMachineTerm::Variable(Variable(992591));
+        let variable = OldMachineTerm::var(Variable(992591));
         let word = |n: i64| {
             crate::kernel::machine_integer::range::constant_word(format, &n.into()).unwrap()
         };
@@ -163,7 +163,7 @@ fn selected_literal_comparison_operands_keep_their_native_encoding() {
                 let flag = crate::kernel::StoredConditionTerm::variable(Variable(992597));
                 let choice = OldMachineTerm::If {
                     condition: flag.clone(),
-                    then_term: Box::new(OldMachineTerm::Variable(Variable(992598))),
+                    then_term: Box::new(OldMachineTerm::var(Variable(992598))),
                     else_term: Box::new(literal.clone()),
                 };
                 for reverse in [false, true] {
@@ -199,7 +199,7 @@ fn selected_literal_comparison_operands_keep_their_native_encoding() {
 }
 
 fn selected_word32_literal_goal(format: MachineIntegerType, literal: u32) -> Proposition {
-    let variable = OldMachineTerm::Variable(Variable(992599));
+    let variable = OldMachineTerm::var(Variable(992599));
     let word = |n: u32| {
         crate::kernel::machine_integer::range::constant_word(format, &i64::from(n).into()).unwrap()
     };
@@ -230,7 +230,7 @@ fn selected_word32_literal_equality(format: MachineIntegerType) -> Proposition {
         crate::kernel::StoredConditionTerm::machine_compare(
             format,
             CompareRelation::Equal,
-            OldMachineTerm::Variable(Variable(992599)),
+            OldMachineTerm::var(Variable(992599)),
             OldMachineTerm::constant(9),
         ),
         true,

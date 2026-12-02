@@ -777,10 +777,7 @@ fn a_modular_call_preserves_sparse_caller_reservations() {
     };
     let caller = ExecutionState::new()
         .with_population_creation_tracking()
-        .with_local(
-            "live",
-            ProgramValue::Int32(OldMachineTerm::Variable(reserved)),
-        );
+        .with_local("live", ProgramValue::Int32(OldMachineTerm::var(reserved)));
     let mut budget = ExecutionBudget::for_new_execution();
     let paths = execute_verified_function_applications_with_suspension(
         &caller,
@@ -1141,7 +1138,7 @@ fn construction_object_offsets_participate_in_fresh_variable_collection() {
     let raw = SymbolicMemory::new().with_uninitialized_block(source.base.clone(), 4);
     let destination = Address::new(
         "local:variable-container".into(),
-        AddressOffset::scale_int32(OldMachineTerm::Variable(offset_variable), 4),
+        AddressOffset::scale_int32(OldMachineTerm::var(offset_variable), 4),
     );
     let mapped = crate::kernel::reasoning::substitute_pointer_variable_in_memory(
         &raw,

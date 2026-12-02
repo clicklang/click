@@ -128,8 +128,8 @@ fn fixture() -> (
     let sibling = PureFactContext::new()
         .assume_condition_field(
             StoredConditionTerm::int32_equal(
-                OldMachineTerm::Variable(Variable(882_000)),
-                OldMachineTerm::Variable(Variable(882_001)),
+                OldMachineTerm::var(Variable(882_000)),
+                OldMachineTerm::var(Variable(882_001)),
             ),
             true,
         )

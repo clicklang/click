@@ -2,7 +2,7 @@ use super::*;
 use crate::kernel::VerificationSession;
 
 fn word(memory: &SharedMemory, pointer: &Address, bytes: u32) -> OldMachineTerm {
-    OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
+    OldMachineTerm::var(crate::kernel::eval::load_variable_for_exact_cell(
         &crate::kernel::ProgramPoint::starting_at((memory).memory()),
         pointer,
         LoadKind::Bits64,
@@ -43,7 +43,7 @@ fn raw_address(pointer: &Address) -> OldMachineTerm {
 #[test]
 fn integer_address_coordinates_join_word_classes_and_follow_scoped_equalities() {
     let _session = VerificationSession::enter();
-    let bits = OldMachineTerm::Variable(Variable(960_001));
+    let bits = OldMachineTerm::var(Variable(960_001));
     let pointer = Address::symbolic(Variable(960_002));
     let decoded = Address::from_integer_address(bits.clone());
     let equation = fact(bits.clone(), raw_address(&pointer));
@@ -94,8 +94,8 @@ fn integer_address_coordinates_join_word_classes_and_follow_scoped_equalities() 
 #[test]
 fn equal_integer_address_words_do_not_merge_pointer_names_or_domains() {
     let _session = VerificationSession::enter();
-    let a = OldMachineTerm::Variable(Variable(960_005));
-    let b = OldMachineTerm::Variable(Variable(960_006));
+    let a = OldMachineTerm::var(Variable(960_005));
+    let b = OldMachineTerm::var(Variable(960_006));
     let p = Address::from_integer_address(a.clone());
     let q = Address::from_integer_address(b.clone());
     let mut context = PureFactContext::new();
@@ -125,8 +125,8 @@ fn wide_equality_inputs_reconstruct_in_derived_graphs() {
     let _session = VerificationSession::enter();
     let p = Address::symbolic(Variable(930_001));
     let q = Address::symbolic(Variable(930_002));
-    let a = OldMachineTerm::Variable(Variable(930_003));
-    let b = OldMachineTerm::Variable(Variable(930_004));
+    let a = OldMachineTerm::var(Variable(930_003));
+    let b = OldMachineTerm::var(Variable(930_004));
     let mut graph = EqualityGraph::default();
     let mut derived = graph.input_root();
     graph.add_uint64_equality(&a, &packed(&b, &p));
@@ -239,9 +239,9 @@ fn shared_wide_endpoint_queries_preserve_exact_sources_and_scope() {
     use crate::kernel::{KernelTermExport, KernelTermImport, MachineOperandView as V};
     let _session = VerificationSession::enter();
     let ty = MachineIntegerType::UInt64;
-    let a = OldMachineTerm::Variable(Variable(984001));
-    let b = OldMachineTerm::Variable(Variable(984002));
-    let source = OldMachineTerm::Variable(Variable(984003));
+    let a = OldMachineTerm::var(Variable(984001));
+    let b = OldMachineTerm::var(Variable(984002));
+    let source = OldMachineTerm::var(Variable(984003));
     let query = OldMachineTerm::uint64_add(a, b);
     let root = KernelTermImport::default()
         .machine_arithmetic(ty, &query)
@@ -325,7 +325,7 @@ fn machine_observation_cast_round_trip_is_congruent_inside_arithmetic() {
             format,
             op: crate::kernel::MachineBinaryOp::Add,
             left: left.into(),
-            right: OldMachineTerm::Variable(Variable(989802)).into(),
+            right: OldMachineTerm::var(Variable(989802)).into(),
         };
         let goal = crate::kernel::StoredConditionTerm::machine_compare(
             format,
@@ -351,8 +351,8 @@ fn machine_observation_round_trip_keeps_equality_scope_and_format() {
         MachineIntegerType::Int64,
         MachineIntegerType::UInt64,
     ] {
-        let x = OldMachineTerm::Variable(Variable(989811));
-        let y = OldMachineTerm::Variable(Variable(989812));
+        let x = OldMachineTerm::var(Variable(989811));
+        let y = OldMachineTerm::var(Variable(989812));
         let converted = OldMachineTerm::IntegerToMachine {
             destination: format,
             value: IntegerTerm::Machine(SharedMachineIntegerTerm::intern(format, x.clone())).into(),
@@ -427,7 +427,7 @@ fn machine_observation_round_trip_covers_each_declared_integer_format() {
     ] {
         let _session = VerificationSession::enter();
         let source =
-            SharedMachineIntegerTerm::intern(format, OldMachineTerm::Variable(Variable(989841)));
+            SharedMachineIntegerTerm::intern(format, OldMachineTerm::var(Variable(989841)));
         let original = IntegerTerm::Machine(source);
         let converted = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
             format,
@@ -450,8 +450,8 @@ fn machine_fold_endpoint_congruence_retains_shared_operands() {
     };
     for unsigned in [false, true] {
         let _session = VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(989921));
-        let y = OldMachineTerm::Variable(Variable(989922));
+        let x = OldMachineTerm::var(Variable(989921));
+        let y = OldMachineTerm::var(Variable(989922));
         let format = if unsigned {
             MachineIntegerType::UInt64
         } else {
