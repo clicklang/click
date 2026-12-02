@@ -11813,7 +11813,7 @@ impl Parser {
             }));
         }
         if name == "cases" {
-            let ensuring = self.parse_optional_join_interface(true)?;
+            let ensuring = self.parse_optional_join_interface()?;
             // One arm per disjunct, each naming the disjunct it assumes:
             // `cases { A => { ... } B => { ... } }`. The arms' disjunction,
             // grouped left to right, must be an available fact.
@@ -11841,7 +11841,7 @@ impl Parser {
             let scrutinee = self.parse_contract_expression()?;
             // Arms that end in different states name what the rejoined
             // proof keeps, as a `branch` does.
-            let ensuring = self.parse_optional_join_interface(true)?;
+            let ensuring = self.parse_optional_join_interface()?;
             self.expect(Token::LBrace)?;
             let mut arms = Vec::new();
             while self.peek() != Some(&Token::RBrace) {
@@ -11913,7 +11913,7 @@ impl Parser {
             })));
         }
         if name == "branch" {
-            let ensuring = self.parse_optional_join_interface(false)?;
+            let ensuring = self.parse_optional_join_interface()?;
             self.expect(Token::LBrace)?;
             let mut then_tactics = None;
             let mut else_tactics = None;
@@ -11948,6 +11948,7 @@ impl Parser {
             }));
         }
         if name == "outcomes" {
+            let ensuring = self.parse_optional_join_interface()?;
             // `outcomes { returned => { ... } threw => { ... } }`: one arm per
             // way the call can end, in either order, as `match` arms are.
             self.expect(Token::LBrace)?;
@@ -12001,6 +12002,7 @@ impl Parser {
             };
             self.skip_redundant_semicolon();
             return Ok(ProofTactic::CallOutcomes(ProofCallOutcomes {
+                ensuring,
                 payload_bindings,
                 returned_tactics,
                 threw_tactics,
@@ -12011,7 +12013,7 @@ impl Parser {
                 Some("as") => {
                     return Err(self.error("write a named loop as `loop name { ... }`"));
                 }
-                Some("diverges") | None => None,
+                Some("diverges" | "ensuring") | None => None,
                 Some(_) => {
                     let label = self.expect_ident("loop label")?;
                     self.refuse_cast_type_binder(&label)?;
@@ -12026,6 +12028,7 @@ impl Parser {
             } else {
                 false
             };
+            let ensuring = self.parse_optional_join_interface()?;
             self.expect(Token::LBrace)?;
             let mut items = Vec::new();
             let mut resources = Vec::new();
@@ -12188,6 +12191,7 @@ impl Parser {
                     initialize_proof,
                     preserve_proof,
                     otherwise_proof,
+                    ensuring,
                     scope: BinderMap::new(),
                 },
             )));
@@ -12624,7 +12628,7 @@ impl Parser {
 
     /// A proof `if` uses `then` when an interface precedes its arms.
     fn parse_binary_join_interface(&mut self) -> Result<Option<Vec<ProofAssertion>>, ClickError> {
-        let ensuring = self.parse_optional_join_interface(true)?;
+        let ensuring = self.parse_optional_join_interface()?;
         if ensuring.is_some() {
             self.expect_ident_spelling("then")?;
         } else if self.peek_ident() == Some("then") {
@@ -12637,10 +12641,7 @@ impl Parser {
 
     /// An optional `ensuring { fact ...; owns ...; views ...; }` block: what
     /// the state after a join keeps when its arms end in different states.
-    fn parse_optional_join_interface(
-        &mut self,
-        allow_empty: bool,
-    ) -> Result<Option<Vec<ProofAssertion>>, ClickError> {
+    fn parse_optional_join_interface(&mut self) -> Result<Option<Vec<ProofAssertion>>, ClickError> {
         if self.peek_ident() != Some("ensuring") {
             return Ok(None);
         }
@@ -12665,9 +12666,6 @@ impl Parser {
             };
             self.expect(Token::Semicolon)?;
             assertions.push(assertion);
-        }
-        if assertions.is_empty() && !allow_empty {
-            return Err(self.error("`ensuring` block must contain at least one assertion"));
         }
         self.expect(Token::RBrace)?;
         Ok(Some(assertions))
