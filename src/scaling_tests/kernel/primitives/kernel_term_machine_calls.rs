@@ -1,5 +1,36 @@
 use super::*;
 #[test]
+fn rewriting_pure_machine_calls_visits_shared_arguments_once() {
+    let mut samples = Vec::new();
+    for size in [16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let variable = Variable(1_006_322);
+        let from = OldMachineTerm::Variable(variable);
+        let to = OldMachineTerm::Variable(Variable(1_006_323));
+        let mut root = KernelTerm::variable(KernelType::Program(ProgramType::UInt64), variable);
+        for _ in 0..size {
+            root = KernelTerm::machine_word_call(format, "pair".into(), vec![root.clone(), root]);
+        }
+        let exports = KernelTermExport::machine_export_count();
+        let mut rewrite =
+            crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&from, &to);
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            rewrite.shared_machine_operand(&root).unwrap()
+        });
+        assert_eq!(rewrite.refusal(), None);
+        assert_ne!(result, root);
+        assert_eq!(result.children()[0], result.children()[1]);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        samples.push(work);
+    }
+    assert!(
+        samples[1] <= 5 * samples[0] && samples[2] <= 5 * samples[1],
+        "{samples:?}"
+    );
+}
+
+#[test]
 fn machine_call_roots_retain_growing_shared_arguments_without_exports() {
     let mut work = Vec::new();
     for size in [16, 64, 256] {

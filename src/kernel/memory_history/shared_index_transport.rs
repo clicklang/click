@@ -152,6 +152,7 @@ fn map_index_with_guard(
             continue;
         }
         let children: Vec<_> = match node.node() {
+            KernelTermNode::MachineWordCall { arguments, .. } => arguments.iter().collect(),
             KernelTermNode::Fold(fold) => fold.arguments.iter().collect(),
             KernelTermNode::MachineIf { arguments } => arguments[1..].iter().collect(),
             KernelTermNode::MachineBinary { arguments, .. } => arguments.iter().collect(),
@@ -168,7 +169,10 @@ fn map_index_with_guard(
             pending.extend(children.into_iter().rev().map(|child| (child, false)));
             continue;
         }
-        let rewritten = if children.is_empty() {
+        let rewritten = if matches!(node.node(), KernelTermNode::MachineWordCall { arguments, .. } if arguments.is_empty())
+        {
+            node.clone()
+        } else if children.is_empty() {
             let view = MachineOperandView::Shared(node);
             let leaf = view
                 .literal()

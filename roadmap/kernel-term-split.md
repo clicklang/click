@@ -1011,6 +1011,37 @@ The Boolean side of a typed cast or conditional already has a stored guard.
 | 24 | Delete `OldMachineTerm`. | Remove the enum, legacy operand alternatives, structural old-tree caches and remaining compatibility constructors. All targets compile with both old types gone. |
 | 25 | Validate retirement on the full repository. | Run the integration gate, regular-corpus fact-stability audit, round-trip census and scaling checks below. Record results and resolve representation regressions before closing the migration. |
 
+### Remaining call and match output dependencies
+
+Step 20 shares the constructor-field substitution used by retained and native
+matches. Proof rewriting keeps a stored bitvector match in its result slot.
+An explicit old program-value output still reaches the match builder through
+`ExecutionValue::into_native` and `KernelTermExport::argument`, which call
+`KernelTermExport::machine` in `primitives/kernel_term/machine.rs`. Its
+`Node::Match` arm calls `KernelMatch::export_machine` in
+`primitives/kernel_term/matches.rs` to return an `OldMachineTerm`.
+The retained result interface in [#4944](https://github.com/clicklang/click/pull/4944)
+serves storage and execution handoffs. Its written `SharedMachineLeaf` accepts
+thread handles. Bool and floating result arms in
+`evaluate_spec_expression_paths_with_algebraic_bindings_one_in` still require
+a written bitvector result for a symbolic match.
+
+Step 17 uses the shared Boolean argument interface for mixed-sort Click calls.
+Pure machine calls retain the written formats of arithmetic operands, thread
+handle producers and slice counts. For a word-only call with an unsized
+argument, storage exposes the name and ordered written slots through
+`StoredMachineTerm::operand_view().word_call()`. A bare variable or a
+selected read keeps its original spelling and takes no type from the result.
+
+Step 18 substitutes the application slots directly. Its
+[scope and alpha-key change](https://github.com/clicklang/click/pull/4968)
+moves the count's remaining bound-variable and alpha-key readers to those
+slots. The mixed call's own `MachineLeaf::Application` still borrows
+`SharedPureApplication::native_call()` for explicit machine output in constant
+time, including the first borrow. Word-only layout queries also have explicit
+written outputs, including `TypeParameterName::size_term` and the
+`ProgramExpression::Value` produced by Surface raising.
+
 ### Step 18 remaining written count reader
 
 The slice data and count retain the same written application through checking

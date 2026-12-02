@@ -2371,7 +2371,12 @@ fn operand_fingerprint(root: MachineOperandView<'_>, policy: OperandFingerprintP
             }
             continue;
         }
-        let (child_policy, children) = if let Some((format, op, args)) = value.binary() {
+        let (child_policy, children) = if let Some((name, words)) = value.word_call() {
+            5u8.hash(&mut hash);
+            name.hash(&mut hash);
+            words.len().hash(&mut hash);
+            (policy.without_frame(), words.iter().collect())
+        } else if let Some((format, op, args)) = value.binary() {
             0u8.hash(&mut hash);
             format.hash(&mut hash);
             op.hash(&mut hash);
@@ -3684,6 +3689,9 @@ fn collect_shared_read_memory_loads(
     })
     .ok_or_else(|| "memory-load collection exceeded its checking budget".to_string())?;
     for ((_, width), read) in reads.iter() {
+        if matches!(read.node(), KernelTermNode::MachineWordCall { .. }) {
+            return Err("opaque pure function may hide a current memory load".into());
+        }
         collect_memory_read_descriptor(
             MachineOperandView::Shared(read),
             current_memory,
@@ -15605,7 +15613,18 @@ mod shared_read_memory_collection_tests {
         let changed = memory
             .clone()
             .store(pointer, ProgramValue::Int32(OldMachineTerm::constant(9)));
-        let mut cases = vec![raw.clone(), narrow, wide, specialized];
+        let opaque = OldMachineTerm::PureFunctionApplication {
+            name: "opaque".into(),
+            arguments: vec![],
+        };
+        let mut cases = vec![
+            raw.clone(),
+            narrow,
+            wide,
+            specialized,
+            OldMachineTerm::add(opaque.clone(), OldMachineTerm::constant(1)),
+            opaque,
+        ];
         for format in [
             MachineIntegerType::Int8,
             MachineIntegerType::UInt8,
