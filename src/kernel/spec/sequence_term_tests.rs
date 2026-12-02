@@ -217,6 +217,143 @@ fn sequence_substitution_and_collection_keep_shared_producers() {
     );
 }
 
+#[test]
+fn checked_wide_sequence_equality_keeps_the_selected_read_without_native_output() {
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::UInt64;
+    let address = Address::new(
+        "local:wide-sequence-read".into(),
+        AddressOffset::constant(0),
+    );
+    let state = ExecutionState::new()
+        .with_memory(SymbolicMemory::new().with_block(address.base.clone(), 8));
+    let state = state.clone().with_memory(state.memory().clone().store(
+        address.clone(),
+        ProgramValue::UInt64(OldMachineTerm::uint64_constant(7)),
+    ));
+    let point = state.program_point();
+    let exact = point.clone().for_exact_read();
+    let indexed = point
+        .indexed_typed_version(&address, ProgramType::UInt64)
+        .expect("the selected store version");
+    assert_eq!(exact.read_key(), indexed.read_key());
+
+    let sequence = |root| SequenceTerm {
+        element_type: Some(ProgramType::UInt64),
+        node: std::sync::Arc::new(SequenceTermNode::Literal(SequenceValues::from_values([
+            ExecutionValue::Shared(root),
+        ]))),
+    };
+    let zero = KernelTerm::machine_word(format, 0);
+    for point in [exact, indexed] {
+        let read = OldMachineTerm::read_named(point.clone(), address.clone(), LoadKind::Bits64);
+        let root = KernelTerm::retained_machine_operand(format, MachineOperandView::Old(&read));
+        let exports = KernelTermExport::machine_export_count();
+        let [component]: [Proposition; 1] =
+            finite_sequence_equalities(&sequence(root.clone()), &sequence(zero.clone()))
+                .unwrap()
+                .try_into()
+                .unwrap();
+        let Proposition::ConditionIs(condition, true) = component else {
+            panic!("a positive sequence component");
+        };
+        let KernelTermNode::BoolCompare {
+            format: MachineIntegerType::Int64,
+            relation: CompareRelation::Equal,
+            arguments: [left, _],
+        } = condition.root().unwrap().node()
+        else {
+            panic!("canonical word64 equality");
+        };
+        let (selected, cell, kind) = MachineOperandView::Shared(left)
+            .written_read_point()
+            .expect("the written load");
+        assert!(selected.written_read_key() == point.written_read_key());
+        assert_eq!(cell, address);
+        assert_eq!(kind, LoadKind::Bits64);
+        let membership = Proposition::SequenceMembership {
+            element: ExecutionValue::Shared(root.clone()).into(),
+            sequence: sequence(zero.clone()),
+        };
+        for expected in [true, false] {
+            assert_eq!(
+                checks_retained_sequence_comparison(&membership, expected, |comparison, truth| {
+                    assert_eq!(comparison.root(), condition.root());
+                    assert_eq!(truth, expected);
+                    true
+                }),
+                Some(true)
+            );
+        }
+        assert!(!root.has_cached_native_argument());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(
+            condition,
+            StoredConditionTerm::uint64_equal(read, OldMachineTerm::uint64_constant(0))
+        );
+    }
+}
+
+#[test]
+fn checked_wide_sequence_equality_preserves_word64_constructor_reductions() {
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::UInt64;
+    let address = Address::symbolic(Variable(10993413));
+    let old_address =
+        OldMachineTerm::IntegerAddress(Box::new(address.clone()), AddressObjectClass::NONE);
+    let shared_address =
+        KernelTerm::numeric_address_term(format, &address, AddressObjectClass::NONE);
+    let mask = 7;
+    let shared_masked = KernelTerm::machine_binary_shared(
+        format,
+        MachineBinaryOp::BitwiseAnd,
+        [
+            shared_address.clone(),
+            KernelTerm::machine_word(format, mask),
+        ],
+    );
+    let old_masked = OldMachineTerm::uint64_bitwise_and(
+        old_address.clone(),
+        OldMachineTerm::uint64_constant(mask as u64),
+    );
+    let sequence = |root| SequenceTerm {
+        element_type: Some(ProgramType::UInt64),
+        node: std::sync::Arc::new(SequenceTermNode::Literal(SequenceValues::from_values([
+            ExecutionValue::Shared(root),
+        ]))),
+    };
+    let zero = KernelTerm::machine_word(format, 0);
+    for (shared, old) in [
+        (shared_address, old_address),
+        (shared_masked, old_masked),
+        (zero.clone(), OldMachineTerm::uint64_constant(0)),
+        (
+            KernelTerm::machine_word(format, 1),
+            OldMachineTerm::uint64_constant(1),
+        ),
+    ] {
+        for reverse in [false, true] {
+            let [left, right] = if reverse {
+                [zero.clone(), shared.clone()]
+            } else {
+                [shared.clone(), zero.clone()]
+            };
+            let [expected_left, expected_right] = if reverse {
+                [OldMachineTerm::uint64_constant(0), old.clone()]
+            } else {
+                [old.clone(), OldMachineTerm::uint64_constant(0)]
+            };
+            let expected = Proposition::condition_is(
+                StoredConditionTerm::uint64_equal(expected_left, expected_right),
+                true,
+            );
+            let exact = finite_sequence_equalities(&sequence(left), &sequence(right)).unwrap();
+            assert_eq!(exact, [expected]);
+            assert!(!shared.has_cached_native_argument());
+        }
+    }
+}
+
 mod scaling_tests {
     use super::*;
     include!("../../scaling_tests/kernel/spec/sequence_term_tests.rs");

@@ -113,7 +113,10 @@ fn quantity_exchange_net_certification_scales_beside_unrelated_populations() {
             function.contract_interface()
         ));
         let events = entry.population_effects.creation.as_ref().unwrap();
-        let count = events.observe_symbolic(&description).unwrap().entry_count;
+        let count = events
+            .observe_symbolic(&description)
+            .unwrap()
+            .written_entry_count();
         let assumptions = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::signed_greater_equal(

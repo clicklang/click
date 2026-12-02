@@ -1024,6 +1024,19 @@ impl AnnotationLowerer<'_> {
                 *target_type,
                 *integer_mode,
             )),
+            // As the Syntax lowering counts a population.
+            SurfaceTerm::ResourceCount { name, arguments } => {
+                let arguments = arguments
+                    .iter()
+                    .map(|argument| {
+                        argument
+                            .as_ref()
+                            .map(|argument| self.lower_surface_native(argument, environment))
+                            .transpose()
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                self.lower_resource_count(name, arguments, environment)
+            }
             // As the Syntax lowering reads a resource's scalar field.
             SurfaceTerm::ResourceField { access } => {
                 self.lower_native_resource_field(access, environment)
@@ -1331,6 +1344,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::Element { .. }
             | SurfaceTerm::Field { .. }
             | SurfaceTerm::ResourceField { .. }
+            | SurfaceTerm::ResourceCount { .. }
             | SurfaceTerm::Program { .. }
             | SurfaceTerm::AlgebraicConstructor { .. }
             | SurfaceTerm::AlgebraicApply { .. }
@@ -1794,6 +1808,27 @@ impl AnnotationLowerer<'_> {
                 crate::kernel::Resource::Parameter(crate::kernel::Variable(*index as u64)),
             )),
             R::Captured { value } => Ok(SpecResource::Value(value.clone())),
+            // As the Syntax lowering reads a contract segment, in the state
+            // it names, at the width elaboration gave it.
+            R::Memory {
+                segment,
+                element_width,
+            } => {
+                let environment = self.spec_segment_environment(segment, environment)?;
+                #[cfg(debug_assertions)]
+                if let Ok(width) = self.contract_segment_element_width(segment, &environment) {
+                    debug_assert_eq!(
+                        width, *element_width,
+                        "segment `{segment:?}` elaborates to a width lowering does not read"
+                    );
+                }
+                Ok(SpecResource::Memory {
+                    base: self.lower_contract_segment_base_to_spec(&segment.base, &environment)?,
+                    start: self.lower_program_expression_to_spec(&segment.start, &environment)?,
+                    end: self.lower_program_expression_to_spec(&segment.end, &environment)?,
+                    element_width: *element_width,
+                })
+            }
             R::SavedMemory {
                 base,
                 start,
@@ -2586,6 +2621,29 @@ impl Elaborator<'_> {
             {
                 SurfaceTerm::Program {
                     expression: ProgramExpression::Variable(name),
+                }
+            }
+            // `count(R(..))` of a population lowering counts: its
+            // arguments native terms, a wildcard kept as `None`.
+            SyntaxTerm::ResourceCount(resource)
+                if matches!(resource.as_ref(), ResourceClause::Declared { arguments, .. }
+                    if super::resource_count_pattern_is_valid(arguments)) =>
+            {
+                let ResourceClause::Declared {
+                    name, arguments, ..
+                } = *resource
+                else {
+                    unreachable!("matched above");
+                };
+                SurfaceTerm::ResourceCount {
+                    name,
+                    arguments: arguments
+                        .into_iter()
+                        .map(|argument| match argument {
+                            SyntaxTerm::ResourceWildcard => None,
+                            argument => Some(self.native_surface_term(argument, typing)),
+                        })
+                        .collect(),
                 }
             }
             // A resource's scalar field carries the type the parser
@@ -3462,7 +3520,10 @@ impl Elaborator<'_> {
                     None => None,
                 },
             },
-            ResourceSubject::Memory(_) => return None,
+            ResourceSubject::Memory(segment) => R::Memory {
+                element_width: self.segment_element_width(segment, typing)?,
+                segment: Box::new(segment.clone()),
+            },
             ResourceSubject::Declared {
                 kind,
                 name,
@@ -3477,6 +3538,71 @@ impl Elaborator<'_> {
                     .collect::<Option<Vec<_>>>()?,
             },
         })
+    }
+
+    /// The width of the element a contract segment steps by, from the
+    /// declarations of its base where the segment is read: a whole object's
+    /// four-byte carrier, a field's width, a parameter's declared pointee
+    /// width, or the base's declared pointer element. `None` where no
+    /// declaration gives one.
+    fn segment_element_width(
+        &self,
+        segment: &crate::surface::ContractSegment,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<u32> {
+        match segment.state {
+            crate::surface::ContractSegmentState::Current => {
+                self.segment_element_width_here(segment, typing)
+            }
+            crate::surface::ContractSegmentState::Old => {
+                let entry = typing.at_entry(&self.point_inputs()).ok()?;
+                self.segment_element_width_here(segment, &typing.over(&*entry))
+            }
+        }
+    }
+
+    fn segment_element_width_here(
+        &self,
+        segment: &crate::surface::ContractSegment,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<u32> {
+        use crate::surface::ContractSegmentSurface as Surface;
+        if matches!(
+            segment.surface,
+            Surface::Object(_) | Surface::ObjectPlace { .. }
+        ) {
+            return Some(4);
+        }
+        if let Some(width) = segment.field_element_width() {
+            return Some(width);
+        }
+        if !matches!(segment.surface, Surface::Range { .. }) {
+            return Some(
+                self.program_expression_array_element_type(&segment.base, typing)?
+                    .byte_width(),
+            );
+        }
+        if let ProgramExpression::Variable(name) = &segment.base
+            && let Some(width) =
+                name.metadata_in(self.declarations.parameter_pointer_element_widths.as_ref())
+        {
+            return Some(*width);
+        }
+        let element = match &segment.base {
+            ProgramExpression::Value(value) => value.value().pointer().map(PointerElement::of),
+            ProgramExpression::Variable(name) => typing.bound_pointer_element(name),
+            _ => None,
+        };
+        if let Some(element) = element {
+            return self.definitions.element_width(&element).ok();
+        }
+        self.program_expression_array_element_width(&segment.base, typing)
+            .or_else(|| {
+                Some(
+                    self.program_expression_array_element_type(&segment.base, typing)?
+                        .byte_width(),
+                )
+            })
     }
 
     /// The Surface form of the slice operation `name(arguments)`, as

@@ -187,20 +187,35 @@ struct PrivateMember {
 }
 
 pub(in crate::kernel) struct SymbolicPopulationCount {
-    pub entry_count: OldMachineTerm,
+    pub entry_count: StoredMachineTerm,
     pub delta: i32,
     pub entry_owned_members: u32,
-    pub entry_symbolic_members: Option<OldMachineTerm>,
-    pub symbolic_delta: Option<(bool, OldMachineTerm)>,
+    entry_symbolic_members: Option<StoredMachineTerm>,
+    pub symbolic_delta: Option<(bool, StoredMachineTerm)>,
 }
 
 impl SymbolicPopulationCount {
     pub(in crate::kernel) fn entry_lower_bound(&self) -> crate::kernel::Proposition {
-        let numerical = OldMachineTerm::constant(self.entry_owned_members);
+        let numerical = StoredMachineTerm::from(self.entry_owned_members);
         let owned = self.entry_symbolic_members.as_ref().unwrap_or(&numerical);
-        let bound =
-            crate::kernel::StoredConditionTerm::signed_int32_at_least(&self.entry_count, owned);
+        let entry_root = self.entry_count.producer_root();
+        let owned_root = owned.producer_root();
+        let bound = crate::kernel::StoredConditionTerm::signed_int32_at_least_views(
+            entry_root.as_ref().map_or_else(
+                || self.entry_count.operand_view(),
+                crate::kernel::MachineOperandView::Shared,
+            ),
+            owned_root.as_ref().map_or_else(
+                || owned.operand_view(),
+                crate::kernel::MachineOperandView::Shared,
+            ),
+        );
         crate::kernel::Proposition::condition_is(bound, true)
+    }
+
+    #[cfg(test)]
+    pub(in crate::kernel) fn written_entry_count(&self) -> OldMachineTerm {
+        self.entry_count.old_form().clone()
     }
 
     /// Preserve both components of a checked symbolic birth followed by
@@ -209,20 +224,50 @@ impl SymbolicPopulationCount {
         match (&self.symbolic_delta, self.delta) {
             (Some((true, quantity)), delta) if delta > 0 => Some((
                 true,
-                OldMachineTerm::add(quantity.clone(), OldMachineTerm::constant(delta as u32)),
+                OldMachineTerm::add(
+                    quantity.old_form().clone(),
+                    OldMachineTerm::constant(delta as u32),
+                ),
             )),
-            (Some(delta), _) => Some(delta.clone()),
+            (Some((produce, quantity)), _) => Some((*produce, quantity.old_form().clone())),
             (None, delta) if delta != 0 => {
                 Some((delta > 0, OldMachineTerm::constant(delta.unsigned_abs())))
             }
             (None, _) => None,
         }
     }
+
+    pub(in crate::kernel) fn into_current_count(self) -> StoredMachineTerm {
+        match self.combined_delta() {
+            Some((true, quantity)) => {
+                OldMachineTerm::add(self.entry_count.old_form().clone(), quantity).into()
+            }
+            Some((false, quantity)) => {
+                OldMachineTerm::subtract(self.entry_count.old_form().clone(), quantity).into()
+            }
+            None => self.entry_count,
+        }
+    }
 }
 
 impl OpaqueImport {
+    fn owned_delta(&self) -> Option<i32> {
+        i32::try_from(self.owned_members)
+            .ok()?
+            .checked_sub(i32::try_from(self.entry_owned_members).ok()?)
+    }
+
     fn entry_word(&self) -> Option<&OldMachineTerm> {
         self.entry_count.as_ref().map(StoredMachineTerm::old_form)
+    }
+
+    fn matches_entry_count(&self, entry: Option<&OldMachineTerm>) -> bool {
+        match (self.entry_count.as_ref(), entry) {
+            (Some(stored), Some(word @ OldMachineTerm::MemoryLoad(..))) => {
+                stored.storage_key().matches_native(word)
+            }
+            _ => self.entry_word() == entry,
+        }
     }
 
     fn entry_count_variable(&self) -> Option<Variable> {
@@ -926,7 +971,7 @@ impl CreationEvents {
         }
         if let Some(existing) = self.0.opaque_imports.get(description) {
             if existing.owned_members == owned_members
-                && existing.entry_word() == entry_count.as_ref()
+                && existing.matches_entry_count(entry_count.as_ref())
                 && existing
                     .entry_symbolic_members
                     .as_ref()
@@ -1455,7 +1500,7 @@ impl CreationEvents {
         self.observe_symbolic(description).is_some_and(|count| {
             count.delta == 0
                 && count.symbolic_delta.is_none()
-                && count.entry_count == OldMachineTerm::var(variable)
+                && count.entry_count.operand_view().variable() == Some(&variable)
         })
     }
 
@@ -1465,18 +1510,10 @@ impl CreationEvents {
         &self,
         description: &ResourceDescription,
     ) -> Option<SymbolicPopulationCount> {
-        let import = self.0.opaque_imports.get(description)?;
-        if import.description != *description
-            || import.retired_authority
-            || import.authority_holder != self.0.opaque_actor
-        {
-            return None;
-        }
+        let import = self.observable_symbolic_import(description)?;
         Some(SymbolicPopulationCount {
-            entry_count: import.entry_word()?.clone(),
-            delta: i32::try_from(import.owned_members)
-                .ok()?
-                .checked_sub(i32::try_from(import.entry_owned_members).ok()?)?,
+            entry_count: import.entry_count.clone()?,
+            delta: import.owned_delta()?,
             // Only deaths of distinct entry occurrences bound the entry count.
             // Consuming a newly born occurrence contributes no entry bound and
             // neither transition grants anonymous custody in member_holders.
@@ -1486,12 +1523,20 @@ impl CreationEvents {
                     .get(description)
                     .map_or(0, |change| change.entry_deaths),
             ),
-            entry_symbolic_members: import
-                .entry_symbolic_members
-                .as_ref()
-                .map(|word| word.old_form().clone()),
-            symbolic_delta: import.symbolic_delta_word(),
+            entry_symbolic_members: import.entry_symbolic_members.clone(),
+            symbolic_delta: import.symbolic_delta.clone(),
         })
+    }
+
+    fn observable_symbolic_import(
+        &self,
+        description: &ResourceDescription,
+    ) -> Option<&OpaqueImport> {
+        let import = self.0.opaque_imports.get(description)?;
+        (import.description == *description
+            && !import.retired_authority
+            && import.authority_holder == self.0.opaque_actor)
+            .then_some(import)
     }
 
     fn adjust_opaque_right(
@@ -1892,7 +1937,7 @@ impl CreationEvents {
                 );
                 let change = import.named_counts.get(&key).cloned().unwrap_or_default();
                 return Ok(SymbolicPopulationCount {
-                    entry_count,
+                    entry_count: entry_count.into(),
                     delta: change.delta,
                     entry_owned_members: change.entry_deaths,
                     entry_symbolic_members: None,
@@ -1909,7 +1954,7 @@ impl CreationEvents {
                     return Err(CreationRefusal::InvalidMember);
                 }
                 return Ok(SymbolicPopulationCount {
-                    entry_count: OldMachineTerm::constant(u32::from(member.owner.is_some())),
+                    entry_count: u32::from(member.owner.is_some()).into(),
                     delta: 0,
                     entry_owned_members: 0,
                     entry_symbolic_members: None,
@@ -1952,7 +1997,7 @@ impl CreationEvents {
                     .or_insert_with(|| Self::fresh_member_entry_count(member)),
             );
             return Ok(SymbolicPopulationCount {
-                entry_count,
+                entry_count: entry_count.into(),
                 delta: if matches {
                     i32::try_from(import.owned_members)
                         .ok()
@@ -1996,7 +2041,7 @@ impl CreationEvents {
             return Err(CreationRefusal::InvalidMember);
         }
         Ok(SymbolicPopulationCount {
-            entry_count: OldMachineTerm::constant(if empty {
+            entry_count: if empty {
                 0
             } else {
                 self.0
@@ -2004,7 +2049,8 @@ impl CreationEvents {
                     .get(&Self::exact_count_key(description))
                     .copied()
                     .unwrap_or(0)
-            }),
+            }
+            .into(),
             delta: 0,
             entry_owned_members: 0,
             entry_symbolic_members: None,
@@ -2386,7 +2432,7 @@ impl CreationEvents {
                     .observe_symbolic(description)
                     .and_then(|count| {
                         Some(OldMachineTerm::add(
-                            count.entry_count.clone(),
+                            count.entry_count.old_form().clone(),
                             count.combined_delta()?.1,
                         ))
                     })
@@ -2787,7 +2833,7 @@ impl CreationEvents {
                         .observe_symbolic(&scope)
                         .and_then(|count| {
                             Some(OldMachineTerm::add(
-                                count.entry_count.clone(),
+                                count.entry_count.old_form().clone(),
                                 count.combined_delta()?.1,
                             ))
                         })
@@ -3612,10 +3658,11 @@ impl CreationEvents {
         // direct zero proof; an explicit current-count-zero fact also works.
         let consumed = symbolic
             .symbolic_delta
-            .map(|(_, quantity)| quantity)
-            .unwrap_or(OldMachineTerm::constant(symbolic.delta.unsigned_abs()));
-        let current = OldMachineTerm::subtract(symbolic.entry_count.clone(), consumed.clone());
-        if !same_quantity(&symbolic.entry_count, &consumed, assumptions)
+            .map(|(_, quantity)| quantity.old_form().clone())
+            .unwrap_or_else(|| OldMachineTerm::constant(symbolic.delta.unsigned_abs()));
+        let current =
+            OldMachineTerm::subtract(symbolic.entry_count.old_form().clone(), consumed.clone());
+        if !same_quantity(symbolic.entry_count.old_form(), &consumed, assumptions)
             && !same_quantity(&current, &OldMachineTerm::constant(0), assumptions)
         {
             return Err(CreationRefusal::UnknownTotal);
