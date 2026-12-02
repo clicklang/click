@@ -10,7 +10,7 @@ fn bytes() -> ProgramType {
 }
 
 fn value(value: ProgramValue) -> Box<SpecExpression> {
-    Box::new(SpecExpression::Value(value))
+    Box::new(SpecExpression::value(value))
 }
 
 fn thin(id: u64) -> ProgramValue {
@@ -35,6 +35,10 @@ fn from_raw_parts(data: ProgramValue, count: ProgramValue) -> SpecExpression {
 /// The one value `expression` evaluates to, with the shared producers on,
 /// or the runtime error its evaluation dropped.
 fn evaluated(expression: &SpecExpression) -> Result<ProgramValue, RuntimeError> {
+    evaluated_value(expression).map(SpecValue::into_native)
+}
+
+fn evaluated_value(expression: &SpecExpression) -> Result<SpecValue, RuntimeError> {
     let mut execution = ExecutionBudget::new();
     let mut budget = SpecEvaluation::logical(&mut execution);
     let mut paths = evaluate_spec_expression_paths_with_algebraic_bindings_in(
@@ -53,7 +57,7 @@ fn evaluated(expression: &SpecExpression) -> Result<ProgramValue, RuntimeError> 
     assert_eq!(paths.len(), 1);
     let path = paths.remove(0);
     assert!(path.obligations.is_empty(), "{:?}", path.obligations);
-    Ok(path.value.into_native())
+    Ok(path.value)
 }
 
 /// `slice::from_raw_parts(p, n)` is the wide pointer with thin part `p` and
@@ -156,7 +160,7 @@ fn a_slice_application_has_its_components() {
     let _session = VerificationSession::enter();
     let call = SpecExpression::PureFunctionApplication {
         name: "bytes_of".into(),
-        arguments: vec![SpecPureFunctionArgument::Value(SpecExpression::Value(
+        arguments: vec![SpecPureFunctionArgument::Value(SpecExpression::value(
             ProgramValue::Int32(count(968_030)),
         ))],
         result_type: bytes(),
@@ -169,12 +173,12 @@ fn a_slice_application_has_its_components() {
             968_030,
         )))],
     );
-    assert_eq!(
-        evaluated(&SpecExpression::SliceLength(Box::new(call.clone()))),
-        Ok(ProgramValue::UInt64(
-            OldMachineTerm::pure_application_count(application.clone())
-        ))
-    );
+    let length = evaluated_value(&SpecExpression::SliceLength(Box::new(call.clone()))).unwrap();
+    let Some(KernelTermNode::ApplicationCount(count)) = length.shared().map(KernelTerm::node)
+    else {
+        panic!("length of a pure slice application must retain its count");
+    };
+    assert_eq!(count.application, application);
     let Ok(ProgramValue::Pointer(data)) = evaluated(&SpecExpression::SliceData(Box::new(call)))
     else {
         panic!("a slice's data is a pointer value");

@@ -42,6 +42,9 @@ impl ProgramValueBindings {
     pub(super) fn keys(&self) -> impl DoubleEndedIterator<Item = &String> + ExactSizeIterator {
         self.0.keys()
     }
+    pub(super) fn into_retained(self) -> impl Iterator<Item = (String, RetainedProgramValue)> {
+        self.0.into_iter()
+    }
     pub(super) fn iter_retained(
         &self,
     ) -> impl DoubleEndedIterator<Item = (&String, &RetainedProgramValue)> + ExactSizeIterator {

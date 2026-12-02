@@ -15,7 +15,7 @@ fn unindexed_boolean_loads_use_their_certified_observation_point() {
 
     let logical = SpecExpression::MemoryLoad {
         point: SpecPoint::Current,
-        pointer: Box::new(SpecExpression::Value(pointer.clone())),
+        pointer: Box::new(SpecExpression::value(pointer.clone())),
         value_type: ProgramType::Bool,
         exact: false,
     };
@@ -104,7 +104,7 @@ fn caller_callback_reads_keep_the_entry_point() {
     let assumptions = PureFactContext::new();
     let logical = SpecExpression::MemoryLoad {
         point: SpecPoint::Current,
-        pointer: Box::new(SpecExpression::Value(pointer.clone())),
+        pointer: Box::new(SpecExpression::value(pointer.clone())),
         value_type: ty,
         exact: false,
     };
@@ -203,7 +203,7 @@ fn assert_caller_integer_reads_keep_the_entry_point(value_types: &[ProgramType])
         let assumptions = PureFactContext::new();
         let logical = SpecExpression::MemoryLoad {
             point: SpecPoint::Current,
-            pointer: Box::new(SpecExpression::Value(pointer.clone())),
+            pointer: Box::new(SpecExpression::value(pointer.clone())),
             value_type: ty,
             exact: false,
         };

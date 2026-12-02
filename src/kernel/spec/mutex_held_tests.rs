@@ -8,7 +8,7 @@ fn address(index: usize) -> Address {
     )
 }
 fn observe(state: &ExecutionState, assumptions: &PureFactContext) -> SpecPropositionPath {
-    let spec = SpecProposition::MutexHeld(Box::new(SpecExpression::Value(ProgramValue::pointer(
+    let spec = SpecProposition::MutexHeld(Box::new(SpecExpression::value(ProgramValue::pointer(
         address(0),
     ))));
     let mut paths = lower_spec_proposition_at_state_with_loop_entry(
@@ -85,7 +85,7 @@ fn held_observes_the_conditional_ledger_root_without_export() {
 
 #[test]
 fn held_is_a_resource_state_dependency() {
-    let spec = SpecProposition::MutexHeld(Box::new(SpecExpression::Value(ProgramValue::pointer(
+    let spec = SpecProposition::MutexHeld(Box::new(SpecExpression::value(ProgramValue::pointer(
         address(0),
     ))));
     assert!(predicate_dependencies::observes_resource_state(&spec));

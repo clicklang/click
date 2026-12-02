@@ -6235,8 +6235,8 @@ impl SpecElaborationContext {
         }
         let entry = entry.ok_or_else(|| "`old(..)` has no entry state here".to_string())?;
         let mut values = entry_values
-            .iter()
-            .map(|(name, value)| (name.clone(), SpecExpression::Value(value.clone())))
+            .iter_retained()
+            .map(|(name, value)| (name.clone(), SpecExpression::value(value.clone())))
             .collect::<BinderMap<_>>();
 
         // A `let` name the proof holds as an expression reads the same at
@@ -8125,10 +8125,24 @@ impl<'a> FixedStateFrame<'a> {
         result: Option<&'a ProgramValue>,
         recorded_states: &'a RecordedStates,
     ) -> Self {
+        Self::from_result(
+            pre_state,
+            state,
+            result.map(FixedStateResult::Native),
+            recorded_states,
+        )
+    }
+
+    pub(in crate::surface) fn from_result(
+        pre_state: &'a ExecutionState,
+        state: &'a ExecutionState,
+        result: Option<FixedStateResult<'a>>,
+        recorded_states: &'a RecordedStates,
+    ) -> Self {
         Self {
             pre_state,
             state,
-            result: result.map(FixedStateResult::Native),
+            result,
             recorded_states,
         }
     }

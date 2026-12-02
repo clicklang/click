@@ -1347,7 +1347,7 @@ fn collect_spec_bitvector_variables(root: SpecNode<'_>, variables: &mut BTreeSet
                 collect_resource_bitvector_variables(resource, variables)
             }
             N::Expression(SpecExpression::Value(value)) => {
-                collect_program_value_bitvector_variables(value, variables);
+                collect_expression_value_bitvector_variables(value.value(), variables);
             }
             N::Expression(SpecExpression::ProgramExpression(expression)) => {
                 collect_program_expression_bitvector_variables(expression, variables);
@@ -1723,7 +1723,15 @@ fn collect_spec_bound_identities(
                 collect_resource_bitvector_variables(resource, variables)
             }
             N::Expression(SpecExpression::Value(value)) => {
-                collect_program_value_bound_identities(value, variables, integer_seen);
+                if let Some((format, word)) = value.value().written_machine() {
+                    collect_machine_integer_variables(&word.retain(format), variables);
+                } else {
+                    collect_program_value_bound_identities(
+                        value.old_form(),
+                        variables,
+                        integer_seen,
+                    );
+                }
             }
             N::Expression(SpecExpression::ProgramExpression(expression)) => {
                 collect_program_expression_bound_identities(expression, variables, integer_seen);
@@ -4228,6 +4236,21 @@ fn collect_capture_variables_in_program_value(
     }
 }
 
+pub(super) fn application_arguments_exclude_variable(
+    application: &SharedPureApplication,
+    from: Variable,
+) -> bool {
+    let mut seen = SeenTerms::default();
+    let mut variables = BTreeSet::new();
+    for argument in application.arguments() {
+        collect_capture_variables_in_pure_argument(argument, &mut variables, &mut seen);
+        if variables.contains(&from) || crate::instrumentation::checked_collection_exhausted() {
+            return false;
+        }
+    }
+    true
+}
+
 fn collect_capture_variables_in_pure_argument(
     argument: &PureFunctionArgument,
     variables: &mut BTreeSet<Variable>,
@@ -4706,12 +4729,12 @@ impl RetainedIntegerScopeSummaries {
                     }
                     summary
                 }
-                Node::MachineObservationInput { .. } | Node::WrittenMachine(_) => {
-                    collect_bitvector_scope_summary(
-                        term.retained_machine_input()?,
-                        &mut self.native,
-                    )
-                }
+                Node::MachineObservationInput { .. }
+                | Node::ApplicationCount(_)
+                | Node::WrittenMachine(_) => collect_bitvector_scope_summary(
+                    term.retained_machine_input()?,
+                    &mut self.native,
+                ),
                 Node::ImportedScalar(input) => {
                     collect_bitvector_scope_summary(input.value(), &mut self.native)
                 }
@@ -7621,7 +7644,7 @@ mod integer_expression_tests {
         let expression = SpecIntegerExpression::Negate(Box::new(SpecIntegerExpression::Add(
             Box::new(SpecIntegerExpression::Term(IntegerTerm::Constant(1.into()))),
             Box::new(SpecIntegerExpression::FromMachine(Box::new(
-                SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(variable))),
+                SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(variable))),
             ))),
         )));
         let mut variables = BTreeSet::new();

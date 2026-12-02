@@ -6163,7 +6163,7 @@ fn record_wide_load_observation(term: &OldMachineTerm, variable: Variable) {
         if registry
             .get(&key)
             .is_some_and(|(known_point, known_address)| {
-                known_point.written_read_point() == point.written_read_point()
+                known_point.written_read_key() == point.written_read_key()
                     && known_address
                         .shared()
                         .same_handle(pointer.address().shared())

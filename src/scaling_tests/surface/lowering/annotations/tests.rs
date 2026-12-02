@@ -104,10 +104,10 @@ fn proposition_state_selection_matches_full_context_without_unrelated_bindings()
         assert_eq!(selected, reference);
         assert_eq!(projected.values.len(), 2);
         assert!(
-            matches!(projected.values.get(&"used".to_string()), Some(SpecExpression::Value(value)) if value == &int32(2))
+            matches!(projected.values.get(&"used".to_string()), Some(SpecExpression::Value(value)) if value.old_form() == &int32(2))
         );
         assert!(
-            matches!(projected.values.get(&"late".to_string()), Some(SpecExpression::Value(value)) if value == &int32(3))
+            matches!(projected.values.get(&"late".to_string()), Some(SpecExpression::Value(value)) if value.old_form() == &int32(3))
         );
         costs.push(work);
     }

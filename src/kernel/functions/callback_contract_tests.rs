@@ -1387,7 +1387,7 @@ fn unresolved_call_requirements_retain_selected_source_site_identity() {
                 "x",
             )),
             operator: ComparisonOperator::GreaterThan,
-            right: SpecExpression::Value(int32(0)),
+            right: SpecExpression::value(int32(0)),
         }],
         vec![],
         vec![],
@@ -1520,14 +1520,14 @@ fn requirement_capability_describes_the_complete_source_tree() {
                 "x",
             )),
             operator: ComparisonOperator::GreaterThan,
-            right: SpecExpression::Value(int32(100)),
+            right: SpecExpression::value(int32(100)),
         }),
         Box::new(SpecProposition::Comparison {
             left: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable(
                 "x",
             )),
             operator: ComparisonOperator::LessThan,
-            right: SpecExpression::Value(int32(0)),
+            right: SpecExpression::value(int32(0)),
         }),
     );
     // This shape is the arithmetic guard beneath the existential witnesses
@@ -1542,8 +1542,8 @@ fn requirement_capability_describes_the_complete_source_tree() {
             base: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable(
                 "p",
             )),
-            start: SpecExpression::Value(int32(0)),
-            end: SpecExpression::Value(int32(1)),
+            start: SpecExpression::value(int32(0)),
+            end: SpecExpression::value(int32(1)),
             element_width: 4,
         }),
     };
@@ -1746,7 +1746,7 @@ fn empty_requirement_lowering_retains_selected_call_source() {
                 "missing",
             )),
             operator: ComparisonOperator::Equal,
-            right: SpecExpression::Value(int32(0)),
+            right: SpecExpression::value(int32(0)),
         }],
         vec![],
         vec![],
@@ -1829,7 +1829,7 @@ fn interface(index: usize) -> FunctionContract {
                 CONTRACT_RESULT,
             )),
             operator: ComparisonOperator::GreaterEqual,
-            right: SpecExpression::Value(int32((-(index as i32)) as u32)),
+            right: SpecExpression::value(int32((-(index as i32)) as u32)),
         }],
         vec![],
         vec![],

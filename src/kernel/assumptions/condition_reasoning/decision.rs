@@ -1551,8 +1551,12 @@ impl PureFactContext {
         self.exact_machine_comparison_value(view, format, relation, operands)
             .or_else(|| {
                 let value = [true, false].into_iter().find(|&value| {
-                    self.equality_graph
-                        .knows_written_machine_comparison(format, relation, operands, value)
+                    self.equality_graph.knows_machine_comparison(
+                        format,
+                        relation,
+                        operands.map(MachineOperandView::Old),
+                        value,
+                    )
                 })?;
                 record_implicit_consulted_premises(
                     self,
@@ -1582,13 +1586,8 @@ impl PureFactContext {
             self.equality_graph
                 .knows_integer_comparison(op, operands.each_ref(), value)
         } else if let Some((format, relation, operands)) = comparison {
-            let written = operands.map(MachineOperandView::written_predicate_operand);
-            self.equality_graph.knows_written_machine_comparison(
-                format,
-                relation,
-                written.each_ref().map(|operand| operand.as_ref()),
-                value,
-            )
+            self.equality_graph
+                .knows_machine_comparison(format, relation, operands, value)
         } else if let Some(condition) = field.try_old_form() {
             self.equality_graph.knows_condition(condition, value)
         } else {
@@ -2017,7 +2016,7 @@ impl PureFactContext {
         left: MachineOperandView<'_>,
         right: MachineOperandView<'_>,
     ) -> Option<bool> {
-        if self.equality_graph.are_int32_equal_views(left, right) {
+        if self.equality_graph.are_int32_equal(left, right) {
             return Some(true);
         }
         if let Some(value) = self.exact_int32_equality_value_views(left, right) {
@@ -2034,8 +2033,8 @@ impl PureFactContext {
             return Some(false);
         }
         match (
-            self.equality_graph.direct_scalar_constant_view(left),
-            self.equality_graph.direct_scalar_constant_view(right),
+            self.equality_graph.direct_scalar_constant(left),
+            self.equality_graph.direct_scalar_constant(right),
         ) {
             (Some(left), Some(right)) => Some(left == right),
             _ => None,
@@ -2046,7 +2045,8 @@ impl PureFactContext {
         &self,
         term: &OldMachineTerm,
     ) -> Option<u32> {
-        self.equality_graph.direct_scalar_constant(term)
+        self.equality_graph
+            .direct_scalar_constant(MachineOperandView::Old(term))
     }
 
     /// Preserve the existing wide constant rules on borrowed operand roots.
@@ -2271,14 +2271,15 @@ impl PureFactContext {
         &self,
         term: &OldMachineTerm,
     ) -> Option<u64> {
-        self.equality_graph.wide_constant(self, term)
+        self.equality_graph
+            .wide_constant(self, MachineOperandView::Old(term))
     }
 
     pub(in crate::kernel) fn wide_constant_from_equalities_view(
         &self,
         term: MachineOperandView<'_>,
     ) -> Option<u64> {
-        self.equality_graph.wide_constant_view(self, term)
+        self.equality_graph.wide_constant(self, term)
     }
 
     /// Query wrapping int32 value equality maintained by the trusted graph.
@@ -2301,7 +2302,7 @@ impl PureFactContext {
         left: MachineOperandView<'_>,
         right: MachineOperandView<'_>,
     ) -> bool {
-        self.equality_graph.are_int32_equal_views(left, right)
+        self.equality_graph.are_int32_equal(left, right)
     }
 
     /// The other terms exact equality facts join to `term`: its equality
@@ -2844,9 +2845,7 @@ impl PureFactContext {
         if let Some(value) = term.word32_constant() {
             return Some(i64::from(value as i32));
         }
-        if let MachineOperandView::Old(term) = term
-            && let Some(value) = self.equality_graph.known_atom_constant(term)
-        {
+        if let Some(value) = self.equality_graph.known_atom_constant(term) {
             return Some(value);
         }
         match self.equality_graph.scalar_normalization_class_view(term)?.1 {

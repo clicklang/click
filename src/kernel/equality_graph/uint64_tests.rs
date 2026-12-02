@@ -349,6 +349,13 @@ fn shared_wide_endpoint_queries_preserve_exact_sources_and_scope() {
     let root = KernelTermImport::default()
         .machine_arithmetic(ty, &query)
         .unwrap();
+    let graph = EqualityGraph::default();
+    let exports = KernelTermExport::machine_export_count();
+    graph.record_wide_equation_endpoint(V::Shared(&root));
+    let recorded = graph.wide_equation_endpoints_equal_to(V::Old(&query));
+    assert_eq!(recorded.len(), 1);
+    assert!(matches!(recorded[0].operand_view(), V::Shared(stored) if stored == &root));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
     let address = OldMachineTerm::integer_address(Address::symbolic(Variable(984004)));
     let parent = PureFactContext::new().assume_proposition(fact(source.clone(), address));
     let exports = KernelTermExport::machine_export_count();
@@ -360,6 +367,21 @@ fn shared_wide_endpoint_queries_preserve_exact_sources_and_scope() {
     );
     let edge = fact(source.clone(), query.clone());
     let child = parent.clone().assume_proposition(edge.clone());
+    assert!(
+        child
+            .equality_graph
+            .are_uint64_equal(V::Shared(&root), &source)
+    );
+    assert!(
+        child
+            .equality_graph
+            .are_uint64_equal(&source, V::Shared(&root))
+    );
+    assert!(
+        !parent
+            .equality_graph
+            .are_uint64_equal(&source, V::Shared(&root))
+    );
     let shared = child
         .equality_graph
         .wide_equation_endpoints_equal_to(V::Shared(&root));
@@ -367,7 +389,11 @@ fn shared_wide_endpoint_queries_preserve_exact_sources_and_scope() {
         .equality_graph
         .wide_equation_endpoints_equal_to(V::Old(&query));
     assert_eq!(shared, native);
-    assert!(shared.contains(&source));
+    assert!(
+        shared
+            .iter()
+            .any(|member| member.operand_view().variable() == V::Old(&source).variable())
+    );
     assert!(
         parent
             .equality_graph

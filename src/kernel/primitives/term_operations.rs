@@ -636,26 +636,6 @@ impl OldMachineTerm {
 }
 
 impl OldMachineTerm {
-    /// The element count of the slice `application` returns
-    /// (`design/rust-slice-values.md`, step 2b-iii-b-ii): `f(x).len()`.
-    pub(crate) fn pure_application_count(application: SharedPureApplication) -> Self {
-        Self::PureApplicationCount(application)
-    }
-
-    /// The count of the application `call` spells, as a pass that rewrites
-    /// a count's application rebuilds it: the pass rewrites the application's
-    /// call term, a `ClickFunctionApplication`, and this names the count of
-    /// the result. Interning the rewritten call is one key per argument, as
-    /// interning any application is.
-    pub(crate) fn pure_application_count_of_call(call: Self) -> Self {
-        let Self::ClickFunctionApplication { name, arguments } = call else {
-            unreachable!(
-                "internal error: a slice application's count is rewritten as its application"
-            )
-        };
-        Self::PureApplicationCount(SharedPureApplication::intern(name, arguments))
-    }
-
     /// Keep pointer-to-integer casts canonical when checked rewriting turns
     /// a symbolic pointer into null, just as C cast evaluation does.
     pub(crate) fn integer_address(pointer: Address) -> Self {
@@ -3059,18 +3039,39 @@ impl StoredConditionTerm {
         left: OldMachineTerm,
         right: OldMachineTerm,
     ) -> Self {
-        let b = right.uint64_as_const();
-        if relation.proved_by_unsigned_word64_mask(MachineOperandView::Old(&left), b) {
+        Self::unsigned_word64_order_views(
+            relation,
+            MachineOperandView::Old(&left),
+            MachineOperandView::Old(&right),
+        )
+    }
+
+    pub(crate) fn unsigned_word64_order_views(
+        relation: CompareRelation,
+        left: MachineOperandView<'_>,
+        right: MachineOperandView<'_>,
+    ) -> Self {
+        let b = right.written_input_view().uint64_constant();
+        if relation.proved_by_unsigned_word64_mask(left.written_input_view(), b) {
             return Self::constant(true);
         }
-        let a = left.uint64_as_const();
+        let a = left.written_input_view().uint64_constant();
         if let (Some(a), Some(b)) = (a, b) {
             return Self::constant(relation.holds(a, b));
         }
         if let Some(truth) = relation.unsigned_word64_endpoint(a, b) {
             return Self::constant(truth);
         }
-        Self::written_word_comparison(MachineIntegerType::UInt64, relation, &left, &right)
+        match (left, right) {
+            (MachineOperandView::Old(a), MachineOperandView::Old(b)) => {
+                Self::written_word_comparison(MachineIntegerType::UInt64, relation, a, b)
+            }
+            _ => Self::written_machine_comparison(
+                MachineIntegerType::UInt64,
+                relation,
+                [left, right],
+            ),
+        }
     }
 
     pub(crate) fn uint64_less_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {

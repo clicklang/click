@@ -6009,7 +6009,7 @@ fn a_boolean_cell_read_round_trips_as_a_typed_load() {
 
     let read = crate::kernel::SpecExpression::MemoryLoad {
         point: crate::kernel::SpecPoint::Current,
-        pointer: Box::new(crate::kernel::SpecExpression::Value(
+        pointer: Box::new(crate::kernel::SpecExpression::value(
             ProgramValue::typed_pointer(pointer.clone(), ProgramType::UInt8Pointer),
         )),
         value_type: ProgramType::Bool,
@@ -6122,7 +6122,7 @@ fn evaluate_float_cell_read(
     let ty = format.program_type();
     let expression = SpecExpression::MemoryLoad {
         point: SpecPoint::Current,
-        pointer: Box::new(SpecExpression::Value(ProgramValue::typed_pointer(
+        pointer: Box::new(SpecExpression::value(ProgramValue::typed_pointer(
             pointer.clone(),
             ty.pointer_to().unwrap(),
         ))),
@@ -6454,8 +6454,8 @@ fn click_integer_unary_negation_keeps_subtraction_semantics() {
         ProgramValue::Int64(OldMachineTerm::int64_constant(i64::MIN)),
         ProgramValue::UInt64(OldMachineTerm::uint64_constant(1)),
     ] {
-        let zero = SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(0)));
-        let operand = SpecExpression::Value(value.clone());
+        let zero = SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0)));
+        let operand = SpecExpression::value(value.clone());
         let expressions = [
             SpecExpression::Negate(Box::new(operand.clone())),
             SpecExpression::ProgramExpression(ProgramExpression::Negate(Box::new(
@@ -9656,10 +9656,10 @@ fn call_capture_names_the_selected_result_at_its_declared_type() {
             BTreeMap::new(),
         )
     };
-    assert_eq!(lower(&historical).unwrap(), SpecExpression::Value(value));
+    assert_eq!(lower(&historical).unwrap(), SpecExpression::value(value));
     assert_eq!(
         lower(&expected).unwrap(),
-        SpecExpression::Value(newer_value)
+        SpecExpression::value(newer_value)
     );
     let missing = SyntaxTerm::At {
         selector: before,
@@ -10830,8 +10830,8 @@ fn a_slice_application_and_its_count_raise_from_the_application() {
             ProgramValue::Int32(OldMachineTerm::constant(3)),
         )],
     );
-    let count = synthesize_surface_bitvector(
-        &OldMachineTerm::pure_application_count(application.clone()),
+    let count = raise_kernel_term(
+        &crate::kernel::KernelTerm::application_count(&application),
         ParameterBinding::default(),
         &ExecutionState::new(),
         &BTreeMap::new(),
@@ -10840,20 +10840,37 @@ fn a_slice_application_and_its_count_raise_from_the_application() {
         panic!("a slice application's count raises as a call: {count:?}");
     };
     assert_eq!(name, crate::surface::RUST_SLICE_LEN);
-    let [SyntaxTerm::Call { name: slice, .. }] = arguments.as_slice() else {
+    let [
+        SyntaxTerm::Call {
+            name: slice,
+            arguments: values,
+        },
+    ] = arguments.as_slice()
+    else {
         panic!("`len` reads the application: {arguments:?}");
     };
     assert_eq!(slice, "bytes_of");
+    assert_eq!(
+        values.as_slice(),
+        &[SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+            ProgramValue::Int32(OldMachineTerm::constant(3)),
+        ))]
+    );
     let value = crate::kernel::pure_slice_application_value(
         &application,
         crate::kernel::SliceElement::UInt8,
         ProgramType::SlicePointer(crate::kernel::SliceElement::UInt8),
     );
+    let exports = crate::kernel::KernelTermExport::machine_export_count();
     let raised = slices::raise_slice(
         &value,
         ParameterBinding::default(),
         &ExecutionState::new(),
         &BTreeMap::new(),
+    );
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        exports
     );
     assert!(
         matches!(&raised, Some(SyntaxTerm::Call { name, .. }) if name == "bytes_of"),

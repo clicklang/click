@@ -39,23 +39,26 @@ impl MachineEquality {
         // Selecting a read may consult its graph. Do this before locking, and
         // replay the selected inputs directly in a derived checkpoint.
         let mut may_have_pointer = false;
-        let operands = operands.map(|view| match view {
-            MachineOperandView::Old(term) => StoredMachineTerm::new(
-                format,
-                prepare_machine_equality_input(term, &mut may_have_pointer),
-            ),
-            MachineOperandView::Shared(root) => {
-                if is_scalar_read(view)
-                    && let Some(term) = view.read_source()
-                {
-                    return StoredMachineTerm::new(
-                        format,
-                        prepare_machine_equality_input(&term, &mut may_have_pointer),
-                    );
+        let operands = with_graph_machine_operands(operands, |operands| {
+            operands.map(|view| match view {
+                MachineOperandView::Old(term) => StoredMachineTerm::new(
+                    format,
+                    prepare_machine_equality_input(term, &mut may_have_pointer),
+                ),
+                MachineOperandView::Shared(root) => {
+                    if is_scalar_read(view)
+                        && let Some(term) = view.read_source()
+                    {
+                        return StoredMachineTerm::new(
+                            format,
+                            prepare_machine_equality_input(&term, &mut may_have_pointer),
+                        );
+                    }
+                    may_have_pointer = true;
+                    StoredMachineTerm::from_value(root.clone().into())
+                        .expect("machine graph operand")
                 }
-                may_have_pointer = true;
-                StoredMachineTerm::from_value(root.clone().into()).expect("machine graph operand")
-            }
+            })
         });
         Self {
             format,
@@ -497,11 +500,11 @@ mod read_trace_tests {
         );
         let checkpoint = graph.read_equality_checkpoint();
         let exports = KernelTermExport::machine_export_count();
-        assert!(!replay.are_int32_equal_views(read.operand_view(), V::Shared(&sum)));
+        assert!(!replay.are_int32_equal(read.operand_view(), V::Shared(&sum)));
         assert!(graph.add_int32_equality_views(read.operand_view(), V::Shared(&sum)));
         assert_eq!(graph.read_equalities_since(&checkpoint).equalities.len(), 1);
         assert!(replay.append_inputs_from(&graph));
-        assert!(replay.are_int32_equal_views(read.operand_view(), V::Shared(&sum)));
+        assert!(replay.are_int32_equal(read.operand_view(), V::Shared(&sum)));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
@@ -576,10 +579,10 @@ mod read_trace_tests {
         let mut sibling = graph.input_root();
         assert!(graph.add_int32_equality_views(V::Shared(&y), V::Shared(&z)));
         assert_eq!(graph.checking_word32_root(&difference, |_| None), x);
-        assert!(graph.are_int32_equal_views(V::Shared(&difference), V::Shared(&x)));
+        assert!(graph.are_int32_equal(V::Shared(&difference), V::Shared(&x)));
         assert!(sibling.append_inputs_from(&graph));
-        assert!(sibling.are_int32_equal_views(V::Shared(&y), V::Shared(&z)));
-        assert!(!sibling.are_int32_equal_views(V::Shared(&difference), V::Shared(&x)));
+        assert!(sibling.are_int32_equal(V::Shared(&y), V::Shared(&z)));
+        assert!(!sibling.are_int32_equal(V::Shared(&difference), V::Shared(&x)));
     }
 
     #[test]

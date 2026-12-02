@@ -177,7 +177,7 @@ mod machine_integer;
 pub use machine_integer::{
     MachineIntegerConstant, MachineIntegerDivisionError, MachineIntegerFormat, MachineIntegerWidth,
 };
-pub(crate) use machine_integer::{is_narrow_widening32, is_sign_cast32};
+pub(crate) use machine_integer::{WrittenMachineRead, is_narrow_widening32, is_sign_cast32};
 mod remainder_rules;
 mod wide_order_guards;
 pub use integer::{
@@ -2955,8 +2955,15 @@ impl Pointer {
     /// same substitution on machine terms; a thin pointer never calls it.
     pub(crate) fn map_pointers(
         &self,
-        mut map: impl FnMut(&Address) -> Address,
+        map: impl FnMut(&Address) -> Address,
         count: impl FnOnce(&OldMachineTerm) -> OldMachineTerm,
+    ) -> Self {
+        self.map_address_fields(map).map_element_count(count)
+    }
+
+    pub(in crate::kernel) fn map_address_fields(
+        &self,
+        mut map: impl FnMut(&Address) -> Address,
     ) -> Self {
         let address = map(self.address());
         let provenance = map(self.provenance());
@@ -2965,7 +2972,7 @@ impl Pointer {
         if provenance != *self.provenance() {
             result = result.with_provenance(provenance);
         }
-        result.with_array_object(array).map_element_count(count)
+        result.with_array_object(array)
     }
 
     pub(in crate::kernel) fn try_map_pointers(
@@ -2998,7 +3005,13 @@ impl Pointer {
             return self;
         };
         let mapped = count(source);
-        if &mapped == source {
+        let unchanged = match (&mapped, source) {
+            (OldMachineTerm::PureApplicationCount(a), OldMachineTerm::PureApplicationCount(b)) => {
+                a.payload_id() == b.payload_id()
+            }
+            _ => &mapped == source,
+        };
+        if unchanged {
             return self;
         }
         self.with_replaced_element_count(mapped)
@@ -4409,7 +4422,7 @@ pub struct PurePointerResult {
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum SpecExpression {
-    Value(ProgramValue),
+    Value(StoredProgramValue),
     /// Convert a mathematical Integer expression back to a machine integer.
     /// The initial kernel stage accepts only exact constant values; symbolic
     /// range-checked conversion is added once its ordinary proof obligations
@@ -4607,6 +4620,10 @@ impl SpecObjectAddress {
 }
 
 impl SpecExpression {
+    pub fn value(value: impl Into<StoredProgramValue>) -> Self {
+        Self::Value(value.into())
+    }
+
     /// `self` at the position of a value of machine type `target`
     /// (decision G2, the type-directed arithmetic rule): at an 8- or 16-bit
     /// `target`, each `+ - * & | ^ ~` of its arithmetic spine, through the

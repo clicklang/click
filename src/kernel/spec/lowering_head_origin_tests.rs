@@ -4,14 +4,14 @@ use super::*;
 /// resolves every bound occurrence to the binder's variable; the kernel
 /// never binds a quantifier by its source spelling.
 fn bound(variable: Variable) -> SpecExpression {
-    SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(variable)))
+    SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(variable)))
 }
 
 fn positive(expression: SpecExpression) -> SpecProposition {
     SpecProposition::Comparison {
         left: expression,
         operator: ComparisonOperator::GreaterThan,
-        right: SpecExpression::Value(int32(0)),
+        right: SpecExpression::value(int32(0)),
     }
 }
 
@@ -42,7 +42,7 @@ fn inequality_lowering_records_its_negation() {
         node: SpecAlgebraicExpressionNode::Variable(Variable(index)),
     };
     let sequence =
-        |value| SpecSequenceExpression::Literal(vec![SpecExpression::Value(int32(value))]);
+        |value| SpecSequenceExpression::Literal(vec![SpecExpression::value(int32(value))]);
     for equal in [false, true] {
         for source in [
             SpecProposition::AlgebraicComparison {
@@ -105,7 +105,7 @@ fn arithmetic_debts_do_not_insert_an_introduction_before_the_written_implication
     let incremented = || {
         SpecExpression::Add(
             Box::new(bound(Variable(41))),
-            Box::new(SpecExpression::Value(int32(1))),
+            Box::new(SpecExpression::value(int32(1))),
         )
     };
     let recorded = introductions(&universal(SpecProposition::Implies(
@@ -143,7 +143,7 @@ fn existential(body: SpecProposition) -> SpecProposition {
 fn a_definedness_guard_under_an_existential_stays_under_its_binder() {
     let incremented = SpecExpression::Add(
         Box::new(bound(Variable(41))),
-        Box::new(SpecExpression::Value(int32(1))),
+        Box::new(SpecExpression::value(int32(1))),
     );
     let (goal, facts, obligations, recorded) =
         crate::kernel::program_lower_spec_proposition_at_state_with_head_origins(
@@ -231,7 +231,7 @@ fn native_existential_conversion_obligations_share_the_claim_witness() {
     let claim = existential(SpecProposition::Comparison {
         left: narrowed,
         operator: ComparisonOperator::Equal,
-        right: SpecExpression::Value(crate::kernel::uint8(255u32)),
+        right: SpecExpression::value(crate::kernel::uint8(255u32)),
     });
     let (goal, _, obligations, _) =
         crate::kernel::program_lower_spec_proposition_with_checked_obligations(

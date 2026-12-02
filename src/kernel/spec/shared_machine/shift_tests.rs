@@ -187,10 +187,10 @@ fn check_shift_parity(rust: bool) {
 #[test]
 fn program_shift_evaluator_retains_wide_count_refusals() {
     for op in OPS {
-        let left = Box::new(SpecExpression::Value(ProgramValue::Int32(
+        let left = Box::new(SpecExpression::value(ProgramValue::Int32(
             OldMachineTerm::Variable(Variable(995475)),
         )));
-        let right = Box::new(SpecExpression::Value(ProgramValue::UInt64(
+        let right = Box::new(SpecExpression::value(ProgramValue::UInt64(
             OldMachineTerm::uint64_constant(1 << 32),
         )));
         let expression = if op == MachineBinaryOp::ShiftLeft {
@@ -232,11 +232,11 @@ fn program_shift_evaluator_retains_wide_count_refusals() {
 fn rust_shift_evaluator_retains_narrow_result_and_count_refusals() {
     for format in FORMATS {
         for op in OPS {
-            let leaf = SpecExpression::Value(
+            let leaf = SpecExpression::value(
                 format.value_from_term(OldMachineTerm::Variable(Variable(995490))),
             );
             let count = || {
-                Box::new(SpecExpression::Value(ProgramValue::UInt64(
+                Box::new(SpecExpression::value(ProgramValue::UInt64(
                     OldMachineTerm::uint64_constant(1),
                 )))
             };

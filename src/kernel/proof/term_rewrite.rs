@@ -2391,6 +2391,13 @@ impl<'a> OffsetReplacement<'a> {
 type PointerAssociationConditions<'a> =
     HashMap<(u64, u64), Vec<([MachineOperandView<'a>; 2], bool)>>;
 
+struct ApplicationRewrite {
+    // Keep the exact payload alive for the cache key.
+    _source: SharedPureApplication,
+    result: SharedPureApplication,
+    changed: bool,
+}
+
 pub(crate) struct TermRewrite<'a> {
     // Comparison only: rebuild arithmetic through its assumption-free
     // identities. Ordinary equality rewrites retain the written nodes.
@@ -2418,7 +2425,7 @@ pub(crate) struct TermRewrite<'a> {
     collected_conditions: Option<Vec<StoredConditionTerm>>,
     integer_cache: HashMap<(u64, u64, bool, bool), IntegerTerm>,
     fold_integer_bridge: KernelTermExport,
-    pointer_application_cache: HashMap<(u64, u64, bool, bool), AddressBase>,
+    application_rewrites: HashMap<(usize, u64, bool, bool), ApplicationRewrite>,
     pointer_origin_cache: HashMap<(crate::kernel::Load, u64, bool, bool), AddressBase>,
     scope_renaming_max: u64,
     integer_body_summaries: crate::kernel::prelude::RetainedIntegerScopeSummaries,
@@ -2776,7 +2783,7 @@ impl<'a> TermRewrite<'a> {
             changed: false,
             integer_cache: HashMap::new(),
             fold_integer_bridge: KernelTermExport::default(),
-            pointer_application_cache: HashMap::new(),
+            application_rewrites: HashMap::new(),
             pointer_origin_cache: HashMap::new(),
             scope_renaming_max: 0,
             integer_body_summaries: Default::default(),
@@ -2879,7 +2886,7 @@ impl<'a> TermRewrite<'a> {
             changed: false,
             integer_cache: HashMap::new(),
             fold_integer_bridge: KernelTermExport::default(),
-            pointer_application_cache: HashMap::new(),
+            application_rewrites: HashMap::new(),
             pointer_origin_cache: HashMap::new(),
             scope_renaming_max: 0,
             integer_body_summaries: Default::default(),
@@ -3060,7 +3067,7 @@ impl<'a> TermRewrite<'a> {
             changed: false,
             integer_cache: HashMap::new(),
             fold_integer_bridge: KernelTermExport::default(),
-            pointer_application_cache: HashMap::new(),
+            application_rewrites: HashMap::new(),
             pointer_origin_cache: HashMap::new(),
             scope_renaming_max: 0,
             integer_body_summaries: Default::default(),
@@ -3219,7 +3226,7 @@ impl<'a> TermRewrite<'a> {
             collected_conditions: None,
             integer_cache: HashMap::new(),
             fold_integer_bridge: KernelTermExport::default(),
-            pointer_application_cache: HashMap::new(),
+            application_rewrites: HashMap::new(),
             pointer_origin_cache: HashMap::new(),
             scope_renaming_max: 0,
             integer_body_summaries: Default::default(),
@@ -3318,7 +3325,7 @@ impl<'a> TermRewrite<'a> {
             collected_conditions: None,
             integer_cache: HashMap::new(),
             fold_integer_bridge: KernelTermExport::default(),
-            pointer_application_cache: HashMap::new(),
+            application_rewrites: HashMap::new(),
             pointer_origin_cache: HashMap::new(),
             scope_renaming_max: 0,
             integer_body_summaries: Default::default(),
@@ -3539,7 +3546,7 @@ impl<'a> TermRewrite<'a> {
             collected_conditions: None,
             integer_cache: HashMap::new(),
             fold_integer_bridge: KernelTermExport::default(),
-            pointer_application_cache: HashMap::new(),
+            application_rewrites: HashMap::new(),
             pointer_origin_cache: HashMap::new(),
             scope_renaming_max: 0,
             integer_body_summaries: Default::default(),
@@ -4878,6 +4885,47 @@ impl<'a> TermRewrite<'a> {
             ResourceFieldValue::Algebraic(v) => AlgebraicValue::Algebraic(self.algebraic(v)),
         }
     }
+    fn rewrite_application(
+        &mut self,
+        application: &SharedPureApplication,
+    ) -> Option<SharedPureApplication> {
+        let key = (
+            application.payload_id(),
+            self.scope_id,
+            self.source_disabled,
+            self.resolve_registered_loads,
+        );
+        if let Some(cached) = self.application_rewrites.get(&key) {
+            self.changed |= cached.changed;
+            return Some(cached.result.clone());
+        }
+        let mut arguments = Vec::with_capacity(application.arguments().len());
+        let previously_changed = std::mem::take(&mut self.changed);
+        for argument in application.arguments() {
+            arguments.push(self.argument(argument));
+            if self.checked_work_exhausted() {
+                self.changed |= previously_changed;
+                return None;
+            }
+        }
+        let changed = self.changed;
+        self.changed |= previously_changed;
+        let result = if !changed && arguments == application.arguments() {
+            application.clone()
+        } else {
+            SharedPureApplication::intern(application.name().to_owned(), arguments)
+        };
+        self.application_rewrites.insert(
+            key,
+            ApplicationRewrite {
+                _source: application.clone(),
+                result: result.clone(),
+                changed,
+            },
+        );
+        Some(result)
+    }
+
     fn argument(&mut self, a: &PureFunctionArgument) -> PureFunctionArgument {
         if self.checked_work_exhausted() {
             return exhausted_argument(a);
@@ -5073,12 +5121,21 @@ impl<'a> TermRewrite<'a> {
                 if self.pointer_value_exact.is_some() {
                     self.resolve_registered_loads = true;
                 }
-                let count = v.len().map(|count| self.bits(count));
-                let mut mapped = v
-                    .map_pointers(
+                let mapped = if let Some(MachineOperandView::Shared(root)) =
+                    v.shared().element_count_operand()
+                    && matches!(root.node(), KernelTermNode::ApplicationCount(_))
+                    && let Some(count) = self.shared_machine_operand(root)
+                {
+                    v.map_address_fields(|address| self.pointer(address))
+                        .with_replaced_typed_count(count)
+                } else {
+                    let count = v.len().map(|count| self.bits(count));
+                    v.map_pointers(
                         |address| self.pointer(address),
                         |_| count.expect("a wide pointer's rewritten count"),
                     )
+                };
+                let mut mapped = mapped
                     .with_provenance(provenance)
                     .with_bounds_owner(bounds_owner);
                 if retain_view && let Some((from, _)) = shifted_source {
@@ -6345,36 +6402,14 @@ impl<'a> TermRewrite<'a> {
                 }
                 AddressBase::PureFunctionApplication(application) => {
                     self.charge_rewrite_work(1);
-                    let key = (
-                        application.id(),
-                        self.scope_id,
-                        self.source_disabled,
-                        self.resolve_registered_loads,
-                    );
-                    if let Some(result) = self.pointer_application_cache.get(&key) {
-                        result.clone()
+                    let Some(rewritten) = self.rewrite_application(application) else {
+                        return exhausted_pointer();
+                    };
+                    // A checked substitution can clear every address bit.
+                    if let Some(bits) = rewritten.integer_address_bits() {
+                        Address::from_integer_address(bits.clone()).base.clone()
                     } else {
-                        let mut arguments = Vec::with_capacity(application.arguments().len());
-                        for argument in application.arguments() {
-                            arguments.push(self.argument(argument));
-                            if self.checked_work_exhausted() {
-                                return exhausted_pointer();
-                            }
-                        }
-                        let rewritten = SharedPureApplication::intern(
-                            application.name().to_string(),
-                            arguments,
-                        );
-                        // A checked substitution can clear every address bit.
-                        // Use the same null representation as the original
-                        // cast, keeping the displacement outside this block.
-                        let result = if let Some(bits) = rewritten.integer_address_bits() {
-                            Address::from_integer_address(bits.clone()).base.clone()
-                        } else {
-                            AddressBase::PureFunctionApplication(rewritten)
-                        };
-                        self.pointer_application_cache.insert(key, result.clone());
-                        result
+                        AddressBase::PureFunctionApplication(rewritten)
                     }
                 }
                 other => other.clone(),
@@ -6699,7 +6734,12 @@ impl<'a> TermRewrite<'a> {
                 [true, false]
                     .into_iter()
                     .find(|value| {
-                        graph.knows_written_machine_comparison(format, relation, operands, *value)
+                        graph.knows_machine_comparison(
+                            format,
+                            relation,
+                            operands.map(MachineOperandView::Old),
+                            *value,
+                        )
                     })
                     .or_else(|| {
                         if relation != CompareRelation::Equal
@@ -7500,9 +7540,9 @@ impl<'a> TermRewrite<'a> {
         let graph = self.equality_graph?;
         let known = match format {
             MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
-                graph.are_int32_equal(&left, &right)
+                graph.are_int32_equal(operands[0], operands[1])
             }
-            MachineIntegerType::Int64 => graph.are_uint64_equal(&left, &right),
+            MachineIntegerType::Int64 => graph.are_uint64_equal(operands[0], operands[1]),
             _ => false,
         };
         known.then(|| StoredConditionTerm::constant(true))
@@ -7796,6 +7836,7 @@ impl<'a> TermRewrite<'a> {
                 KernelTermNode::IntegerToMachine { .. }
                 | KernelTermNode::BoolCast { .. }
                 | KernelTermNode::MachineObservationInput { .. }
+                | KernelTermNode::ApplicationCount(_)
                 | KernelTermNode::WrittenMachine(_)
                 | KernelTermNode::Call { .. }
                 | KernelTermNode::IntegerAddress { .. } => {
@@ -8027,21 +8068,10 @@ impl<'a> TermRewrite<'a> {
             // are, and the count names the rewritten application. The
             // application itself is never read as an integer call.
             OldMachineTerm::PureApplicationCount(application) => {
-                let mut rewritten = Vec::with_capacity(application.arguments().len());
-                for argument in application.arguments() {
-                    rewritten.push(self.argument(argument));
-                    if self.checked_work_exhausted() {
-                        return OldMachineTerm::constant(0);
-                    }
-                }
-                if rewritten.as_slice() == application.arguments() {
-                    v.clone()
-                } else {
-                    OldMachineTerm::pure_application_count(SharedPureApplication::intern(
-                        application.name().to_owned(),
-                        rewritten,
-                    ))
-                }
+                let Some(application) = self.rewrite_application(application) else {
+                    return OldMachineTerm::constant(0);
+                };
+                OldMachineTerm::PureApplicationCount(application)
             }
             OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
                 self.reserve_bitvector_scope_variables(v);

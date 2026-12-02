@@ -36,7 +36,7 @@ enum ScalarShape {
 /// identity. Reads and counts own their lookup identity alone.
 #[repr(isize)]
 #[derive(Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub(super) enum ScalarAtom {
+pub(in crate::kernel) enum ScalarAtom {
     Constant(MachineIntegerType, u128) = 0,
     Variable(Variable) = 1,
     Read(Load, LoadKind) = 9,
@@ -45,6 +45,14 @@ pub(super) enum ScalarAtom {
 }
 
 impl ScalarAtom {
+    pub(in crate::kernel) fn written(leaf: WrittenMachineLeaf) -> Self {
+        match leaf {
+            WrittenMachineLeaf::Literal(format, bits) => Self::Constant(format, bits),
+            WrittenMachineLeaf::Variable(variable) => Self::Variable(variable),
+            WrittenMachineLeaf::ThreadHandle(id) => Self::ThreadHandle(id),
+        }
+    }
+
     fn literal(literal: &KernelMachineLiteral) -> Self {
         let (format, bits) = literal.written_bits();
         Self::Constant(format, bits)
@@ -121,6 +129,18 @@ impl ArgumentKey {
     }
 }
 impl ScalarStorageKey {
+    pub(in crate::kernel) fn written_leaf(leaf: WrittenMachineLeaf) -> Self {
+        Self::new(ScalarShape::Atom(ScalarAtom::written(leaf)))
+    }
+
+    pub(in crate::kernel) fn from_atom(atom: ScalarAtom) -> Self {
+        Self::new(ScalarShape::Atom(atom))
+    }
+
+    pub(in crate::kernel) fn integer_address(address: &Address) -> Self {
+        Self::new(ScalarShape::Address(AddressKey::native(address)))
+    }
+
     pub(super) fn atom(&self) -> Option<&ScalarAtom> {
         match &self.0.shape {
             ScalarShape::Atom(word) => Some(word),
@@ -205,7 +225,7 @@ impl ScalarStorageKey {
                     pending.extend(arms.iter().rev().map(|arm| Task::Term(&arm.body)));
                 }
                 Task::Term(OldMachineTerm::IntegerAddress(address, _)) => {
-                    values.push(Self::new(ScalarShape::Address(AddressKey::native(address))));
+                    values.push(Self::integer_address(address));
                 }
                 Task::Term(OldMachineTerm::IntegerToMachine { value, destination }) => {
                     values.push(Self::new(ScalarShape::IntegerConversion(
@@ -514,6 +534,9 @@ impl ScalarStorageKey {
             }
             KernelTermNode::FloatLiteral { carrier, bits } => {
                 ScalarShape::Atom(ScalarAtom::Constant(*carrier, *bits))
+            }
+            KernelTermNode::ApplicationCount(count) => {
+                ScalarShape::Atom(ScalarAtom::ApplicationCount(count.application.identity()))
             }
             KernelTermNode::ThreadHandle(id) => ScalarShape::Atom(ScalarAtom::ThreadHandle(*id)),
             KernelTermNode::ImportedScalar(input) => return Self::native(input.value()),

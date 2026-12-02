@@ -54,6 +54,7 @@ pub(crate) fn shared_machine_syntax_variables(
                 | KernelTermNode::FloatConvert { .. }
                 | KernelTermNode::BoolCast { .. }
                 | KernelTermNode::MachineObservationInput { .. }
+                | KernelTermNode::ApplicationCount(_)
                 | KernelTermNode::WrittenMachine(_)
                 | KernelTermNode::IntegerAddress { .. }
                 | KernelTermNode::MemoryLoad { .. }
@@ -127,6 +128,7 @@ pub(crate) fn shared_machine_conversion_leaves(
                     | KernelTermNode::FloatConvert { .. }
                     | KernelTermNode::BoolCast { .. }
                     | KernelTermNode::MachineObservationInput { .. }
+                    | KernelTermNode::ApplicationCount(_)
                     | KernelTermNode::WrittenMachine(_)
                     | KernelTermNode::IntegerAddress { .. }
                     | KernelTermNode::Call { .. }
@@ -502,6 +504,12 @@ impl SharedMachineIntegerTerm {
 
     pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
         match &self.0.operand {
+            MachineIntegerOperand::ExactShared { producer, .. } => MachineOperandView::Shared(
+                producer
+                    .shared_operand()
+                    .expect("typed observation producer"),
+            ),
+
             MachineIntegerOperand::Shared { term, .. }
                 if matches!(term.node(), KernelTermNode::Call { .. }) =>
             {
@@ -809,6 +817,16 @@ impl<'a> MachineOperandView<'a> {
     pub(crate) fn read(self) -> Option<(&'a SharedMemory, &'a Address, LoadKind)> {
         let (point, address, kind) = self.read_point()?;
         Some((point.shared_memory(), address, kind))
+    }
+
+    /// Inspect the original word inside a generic scalar or call argument.
+    pub(crate) fn written_input_view(self) -> Self {
+        match self {
+            Self::Shared(root) if let Some(input) = root.written_machine_input() => {
+                Self::Old(input)
+            }
+            _ => self,
+        }
     }
 
     /// Inspect a written load, including a scalar supplied by a call argument.

@@ -490,9 +490,9 @@ fn member_body_facts_require_checked_birth_and_reject_forged_consumption_facts()
             false,
             vec![],
             vec![crate::kernel::SpecProposition::Comparison {
-                left: crate::kernel::SpecExpression::Value(crate::kernel::int32(1)),
+                left: crate::kernel::SpecExpression::value(crate::kernel::int32(1)),
                 operator: crate::kernel::ComparisonOperator::Equal,
-                right: crate::kernel::SpecExpression::Value(crate::kernel::int32(right)),
+                right: crate::kernel::SpecExpression::value(crate::kernel::int32(right)),
             }],
         )
     };

@@ -49,7 +49,7 @@ fn private_member_facts_cannot_use_ambient_cell_ownership() {
                 ),
             ),
             operator: crate::kernel::ComparisonOperator::Equal,
-            right: crate::kernel::SpecExpression::Value(crate::kernel::int32(0)),
+            right: crate::kernel::SpecExpression::value(crate::kernel::int32(0)),
         }],
     );
     let assumptions = PureFactContext::default();
