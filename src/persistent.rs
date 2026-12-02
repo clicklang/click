@@ -351,10 +351,20 @@ impl<K: Ord, V> PersistentMap<K, V> {
     /// Subtrees and values the two maps share are skipped by identity, so
     /// for maps derived from one another, or from one base, by `k` updates
     /// the walk is proportional to the `k` changed paths, not to the maps.
-    pub(crate) fn diff<'a>(&'a self, other: &'a Self) -> PersistentMapDiff<'a, K, V>
+    pub(crate) fn diff<'a>(
+        &'a self,
+        other: &'a Self,
+    ) -> impl Iterator<Item = (&'a K, Option<&'a V>, Option<&'a V>)> + 'a
     where
         V: PartialEq,
     {
+        self.changed_entries(other)
+            .filter(|(_, left, right)| left != right)
+    }
+
+    /// Entries inserted, removed, or supplied a different value allocation.
+    /// Callers can compare producer identity even when logical values coincide.
+    pub(crate) fn changed_entries<'a>(&'a self, other: &'a Self) -> PersistentMapDiff<'a, K, V> {
         PersistentMapDiff {
             left: self.root.iter().map(DiffItem::Tree).collect(),
             right: other.root.iter().map(DiffItem::Tree).collect(),
@@ -389,7 +399,7 @@ fn expand<K, V>(stack: &mut Vec<DiffItem<'_, K, V>>) {
     }
 }
 
-impl<'a, K: Ord, V: PartialEq> Iterator for PersistentMapDiff<'a, K, V> {
+impl<'a, K: Ord, V> Iterator for PersistentMapDiff<'a, K, V> {
     type Item = (&'a K, Option<&'a V>, Option<&'a V>);
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -431,8 +441,7 @@ impl<'a, K: Ord, V: PartialEq> Iterator for PersistentMapDiff<'a, K, V> {
                         Ordering::Equal => {
                             self.left.pop();
                             self.right.pop();
-                            if !Arc::ptr_eq(&left.value, &right.value) && left.value != right.value
-                            {
+                            if !Arc::ptr_eq(&left.value, &right.value) {
                                 return Some((
                                     left.key.as_ref(),
                                     Some(left.value.as_ref()),
