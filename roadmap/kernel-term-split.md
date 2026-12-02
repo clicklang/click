@@ -1046,9 +1046,11 @@ a written bitvector result for a symbolic match.
 Step 17 uses the shared Boolean argument interface for mixed-sort Click calls.
 Pure machine calls retain the written formats of arithmetic operands, thread
 handle producers and slice counts. For a word-only call with an unsized
-argument, storage exposes the name and ordered written slots through
-`StoredMachineTerm::operand_view().word_call()`. A bare variable or a
-selected read keeps its original spelling and takes no type from the result.
+argument, `StoredMachineTerm::operand_view().word_call()` returns the name
+and ordered slots. `slots.get(index)` borrows one independent written
+producer. A bare variable has no argument format, and a read retains the
+point and cell chosen by its producer. Whole-word compatibility output is
+built on demand.
 
 Step 18 substitutes the application slots directly. Its
 [scope and alpha-key change](https://github.com/clicklang/click/pull/4968)
