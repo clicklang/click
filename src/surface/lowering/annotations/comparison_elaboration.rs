@@ -2430,13 +2430,15 @@ impl Elaborator<'_> {
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
-            )) if typing.declares(name.as_str()) => match typing.binding_click_type(name.as_str()) {
-                Some(ClickType::Program(pointer)) => Some((
-                    SurfaceArray::Name(name.clone()),
-                    pointer.to_kernel_type().pointee_type()?,
-                )),
-                _ => None,
-            },
+            )) if typing.declares(name.as_str()) => {
+                match typing.binding_click_type(name.as_str()) {
+                    Some(ClickType::Program(pointer)) => Some((
+                        SurfaceArray::Name(name.clone()),
+                        pointer.to_kernel_type().pointee_type()?,
+                    )),
+                    _ => None,
+                }
+            }
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
