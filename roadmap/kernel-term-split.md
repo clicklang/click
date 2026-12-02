@@ -1282,6 +1282,7 @@ selected branch, including its original read point.
 A mixed application nested in an unsized word slot retains its name and
 individual argument slots. A scalar storage key reads the retained slots,
 and explicit output recovers the selected application's written read points.
+A bounded proof scan visits the selected slots under its existing work limit.
 
 Step 21 remains open for the remaining compound word slots, observation inputs
 and machine-keyed maps.
