@@ -3104,6 +3104,11 @@ the shared returned state can rejoin inside the scope as well. See
 `mdtests/bare_logical_arms_rejoin_inside_with.md` and
 `mdtests/bare_logical_arms_rejoin_inside_with_after_return.md`.
 
+A direct `finish()` arm of `if`, `cases`, or
+`match` can prove the enclosing function's goals when the remaining execution
+of each path is proved within the scope. The resource is restored on every
+exit. See `mdtests/finishing_inside_with_checks_resource_restoration.md`.
+
 **Failure, checking, and tools:**
 
 A missing resource, an undecided guard, or failure to restore the body fails. A

@@ -1025,6 +1025,19 @@ fn detach_generated_suffix_from_source_indices(
 }
 
 impl InternalProofNode {
+    fn continuation(&self) -> Option<&Self> {
+        match self {
+            Self::Done => None,
+            Self::Match { continuation, .. }
+            | Self::Linear { continuation, .. }
+            | Self::Open { continuation, .. }
+            | Self::If { continuation, .. }
+            | Self::Cases { continuation, .. }
+            | Self::Branch { continuation, .. }
+            | Self::CallOutcomes { continuation, .. } => Some(continuation),
+        }
+    }
+
     /// The rest of the proof after this node, or `None` for `Done`.
     fn continuation_mut(&mut self) -> Option<&mut Box<InternalProofNode>> {
         match self {
