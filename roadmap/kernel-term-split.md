@@ -1296,6 +1296,11 @@ individual argument slots. A scalar storage key reads the retained slots,
 and explicit output recovers the selected application's written read points.
 A bounded proof scan visits the selected slots under its existing work limit.
 
+Compound descriptor arguments and complete pointer-word operands use the
+selected written producer. The scalar leaves in a compound operand keep
+their exact tags and bits. Hashing a written arithmetic descriptor preserves
+the native hash with its compatibility output cold.
+
 Step 21 remains open for the remaining compound word slots, observation inputs
 and machine-keyed maps.
 
