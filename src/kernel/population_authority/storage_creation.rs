@@ -972,6 +972,7 @@ impl CreationEvents {
                 },
             );
         }
+        let has_symbolic_members = symbolic_members.is_some();
         let opaque_imports = self.0.opaque_imports.with_inserted(
             description.clone(),
             OpaqueImport {
@@ -987,7 +988,7 @@ impl CreationEvents {
                 control,
                 entry_owned_members: owned_members,
                 owned_members,
-                symbolic_member_holder: symbolic_members.as_ref().map(|_| self.0.opaque_actor),
+                symbolic_member_holder: has_symbolic_members.then_some(self.0.opaque_actor),
                 entry_symbolic_members: symbolic_members.map(StoredMachineTerm::from),
                 symbolic_delta: None,
                 consumed_named: PersistentMap::default(),
@@ -1009,7 +1010,7 @@ impl CreationEvents {
                     .copied()
                     .unwrap_or(0)
                     + 1
-                    + u32::from(owned_members > 0 || symbolic_members.is_some()),
+                    + u32::from(owned_members > 0 || has_symbolic_members),
             ),
             opaque_types: if named_authority {
                 self.0
