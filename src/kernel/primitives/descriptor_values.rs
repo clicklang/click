@@ -88,6 +88,17 @@ impl StoredMachineTerm {
     pub(crate) fn root(&self) -> Option<&KernelTerm> {
         self.0.root()
     }
+
+    /// Recover an exact retained producer, including an input read whose
+    /// native compatibility result has not been requested.
+    pub(in crate::kernel) fn producer_root(&self) -> Option<KernelTerm> {
+        self.0.producer_root()
+    }
+
+    #[cfg(test)]
+    pub(in crate::kernel) fn has_written_output(&self) -> bool {
+        self.0.has_written_machine_output()
+    }
     pub(in crate::kernel) fn storage_key(
         &self,
     ) -> &crate::kernel::execution_value::storage_keys::ScalarStorageKey {
@@ -1354,9 +1365,19 @@ impl StoredConditionTerm {
         left: &OldMachineTerm,
         right: &OldMachineTerm,
     ) -> Self {
+        Self::signed_int32_at_least_views(left.into(), right.into())
+    }
+
+    pub(in crate::kernel) fn signed_int32_at_least_views(
+        left: MachineOperandView<'_>,
+        right: MachineOperandView<'_>,
+    ) -> Self {
         let format = MachineIntegerType::Int32;
         let mut import = KernelTermImport::for_exact_field_inputs();
-        let operands = [left, right].map(|operand| import.machine(format, operand));
+        let operands = [left, right].map(|operand| match operand {
+            MachineOperandView::Shared(root) => root.clone(),
+            MachineOperandView::Old(word) => import.machine(format, word),
+        });
         Self::from_root(KernelTerm::boolean_comparison(
             format,
             CompareRelation::GreaterEqual,
