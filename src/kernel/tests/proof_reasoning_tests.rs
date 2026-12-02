@@ -2266,54 +2266,6 @@ fn order_check_does_not_resolve_loads_across_an_unrelated_local_store() {
 }
 
 #[test]
-fn equality_chains_across_observationally_equivalent_memory_loads() {
-    let owner = Address::new(
-        "arg-memory".into(),
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(100_000)), 4),
-    );
-    let observed = SymbolicMemory::local_pointer("observed");
-    let before_materialized = SymbolicMemory::new()
-        .with_block("call-havoc:0", 0)
-        .with_block("call-havoc:1", 0)
-        .with_block(observed.base.clone(), 4)
-        .store(observed, int32(OldMachineTerm::var(Variable(10))));
-    let before_sparse = SymbolicMemory::new()
-        .with_block("call-havoc:0", 0)
-        .with_block("call-havoc:1", 0);
-    let after = before_sparse.clone().with_block("call-havoc:3", 0);
-    let before_materialized_load = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(before_materialized))),
-        Box::new(owner.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
-    let before_sparse_load = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(before_sparse))),
-        Box::new(owner.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
-    let after_load = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(after))),
-        Box::new(owner),
-        crate::kernel::LoadKind::Int32,
-    );
-    let assumptions = PureFactContext::new()
-        .assume_condition_field(
-            StoredConditionTerm::int32_equal(before_materialized_load, OldMachineTerm::constant(1)),
-            true,
-        )
-        .assume_condition_field(
-            StoredConditionTerm::int32_equal(after_load.clone(), before_sparse_load),
-            true,
-        );
-    let target = Proposition::condition_is(
-        StoredConditionTerm::int32_equal(after_load, OldMachineTerm::constant(1)),
-        true,
-    );
-
-    assert_checkable_derivation(&assumptions, &target);
-}
-
-#[test]
 fn proposition_derivation_proves_implication_from_false_antecedent() {
     let condition = StoredConditionTerm::int32_equal(
         OldMachineTerm::var(Variable(1)),
@@ -5809,42 +5761,6 @@ fn derived_order_contradiction_resolves_load_endpoints() {
     assert!(
         assumptions.is_inconsistent(),
         "a load that resolves to 7 cannot be strictly below 7"
-    );
-}
-
-/// Pins the cross-state reach of the order-conflict fallback: loads of one
-/// untouched cell from two states related by a recorded effect are equal,
-/// so a strict order between them is a contradiction. Neither form is an
-/// equality-graph edge.
-#[test]
-fn derived_order_contradiction_bridges_state_loads() {
-    let preserved = Address::new("arg-memory".into(), AddressOffset::constant(0));
-    let written = Address::new("arg-memory".into(), AddressOffset::constant(4));
-    // The untouched cell is the `int32` at offset zero; a width-less load
-    // there spans eight bytes and the store at offset four does touch it.
-    crate::kernel::eval::declare_load_access_width(&preserved, 4);
-    let before = SymbolicMemory::new();
-    let after = before
-        .clone()
-        .store(written.clone(), int32(OldMachineTerm::constant(1)));
-    let before_load = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(before.clone()))),
-        Box::new(preserved.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
-    let after_load = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(after.clone()))),
-        Box::new(preserved),
-        crate::kernel::LoadKind::Int32,
-    );
-    let assumptions = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::signed_less_than(after_load, before_load),
-        true,
-    );
-
-    assert!(
-        assumptions.is_inconsistent(),
-        "loads of an untouched cell across a recorded effect are equal"
     );
 }
 

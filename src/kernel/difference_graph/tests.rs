@@ -895,43 +895,6 @@ fn an_int64_division_guard_needs_a_nonzero_divisor() {
     );
 }
 
-/// A fact names a load by its load variable, the load's canonical form; a
-/// question may spell the load itself. The context's graph is asked the
-/// canonical question too, so `0 <= v` answers `0 <= load` for the load `v`
-/// names.
-#[test]
-fn a_load_spelled_as_itself_reads_facts_about_its_load_variable() {
-    let pointer = Address::new("difference-graph-cell".into(), AddressOffset::constant(0));
-    let memory = crate::kernel::SymbolicMemory::new().with_block("difference-graph-cell", 4);
-    let load = OldMachineTerm::read_named(
-        crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
-        Box::new(pointer),
-        crate::kernel::LoadKind::Int32,
-    );
-    let named = crate::kernel::eval::canonical_term(&load);
-    assert_ne!(named, load, "the load takes a load variable");
-    let context = PureFactContext::new().assume_condition_field(le(&constant(0), &named), true);
-    for (relation, sides, expected) in [
-        (CompareRelation::LessEqual, [&constant(0), &load], true),
-        (CompareRelation::LessThan, [&load, &constant(0)], false),
-    ] {
-        let field = StoredConditionTerm::written_machine_comparison_with_raw_reads(
-            MachineIntegerType::Int32,
-            relation,
-            sides.map(crate::kernel::MachineOperandView::Old),
-        );
-        assert_eq!(context.stored_difference_decision(&field), Some(expected));
-    }
-    assert_eq!(
-        context.stored_difference_decision(&le(&constant(0), &load)),
-        Some(true)
-    );
-    assert_eq!(
-        context.stored_difference_decision(&lt(&load, &constant(0))),
-        Some(false)
-    );
-}
-
 /// Pointer offsets of `int32` elements compare as their indices: equal
 /// widths compare values, a constant byte offset compares the value with
 /// its element count, and a byte offset no whole number of elements

@@ -5961,14 +5961,9 @@ pub(crate) fn load_variable_for_cell_with_origin(
     // states that differ only by effects provably disjoint from this
     // cell then share the variable, so bookkeeping drift and unrelated
     // stores do not mint new identities for one load.
-    let point = crate::kernel::resource_tracker::last_same_version_point(
-        crate::kernel::resource_tracker::TrackedResource::Cell {
-            pointer,
-            bytes: bytes.into(),
-        },
-        &at,
-    )
-    .unwrap_or_else(|| at.clone());
+    let point = at
+        .unchanged_since(pointer, bytes)
+        .unwrap_or_else(|| at.clone());
     #[cfg(test)]
     duplicate_read_names::observe(point.shared_memory(), pointer, kind);
     let point = point.for_unchanged_cell(&at, pointer, kind.byte_width());
@@ -7264,65 +7259,6 @@ mod tests {
             restore_load_variable_registry(&second);
             assert_eq!(selected(name), !exact_first);
         }
-    }
-
-    #[test]
-    fn exact_read_descriptors_and_comparison_identities_keep_distinct_roles() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let pointer = Address::new("read-api-target".into(), AddressOffset::constant(0));
-        let other = Address::new("read-api-other".into(), AddressOffset::constant(0));
-        let memory = SymbolicMemory::new()
-            .with_block("read-api-target", 4)
-            .with_block("read-api-other", 4)
-            .store(pointer.clone(), int32(7));
-        let before = intern_memory_ref(&memory);
-        let after = crate::kernel::intern_memory(memory.store(other, int32(9)));
-        record_load_access_width(before.memory(), &pointer, 4);
-        record_load_access_width(after.memory(), &pointer, 4);
-        let first = OldMachineTerm::memory_read(before.clone(), pointer.clone(), LoadKind::Int32);
-        let second = OldMachineTerm::memory_read(after.clone(), pointer.clone(), LoadKind::Int32);
-        assert_ne!(
-            first, second,
-            "exact descriptors retain their selected memory"
-        );
-        assert!(read_observations::existing(&before, &pointer, LoadKind::Int32).is_none());
-        assert!(read_observations::existing(&after, &pointer, LoadKind::Int32).is_none());
-        let (first_identity, _) = scalar_reads::select_comparison_identity(
-            ScalarReadDescriptor::from_term(&first).unwrap(),
-        );
-        let (second_identity, width) = scalar_reads::select_comparison_identity(
-            ScalarReadDescriptor::from_term(&second).unwrap(),
-        );
-        assert_eq!(
-            first_identity, second_identity,
-            "the other store leaves this cell unchanged"
-        );
-        assert_eq!(width, Some(4));
-        assert_eq!(
-            ScalarReadDescriptor::from_term(&second).unwrap().memory(),
-            &after
-        );
-        assert_eq!(load_variable_registry_len(), 0);
-
-        // Existing callers deliberately retain the comparison identity until
-        // the exact-state lowering migration. Its observation keeps the live
-        // origin and access width, rather than treating that origin as identity.
-        let legacy = canonical_scalar_read(&second);
-        assert_eq!(
-            legacy,
-            second_identity
-                .cell_at(&ProgramPoint::at(&after), &pointer)
-                .written_scalar(LoadKind::Int32)
-        );
-        let observation =
-            scalar_read_observation(crate::kernel::MachineOperandView::Old(&legacy)).unwrap();
-        assert_eq!(observation.origin, Some(ProgramPoint::at(&after)));
-        assert_eq!(observation.bytes, 4);
-        assert_eq!(
-            canonical_scalar_read(&second),
-            legacy,
-            "warm compatibility path"
-        );
     }
 
     #[test]

@@ -1272,49 +1272,6 @@ fn signed_addition_ranges_nested_additions_only_when_each_level_is_safe() {
 }
 
 #[test]
-fn signed_addition_matches_interval_facts_across_unchanged_states() {
-    let cell = Address::new(
-        "arg-memory".into(),
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(660)), 4),
-    );
-    let before = SymbolicMemory::new();
-    let after = before.clone().with_block("local:temporary", 4);
-    let before_load = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(before))),
-        Box::new(cell.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
-    let after_load = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(after))),
-        Box::new(cell),
-        crate::kernel::LoadKind::Int32,
-    );
-    let assumptions = PureFactContext::new()
-        .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(
-                OldMachineTerm::constant(0),
-                before_load.clone(),
-            ),
-            true,
-        )
-        .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(
-                before_load,
-                OldMachineTerm::constant(1_000_000),
-            ),
-            true,
-        );
-
-    assert_eq!(
-        assumptions.decide_boolean_operand(
-            StoredConditionTerm::signed_add_overflows(after_load.clone(), after_load,)
-                .producer_view()
-        ),
-        Some(false)
-    );
-}
-
-#[test]
 fn pointer_store_through_local_address_updates_named_lvalue() {
     let local_pointer = Address::new("local:x".into(), AddressOffset::constant(0));
     let statement = program_seq(

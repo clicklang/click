@@ -4990,13 +4990,23 @@ impl AlgebraicTermNode {
         pointer: Address,
         parameter: TypeParameterName,
     ) -> ProgramValue {
-        // A value is named by the point its cell was last written, so a
-        // read after unrelated stores is the read before them.
-        let memory = crate::kernel::memory_history::canonical_value_load_memory(
-            &memory,
-            &pointer,
-            AccessExtent::of_algebraic(&parameter.algebraic_type()),
-        );
+        // A value is named by the point after which nothing changed its
+        // bytes, so a read after unrelated stores is the read before them.
+        let extent = AccessExtent::of_algebraic(&parameter.algebraic_type());
+        if &memory == site.shared_memory()
+            && let Some(version) = extent
+                .bytes()
+                .and_then(|bytes| site.unchanged_since(&pointer, bytes))
+                .or_else(|| {
+                    site.has_certified_read_view()
+                        .then(|| site.clone().for_exact_read())
+                })
+        {
+            return Self::parameter_load_at(version, pointer, parameter);
+        }
+        // A memory other than the site's own is still placed by the walk.
+        let memory =
+            crate::kernel::memory_history::canonical_value_load_memory(&memory, &pointer, extent);
         Self::parameter_load_at(ProgramPoint::walked(&memory, site), pointer, parameter)
     }
 
