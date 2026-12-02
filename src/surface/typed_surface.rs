@@ -146,6 +146,12 @@ pub(crate) enum SurfaceTerm {
     /// A resource's field whose declared type is a C scalar: the access the
     /// parser resolved, which carries that type, read as a native value.
     ResourceField { access: super::ResourceFieldAccess },
+    /// A C name the program binds, outside the binder namespace, at the
+    /// type its declaration gives it.
+    ProgramBinding {
+        name: String,
+        ty: super::ProgramType,
+    },
     /// `count(R(arguments))` of the declared resource `name`: each argument a
     /// native term, or `None` for a wildcard.
     ResourceCount {

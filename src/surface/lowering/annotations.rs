@@ -9589,7 +9589,7 @@ impl AnnotationLowerer<'_> {
             })
     }
 
-    fn lower_program_binding_to_spec(
+    pub(super) fn lower_program_binding_to_spec(
         &self,
         name: impl Into<crate::kernel::BindingName>,
         environment: &SpecElaborationContext,

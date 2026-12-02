@@ -2122,7 +2122,16 @@ impl Renderer<'_> {
         match term {
             Term::Condition(c) => self.condition_operand(c.producer_view()),
             Term::Bitvector32(v) => self.bitvector_operand(v.operand_view()),
-            Term::Integer(i) => self.integer(i.old_form()),
+            Term::Integer(i) => {
+                if let Some(observation) = i
+                    .root()
+                    .and_then(crate::kernel::KernelTerm::exact_shared_integer_observation)
+                {
+                    self.integer_observation(&observation);
+                } else {
+                    self.integer(i.old_form());
+                }
+            }
             Term::PointerOffset(o) => self.offset(o.old_form(), 0),
             Term::ProgramValue(v) => self.stored_cvalue(v),
             Term::ArrayReadPoint(point) => self.memory(point.memory()),
@@ -2490,21 +2499,7 @@ impl Renderer<'_> {
                     }
                 }
             }
-            IntegerTerm::Machine(value) => {
-                self.fmt(format_args!("machine-integer<{:?}>(", value.ty()));
-                if let Some(root) = value.shared_operand()
-                    && matches!(
-                        root.node(),
-                        crate::kernel::KernelTermNode::Fold(_)
-                            | crate::kernel::KernelTermNode::ApplicationCount(_)
-                    )
-                {
-                    self.bitvector_operand(MachineOperandView::Shared(root));
-                } else {
-                    self.observed_word(value);
-                }
-                self.push(")");
-            }
+            IntegerTerm::Machine(value) => self.integer_observation(value),
             IntegerTerm::Negate(value) => {
                 self.push("(-");
                 self.integer_shared(value);
@@ -2593,6 +2588,21 @@ impl Renderer<'_> {
                 self.push(")");
             }
         }
+    }
+    fn integer_observation(&mut self, value: &crate::kernel::SharedMachineIntegerTerm) {
+        self.fmt(format_args!("machine-integer<{:?}>(", value.ty()));
+        if let Some(root) = value.shared_operand()
+            && matches!(
+                root.node(),
+                crate::kernel::KernelTermNode::Fold(_)
+                    | crate::kernel::KernelTermNode::ApplicationCount(_)
+            )
+        {
+            self.bitvector_operand(MachineOperandView::Shared(root));
+        } else {
+            self.observed_word(value);
+        }
+        self.push(")");
     }
     fn integer_shared(&mut self, value: &crate::kernel::SharedIntegerTerm) {
         if !self.visit() {
@@ -3924,14 +3934,23 @@ mod tests {
         let integer = IntegerTerm::Machine(word.clone());
         let before = KernelTermExport::machine_export_count();
         let source = render_integer_term(&integer);
-        let raw = render_proposition(&Proposition::Equal(
-            Term::Integer(integer.into()),
+        let observation = SharedIntegerTerm::from(integer);
+        let observation_root = observation.root();
+        let stored = crate::kernel::StoredIntegerTerm::from_root(observation_root.clone()).unwrap();
+        let proposition = Proposition::Equal(
+            Term::Integer(stored),
             Term::Integer(IntegerTerm::from(0).into()),
-        ));
+        );
+        assert!(!observation_root.has_cached_native_argument());
+        let surface = surface::source(&proposition, &mut MemoryStateLabels::ambient());
+        assert!(!observation_root.has_cached_native_argument());
+        let raw =
+            render_internal_proposition_labeled(&proposition, &mut MemoryStateLabels::ambient());
+        assert!(!observation_root.has_cached_native_argument());
         let described = crate::surface::diagnostics::describe_bitvector(
             &OldMachineTerm::PureApplicationCount(call),
         );
-        for text in [source, described] {
+        for text in [source, described, surface] {
             assert!(
                 text.contains("bytes_of(3, 7)") && text.contains("len"),
                 "{text}"
