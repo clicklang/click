@@ -250,6 +250,30 @@ format.
 payload. `written_word32()` reads the low word. A produced call argument
 keeps its result carrier. An unsized written argument keeps its literal tag.
 
+**Machine variable deletion (Steps 11, 19 and 20).** After migrating the
+other variable producers and readers on a branch based on `50d36aa101`,
+deleting `OldMachineTerm::Variable` left nine production errors in
+`cargo check --lib --features fast-gate`.
+
+- **Folds (three sites).** `BodyChecker::bitvector` in `fold_read_summary.rs`
+  checks whether a body operand names the item. Read its declaration with
+  `word.written_variable()` and retain the body-scope check.
+  `retained_folds::common_variables` reconstructs a word for a program
+  variable before collecting it. Preserve its collection mode and registered
+  load dependencies. `integer_fold_index::item_domain` constructs a word
+  for the item in its bounds. Use `KernelTerm::variable` at the index's
+  declared `Int32` or `UInt64` carrier and lend its machine operand view.
+- **Matches (six sites).** `is_simple_int32_match` compares the arm body
+  and its binding. `algebraic_match_rebuilds_scrutinee` inspects signed and
+  unsigned 128-bit bindings. `rewrite_integer_match_typed_fields` checks a
+  replacement's binder. Use `MachineOperandView::variable()` or
+  `word.written_variable()` inside the existing carrier and binder checks.
+  `export_value` in `kernel_term/matches.rs` writes a variable into an
+  `AlgebraicValue::Program` field. This native output can use
+  `OldMachineTerm::var(id)` with its exact carrier. Callers accepting a
+  typed machine result can use `StoredMachineTerm::from_root(root)` and
+  `into_value()` as described above.
+
 The step 4a deletion probe at `cb12c0a370` removed only the enum arm and ran
 `cargo check --all-targets --features fast-gate`. The compiler reported the
 missing arm at 70 distinct lines across 38 files, including tests. Two
