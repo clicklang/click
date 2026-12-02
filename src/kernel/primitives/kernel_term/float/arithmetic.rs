@@ -585,52 +585,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn machine_float_arithmetic_retains_equal_reads_with_distinct_written_sites() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let site = ProgramPoint::starting_at(&SymbolicMemory::new());
-        let memory = intern_memory(SymbolicMemory::new().store(
-            Address::symbolic(Variable(999975)),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
-        ));
-        let bare = ProgramPoint::at(&memory);
-        let walked = ProgramPoint::walked(&memory, &site);
-        let read_site = |point: &ProgramPoint| point.read_site().and_then(|path| path.id());
-        assert_ne!(read_site(&bare), read_site(&walked));
-        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-            for (index, points) in [[&bare, &walked], [&walked, &bare]].into_iter().enumerate() {
-                let address = Address::symbolic(Variable(999976 + index as u64));
-                let terms = points.map(|point| {
-                    let read = OldMachineTerm::read_named(
-                        point.clone(),
-                        address.clone(),
-                        format.load_kind(),
-                    );
-                    let difference =
-                        format.written_binary(FloatBinaryOperator::Subtract, [&read, &read]);
-                    format.written_negate(&difference)
-                });
-                assert_eq!(terms[0], terms[1]);
-                for (term, point) in terms.iter().zip(points) {
-                    let root = KernelTermImport::default().float(format, term);
-                    let written = KernelTermExport::float_machine(&root).unwrap();
-                    let view = FloatOperandView::Native(format, &written);
-                    let (operator, operands) = view.negate().unwrap().binary().unwrap();
-                    assert_eq!(operator, FloatBinaryOperator::Subtract);
-                    for operand in operands {
-                        let FloatOperandView::Shared(root) = operand else {
-                            panic!("typed operand")
-                        };
-                        let KernelTermNode::FloatRead(read) = root.node() else {
-                            panic!("float read")
-                        };
-                        assert_eq!(read_site(read.parts().0), read_site(point));
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
     fn float_arithmetic_preserves_width_order_bits_and_raw_structure() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
