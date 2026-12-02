@@ -377,28 +377,38 @@ impl Hash for ArrayObject {
     }
 }
 
-/// The written view of a wide pointer's metadata, as identity compares it
-/// (`design/rust-slice-values.md`). A thin pointer has none.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// The count used by logical pointer keys. A pure application's count follows
+/// all other written words in the native ordering.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum PointerMetadata<'a> {
-    /// A slice's element count, a `UInt64` (`usize`) term.
     ElementCount(&'a OldMachineTerm),
+    ApplicationCount(&'a SharedPureApplication),
 }
 
-impl<'a> PointerMetadata<'a> {
-    fn from_kernel(metadata: &'a KernelPointerMetadata) -> Self {
-        match metadata {
-            KernelPointerMetadata::ElementCount(count) => Self::ElementCount(
-                count
-                    .try_written()
-                    .expect("a written pointer has a machine element count"),
-            ),
+impl Hash for PointerMetadata<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            Self::ElementCount(word) => word.hash(state),
+            Self::ApplicationCount(call) => {
+                crate::kernel::execution_value::storage_keys::ScalarAtom::ApplicationCount(
+                    call.identity(),
+                )
+                .hash(state);
+            }
         }
     }
+}
 
-    pub(crate) fn element_count(self) -> &'a OldMachineTerm {
+impl std::fmt::Debug for PointerMetadata<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::ElementCount(count) => count,
+            Self::ElementCount(word) => f.debug_tuple("ElementCount").field(word).finish(),
+            Self::ApplicationCount(call) => {
+                let word = std::fmt::from_fn(|f| {
+                    f.debug_tuple("PureApplicationCount").field(call).finish()
+                });
+                f.debug_tuple("ElementCount").field(&word).finish()
+            }
         }
     }
 }
@@ -584,10 +594,11 @@ impl Pointer {
 
     /// A wide pointer's metadata, read from the value: O(1), no facts.
     pub(crate) fn metadata(&self) -> Option<PointerMetadata<'_>> {
-        self.node()
-            .metadata
-            .as_deref()
-            .map(PointerMetadata::from_kernel)
+        if let Some(call) = self.counted_application() {
+            return Some(PointerMetadata::ApplicationCount(call));
+        }
+        self.written_element_count()
+            .map(PointerMetadata::ElementCount)
     }
 
     /// A wide pointer's element count (`s.len()`). `None` for a thin pointer.
@@ -597,7 +608,12 @@ impl Pointer {
 
     /// The written count for callers that return a native machine word.
     pub(crate) fn written_element_count(&self) -> Option<&OldMachineTerm> {
-        self.metadata().map(PointerMetadata::element_count)
+        let KernelPointerMetadata::ElementCount(count) = self.node().metadata.as_deref()?;
+        Some(
+            count
+                .try_written()
+                .expect("a written pointer has a machine element count"),
+        )
     }
 
     /// A whole pure-call slice has the same written producer for its data and count.
@@ -705,11 +721,7 @@ impl Pointer {
     /// Whether the two carry the same metadata as identity compares it. Two
     /// thin pointers do.
     pub(crate) fn same_metadata_as(&self, other: &Self) -> bool {
-        match (self.counted_application(), other.counted_application()) {
-            (Some(a), Some(b)) => a == b,
-            (None, None) => self.metadata() == other.metadata(),
-            _ => false,
-        }
+        self.metadata() == other.metadata()
     }
 
     /// Everything that is a thin value's identity: the address, its provenance,

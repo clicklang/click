@@ -1188,7 +1188,9 @@ application identity.
 A pointer's length projection returns the stored UInt64 root. Address-only
 rewrites and frame transport keep a counted application in place. Scalar
 substitution maps its written arguments even when the slice data has a
-different producer. A fold obligation whose accumulator occurs through a
+different producer. Pointer ordering and hashing read a counted application's
+logical identity while retaining its arguments for written diagnostics.
+A fold obligation whose accumulator occurs through a
 slice count retains the Integer binder.
 
 Explicit native outputs still need the old count constructor.

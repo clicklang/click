@@ -664,6 +664,45 @@ mod tests {
         assert!(format!("{a:?}").contains("metadata"));
     }
 
+    #[test]
+    fn counted_pointer_keys_keep_written_order_hash_and_debug_without_export() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let thin = element_source();
+        let application = |id| {
+            SharedPureApplication::intern(
+                "bytes_of".into(),
+                vec![PureFunctionArgument::Value(ProgramValue::Int32(count(id)))],
+            )
+        };
+        let calls = [
+            application(1000102),
+            application(1000102),
+            application(1000103),
+        ];
+        assert_ne!(calls[0].payload_id(), calls[1].payload_id());
+        let slices = calls
+            .each_ref()
+            .map(|call| thin.clone().with_application_count(call));
+        let words = calls.map(OldMachineTerm::PureApplicationCount);
+        let variable = count(1000104);
+        let scalar = thin.clone().with_element_count(variable.clone());
+        let exports = KernelTermExport::machine_export_count();
+        for (slice, word) in slices.iter().zip(&words) {
+            let metadata = slice.metadata().unwrap();
+            assert_eq!(hash_of(&metadata), hash_of(word));
+            assert_eq!(format!("{metadata:?}"), format!("ElementCount({word:?})"));
+            assert_eq!(scalar.cmp(slice), variable.cmp(word));
+            for (other, written) in slices.iter().zip(&words) {
+                assert_eq!(slice.cmp(other), word.cmp(written));
+                assert_eq!(slice == other, word == written);
+                if slice == other {
+                    assert_eq!(hash_of(slice), hash_of(other));
+                }
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
     /// `s.as_ptr()` and `s.len()` are components of the value: read from it
     /// without any fact, and the thin part is the pointer it was built from.
     #[test]
