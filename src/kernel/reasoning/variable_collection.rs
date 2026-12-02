@@ -590,6 +590,12 @@ fn local_binding_variable_bound(binding: &LocalBinding) -> Option<Variable> {
     let LocalBinding::Object { value, .. } = binding else {
         return None;
     };
+    if matches!(
+        value.written_machine_leaf(),
+        Some(crate::kernel::WrittenMachineLeaf::Literal(..))
+    ) {
+        return None;
+    }
     let word = value.machine();
     if word.is_some_and(|(_, view)| view.written_literal_bits().is_some()) {
         return None;
