@@ -1,6 +1,5 @@
 use super::*;
 use crate::kernel::MachineBinaryOp;
-use crate::kernel::cast_term;
 use crate::kernel::constant_u32;
 use crate::kernel::{
     BooleanOperandView, CompareRelation, MachineIntegerType, MachineOperandView, OverflowOperation,
@@ -5602,12 +5601,11 @@ fn describe_parameter_struct_field_pointer(
             else {
                 return None;
             };
-            let loaded_at = match value.structural_value() {
-                OldMachineTerm::MemoryLoad(_, loaded_at, _) => loaded_at.as_ref().clone(),
-                OldMachineTerm::Variable(variable) => {
-                    crate::kernel::registered_load_for_variable(variable)?.1
-                }
-                _ => return None,
+            let operand = value.operand_view_preserving_casts();
+            let loaded_at = if let Some((_, address, _)) = operand.written_read_parts() {
+                address.clone()
+            } else {
+                crate::kernel::registered_load_for_variable(operand.variable()?)?.1
             };
             if pointer.base != base.base {
                 return None;
@@ -5981,14 +5979,22 @@ pub(super) fn diagnostic_element_index_from_pointer_offset(
             index: value,
             byte_width: actual_width,
             ..
-        } if actual_width == byte_width => Some(match value.structural_value() {
-            // These widenings keep the value, so the element is named by
-            // the narrow index, as a signed 32-bit index names it.
-            cast_term!(Int64From32, narrow)
-            | cast_term!(UInt64From32, narrow)
-            | cast_term!(Int64FromUInt32, narrow) => narrow.as_ref().clone(),
-            wide => wide.clone(),
-        }),
+        } if actual_width == byte_width => {
+            use crate::kernel::MachineCastSpelling as S;
+            // Only these written widenings name their narrow source index.
+            if let Some((S::Int64From32 | S::UInt64From32 | S::Int64FromUInt32, _, _, narrow)) =
+                value.operand_view_preserving_casts().cast()
+            {
+                return Some(match narrow {
+                    MachineOperandView::Old(word) => word.clone(),
+                    MachineOperandView::Shared(root) => {
+                        crate::kernel::KernelTermExport::machine(root)
+                            .expect("structural output of the source index")
+                    }
+                });
+            }
+            Some(value.structural_value().clone())
+        }
         OffsetView::Add(left, right) if matches!(left.view(), OffsetView::Constant(0)) => {
             diagnostic_element_index_from_pointer_offset(right, byte_width)
         }
@@ -7128,15 +7134,12 @@ fn loaded_pointer_split(address: &Address) -> Option<(Address, OldMachineTerm)> 
         }
     }
     let loaded = |summand: &AddressOffset| match summand.view() {
-        OffsetView::Int32Scaled { index: value, .. } => match value.structural_value() {
-            OldMachineTerm::Variable(variable)
-                if crate::kernel::is_load_variable(variable)
-                    && crate::kernel::registered_load_for_variable(variable).is_some() =>
-            {
-                Some(*variable)
-            }
-            _ => None,
-        },
+        OffsetView::Int32Scaled { index, .. } => {
+            let variable = index.operand_view_preserving_casts().variable()?;
+            (crate::kernel::is_load_variable(variable)
+                && crate::kernel::registered_load_for_variable(variable).is_some())
+            .then_some(*variable)
+        }
         _ => None,
     };
     let mut variables = summands.iter().filter_map(|summand| loaded(summand));
@@ -9331,6 +9334,45 @@ mod assembly_fact_tests {
 #[cfg(test)]
 mod wide_pointer_description_tests {
     use super::*;
+
+    #[test]
+    fn wide_element_index_only_removes_value_preserving_legacy_casts() {
+        use crate::kernel::{
+            KernelTerm, KernelTermExport, KernelType, MachineCastSpelling as S,
+            MachineIntegerType as M, SharedMachineIntegerTerm,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        for (spelling, source, destination, peel) in [
+            (S::Int64From32, M::Int32, M::Int64, true),
+            (S::UInt64From32, M::UInt32, M::UInt64, true),
+            (S::Int64FromUInt32, M::UInt32, M::Int64, true),
+            (S::UInt64FromInt32, M::Int32, M::UInt64, false),
+            (S::Generic, M::Int32, M::Int64, false),
+            (S::Generic, M::UInt32, M::UInt64, false),
+        ] {
+            let input = KernelTerm::variable(
+                KernelType::Program(source.program_type()),
+                Variable(1_008_363),
+            );
+            let cast =
+                KernelTerm::machine_cast_shared(spelling, source, destination, input.clone());
+            let expected = KernelTermExport::machine(if peel { &input } else { &cast }).unwrap();
+            let observed = SharedMachineIntegerTerm::from_shared(destination, cast).unwrap();
+            let offset = AddressOffset::int64_scaled(observed.clone(), 4, destination == M::UInt64);
+            assert_eq!(
+                diagnostic_element_index_from_pointer_offset(&offset, 8),
+                None
+            );
+            assert!(!observed.has_boxed_operand());
+            assert_eq!(
+                diagnostic_element_index_from_pointer_offset(&offset, 4),
+                Some(expected)
+            );
+            if peel {
+                assert!(!observed.has_boxed_operand(), "{spelling:?}");
+            }
+        }
+    }
 
     #[test]
     fn a_conditional_address_index_keeps_its_cast_spelling_and_narrow_literals() {
