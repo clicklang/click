@@ -3822,19 +3822,23 @@ fn enum_switch_proof_match(
     let ProgramExpression::EnumIs { value, .. } = test else {
         return None;
     };
-    let (scrutinee, name, native) = match value.as_ref() {
+    let (scrutinee, name, value) = match value.as_ref() {
         ProgramExpression::Variable(name) => (
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.clone())),
             name.to_string(),
-            state.locals().get_native(name)?,
+            state.locals().get(name)?,
         ),
         ProgramExpression::StepResult { step, .. } => (
             crate::surface::diagnostics::step_result_expression(*step)?,
             "field".into(),
-            state.step_result(*step)?.native(),
+            state.step_result(*step)?,
         ),
         _ => return None,
     };
+    if !matches!(value.program_type(), ProgramType::Parameter(_)) {
+        return None;
+    }
+    let native = value.native();
     let ProgramValue::Parameter(term) = native.as_ref() else {
         return None;
     };
