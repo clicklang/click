@@ -1967,6 +1967,60 @@ fn a_cached_symbolic_transfer_requires_the_quantity_equality_in_each_branch() {
 }
 
 #[test]
+fn equal_symbolic_population_quantities_retain_each_branch_read() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let point = ExecutionState::new()
+        .begin_function_entry_memory()
+        .program_point();
+    let address = Address::symbolic(Variable(998905));
+    let points = [
+        point.clone().for_exact_read(),
+        point.for_indexed_cell_read(),
+    ];
+    let words = points
+        .each_ref()
+        .map(|point| OldMachineTerm::read_named(point.clone(), address.clone(), LoadKind::Int32));
+    assert_eq!(
+        ScalarStorageKey::native(&words[0]),
+        ScalarStorageKey::native(&words[1]),
+    );
+    assert!(points[0].written_read_key() != points[1].written_read_key());
+    let block = AddressBase::Heap(998906);
+    let description = member_description(block.clone());
+    for order in [[0, 1], [1, 0]] {
+        let entry = CreationEvents::new()
+            .created(block.clone())
+            .establish(&block, "reference")
+            .unwrap();
+        let branches = order.map(|index| {
+            let quantity = &words[index];
+            let facts = PureFactContext::new()
+                .assume_condition_field(
+                    StoredConditionTerm::signed_int32_at_least(quantity, &0u32.into()),
+                    true,
+                )
+                .assume_condition_field(
+                    StoredConditionTerm::signed_int32_at_least(&(i32::MAX as u32).into(), quantity),
+                    true,
+                );
+            entry
+                .checked_member_exchange_quantity(&block, &description, true, quantity, &facts)
+                .unwrap()
+                .0
+        });
+        assert!(entry.observed_symbolic_batch(&block, "reference").is_none());
+        for (index, branch) in order.into_iter().zip(&branches) {
+            let (base, quantity) = branch.observed_symbolic_batch(&block, "reference").unwrap();
+            let (point, selected_address, kind) = quantity.operand_view().read_point().unwrap();
+            assert_eq!(base, 0);
+            assert_eq!(selected_address, &address);
+            assert_eq!(LoadKind::Int32, kind);
+            assert!(point.written_read_key() == points[index].written_read_key());
+        }
+    }
+}
+
+#[test]
 fn checked_member_exchange_requires_exact_field_free_anchor_and_holder() {
     let block = AddressBase::Heap(940_106);
     let established = CreationEvents::new()

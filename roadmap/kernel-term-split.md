@@ -1275,6 +1275,10 @@ When canonicalization preserves read-free arithmetic, the index reuses the
 retained arithmetic identity. A lookup still returns the admitted condition
 with its own spelling and producer.
 
+A symbolic population batch keeps its selected quantity in stored machine
+form. Count observation and custody transfer use the quantity from the
+selected branch, including its original read point.
+
 Step 21 remains open for the remaining compound word slots, observation inputs
 and machine-keyed maps.
 

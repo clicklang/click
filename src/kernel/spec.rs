@@ -7127,7 +7127,7 @@ fn evaluate_resource_count_paths(
                             MachineIntegerType::Int32,
                             MachineBinaryOp::Add,
                             &OldMachineTerm::constant(base),
-                            &quantity,
+                            quantity.old_form(),
                         ),
                     ));
                 }
