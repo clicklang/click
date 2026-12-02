@@ -3521,6 +3521,7 @@ fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
         .collect::<std::collections::HashMap<_, _>>();
     let replacements = variables
         .into_iter()
+        .filter(is_load_variable)
         .map(OldMachineTerm::Variable)
         .chain(reads)
         .filter_map(|read| read_over_write_value(&read).map(|value| (read, value)));

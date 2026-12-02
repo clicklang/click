@@ -241,7 +241,9 @@ input, including high bits outside its format. Use
 spellings without changing the divisor's high bits or the shift count's
 format.
 
-Native word fields now hold a reference to the typed literal producer. Use
+[PR 5025](https://github.com/clicklang/click/pull/5025) removed
+`OldMachineTerm::Constant` and the old literal patterns on master at
+`db935f1fa2`. Native word fields hold a reference to the typed producer. Use
 `KernelTerm::written_machine_literal(format, bits)` for an input and
 `MachineOperandView::written_literal_bits()` to inspect its exact spelling.
 `written_word32_bits()` selects either 32-bit spelling and returns the whole
