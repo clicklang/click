@@ -50,6 +50,8 @@ pub enum ProofStep {
         scrutinee: SyntaxTerm,
         ensuring: Option<Vec<ProofAssertion>>,
         arms: Vec<CertificateInductionArm>,
+        /// The checked shared tail of an execution match with finishing arms.
+        continuation: Option<Box<ProofCertificate>>,
     },
     CloseInvariantsBy(Box<ProofCertificate>),
     All(Vec<CertificateConjunct>),
@@ -357,6 +359,13 @@ impl ProofCertificate {
                 continue;
             }
             tactics.push(step.to_proof_tactic());
+            if let ProofStep::Match {
+                continuation: Some(proof),
+                ..
+            } = step
+            {
+                tactics.extend(proof.to_proof_tactics());
+            }
         }
         tactics
     }
@@ -437,9 +446,14 @@ pub(crate) fn proof_step_contains_arithmetic_using(step: &ProofStep) -> bool {
         while let Some(step) = pending.pop() {
             match step {
                 ProofStep::ArithmeticUsing(_) => return true,
-                ProofStep::Match { arms, .. } => {
+                ProofStep::Match {
+                    arms, continuation, ..
+                } => {
                     for arm in arms {
                         pending.extend(arm.proof.steps.iter());
+                    }
+                    if let Some(proof) = continuation {
+                        pending.extend(proof.steps.iter());
                     }
                 }
                 ProofStep::CloseInvariantsBy(proof)
@@ -596,6 +610,7 @@ impl ProofStep {
             ProofTactic::Match(proof_match) => Self::Match {
                 scrutinee: proof_match.scrutinee.clone(),
                 ensuring: proof_match.ensuring.clone(),
+                continuation: None,
                 arms: proof_match
                     .arms
                     .iter()
@@ -927,6 +942,7 @@ impl ProofStep {
                 scrutinee,
                 ensuring,
                 arms,
+                ..
             } => ProofTactic::Match(std::sync::Arc::new(ProofMatch {
                 scrutinee: scrutinee.clone(),
                 ensuring: ensuring.clone(),

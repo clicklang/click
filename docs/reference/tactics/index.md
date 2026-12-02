@@ -2725,9 +2725,11 @@ establishes the interface. The continuation runs once
 
 Arms that reach function exit can close their claims separately. A direct
 function-proof arm can use `finish()` to take its own path to function exit.
-Such a `match` currently supports one continuing constructor. In a loop's
-`maintain` proof, arms that only establish facts can rejoin with a bare
-`match`. A terminal arm owes the invariants or exit conditions for its path.
+Any continuing constructors meet before the shared continuation. In a
+loop's `maintain` proof, arms that only establish facts can rejoin with a
+bare `match`. A direct finishing arm owes the invariants or exit
+conditions for its path. A maintenance match with finishing arms
+currently supports one continuing constructor.
 
 When a preceding proof tactic supplies a value the match uses, Click can
 select a constructor from the current return proof state

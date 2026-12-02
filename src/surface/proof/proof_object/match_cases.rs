@@ -1149,6 +1149,17 @@ impl<'a> Proof<'a> {
         proofs: Vec<ProofCertificate>,
         trace: Option<crate::surface::proof_trace::TraceMatch>,
     ) -> Result<Self, ClickError> {
+        self.finish_execution_match_with_continuation(marker, source, proofs, trace, None)
+    }
+
+    pub(in crate::surface::proof) fn finish_execution_match_with_continuation(
+        &self,
+        marker: &ProofCheckpoint<'a>,
+        source: &ProofMatch,
+        proofs: Vec<ProofCertificate>,
+        trace: Option<crate::surface::proof_trace::TraceMatch>,
+        continuation: Option<ProofCertificate>,
+    ) -> Result<Self, ClickError> {
         if self.focused_branch_id() != marker.node.focused_branch
             || proofs.len() != source.arms.len()
         {
@@ -1156,7 +1167,14 @@ impl<'a> Proof<'a> {
                 self.step_error("match did not rejoin its exact parent and constructor family")
             );
         }
-        let step = source.certificate_step(source.ensuring.clone(), proofs);
+        let mut step = source.certificate_step(source.ensuring.clone(), proofs);
+        if let ProofStep::Match {
+            continuation: target,
+            ..
+        } = &mut step
+        {
+            *target = continuation.map(Box::new);
+        }
         let successor = Self {
             site: self.site.clone(),
             context: marker.context.clone(),

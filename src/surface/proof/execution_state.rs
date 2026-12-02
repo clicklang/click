@@ -576,7 +576,11 @@ fn append_surface_step_to_certificate(proof: &mut ProofCertificate, step: &Proof
 pub(super) fn ends_in_terminal_match(mut steps: &[ProofStep]) -> bool {
     loop {
         match steps.last() {
-            Some(ProofStep::Match { ensuring: None, .. }) => return true,
+            Some(ProofStep::Match { ensuring: None, .. })
+            | Some(ProofStep::Match {
+                continuation: Some(_),
+                ..
+            }) => return true,
             Some(ProofStep::Open { proof, .. }) => steps = proof.steps(),
             _ => return false,
         }
@@ -680,6 +684,20 @@ fn append_surface_step_to_leaves_ref(steps: &mut Vec<ProofStep>, step: &ProofSte
     if steps.last().is_some_and(ProofStep::ends_refuted_path) {
         return;
     }
+    if let Some(ProofStep::Match {
+        arms,
+        continuation: Some(continuation),
+        ..
+    }) = steps.last_mut()
+    {
+        for arm in arms {
+            if matches!(arm.proof.steps().first(), Some(ProofStep::Finish)) {
+                append_surface_step_to_certificate(&mut arm.proof, step);
+            }
+        }
+        append_surface_step_to_certificate(continuation, step);
+        return;
+    }
     if attach_deferred_open_tail(steps, step, None) {
         return;
     }
@@ -693,6 +711,7 @@ fn append_surface_step_to_leaves_ref(steps: &mut Vec<ProofStep>, step: &ProofSte
         scrutinee,
         ensuring: None,
         arms,
+        continuation: None,
     }) = steps.last_mut()
     {
         // The terminal join retains a path selector for deferred operations.
@@ -957,6 +976,22 @@ pub(super) fn append_surface_tactics_by_leaf(
         #[cfg(test)]
         SURFACE_LEAF_VISITS.with(|visits| visits.set(visits.get() + 1));
         if steps.last().is_some_and(ProofStep::ends_refuted_path) {
+            return;
+        }
+        if let Some(ProofStep::Match {
+            arms,
+            continuation: Some(continuation),
+            ..
+        }) = steps.last_mut()
+        {
+            // Checked execution publishes the finishing constructors first,
+            // followed by the paths of the single continuing group.
+            for arm in arms {
+                if matches!(arm.proof.steps().first(), Some(ProofStep::Finish)) {
+                    append_certificate(&mut arm.proof, path_steps, next_path, open_scope);
+                }
+            }
+            append_certificate(continuation, path_steps, next_path, open_scope);
             return;
         }
         if let Some(ProofStep::Open {
@@ -1371,8 +1406,13 @@ pub(super) fn surface_has_repeated_branch_conditions(steps: &[ProofStep]) -> boo
                     pending.push(returned_proof.steps());
                     pending.push(threw_proof.steps());
                 }
-                ProofStep::Match { arms, .. } => {
+                ProofStep::Match {
+                    arms, continuation, ..
+                } => {
                     pending.extend(arms.iter().map(|arm| arm.proof.steps()));
+                    if let Some(proof) = continuation {
+                        pending.push(proof.steps());
+                    }
                 }
                 _ => {}
             }
@@ -2409,9 +2449,14 @@ pub(super) fn append_loop_return_closers(
                     visit(then_proof.steps_mut(), by_loop)?;
                     visit(else_proof.steps_mut(), by_loop)?;
                 }
-                ProofStep::Match { arms, .. } => {
+                ProofStep::Match {
+                    arms, continuation, ..
+                } => {
                     for arm in arms {
                         visit(arm.proof.steps_mut(), by_loop)?;
+                    }
+                    if let Some(proof) = continuation {
+                        visit(proof.steps_mut(), by_loop)?;
                     }
                 }
                 ProofStep::CallOutcomes {
@@ -2479,11 +2524,19 @@ pub(super) fn complete_loop_return_expansion(
                         return Some(found);
                     }
                 }
-                ProofStep::Match { arms, .. } => {
+                ProofStep::Match {
+                    arms, continuation, ..
+                } => {
                     for arm in arms {
                         if let Some(found) = find(arm.proof.steps(), index) {
                             return Some(found);
                         }
+                    }
+                    if let Some(found) = continuation
+                        .as_ref()
+                        .and_then(|proof| find(proof.steps(), index))
+                    {
+                        return Some(found);
                     }
                 }
                 ProofStep::CallOutcomes {
