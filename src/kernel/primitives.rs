@@ -2556,14 +2556,15 @@ impl SubobjectBounds {
             )
         };
         let width = range.element_width();
-        if let Some((start, end)) = range.wide_bounds() {
+        if range.kind() == RangeIndexKind::UInt64 {
+            let (start, end) = range.retained_bounds();
             return Proposition::Predicate {
                 name: format!("{SUBOBJECT_COVERS_PREDICATE_PREFIX}{width}"),
                 arguments: vec![
                     pointer(self.start().clone()),
                     pointer(range.base().clone()),
-                    Term::ProgramValue((ProgramValue::UInt64(start.clone())).into()),
-                    Term::ProgramValue((ProgramValue::UInt64(end.clone())).into()),
+                    Term::ProgramValue(start.clone().into()),
+                    Term::ProgramValue(end.clone().into()),
                 ],
             };
         }
@@ -2593,20 +2594,10 @@ impl SubobjectBounds {
             .strip_prefix(SUBOBJECT_COVERS_PREDICATE_PREFIX)?
             .parse::<u32>()
             .ok()?;
-        let [
-            _,
-            term_source_0 @ Term::ProgramValue(_),
-            term_source_1 @ Term::ProgramValue(_),
-        ] = arguments.as_slice()
-        else {
+        let [_, Term::ProgramValue(from), Term::ProgramValue(to)] = arguments.as_slice() else {
             return None;
         };
-        let (Some(ProgramValue::Pointer(from)), Some(ProgramValue::Pointer(to))) = (
-            term_source_0.program_value_native(),
-            term_source_1.program_value_native(),
-        ) else {
-            return None;
-        };
+        let (from, to) = (from.pointer()?, to.pointer()?);
         let count = to
             .address()
             .element_index_from_base_with_width(from.address(), width)?;
@@ -2625,31 +2616,24 @@ impl SubobjectBounds {
             .filter(|width| *width > 0)?;
         let [
             _,
-            term_source_0 @ Term::ProgramValue(_),
-            term_source_1 @ Term::ProgramValue(_),
-            term_source_2 @ Term::ProgramValue(_),
+            Term::ProgramValue(base),
+            Term::ProgramValue(start),
+            Term::ProgramValue(end),
         ] = arguments.as_slice()
         else {
             return None;
         };
-        let (
-            Some(ProgramValue::Pointer(base)),
-            Some(ProgramValue::UInt64(start)),
-            Some(ProgramValue::UInt64(end)),
-        ) = (
-            term_source_0.program_value_native(),
-            term_source_1.program_value_native(),
-            term_source_2.program_value_native(),
-        )
-        else {
+        if start.machine_word(MachineIntegerType::UInt64).is_none()
+            || end.machine_word(MachineIntegerType::UInt64).is_none()
+        {
             return None;
-        };
-        Some(MemoryRange::new_wide(
-            base.address().clone(),
-            start.clone(),
-            end.clone(),
+        }
+        MemoryRange::from_retained_address_bounds(
+            base.pointer()?.address().clone(),
+            start.value().clone(),
+            end.value().clone(),
             width,
-        ))
+        )
     }
 
     /// The `width` bytes at `start`: a member's bounds.
@@ -16228,7 +16212,7 @@ pub(crate) struct Int32LeAndNeqStrictEvidence {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ForallInt32InstantiationEvidence {
     pub(crate) quantified: Proposition,
-    pub(crate) argument: OldMachineTerm,
+    pub(crate) argument: StoredMachineTerm,
     pub(crate) guard_premises: Vec<Proposition>,
 }
 

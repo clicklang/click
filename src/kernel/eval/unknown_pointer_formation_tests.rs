@@ -150,6 +150,51 @@ fn allocation_bounds_require_positive_ownership_and_grant_no_read_permission() {
 }
 
 #[test]
+fn slice_entry_span_keeps_the_selected_count_producer() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let count = KernelTerm::checked_call(
+        KernelType::Program(ProgramType::UInt64),
+        "contract_slice_count".into(),
+        vec![],
+    );
+    let data = pointer(930_451).with_element_count(OldMachineTerm::uint64_constant(0));
+    let slice = data.with_replaced_typed_count(count.clone());
+    let exports = KernelTermExport::machine_export_count();
+    let (span, coverage) = crate::kernel::api::contract_certification::slice_parameter_entry_facts(
+        slice.shared(),
+        crate::kernel::SliceElement::Int32,
+    )
+    .unwrap();
+    let covered =
+        SubobjectBounds::covered_wide_range(&coverage.expect("opaque slice coverage")).unwrap();
+    assert_eq!(covered.retained_bounds().1.root(), Some(&count));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert!(!count.has_cached_native_argument());
+    let input = ExecutionValue::Shared(KernelTerm::shared_pointer_value(slice.shared().clone()));
+    let function = program_function(
+        ProgramType::Void,
+        "slice_metadata",
+        vec![program_parameter(
+            "p",
+            ProgramType::SlicePointer(crate::kernel::SliceElement::Int32),
+        )],
+        program_skip(),
+    );
+    let entry = crate::kernel::program_function_contract_entry(
+        &ExecutionState::new(),
+        &function,
+        &[ProgramExpression::value(input)],
+    )
+    .unwrap();
+    assert!(entry.facts().iter().any(|fact| {
+        if fact.proposition() != &span { return false; }
+        let Proposition::ConditionIs(condition, true) = fact.proposition() else { return false };
+        matches!(condition.operand_view().comparison(),
+            Some((MachineIntegerType::UInt64, CompareRelation::LessEqual, [MachineOperandView::Shared(root), _])) if root == &count)
+    }));
+}
+
+#[test]
 fn slice_entry_bounds_allow_formation_without_read_authority() {
     let _session = crate::kernel::VerificationSession::enter();
     let p = pointer(930_450);

@@ -3215,31 +3215,32 @@ fn evaluated_segment_covers_resource_fact_read(
             None,
         )
     };
-    let Ok(ProgramValue::Pointer(base)) = evaluate(&segment.base) else {
+    let Ok(segment) = evaluate_segment_bounds(
+        segment,
+        assumptions,
+        contract_environment,
+        &state,
+        segment.field_element_width().unwrap_or(4),
+    ) else {
         return false;
     };
-    let Ok(ProgramValue::Int32(start)) = evaluate(&segment.start) else {
+    let Ok(read_base) = evaluate(&read.base) else {
         return false;
     };
-    let Ok(ProgramValue::Int32(end)) = evaluate(&segment.end) else {
+    let Some(read_base) = read_base.pointer() else {
         return false;
     };
-    let Ok(ProgramValue::Pointer(read_base)) = evaluate(&read.base) else {
+    let Ok(index) = evaluate(&read.index) else {
         return false;
     };
-    let Ok(ProgramValue::Int32(index)) = evaluate(&read.index) else {
+    let Some((crate::kernel::MachineIntegerType::Int32, word)) = index.written_machine() else {
         return false;
     };
-    // A field's segment counts elements of the field's width, `owns c.len`
-    // of a `usize` eight bytes; a read's index counts `int32` cells.
-    let segment = EvaluatedContractSegment {
-        element_width: segment.field_element_width().unwrap_or(4),
-        source: segment.clone(),
-        base: base.into_pointer(),
-        start,
-        end,
-    };
-    let read_pointer = offset_pointer_by_elements(read_base.into_pointer(), index, 4);
+    let read_pointer = offset_pointer_by_elements(
+        read_base.address().clone(),
+        word.written_predicate_operand().into_owned(),
+        4,
+    );
     segment_contains_pointer(&segment, &read_pointer, assumptions)
 }
 
@@ -3550,6 +3551,42 @@ mod read_authority_tests {
                 &ClickFunctionEnvironment::new(&[]),
             ),
         )
+    }
+
+    #[test]
+    fn viewable_segment_keeps_its_checked_end_and_refuses_a_wide_index() {
+        use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, KernelType};
+        let _session = crate::kernel::VerificationSession::enter();
+        let capture = |ty| {
+            let root = KernelTerm::checked_call(KernelType::Program(ty), "view_end".into(), vec![]);
+            let segment = segment(
+                ContractSegmentState::Current,
+                ProgramExpression::value(ProgramValue::pointer(Address::symbolic(Variable(
+                    983_341,
+                )))),
+                ProgramExpression::value(int32(0)),
+                ProgramExpression::value(ExecutionValue::Shared(root.clone())),
+            );
+            let exports = KernelTermExport::machine_export_count();
+            let evaluated = evaluate_segment_bounds(
+                &segment,
+                &PureFactContext::new(),
+                ContractEnvironment::new(&ProgramValueBindings::new(), &BTreeMap::new()),
+                &ExecutionState::new(),
+                1,
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(!root.has_cached_native_argument());
+            (evaluated, root)
+        };
+        let (segment, root) = capture(ProgramType::Int32);
+        let segment = segment.unwrap();
+        assert_eq!(segment.range.retained_bounds().1.root(), Some(&root));
+        assert_eq!(segment.range.loadable_byte_count().root(), Some(&root));
+        assert_eq!(
+            capture(ProgramType::UInt64).0.unwrap_err(),
+            "segment end did not evaluate to int32"
+        );
     }
 
     #[test]

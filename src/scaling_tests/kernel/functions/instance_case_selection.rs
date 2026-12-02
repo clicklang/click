@@ -186,7 +186,6 @@ fn resource_publication_ignores_unrelated_stated_facts() {
 }
 
 #[test]
-#[ignore = "red diagnostic: fold prerequisite checking forces the cold stated-fact index"]
 fn legacy_checked_fold_requirements_ignore_unrelated_stated_facts() {
     check_resource_publication_work(true, false, false);
 }

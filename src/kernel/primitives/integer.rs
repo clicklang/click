@@ -163,6 +163,10 @@ struct PreparedApplicationArguments {
 #[derive(Clone, Eq, PartialEq, Hash)]
 enum PureApplicationArgumentKey {
     Machine(SharedMachineIntegerTerm),
+    Float(
+        ProgramType,
+        crate::kernel::execution_value::storage_keys::ScalarStorageKey,
+    ),
     Other(PureFunctionArgument),
     BooleanCall(Arc<PureApplicationIdentity>),
     Array(crate::kernel::execution_value::storage_keys::ArrayArgumentKey),
@@ -190,6 +194,15 @@ impl PureApplicationArgumentKey {
                     pointer,
                     *element_type,
                 ),
+            );
+        }
+        if let PureFunctionArgument::Value(
+            value @ (ProgramValue::Float32(word) | ProgramValue::Float64(word)),
+        ) = argument
+        {
+            return Self::Float(
+                value.program_type(),
+                crate::kernel::execution_value::storage_keys::ScalarStorageKey::native(word),
             );
         }
         match argument.machine_identity() {
@@ -2715,6 +2728,56 @@ mod tests {
             .expect("conditional observation")
         };
         assert_eq!(observe(stored), observe(native));
+    }
+
+    #[test]
+    fn float_argument_keys_distinguish_written_carriers_and_keep_each_reads_point() {
+        for exact_first in [true, false] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let point = crate::kernel::ExecutionState::new()
+                .begin_function_entry_memory()
+                .program_point();
+            let address = Address::symbolic(Variable(997553));
+            let call = |value| {
+                SharedPureApplication::intern(
+                    "float_argument".into(),
+                    vec![PureFunctionArgument::Value(value)],
+                )
+            };
+            let [first, second] = [exact_first, !exact_first].map(|exact| {
+                let at = if exact {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone().for_indexed_cell_read()
+                };
+                call(ProgramValue::Float32(OldMachineTerm::read_named(
+                    at,
+                    address.clone(),
+                    LoadKind::Float32,
+                )))
+            });
+            assert_eq!(first, second);
+            for (application, exact) in [(second, !exact_first), (first, exact_first)] {
+                let PureFunctionArgument::Value(ProgramValue::Float32(OldMachineTerm::MemoryLoad(
+                    at,
+                    _,
+                    _,
+                ))) = application.argument(0)
+                else {
+                    panic!("written float read")
+                };
+                assert_eq!(at.is_exact_read(), exact);
+            }
+            let literal = OldMachineTerm::uint32_constant(0x7fc0_0001);
+            let a = call(ProgramValue::Float32(literal.clone()));
+            for other in [
+                ProgramValue::Float32(OldMachineTerm::uint32_constant(0x7fc0_0002)),
+                ProgramValue::Float32(OldMachineTerm::constant(0x7fc0_0001)),
+                ProgramValue::Float64(literal),
+            ] {
+                assert_ne!(a, call(other));
+            }
+        }
     }
 
     #[test]

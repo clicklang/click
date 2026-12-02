@@ -8,9 +8,86 @@ fn hash(value: &impl Hash) -> u64 {
     state.finish()
 }
 
+#[test]
+fn stored_float_words_keep_exact_literal_bits_and_the_selected_operation() {
+    let _session = VerificationSession::enter();
+    for (format, carrier, bits) in [
+        (
+            KernelFloatType::Float32,
+            MachineIntegerType::UInt32,
+            0x7fc0_0001u128,
+        ),
+        (
+            KernelFloatType::Float64,
+            MachineIntegerType::UInt64,
+            0x7ff8_0000_0000_0001,
+        ),
+    ] {
+        let literal = OldMachineTerm::Constant {
+            format: carrier,
+            bits,
+        };
+        let operation = format.written_negate(&literal);
+        let OldMachineTerm::FloatArithmetic(selected) = &operation else {
+            panic!("float operation")
+        };
+        let root = selected.root();
+        for word in [
+            operation,
+            literal,
+            OldMachineTerm::Variable(Variable(997550)),
+        ] {
+            let original = match format {
+                KernelFloatType::Float32 => ProgramValue::Float32(word),
+                KernelFloatType::Float64 => ProgramValue::Float64(word),
+            };
+            let stored = RetainedProgramValue::from(original.clone());
+            let recorded = stored.root().expect("typed float producer");
+            if matches!(recorded.node(), KernelTermNode::FloatNegate { .. }) {
+                assert_eq!(recorded.id(), root.id());
+            }
+            assert_eq!(stored.storage_key(), &ProgramStorageKey::native(&original));
+            assert_eq!(stored.old_form(), &original);
+        }
+    }
+}
+
 fn retained(value: &ProgramValue) -> StoredExecutionValue {
     let root = KernelTermImport::default().argument(&PureFunctionArgument::Value(value.clone()));
     ExecutionValue::Shared(root).into()
+}
+
+#[test]
+fn stored_integer_conversion_keeps_its_operand_destination_and_outer_carrier() {
+    let _session = VerificationSession::enter();
+    let operand = KernelTerm::variable(KernelType::Integer, Variable(997549));
+    let make = |destination| {
+        ProgramValue::UInt64(OldMachineTerm::IntegerToMachine {
+            value: SharedIntegerTerm::from_root(operand.clone()),
+            destination,
+        })
+    };
+    let destinations = [MachineIntegerType::Int32, MachineIntegerType::UInt32];
+    let [signed, unsigned] = destinations.map(|destination| {
+        let original = make(destination);
+        let stored = RetainedProgramValue::from(original.clone());
+        let root = stored.producer_root().expect("stored typed conversion");
+        let KernelTermNode::IntegerToMachine {
+            operand: selected,
+            destination: written,
+        } = root.node()
+        else {
+            panic!("integer conversion");
+        };
+        assert_eq!(root.ty(), &KernelType::Program(ProgramType::UInt64));
+        assert_eq!(selected.id(), operand.id());
+        assert_eq!(*written, destination);
+        assert_eq!(stored.storage_key(), &ProgramStorageKey::native(&original));
+        assert!(stored.0.word_output.get().is_none());
+        assert_eq!(stored.old_form(), &original);
+        stored
+    });
+    assert_ne!(signed.storage_key(), unsigned.storage_key());
 }
 
 fn memory_matrix(values: &[ProgramValue]) {

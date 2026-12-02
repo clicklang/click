@@ -5,11 +5,37 @@ use std::sync::OnceLock;
 #[derive(Debug)]
 pub(super) enum WrittenWordInput {
     Word(WrittenWordSlot),
-    Call {
-        name: String,
-        slots: Box<[WrittenWordSlot]>,
-        native: OnceLock<OldMachineTerm>,
-    },
+    Call(WrittenWordCall),
+}
+
+/// A word-only call owns its name and ordered producers independently of its result format.
+#[derive(Debug)]
+pub(crate) struct WrittenWordCall {
+    name: String,
+    slots: Box<[WrittenWordSlot]>,
+    native: OnceLock<OldMachineTerm>,
+}
+
+impl WrittenWordCall {
+    fn new(name: String, slots: impl IntoIterator<Item = WrittenWordSlot>) -> Self {
+        Self {
+            name,
+            slots: slots.into_iter().collect(),
+            native: OnceLock::new(),
+        }
+    }
+
+    pub(in crate::kernel) fn parts(&self) -> (&str, &[WrittenWordSlot]) {
+        (&self.name, &self.slots)
+    }
+
+    fn word(&self) -> &OldMachineTerm {
+        self.native
+            .get_or_init(|| OldMachineTerm::PureFunctionApplication {
+                name: self.name.clone(),
+                arguments: self.slots.iter().map(|slot| slot.word().clone()).collect(),
+            })
+    }
 }
 
 impl WrittenWordInput {
@@ -26,16 +52,12 @@ impl WrittenWordInput {
         name: String,
         slots: impl IntoIterator<Item = WrittenWordSlot>,
     ) -> Self {
-        Self::Call {
-            name,
-            slots: slots.into_iter().collect(),
-            native: OnceLock::new(),
-        }
+        Self::Call(WrittenWordCall::new(name, slots))
     }
 
     pub(super) fn call(&self) -> Option<(&str, &[WrittenWordSlot])> {
         match self {
-            Self::Call { name, slots, .. } => Some((name, slots)),
+            Self::Call(call) => Some(call.parts()),
             Self::Word(_) => None,
         }
     }
@@ -44,14 +66,7 @@ impl WrittenWordInput {
     pub(super) fn value(&self) -> &OldMachineTerm {
         match self {
             Self::Word(slot) => slot.written(),
-            Self::Call {
-                name,
-                slots,
-                native,
-            } => native.get_or_init(|| OldMachineTerm::PureFunctionApplication {
-                name: name.clone(),
-                arguments: slots.iter().map(|slot| slot.word().clone()).collect(),
-            }),
+            Self::Call(call) => call.word(),
         }
     }
 }
@@ -60,11 +75,19 @@ impl WrittenWordInput {
 pub(crate) enum WrittenWordSlot {
     /// A call builder already owns this argument and knows its result carrier.
     Produced(StoredMachineTerm),
+    Call(WrittenWordCall),
     Variable(Variable, OnceLock<OldMachineTerm>),
     Literal(KernelTerm, OnceLock<OldMachineTerm>),
     SharedLeaf(SharedMachineLeaf, OnceLock<OldMachineTerm>),
     Count(SharedPureApplication, OnceLock<OldMachineTerm>),
     Read(WrittenMachineRead, OnceLock<OldMachineTerm>),
+    Address(Box<Address>, AddressObjectClass, OnceLock<OldMachineTerm>),
+    IntegerConversion(
+        SharedIntegerTerm,
+        MachineIntegerType,
+        OnceLock<OldMachineTerm>,
+    ),
+    FloatArithmetic(StoredFloatArithmetic, OnceLock<OldMachineTerm>),
     Other(OldMachineTerm),
 }
 
@@ -84,6 +107,15 @@ impl From<OldMachineTerm> for WrittenWordSlot {
             ),
             OldMachineTerm::SharedLeaf(leaf) => Self::SharedLeaf(leaf, OnceLock::new()),
             OldMachineTerm::PureApplicationCount(call) => Self::Count(call, OnceLock::new()),
+            OldMachineTerm::IntegerAddress(address, class) => {
+                Self::Address(address, class, OnceLock::new())
+            }
+            OldMachineTerm::IntegerToMachine { value, destination } => {
+                Self::IntegerConversion(value, destination, OnceLock::new())
+            }
+            OldMachineTerm::FloatArithmetic(operation) => {
+                Self::FloatArithmetic(operation, OnceLock::new())
+            }
             other => match WrittenMachineRead::from_word(other) {
                 Ok(read) => Self::Read(read, OnceLock::new()),
                 Err(other) => Self::Other(other),
@@ -93,6 +125,14 @@ impl From<OldMachineTerm> for WrittenWordSlot {
 }
 
 impl WrittenWordSlot {
+    /// Supply a retained call for an argument whose result has no known carrier.
+    pub(in crate::kernel) fn untyped_call(
+        name: String,
+        slots: impl IntoIterator<Item = Self>,
+    ) -> Self {
+        Self::Call(WrittenWordCall::new(name, slots))
+    }
+
     pub(in crate::kernel) fn argument(
         &self,
     ) -> (Option<MachineIntegerType>, MachineOperandView<'_>) {
@@ -113,6 +153,7 @@ impl WrittenWordSlot {
     fn written(&self) -> &OldMachineTerm {
         match self {
             Self::Produced(producer) => producer.old_form(),
+            Self::Call(call) => call.word(),
             Self::Literal(root, word) => {
                 word.get_or_init(|| root.written_machine_atom().expect("literal slot"))
             }
@@ -126,14 +167,26 @@ impl WrittenWordSlot {
                 word.get_or_init(|| OldMachineTerm::Variable(*variable))
             }
             Self::Read(read, word) => word.get_or_init(|| read.clone().into_word()),
+            Self::Address(address, class, word) => {
+                word.get_or_init(|| OldMachineTerm::IntegerAddress(address.clone(), class.clone()))
+            }
+            Self::IntegerConversion(value, destination, word) => {
+                word.get_or_init(|| OldMachineTerm::IntegerToMachine {
+                    value: value.clone(),
+                    destination: *destination,
+                })
+            }
+            Self::FloatArithmetic(operation, word) => {
+                word.get_or_init(|| OldMachineTerm::FloatArithmetic(operation.clone()))
+            }
             Self::Other(word) => word,
         }
     }
 }
 
 impl KernelTermNode {
-    pub(crate) fn written_word_slots(&self) -> Option<(&str, &[WrittenWordSlot])> {
-        let input = match self {
+    fn written_word_input(&self) -> Option<&WrittenWordInput> {
+        Some(match self {
             KernelTermNode::WrittenMachine(KernelWrittenMachine {
                 source: WrittenMachineSource::Expression { value, .. },
                 ..
@@ -143,8 +196,18 @@ impl KernelTermNode {
                 ..
             }) => value,
             _ => return None,
-        };
-        input.call()
+        })
+    }
+
+    pub(crate) fn written_word_slot(&self) -> Option<&WrittenWordSlot> {
+        match self.written_word_input()? {
+            WrittenWordInput::Word(slot) => Some(slot),
+            WrittenWordInput::Call(_) => None,
+        }
+    }
+
+    pub(crate) fn written_word_slots(&self) -> Option<(&str, &[WrittenWordSlot])> {
+        self.written_word_input()?.call()
     }
 }
 
@@ -152,6 +215,82 @@ impl KernelTermNode {
 mod tests {
     use super::*;
     use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
+
+    #[test]
+    fn unsized_word_keys_keep_the_chosen_address_declaration_and_conversion() {
+        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+        for classes in [
+            [CScalarClass::Char, CScalarClass::Int],
+            [CScalarClass::Int, CScalarClass::Char],
+        ] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let make = |class, destination, bits| {
+                let word = OldMachineTerm::PureFunctionApplication {
+                    name: "selected_slots".to_owned(),
+                    arguments: vec![
+                        OldMachineTerm::IntegerAddress(
+                            Box::new(Address::symbolic(Variable(997534))),
+                            AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
+                        ),
+                        OldMachineTerm::IntegerToMachine {
+                            value: IntegerTerm::constant_i64(-1).into(),
+                            destination,
+                        },
+                        KernelFloatType::Float32
+                            .written_negate(&OldMachineTerm::uint32_constant(bits)),
+                    ],
+                };
+                let key = ScalarStorageKey::native(&word);
+                let root =
+                    KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt64, word);
+                assert_eq!(root.scalar_storage_key(), key);
+                root
+            };
+            let ty = MachineIntegerType::Int32;
+            let [first, second] = classes.map(|class| make(class, ty, 0x7fc00001));
+            assert_eq!(first.scalar_storage_key(), second.scalar_storage_key());
+            assert_ne!(
+                first.scalar_storage_key(),
+                make(classes[0], MachineIntegerType::UInt32, 0x7fc00001).scalar_storage_key()
+            );
+            assert_ne!(
+                first.scalar_storage_key(),
+                make(classes[0], ty, 0x7fc00002).scalar_storage_key()
+            );
+            for (root, class) in [(second, classes[1]), (first, classes[0])] {
+                let (_, slots) = root.node().written_word_slots().unwrap();
+                let [
+                    WrittenWordSlot::Address(_, _, address),
+                    WrittenWordSlot::IntegerConversion(_, _, conversion),
+                    WrittenWordSlot::FloatArithmetic(_, float),
+                ] = slots
+                else {
+                    panic!("selected word slots")
+                };
+                assert!(
+                    address.get().is_none() && conversion.get().is_none() && float.get().is_none()
+                );
+                let OldMachineTerm::IntegerAddress(_, selected) = slots[0].word() else {
+                    panic!("selected address")
+                };
+                assert_eq!(selected.class(), Some(CAccessClass::Scalar(class)));
+                let standalone = slots[0].word();
+                let root = KernelTerm::owned_written_machine_operand(ty, standalone.clone());
+                assert_eq!(
+                    root.scalar_storage_key(),
+                    ScalarStorageKey::native(standalone)
+                );
+                let Some(WrittenWordSlot::Address(_, selected, output)) =
+                    root.node().written_word_slot()
+                else {
+                    panic!("standalone address slot");
+                };
+                assert_eq!(selected.class(), Some(CAccessClass::Scalar(class)));
+                assert!(output.get().is_none());
+                assert!(conversion.get().is_none() && float.get().is_none());
+            }
+        }
+    }
 
     #[test]
     fn nested_word_arguments_keep_supplied_producers_carriers_and_written_children() {
@@ -181,6 +320,10 @@ mod tests {
             let (None, nested) = slots.argument(0).unwrap() else {
                 panic!("untyped g(x)")
             };
+            assert_eq!(
+                slots.nested_call(0).map(|(ty, name, _)| (ty, name)),
+                Some((None, "g"))
+            );
             let (name, children) = nested.word_call().unwrap();
             assert_eq!(name, "g");
             let (None, arg) = children.argument(0).unwrap() else {
@@ -229,6 +372,10 @@ mod tests {
         };
         assert_eq!(format, Some(signed));
         assert_eq!(selected.id(), g_root.id());
+        assert_eq!(
+            slots.nested_call(0).map(|(ty, name, _)| (ty, name)),
+            Some((Some(signed), "g"))
+        );
         let (_, children) = MachineOperandView::Shared(selected).word_call().unwrap();
         let (format, child) = children.argument(0).unwrap();
         assert_eq!(format, Some(signed));
@@ -309,4 +456,9 @@ mod tests {
         assert!(count.get().is_none());
         assert_eq!(root.retained_machine_input(), Some(&original));
     }
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../../scaling_tests/kernel/primitives/kernel_term/written_word.rs");
 }
