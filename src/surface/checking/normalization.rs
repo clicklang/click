@@ -200,6 +200,11 @@ pub(in crate::surface) fn normalize_term(term: &Term) -> Term {
 pub(in crate::surface) fn normalize_condition_without_assumptions(
     condition: &StoredConditionTerm,
 ) -> Option<bool> {
+    let view = condition.operand_view();
+    if view.pointer_values().is_some() {
+        return crate::kernel::SelectedFacts::from_propositions(&[])
+            .decide_selected_field(condition);
+    }
     if condition.producer_view().overflow().is_some() {
         return None;
     }
@@ -255,12 +260,7 @@ pub(in crate::surface) fn normalize_condition_without_assumptions(
             normalize_machine_comparison(format, relation, operands.map(MachineOperandView::Old))
         });
     }
-    match condition.try_old_form()? {
-        written @ OldConditionTerm::PointerEqual(..) => {
-            crate::kernel::SelectedFacts::from_propositions(&[]).decide_selected_condition(written)
-        }
-        _ => None,
-    }
+    None
 }
 
 fn normalize_integer_comparison(view: BooleanOperandView<'_>) -> Option<bool> {
@@ -345,16 +345,13 @@ pub(in crate::surface) fn evaluate_bitvector_constant(term: &OldMachineTerm) -> 
         }
 
         bits32_constant!(value) => Some(constant_u32(*value)),
+        OldMachineTerm::FloatArithmetic(_) => None,
         OldMachineTerm::Variable(_)
         | int64_constant!(_)
         | uint64_constant!(_)
         | native_constant!(_, _)
         | crate::kernel::binary_wide_term!(..)
         | crate::kernel::unary_wide_term!(..)
-        | OldMachineTerm::Float32Negate(_)
-        | OldMachineTerm::Float32Binary { .. }
-        | OldMachineTerm::Float64Negate(_)
-        | OldMachineTerm::Float64Binary { .. }
         | OldMachineTerm::RangeFold { .. }
         | OldMachineTerm::PureFunctionApplication { .. }
         | OldMachineTerm::ClickFunctionApplication { .. }

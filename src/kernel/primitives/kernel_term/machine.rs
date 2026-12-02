@@ -12,6 +12,32 @@ fn retained_machine_input(node: &KernelTermNode) -> Option<&OldMachineTerm> {
 }
 
 impl KernelTerm {
+    /// Import one exact descriptor leaf without resolving a variable through
+    /// the load registry or reinterpreting a literal at its enclosing carrier.
+    pub(in crate::kernel) fn from_written_machine_leaf(
+        carrier: MachineIntegerType,
+        word: &OldMachineTerm,
+    ) -> Option<Self> {
+        let node = match MachineOperandView::from(word) {
+            MachineOperandView::Shared(root) => {
+                return Some(root.with_machine_observation_type(carrier));
+            }
+            MachineOperandView::Old(OldMachineTerm::Constant { format, bits })
+                if *bits <= format.format().mask() =>
+            {
+                KernelTermNode::MachineLiteral(KernelMachineLiteral::from_term_bits(*format, *bits))
+            }
+            MachineOperandView::Old(OldMachineTerm::Variable(var)) => {
+                KernelTermNode::Variable(*var)
+            }
+            _ => return None,
+        };
+        Some(Self::intern(
+            KernelType::Program(carrier.program_type()),
+            node,
+        ))
+    }
+
     pub(crate) fn thread_handle(id: ThreadHandleId) -> Self {
         Self::intern(
             KernelType::Program(ProgramType::UInt64),
@@ -720,6 +746,48 @@ pub(in crate::kernel) fn wrap_exact(
 }
 
 impl KernelTermImport {
+    /// Old bitvector calls carry no signature. Only import a generic call
+    /// structurally when every operand supplies its own machine format.
+    /// In particular, a bare variable does not inherit the result format.
+    fn machine_word_call(
+        &mut self,
+        result: MachineIntegerType,
+        name: &str,
+        words: &[OldMachineTerm],
+    ) -> Option<KernelTerm> {
+        if crate::kernel::primitives::float_conversion::numeric_float_conversion_types(name)
+            .is_some()
+        {
+            return None;
+        }
+        let arguments = words
+            .iter()
+            .map(|word| {
+                let format = match word {
+                    OldMachineTerm::SharedLeaf(leaf) => return Some(leaf.root().clone()),
+                    OldMachineTerm::PureApplicationCount(application) => {
+                        return Some(KernelTerm::application_count(application));
+                    }
+                    OldMachineTerm::Constant { format, .. }
+                    | OldMachineTerm::Unary { format, .. }
+                    | OldMachineTerm::Binary { format, .. } => *format,
+                    OldMachineTerm::Cast { to, .. } | OldMachineTerm::BoolCast { to, .. } => *to,
+                    OldMachineTerm::IntegerToMachine { destination, .. } => *destination,
+                    _ => return None,
+                };
+                // Certification of opaque pointer indices distinguishes unsupported
+                // conversions, including those nested inside a word argument.
+                self.machine_arithmetic(format, word)
+                    .filter(|argument| !argument.has_machine_conversions())
+            })
+            .collect::<Option<_>>()?;
+        Some(KernelTerm::machine_word_call(
+            result,
+            name.into(),
+            arguments,
+        ))
+    }
+
     /// Import arithmetic and typed Integer conversion leaves. Bool, pointer,
     /// and other opaque payloads retain their existing compatibility boundary.
     pub(crate) fn machine_arithmetic(
@@ -741,6 +809,9 @@ impl KernelTermImport {
             return Some(root);
         }
         let node = match term {
+            Old::PureFunctionApplication { name, arguments } => {
+                return self.machine_word_call(result, name, arguments);
+            }
             Old::AlgebraicMatch { .. } => {
                 return Some(KernelMatch::import_machine(self, result, term)?.into_term());
             }
@@ -907,6 +978,11 @@ impl KernelTermImport {
             return conversion;
         }
         let node = match term {
+            Old::PureFunctionApplication { name, arguments } => {
+                return self
+                    .machine_word_call(result, name, arguments)
+                    .unwrap_or_else(|| KernelTerm::imported_scalar(result.program_type(), term));
+            }
             Old::PureApplicationCount(application) => {
                 return KernelTerm::application_count(application)
                     .with_machine_observation_type(result);
@@ -989,17 +1065,79 @@ impl KernelTermImport {
             },
             // Unrecognized untyped intrinsics, wrong-sort float inputs and
             // read/address descriptors not admitted above keep exact payloads.
-            Old::PureFunctionApplication { .. }
-            | Old::MemoryLoad(..)
-            | Old::IntegerAddress(..)
-            | Old::Float32Negate(_)
-            | Old::Float32Binary { .. }
-            | Old::Float64Negate(_)
-            | Old::Float64Binary { .. } => {
+            Old::FloatArithmetic(_) | Old::MemoryLoad(..) | Old::IntegerAddress(..) => {
                 return KernelTerm::imported_scalar(result.program_type(), term);
             }
         };
         KernelTerm::intern(KernelType::Program(result.program_type()), node)
+    }
+}
+
+#[cfg(test)]
+mod word_call_tests {
+    use super::*;
+
+    #[test]
+    fn pure_word_calls_preserve_written_formats_and_replay_as_the_same_producer() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let source = OldMachineTerm::Variable(Variable(1_006_321));
+        let handle = KernelTerm::thread_handle(ThreadHandleId(17));
+        let slice = SharedPureApplication::intern(
+            "slice".into(),
+            vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                source.clone(),
+            ))],
+        );
+        let words = vec![
+            OldMachineTerm::uint32_constant(5),
+            OldMachineTerm::add(source.clone(), OldMachineTerm::constant(1)),
+            handle.retained_machine_leaf().unwrap(),
+            OldMachineTerm::PureApplicationCount(slice.clone()),
+        ];
+        let native = OldMachineTerm::PureFunctionApplication {
+            name: "sample".into(),
+            arguments: words.clone(),
+        };
+        let mut import = KernelTermImport::default();
+        let root = import.machine(format, &native);
+        let KernelTermNode::MachineWordCall { arguments, .. } = root.node() else {
+            panic!("pure word call")
+        };
+        assert_eq!(arguments[0].ty(), &KernelType::Program(ProgramType::UInt32));
+        assert_eq!(arguments[1].ty(), &KernelType::Program(ProgramType::Int32));
+        assert_eq!(arguments[2], handle);
+        assert_eq!(arguments[3], KernelTerm::application_count(&slice));
+        let mixed = KernelTerm::checked_call(root.ty().clone(), "sample".into(), arguments.clone());
+        assert_ne!(mixed, root);
+        assert_eq!(KernelTermExport::machine(&root).unwrap(), native);
+        assert!(
+            crate::kernel::machine_operand_syntax_cmp(
+                MachineOperandView::Shared(&root),
+                MachineOperandView::Old(&native)
+            )
+            .is_eq()
+        );
+        let mut rewrite =
+            crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, &words[0]);
+        let result = rewrite.shared_machine_operand(&root).unwrap();
+        assert_eq!(rewrite.refusal(), None);
+        assert!(matches!(
+            result.node(),
+            KernelTermNode::MachineWordCall { .. }
+        ));
+        assert_eq!(
+            KernelTermExport::machine(&result).unwrap(),
+            rewrite.bits(&native)
+        );
+        let ambiguous = OldMachineTerm::PureFunctionApplication {
+            name: "sample".into(),
+            arguments: vec![source.clone()],
+        };
+        assert!(matches!(
+            import.machine(format, &ambiguous).node(),
+            KernelTermNode::ImportedScalar(_)
+        ));
     }
 }
 
@@ -1024,6 +1162,13 @@ impl KernelTermExport {
             Node::FloatConvert { .. } => Self::float_to_machine(term)?,
             Node::Fold(fold) => fold.export_machine()?,
             Node::Match(matched) => matched.export_machine(&mut KernelTermExport::default())?,
+            Node::MachineWordCall { name, arguments } => Old::PureFunctionApplication {
+                name: name.clone(),
+                arguments: arguments
+                    .iter()
+                    .map(Self::machine)
+                    .collect::<Result<_, _>>()?,
+            },
             Node::Call { name, arguments } if matches!(term.ty(), KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some()) =>
             {
                 let mut export = Self::default();

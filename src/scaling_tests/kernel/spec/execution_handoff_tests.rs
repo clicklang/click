@@ -187,11 +187,10 @@ fn float_lowering_conversions_keep_growing_operands_shared() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut value = OldMachineTerm::Variable(Variable(999970));
         for _ in 0..size {
-            value = OldMachineTerm::Float32Binary {
-                operator: FloatBinaryOperator::Add,
-                left: Box::new(value),
-                right: Box::new(OldMachineTerm::constant(0x3f80_0000)),
-            };
+            value = crate::kernel::KernelFloatType::Float32.written_binary(
+                FloatBinaryOperator::Add,
+                [&value, &OldMachineTerm::constant(0x3f80_0000)],
+            );
         }
         let expression = SpecExpression::Cast(
             Box::new(SpecExpression::value(ProgramValue::Float32(value))),
@@ -229,11 +228,10 @@ fn mixed_call_assembly_keeps_growing_float_arguments_shared() {
             let _session = crate::kernel::VerificationSession::enter();
             let mut value = OldMachineTerm::Variable(Variable(999950));
             for _ in 0..size {
-                value = OldMachineTerm::Float32Binary {
-                    operator: FloatBinaryOperator::Add,
-                    left: Box::new(value),
-                    right: Box::new(OldMachineTerm::constant(0x3f80_0000)),
-                };
+                value = crate::kernel::KernelFloatType::Float32.written_binary(
+                    FloatBinaryOperator::Add,
+                    [&value, &OldMachineTerm::constant(0x3f80_0000)],
+                );
             }
             let expression = SpecExpression::PureFunctionApplication {
                 name: "mixed_float_prefix".into(),

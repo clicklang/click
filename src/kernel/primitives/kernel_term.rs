@@ -21,7 +21,7 @@ mod algebraic_equality;
 mod float;
 mod machine;
 pub(crate) use float::FloatOperandView;
-pub use float::{KernelFloatCall, KernelFloatType};
+pub use float::{KernelFloatCall, KernelFloatType, StoredFloatArithmetic};
 mod matches;
 pub(crate) use matches::KernelMatchArm;
 pub(crate) use matches::{KernelConstructor, KernelMatch};
@@ -253,6 +253,12 @@ pub enum KernelTermNode {
         operator: KernelIntegerOperator,
         arguments: Vec<KernelTerm>,
     },
+    /// A pure bitvector call. Each operand retains its written machine format.
+    /// Click calls with mixed-sort descriptors have a different producer.
+    MachineWordCall {
+        name: String,
+        arguments: Vec<KernelTerm>,
+    },
     Call {
         name: String,
         arguments: Vec<KernelTerm>,
@@ -429,7 +435,7 @@ enum WrittenMachineIdentity {
 }
 
 impl KernelWrittenMachine {
-    fn expression(format: MachineIntegerType, value: &OldMachineTerm) -> Self {
+    fn expression(format: MachineIntegerType, value: OldMachineTerm) -> Self {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let identity = NEXT
@@ -439,7 +445,7 @@ impl KernelWrittenMachine {
             format,
             source: WrittenMachineSource::Expression {
                 identity,
-                value: Arc::new(value.clone()),
+                value: Arc::new(value),
             },
         }
     }
@@ -751,7 +757,8 @@ impl NodeKey {
                 .arguments
                 .iter()
                 .any(KernelTerm::has_opaque_observation_boundary),
-            KernelTermNode::Call { arguments, .. }
+            KernelTermNode::MachineWordCall { arguments, .. }
+            | KernelTermNode::Call { arguments, .. }
             | KernelTermNode::IntegerOperation { arguments, .. } => arguments
                 .iter()
                 .any(KernelTerm::has_opaque_observation_boundary),
@@ -807,7 +814,7 @@ impl NodeKey {
                         .iter()
                         .all(KernelTerm::is_shared_machine_operand)
             }
-            KernelTermNode::Call { .. } => {
+            KernelTermNode::Call { .. } | KernelTermNode::MachineWordCall { .. } => {
                 matches!(&ty, KernelType::Program(c) if MachineIntegerType::from_program_type(*c).is_some())
             }
             KernelTermNode::MachineLiteral(_)
@@ -836,6 +843,9 @@ impl NodeKey {
             _ => false,
         };
         let machine_conversions = match &node {
+            KernelTermNode::MachineWordCall { arguments, .. } => {
+                arguments.iter().any(KernelTerm::has_machine_conversions)
+            }
             KernelTermNode::IntegerAddress { .. } => true,
             KernelTermNode::Fold(_) | KernelTermNode::Match(_) => shared_machine_operand,
             KernelTermNode::Call { .. } => shared_machine_operand,
@@ -853,6 +863,8 @@ impl NodeKey {
             _ => false,
         };
         let machine_reads = match &node {
+            // An opaque pure function can hide a read even with no arguments.
+            KernelTermNode::MachineWordCall { .. } => true,
             KernelTermNode::MachineIf { .. } => true,
             KernelTermNode::MemoryLoad { .. } => true,
             KernelTermNode::MachineBinary { arguments, .. } => {
@@ -865,6 +877,9 @@ impl NodeKey {
         // Conditional rewriting leaves ordinary arithmetic untouched. Retain
         // this syntax summary so each query skips unchanged shared prefixes.
         let conditional_machine_rewrites = match &node {
+            KernelTermNode::MachineWordCall { arguments, .. } => arguments
+                .iter()
+                .any(KernelTerm::has_conditional_machine_rewrites),
             KernelTermNode::Fold(_) | KernelTermNode::Match(_) => shared_machine_operand,
             KernelTermNode::Call { .. } | KernelTermNode::FloatConvert { .. } => {
                 shared_machine_operand
@@ -895,6 +910,9 @@ impl NodeKey {
             _ => false,
         };
         let machine_conditionals = match &node {
+            KernelTermNode::MachineWordCall { arguments, .. } => {
+                arguments.iter().any(KernelTerm::has_machine_conditionals)
+            }
             KernelTermNode::MachineIf { .. } => true,
             KernelTermNode::MachineBinary { arguments, .. } => {
                 arguments.iter().any(KernelTerm::has_machine_conditionals)
@@ -904,6 +922,9 @@ impl NodeKey {
             _ => false,
         };
         let machine_folds = match &node {
+            KernelTermNode::MachineWordCall { arguments, .. } => {
+                arguments.iter().any(KernelTerm::has_machine_folds)
+            }
             KernelTermNode::Match(matched) => matched.arguments[1..]
                 .iter()
                 .any(KernelTerm::has_machine_folds),
@@ -919,6 +940,9 @@ impl NodeKey {
             _ => false,
         };
         let machine_matches = match &node {
+            KernelTermNode::MachineWordCall { arguments, .. } => {
+                arguments.iter().any(KernelTerm::has_machine_matches)
+            }
             KernelTermNode::Match(_) => shared_machine_operand,
             KernelTermNode::Fold(fold) => {
                 fold.arguments.iter().any(KernelTerm::has_machine_matches)
@@ -1463,7 +1487,8 @@ impl KernelTerm {
     pub(in crate::kernel::primitives) fn intern(ty: KernelType, node: KernelTermNode) -> Self {
         crate::instrumentation::record_deterministic_work(match &node {
             KernelTermNode::IntegerOperation { arguments, .. } => arguments.len() + 1,
-            KernelTermNode::Call { name, arguments } => name.len() + arguments.len() + 1,
+            KernelTermNode::MachineWordCall { name, arguments }
+            | KernelTermNode::Call { name, arguments } => name.len() + arguments.len() + 1,
             KernelTermNode::IntegerLiteral(value) => value.bits() as usize + 1,
             _ => 1,
         });
@@ -1477,8 +1502,11 @@ impl KernelTerm {
     }
 
     fn intern_node(ty: KernelType, node: KernelTermNode) -> Self {
+        Self::from_node_key(NodeKey::new(ty, node))
+    }
+
+    fn from_node_key(key: NodeKey) -> Self {
         static INTERNER: OnceLock<Mutex<Interner>> = OnceLock::new();
-        let key = NodeKey::new(ty, node);
         INTERNER
             .get_or_init(Default::default)
             .lock()
@@ -1501,6 +1529,7 @@ impl KernelTerm {
             KernelTermNode::AlgebraicCall(call) => &call.arguments,
             KernelTermNode::FloatCall(call) => &call.arguments,
             KernelTermNode::IntegerOperation { arguments, .. }
+            | KernelTermNode::MachineWordCall { arguments, .. }
             | KernelTermNode::Call { arguments, .. } => arguments,
             KernelTermNode::MachineBinary { arguments, .. }
             | KernelTermNode::FloatBinary { arguments, .. }
@@ -1592,6 +1621,16 @@ impl KernelTerm {
     /// Called after the existing declaration checker resolves the signature.
     pub(crate) fn checked_call(ty: KernelType, name: String, arguments: Vec<Self>) -> Self {
         Self::intern(ty, KernelTermNode::Call { name, arguments })
+    }
+    pub(in crate::kernel) fn machine_word_call(
+        format: MachineIntegerType,
+        name: String,
+        arguments: Vec<Self>,
+    ) -> Self {
+        Self::intern(
+            KernelType::Program(format.program_type()),
+            KernelTermNode::MachineWordCall { name, arguments },
+        )
     }
     /// Retain an already-native opaque machine operand at a shared parent.
     /// The identity belongs to its explicit typed input, never to an export of
@@ -1689,6 +1728,13 @@ impl KernelTerm {
     pub(in crate::kernel) fn written_machine_operand(
         format: MachineIntegerType,
         value: &OldMachineTerm,
+    ) -> Self {
+        Self::owned_written_machine_operand(format, value.clone())
+    }
+
+    pub(in crate::kernel) fn owned_written_machine_operand(
+        format: MachineIntegerType,
+        value: OldMachineTerm,
     ) -> Self {
         Self::intern(
             KernelType::Program(format.program_type()),

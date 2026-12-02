@@ -2859,13 +2859,13 @@ fn collect_bitvector_integer_variables_seen(
         crate::kernel::unary_machine_term!(value) => {
             collect_bitvector_integer_variables_seen(value, variables, seen)
         }
-        OldMachineTerm::Float32Binary { left, right, .. }
-        | OldMachineTerm::Float64Binary { left, right, .. } => {
-            collect_bitvector_integer_variables_seen(left, variables, seen);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
+        OldMachineTerm::FloatArithmetic(operation) => {
+            for operand in operation.written_operands() {
+                if crate::instrumentation::checked_collection_exhausted() {
+                    return;
+                }
+                collect_bitvector_integer_variables_seen(operand, variables, seen);
             }
-            collect_bitvector_integer_variables_seen(right, variables, seen);
         }
         OldMachineTerm::BoolCast { value, .. } => {
             collect_stored_condition_integer_variables(value, variables);
@@ -3642,9 +3642,12 @@ pub(crate) fn collect_bitvector_variables(
                 }
             }
         }
-        crate::kernel::binary_machine_term!(left, right)
-        | OldMachineTerm::Float32Binary { left, right, .. }
-        | OldMachineTerm::Float64Binary { left, right, .. } => {
+        OldMachineTerm::FloatArithmetic(operation) => {
+            for operand in operation.written_operands() {
+                collect_bitvector_variables(operand, variables);
+            }
+        }
+        crate::kernel::binary_machine_term!(left, right) => {
             collect_bitvector_variables(left, variables);
             collect_bitvector_variables(right, variables);
         }
@@ -3758,9 +3761,15 @@ fn collect_bitvector_capture_variables_seen(
                 collect_pointer_capture_variables(&pointer, variables, integer_seen);
             }
         }
-        crate::kernel::binary_machine_term!(left, right)
-        | OldMachineTerm::Float32Binary { left, right, .. }
-        | OldMachineTerm::Float64Binary { left, right, .. } => {
+        OldMachineTerm::FloatArithmetic(operation) => {
+            for operand in operation.written_operands() {
+                if crate::instrumentation::checked_collection_exhausted() {
+                    return;
+                }
+                collect_bitvector_capture_variables_seen(operand, variables, integer_seen);
+            }
+        }
+        crate::kernel::binary_machine_term!(left, right) => {
             collect_bitvector_capture_variables_seen(left, variables, integer_seen);
             if crate::instrumentation::checked_collection_exhausted() {
                 return;
@@ -4412,7 +4421,20 @@ fn collect_integer_bitvector_capture_variables(
                     shared_machine_conversion_leaves(root, || !checked_collection_checkpoint())
                 {
                     for (_, leaf) in leaves.iter() {
-                        if let KernelTermNode::Match(fold) = leaf.node() {
+                        let operand = MachineOperandView::Shared(leaf);
+                        if let Some((_, integer)) = operand.stored_integer_conversion() {
+                            collect_shared_integer_bitvector_capture_variables(
+                                &integer,
+                                variables,
+                                integer_seen,
+                            );
+                        } else if let Some((_, guard)) = operand.boolean_conversion() {
+                            collect_condition_capture_variables(
+                                guard.variable_collection_view(),
+                                variables,
+                                integer_seen,
+                            );
+                        } else if let KernelTermNode::Match(fold) = leaf.node() {
                             retained_matches::collect_match_variables(
                                 fold,
                                 retained_folds::FoldVariableRead::MachineCapture,
@@ -4805,6 +4827,9 @@ fn collect_machine_operand_scope_summary(
     if operand.literal().is_some() {
         return IntegerScopeSummary::default();
     }
+    if let Some(summary) = conversion_scope_summary(operand, summaries) {
+        return summary;
+    }
     if let Some(leaf) = root.machine_conversion_leaf() {
         return collect_bitvector_scope_summary(leaf, summaries);
     }
@@ -4825,19 +4850,25 @@ fn collect_machine_operand_scope_summary(
             if checked_collection_checkpoint() {
                 return IntegerScopeSummary::default();
             }
-            summary.merge(if let KernelTermNode::Fold(fold) = leaf.node() {
-                collect_fold_scope_summary(fold, summaries)
-            } else if matches!(leaf.node(), KernelTermNode::FloatConvert { .. }) {
-                collect_bitvector_scope_summary(
-                    &KernelTermExport::machine(leaf).expect("float conversion"),
-                    summaries,
-                )
-            } else {
-                collect_bitvector_scope_summary(
-                    leaf.machine_conversion_leaf().expect("conversion leaf"),
-                    summaries,
-                )
-            });
+            summary.merge(
+                if let Some(summary) =
+                    conversion_scope_summary(MachineOperandView::Shared(leaf), summaries)
+                {
+                    summary
+                } else if let KernelTermNode::Fold(fold) = leaf.node() {
+                    collect_fold_scope_summary(fold, summaries)
+                } else if matches!(leaf.node(), KernelTermNode::FloatConvert { .. }) {
+                    collect_bitvector_scope_summary(
+                        &KernelTermExport::machine(leaf).expect("float conversion"),
+                        summaries,
+                    )
+                } else {
+                    collect_bitvector_scope_summary(
+                        leaf.machine_conversion_leaf().expect("conversion leaf"),
+                        summaries,
+                    )
+                },
+            );
         }
     }
     if let Some(reads) = shared_machine_read_leaves(root, || !checked_collection_checkpoint()) {
@@ -4870,6 +4901,20 @@ fn collect_machine_operand_scope_summary(
         }
     }
     summary
+}
+
+fn conversion_scope_summary(
+    operand: MachineOperandView<'_>,
+    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+) -> Option<IntegerScopeSummary> {
+    if let Some((_, value)) = operand.stored_integer_conversion() {
+        return Some(collect_integer_scope_summary_shared(&value, summaries));
+    }
+    let (_, guard) = operand.boolean_conversion()?;
+    Some(collect_condition_scope_summary(
+        guard.variable_collection_view(),
+        summaries,
+    ))
 }
 
 fn collect_fold_scope_summary(
@@ -5015,9 +5060,17 @@ fn collect_bitvector_scope_summary(
             }
             summary
         }
-        crate::kernel::binary_machine_term!(left, right)
-        | OldMachineTerm::Float32Binary { left, right, .. }
-        | OldMachineTerm::Float64Binary { left, right, .. } => {
+        OldMachineTerm::FloatArithmetic(operation) => {
+            let mut summary = IntegerScopeSummary::default();
+            for operand in operation.written_operands() {
+                if crate::instrumentation::checked_collection_exhausted() {
+                    return IntegerScopeSummary::default();
+                }
+                summary.merge(collect_bitvector_scope_summary(operand, summaries));
+            }
+            summary
+        }
+        crate::kernel::binary_machine_term!(left, right) => {
             let mut summary = collect_bitvector_scope_summary(left, summaries);
             if crate::instrumentation::checked_collection_exhausted() {
                 return IntegerScopeSummary::default();
@@ -5668,9 +5721,20 @@ fn collect_bitvector_binder_variables_seen(
                 integer_seen,
             );
         }
-        crate::kernel::binary_machine_term!(left, right)
-        | OldMachineTerm::Float32Binary { left, right, .. }
-        | OldMachineTerm::Float64Binary { left, right, .. } => {
+        OldMachineTerm::FloatArithmetic(operation) => {
+            for operand in operation.written_operands() {
+                if crate::instrumentation::checked_collection_exhausted() {
+                    return;
+                }
+                collect_bitvector_binder_variables_seen(
+                    operand,
+                    integer_variables,
+                    bitvector_variables,
+                    integer_seen,
+                );
+            }
+        }
+        crate::kernel::binary_machine_term!(left, right) => {
             collect_bitvector_binder_variables_seen(
                 left,
                 integer_variables,

@@ -1,51 +1,16 @@
 //! Exact source evidence owned by the service, distinct from closure queries.
 use super::*;
 use crate::kernel::assumptions::equality_graph_term_key;
-use crate::kernel::machine_integer::comparison::{
-    StructuralComparisonView, structural_machine_comparison_view,
-};
 use crate::kernel::{BitvectorEqualityDerivationStep, OldConditionTerm, Proposition};
 use crate::kernel::{
     CompareRelation, MachineIntegerType, MachineOperandView, SharedMachineIntegerTerm,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The two equality-graph keys a true condition records as scalar evidence:
-/// the sides of an `int32` equality, or the element indexes of a true
-/// pointer-offset equality. Context-free, so a fact's evidence edge is the
-/// same in every context that holds it.
-pub(in crate::kernel) fn scalar_evidence_pair(
-    condition: &OldConditionTerm,
-    value: bool,
+/// The four-byte element indexes entailed by a true same-block equation.
+pub(in crate::kernel) fn offset_evidence_pair(
+    (a, b): (&crate::kernel::AddressOffset, &crate::kernel::AddressOffset),
 ) -> Option<(SharedMachineIntegerTerm, SharedMachineIntegerTerm)> {
-    if !value {
-        return None;
-    }
-    if let Some(view) = scalar_word_equality(condition) {
-        let [a, b] = view
-            .operands
-            .each_ref()
-            .map(|operand| evidence_key(operand.operand_view()));
-        Some((a, b))
-    } else {
-        offset_evidence_pair(condition)
-    }
-}
-
-fn scalar_word_equality(condition: &OldConditionTerm) -> Option<StructuralComparisonView<'_>> {
-    let view =
-        structural_machine_comparison_view(crate::kernel::BooleanOperandView::Native(condition))?;
-    (matches!(
-        view.format,
-        MachineIntegerType::Int32 | MachineIntegerType::UInt32
-    ) && view.relation == CompareRelation::Equal)
-        .then_some(view)
-}
-
-fn offset_evidence_pair(
-    condition: &OldConditionTerm,
-) -> Option<(SharedMachineIntegerTerm, SharedMachineIntegerTerm)> {
-    let (a, b) = condition.true_pointer_offset_sides()?;
     crate::kernel::reasoning::shared_element_index_from_offset(a, 4).zip(
         crate::kernel::reasoning::shared_element_index_from_offset(b, 4),
     )
@@ -96,12 +61,9 @@ impl EqualityGraph {
                 }
             }
             Some((evidence_key(a), evidence_key(b)))
-        } else if condition
-            .available_written()
-            .is_some_and(|old| old.true_pointer_offset_sides().is_some())
-        {
+        } else if let Some(offsets) = condition.true_pointer_offset_sides() {
             // Track pointer coordinates even when the offsets have no scalar projection.
-            None
+            offset_evidence_pair(offsets)
         } else {
             return;
         };
@@ -117,17 +79,12 @@ impl EqualityGraph {
             self.admitted.scalar_dependencies =
                 self.admitted.scalar_dependencies.with_value(variable);
         }
-        let (a, b) = {
-            let Some((a, b)) =
-                word_pair.or_else(|| offset_evidence_pair(condition.available_written()?))
-            else {
-                return;
-            };
-            self.admitted
-                .scalar_evidence_keys
-                .insert(condition.clone(), (a.clone(), b.clone()));
-            (a, b)
+        let Some((a, b)) = word_pair else {
+            return;
         };
+        self.admitted
+            .scalar_evidence_keys
+            .insert(condition.clone(), (a.clone(), b.clone()));
         let source = source
             .cloned()
             .unwrap_or_else(|| Proposition::condition_is(condition.clone(), true));
@@ -397,11 +354,11 @@ impl EqualityGraph {
             return true;
         }
         let mut variables = BTreeSet::new();
-        let selector = OldConditionTerm::AddressOffsetEqual(
-            Box::new(offset.clone()),
-            Box::new(AddressOffset::constant(0)),
+        let selector = crate::kernel::StoredConditionTerm::written_offset_equal(
+            offset,
+            &AddressOffset::constant(0),
         );
-        if crate::kernel::reasoning::variable_collection::collect_condition_coordinate_index_variables(&crate::kernel::StoredConditionTerm::from_native_input(selector), &mut variables) { return true; }
+        if crate::kernel::reasoning::variable_collection::collect_condition_coordinate_index_variables(&selector, &mut variables) { return true; }
         variables
             .iter()
             .any(|variable| self.admitted.scalar_dependencies.contains(variable))

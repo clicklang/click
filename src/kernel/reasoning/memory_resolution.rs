@@ -2222,7 +2222,7 @@ fn bitvector_terms_equal_for_memory_resolution_unmemoized(
     // for the load term, then fall through to the variable-form
     // paths if the load view does not decide.
     let canonical_view = |term: &OldMachineTerm| {
-        if let OldMachineTerm::Variable(variable) = term {
+        if let Some(variable) = term.written_variable() {
             return crate::kernel::eval::registered_load_origin_term_for_variable(variable);
         }
         None
@@ -3298,11 +3298,11 @@ pub(in crate::kernel) fn pointers_proven_equal_by_reasoning(
     left == right
         || left.base == right.base
             && assumptions.decide_boolean_operand(
-                OldConditionTerm::address_offset_equal(left.offset.clone(), right.offset.clone())
+                StoredConditionTerm::address_offset_equal(&left.offset, &right.offset)
                     .producer_view(),
             ) == Some(true)
         || assumptions.decide_boolean_operand(
-            OldConditionTerm::address_equal(left.clone(), right.clone()).producer_view(),
+            StoredConditionTerm::address_equal(&left, &right).producer_view(),
         ) == Some(true)
 }
 

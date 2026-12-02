@@ -2841,7 +2841,7 @@ fn integer_carrier_in_bitvector(term: &OldMachineTerm, variable: Variable) -> bo
     if variables.contains(&variable) {
         return true;
     }
-    let OldMachineTerm::Variable(load) = term else {
+    let Some(load) = term.written_variable() else {
         // The shared collector covers known Integer-to-machine payloads.  A
         // composite machine expression can still hide a registered load
         // whose pointer carries an Integer, so retain the scope rather than
@@ -7381,6 +7381,14 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
         SpecExpression::Value(value) => vec![SpecExpressionPath {
             value: if budget.machine_result_production_disabled {
                 value.old_form().clone().into()
+            } else if let Some(root) = value.root() {
+                root.clone().into()
+            } else if let ExecutionValue::Native(native @ crate::kernel::integer_c_value!(word)) =
+                value.value()
+                && let Some(format) = MachineIntegerType::from_program_type(native.program_type())
+                && let Some(root) = KernelTerm::from_written_machine_leaf(format, word)
+            {
+                root.into()
             } else {
                 value
                     .value()
@@ -8822,7 +8830,7 @@ pub(crate) fn refine_object_pointer_argument(
         assumptions,
         |facts, pointer| {
             facts.decide_boolean_operand(
-                OldConditionTerm::address_equal(pointer.clone(), Address::null()).producer_view(),
+                StoredConditionTerm::address_equal(&pointer, &Address::null()).producer_view(),
             ) == Some(true)
         },
     )
@@ -8842,9 +8850,9 @@ pub(crate) fn refine_object_pointer_argument_using_facts(
         memory,
         assumptions,
         |facts, pointer| {
-            facts.exact_written_condition_value(&OldConditionTerm::address_equal(
-                pointer.clone(),
-                Address::null(),
+            facts.exact_written_condition_value(&StoredConditionTerm::address_equal(
+                &pointer,
+                &Address::null(),
             )) == Some(true)
         },
     )

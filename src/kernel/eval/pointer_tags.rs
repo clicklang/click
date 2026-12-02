@@ -217,7 +217,7 @@ impl PureFactContext {
                 return Some(truth);
             }
         } else if let Some(written) = condition.try_old_form() {
-            for stored in [written.clone(), written.flipped()] {
+            for stored in [written.clone(), written.flipped_machine_comparison()] {
                 if let Some(value) = self.condition_facts.get(&stored).copied() {
                     used.cite(Proposition::condition_is(stored, value));
                     return Some(value);

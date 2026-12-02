@@ -6403,12 +6403,16 @@ fn click_float_unary_negation_preserves_bits_and_symbolic_operands() {
             let (value, expected) = if wide {
                 (
                     ProgramValue::Float64(term.clone()),
-                    ProgramValue::Float64(OldMachineTerm::float64_negate(term)),
+                    ProgramValue::Float64(
+                        crate::kernel::KernelFloatType::Float64.evaluated_machine_negate(term),
+                    ),
                 )
             } else {
                 (
                     ProgramValue::Float32(term.clone()),
-                    ProgramValue::Float32(OldMachineTerm::float32_negate(term)),
+                    ProgramValue::Float32(
+                        crate::kernel::KernelFloatType::Float32.evaluated_machine_negate(term),
+                    ),
                 )
             };
             let state = ExecutionState::new().with_local("x", value);
@@ -6503,30 +6507,28 @@ fn common_float_arithmetic_round_trips_existing_operators() {
             KernelFloatType::Float32 => OldMachineTerm::constant(0x80000000),
             KernelFloatType::Float64 => OldMachineTerm::uint64_constant(0x8000000000000000),
         };
-        let mut sources = vec![match format {
-            KernelFloatType::Float32 => OldMachineTerm::float32_negate(variable.clone()),
-            KernelFloatType::Float64 => OldMachineTerm::float64_negate(variable.clone()),
-        }];
-        for operator in [
-            FloatBinaryOperator::Add,
-            FloatBinaryOperator::Subtract,
-            FloatBinaryOperator::Multiply,
-            FloatBinaryOperator::Divide,
+        let literal_root = crate::kernel::KernelTermImport::default().float(format, &literal);
+        let literal_surface =
+            raise_kernel_term(&literal_root, ParameterBinding::default(), &state, &names).unwrap();
+        let bits = diagnostics::describe_contract_expression(&literal_surface);
+        let mut sources = vec![(format.written_negate(&variable), "-x".to_string())];
+        for (operator, symbol) in [
+            (FloatBinaryOperator::Add, "+"),
+            (FloatBinaryOperator::Subtract, "-"),
+            (FloatBinaryOperator::Multiply, "*"),
+            (FloatBinaryOperator::Divide, "/"),
         ] {
-            sources.push(match format {
-                KernelFloatType::Float32 => {
-                    OldMachineTerm::float32_binary(variable.clone(), literal.clone(), operator)
-                }
-                KernelFloatType::Float64 => {
-                    OldMachineTerm::float64_binary(variable.clone(), literal.clone(), operator)
-                }
-            });
+            sources.push((
+                format.written_binary(operator, [&variable, &literal]),
+                format!("(x {symbol} {bits})"),
+            ));
         }
-        for source in sources {
+        for (source, expected) in sources {
             let root = crate::kernel::KernelTermImport::default().float(format, &source);
             let surface =
                 raise_kernel_term(&root, ParameterBinding::default(), &state, &names).unwrap();
             let text = diagnostics::describe_contract_expression(&surface);
+            assert_eq!(text, expected);
             let parsed = parser::parse(&format!(
                 "function probe(x: {spelling}) -> {spelling} {{ {text} }}"
             ))
@@ -6557,6 +6559,40 @@ fn common_float_arithmetic_round_trips_existing_operators() {
                 .unwrap();
             assert_eq!(value, format.value(source), "{text}");
         }
+    }
+}
+
+#[test]
+fn pure_machine_layout_calls_raise_to_the_written_query() {
+    let _session = crate::kernel::VerificationSession::enter();
+    for (producer, source) in [
+        ("sizeof<T>", "sizeof(T)"),
+        ("alignof<T>", "alignof(T)"),
+        ("offsetof<L, field>", "offsetof(L, field)"),
+    ] {
+        let word = OldMachineTerm::PureFunctionApplication {
+            name: producer.into(),
+            arguments: vec![],
+        };
+        let root =
+            crate::kernel::KernelTermImport::default().machine(MachineIntegerType::UInt64, &word);
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        let raised = raise_kernel_term(
+            &root,
+            ParameterBinding::default(),
+            &ExecutionState::new(),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
+        assert_eq!(diagnostics::describe_contract_expression(&raised), source);
+        assert_eq!(
+            raised,
+            SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt64(word)))
+        );
     }
 }
 

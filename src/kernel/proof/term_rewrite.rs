@@ -78,10 +78,8 @@ fn collect_machine_operand_carriers(
     if let Some(leaves) = shared_machine_conversion_leaves(root, || variables.visit()) {
         for (_, leaf) in leaves.iter() {
             match leaf.node() {
-                KernelTermNode::IntegerToMachine { operand, .. }
-                    if operand.is_mathematical_integer() =>
-                {
-                    collect_mathematical_integer_carriers(operand, variables);
+                KernelTermNode::IntegerToMachine { .. } => {
+                    collect_integer_conversion_carriers(leaf, variables);
                 }
                 KernelTermNode::IntegerAddress { address, .. } => {
                     collect_shared_address_carriers(address, variables);
@@ -303,36 +301,6 @@ pub(super) fn is_simple_int32_match(value: &OldMachineTerm) -> bool {
     })
 }
 
-fn program_value_variable(value: &ProgramValue) -> Option<Variable> {
-    match value {
-        ProgramValue::PointerInteger(record) => program_value_variable(&record.numeric),
-        ProgramValue::Int8(OldMachineTerm::Variable(variable)) => Some(*variable),
-        // A `Bool` binder (Stage 5), carried as its cast.
-        ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. }) => {
-            value.operand_view().variable().copied()
-        }
-        ProgramValue::Bool(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int16(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt8(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt16(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int32(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt32(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int64(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt64(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int128(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt128(OldMachineTerm::Variable(variable))
-        | ProgramValue::Float32(OldMachineTerm::Variable(variable))
-        | ProgramValue::Float64(OldMachineTerm::Variable(variable)) => Some(*variable),
-        ProgramValue::Pointer(pointer) => match &pointer.base {
-            AddressBase::Symbolic(variable) | AddressBase::FunctionSymbolic(variable) => {
-                Some(*variable)
-            }
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
 fn typed_program_replacement(value: &ProgramValue) -> Option<TypedProgramValueReplacement> {
     match value {
         ProgramValue::PointerInteger(record) => typed_program_replacement(&record.numeric),
@@ -360,19 +328,7 @@ fn typed_program_replacement(value: &ProgramValue) -> Option<TypedProgramValueRe
 }
 
 pub(super) fn binding_variable(value: &AlgebraicValue) -> Option<(BindingCarrier, Variable)> {
-    match value {
-        AlgebraicValue::Program(value) => {
-            program_value_variable(value).map(|variable| (BindingCarrier::Program, variable))
-        }
-        AlgebraicValue::Integer(IntegerTerm::Variable(variable)) => {
-            Some((BindingCarrier::Integer, *variable))
-        }
-        AlgebraicValue::Algebraic(AlgebraicTerm {
-            node: AlgebraicTermNode::Variable(variable),
-            ..
-        }) => Some((BindingCarrier::Algebraic, *variable)),
-        _ => None,
-    }
+    typed_declaration_variable(value)
 }
 
 /// Read an already typed declaration without a constructor field to replace.
@@ -531,62 +487,92 @@ fn program_value_declaration_variable(value: &ProgramValue) -> Option<Variable> 
     }
 }
 
+fn replace_program_declaration_variable(value: &mut ProgramValue, variable: Variable) {
+    match value {
+        ProgramValue::PointerInteger(record) => {
+            replace_program_declaration_variable(&mut record.numeric, variable);
+        }
+        ProgramValue::Int8(term) if matches!(term, OldMachineTerm::Variable(_)) => {
+            *term = OldMachineTerm::Variable(variable);
+        }
+        ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. }) => {
+            if value.operand_view().variable().is_some() {
+                *value = StoredConditionTerm::variable(variable);
+            } else if let Some([guard, _, _]) = value.producer_view().conditional()
+                && let Some((format, relation, [_, zero])) = guard.comparison()
+                && let Some(zero) = zero.literal()
+            {
+                // A C bool declaration can spell its variable as w != 0.
+                // Keep the comparison format and the cast destination.
+                *value = StoredConditionTerm::machine_compare(
+                    format,
+                    relation,
+                    OldMachineTerm::Variable(variable),
+                    zero,
+                )
+                .negated();
+            }
+        }
+        ProgramValue::Bool(term)
+        | ProgramValue::Int16(term)
+        | ProgramValue::UInt8(term)
+        | ProgramValue::UInt16(term)
+        | ProgramValue::Int32(term)
+        | ProgramValue::UInt32(term)
+        | ProgramValue::Int64(term)
+        | ProgramValue::UInt64(term)
+        | ProgramValue::Int128(term)
+        | ProgramValue::UInt128(term)
+        | ProgramValue::Float32(term)
+        | ProgramValue::Float64(term)
+            if matches!(term, OldMachineTerm::Variable(_)) =>
+        {
+            *term = OldMachineTerm::Variable(variable);
+        }
+        ProgramValue::Pointer(pointer)
+            if matches!(
+                &pointer.base,
+                AddressBase::Symbolic(_) | AddressBase::FunctionSymbolic(_)
+            ) =>
+        {
+            // Rename the binder's block wherever the value names it: in
+            // its address and in its bounds' start.
+            let old = pointer.base.clone();
+            let new = match old {
+                AddressBase::FunctionSymbolic(_) => AddressBase::FunctionSymbolic(variable),
+                _ => AddressBase::Symbolic(variable),
+            };
+            // A pointer binder names a block; an element count is not
+            // an address and keeps its own binders.
+            *pointer = pointer.map_pointers(
+                |address| {
+                    let mut renamed = address.clone();
+                    if renamed.base == old {
+                        renamed.set_base(new.clone());
+                    }
+                    renamed
+                },
+                OldMachineTerm::clone,
+            );
+        }
+        _ => {}
+    }
+}
+
 fn replace_binding_variable(
     value: &mut AlgebraicValue,
     carrier: BindingCarrier,
     variable: Variable,
 ) {
     match (carrier, value) {
-        (BindingCarrier::Program, AlgebraicValue::Program(value)) => match value {
-            ProgramValue::Int8(term) if matches!(term, OldMachineTerm::Variable(_)) => {
-                *term = OldMachineTerm::Variable(variable);
-            }
-            ProgramValue::Bool(term)
-            | ProgramValue::Int16(term)
-            | ProgramValue::UInt8(term)
-            | ProgramValue::UInt16(term)
-            | ProgramValue::Int32(term)
-            | ProgramValue::UInt32(term)
-            | ProgramValue::Int64(term)
-            | ProgramValue::UInt64(term)
-            | ProgramValue::Int128(term)
-            | ProgramValue::UInt128(term)
-            | ProgramValue::Float32(term)
-            | ProgramValue::Float64(term)
-                if matches!(term, OldMachineTerm::Variable(_)) =>
-            {
-                *term = OldMachineTerm::Variable(variable);
-            }
-            ProgramValue::Pointer(pointer)
-                if matches!(
-                    &pointer.base,
-                    AddressBase::Symbolic(_) | AddressBase::FunctionSymbolic(_)
-                ) =>
-            {
-                // Rename the binder's block wherever the value names it: in
-                // its address and in its bounds' start.
-                let old = pointer.base.clone();
-                let new = match old {
-                    AddressBase::FunctionSymbolic(_) => AddressBase::FunctionSymbolic(variable),
-                    _ => AddressBase::Symbolic(variable),
-                };
-                // A pointer binder names a block; an element count is not
-                // an address and keeps its own binders.
-                *pointer = pointer.map_pointers(
-                    |address| {
-                        let mut renamed = address.clone();
-                        if renamed.base == old {
-                            renamed.set_base(new.clone());
-                        }
-                        renamed
-                    },
-                    OldMachineTerm::clone,
-                );
-            }
-            _ => {}
-        },
+        (BindingCarrier::Program, AlgebraicValue::Program(value)) => {
+            replace_program_declaration_variable(value, variable);
+        }
         (BindingCarrier::Integer, AlgebraicValue::Integer(term)) => {
             *term = IntegerTerm::Variable(variable);
+        }
+        (BindingCarrier::Algebraic, AlgebraicValue::Program(ProgramValue::Parameter(term))) => {
+            term.node = AlgebraicTermNode::Variable(variable);
         }
         (BindingCarrier::Algebraic, AlgebraicValue::Algebraic(term)) => {
             if matches!(&term.node, AlgebraicTermNode::Variable(_)) {
@@ -807,8 +793,22 @@ fn collect_numeric_program_carriers(root: &KernelTerm, variables: &mut CarrierVa
     }
 }
 
+fn stored_machine_call_or_match(value: &ExecutionValue) -> Option<&KernelTerm> {
+    value.shared().filter(|root| {
+        root.is_shared_machine_operand()
+            && matches!(
+                root.node(),
+                KernelTermNode::Match(_) | KernelTermNode::MachineWordCall { .. }
+            )
+    })
+}
+
 fn collect_stored_program_carriers(value: &StoredProgramValue, variables: &mut CarrierVariables) {
-    if let Some(root) = stored_numeric_root(value.value()) {
+    if let Some(root) = stored_machine_call_or_match(value.value()) {
+        if variables.visit() {
+            collect_machine_operand_carriers(MachineOperandView::Shared(root), variables);
+        }
+    } else if let Some(root) = stored_numeric_root(value.value()) {
         collect_numeric_program_carriers(root, variables);
     } else {
         collect_program_value_carriers(value.old_form(), variables);
@@ -816,7 +816,9 @@ fn collect_stored_program_carriers(value: &StoredProgramValue, variables: &mut C
 }
 
 fn collect_stored_machine_carriers(value: &StoredMachineTerm, variables: &mut CarrierVariables) {
-    if let Some(root) = stored_numeric_root(value.value()) {
+    if let Some(root) = stored_machine_call_or_match(value.value()) {
+        collect_machine_operand_carriers(MachineOperandView::Shared(root), variables);
+    } else if let Some(root) = stored_numeric_root(value.value()) {
         collect_numeric_carriers(std::slice::from_ref(root), variables);
     } else {
         // Other stored roots retain their producer's reading. In particular a
@@ -887,16 +889,8 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
             KernelTermNode::BoolCast { operand, .. } => {
                 collect_condition_view_carriers(BooleanOperandView::Shared(operand), variables);
             }
-            KernelTermNode::IntegerToMachine { operand, .. } => {
-                let written =
-                    crate::kernel::machine_integer::comparison::written_integer_operand_root(
-                        operand,
-                    );
-                collect_integer_shared_carriers(
-                    &SharedIntegerTerm::from_root(written.clone()),
-                    variables,
-                    &mut BTreeSet::new(),
-                );
+            KernelTermNode::IntegerToMachine { .. } => {
+                collect_integer_conversion_carriers(term, variables);
             }
             KernelTermNode::FloatLiteral { .. }
             | KernelTermNode::MachineLiteral(_)
@@ -969,6 +963,13 @@ fn collect_mathematical_integer_carriers(root: &KernelTerm, variables: &mut Carr
             _ => unreachable!("mathematical Integer operand"),
         }
     }
+}
+
+fn collect_integer_conversion_carriers(root: &KernelTerm, variables: &mut CarrierVariables) {
+    let (_, integer) = MachineOperandView::Shared(root)
+        .stored_integer_conversion()
+        .expect("Integer conversion");
+    collect_integer_shared_carriers(&integer, variables, &mut BTreeSet::new());
 }
 
 fn collect_integer_shared_carriers(
@@ -1578,13 +1579,13 @@ fn collect_bitvector_carriers(term: &OldMachineTerm, variables: &mut CarrierVari
         OldMachineTerm::IntegerToMachine { value, .. } => {
             collect_integer_shared_carriers(value, variables, &mut BTreeSet::new());
         }
-        OldMachineTerm::Float32Binary { left, right, .. }
-        | OldMachineTerm::Float64Binary { left, right, .. } => {
-            collect_bitvector_carriers(left, variables);
-            if variables.exhausted() {
-                return;
+        OldMachineTerm::FloatArithmetic(operation) => {
+            for operand in operation.written_operands() {
+                if variables.exhausted() {
+                    return;
+                }
+                collect_bitvector_carriers(operand, variables);
             }
-            collect_bitvector_carriers(right, variables);
         }
     }
 }
@@ -2308,7 +2309,7 @@ fn bounded_uint64_indices(
                 _ => return None,
             };
             (limit <= i32::MAX as u64).then(|| {
-                if let OldMachineTerm::Variable(variable) = lower {
+                if let Some(variable) = lower.written_variable() {
                     BoundedIndexKey::Variable(*variable)
                 } else {
                     BoundedIndexKey::Term(SharedMachineIntegerTerm::index(
@@ -2720,10 +2721,10 @@ impl<'a> TermRewrite<'a> {
                     ),
                     (value, dependencies),
                 );
-            } else if let OldMachineTerm::Variable(variable) = source {
+            } else if let Some(variable) = source.written_variable() {
                 // Registered names use the exact read table, including its
                 // lexical address dependencies, just like structural reads.
-                named.insert(variable, TypedProgramValueReplacement::Bitvector(value));
+                named.insert(*variable, TypedProgramValueReplacement::Bitvector(value));
             }
         }
         if named.is_empty() && reads.is_empty() && algebraic_reads.is_empty() {
@@ -4474,6 +4475,28 @@ impl<'a> TermRewrite<'a> {
         self.visit();
         if self.checked_work_exhausted() {
             return exhausted_term(term);
+        }
+        let stored = match term {
+            Term::Bitvector32(value) => stored_machine_call_or_match(value.value()),
+            Term::ProgramValue(value) => stored_machine_call_or_match(value.value()),
+            _ => None,
+        };
+        if let Some(root) = stored {
+            let Some(result) = self.shared_machine_operand(root) else {
+                if self.refusal_status().is_none() {
+                    self.unsupported_integer_scope = true;
+                }
+                return exhausted_term(term);
+            };
+            if self.checked_work_exhausted() {
+                return exhausted_term(term);
+            }
+            let result = StoredMachineTerm::from_root(result).expect("rewritten machine result");
+            return match term {
+                Term::Bitvector32(_) => Term::Bitvector32(result),
+                Term::ProgramValue(_) => Term::ProgramValue(result.into_value().into()),
+                _ => unreachable!("stored machine result"),
+            };
         }
         let result = match term {
             Term::Algebraic(v) => Term::Algebraic(self.algebraic(v.old_form()).into()),
@@ -6662,12 +6685,12 @@ impl<'a> TermRewrite<'a> {
             return self.cited_machine_comparison_value(*format, *relation, [left, right]);
         }
         self.conditions
-            .and_then(|conditions| {
-                conditions
-                    .get(condition)
-                    .or_else(|| conditions.get(&condition.flipped()))
-                    .copied()
-            })
+            .and_then(
+                |facts| match WrittenPointerEquality::from_condition(condition) {
+                    Some(pair) => pair.cited_value(facts),
+                    None => facts.get(condition).copied(),
+                },
+            )
             .or_else(|| {
                 let graph = self.cited_conditions?;
                 [true, false]
@@ -6791,10 +6814,15 @@ impl<'a> TermRewrite<'a> {
             .copied()
             .or_else(|| {
                 let facts = self.conditions.filter(|facts| !facts.is_empty())?;
+                if let Some(value) =
+                    field.with_written_pointer_equality(|pair| pair.cited_value(facts))
+                {
+                    return value;
+                }
                 let written = field.try_old_form()?;
                 facts
                     .get(written)
-                    .or_else(|| facts.get(&written.flipped()))
+                    .or_else(|| facts.get(&written.flipped_machine_comparison()))
                     .copied()
             })
             .or_else(|| {
@@ -6992,7 +7020,7 @@ impl<'a> TermRewrite<'a> {
                 return None;
             }
             Some(if !operand_changed && &mapped == written {
-                operand.predicate_operand()
+                operand.retained_operand()
             } else {
                 import.float(operand.format(), &mapped)
             })
@@ -7063,35 +7091,25 @@ impl<'a> TermRewrite<'a> {
             self.changed = true;
             return to.stored_field();
         }
-        let result = match v {
-            OldConditionTerm::PointerEqual(a, b) => {
-                let [left, right] = self.rewrite_pointer_operands((**a).clone(), (**b).clone());
-                if renaming() {
-                    return if self.checked_work_exhausted() {
-                        StoredConditionTerm::constant(false)
-                    } else {
-                        WrittenPointerEquality::Pointer([&left, &right]).stored()
-                    };
-                }
-                return self.finish_condition(OldConditionTerm::pointer_equal(left, right));
-            }
+        match v {
+            OldConditionTerm::PointerEqual(a, b) => self.rewrite_written_pointer_comparison(a, b),
             OldConditionTerm::AddressEqual(a, b) => {
-                OldConditionTerm::AddressEqual(Box::new(self.pointer(a)), Box::new(self.pointer(b)))
+                let pair =
+                    WrittenPointerEquality::Address([&self.pointer(a), &self.pointer(b)]).stored();
+                self.finish_condition(pair)
             }
-            OldConditionTerm::AddressOffsetEqual(a, b) => OldConditionTerm::AddressOffsetEqual(
-                Box::new(self.offset(a)),
-                Box::new(self.offset(b)),
-            ),
+            OldConditionTerm::AddressOffsetEqual(a, b) => {
+                let pair =
+                    StoredConditionTerm::written_offset_equal(&self.offset(a), &self.offset(b));
+                self.finish_condition(pair)
+            }
             OldConditionTerm::Compare {
                 format,
                 relation,
                 left,
                 right,
-            } => {
-                return self.rewrite_machine_comparison(*format, *relation, [left, right]);
-            }
-        };
-        self.finish_condition(StoredConditionTerm::from_native_input(result))
+            } => self.rewrite_machine_comparison(*format, *relation, [left, right]),
+        }
     }
 
     fn rewrite_machine_comparison(
@@ -7147,6 +7165,34 @@ impl<'a> TermRewrite<'a> {
         ))
     }
 
+    pub(in crate::kernel) fn substitute_written_pointer_comparison(
+        &mut self,
+        a: &Pointer,
+        b: &Pointer,
+    ) -> StoredConditionTerm {
+        let source = WrittenPointerEquality::Pointer([a, b]).stored();
+        if !self.begin_stored_condition_visit(&source) {
+            return StoredConditionTerm::constant(false);
+        }
+        self.rewrite_written_pointer_comparison(a, b)
+    }
+
+    fn rewrite_written_pointer_comparison(
+        &mut self,
+        a: &Pointer,
+        b: &Pointer,
+    ) -> StoredConditionTerm {
+        let [left, right] = self.rewrite_pointer_operands(a.clone(), b.clone());
+        if renaming() {
+            return if self.checked_work_exhausted() {
+                StoredConditionTerm::constant(false)
+            } else {
+                WrittenPointerEquality::Pointer([&left, &right]).stored()
+            };
+        }
+        self.finish_condition(StoredConditionTerm::reduced_pointer_equal(&left, &right))
+    }
+
     fn reduced_pointer_comparison(&mut self, left: Pointer, right: Pointer) -> KernelTerm {
         match left.equality_kind(&right) {
             PointerEqualityKind::IntegerAddress => {
@@ -7162,11 +7208,9 @@ impl<'a> TermRewrite<'a> {
                 right.address().shared().clone(),
             ]),
             PointerEqualityKind::Complete => {
-                if self.pointer_association_proven(left.equality_offset_sides(&right))
-                    || self.equality_graph.is_some_and(|graph| {
-                        self.graph_proves_pointer_equality(graph, &left, &right)
-                    })
-                {
+                if self.written_pointer_equality_proven(WrittenPointerEquality::Pointer([
+                    &left, &right,
+                ])) {
                     KernelTerm::boolean_literal(true)
                 } else {
                     KernelTerm::pointer_equal_raw([left.into_shared(), right.into_shared()])
@@ -7183,20 +7227,13 @@ impl<'a> TermRewrite<'a> {
                 let [a, b] = arguments
                     .each_ref()
                     .map(|address| address.written().expect("rewritten address"));
-                self.pointer_association_proven(
-                    (a.base == b.base).then_some((&a.offset, &b.offset)),
-                ) || self
-                    .equality_graph
-                    .is_some_and(|graph| graph.are_equal(a, b))
+                self.written_pointer_equality_proven(WrittenPointerEquality::Address([a, b]))
             }
             KernelTermNode::AddressOffsetEqual { arguments } => {
                 let [a, b] = arguments
                     .each_ref()
                     .map(|offset| AddressOffset::try_from_ref(offset).expect("rewritten offset"));
-                self.pointer_association_proven(Some((a, b)))
-                    || self
-                        .equality_graph
-                        .is_some_and(|graph| graph.are_offsets_equal(a, b))
+                self.written_pointer_equality_proven(WrittenPointerEquality::Offset([a, b]))
             }
             KernelTermNode::BoolCompare {
                 format: MachineIntegerType::Int64,
@@ -7226,6 +7263,30 @@ impl<'a> TermRewrite<'a> {
             StoredConditionTerm::from_root(root).expect("pointer equality"),
             truth,
         )
+    }
+
+    fn written_pointer_equality_proven(&mut self, pair: WrittenPointerEquality<'_>) -> bool {
+        match pair {
+            WrittenPointerEquality::Address([a, b]) => {
+                self.pointer_association_proven(
+                    (a.base == b.base).then_some((&a.offset, &b.offset)),
+                ) || self
+                    .equality_graph
+                    .is_some_and(|graph| graph.are_equal(a, b))
+            }
+            WrittenPointerEquality::Offset([a, b]) => {
+                self.pointer_association_proven(Some((a, b)))
+                    || self
+                        .equality_graph
+                        .is_some_and(|graph| graph.are_offsets_equal(a, b))
+            }
+            WrittenPointerEquality::Pointer([a, b]) => {
+                self.pointer_association_proven(a.equality_offset_sides(b))
+                    || self
+                        .equality_graph
+                        .is_some_and(|graph| self.graph_proves_pointer_equality(graph, a, b))
+            }
+        }
     }
 
     fn graph_proves_pointer_equality(
@@ -7422,32 +7483,21 @@ impl<'a> TermRewrite<'a> {
                 field
             };
         }
-        let Some(result) = field.try_old_form() else {
+        if let Some(proved) =
+            field.with_written_pointer_equality(|pair| self.written_pointer_equality_proven(pair))
+        {
             return if self.checked_work_exhausted() {
                 StoredConditionTerm::constant(false)
+            } else if proved {
+                StoredConditionTerm::constant(true)
             } else {
                 field
             };
-        };
-        if self.pointer_association_proven(result.pointer_offset_sides()) {
-            return StoredConditionTerm::constant(true);
         }
-        if self.proves_arithmetic_guards(field.producer_view()) {
-            return StoredConditionTerm::constant(true);
-        }
-        if self.checked_work_exhausted() {
-            StoredConditionTerm::constant(false)
-        } else if self.equality_graph.is_some_and(|graph| match result {
-            OldConditionTerm::PointerEqual(left, right) => {
-                self.graph_proves_pointer_equality(graph, left, right)
-            }
-            OldConditionTerm::AddressEqual(left, right) => graph.are_equal(left, right),
-            OldConditionTerm::AddressOffsetEqual(left, right) => {
-                graph.are_offsets_equal(left, right)
-            }
-            _ => false,
-        }) {
+        if self.proves_arithmetic_guards(view) {
             StoredConditionTerm::constant(true)
+        } else if self.checked_work_exhausted() {
+            StoredConditionTerm::constant(false)
         } else {
             field
         }
@@ -7660,6 +7710,19 @@ impl<'a> TermRewrite<'a> {
             }
             let view = MachineOperandView::Old(native);
             match shared.node() {
+                KernelTermNode::MachineWordCall { name, arguments } => {
+                    let OldMachineTerm::PureFunctionApplication {
+                        name: other,
+                        arguments: words,
+                    } = native
+                    else {
+                        return false;
+                    };
+                    if name != other || words.len() != arguments.len() {
+                        return false;
+                    }
+                    pending.extend(words.iter().zip(arguments));
+                }
                 KernelTermNode::ThreadHandle(id) => {
                     if view.thread_handle() != Some(*id) {
                         return false;
@@ -7796,14 +7859,9 @@ impl<'a> TermRewrite<'a> {
                     pending.push((value, operand));
                 }
                 KernelTermNode::IntegerToMachine { .. } => {
-                    let identity = |operand: MachineOperandView<'_>| {
-                        let (destination, integer) = operand.integer_conversion()?;
-                        Some((
-                            destination,
-                            SharedIntegerTerm::from_root(integer.clone()).id(),
-                        ))
-                    };
-                    if identity(view) != identity(MachineOperandView::Shared(shared)) {
+                    if view.stored_integer_conversion()
+                        != MachineOperandView::Shared(shared).stored_integer_conversion()
+                    {
                         return false;
                     }
                 }
@@ -7849,12 +7907,12 @@ impl<'a> TermRewrite<'a> {
         if self.checked_work_exhausted() {
             return OldMachineTerm::constant(0);
         }
-        if let OldMachineTerm::Variable(variable) = v
+        if let Some(variable) = v.written_variable()
             && let Some(mapped) = self.scope.program_values.get(variable)
         {
             return OldMachineTerm::Variable(*mapped);
         }
-        if let OldMachineTerm::Variable(variable) = v
+        if let Some(variable) = v.written_variable()
             && let Some(replacements) = &self.typed_variables
             && let Some(TypedProgramValueReplacement::Bitvector(replacement)) =
                 replacements.program_values.get(variable)
@@ -7866,7 +7924,7 @@ impl<'a> TermRewrite<'a> {
         // (`design/rust-slice-values.md`, step 2b-iii-b): a renamed binder's
         // count is the new binder's count, and a binder replaced by a slice
         // value has that value's count. One lookup of the counted slice.
-        if let OldMachineTerm::Variable(variable) = v
+        if let Some(variable) = v.written_variable()
             && let Some(slice) = variable.counted_slice()
         {
             if let Some(mapped) = self.scope.program_values.get(&slice) {
@@ -7910,7 +7968,7 @@ impl<'a> TermRewrite<'a> {
             };
         }
         if self.resolve_registered_loads
-            && let OldMachineTerm::Variable(variable) = v
+            && let Some(variable) = v.written_variable()
             && crate::kernel::is_load_variable(variable)
         {
             // Keep the load's state exact and rewrite only its selected
@@ -11022,6 +11080,47 @@ mod tests {
             body.as_ref(),
             IntegerTerm::Variable(variable) if *variable == capture_accumulator
         ));
+    }
+
+    #[test]
+    fn freshening_preserves_wrapped_bool_and_type_parameter_declarations() {
+        let _session = VerificationSession::enter();
+        let declarations = |variable| {
+            let word = OldMachineTerm::Variable(variable);
+            let format = MachineIntegerType::Int32;
+            let parameter = TypeParameterName::intern("MatchPayload");
+            let c_bool = StoredConditionTerm::machine_compare(
+                format,
+                CompareRelation::Equal,
+                word,
+                OldMachineTerm::constant(0),
+            )
+            .negated();
+            [
+                AlgebraicValue::Program(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
+                    MachineIntegerType::UInt8,
+                    StoredConditionTerm::variable(variable),
+                ))),
+                AlgebraicValue::Program(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
+                    MachineIntegerType::UInt8,
+                    c_bool,
+                ))),
+                AlgebraicValue::Program(ProgramValue::Parameter(Box::new(AlgebraicTerm {
+                    algebraic_type: parameter.algebraic_type(),
+                    node: AlgebraicTermNode::Variable(variable),
+                }))),
+            ]
+        };
+        let original = Variable(990321);
+        let fresh = Variable(990322);
+        for (mut declaration, expected) in
+            declarations(original).into_iter().zip(declarations(fresh))
+        {
+            let (carrier, bound) = binding_variable(&declaration).expect("typed declaration");
+            assert_eq!(bound, original);
+            replace_binding_variable(&mut declaration, carrier, fresh);
+            assert_eq!(declaration, expected);
+        }
     }
 
     #[test]

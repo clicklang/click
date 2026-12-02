@@ -90,7 +90,10 @@ fn unused_shared_binding_keeps_its_shift_domain() {
         let exports = KernelTermExport::machine_export_count();
         let unused = evaluate(scope, &bind("ignored", value, word(0)));
         assert_eq!(unused.obligations, evaluated.obligations);
-        assert_eq!(unused.value, word_value(0));
+        assert_eq!(
+            unused.value.shared(),
+            Some(&KernelTerm::machine_word(MachineIntegerType::UInt64, 0))
+        );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }

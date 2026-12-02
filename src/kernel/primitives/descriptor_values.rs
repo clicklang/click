@@ -581,17 +581,6 @@ fn written_machine_comparison(
     ))
 }
 
-impl FloatCondition {
-    fn has_only_literals_and_variables(&self) -> bool {
-        match self {
-            Self::Comparison { left, right, .. } => {
-                is_literal_or_variable(left) && is_literal_or_variable(right)
-            }
-            Self::Classification { value, .. } => is_literal_or_variable(value),
-        }
-    }
-}
-
 fn is_written_scalar_atom(word: &OldMachineTerm) -> bool {
     match word {
         OldMachineTerm::Variable(_) => true,
@@ -1064,6 +1053,25 @@ impl StoredConditionTerm {
         }
     }
 
+    pub(crate) fn is_pointer_equality(&self) -> bool {
+        self.pointer_equality().is_some()
+            || self
+                .operand_view()
+                .native_leaf()
+                .and_then(WrittenPointerEquality::from_condition)
+                .is_some()
+    }
+
+    pub(in crate::kernel) fn with_written_pointer_equality<R>(
+        &self,
+        read: impl FnOnce(WrittenPointerEquality<'_>) -> R,
+    ) -> Option<R> {
+        if let Some(pair) = self.pointer_equality() {
+            return Some(pair.with_written(read));
+        }
+        WrittenPointerEquality::from_condition(self.operand_view().native_leaf()?).map(read)
+    }
+
     pub(crate) fn mirrored_pointer_equality(&self) -> Option<Self> {
         if let Some(pair) = self.pointer_equality() {
             return Some(pair.mirrored());
@@ -1125,6 +1133,10 @@ impl StoredConditionTerm {
                 ),
         };
         Self(StoredCondition::Shared(root))
+    }
+
+    pub(crate) fn written_offset_equal(left: &AddressOffset, right: &AddressOffset) -> Self {
+        WrittenPointerEquality::Offset([left, right]).stored()
     }
 
     /// Keep both address operands as evidence, including reflexive equalities.
@@ -2166,7 +2178,8 @@ mod protocol_value_tests {
         assert!(!right.root().unwrap().has_cached_native_argument());
 
         let floats = [0x3f800000, 0x40000000].map(|bits| {
-            OldMachineTerm::Float32Negate(Box::new(OldMachineTerm::uint32_constant(bits)))
+            crate::kernel::KernelFloatType::Float32
+                .written_negate(&OldMachineTerm::uint32_constant(bits))
         });
         let [left, right] = floats.each_ref().map(|term| {
             let root = KernelTermImport::default().float(KernelFloatType::Float32, term);

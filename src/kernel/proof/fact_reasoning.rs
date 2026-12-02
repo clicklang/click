@@ -989,7 +989,7 @@ pub(crate) fn order_claim_forms(proposition: &Proposition) -> Vec<Proposition> {
     let root = KernelTerm::float_compare(
         left.format(),
         mirrored_float_operator(operator),
-        [right.predicate_operand(), left.predicate_operand()],
+        [right.retained_operand(), left.retained_operand()],
     )
     .expect("mirroring preserves the float operand types");
     let mirrored = StoredConditionTerm::from_root(root).expect("float predicate is Boolean");
@@ -4086,15 +4086,9 @@ fn separations_equal_modulo_proven_states(
                 && right.int32_bounds().is_some()
                 && left.element_width() == right.element_width()
                 && left.base().base == right.base().base
-                && assumptions.conditions_equal_modulo_proven_states(
-                    &OldConditionTerm::AddressOffsetEqual(
-                        Box::new(expand_offset_load_variables_shallow(&left.base().offset)),
-                        Box::new(AddressOffset::constant(0)),
-                    ),
-                    &OldConditionTerm::AddressOffsetEqual(
-                        Box::new(expand_offset_load_variables_shallow(&right.base().offset)),
-                        Box::new(AddressOffset::constant(0)),
-                    ),
+                && assumptions.offsets_equal_modulo_proven_states(
+                    &expand_offset_load_variables_shallow(&left.base().offset),
+                    &expand_offset_load_variables_shallow(&right.base().offset),
                 )
                 && assumptions.stored_conditions_equal_modulo_proven_states(
                     &endpoint(left.start()),

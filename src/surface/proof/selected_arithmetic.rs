@@ -277,18 +277,11 @@ fn is_rewrite_equality(kernel: &Proposition) -> bool {
                     | MachineIntegerType::Int64
             );
     }
-    matches!(
-        kernel.old_condition(),
-        Some((
-            OldConditionTerm::AddressEqual(..)
-                | OldConditionTerm::PointerEqual(..)
-                | OldConditionTerm::AddressOffsetEqual(..),
-            true
-        ))
-    ) || matches!(
-        kernel,
-        Proposition::Equal(Term::Algebraic(_), Term::Algebraic(_))
-    )
+    matches!(kernel, Proposition::ConditionIs(field, true) if field.is_pointer_equality())
+        || matches!(
+            kernel,
+            Proposition::Equal(Term::Algebraic(_), Term::Algebraic(_))
+        )
 }
 
 /// An equality in both directions, each with its kernel form.

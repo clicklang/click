@@ -253,15 +253,6 @@ impl FloatOperandView<'_> {
         }
     }
 
-    pub(in crate::kernel) fn predicate_operand(self) -> KernelTerm {
-        match self {
-            Self::Native(format, term) => {
-                KernelTermImport::for_exact_field_inputs().float(format, term)
-            }
-            Self::Shared(root) => root.clone(),
-        }
-    }
-
     pub(crate) fn evaluated_classification(
         self,
         classification: FloatClassification,
@@ -283,7 +274,7 @@ impl FloatOperandView<'_> {
         if let Some(bits) = bits {
             return KernelTerm::boolean_literal(format.classify_bits(bits, classification));
         }
-        KernelTerm::float_classify(format, classification, self.predicate_operand())
+        KernelTerm::float_classify(format, classification, self.retained_operand())
             .expect("float classification operand")
     }
 
@@ -306,7 +297,7 @@ impl FloatOperandView<'_> {
         KernelTerm::float_compare(
             format,
             operator,
-            [self.predicate_operand(), right.predicate_operand()],
+            [self.retained_operand(), right.retained_operand()],
         )
         .ok()
     }
@@ -407,9 +398,9 @@ impl<'a> FloatCondition<FloatOperandView<'a>> {
                 let written = operand.written_operand()?;
                 let mapped = map(written);
                 Some(if &mapped == written {
-                    operand.predicate_operand()
+                    operand.retained_operand()
                 } else {
-                    FloatOperandView::Native(operand.format(), &mapped).predicate_operand()
+                    FloatOperandView::Native(operand.format(), &mapped).retained_operand()
                 })
             })
             .expect("rewriting preserves both float operand types");

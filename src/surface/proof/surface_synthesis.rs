@@ -1138,11 +1138,11 @@ fn bitvector_term_exceeds_depth_limit_from(root: &OldMachineTerm, depth: usize) 
                 pending.push((left, depth + 1));
                 pending.push((right, depth + 1));
             }
-            OldMachineTerm::Float32Binary { left, right, .. }
-            | OldMachineTerm::Float64Binary { left, right, .. } => {
-                pending.push((left, depth + 1));
-                pending.push((right, depth + 1));
-            }
+            OldMachineTerm::FloatArithmetic(operation) => pending.extend(
+                operation
+                    .written_operands()
+                    .map(|operand| (operand, depth + 1)),
+            ),
             crate::kernel::unary_machine_term!(value) => {
                 pending.push((value, depth + 1));
             }
@@ -1442,6 +1442,13 @@ pub(in crate::surface) fn synthesize_surface_value(
             state,
             &BTreeMap::new(),
         ),
+        crate::kernel::integer_c_value!(word)
+            if matches!(word, OldMachineTerm::AlgebraicMatch { .. }) =>
+        {
+            let format = MachineIntegerType::from_program_type(value.program_type())?;
+            let root = crate::kernel::KernelTermImport::default().machine(format, word);
+            raise_kernel_term(&root, parameter_binding, state, &BTreeMap::new())
+        }
         ProgramValue::Int32(term) | ProgramValue::UInt32(term) => {
             synthesize_surface_bitvector(term, parameter_binding, state, &BTreeMap::new())
         }
@@ -4046,6 +4053,27 @@ pub(super) fn raise_kernel_term(
             bound_variables,
         );
     }
+    if matches!(
+        term.node(),
+        Node::MachineBinary { .. }
+            | Node::MachineUnary { .. }
+            | Node::MachineCast { .. }
+            | Node::MachineIf { .. }
+    ) && let Some(named) =
+        synthesize_named_integer_local(state, state.locals().names_holding_kernel_integer(term))
+    {
+        return Some(named);
+    }
+    if let Node::MachineBinary {
+        format,
+        operator,
+        arguments,
+    } = term.node()
+    {
+        return raise_machine_binary(*format, *operator, arguments, |child| {
+            raise_kernel_term(child, parameter_binding, state, bound_variables)
+        });
+    }
     raise_kernel_term_dispatch(term, parameter_binding, state, bound_variables)
 }
 
@@ -4440,6 +4468,42 @@ fn raise_constructor_pointer(
         })
 }
 
+// Keep recursive machine arithmetic out of the general Surface renderer’s
+// stack frame. The caller applies the same depth budget to each child.
+fn raise_machine_binary(
+    format: MachineIntegerType,
+    operator: MachineBinaryOp,
+    [left, right]: &[crate::kernel::KernelTerm; 2],
+    raise: impl Fn(&crate::kernel::KernelTerm) -> Option<SyntaxTerm>,
+) -> Option<SyntaxTerm> {
+    let left = Box::new(raise(left)?);
+    let right = raise(right)?;
+    let right = Box::new(
+        if format == MachineIntegerType::UInt32
+            && matches!(
+                operator,
+                MachineBinaryOp::Divide | MachineBinaryOp::Remainder
+            )
+        {
+            synthesize_uint32_operand(right)?
+        } else {
+            right
+        },
+    );
+    Some(match operator {
+        MachineBinaryOp::Add => SyntaxTerm::Add(left, right),
+        MachineBinaryOp::Subtract => SyntaxTerm::Subtract(left, right),
+        MachineBinaryOp::Multiply => SyntaxTerm::Multiply(left, right),
+        MachineBinaryOp::Divide => SyntaxTerm::Divide(left, right),
+        MachineBinaryOp::Remainder => SyntaxTerm::Remainder(left, right),
+        MachineBinaryOp::ShiftLeft => SyntaxTerm::ShiftLeft(left, right),
+        MachineBinaryOp::ShiftRight => SyntaxTerm::ShiftRight(left, right),
+        MachineBinaryOp::BitwiseAnd => SyntaxTerm::BitwiseAnd(left, right),
+        MachineBinaryOp::BitwiseOr => SyntaxTerm::BitwiseOr(left, right),
+        MachineBinaryOp::BitwiseXor => SyntaxTerm::BitwiseXor(left, right),
+    })
+}
+
 fn raise_integer_operation(
     operator: crate::kernel::KernelIntegerOperator,
     arguments: &[crate::kernel::KernelTerm],
@@ -4522,6 +4586,40 @@ fn spell_bounded_wide_arithmetic_operand(
     }
 }
 
+fn raise_machine_word_call(
+    call: crate::kernel::MachineOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    use crate::kernel::MachineOperandView;
+    let (name, words) = call.word_call()?;
+    if crate::kernel::layout_term_spelling(name, words.len()).is_some() {
+        // A layout query lowers to this exact nullary UInt64 program value.
+        return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+            ProgramValue::UInt64(OldMachineTerm::PureFunctionApplication {
+                name: name.into(),
+                arguments: Vec::new(),
+            }),
+        )));
+    }
+    let arguments = words
+        .iter()
+        .map(|word| match word {
+            MachineOperandView::Shared(root) => {
+                raise_kernel_term(root, parameter_binding, state, bound_variables)
+            }
+            MachineOperandView::Old(word) => {
+                synthesize_surface_bitvector(word, parameter_binding, state, bound_variables)
+            }
+        })
+        .collect::<Option<_>>()?;
+    Some(SyntaxTerm::Call {
+        name: name.into(),
+        arguments,
+    })
+}
+
 fn raise_kernel_term_dispatch(
     term: &crate::kernel::KernelTerm,
     parameter_binding: ParameterBinding<'_>,
@@ -4530,17 +4628,6 @@ fn raise_kernel_term_dispatch(
 ) -> Option<SyntaxTerm> {
     use crate::kernel::{KernelTermNode as Node, KernelType};
     let recurse = |term| raise_kernel_term(term, parameter_binding, state, bound_variables);
-    if matches!(
-        term.node(),
-        Node::MachineBinary { .. }
-            | Node::MachineUnary { .. }
-            | Node::MachineCast { .. }
-            | Node::MachineIf { .. }
-    ) && let Some(named) =
-        synthesize_named_integer_local(state, state.locals().names_holding_kernel_integer(term))
-    {
-        return Some(named);
-    }
     Some(match term.node() {
         Node::ApplicationCount(count) => slices::raise_application_count(
             &count.application,
@@ -4610,6 +4697,12 @@ fn raise_kernel_term_dispatch(
         Node::AlgebraicCall(call) => raise_call(
             &call.name,
             &call.arguments,
+            parameter_binding,
+            state,
+            bound_variables,
+        )?,
+        Node::MachineWordCall { .. } => raise_machine_word_call(
+            crate::kernel::MachineOperandView::Shared(term),
             parameter_binding,
             state,
             bound_variables,
@@ -4907,34 +5000,7 @@ fn raise_kernel_term_dispatch(
                 literal.value_at(MachineIntegerType::from_program_type(*ty)?),
             ))
         }
-        Node::MachineBinary {
-            format,
-            operator,
-            arguments,
-        } => {
-            let left = Box::new(recurse(&arguments[0])?);
-            let mut right = Box::new(recurse(&arguments[1])?);
-            if *format == MachineIntegerType::UInt32
-                && matches!(
-                    operator,
-                    MachineBinaryOp::Divide | MachineBinaryOp::Remainder
-                )
-            {
-                right = Box::new(synthesize_uint32_operand(*right)?);
-            }
-            match operator {
-                MachineBinaryOp::Add => SyntaxTerm::Add(left, right),
-                MachineBinaryOp::Subtract => SyntaxTerm::Subtract(left, right),
-                MachineBinaryOp::Multiply => SyntaxTerm::Multiply(left, right),
-                MachineBinaryOp::Divide => SyntaxTerm::Divide(left, right),
-                MachineBinaryOp::Remainder => SyntaxTerm::Remainder(left, right),
-                MachineBinaryOp::ShiftLeft => SyntaxTerm::ShiftLeft(left, right),
-                MachineBinaryOp::ShiftRight => SyntaxTerm::ShiftRight(left, right),
-                MachineBinaryOp::BitwiseAnd => SyntaxTerm::BitwiseAnd(left, right),
-                MachineBinaryOp::BitwiseOr => SyntaxTerm::BitwiseOr(left, right),
-                MachineBinaryOp::BitwiseXor => SyntaxTerm::BitwiseXor(left, right),
-            }
-        }
+        Node::MachineBinary { .. } => unreachable!("machine binary operation dispatch"),
         Node::MachineUnary { operand, .. } => SyntaxTerm::BitwiseNot(Box::new(recurse(operand)?)),
         Node::IntegerAddress { .. } | Node::ThreadHandle(_) => {
             let live = matches!(term.node(), Node::ThreadHandle(_))
@@ -6021,7 +6087,7 @@ fn bitvector_spells_uint32(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> bool {
-    if let OldMachineTerm::Variable(variable) = term
+    if let Some(variable) = term.written_variable()
         && bound_variables.contains_key(variable)
     {
         return false;
@@ -6071,7 +6137,7 @@ fn synthesize_population_entry_count(
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
-    let OldMachineTerm::Variable(variable) = term else {
+    let Some(variable) = term.written_variable() else {
         return None;
     };
     let population = state.population_with_entry_count(*variable)?;
@@ -6289,7 +6355,7 @@ fn synthesize_surface_bitvector(
         record_surface_synthesis_exhaustion("bitvector");
         return None;
     }
-    if let OldMachineTerm::Variable(variable) = term
+    if let Some(variable) = term.written_variable()
         && let Some(name) =
             folds::binder_name(false, *variable).or_else(|| bound_variables.get(variable).cloned())
     {
@@ -6342,7 +6408,7 @@ fn synthesize_surface_bitvector(
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable((name).into()))
         });
     }
-    if let OldMachineTerm::Variable(variable) = term
+    if let Some(variable) = term.written_variable()
         && let Some(name) = proof_binder_name(*variable)
     {
         return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -6544,10 +6610,7 @@ fn synthesize_surface_bitvector(
         ))),
         // Floating-point operation terms are not integer surface fragments;
         // callers that need them retain the original C expression instead.
-        OldMachineTerm::Float32Negate(_)
-        | OldMachineTerm::Float32Binary { .. }
-        | OldMachineTerm::Float64Negate(_)
-        | OldMachineTerm::Float64Binary { .. } => None,
+        OldMachineTerm::FloatArithmetic(_) => None,
         OldMachineTerm::IntegerAddress(pointer, _) => {
             let pointer =
                 synthesize_surface_pointer(pointer, parameter_binding, state, bound_variables)?;
@@ -7059,27 +7122,9 @@ fn synthesize_surface_bitvector(
         OldMachineTerm::RangeFold { .. } => {
             folds::raise_machine_fold(term, parameter_binding, state, bound_variables)
         }
-        // A size or offset term is the value `sizeof(T)` or `offsetof(L, f)`
-        // lowers to, kept whole.
-        OldMachineTerm::PureFunctionApplication { name, arguments }
-            if crate::kernel::layout_term_spelling(name, arguments.len()).is_some() =>
-        {
-            Some(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
-                ProgramValue::UInt64(term.clone()),
-            )))
+        OldMachineTerm::PureFunctionApplication { .. } => {
+            raise_machine_word_call(term.into(), parameter_binding, state, bound_variables)
         }
-        OldMachineTerm::PureFunctionApplication {
-            name,
-            arguments: values,
-        } => Some(SyntaxTerm::Call {
-            name: name.clone(),
-            arguments: values
-                .iter()
-                .map(|value| {
-                    synthesize_surface_bitvector(value, parameter_binding, state, bound_variables)
-                })
-                .collect::<Option<Vec<_>>>()?,
-        }),
         OldMachineTerm::ClickFunctionApplication {
             name,
             arguments: values,

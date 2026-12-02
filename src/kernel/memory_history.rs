@@ -4847,11 +4847,12 @@ pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> boo
                     pending.push(Node::Term(right, depth + 1));
                     pending.push(Node::Term(left, depth + 1));
                 }
-                OldMachineTerm::Float32Binary { left, right, .. }
-                | OldMachineTerm::Float64Binary { left, right, .. } => {
-                    pending.push(Node::Term(right, depth + 1));
-                    pending.push(Node::Term(left, depth + 1));
-                }
+                OldMachineTerm::FloatArithmetic(operation) => pending.extend(
+                    operation
+                        .written_operands()
+                        .rev()
+                        .map(|operand| Node::Term(operand, depth + 1)),
+                ),
                 crate::kernel::unary_machine_term!(value) => {
                     pending.push(Node::Term(value, depth + 1));
                 }
@@ -5537,6 +5538,7 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
             AtomicCanonicalizationTask::VisitCondition(field)
                 if field.producer_view().is_bool_value_form()
                     || field.producer_view().constant().is_some()
+                    || field.operand_view().pointer_values().is_some()
                     || field.producer_view().is_integer_comparison()
                     || field.operand_view().algebraic_equality().is_some() =>
             {
@@ -5562,23 +5564,26 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
                     )
                 }));
             }
-            AtomicCanonicalizationTask::VisitCondition(field) => match field.old_form() {
-                OldConditionTerm::PointerEqual(..) => condition_results.push(field.clone()),
-                OldConditionTerm::AddressOffsetEqual(left, right) => {
-                    tasks.push(AtomicCanonicalizationTask::RebuildAddressOffsetEqual);
-                    tasks.push(AtomicCanonicalizationTask::VisitOffset(right));
-                    tasks.push(AtomicCanonicalizationTask::VisitOffset(left));
-                }
-                OldConditionTerm::AddressEqual(left, right) => {
-                    tasks.push(AtomicCanonicalizationTask::RebuildAddressEqual {
-                        left_block: left.base.clone(),
-                        right_block: right.base.clone(),
-                    });
-                    tasks.push(AtomicCanonicalizationTask::VisitOffset(&right.offset));
-                    tasks.push(AtomicCanonicalizationTask::VisitOffset(&left.offset));
-                }
-                _ => unreachable!("machine predicates are handled above"),
-            },
+            AtomicCanonicalizationTask::VisitCondition(field)
+                if let Some([left, right]) = field.operand_view().written_offset_operands() =>
+            {
+                tasks.push(AtomicCanonicalizationTask::RebuildAddressOffsetEqual);
+                tasks.push(AtomicCanonicalizationTask::VisitOffset(right));
+                tasks.push(AtomicCanonicalizationTask::VisitOffset(left));
+            }
+            AtomicCanonicalizationTask::VisitCondition(field)
+                if let Some([left, right]) = field.operand_view().written_address_operands() =>
+            {
+                tasks.push(AtomicCanonicalizationTask::RebuildAddressEqual {
+                    left_block: left.base.clone(),
+                    right_block: right.base.clone(),
+                });
+                tasks.push(AtomicCanonicalizationTask::VisitOffset(&right.offset));
+                tasks.push(AtomicCanonicalizationTask::VisitOffset(&left.offset));
+            }
+            AtomicCanonicalizationTask::VisitCondition(field) => {
+                condition_results.push(field.clone());
+            }
             AtomicCanonicalizationTask::VisitOffset(offset) => match offset.view() {
                 OffsetView::Constant(_) | OffsetView::Variable(_) => {
                     offset_results.push(offset.clone())
@@ -5660,8 +5665,8 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
             AtomicCanonicalizationTask::RebuildAddressOffsetEqual => {
                 let right = offset_results.pop().expect("visited right pointer offset");
                 let left = offset_results.pop().expect("visited left pointer offset");
-                condition_results.push(crate::kernel::StoredConditionTerm::from_native_input(
-                    OldConditionTerm::AddressOffsetEqual(Box::new(left), Box::new(right)),
+                condition_results.push(crate::kernel::StoredConditionTerm::written_offset_equal(
+                    &left, &right,
                 ));
             }
             AtomicCanonicalizationTask::RebuildAddressEqual {
@@ -5670,11 +5675,9 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
             } => {
                 let right = offset_results.pop().expect("visited right pointer offset");
                 let left = offset_results.pop().expect("visited left pointer offset");
-                condition_results.push(crate::kernel::StoredConditionTerm::from_native_input(
-                    OldConditionTerm::AddressEqual(
-                        Box::new(Address::new(left_block, left)),
-                        Box::new(Address::new(right_block, right)),
-                    ),
+                condition_results.push(crate::kernel::StoredConditionTerm::written_address_equal(
+                    &Address::new(left_block, left),
+                    &Address::new(right_block, right),
                 ));
             }
             AtomicCanonicalizationTask::RebuildOffsetAdd => {
@@ -5981,7 +5984,7 @@ pub(super) fn store_value_equation_at(
             value.program_type(),
         );
         return Some(Proposition::condition_is(
-            OldConditionTerm::pointer_equal(read, value.clone()),
+            StoredConditionTerm::reduced_pointer_equal(&read, &value),
             true,
         ));
     }
@@ -6505,34 +6508,33 @@ fn transport_framed_atomic_condition(
             transport_framed_atomic_bitvector(right, after, assumptions)?,
         ));
     }
-    Some(match field.try_old_form()? {
-        // Do not claim a state bridge through an opaque algebraic value.
-        OldConditionTerm::PointerEqual(left, right) => OldConditionTerm::PointerEqual(
-            Box::new(transport_framed_atomic_pointer_value(
-                left,
-                after,
-                assumptions,
-            )?),
-            Box::new(transport_framed_atomic_pointer_value(
-                right,
-                after,
-                assumptions,
-            )?),
-        )
-        .into(),
-
-        OldConditionTerm::AddressOffsetEqual(left, right) => {
-            OldConditionTerm::address_offset_equal(
-                transport_framed_atomic_pointer_offset(left, after, assumptions)?,
-                transport_framed_atomic_pointer_offset(right, after, assumptions)?,
-            )
-        }
-        OldConditionTerm::AddressEqual(left, right) => OldConditionTerm::address_equal(
-            transport_framed_atomic_pointer(left, after, assumptions)?,
-            transport_framed_atomic_pointer(right, after, assumptions)?,
-        ),
-        _ => unreachable!("machine predicates are handled above"),
-    })
+    let view = field.operand_view();
+    if let Some([left, right]) = view.pointer_values() {
+        let transport = |p: &crate::kernel::SharedPointer| {
+            transport_framed_atomic_pointer_value(&p.export().ok()?, after, assumptions)
+        };
+        return Some(
+            crate::kernel::WrittenPointerEquality::Pointer([
+                &transport(&left)?,
+                &transport(&right)?,
+            ])
+            .stored(),
+        );
+    }
+    if let Some([a, b]) = view.written_offset_operands() {
+        return Some(crate::kernel::StoredConditionTerm::address_offset_equal(
+            &transport_framed_atomic_pointer_offset(a, after, assumptions)?,
+            &transport_framed_atomic_pointer_offset(b, after, assumptions)?,
+        ));
+    }
+    if let Some([a, b]) = view.written_address_operands() {
+        return Some(crate::kernel::StoredConditionTerm::address_equal(
+            &transport_framed_atomic_pointer(a, after, assumptions)?,
+            &transport_framed_atomic_pointer(b, after, assumptions)?,
+        ));
+    }
+    // An opaque algebraic value supplies no state bridge.
+    None
 }
 
 fn transport_float_predicate(
@@ -6543,7 +6545,7 @@ fn transport_float_predicate(
     let mut import = KernelTermImport::for_exact_field_inputs();
     predicate.try_rewrite(|operand| {
         if operand.literal().is_some() || operand.is_call() {
-            return Some(operand.predicate_operand());
+            return Some(operand.retained_operand());
         }
         let mapped =
             transport_framed_atomic_bitvector(operand.written_operand()?, after, assumptions)?;
@@ -6990,32 +6992,20 @@ fn normalize_exact_memory_loads_in_bitvector_iterative(
                         left,
                         right,
                     ),
-                    OldMachineTerm::Float32Negate(value) => {
-                        push_unary(&mut tasks, BitvectorUnaryOp::Float32Negate, value)
+                    OldMachineTerm::FloatArithmetic(operation) => {
+                        if let Some((op, left, right)) = operation.binary_spelling() {
+                            push_binary(
+                                &mut tasks,
+                                op,
+                                Box::new(left.clone()),
+                                Box::new(right.clone()),
+                            )
+                        } else {
+                            let (op, value) = operation.unary_spelling().expect("float negation");
+                            push_unary(&mut tasks, op, Box::new(value.clone()))
+                        }
                     }
-                    OldMachineTerm::Float64Negate(value) => {
-                        push_unary(&mut tasks, BitvectorUnaryOp::Float64Negate, value)
-                    }
-                    OldMachineTerm::Float32Binary {
-                        operator,
-                        left,
-                        right,
-                    } => push_binary(
-                        &mut tasks,
-                        BitvectorBinaryOp::Float32(operator),
-                        left,
-                        right,
-                    ),
-                    OldMachineTerm::Float64Binary {
-                        operator,
-                        left,
-                        right,
-                    } => push_binary(
-                        &mut tasks,
-                        BitvectorBinaryOp::Float64(operator),
-                        left,
-                        right,
-                    ),
+
                     cast_term!(Int64From32, value) => push_unary(
                         &mut tasks,
                         BitvectorUnaryOp::legacy_cast(MachineCastSpelling::Int64From32),

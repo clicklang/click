@@ -327,19 +327,16 @@ fn apply_program_float_binary(
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
 ) -> Vec<ExpressionPath> {
-    let outcome = match (target_type, left, right) {
-        (ProgramType::Float32, ProgramValue::Float32(left), ProgramValue::Float32(right)) => {
-            ExpressionOutcome::Value(ProgramValue::Float32(OldMachineTerm::float32_binary(
-                left, right, operator,
-            )))
-        }
-        (ProgramType::Float64, ProgramValue::Float64(left), ProgramValue::Float64(right)) => {
-            ExpressionOutcome::Value(ProgramValue::Float64(OldMachineTerm::float64_binary(
-                left, right, operator,
-            )))
-        }
-        _ => ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
-    };
+    let outcome = crate::kernel::FloatOperandView::from_value(&left)
+        .filter(|left| left.format().program_type() == target_type)
+        .zip(crate::kernel::FloatOperandView::from_value(&right))
+        .and_then(|(left, right)| left.evaluated_binary(operator, right))
+        .map(|root| {
+            ExpressionOutcome::Value(
+                crate::kernel::execution_value::ExecutionValue::from(root).into_native(),
+            )
+        })
+        .unwrap_or(ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch));
     vec![ExpressionPath {
         outcome,
         facts,
@@ -731,15 +728,14 @@ pub(in crate::kernel) fn apply_program_float_negate(
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
 ) -> Vec<ExpressionPath> {
-    let outcome = match value {
-        ProgramValue::Float32(value) => {
-            ExpressionOutcome::Value(ProgramValue::Float32(OldMachineTerm::float32_negate(value)))
-        }
-        ProgramValue::Float64(value) => {
-            ExpressionOutcome::Value(ProgramValue::Float64(OldMachineTerm::float64_negate(value)))
-        }
-        _ => ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
-    };
+    let outcome = crate::kernel::FloatOperandView::from_value(&value)
+        .map(|operand| {
+            ExpressionOutcome::Value(
+                crate::kernel::execution_value::ExecutionValue::from(operand.evaluated_negate())
+                    .into_native(),
+            )
+        })
+        .unwrap_or(ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch));
     vec![ExpressionPath {
         outcome,
         facts,
@@ -1693,9 +1689,12 @@ fn word_low_bits_clear(word: &OldMachineTerm, mask: u64, assumptions: &PureFactC
         return true;
     }
     crate::instrumentation::record_deterministic_work(1);
-    clear
-        .try_old_form()
-        .is_some_and(|written| assumptions.condition_facts.get(&written.flipped()) == Some(&true))
+    clear.try_old_form().is_some_and(|written| {
+        assumptions
+            .condition_facts
+            .get(&written.flipped_machine_comparison())
+            == Some(&true)
+    })
 }
 
 /// Derive a tag-clearing equality for the graph; never rewrite the evaluated word.
@@ -2317,8 +2316,7 @@ fn apply_same_allocation_guard(
     if assumptions.knows_same_allocation(left, right) || facts.contains_proposition(&fact) {
         return apply(facts, obligations);
     }
-    let same =
-        OldConditionTerm::address_equal(left.provenance().clone(), right.provenance().clone());
+    let same = StoredConditionTerm::address_equal(&left.provenance(), &right.provenance());
     match decide_stored_with_facts(assumptions, &facts, &same) {
         Some(true) => apply(facts, obligations),
         Some(false) => vec![ExpressionPath {
@@ -2540,7 +2538,7 @@ pub(in crate::kernel) fn pointer_object_identity_condition(
     left: &Address,
     right: &Address,
 ) -> StoredConditionTerm {
-    OldConditionTerm::address_equal(left.object_identity(), right.object_identity())
+    StoredConditionTerm::address_equal(&left.object_identity(), &right.object_identity())
 }
 
 pub(in crate::kernel) fn pointer_object_is_null_condition(
@@ -6472,7 +6470,7 @@ pub(in crate::kernel) fn pointer_equality_condition(
     left: Address,
     right: Address,
 ) -> StoredConditionTerm {
-    OldConditionTerm::address_equal(left, right)
+    StoredConditionTerm::address_equal(&left, &right)
 }
 
 /// What a C `==` between two pointers establishes: their addresses are
