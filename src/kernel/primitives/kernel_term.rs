@@ -42,7 +42,7 @@ pub(in crate::kernel) use machine::wrap_exact as wrap_exact_machine_value;
 use num_bigint::BigInt;
 pub use offsets::AddressOffset;
 pub(crate) use offsets::{KernelAddressOffset, OffsetTree, OffsetView, SharedAddressOffset};
-pub(in crate::kernel) use pointers::ArrayObject;
+pub(in crate::kernel) use pointers::{ArrayObject, PointerMetadata};
 pub(crate) use pointers::{
     KernelArrayObject, KernelMemberArray, KernelPointerMetadata, KernelSubobjectBounds,
     PointerMetadataKey, PointerRewrite, PointerRewriteError, SharedPointer,

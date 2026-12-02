@@ -7,6 +7,7 @@ mod written;
 pub(crate) use rewrite::{PointerRewrite, PointerRewriteError};
 pub(in crate::kernel) use written::ArrayObject;
 use written::MachineComponent;
+pub(in crate::kernel) use written::PointerMetadata;
 pub use written::{Pointer, SubobjectBounds};
 
 /// A pointer's bounds as the kernel reads them: the start address and the

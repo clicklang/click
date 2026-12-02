@@ -1208,6 +1208,11 @@ Explicit native outputs still need the old count constructor.
 uses `Pointer::written_element_count`. A native `read_over_write_value` also
 requests `KernelTermExport::machine` for a stored application's count.
 The arithmetic identity reader inspects the selected operand directly.
+Rewrite carrier collection reads the count's application arguments and a
+machine fold's four children and two binders. Comparing stored predicates
+in `rewriting_a_count_rewrites_its_application` can still reach
+`written_predicate_operand`, which requests the written machine operand
+through `KernelTermExport::condition_machine_operand`.
 
 ### Step 19 remaining machine export
 

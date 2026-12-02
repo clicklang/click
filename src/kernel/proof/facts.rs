@@ -15,6 +15,7 @@ use crate::kernel::CompareRelation;
 use crate::kernel::assumptions::observation_comparisons::PropositionKey;
 use crate::kernel::binary_node;
 use crate::kernel::constant_u32;
+use crate::kernel::primitives::PointerMetadata;
 use crate::kernel::*;
 use crate::kernel::{OffsetTree, OffsetView};
 use crate::persistent::{PersistentMap, PersistentSet};
@@ -3141,8 +3142,13 @@ fn collect_written_predicate_atoms(
             for pointer in left.pointers().chain(right.pointers()) {
                 collect_pointer_bitvector_atoms(pointer, atoms);
             }
-            for count in left.metadata_terms().chain(right.metadata_terms()) {
-                collect_bitvector_atoms(count, atoms);
+            for count in left.metadata().into_iter().chain(right.metadata()) {
+                match count {
+                    PointerMetadata::ElementCount(word) => collect_bitvector_atoms(word, atoms),
+                    PointerMetadata::ApplicationCount(call) => {
+                        atoms.insert(BitvectorEqualityAtomKey::PureApplicationCount(call.clone()));
+                    }
+                }
             }
         }
 

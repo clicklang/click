@@ -733,6 +733,8 @@ fn is_numeric_carrier_root(root: &KernelTerm) -> bool {
         KernelTermNode::MachineBinary { .. }
             | KernelTermNode::MachineUnary { .. }
             | KernelTermNode::MachineCast { .. }
+            | KernelTermNode::Fold(_)
+            | KernelTermNode::ApplicationCount(_)
             | KernelTermNode::MachineLiteral(_)
             | KernelTermNode::Variable(_)
             | KernelTermNode::ThreadHandle(_)
@@ -855,6 +857,15 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
             }
             KernelTermNode::IntegerToMachine { .. } => {
                 collect_integer_conversion_carriers(term, variables);
+            }
+            KernelTermNode::Fold(fold) => {
+                variables
+                    .program_values
+                    .extend([fold.accumulator, fold.item]);
+                pending.push((fold.arguments.iter(), None));
+            }
+            KernelTermNode::ApplicationCount(count) => {
+                collect_argument_list_carriers(count.application.arguments(), variables);
             }
             KernelTermNode::FloatLiteral { .. }
             | KernelTermNode::MachineLiteral(_)
@@ -8385,11 +8396,44 @@ mod tests {
         let root = KernelTerm::application_count(&application);
         let before = KernelTermExport::machine_export_count();
         let mut carriers = CarrierVariables::default();
+        collect_complete_pointer_carriers(slice.shared(), &mut carriers);
+        assert!(carriers.program_values.contains(&machine));
+        assert!(carriers.integer.contains(&integer));
+        let mut carriers = CarrierVariables::default();
         collect_program_value_carriers(&ProgramValue::Pointer(slice), &mut carriers);
         assert!(carriers.program_values.contains(&data));
         assert!(carriers.program_values.contains(&machine));
         assert!(carriers.integer.contains(&integer));
         assert!(!root.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+    }
+
+    #[test]
+    fn numeric_fold_carriers_keep_binders_bounds_seed_and_body() {
+        let _session = VerificationSession::enter();
+        let inputs = [
+            Variable(120474),
+            Variable(120475),
+            Variable(120476),
+            Variable(120477),
+        ];
+        let binders = [Variable(120478), Variable(120479)];
+        let fold = KernelFold::new(
+            KernelFoldIndex::Int32,
+            binders[0],
+            binders[1],
+            inputs.map(|v| KernelTerm::variable(KernelType::Program(ProgramType::Int32), v)),
+        )
+        .unwrap()
+        .into_term();
+        let stored = StoredMachineTerm::from_root(fold).unwrap();
+        let before = KernelTermExport::machine_export_count();
+        let mut carriers = CarrierVariables::default();
+        collect_stored_machine_carriers(&stored, &mut carriers);
+        assert_eq!(
+            carriers.program_values,
+            inputs.into_iter().chain(binders).collect()
+        );
         assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 
