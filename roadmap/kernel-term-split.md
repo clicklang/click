@@ -1201,6 +1201,10 @@ Stored memory cells keep compound word producers in their selected slots.
 Equal cell keys can share a memory identity while each branch raises the
 read point stored by its own producer, including after a sibling write.
 
+Difference graph nodes and residue lookups use typed keys after a borrowed
+fingerprint probe. Selected arithmetic keeps the retained root as the exact
+match witness, and a sibling admission leaves the earlier index unchanged.
+
 Step 21 remains open for the remaining compound word slots, observation inputs
 and machine-keyed maps.
 
