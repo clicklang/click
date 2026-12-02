@@ -608,11 +608,7 @@ mod tests {
                         let arguments =
                             [import.machine(format, left), import.machine(format, right)];
                         let result = KernelTerm::boolean_comparison(format, relation, arguments);
-                        if expected
-                            .try_old_form()
-                            .and_then(OldConditionTerm::as_pointer_alignment)
-                            .is_some()
-                        {
+                        if expected.as_pointer_alignment().is_some() {
                             assert_eq!(result, expected.kernel_operand());
                         }
                         let actual = KernelTermExport::stored_condition(&result).unwrap();
@@ -653,16 +649,31 @@ mod tests {
                 CompareRelation::LessThan,
                 CompareRelation::GreaterEqual,
             ] {
-                let source = OldConditionTerm::Compare {
+                let source = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
                     relation,
-                    left: Box::new(term.clone()),
-                    right: Box::new(one.clone()),
-                };
-                let root = KernelTermImport::default().condition(&source);
-                let expected = crate::kernel::reasoning::substitute_bitvector_variable_in_condition(
-                    &source, variable, &one,
+                    [&term, &one],
                 );
+                let root = KernelTermImport::default().stored_condition(&source);
+                let mapped =
+                    crate::kernel::reasoning::substitute_bitvector_variable(&term, variable, &one);
+                let expected = if relation == CompareRelation::Equal
+                    && format == MachineIntegerType::Int64
+                {
+                    StoredConditionTerm::from_written_machine_comparison(
+                        format,
+                        relation,
+                        [&mapped, &one],
+                    )
+                } else if relation != CompareRelation::Equal && format.format().bits() <= 64 {
+                    crate::kernel::machine_integer::comparison::logical_condition_for_operand_views(
+                        format,
+                        relation,
+                        [&mapped, &one].map(crate::kernel::MachineOperandView::Old),
+                    )
+                } else {
+                    StoredConditionTerm::machine_compare(format, relation, mapped, one.clone())
+                };
                 let actual =
                     crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
                         &root, variable, &one,

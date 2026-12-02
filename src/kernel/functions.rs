@@ -11,7 +11,6 @@ use super::prelude::*;
 use super::spec::walk::{SpecNode, Visit, spec_tree_all};
 use super::thread_confinement::confined_resource_name;
 use crate::kernel::ResourceDescription;
-use crate::kernel::unary_term;
 use crate::kernel::{
     CompareRelation, MachineIntegerType, OverflowOperation, ReturnedBorrowReason,
     ReturnedBorrowRefusal,
@@ -16589,7 +16588,7 @@ pub(super) fn loop_instance_guard(
     instance: &ResourceInstance,
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
-) -> Result<Option<(Address, OldConditionTerm)>, String> {
+) -> Result<Option<(Address, StoredConditionTerm)>, String> {
     let Ok(index) = definitions.binary_search_by(|d| {
         crate::instrumentation::record_deterministic_work(1);
         d.name().cmp(instance.name())
@@ -16684,10 +16683,7 @@ pub(super) fn loop_instance_guard(
         Ok(_) => return Err("loop guard requires a mutex pointer".into()),
         Err(message) => return Err(message.into()),
     };
-    Ok(Some((
-        pointer.address().clone(),
-        (held.clone()).old_form().clone(),
-    )))
+    Ok(Some((pointer.address().clone(), held.clone())))
 }
 
 pub(in crate::kernel) fn instance_body_guard_case(

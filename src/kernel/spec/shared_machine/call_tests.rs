@@ -90,21 +90,14 @@ fn native_domain(value: &Proposition) -> Proposition {
             Proposition::condition_is(op.condition(native_integer(&a), native_integer(&b)), truth)
         }
         Proposition::ConditionIs(c, truth)
-            if c.producer_view().comparison().is_some()
-                && let Some(OldConditionTerm::Compare {
-                    format,
-                    relation,
-                    left,
-                    right,
-                }) = c.try_old_form() =>
+            if let Some((format, relation, [left, right])) = c.written_comparison_operands() =>
         {
             Proposition::condition_is(
-                OldConditionTerm::Compare {
-                    format: *format,
-                    relation: *relation,
-                    left: Box::new(native_term(left)),
-                    right: Box::new(native_term(right)),
-                },
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    format,
+                    relation,
+                    [&native_term(left), &native_term(right)],
+                ),
                 *truth,
             )
         }

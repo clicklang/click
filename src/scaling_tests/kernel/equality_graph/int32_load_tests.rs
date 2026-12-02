@@ -207,3 +207,54 @@ fn registering_a_signed_16_or_128_bit_read_costs_what_its_unsigned_read_costs() 
         );
     }
 }
+
+#[test]
+fn nested_named_pointer_reads_ignore_unrelated_definitions() {
+    let costs = [16u64, 64, 256, 1024].map(|size| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = crate::kernel::ProgramPoint::starting_at(memory().memory());
+        let load = |address: &Address, bytes| {
+            OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
+                &point,
+                address,
+                crate::kernel::LoadKind::Int32,
+                bytes,
+            ))
+        };
+        for index in 0..size {
+            point.shared_memory().memory().symbolic_pointer_load(
+                &point,
+                &address(950_000 + index),
+                ProgramType::Int32Pointer,
+            );
+        }
+        let field = address(940_061);
+        let arena = Address::symbolic(Variable(940_062));
+        let mut graph = EqualityGraph::default();
+        graph.add_equality(&Address::loaded_value_at(&point, &field), &arena);
+        let named_read = |address: &Address| {
+            let value = Address::loaded(&load(address, 8)).unwrap();
+            graph.register_pointer_read_definition_at(
+                &value,
+                point.shared_memory(),
+                &point,
+                address,
+            );
+            value
+        };
+        let named_arena = named_read(&field);
+        let direct = named_read(&arena.offset_by_bytes(8));
+        let indirect = named_read(&named_arena.offset_by_bytes(8));
+        let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let direct = direct.offset_by_elements(var(940_063), 4);
+            let indirect = indirect.offset_by_elements(var(940_063), 4);
+            graph.are_int32_equal(&load(&direct, 4), &load(&indirect, 4))
+        });
+        assert!(equal);
+        work
+    });
+    assert!(
+        costs[0] > 0 && costs.iter().all(|work| *work <= costs[0] + 128),
+        "{costs:?}"
+    );
+}

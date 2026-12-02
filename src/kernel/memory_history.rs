@@ -7368,10 +7368,11 @@ fn cell_lookup_guard_refuses_reentry_and_keeps_the_outer_lookup() {
 /// Canonicalizes the loads inside a binary condition so forms differing
 /// only in redundant cached cells compare and prove identically.
 pub(super) fn condition_with_canonicalized_loads(
-    condition: &OldConditionTerm,
+    condition: &crate::kernel::StoredConditionTerm,
 ) -> Option<crate::kernel::StoredConditionTerm> {
     use crate::kernel::MachineOperandView;
-    let (operator, left, right) = condition.as_bitvector_comparison()?;
+    let (format, relation, [left, right]) = condition.written_comparison_operands()?;
+    let operator = BitvectorComparisonOp::Compare(format, relation);
     if !matches!(
         operator,
         BitvectorComparisonOp::Compare(MachineIntegerType::Int32, _)
@@ -8679,23 +8680,22 @@ fn certified_scalar_store_equations_name_the_read_at_its_actual_width() {
         assert_eq!(
             equations,
             vec![Proposition::condition_is(
-                OldConditionTerm::Compare {
-                    format: if format == MachineIntegerType::UInt64 {
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    if format == MachineIntegerType::UInt64 {
                         MachineIntegerType::Int64
                     } else {
                         format
                     },
-                    relation: CompareRelation::Equal,
-                    left: Box::new(named),
-                    right: Box::new(term),
-                },
+                    CompareRelation::Equal,
+                    [&named, &term]
+                ),
                 true
             )]
         );
         let Proposition::ConditionIs(condition, _) = &equations[0] else {
             unreachable!()
         };
-        assert!(crate::kernel::condition_variable_widths(condition.old_form()).is_ok());
+        assert!(crate::kernel::condition_variable_widths(condition).is_ok());
     }
 }
 
@@ -8906,12 +8906,14 @@ mod retained_boolean_dependency_tests {
                 LoadKind::Int32,
             )
         };
-        let source = OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(read(ProgramPoint::at(&first))),
-            right: Box::new(read(ProgramPoint::at(&second))),
-        };
+        let source = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [
+                &read(ProgramPoint::at(&first)),
+                &read(ProgramPoint::at(&second)),
+            ],
+        );
         let call = crate::kernel::SharedPureApplication::intern(
             "opaque_memory_dependency".into(),
             vec![PureFunctionArgument::Value(ProgramValue::Int32(read(
@@ -8919,12 +8921,12 @@ mod retained_boolean_dependency_tests {
             )))],
         );
         let root = crate::kernel::KernelTerm::boolean_equal_raw([
-            KernelTermImport::default().condition(&source),
+            KernelTermImport::default().stored_condition(&source),
             StoredConditionTerm::from_written_call(&call).kernel_operand(),
         ]);
         let mut native = Vec::new();
         let mut common = Vec::new();
-        collect_condition_operand_read_points(BooleanOperandView::Native(&source), &mut native);
+        collect_condition_operand_read_points(source.producer_view(), &mut native);
         collect_condition_operand_read_points(BooleanOperandView::Shared(&root), &mut common);
         let cast = OldMachineTerm::BoolCast {
             to: MachineIntegerType::UInt8,
@@ -9004,7 +9006,8 @@ mod common_boolean_transport_tests {
                     ProgramType::Int32Pointer,
                 )),
                 Box::new(Pointer::new(Address::null(), ProgramType::Int32Pointer)),
-            ),
+            )
+            .into(),
             OldConditionTerm::AddressEqual(
                 Box::new(Address::new(
                     AddressBase::Symbolic(Variable(972_003)),
@@ -9018,7 +9021,8 @@ mod common_boolean_transport_tests {
                     ),
                 )),
                 Box::new(Address::null()),
-            ),
+            )
+            .into(),
             OldConditionTerm::AddressOffsetEqual(
                 Box::new(AddressOffset::raw_add(
                     AddressOffset::constant(0),
@@ -9036,27 +9040,32 @@ mod common_boolean_transport_tests {
                     8,
                     true,
                 )),
+            )
+            .into(),
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    &crate::kernel::OldMachineTerm::read_named(
+                        ProgramPoint::at(&memory),
+                        address,
+                        LoadKind::Int32,
+                    ),
+                    &OldMachineTerm::constant(0),
+                ],
             ),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(crate::kernel::OldMachineTerm::read_named(
-                    ProgramPoint::at(&memory),
-                    address,
-                    LoadKind::Int32,
-                )),
-                right: Box::new(OldMachineTerm::constant(0)),
-            },
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::UInt64,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::Variable(Variable(972_001))),
-                right: Box::new(OldMachineTerm::Variable(Variable(972_001))),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::UInt64,
+                CompareRelation::Equal,
+                [
+                    &OldMachineTerm::Variable(Variable(972_001)),
+                    &OldMachineTerm::Variable(Variable(972_001)),
+                ],
+            ),
         ] {
-            let root = KernelTermImport::default().condition(&source);
+            let root = source.kernel_operand();
             let expected = transport_framed_atomic_condition(
-                &source.clone().into(),
+                &source,
                 &crate::kernel::ProgramPoint::of_memory(&after),
                 None,
             )
@@ -9389,13 +9398,13 @@ fn the_equation_for_an_indexed_store_names_its_written_point() {
         value,
         None,
     );
-    let Some((OldConditionTerm::Compare { left, .. }, true)) = fact
+    let Some((_, CompareRelation::Equal, [left, _], true)) = fact
         .certified_store_equation()
-        .and_then(|fact| fact.old_condition())
+        .and_then(|fact| fact.written_machine_comparison())
     else {
         panic!("certified store equality");
     };
-    let OldMachineTerm::MemoryLoad(read, address, LoadKind::Bits64) = left.as_ref() else {
+    let OldMachineTerm::MemoryLoad(read, address, LoadKind::Bits64) = left else {
         panic!("store equation's typed read");
     };
     assert_eq!(address.as_ref(), &slot);

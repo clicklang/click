@@ -2,7 +2,7 @@
 //! The trace is diagnostic only; no recorded text participates in checking.
 
 use crate::kernel::proof::BranchId;
-use crate::kernel::{Address, OldConditionTerm, OldMachineTerm, Proposition, SharedMemory};
+use crate::kernel::{Address, OldMachineTerm, Proposition, SharedMemory};
 #[cfg(test)]
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::source::SourcePosition;
@@ -1340,6 +1340,7 @@ fn trace_text(text: &str, max_bytes: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::OldConditionTerm;
     use crate::surface::tests::raw_machine_comparison;
 
     #[test]

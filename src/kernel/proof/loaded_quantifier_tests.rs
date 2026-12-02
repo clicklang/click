@@ -28,13 +28,11 @@ fn loaded_fact_of_format(
             IntegerTerm::from_machine(format, right).unwrap().into(),
         )
     } else {
-        OldConditionTerm::Compare {
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             format,
-            relation: CompareRelation::LessThan,
-            left: Box::new(left),
-            right: Box::new(right),
-        }
-        .into()
+            CompareRelation::LessThan,
+            [&left, &right],
+        )
     };
     let read = OldMachineTerm::read_named(
         ProgramPoint::at(memory),
@@ -110,16 +108,14 @@ fn loaded_quantifier_matches_shared_guard_but_keeps_exact_read_and_binder() {
         if change == 1 {
             *truth = false;
         }
-        let (condition, truth) = conclusion.old_condition().unwrap();
-        let mut condition = condition.clone();
-        let truth = *truth;
-        let OldConditionTerm::Compare { left, right, .. } = &mut condition else {
-            unreachable!()
+        let (format, relation, [left, right], truth) =
+            conclusion.written_machine_comparison().unwrap();
+        let right = if change == 2 {
+            OldMachineTerm::constant(1)
+        } else {
+            right.clone()
         };
-        if change == 2 {
-            **right = OldMachineTerm::constant(1);
-        }
-        let OldMachineTerm::MemoryLoad(point, pointer, kind) = left.as_ref() else {
+        let OldMachineTerm::MemoryLoad(point, pointer, kind) = left else {
             unreachable!()
         };
         let (mut pointer, mut kind) = (pointer.address().clone(), *kind);
@@ -133,8 +129,15 @@ fn loaded_quantifier_matches_shared_guard_but_keeps_exact_read_and_binder() {
             _ => {}
         }
         // A changed read is a new term, built by its constructor.
-        **left = OldMachineTerm::read_named(point.point().clone(), pointer, kind);
-        **conclusion = Proposition::condition_is(condition, truth);
+        let changed_left = OldMachineTerm::read_named(point.point().clone(), pointer, kind);
+        **conclusion = Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                format,
+                relation,
+                [&changed_left, &right],
+            ),
+            truth,
+        );
         assert!(
             !quantified_binder_equivalent(&native, &different),
             "change {change}"

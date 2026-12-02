@@ -394,7 +394,7 @@ mod tests {
                     guards.iter().cloned().map(|guard| (guard, true)).collect();
                 assert_eq!(
                     TermRewrite::for_decided_guards(&HashMap::new(), &facts)
-                        .condition(goal.old_form())
+                        .rewrite_written_field(&goal)
                         .operand_view()
                         .constant(),
                     Some(true)
@@ -404,7 +404,7 @@ mod tests {
                     missing.remove(omitted);
                     assert_ne!(
                         TermRewrite::for_decided_guards(&HashMap::new(), &missing)
-                            .condition(goal.old_form())
+                            .rewrite_written_field(&goal)
                             .operand_view()
                             .constant(),
                         Some(true)
@@ -412,7 +412,7 @@ mod tests {
                     missing.insert(omitted.clone(), false);
                     assert_ne!(
                         TermRewrite::for_decided_guards(&HashMap::new(), &missing)
-                            .condition(goal.old_form())
+                            .rewrite_written_field(&goal)
                             .operand_view()
                             .constant(),
                         Some(true)

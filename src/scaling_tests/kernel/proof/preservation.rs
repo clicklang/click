@@ -146,12 +146,11 @@ fn preservation_scalar_names_do_not_walk_prior_memory_history() {
                 })
             };
             let goal = Proposition::condition_is(
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::Equal,
-                    left: read(&after),
-                    right: read(&before),
-                },
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [&read(&after), &read(&before)],
+                ),
                 true,
             );
             preservation.result = goal.clone();

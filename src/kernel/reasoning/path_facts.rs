@@ -2303,6 +2303,9 @@ pub(in crate::kernel) fn decide_stored_with_facts(
     if view.overflow().is_some() {
         return decide_overflow_with_facts(assumptions, facts, condition);
     }
+    if view.comparison().is_some() {
+        return decide_machine_comparison_with_facts(assumptions, facts, condition);
+    }
     if let Some(written) = condition.try_old_form() {
         return decide_with_facts(assumptions, facts, written);
     }
@@ -2322,14 +2325,11 @@ pub(in crate::kernel) fn decide_stored_with_facts(
             let order =
                 crate::kernel::machine_integer::comparison::native_comparison_view(view, true)?;
             let (reading, truth) = order.retained_condition();
-            let written = reading.try_old_form()?;
             assumptions
-                .known_condition_value(written)
+                .known_stored_condition_value(&reading)
                 .or_else(|| {
                     facts.fact_iter().find_map(|fact| match fact.proposition() {
-                        Proposition::ConditionIs(existing, value)
-                            if existing.try_old_form() == Some(written) =>
-                        {
+                        Proposition::ConditionIs(existing, value) if existing == &reading => {
                             Some(*value)
                         }
                         _ => None,
@@ -2369,6 +2369,63 @@ pub(in crate::kernel) fn decide_stored_with_facts(
                 graph.assume_stored_condition(field, truth);
             }
             graph.decide_stored(condition)
+        })
+}
+
+fn decide_machine_comparison_with_facts(
+    assumptions: &PureFactContext,
+    facts: &(impl ExecutionFactSource + ?Sized),
+    condition: &StoredConditionTerm,
+) -> Option<bool> {
+    let view = condition.producer_view();
+    [true, false]
+        .into_iter()
+        .find(|value| {
+            assumptions.proves_exact(&Proposition::condition_is(condition.clone(), *value))
+        })
+        .or_else(|| {
+            let order =
+                crate::kernel::machine_integer::comparison::native_comparison_view(view, true)?;
+            let (reading, truth) = order.retained_condition();
+            if reading == *condition {
+                return None;
+            }
+            decide_stored_with_facts(assumptions, facts, &reading).map(|value| value == truth)
+        })
+        .or_else(|| assumptions.decide_signed_byte_equality_from_exact_fact(condition))
+        .or_else(|| PureFactContext::decide_intrinsic_operand(view))
+        .or_else(|| assumptions.known_stored_condition_value(condition))
+        .or_else(|| {
+            facts.fact_iter().find_map(|fact| match fact.proposition() {
+                Proposition::ConditionIs(existing, truth) if existing == condition => Some(*truth),
+                source => [true, false].into_iter().find(|truth| {
+                    crate::kernel::assumptions::observation_comparisons::same_comparison(
+                        view, *truth, source,
+                    )
+                }),
+            })
+        })
+        .or_else(|| {
+            assumptions.stored_difference_decision_with_graph(condition, || {
+                difference_graph_with_path_facts(assumptions, facts)
+            })
+        })
+        .or_else(|| {
+            let mut path_facts = facts.fact_iter().peekable();
+            path_facts.peek()?;
+            let with_aliases = matches!(condition.written_comparison_operands(),
+             Some((MachineIntegerType::Int64, CompareRelation::Equal, [left,right]))
+                 if left.address_pointer().is_some() && right.address_pointer().is_some());
+            let base = if !assumptions.should_defer_non_exact_condition_reasoning() || with_aliases
+            {
+                assumptions.clone()
+            } else {
+                PureFactContext::new()
+            };
+            let merged = path_facts.fold(base, |context, fact| {
+                context.assume_proposition(fact.proposition().clone())
+            });
+            merged.stored_difference_decision(condition)
         })
 }
 
@@ -2441,8 +2498,8 @@ fn difference_graph_with_path_facts<'a>(
             graph
                 .to_mut()
                 .assume_overflow_operands(format, operation, operands, *value);
-        } else if let Some(written) = field.try_old_form() {
-            graph.to_mut().assume_condition(written, *value);
+        } else if field.producer_view().comparison().is_some() || field.try_old_form().is_some() {
+            graph.to_mut().assume_stored_condition(field, *value);
         }
     }
     graph
@@ -2463,13 +2520,15 @@ pub(in crate::kernel) fn decide_with_facts(
             // comparison reading. Recurse only when that reading changes the
             // condition, keeping execution's bounded query and cycle boundary.
             let view = crate::kernel::machine_integer::comparison::native_comparison_view(
-                crate::kernel::BooleanOperandView::Native(condition), true,
+                crate::kernel::BooleanOperandView::Native(condition),
+                true,
             )?;
             let (reading, truth) = view.retained_condition();
-            if reading.try_old_form() == Some(condition) { return None; }
+            if reading.try_old_form() == Some(condition) {
+                return None;
+            }
             decide_stored_with_facts(assumptions, facts, &reading).map(|value| value == truth)
         })
-        .or_else(|| assumptions.decide_signed_byte_equality_from_exact_fact(condition))
         .or_else(|| PureFactContext::decide_intrinsically(condition))
         .or_else(|| assumptions.known_condition_value(condition))
         .or_else(|| {
@@ -2477,8 +2536,12 @@ pub(in crate::kernel) fn decide_with_facts(
             // the context's exact index. Select an existing source before
             // constructing a difference graph; no operand is materialized.
             facts.fact_iter().find_map(|fact| match fact.proposition() {
-                Proposition::ConditionIs(existing, value) if existing.producer_view().overflow().is_none()
-                    && existing.try_old_form() == Some(condition) => Some(*value),
+                Proposition::ConditionIs(existing, value)
+                    if existing.producer_view().overflow().is_none()
+                        && existing.try_old_form() == Some(condition) =>
+                {
+                    Some(*value)
+                }
                 source => [true, false].into_iter().find(|truth| {
                     crate::kernel::assumptions::observation_comparisons::same_comparison(
                         condition, *truth, source,
@@ -2498,13 +2561,7 @@ pub(in crate::kernel) fn decide_with_facts(
             let mut path_facts = facts.fact_iter().peekable();
             path_facts.peek()?;
             let merged = path_facts.fold(
-                // Address comparisons need the checked aliases when adding
-                // their two-holder separation projection. Keep the deferred
-                // policy; other comparisons retain their existing cheap path.
-                if !assumptions.should_defer_non_exact_condition_reasoning()
-                    || matches!(condition, OldConditionTerm::Compare { format: MachineIntegerType::Int64, relation: CompareRelation::Equal, left: a, right: b }
-                        if a.address_pointer().is_some() && b.address_pointer().is_some())
-                {
+                if !assumptions.should_defer_non_exact_condition_reasoning() {
                     assumptions.clone()
                 } else {
                     PureFactContext::new()
@@ -3165,7 +3222,7 @@ mod native_observation_guard_tests {
 
     #[test]
     fn fast_overflow_guard_uses_aliases_only_in_the_selected_state() {
-        use crate::kernel::{LoadKind, OverflowOperation, intern_memory};
+        use crate::kernel::{LoadKind, intern_memory};
         let _session = crate::kernel::VerificationSession::enter();
         let memory = intern_memory(SymbolicMemory::new().with_block("alias-overflow", 8));
         let pointer = |id| {

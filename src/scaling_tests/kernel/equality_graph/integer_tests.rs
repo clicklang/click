@@ -100,19 +100,19 @@ fn retained_call_argument_congruence_is_linear_cold_and_constant_warm() {
             bound(exact.clone()).producer_view(),
         )
         .unwrap();
-        let query = query.old_form();
+        let (format, relation, operands) = query.producer_view().comparison().unwrap();
         let exports = KernelTermExport::machine_export_count();
         let (graph, cold) = crate::instrumentation::measure_deterministic_work(|| {
             let observed =
                 SharedMachineIntegerTerm::observe_shared(M::UInt64, root.clone()).unwrap();
             let mut graph = EqualityGraph::default();
             graph.add_condition(&bound(observed), true);
-            assert!(graph.knows_condition(query, true));
+            assert!(graph.knows_machine_order(format, relation, operands, true));
             graph
         });
         let (_, warm) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..8 {
-                assert!(graph.knows_condition(query, true));
+                assert!(graph.knows_machine_order(format, relation, operands, true));
             }
         });
         assert_eq!(exact.shared_operand(), Some(&root));

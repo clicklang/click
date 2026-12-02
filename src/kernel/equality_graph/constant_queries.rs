@@ -267,12 +267,11 @@ mod tests {
         )
         .unwrap();
         let source = Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left: Box::new(written),
-                right: Box::new(OldMachineTerm::uint64_constant(7)),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int64,
+                CompareRelation::Equal,
+                [&written, &OldMachineTerm::uint64_constant(7)],
+            ),
             true,
         );
         let context = PureFactContext::new().assume_proposition(source.clone());

@@ -113,7 +113,11 @@ fn numeric_aliases_transfer_only_address_separation_not_pointer_identity() {
     assert!(!context.contains_known(&alias(&b, &c)));
     assert!(!separated.contains_known(&different(&a, &c)));
     let same = context.assume_proposition(Proposition::condition_is(numeric(&a, &c), true));
-    assert!(!same.addresses_separated_by_class(numeric(&a, &c).old_form()));
+    assert!(
+        same.equality_graph
+            .address_separation_source(numeric(&a, &c).producer_view())
+            .is_none()
+    );
 }
 
 #[test]

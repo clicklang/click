@@ -210,25 +210,25 @@ fn fact_congruence_keeps_predicate_truth_out_of_resource_equality_history() {
         false,
     );
     assert!(value_checkpoint == child.input_key());
-    assert!(child.knows_condition(
-        StoredConditionTerm::signed_less_than(var(40), var(43)).old_form(),
+    assert!(child.knows_bool_value(
+        StoredConditionTerm::signed_less_than(var(40), var(43)).producer_view(),
         false
     ));
     assert!(derived.append_inputs_from(&child));
-    assert!(!derived.knows_condition(
-        StoredConditionTerm::signed_less_than(var(40), var(43)).old_form(),
+    assert!(!derived.knows_bool_value(
+        StoredConditionTerm::signed_less_than(var(40), var(43)).producer_view(),
         false
     ));
-    assert!(!base.knows_condition(
-        StoredConditionTerm::signed_less_than(var(40), var(43)).old_form(),
+    assert!(!base.knows_bool_value(
+        StoredConditionTerm::signed_less_than(var(40), var(43)).producer_view(),
         false
     ));
-    assert!(derived.knows_condition(
-        StoredConditionTerm::signed_less_than(var(42), var(41)).old_form(),
+    assert!(derived.knows_bool_value(
+        StoredConditionTerm::signed_less_than(var(42), var(41)).producer_view(),
         true
     ));
-    assert!(!base.knows_condition(
-        StoredConditionTerm::signed_less_than(var(42), var(41)).old_form(),
+    assert!(!base.knows_bool_value(
+        StoredConditionTerm::signed_less_than(var(42), var(41)).producer_view(),
         true
     ));
 }
@@ -621,10 +621,15 @@ fn full_pointer_queries_refresh_late_address_aliases() {
         let ambient = indices.map(|index| premises[index].clone());
         let facts = crate::kernel::proof::PureFactStore::from_ordered(&ambient);
         assert!(
-            facts
-                .assumptions()
-                .equality_graph
-                .knows_condition(condition.old_form(), *value),
+            condition
+                .pointer_equality()
+                .expect("pointer goal")
+                .with_written(|pair| {
+                    facts
+                        .assumptions()
+                        .equality_graph
+                        .knows_pointer_equation(pair, *value)
+                }),
             "admission order {indices:?}"
         );
         normalize_using_conditions(&goal, &premises, &facts).expect("selected cursor chain");

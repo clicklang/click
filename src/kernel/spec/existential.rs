@@ -139,12 +139,14 @@ mod tests {
 
     fn equality(variable: Variable, value: u32) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::Variable(variable)),
-                right: Box::new(OldMachineTerm::constant(value)),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    &OldMachineTerm::Variable(variable),
+                    &OldMachineTerm::constant(value),
+                ],
+            ),
             true,
         )
     }

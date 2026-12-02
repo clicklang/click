@@ -4,12 +4,14 @@ use std::cell::Cell;
 
 fn fact(variable: u64, value: i64) -> Proposition {
     Proposition::condition_is(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(OldMachineTerm::Variable(Variable(variable))),
-            right: Box::new(OldMachineTerm::constant(value as _)),
-        },
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [
+                &OldMachineTerm::Variable(Variable(variable)),
+                &OldMachineTerm::constant(value as _),
+            ],
+        ),
         true,
     )
 }

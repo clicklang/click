@@ -350,12 +350,11 @@ mod tests {
         assert!(
             !fact
                 .with_proposition(Proposition::condition_is(
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::Equal,
-                        left: Box::new(OldMachineTerm::constant(0)),
-                        right: Box::new(OldMachineTerm::constant(0))
-                    },
+                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::Equal,
+                        [&OldMachineTerm::constant(0), &OldMachineTerm::constant(0)]
+                    ),
                     true
                 ))
                 .reference_observation

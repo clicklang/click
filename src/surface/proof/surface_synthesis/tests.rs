@@ -2358,7 +2358,7 @@ fn load_defining_equation_uses_entry_state() {
             .store(pointer.clone(), int32(7)),
     );
     let load = OldMachineTerm::read_named(
-        crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory_ref(entry.memory()))),
+        entry.program_point(),
         Box::new(pointer),
         crate::kernel::LoadKind::Int32,
     );
@@ -2416,7 +2416,7 @@ fn load_defining_equation_uses_saved_state() {
             ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer),
         );
     let load = OldMachineTerm::read_named(
-        crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory_ref(base.memory()))),
+        base.program_point(),
         Box::new(pointer.clone()),
         crate::kernel::LoadKind::Int32,
     );
@@ -7453,7 +7453,7 @@ fn shared_algebraic_reads_and_variables_raise_without_tree_exports() {
 fn shared_boolean_raising_preserves_overflow_and_algebraic_spelling() {
     use crate::kernel::{
         AlgebraicTermNode, AlgebraicValue, AlgebraicValueType, KernelMatch, KernelTermExport,
-        KernelTermImport, MachineOperandView,
+        MachineOperandView,
     };
     let _session = crate::kernel::VerificationSession::enter();
     let variable = Variable(999986);

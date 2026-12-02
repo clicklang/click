@@ -26,12 +26,14 @@ fn inconsistent_context_retains_its_false_premise() {
 fn consistent_context_retains_its_symbolic_premise() {
     let source = true_source();
     let target = Proposition::condition_is(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(OldMachineTerm::Variable(Variable(777))),
-            right: Box::new(OldMachineTerm::constant(0)),
-        },
+        StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [
+                &OldMachineTerm::Variable(Variable(777)),
+                &OldMachineTerm::constant(0),
+            ],
+        ),
         true,
     );
     assert!(
@@ -67,21 +69,19 @@ fn context_free_disjoint_store_transport_stays_closed() {
         LoadKind::Int32,
     );
     let source = Proposition::condition_is(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(old_load.clone()),
-            right: Box::new(old_load.clone()),
-        },
+        StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [&old_load, &old_load],
+        ),
         true,
     );
     let target = Proposition::condition_is(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(new_load),
-            right: Box::new(old_load),
-        },
+        StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [&new_load, &old_load],
+        ),
         true,
     );
 
@@ -98,12 +98,14 @@ fn context_free_disjoint_store_transport_stays_closed() {
 fn retained_premises_ignore_unrelated_ambient_context_at_scale() {
     let source = true_source();
     let target = Proposition::condition_is(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(OldMachineTerm::Variable(Variable(777))),
-            right: Box::new(OldMachineTerm::constant(0)),
-        },
+        StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [
+                &OldMachineTerm::Variable(Variable(777)),
+                &OldMachineTerm::constant(0),
+            ],
+        ),
         true,
     );
     let expected = Proposition::Implies(

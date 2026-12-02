@@ -542,7 +542,7 @@ fn pure_match_constructor_obligation_work_is_linear_in_the_family() {
 
 #[test]
 fn typed_universal_intro_adds_fresh_bounds_without_scanning_ambient_facts() {
-    use crate::kernel::{MachineIntegerType, OldConditionTerm};
+    use crate::kernel::MachineIntegerType;
     type TestProof = ProofObject<(), ProofObligation<(), Arc<OutcomeProofState<()>>>, ()>;
     let binder = Variable(186);
     let body = Proposition::Predicate {
@@ -613,7 +613,7 @@ fn typed_universal_intro_adds_fresh_bounds_without_scanning_ambient_facts() {
 /// share its variable. Exercise both success and refusal in cold contexts.
 #[test]
 fn known_computation_work_ignores_related_and_unrelated_facts() {
-    use crate::kernel::{IntegerTerm, OldConditionTerm};
+    use crate::kernel::IntegerTerm;
     let mut hits = Vec::new();
     let mut misses = Vec::new();
     for size in [16u64, 64, 256] {
@@ -679,8 +679,7 @@ fn known_computation_work_ignores_related_and_unrelated_facts() {
 fn literal_constructor_field_known_work_scales_with_the_goal() {
     use crate::kernel::{
         AlgebraicSchemas, AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue,
-        AlgebraicValueType, AlgebraicVariantType, OldConditionTerm, ProgramType, ProgramValue,
-        VerificationSession,
+        AlgebraicValueType, AlgebraicVariantType, ProgramType, ProgramValue, VerificationSession,
     };
     let mut costs = Vec::new();
     for count in [4, 16, 64] {
@@ -841,7 +840,7 @@ fn computed_negations_known_work_scales_with_the_goal() {
 
 #[test]
 fn strict_literal_remainder_bound_known_work_ignores_context_growth() {
-    use crate::kernel::{CompareRelation, MachineBinaryOp, MachineIntegerType, OldConditionTerm};
+    use crate::kernel::{CompareRelation, MachineBinaryOp, MachineIntegerType};
     let mut samples = [Vec::new(), Vec::new()];
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
@@ -900,7 +899,7 @@ fn strict_literal_remainder_bound_known_work_ignores_context_growth() {
 
 #[test]
 fn unsigned_remainder_dividend_bound_known_work_ignores_context_growth() {
-    use crate::kernel::{CompareRelation, MachineBinaryOp, MachineIntegerType, OldConditionTerm};
+    use crate::kernel::{CompareRelation, MachineBinaryOp, MachineIntegerType};
     let mut samples = [Vec::new(), Vec::new()];
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
@@ -972,7 +971,7 @@ fn unsigned_remainder_dividend_bound_known_work_ignores_context_growth() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: signed quotient hit and miss scaling took 0.6s"]
 fn signed_quotient_sign_known_work_ignores_context_growth() {
-    use crate::kernel::{CompareRelation, MachineBinaryOp, MachineIntegerType, OldConditionTerm};
+    use crate::kernel::{CompareRelation, MachineBinaryOp, MachineIntegerType};
     let mut samples = [Vec::new(), Vec::new()];
     for size in [8, 32, 64] {
         let _session = crate::kernel::VerificationSession::enter();
@@ -1043,7 +1042,7 @@ fn signed_quotient_sign_known_work_ignores_context_growth() {
 
 #[test]
 fn unchanged_machine_fold_known_work_ignores_context_growth() {
-    use crate::kernel::{CompareRelation, MachineIntegerType, OldConditionTerm};
+    use crate::kernel::{CompareRelation, MachineIntegerType};
     let _session = crate::kernel::VerificationSession::enter();
     let seed = OldMachineTerm::Variable(Variable(984_001));
     let end = OldMachineTerm::Variable(Variable(984_002));
@@ -1099,7 +1098,7 @@ fn unchanged_machine_fold_known_work_ignores_context_growth() {
 
 #[test]
 fn unfolded_machine_range_known_work_ignores_context_growth() {
-    use crate::kernel::{CompareRelation, MachineBinaryOp, MachineIntegerType, OldConditionTerm};
+    use crate::kernel::{CompareRelation, MachineBinaryOp, MachineIntegerType};
     let _session = crate::kernel::VerificationSession::enter();
     let ty = MachineIntegerType::UInt64;
     let input = OldMachineTerm::Variable(Variable(996_001));
@@ -1456,8 +1455,8 @@ fn apply_fact_quantified_sources_use_selected_alpha_keys() {
 
 #[test]
 fn known_compound_comparison_work_is_linear_in_selected_clauses() {
+    use crate::kernel::KernelTermExport;
     use crate::kernel::machine_integer::comparison::retained_arithmetic_comparison;
-    use crate::kernel::{KernelTermExport, OldConditionTerm};
     let mut costs = Vec::new();
     for size in [8, 16, 32, 64] {
         let _session = crate::kernel::VerificationSession::enter();
@@ -1474,7 +1473,7 @@ fn known_compound_comparison_work_is_linear_in_selected_clauses() {
                 );
                 Proposition::condition_is(
                     if shared {
-                        retained_arithmetic_comparison(native.old_form()).unwrap()
+                        retained_arithmetic_comparison(native.producer_view()).unwrap()
                     } else {
                         native
                     },
@@ -1585,7 +1584,7 @@ fn automatic_object_separation_ignores_ambient_address_facts() {
 
 #[test]
 fn selected_match_conditionals_known_work_ignores_context_growth() {
-    use crate::kernel::{CompareRelation, MachineIntegerType, OldConditionTerm};
+    use crate::kernel::{CompareRelation, MachineIntegerType};
     let _session = crate::kernel::VerificationSession::enter();
     let payload = OldMachineTerm::Variable(Variable(986_000));
     let expected = OldMachineTerm::Variable(Variable(986_001));
@@ -1593,13 +1592,10 @@ fn selected_match_conditionals_known_work_ignores_context_growth() {
         StoredConditionTerm::machine_compare(MachineIntegerType::Int32, relation, left, right)
     };
     let conditional = |left, right, then_term| OldMachineTerm::If {
-        condition: crate::kernel::StoredConditionTerm::from_native_input(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(left),
-                right: Box::new(right),
-            },
+        condition: crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [&left, &right],
         ),
         then_term: Box::new(then_term),
         else_term: Box::new(OldMachineTerm::constant(0)),
@@ -1715,8 +1711,7 @@ fn pointer_index_projection_looks_up_only_its_full_width_bound() {
 fn known_constructor_order_looks_up_only_the_selected_payload_bound() {
     use crate::kernel::{
         AlgebraicBitvectorMatchArm, AlgebraicTermNode, AlgebraicValue, AlgebraicValueType,
-        CompareRelation, KernelMatch, MachineIntegerType, OldConditionTerm, ProgramType,
-        ProgramValue,
+        CompareRelation, KernelMatch, MachineIntegerType, ProgramType, ProgramValue,
     };
     let _session = crate::kernel::VerificationSession::enter();
     let payload = OldMachineTerm::Variable(Variable(986_001));
@@ -1739,12 +1734,11 @@ fn known_constructor_order_looks_up_only_the_selected_payload_bound() {
     };
     let bound = |term, upper| {
         Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left: Box::new(term),
-                right: Box::new(OldMachineTerm::constant(upper)),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                [&term, &OldMachineTerm::constant(upper)],
+            ),
             true,
         )
     };

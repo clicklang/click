@@ -361,12 +361,14 @@ mod tests {
         );
         for stored in [
             condition.clone(),
-            StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left: Box::new(OldMachineTerm::Variable(variable)),
-                right: Box::new(OldMachineTerm::constant(10)),
-            }),
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                [
+                    &OldMachineTerm::Variable(variable),
+                    &OldMachineTerm::constant(10),
+                ],
+            ),
         ] {
             let context = PureFactContext::new()
                 .assume_proposition(Proposition::condition_is(stored.clone(), false));
@@ -402,12 +404,14 @@ mod tests {
         );
         for stored in [
             condition.clone(),
-            StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::Variable(load)),
-                right: Box::new(OldMachineTerm::Variable(Variable(994811))),
-            }),
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    &OldMachineTerm::Variable(load),
+                    &OldMachineTerm::Variable(Variable(994811)),
+                ],
+            ),
         ] {
             for truth in [true, false] {
                 let context = PureFactContext::new()

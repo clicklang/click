@@ -212,16 +212,20 @@ impl PureFactContext {
         use crate::kernel::machine_integer::comparison::{ComparisonOperand, NativeComparisonView};
         use MachineOperandView as V;
         if let (V::Old(a), V::Old(b)) = (left, right) {
-            return self.decide_from_order_rules(
-                StoredConditionTerm::machine_compare(
+            let field = StoredConditionTerm::machine_compare(
+                format,
+                CompareRelation::Equal,
+                a.clone(),
+                b.clone(),
+            );
+            return field.producer_view().constant().or_else(|| {
+                self.decide_written_machine_order_rules(
+                    field.producer_view(),
                     format,
                     CompareRelation::Equal,
-                    a.clone(),
-                    b.clone(),
+                    [a, b],
                 )
-                .try_old_form()?
-                .into(),
-            );
+            });
         }
         if count_fold_split_matches(left, right, self)
             || count_fold_split_matches(right, left, self)
@@ -410,18 +414,13 @@ impl PureFactContext {
         if let Some([a, b]) = view.written_offset_operands() {
             return self.decide_offset_order_rules(a, b);
         }
-        if let BooleanOperandView::Native(OldConditionTerm::Compare {
-            format,
-            relation,
-            left,
-            right,
-        }) = view
-        {
+        if let Some((format, relation, operands)) = view.comparison() {
+            let written = operands.map(MachineOperandView::written_predicate_operand);
             return self.decide_written_machine_order_rules(
                 view,
-                *format,
-                *relation,
-                [left, right],
+                format,
+                relation,
+                written.each_ref().map(|word| word.as_ref()),
             );
         }
         self.decide_observed_order_rules(view)
@@ -979,9 +978,7 @@ impl PureFactContext {
                 [lower, upper],
             );
             self.difference_graph_proves_stored(&order)
-                || order
-                    .try_old_form()
-                    .is_some_and(|written| self.stated_unsigned_order_view(written))
+                || self.stated_unsigned_order_view(&order)
                 || (strict
                     && self.has_written_operand_comparison(
                         format,
@@ -1009,8 +1006,8 @@ impl PureFactContext {
     }
 
     /// Exact stated orders only; retain the native route's four written forms.
-    fn stated_unsigned_order_view(&self, order: &OldConditionTerm) -> bool {
-        if matches!(order, OldConditionTerm::Compare { .. }) {
+    fn stated_unsigned_order_view(&self, order: &StoredConditionTerm) -> bool {
+        if order.producer_view().comparison().is_some() {
             return crate::kernel::proof::fact_reasoning::order_claim_forms(
                 &Proposition::condition_is(order.clone(), true),
             )
@@ -1020,7 +1017,10 @@ impl PureFactContext {
                 if self.condition_facts.stored_value(condition) == Some(*value))
             });
         }
-        if let Some(source) = self.observation_comparisons.source(order, true) {
+        if let Some(source) = order
+            .try_old_form()
+            .and_then(|written| self.observation_comparisons.source(written, true))
+        {
             record_implicit_consulted_premises(self, source);
             true
         } else {
@@ -1070,10 +1070,12 @@ impl PureFactContext {
             return crate::kernel::machine_integer::comparison::native_comparison_view(view, true)
                 .is_some_and(|order| graph.decide_shared_order(&order) == Some(true));
         }
-        if let BooleanOperandView::Shared(root) = view
-            && let Some(written) = root.shallow_written_order()
-        {
-            return graph.decide(&written) == Some(true);
+        if let Some((format, relation, operands)) = field.written_comparison_operands() {
+            return graph.decide_comparison_operands(
+                format,
+                relation,
+                operands.map(MachineOperandView::Old),
+            ) == Some(true);
         }
         field
             .try_old_form()
@@ -2448,38 +2450,6 @@ thread_local! {
     static EXACT_ORDER_EVIDENCE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// An order fact at `format`, held with `value`, as the references
-/// `(lower, upper, strict)` for `lower < upper` (strict) or `lower <=
-/// upper`: `>` and `>=` swap their operands, and a false order is the
-/// reversed order with the opposite strictness. Constant-size match.
-pub(in crate::kernel) fn held_order_at(
-    format: MachineIntegerType,
-    condition: &OldConditionTerm,
-    value: bool,
-) -> Option<(&OldMachineTerm, &OldMachineTerm, bool)> {
-    use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
-    let (condition_format, relation, operands) =
-        BooleanOperandView::Native(condition).comparison()?;
-    if condition_format != format {
-        return None;
-    }
-    let (
-        relation,
-        [
-            MachineOperandView::Old(lower),
-            MachineOperandView::Old(upper),
-        ],
-    ) = directed_machine_comparison(relation, operands, value)
-    else {
-        return None;
-    };
-    match relation {
-        Relation::Less => Some((lower, upper, true)),
-        Relation::LessEqual => Some((lower, upper, false)),
-        Relation::Equal | Relation::NotEqual => None,
-    }
-}
-
 /// The formats whose order facts the format-indexed order walk
 /// ([`PureFactContext::exact_wide_order_path_evidence`]) follows: the 64-bit
 /// orders and the `uint32` order. The `int32` order has its own walk
@@ -2521,10 +2491,7 @@ impl PureFactContext {
         // A maintained bound keyed by this exact value also handles exact
         // widening. Do not invoke the general decision fallbacks here: this
         // query is part of every checked range projection.
-        guard
-            .try_old_form()
-            .and_then(OldConditionTerm::reflexive_value)
-            == Some(true)
+        guard.producer_view().reflexive_machine_comparison() == Some(true)
             || self.exact_written_condition_value(&guard) == Some(true)
             || guard.producer_view().constant() == Some(true)
             || self
@@ -2868,15 +2835,31 @@ impl PureFactContext {
             .each_ref()
             .map(|operand| operand.operand_view());
         let strict = view.relation == Relation::Less;
-        let equal = |a: V<'_>, b: V<'_>| match (a, b) {
-            (V::Old(a), V::Old(b)) => StoredConditionTerm::int64_equal(a.clone(), b.clone()),
-            _ => NativeComparisonView {
+        let unequal = |a: V<'_>, b: V<'_>| {
+            // A signed or unsigned chain can be strengthened by the exact
+            // bitwise Int64 disequality. Preserve its producer and orientation.
+            let written = StoredConditionTerm::written_machine_comparison(
+                MachineIntegerType::Int64,
+                crate::kernel::CompareRelation::Equal,
+                [a, b],
+            );
+            if let Some(source) = self.selected_comparison_source(written.producer_view(), false) {
+                record_implicit_consulted_premises(self, source);
+                return true;
+            }
+            if matches!((a, b), (V::Old(_), V::Old(_)))
+                && self.exact_written_condition_value(&written) == Some(false)
+            {
+                return true;
+            }
+            let observed = NativeComparisonView {
                 format,
                 relation: Relation::Equal,
                 operands: [a, b]
                     .map(|operand| ComparisonOperand::Observation(operand.retain(format))),
             }
-            .integer_condition(),
+            .integer_condition();
+            self.exact_written_condition_value(&observed) == Some(false)
         };
         let zero = OldMachineTerm::uint64_constant(0);
         if unsigned
@@ -2884,19 +2867,14 @@ impl PureFactContext {
                 (lower.uint64_constant(), strict),
                 (Some(0), true) | (Some(1), false)
             )
-            && [equal(upper, V::Old(&zero)), equal(V::Old(&zero), upper)]
-                .iter()
-                .any(|zero| self.exact_written_condition_value(zero) == Some(false))
+            && (unequal(upper, V::Old(&zero)) || unequal(V::Old(&zero), upper))
         {
             return Some(true);
         }
         match self.wide_order_chain_views(lower, upper, unsigned) {
             Some(true) => return Some(true),
             Some(false) if !strict => return Some(true),
-            Some(false)
-                if self.exact_written_condition_value(&equal(lower, upper)) == Some(false)
-                    || self.exact_written_condition_value(&equal(upper, lower)) == Some(false) =>
-            {
+            Some(false) if unequal(lower, upper) || unequal(upper, lower) => {
                 return Some(true);
             }
             Some(false) | None => {}
@@ -3633,24 +3611,26 @@ mod annotated_alignment_premise_tests {
         // Address annotations share identity. Keep the written stronger
         // premise for exact citation, independently of a weaker alignment
         // premise.
-        let source = OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left: Box::new(OldMachineTerm::uint64_bitwise_and(
-                OldMachineTerm::object_pointer_address(
-                    pointer.clone(),
-                    Some(CAccessClass::Scalar(CScalarClass::Int)),
+        let source = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int64,
+            CompareRelation::Equal,
+            [
+                &OldMachineTerm::uint64_bitwise_and(
+                    OldMachineTerm::object_pointer_address(
+                        pointer.clone(),
+                        Some(CAccessClass::Scalar(CScalarClass::Int)),
+                    ),
+                    OldMachineTerm::uint64_constant(7),
                 ),
-                OldMachineTerm::uint64_constant(7),
-            )),
-            right: Box::new(OldMachineTerm::uint64_constant(0)),
-        };
+                &OldMachineTerm::uint64_constant(0),
+            ],
+        );
         assert_eq!(
-            &source,
-            OldConditionTerm::pointer_aligned(pointer.clone(), 8).old_form()
+            source,
+            OldConditionTerm::pointer_aligned(pointer.clone(), 8)
         );
         let bare = OldConditionTerm::pointer_aligned(pointer.clone(), 4);
-        let context = PureFactContext::new().assume_condition(source.clone(), true);
+        let context = PureFactContext::new().assume_condition_field(source.clone(), true);
         assert_eq!(
             context.pointer_alignment_certificate_decision(&pointer, 4),
             Some((true, Some(Proposition::condition_is(source.clone(), true))))
@@ -3794,32 +3774,29 @@ mod exact_order_path_tests {
             for _ in 0..14 {
                 let (left, right) = (Box::new(terms.term()), Box::new(terms.term()));
                 let condition = match terms.next() % 4 {
-                    0 => OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessThan,
-                        left,
-                        right,
-                    },
-                    1 => OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessEqual,
-                        left,
-                        right,
-                    },
-                    2 => OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterThan,
-                        left,
-                        right,
-                    },
-                    _ => OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterEqual,
-                        left,
-                        right,
-                    },
+                    0 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::LessThan,
+                        [&left, &right],
+                    ),
+                    1 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::LessEqual,
+                        [&left, &right],
+                    ),
+                    2 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::GreaterThan,
+                        [&left, &right],
+                    ),
+                    _ => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::GreaterEqual,
+                        [&left, &right],
+                    ),
                 };
-                context = context.assume_condition(condition, !terms.next().is_multiple_of(3));
+                context =
+                    context.assume_condition_field(condition, !terms.next().is_multiple_of(3));
             }
             for _ in 0..40 {
                 let (left, right) = (terms.term(), terms.term());
@@ -3903,32 +3880,29 @@ mod exact_order_path_tests {
             for _ in 0..14 {
                 let (left, right) = (Box::new(terms.term()), Box::new(terms.term()));
                 let condition = match terms.next() % 4 {
-                    0 => OldConditionTerm::Compare {
-                        format: crate::kernel::MachineIntegerType::Int32,
-                        relation: crate::kernel::CompareRelation::LessThan,
-                        left,
-                        right,
-                    },
-                    1 => OldConditionTerm::Compare {
-                        format: crate::kernel::MachineIntegerType::Int32,
-                        relation: crate::kernel::CompareRelation::LessEqual,
-                        left,
-                        right,
-                    },
-                    2 => OldConditionTerm::Compare {
-                        format: crate::kernel::MachineIntegerType::Int32,
-                        relation: crate::kernel::CompareRelation::GreaterThan,
-                        left,
-                        right,
-                    },
-                    _ => OldConditionTerm::Compare {
-                        format: crate::kernel::MachineIntegerType::Int32,
-                        relation: crate::kernel::CompareRelation::GreaterEqual,
-                        left,
-                        right,
-                    },
+                    0 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        crate::kernel::MachineIntegerType::Int32,
+                        crate::kernel::CompareRelation::LessThan,
+                        [&left, &right],
+                    ),
+                    1 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        crate::kernel::MachineIntegerType::Int32,
+                        crate::kernel::CompareRelation::LessEqual,
+                        [&left, &right],
+                    ),
+                    2 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        crate::kernel::MachineIntegerType::Int32,
+                        crate::kernel::CompareRelation::GreaterThan,
+                        [&left, &right],
+                    ),
+                    _ => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        crate::kernel::MachineIntegerType::Int32,
+                        crate::kernel::CompareRelation::GreaterEqual,
+                        [&left, &right],
+                    ),
                 };
-                context = context.assume_condition(condition, !terms.next().is_multiple_of(3));
+                context =
+                    context.assume_condition_field(condition, !terms.next().is_multiple_of(3));
             }
             for _ in 0..40 {
                 let (left, right) = (terms.term(), terms.term());
@@ -3999,24 +3973,22 @@ mod exact_order_path_tests {
         let work_beside = |unrelated: u64| {
             let mut context = PureFactContext::new();
             for index in 0..8 {
-                context = context.assume_condition(
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessThan,
-                        left: Box::new(var(index)),
-                        right: Box::new(var(index + 1)),
-                    },
+                context = context.assume_condition_field(
+                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::LessThan,
+                        [&var(index), &var(index + 1)],
+                    ),
                     true,
                 );
             }
             for index in 0..unrelated {
-                context = context.assume_condition(
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessThan,
-                        left: Box::new(var(1_000 + 2 * index)),
-                        right: Box::new(var(1_001 + 2 * index)),
-                    },
+                context = context.assume_condition_field(
+                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::LessThan,
+                        [&var(1_000 + 2 * index), &var(1_001 + 2 * index)],
+                    ),
                     true,
                 );
             }
@@ -4046,21 +4018,13 @@ mod memory_order_view_tests {
     };
 
     fn observed_condition(condition: &StoredConditionTerm) -> StoredConditionTerm {
-        let OldConditionTerm::Compare {
-            format,
-            relation,
-            left,
-            right,
-        } = condition.old_form()
-        else {
-            unreachable!()
-        };
+        let (format, relation, [left, right]) = condition.written_comparison_operands().unwrap();
         let observe = |value: &OldMachineTerm| {
             IntegerTerm::Machine(
                 SharedMachineIntegerTerm::from_shared(
-                    *format,
+                    format,
                     KernelTermImport::default()
-                        .machine_arithmetic(*format, value)
+                        .machine_arithmetic(format, value)
                         .unwrap(),
                 )
                 .unwrap(),

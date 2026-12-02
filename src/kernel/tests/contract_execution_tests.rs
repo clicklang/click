@@ -1624,7 +1624,7 @@ fn verified_function_rule_coerces_null_constants_in_contract_views() {
         matches!(&fact.proposition(), condition_source_0 @ Proposition::ConditionIs(
                 _,
                 true
-            ) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare { format: MachineIntegerType::Int32, relation: CompareRelation::Equal, left: _, right }, _)) if (right.as_const() == Some(1))))
+            ) if matches!(condition_source_0.written_machine_comparison(), Some((MachineIntegerType::Int32, CompareRelation::Equal, [_, right], _)) if (right.as_const() == Some(1))))
     }));
 }
 

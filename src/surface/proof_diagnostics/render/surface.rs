@@ -1063,7 +1063,6 @@ impl Printer<'_> {
                     if polarity { "==" } else { "!=" }
                 )));
             }
-            _ => None,
         }
     }
 
