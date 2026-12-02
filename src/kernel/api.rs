@@ -887,7 +887,7 @@ mod loop_exit_sharing_tests {
     fn retained_exit_context_records_opposite_truth_without_changing_parent() {
         use crate::kernel::proof::PureFactStore;
         let condition = StoredConditionTerm::int32_equal(
-            OldMachineTerm::Variable(Variable(9_901_100)),
+            OldMachineTerm::var(Variable(9_901_100)),
             OldMachineTerm::constant(0),
         );
         let before = Proposition::condition_is(condition.clone(), true);
@@ -6961,8 +6961,8 @@ pub(crate) fn population_observations_equal(left: &ExecutionState, right: &Execu
 
 #[cfg(test)]
 pub fn prove_program_max_lt_returns_right(a: Variable, b: Variable) -> Option<Theorem> {
-    let a_bits = OldMachineTerm::Variable(a);
-    let b_bits = OldMachineTerm::Variable(b);
+    let a_bits = OldMachineTerm::var(a);
+    let b_bits = OldMachineTerm::var(b);
     let a_value = int32(a_bits.clone());
     let b_value = int32(b_bits.clone());
     let condition = program_max_lt_condition(a_bits.clone(), b_bits.clone());
@@ -6997,8 +6997,8 @@ pub fn prove_program_max_lt_returns_right(a: Variable, b: Variable) -> Option<Th
 
 #[cfg(test)]
 pub fn prove_program_max_not_lt_returns_left(a: Variable, b: Variable) -> Option<Theorem> {
-    let a_bits = OldMachineTerm::Variable(a);
-    let b_bits = OldMachineTerm::Variable(b);
+    let a_bits = OldMachineTerm::var(a);
+    let b_bits = OldMachineTerm::var(b);
     let a_value = int32(a_bits.clone());
     let b_value = int32(b_bits.clone());
     let condition = program_max_lt_condition(a_bits, b_bits);
@@ -9058,7 +9058,7 @@ mod retained_fold_law_tests {
                     OldMachineTerm::uint64_constant(n)
                 }
             };
-            let x = OldMachineTerm::Variable(Variable(1005000));
+            let x = OldMachineTerm::var(Variable(1005000));
             let raw = |op, a, b| OldMachineTerm::Binary {
                 format,
                 op,
@@ -9151,7 +9151,7 @@ mod retained_lowering_result_tests {
         let expressions = [
             SpecExpression::Add(
                 Box::new(SpecExpression::value(ProgramValue::Int32(
-                    OldMachineTerm::Variable(Variable(999992)),
+                    OldMachineTerm::var(Variable(999992)),
                 ))),
                 Box::new(SpecExpression::value(ProgramValue::Int32(
                     OldMachineTerm::constant(1),

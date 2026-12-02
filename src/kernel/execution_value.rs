@@ -111,6 +111,30 @@ impl ExecutionValue {
         }
     }
 
+    /// The defining cell of an undisplaced pointer read at an outcome boundary.
+    pub(crate) fn pointer_read_cell(&self) -> Option<KernelMemoryRead> {
+        let pointer = self.shared_pointer()?;
+        if pointer.element_count_operand().is_some() {
+            return None;
+        }
+        if let Some(KernelTermNode::PointerRead { point, address, .. }) =
+            self.shared().map(KernelTerm::node)
+        {
+            return Some(KernelMemoryRead::new(point.clone(), address.clone()));
+        }
+        let address = pointer.node().address.written().ok()?;
+        match (&address.base, address.offset.view()) {
+            (AddressBase::Load(_) | AddressBase::FunctionSymbolic(_), OffsetView::Constant(0)) => {
+                crate::kernel::equality_graph::logical_pointer_read_cell(address)
+            }
+            (AddressBase::ExternalArgument, OffsetView::Int32Scaled { index, .. }) => {
+                let read = crate::kernel::scalar_read_observation(index.operand_view())?;
+                Some(KernelMemoryRead::at(read.point, &read.pointer))
+            }
+            _ => None,
+        }
+    }
+
     pub(in crate::kernel) fn slice_length(&self) -> Option<Self> {
         Some(match self.shared_pointer()?.element_count_operand()? {
             MachineOperandView::Shared(root) => Self::Shared(root.clone()),
@@ -477,6 +501,12 @@ impl StoredMemoryValue {
             || (self.0.observed == other.0.observed
                 && matches!((self.0.value.root(), other.0.value.root()), (Some(a), Some(b)) if a == b))
     }
+    pub(in crate::kernel) fn contains_machine_match(&self) -> bool {
+        self.0.value.root().is_some_and(|root| {
+            matches!(root.node(), KernelTermNode::Match(_)) || root.has_machine_matches()
+        })
+    }
+
     /// A cell holding `value` as an observation: what reading the cell gives,
     /// recorded without a write.
     pub(crate) fn observed(value: impl Into<ExecutionValue>) -> Self {
@@ -919,7 +949,7 @@ mod tests {
     #[test]
     fn exact_native_value_comparison_does_not_use_machine_storage_equivalence() {
         let _session = crate::kernel::VerificationSession::enter();
-        let argument = OldMachineTerm::Variable(Variable(998319));
+        let argument = OldMachineTerm::var(Variable(998319));
         let call = |argument| {
             ProgramValue::UInt32(OldMachineTerm::ClickFunctionApplication {
                 name: "payload_identity".into(),
@@ -963,7 +993,7 @@ mod tests {
         let term = OldMachineTerm::machine_binary(
             MachineIntegerType::UInt32,
             MachineBinaryOp::Multiply,
-            OldMachineTerm::Variable(Variable(998320)),
+            OldMachineTerm::var(Variable(998320)),
             OldMachineTerm::uint32_constant(3),
         );
         let native = ExecutionValue::from(ProgramValue::UInt32(term.clone()));
@@ -1339,6 +1369,9 @@ impl StoredProgramPayload {
                 OldMachineTerm::FloatArithmetic(operation) if operation.format() == format => {
                     operation.root()
                 }
+                OldMachineTerm::MemoryLoad(_, _, kind) if *kind == format.load_kind() => {
+                    KernelTermImport::default().float(format, word)
+                }
                 OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {
                     KernelTermImport::default().float(format, word)
                 }
@@ -1367,6 +1400,43 @@ impl StoredProgramPayload {
                     .machine_arithmetic(carrier, &word)
                     .unwrap_or_else(|| KernelTerm::owned_written_machine_operand(carrier, word));
                 return Self::Value(root.into());
+            }
+            OldMachineTerm::If {
+                condition,
+                then_term,
+                else_term,
+            } => {
+                let condition = condition.kernel_operand();
+                let [yes, no] = [then_term, else_term]
+                    .map(|word| KernelTerm::owned_written_machine_operand(carrier, *word));
+                return Self::Value(
+                    KernelTerm::machine_if_shared(carrier, [condition, yes, no]).into(),
+                );
+            }
+            OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
+                let matched = KernelMatch::from_written_machine_arms(carrier, &scrutinee, arms);
+                return Self::Value(matched.into_term().into());
+            }
+            OldMachineTerm::RangeFold {
+                start,
+                end,
+                initial,
+                accumulator,
+                item,
+                body,
+            } => {
+                // Fold inputs are written int32 words. Preserve a bound's spelling
+                // even when a registered variable also names a read.
+                let arguments = [start, end, initial, body].map(|word| {
+                    KernelTerm::owned_written_machine_operand(MachineIntegerType::Int32, *word)
+                });
+                let fold = KernelFold::new(KernelFoldIndex::Int32, accumulator, item, arguments)
+                    .expect("four int32 fold operands");
+                return Self::Value(
+                    fold.into_term()
+                        .with_machine_observation_type(carrier)
+                        .into(),
+                );
             }
             OldMachineTerm::PureApplicationCount(application) => {
                 let root = KernelTerm::application_count(&application)

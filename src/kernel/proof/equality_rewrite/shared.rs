@@ -958,7 +958,7 @@ mod tests {
     #[test]
     fn retained_float_conversion_exact_rewrite_matches_native() {
         let _session = VerificationSession::enter();
-        let from = OldMachineTerm::Variable(Variable(995889));
+        let from = OldMachineTerm::var(Variable(995889));
         let to = OldMachineTerm::constant(0x3fc00000);
         let native = OldMachineTerm::opaque_conversion("c_float32_to_int32", from.clone());
         let expected = super::super::rewrite_term(&native, &from, &to);
@@ -982,9 +982,9 @@ mod tests {
     fn common_call_exact_rewriting_preserves_common_results_and_noops() {
         use crate::kernel::{ProgramValue, PureFunctionArgument, SharedPureApplication};
         let _session = VerificationSession::enter();
-        let from = OldMachineTerm::Variable(Variable(995880));
-        let to = OldMachineTerm::Variable(Variable(995881));
-        let missing = OldMachineTerm::Variable(Variable(995882));
+        let from = OldMachineTerm::var(Variable(995880));
+        let to = OldMachineTerm::var(Variable(995881));
+        let missing = OldMachineTerm::var(Variable(995882));
         for format in crate::kernel::machine_integer::FORMATS {
             let application = SharedPureApplication::intern(
                 "exact_call".into(),
@@ -1015,11 +1015,11 @@ mod tests {
     fn opaque_replacements_and_retained_leaves_match_native_without_export() {
         let _session = VerificationSession::enter();
         for ty in [T::Int32, T::UInt64] {
-            let x = OldMachineTerm::Variable(Variable(1006400));
+            let x = OldMachineTerm::var(Variable(1006400));
             let opaque = OldMachineTerm::If {
                 condition: crate::kernel::StoredConditionTerm::variable(Variable(1006401)),
                 then_term: x.clone().into(),
-                else_term: OldMachineTerm::Variable(Variable(1006402)).into(),
+                else_term: OldMachineTerm::var(Variable(1006402)).into(),
             };
             let sum = OldMachineTerm::Binary {
                 format: ty,
@@ -1032,7 +1032,7 @@ mod tests {
                 for from in [
                     x.clone(),
                     sum.clone(),
-                    OldMachineTerm::Variable(Variable(1006403)),
+                    OldMachineTerm::var(Variable(1006403)),
                 ] {
                     let expected = super::super::rewrite_term(&native, &from, &opaque);
                     let exports = KernelTermExport::machine_export_count();
@@ -1053,11 +1053,11 @@ mod tests {
     #[test]
     fn opaque_exact_sources_and_replacements_retain_both_fold_endpoint_formats() {
         let _session = VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(1006410));
+        let x = OldMachineTerm::var(Variable(1006410));
         let to = OldMachineTerm::If {
             condition: crate::kernel::StoredConditionTerm::variable(Variable(1006411)),
             then_term: x.clone().into(),
-            else_term: OldMachineTerm::Variable(Variable(1006412)).into(),
+            else_term: OldMachineTerm::var(Variable(1006412)).into(),
         };
         for (x, to) in [(x.clone(), to.clone()), (to, x)] {
             for ty in [T::Int32, T::UInt64] {
@@ -1073,7 +1073,7 @@ mod tests {
                     )
                     .unwrap();
                 let end =
-                    SharedIntegerRangeEndpoint::intern(OldMachineTerm::Variable(Variable(1006413)));
+                    SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(Variable(1006413)));
                 let body: SharedIntegerTerm = IntegerTerm::Variable(Variable(1006414)).into();
                 let fold = IntegerTerm::RangeFold {
                     index: if ty == T::Int32 {
@@ -1130,8 +1130,8 @@ mod tests {
         let _session = VerificationSession::enter();
         let opaque = OldMachineTerm::If {
             condition: crate::kernel::StoredConditionTerm::variable(Variable(1006420)),
-            then_term: OldMachineTerm::Variable(Variable(1006421)).into(),
-            else_term: OldMachineTerm::Variable(Variable(1006422)).into(),
+            then_term: OldMachineTerm::var(Variable(1006421)).into(),
+            else_term: OldMachineTerm::var(Variable(1006422)).into(),
         };
         let source = OldMachineTerm::add(opaque.clone(), opaque);
         let replacement = OldMachineTerm::constant(7);
@@ -1179,7 +1179,7 @@ mod tests {
         let pointer = SymbolicMemory::global_pointer("opaque-canonical");
         let later = intern_memory(memory.memory().clone().store(
             pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::Variable(Variable(1006433))),
+            ProgramValue::Int32(OldMachineTerm::var(Variable(1006433))),
         ));
         let sum = |memory: SharedMemory, literal| OldMachineTerm::Binary {
             format: T::Int32,
@@ -1192,14 +1192,14 @@ mod tests {
                     LoadKind::Int32,
                 )
                 .into(),
-                else_term: OldMachineTerm::Variable(Variable(1006431)).into(),
+                else_term: OldMachineTerm::var(Variable(1006431)).into(),
             }
             .into(),
             right: literal,
         };
         let native = sum(memory.clone(), OldMachineTerm::constant(1).into());
         let root = retained(T::Int32, &native);
-        let to = OldMachineTerm::Variable(Variable(1006432));
+        let to = OldMachineTerm::var(Variable(1006432));
         for (retained_state, hit) in [(memory, true), (later, false)] {
             let source = sum(retained_state, OldMachineTerm::uint32_constant(1).into());
             assert_ne!(native, source);
@@ -1245,7 +1245,7 @@ mod tests {
             right: Box::new(right),
         };
         let from = mask(plain, OldMachineTerm::uint64_constant(7));
-        let to = OldMachineTerm::Variable(Variable(1006441));
+        let to = OldMachineTerm::var(Variable(1006441));
         for native in [
             mask(annotated.clone(), OldMachineTerm::uint64_constant(7)),
             mask(OldMachineTerm::uint64_constant(7), annotated),
@@ -1264,8 +1264,8 @@ mod tests {
 
     fn differential(format: T) {
         let _session = VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(1006000));
-        let y = OldMachineTerm::Variable(Variable(1006001));
+        let x = OldMachineTerm::var(Variable(1006000));
+        let y = OldMachineTerm::var(Variable(1006001));
         let c = |bits| KernelTermExport::machine(&constant(format, bits)).unwrap();
         let raw = |op, a, b| OldMachineTerm::Binary {
             format,
@@ -1325,8 +1325,8 @@ mod tests {
     #[test]
     fn exact_rewrite_shared_casts_unaries_and_literal_recovery_match_native() {
         let _session = VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(1006100));
-        let y = OldMachineTerm::Variable(Variable(1006101));
+        let x = OldMachineTerm::var(Variable(1006100));
+        let y = OldMachineTerm::var(Variable(1006101));
         let mut terms = Vec::new();
         for ty in [T::Int8, T::UInt16, T::Int32, T::UInt32, T::Int64, T::UInt64] {
             let zero = KernelTermExport::machine(&constant(ty, 0)).unwrap();
@@ -1427,8 +1427,8 @@ mod tests {
     #[test]
     fn exact_rewrite_of_a_call_guard_matches_its_whole_word_before_arguments() {
         let _session = VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(1006201));
-        let y = OldMachineTerm::Variable(Variable(1006202));
+        let x = OldMachineTerm::var(Variable(1006201));
+        let y = OldMachineTerm::var(Variable(1006202));
         let word = |v: &OldMachineTerm| imported(T::Int32, v);
         let call =
             KernelTerm::checked_call(KernelType::Bool, "guard_argument".into(), vec![word(&x)]);
@@ -1506,14 +1506,14 @@ mod tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(KernelTermExport::machine(&found).unwrap(), expected);
 
-        let index = OldMachineTerm::Variable(Variable(1006200));
+        let index = OldMachineTerm::var(Variable(1006200));
         let indexed = pointer.offset_by_int32_elements(index.clone());
         let read = crate::kernel::eval::load_variable_for_cell(
             &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &indexed,
             LoadKind::Int32,
         );
-        let native = OldMachineTerm::Variable(read);
+        let native = OldMachineTerm::var(read);
         let root = imported(T::Int32, &native);
         let one = OldMachineTerm::constant(1);
         let expected = super::super::rewrite_term(&native, &index, &one);

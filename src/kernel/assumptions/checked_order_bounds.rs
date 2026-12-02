@@ -489,7 +489,7 @@ mod tests {
             MachineIntegerType::UInt32,
             MachineIntegerType::Int64,
         ] {
-            let x = OldMachineTerm::Variable(Variable(982003));
+            let x = OldMachineTerm::var(Variable(982003));
             let literal = |n| {
                 if format == MachineIntegerType::Int64 {
                     OldMachineTerm::int64_constant(n)
@@ -534,7 +534,7 @@ mod tests {
     #[test]
     fn signed_wide_extrema_keep_strictness_and_branches() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(982000));
+        let x = OldMachineTerm::var(Variable(982000));
         let less = |n| {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int64,

@@ -48,12 +48,12 @@ fn stored_pointer_and_offset_equality_collect_fold_and_pointer_domains_under_a_b
     for order in [declarations, [declarations[1], declarations[0]]] {
         let _session = crate::kernel::VerificationSession::enter();
         let index = OldMachineTerm::RangeFold {
-            start: OldMachineTerm::Variable(*bound).into(),
-            end: OldMachineTerm::Variable(free).into(),
+            start: OldMachineTerm::var(*bound).into(),
+            end: OldMachineTerm::var(free).into(),
             initial: OldMachineTerm::constant(0).into(),
             accumulator: acc,
             item,
-            body: OldMachineTerm::Variable(item).into(),
+            body: OldMachineTerm::var(item).into(),
         };
         let offset = AddressOffset::scaled_int32_node(index, 4);
         let pointers = order.map(|(name, ty)| {
@@ -72,9 +72,9 @@ fn stored_pointer_and_offset_equality_collect_fold_and_pointer_domains_under_a_b
                 .with_bounds_owner(Some(Address::symbolic(owner)))
                 .with_bounds(Some(SubobjectBounds::new(
                     Address::symbolic(start),
-                    OldMachineTerm::Variable(width),
+                    OldMachineTerm::var(width),
                 )))
-                .with_element_count(OldMachineTerm::Variable(count))
+                .with_element_count(OldMachineTerm::var(count))
         });
         assert_eq!(pointers[0].address(), pointers[1].address());
         let [left, right] = pointers;

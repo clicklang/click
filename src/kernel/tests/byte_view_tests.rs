@@ -232,7 +232,7 @@ fn byte_loads_read_each_little_endian_byte_of_constant_64_bit_cells() {
 
 #[test]
 fn byte_loads_of_symbolic_cells_extract_the_shifted_masked_byte() {
-    let value = OldMachineTerm::Variable(Variable(7301));
+    let value = OldMachineTerm::var(Variable(7301));
     let memory = SymbolicMemory::new().store(word(0), ProgramValue::UInt32(value.clone()));
     assert_eq!(
         load_byte(&memory, 2, ProgramType::UInt8, Some(ByteOrder::Little)),
@@ -249,7 +249,7 @@ fn byte_loads_of_symbolic_cells_extract_the_shifted_masked_byte() {
         )))
     );
 
-    let wide = OldMachineTerm::Variable(Variable(7302));
+    let wide = OldMachineTerm::var(Variable(7302));
     let memory = SymbolicMemory::new().store(word(0), ProgramValue::UInt64(wide.clone()));
     assert_eq!(
         load_byte(&memory, 5, ProgramType::UInt8, Some(ByteOrder::Little)),
@@ -293,7 +293,7 @@ fn signed_byte_loads_sign_extend_a_constant_byte_and_refuse_a_symbolic_one() {
     );
     let symbolic = SymbolicMemory::new().store(
         word(0),
-        ProgramValue::UInt32(OldMachineTerm::Variable(Variable(7303))),
+        ProgramValue::UInt32(OldMachineTerm::var(Variable(7303))),
     );
     assert!(is_load_type_mismatch(&load_byte(
         &symbolic,
@@ -355,7 +355,7 @@ fn byte_stores_update_the_containing_uint64_cell_in_place() {
 
 #[test]
 fn byte_stores_into_a_symbolic_uint32_cell_keep_the_other_bytes() {
-    let value = OldMachineTerm::Variable(Variable(7304));
+    let value = OldMachineTerm::var(Variable(7304));
     let memory = SymbolicMemory::new().store(word(0), ProgramValue::UInt32(value.clone()));
     let after = store_byte(memory, 1, crate::kernel::uint8(0x5Au32), ByteOrder::Little);
     assert_eq!(
@@ -447,7 +447,7 @@ fn a_one_byte_cell_is_read_as_its_own_access() {
 fn a_32_bit_read_of_the_other_signedness_is_the_sign_cast_of_the_word() {
     use MachineIntegerType::{Int32, UInt32};
     let constant = OldMachineTerm::constant(u32::MAX);
-    let variable = OldMachineTerm::Variable(Variable(613_101));
+    let variable = OldMachineTerm::var(Variable(613_101));
     for term in [constant, variable] {
         for (stored, read, cast) in [
             (Int32, Int32, None),
@@ -530,7 +530,7 @@ fn character_loads_read_a_one_byte_cell_of_the_other_signedness_as_its_bits() {
             Some(int8(byte as i8))
         );
     }
-    let variable = OldMachineTerm::Variable(Variable(613_001));
+    let variable = OldMachineTerm::var(Variable(613_001));
     assert_eq!(
         ProgramType::UInt8.read_cell(&ProgramValue::Int8(variable.clone())),
         Some(ProgramValue::UInt8(OldMachineTerm::machine_integer_cast(
@@ -628,7 +628,7 @@ fn integer_loads_read_a_cell_of_the_other_signedness_as_its_bits() {
             )))
         );
     }
-    let variable = OldMachineTerm::Variable(Variable(613_002));
+    let variable = OldMachineTerm::var(Variable(613_002));
     assert_eq!(
         ProgramType::UInt16.read_cell(&ProgramValue::Int16(variable.clone())),
         Some(ProgramValue::UInt16(OldMachineTerm::machine_integer_cast(

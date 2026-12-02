@@ -122,7 +122,7 @@ mod tests {
     use crate::kernel::{KernelTermImport, VerificationSession};
 
     fn variable(n: u64) -> OldMachineTerm {
-        OldMachineTerm::Variable(crate::kernel::Variable(998100 + n))
+        OldMachineTerm::var(crate::kernel::Variable(998100 + n))
     }
     fn range(graph: &mut DifferenceGraph, value: &OldMachineTerm, lo: u32, hi: u32) {
         graph.assume_stored_condition(

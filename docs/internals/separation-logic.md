@@ -325,14 +325,20 @@ proportional to arm contributions and the written interface, with no
 search for additional facts or scan of the inherited memory or facts.
 
 Bare `if`, `cases`, and `match` in function proofs rejoin when their
-arms meet at a live program point. They can also join proof-only arms on
-the shared returned state. Live call outcomes can rejoin after a catch.
-Loop interfaces apply to ordinary exits, including breaks. Function
-returns from the loop have their own goals. `finish()` is supported for
-direct C branch arms at their boundary, direct arms of function-proof
-`if`, `cases`, and `outcomes`, and logical arms in proposition proofs.
-Routing mixed constructor arms and loop preservation arms to their
-nearest goal boundary remains part of this design.
+arms meet at a live program point. They can also join fact-only arms in
+proposition proofs, in a loop body, and over the shared returned state.
+In proposition proofs the explicit interfaces use that same checked
+fact-join code. Live call outcomes can rejoin after a catch. Loop interfaces
+apply to ordinary exits, including breaks. Function returns from the loop
+have their own goals.
+
+`finish()` is supported for direct C branch arms at their boundary,
+direct arms of function-proof `if`, `cases`, and `outcomes`, and
+logical arms in proposition proofs without an explicit interface.
+An execution `match` can mix finishing arms with one continuing
+constructor. A direct `if` or `cases` arm in `maintain` can finish
+the iteration. Routing through other nested scopes and joining several
+continuing constructors beside a finishing arm remain part of this design.
 See [the current tactic reference](../reference/tactics/index.md#what-facts-survive-a-join).
 
 ## Observable facts

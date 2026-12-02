@@ -36,7 +36,7 @@ fn function_with_segment(name: &str, segment: MemorySegment) -> ProgramFunction 
 
 fn entry_state() -> ExecutionState {
     ExecutionState::new()
-        .with_local("active", int32(OldMachineTerm::Variable(Variable(980_001))))
+        .with_local("active", int32(OldMachineTerm::var(Variable(980_001))))
         .with_local(
             "cells",
             ProgramValue::pointer(Address::new(
@@ -116,7 +116,7 @@ fn unrelated_concrete_guard_does_not_refine_named_guard() {
 fn active_is_zero(value: bool) -> PureFactContext {
     PureFactContext::new().assume_proposition(Proposition::condition_is(
         StoredConditionTerm::int32_equal(
-            OldMachineTerm::Variable(Variable(980_001)),
+            OldMachineTerm::var(Variable(980_001)),
             OldMachineTerm::constant(0),
         ),
         value,

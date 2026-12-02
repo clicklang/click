@@ -11016,7 +11016,7 @@ mod zero_quantity_graph_tests {
     use super::*;
 
     fn var(id: u64) -> OldMachineTerm {
-        OldMachineTerm::Variable(Variable(id))
+        OldMachineTerm::var(Variable(id))
     }
 
     fn required(quantity: OldMachineTerm) -> ResourceFact {
@@ -14875,18 +14875,13 @@ mod support_removal_tests {
     fn selected_range_join_uses_graph_endpoint_decision_without_fact_path_fallback() {
         let (a, b) = (Variable(90_010), Variable(90_011));
         let endpoint = |variable| {
-            OldMachineTerm::add(
-                OldMachineTerm::Variable(variable),
-                OldMachineTerm::constant(1),
-            )
+            OldMachineTerm::add(OldMachineTerm::var(variable), OldMachineTerm::constant(1))
         };
         let base = Address::symbolic(Variable(90_012));
         let left = MemoryRange::new(base.clone(), OldMachineTerm::constant(0), endpoint(a));
         let right = MemoryRange::new(base.clone(), endpoint(b), OldMachineTerm::constant(16));
-        let premise = StoredConditionTerm::int32_equal(
-            OldMachineTerm::Variable(a),
-            OldMachineTerm::Variable(b),
-        );
+        let premise =
+            StoredConditionTerm::int32_equal(OldMachineTerm::var(a), OldMachineTerm::var(b));
         let parent = PureFactContext::new();
         let branch = parent.clone().assume_condition_field(premise.clone(), true);
         let _scope = branch.enter_id_scope();
@@ -15111,8 +15106,8 @@ mod support_removal_tests {
 #[test]
 fn symbolic_struct_coverage_uses_exact_element_indices() {
     let base = Address::symbolic(Variable(99_300));
-    let i = OldMachineTerm::Variable(Variable(99_301));
-    let n = OldMachineTerm::Variable(Variable(99_302));
+    let i = OldMachineTerm::var(Variable(99_301));
+    let n = OldMachineTerm::var(Variable(99_302));
     let owned = MemoryRange::new_with_element_width(base.clone(), 0u32.into(), n.clone(), 16);
     let required = |pointer: Address, bytes| {
         MemoryRange::new_with_element_width(pointer, 0u32.into(), bytes, 1)
@@ -15266,10 +15261,7 @@ mod related_pointer_root_tests {
     fn external(index: u64) -> Address {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(
-                OldMachineTerm::Variable(Variable(986_400 + index)),
-                4,
-            ),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(986_400 + index)), 4),
         )
     }
 
@@ -15368,7 +15360,7 @@ mod shared_wide_bound_tests {
     fn mixed_endpoint_coverage_needs_the_complete_bound_without_export() {
         let _session = VerificationSession::enter();
         let base = Address::new("shared_wide_bound".into(), AddressOffset::constant(0));
-        let length = OldMachineTerm::Variable(Variable(1018501));
+        let length = OldMachineTerm::var(Variable(1018501));
         let low = OldMachineTerm::uint32_from_64(length.clone());
         let narrow = MemoryRange::new_with_element_width(
             base.clone(),

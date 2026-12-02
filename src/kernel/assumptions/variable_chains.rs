@@ -299,8 +299,8 @@ mod tests {
             }
             for pair in edges {
                 let edge = StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::Variable(pair[0]),
-                    OldMachineTerm::Variable(pair[1]),
+                    OldMachineTerm::var(pair[0]),
+                    OldMachineTerm::var(pair[1]),
                 );
                 context = context.assume_condition_field(edge.clone(), true);
                 if pair[0] != variables[1] {
@@ -315,8 +315,8 @@ mod tests {
                 assert_eq!(span.rank, position);
             }
             let query = StoredConditionTerm::signed_less_than(
-                OldMachineTerm::Variable(variables[0]),
-                OldMachineTerm::Variable(variables[4]),
+                OldMachineTerm::var(variables[0]),
+                OldMachineTerm::var(variables[4]),
             );
             assert_eq!(
                 context.decide_from_variable_chain(query.producer_view()),
@@ -331,7 +331,7 @@ mod tests {
 
     #[test]
     fn branching_orders_do_not_order_siblings() {
-        let variable = |id| OldMachineTerm::Variable(Variable(id));
+        let variable = |id| OldMachineTerm::var(Variable(id));
         let context = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::signed_less_than(variable(1), variable(3)),
@@ -377,8 +377,8 @@ mod memory_tests {
         for pair in variables.windows(2) {
             context = context.assume_condition_field(
                 StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::Variable(pair[0]),
-                    OldMachineTerm::Variable(pair[1]),
+                    OldMachineTerm::var(pair[0]),
+                    OldMachineTerm::var(pair[1]),
                 ),
                 true,
             );
@@ -386,7 +386,7 @@ mod memory_tests {
         for (index, variable) in variables.iter().enumerate() {
             context = context.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(*variable),
+                    OldMachineTerm::var(*variable),
                     OldMachineTerm::constant(index as u32 + 1),
                 ),
                 true,
@@ -395,7 +395,7 @@ mod memory_tests {
         let pointer = |variable, stride| {
             Address::new(
                 AddressBase::from("ordered"),
-                AddressOffset::scale_int32(OldMachineTerm::Variable(variable), stride),
+                AddressOffset::scale_int32(OldMachineTerm::var(variable), stride),
             )
         };
         let mut memory = SymbolicMemory::new().with_block("ordered", 4096);

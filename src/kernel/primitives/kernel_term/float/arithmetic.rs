@@ -588,7 +588,7 @@ mod tests {
     fn float_arithmetic_preserves_width_order_bits_and_raw_structure() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-            let variable = OldMachineTerm::Variable(Variable(999930));
+            let variable = OldMachineTerm::var(Variable(999930));
             let literal = match format {
                 KernelFloatType::Float32 => OldMachineTerm::constant(0xffc01234),
                 KernelFloatType::Float64 => OldMachineTerm::uint64_constant(0xfff8000000001234),

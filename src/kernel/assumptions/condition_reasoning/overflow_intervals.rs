@@ -1239,7 +1239,7 @@ mod tests {
         let format = MachineIntegerType::Int32;
         let facts = PureFactContext::new();
         let mut import = KernelTermImport::default();
-        let x = OldMachineTerm::Variable(Variable(994711));
+        let x = OldMachineTerm::var(Variable(994711));
         let one = OldMachineTerm::constant(1);
         let sum = OldMachineTerm::Binary {
             format,
@@ -1268,7 +1268,7 @@ mod tests {
         use crate::kernel::{KernelTermImport, MachineBinaryOp, SharedMachineIntegerTerm};
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
-        let x = OldMachineTerm::Variable(Variable(994701));
+        let x = OldMachineTerm::var(Variable(994701));
         let facts = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(2), x.clone()),
@@ -1377,7 +1377,7 @@ mod tests {
     fn unsigned_spellings_of_signed_division_endpoints_leave_the_overflow_pair_possible() {
         use MachineOperandView::Old;
         let context = PureFactContext::new();
-        let variable = OldMachineTerm::Variable(Variable(95203));
+        let variable = OldMachineTerm::var(Variable(95203));
         let unsigned = OldMachineTerm::uint32_constant;
         for (left, right, expected) in [
             (variable.clone(), unsigned(u32::MAX), None),
@@ -1393,8 +1393,8 @@ mod tests {
 
     #[test]
     fn int32_division_overflow_is_decided_from_operand_intervals_and_disequalities() {
-        let x = OldMachineTerm::Variable(Variable(95_201));
-        let y = OldMachineTerm::Variable(Variable(95_202));
+        let x = OldMachineTerm::var(Variable(95_201));
+        let y = OldMachineTerm::var(Variable(95_202));
         let constant = |value: i32| OldMachineTerm::constant(value as u32);
         let divide = StoredConditionTerm::signed_divide_overflows(x.clone(), y.clone());
         assert_eq!(
@@ -1514,7 +1514,7 @@ mod tests {
 
     #[test]
     fn int32_negation_overflow_is_excluded_by_a_disequality_at_int_min() {
-        let x = OldMachineTerm::Variable(Variable(95_301));
+        let x = OldMachineTerm::var(Variable(95_301));
         let constant = |value: i32| OldMachineTerm::constant(value as u32);
         // Unary minus lowers to `0 - x`.
         let negate = StoredConditionTerm::signed_subtract_overflows(constant(0), x.clone());
@@ -1565,8 +1565,8 @@ mod tests {
 
     #[test]
     fn equal_value_intervals_intersect_and_stay_branch_local() {
-        let x = OldMachineTerm::Variable(Variable(190_001));
-        let y = OldMachineTerm::Variable(Variable(190_002));
+        let x = OldMachineTerm::var(Variable(190_001));
+        let y = OldMachineTerm::var(Variable(190_002));
         let parent = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::signed_greater_equal(x.clone(), 0u32.into()),
@@ -1601,8 +1601,8 @@ mod tests {
 
     #[test]
     fn equal_value_intervals_preserve_signed_order_and_width() {
-        let x = OldMachineTerm::Variable(Variable(190_011));
-        let y = OldMachineTerm::Variable(Variable(190_012));
+        let x = OldMachineTerm::var(Variable(190_011));
+        let y = OldMachineTerm::var(Variable(190_012));
         for (condition, value, expected) in [
             (
                 StoredConditionTerm::signed_less_than(x.clone(), 10u32.into()),
@@ -1662,11 +1662,11 @@ mod tests {
 
     #[test]
     fn exact_signed_bounds_avoid_context_scan() {
-        let x = OldMachineTerm::Variable(Variable(91_001));
-        let y = OldMachineTerm::Variable(Variable(91_002));
+        let x = OldMachineTerm::var(Variable(91_001));
+        let y = OldMachineTerm::var(Variable(91_002));
         let mut assumptions = PureFactContext::new();
         for index in 0..128 {
-            let unrelated = OldMachineTerm::Variable(Variable(92_000 + index));
+            let unrelated = OldMachineTerm::var(Variable(92_000 + index));
             assumptions = assumptions.assume_condition_field(
                 StoredConditionTerm::signed_less_equal(unrelated, OldMachineTerm::constant(1_000)),
                 true,
@@ -1701,8 +1701,8 @@ mod tests {
     /// it does not reconstruct a bound by walking symbolic order facts.
     #[test]
     fn an_order_chain_requires_an_explicit_increment_bound() {
-        let i = OldMachineTerm::Variable(Variable(96_001));
-        let j = OldMachineTerm::Variable(Variable(96_002));
+        let i = OldMachineTerm::var(Variable(96_001));
+        let j = OldMachineTerm::var(Variable(96_002));
         let lower_and_link = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), i.clone()),
@@ -1756,7 +1756,7 @@ mod tests {
             None
         );
         // The lower direction: `-5 < k <= i`, `i <= 10` ranges `k - 1`.
-        let k = OldMachineTerm::Variable(Variable(96_003));
+        let k = OldMachineTerm::var(Variable(96_003));
         let below = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::signed_less_than(
@@ -1781,7 +1781,7 @@ mod tests {
         assert_eq!(below.signed_interval(&k), Some((-4, 10)));
         // A lower chain needs a constant below: `m <= k` alone leaves `m`
         // at INT32_MIN possible.
-        let m = OldMachineTerm::Variable(Variable(96_004));
+        let m = OldMachineTerm::var(Variable(96_004));
         let unbounded_below = below.assume_condition_field(
             StoredConditionTerm::signed_less_equal(m.clone(), k.clone()),
             true,
@@ -1797,7 +1797,7 @@ mod tests {
 
     #[test]
     fn bounded_nested_increment_uses_reconstructed_interval() {
-        let x = OldMachineTerm::Variable(Variable(93_001));
+        let x = OldMachineTerm::var(Variable(93_001));
         let once = OldMachineTerm::add(x.clone(), OldMachineTerm::constant(1));
         let assumptions = PureFactContext::new()
             .assume_condition_field(
@@ -1820,7 +1820,7 @@ mod tests {
 
     #[test]
     fn compound_add_bounds_are_used_before_reconstruction() {
-        let x = OldMachineTerm::Variable(Variable(93_003));
+        let x = OldMachineTerm::var(Variable(93_003));
         let compound = OldMachineTerm::add(x, OldMachineTerm::constant(1));
         let assumptions = PureFactContext::new()
             .assume_condition_field(
@@ -1849,7 +1849,7 @@ mod tests {
 
     #[test]
     fn insufficient_nested_increment_bound_does_not_rule_out_overflow() {
-        let x = OldMachineTerm::Variable(Variable(93_002));
+        let x = OldMachineTerm::var(Variable(93_002));
         let once = OldMachineTerm::add(x.clone(), OldMachineTerm::constant(1));
         let assumptions = PureFactContext::new()
             .assume_condition_field(
@@ -1872,8 +1872,8 @@ mod tests {
 
     #[test]
     fn bounded_multiplication_uses_operand_intervals() {
-        let x = OldMachineTerm::Variable(Variable(93_004));
-        let y = OldMachineTerm::Variable(Variable(93_005));
+        let x = OldMachineTerm::var(Variable(93_004));
+        let y = OldMachineTerm::var(Variable(93_005));
         let assumptions = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::signed_greater_equal(x.clone(), OldMachineTerm::constant(0)),
@@ -1911,8 +1911,8 @@ mod tests {
     /// decide it (`bounded_multiplication_uses_operand_intervals`).
     #[test]
     fn bounds_on_a_wrapped_result_do_not_rule_out_its_overflow() {
-        let a = OldMachineTerm::Variable(Variable(93_010));
-        let b = OldMachineTerm::Variable(Variable(93_011));
+        let a = OldMachineTerm::var(Variable(93_010));
+        let b = OldMachineTerm::var(Variable(93_011));
         for result in [
             binary_node!(Int32, Subtract, Box::new(a.clone()), Box::new(b.clone())),
             binary_node!(Int32, Multiply, Box::new(a.clone()), Box::new(b.clone())),
@@ -1950,7 +1950,7 @@ mod tests {
     fn indicator(variable: u64) -> OldMachineTerm {
         OldMachineTerm::If {
             condition: StoredConditionTerm::int32_equal(
-                OldMachineTerm::Variable(Variable(variable)),
+                OldMachineTerm::var(Variable(variable)),
                 OldMachineTerm::constant(0),
             ),
             then_term: Box::new(OldMachineTerm::constant(1)),
@@ -2028,7 +2028,7 @@ mod tests {
 
     #[test]
     fn a_conditional_over_bounded_variables_uses_their_intervals() {
-        let x = OldMachineTerm::Variable(Variable(93_007));
+        let x = OldMachineTerm::var(Variable(93_007));
         let assumptions = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::signed_greater_equal(x.clone(), OldMachineTerm::constant(3)),
@@ -2105,9 +2105,9 @@ mod tests {
 
     #[test]
     fn widened_32_bit_operands_cannot_overflow_int64_addition() {
-        let t = OldMachineTerm::int64_from_uint32(OldMachineTerm::Variable(Variable(94_001)));
-        let x = OldMachineTerm::int64_from_32(OldMachineTerm::Variable(Variable(94_002)));
-        let wide = OldMachineTerm::Variable(Variable(94_003));
+        let t = OldMachineTerm::int64_from_uint32(OldMachineTerm::var(Variable(94_001)));
+        let x = OldMachineTerm::int64_from_32(OldMachineTerm::var(Variable(94_002)));
+        let wide = OldMachineTerm::var(Variable(94_003));
 
         // The widening constructors alone range both operands.
         assert_eq!(
@@ -2150,8 +2150,8 @@ mod tests {
 
     #[test]
     fn int64_division_and_multiplication_guards_use_only_queried_bounds() {
-        let n = OldMachineTerm::Variable(Variable(95_101));
-        let d = OldMachineTerm::Variable(Variable(95_102));
+        let n = OldMachineTerm::var(Variable(95_101));
+        let d = OldMachineTerm::var(Variable(95_102));
         let constant = OldMachineTerm::int64_constant;
         let positive = PureFactContext::new().assume_condition_field(
             crate::kernel::StoredConditionTerm::int64_signed_greater_than(d.clone(), constant(0)),
@@ -2264,8 +2264,8 @@ mod tests {
 
     #[test]
     fn int64_order_bounds_decide_addition_and_subtraction_overflow() {
-        let a = OldMachineTerm::Variable(Variable(95_001));
-        let b = OldMachineTerm::Variable(Variable(95_002));
+        let a = OldMachineTerm::var(Variable(95_001));
+        let b = OldMachineTerm::var(Variable(95_002));
         let constant = OldMachineTerm::int64_constant;
         let half = 1i64 << 62;
         let bounded = |a_lower: i64, a_upper: i64, b_lower: i64, b_upper: i64| {
@@ -2439,7 +2439,7 @@ mod tests {
             let masked = OldMachineTerm::Binary {
                 format: MachineIntegerType::Int32,
                 op: MachineBinaryOp::BitwiseAnd,
-                left: Box::new(OldMachineTerm::Variable(Variable(985301))),
+                left: Box::new(OldMachineTerm::var(Variable(985301))),
                 right: Box::new(OldMachineTerm::constant(mask)),
             };
             for bound in [0, 42, 128, u32::MAX] {
@@ -2591,8 +2591,8 @@ mod shared_widened_query_tests {
     fn shared_widened_sum_queries_preserve_bounds_and_sources() {
         use crate::kernel::{IntegerTerm, SharedMachineIntegerTerm};
         let _session = crate::kernel::VerificationSession::enter();
-        let a = OldMachineTerm::Variable(Variable(986101));
-        let b = OldMachineTerm::Variable(Variable(986102));
+        let a = OldMachineTerm::var(Variable(986101));
+        let b = OldMachineTerm::var(Variable(986102));
         let cases = [
             vec![],
             vec![
@@ -2698,8 +2698,8 @@ mod shared_overflow_query_tests {
     #[test]
     fn exact_signed_add_overflow_keeps_direct_sources_and_requires_both_bounds() {
         let _session = crate::kernel::VerificationSession::enter();
-        let a = OldMachineTerm::Variable(Variable(983719));
-        let b = OldMachineTerm::Variable(Variable(983720));
+        let a = OldMachineTerm::var(Variable(983719));
+        let b = OldMachineTerm::var(Variable(983720));
         let atom = StoredConditionTerm::signed_add_overflows(a.clone(), b.clone());
         let parent = PureFactContext::new();
         for truth in [false, true] {
@@ -2731,8 +2731,8 @@ mod shared_overflow_query_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let product = OldMachineTerm::multiply(
-            OldMachineTerm::Variable(Variable(983721)),
-            OldMachineTerm::Variable(Variable(983722)),
+            OldMachineTerm::var(Variable(983721)),
+            OldMachineTerm::var(Variable(983722)),
         );
         let operand = KernelTermImport::default()
             .machine_arithmetic(format, &product)
@@ -2761,8 +2761,8 @@ mod shared_overflow_query_tests {
         let written = OldMachineTerm::Binary {
             format,
             op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::Variable(Variable(983717))),
-            right: Box::new(OldMachineTerm::Variable(Variable(983718))),
+            left: Box::new(OldMachineTerm::var(Variable(983717))),
+            right: Box::new(OldMachineTerm::var(Variable(983718))),
         };
         let operand = SharedMachineIntegerTerm::from_shared(
             format,
@@ -2804,7 +2804,7 @@ mod shared_overflow_query_tests {
         let operand = SharedMachineIntegerTerm::from_shared(
             format,
             KernelTermImport::default()
-                .machine_arithmetic(format, &OldMachineTerm::Variable(Variable(983720)))
+                .machine_arithmetic(format, &OldMachineTerm::var(Variable(983720)))
                 .unwrap(),
         )
         .unwrap();
@@ -2844,7 +2844,7 @@ mod shared_overflow_query_tests {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
             let exports = crate::kernel::KernelTermExport::machine_export_count();
-            let written = OldMachineTerm::Variable(Variable(983719));
+            let written = OldMachineTerm::var(Variable(983719));
             let operand = SharedMachineIntegerTerm::from_shared(
                 format,
                 KernelTermImport::default()

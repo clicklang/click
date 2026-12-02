@@ -1616,7 +1616,7 @@ fn flat_body_admission_uses_cold_coordinates_but_refuses_general_geometry() {
     let symbolic = ResourceFact::own_memory(MemoryRange::new(
         pointer,
         0u32.into(),
-        OldMachineTerm::Variable(Variable(8_819_103)),
+        OldMachineTerm::var(Variable(8_819_103)),
     ));
     let general = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(symbolic);
     general.synchronize_memory_equalities(&facts);
@@ -1800,7 +1800,7 @@ fn decided_conditional_bodies_and_opaque_guards_are_constructed_once() {
         (ProgramValue::Int32(OldMachineTerm::constant(0)), 2),
         (ProgramValue::Int32(OldMachineTerm::constant(1)), 0),
         (
-            ProgramValue::Int32(OldMachineTerm::Variable(Variable(8_819_203))),
+            ProgramValue::Int32(OldMachineTerm::var(Variable(8_819_203))),
             1,
         ),
     ] {
@@ -2545,7 +2545,7 @@ fn fact_only_view_expansion_keeps_ambient_child_identity_and_binding() {
 fn cached_composite_expansion_reuses_symbolic_endpoint_fragments() {
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = Address::symbolic(Variable(9_831_200));
-    let end = OldMachineTerm::Variable(Variable(9_831_201));
+    let end = OldMachineTerm::var(Variable(9_831_201));
     let facts = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::signed_less_than(2u32.into(), end.clone()),
         true,

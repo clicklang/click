@@ -35,7 +35,7 @@ fn a_literal_span_is_checked_in_the_selected_memory() {
     let id = StringLiteralId::new("literal_span", 0);
     let pointer = SymbolicMemory::string_literal_pointer(&id, b"ok\0");
     let memory = SymbolicMemory::new().with_read_only_block(pointer.base.clone(), 3);
-    let bytes = OldMachineTerm::Variable(Variable(92_001));
+    let bytes = OldMachineTerm::var(Variable(92_001));
     let facts = PureFactContext::new()
         .assume_condition_field(
             StoredConditionTerm::signed_less_equal(0u32.into(), bytes.clone()),
@@ -65,7 +65,7 @@ fn a_literal_span_is_checked_in_the_selected_memory() {
     );
     assert!(facts.proves_memory_loadable(&memory, &Default::default(), &alias, &bytes));
 
-    let wide = OldMachineTerm::Variable(Variable(92_003));
+    let wide = OldMachineTerm::var(Variable(92_003));
     let facts = facts.assume_condition_field(
         StoredConditionTerm::uint64_less_equal(wide.clone(), OldMachineTerm::uint64_constant(3)),
         true,

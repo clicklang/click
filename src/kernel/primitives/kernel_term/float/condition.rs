@@ -505,13 +505,13 @@ mod tests {
                 ],
             }
             .to_vec();
-            values.push(OldMachineTerm::Variable(Variable(999978)));
+            values.push(OldMachineTerm::var(Variable(999978)));
             values.push(OldMachineTerm::opaque_conversion(
                 match format {
                     KernelFloatType::Float32 => "c_int32_to_float32",
                     KernelFloatType::Float64 => "c_int32_to_float64",
                 },
-                OldMachineTerm::Variable(Variable(999979)),
+                OldMachineTerm::var(Variable(999979)),
             ));
             for value in values {
                 let mut predicates = vec![];

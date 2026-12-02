@@ -182,8 +182,8 @@ mod tests {
                 let native = OldMachineTerm::Binary {
                     format,
                     op,
-                    left: Box::new(OldMachineTerm::Variable(Variable(997101))),
-                    right: Box::new(OldMachineTerm::Variable(Variable(997102))),
+                    left: Box::new(OldMachineTerm::var(Variable(997101))),
+                    right: Box::new(OldMachineTerm::var(Variable(997102))),
                 };
                 let Some(root) = KernelTermImport::default().machine_arithmetic(format, &native)
                 else {

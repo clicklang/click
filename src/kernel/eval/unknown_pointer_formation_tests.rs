@@ -331,13 +331,13 @@ fn split_formation_fixture() -> (
     let p = Pointer::new(
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(930_999)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(930_999)), 4),
         ),
         ProgramType::Int32Pointer,
     );
-    let from = OldMachineTerm::Variable(Variable(930_601));
-    let to = OldMachineTerm::Variable(Variable(930_602));
-    let i = OldMachineTerm::Variable(Variable(930_603));
+    let from = OldMachineTerm::var(Variable(930_601));
+    let to = OldMachineTerm::var(Variable(930_602));
+    let i = OldMachineTerm::var(Variable(930_603));
     let facts = PureFactContext::new()
         .assume_condition_field(
             StoredConditionTerm::signed_less_than(0u32.into(), from.clone()),
@@ -405,8 +405,8 @@ fn formation_selects_the_containing_symbolic_piece_beside_prefix_and_suffix_view
 fn null_pointer_zero_offsets_use_scalar_evidence_and_preserve_refusals() {
     for (wide, unsigned) in [(false, false), (true, false), (true, true)] {
         let _session = crate::kernel::VerificationSession::enter();
-        let offset = OldMachineTerm::Variable(Variable(933_000));
-        let alias = OldMachineTerm::Variable(Variable(933_001));
+        let offset = OldMachineTerm::var(Variable(933_000));
+        let alias = OldMachineTerm::var(Variable(933_001));
         let constant = |n| match (wide, unsigned) {
             (true, true) => OldMachineTerm::uint64_constant(n),
             (true, false) => OldMachineTerm::int64_constant(n as i64),
@@ -481,7 +481,7 @@ fn a_registered_zero_index_permits_null_pointer_formation() {
         4,
     );
     let facts = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::int32_equal(OldMachineTerm::Variable(load), 0u32.into()),
+        StoredConditionTerm::int32_equal(OldMachineTerm::var(load), 0u32.into()),
         true,
     );
     let result = pointer_offset_by_elements_paths(

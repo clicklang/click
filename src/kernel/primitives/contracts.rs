@@ -4838,25 +4838,25 @@ mod guarded_quantified_cell_tests {
     }
 
     fn variable(variable: Variable) -> Box<OldMachineTerm> {
-        Box::new(OldMachineTerm::Variable(variable))
+        Box::new(OldMachineTerm::var(variable))
     }
 
     /// `p + v` for a byte array `p`, indexed by an unsigned 64-bit `v`.
     fn wide_cell(base: &Address) -> Address {
-        base.offset_by_typed_elements(OldMachineTerm::Variable(index()), 1, true, true)
+        base.offset_by_typed_elements(OldMachineTerm::var(index()), 1, true, true)
     }
 
     fn parameter() -> Address {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(7)), 1),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(7)), 1),
         )
     }
 
     #[test]
     fn an_unsigned_guard_names_the_range_from_zero() {
         let base = parameter();
-        let length = OldMachineTerm::Variable(Variable(8));
+        let length = OldMachineTerm::var(Variable(8));
         let guard = holds(
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::UInt64,
@@ -4879,7 +4879,7 @@ mod guarded_quantified_cell_tests {
     fn a_guard_in_another_comparison_or_on_the_binder_names_nothing() {
         let base = parameter();
         let cell = wide_cell(&base);
-        let length = Box::new(OldMachineTerm::Variable(Variable(8)));
+        let length = Box::new(OldMachineTerm::var(Variable(8)));
         // A signed comparison does not bound an unsigned 64-bit index.
         let signed = holds(
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
@@ -4927,7 +4927,7 @@ mod guarded_quantified_cell_tests {
         // A base that moves with the binder is not one fixed range.
         let moving = wide_cell(&Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(index()), 1),
+            AddressOffset::scale_int32(OldMachineTerm::var(index()), 1),
         ));
         assert_eq!(
             MemoryRange::guarded_quantified_cells(&moving, index(), &bound, 1),
@@ -4957,7 +4957,7 @@ mod retained_loadable_count_tests {
                     OldMachineTerm::constant(x as u32)
                 }
             };
-            let x = OldMachineTerm::Variable(Variable(10993700));
+            let x = OldMachineTerm::var(Variable(10993700));
             let add = |a, b| OldMachineTerm::Binary {
                 format,
                 op: MachineBinaryOp::Add,

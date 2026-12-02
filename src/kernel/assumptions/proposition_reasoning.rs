@@ -5037,7 +5037,7 @@ mod constant_prefix_certificate_tests {
 
     #[test]
     fn order_path_checks_normalized_constant_prefix_and_live_premise() {
-        let upper = OldMachineTerm::Variable(Variable(999_481));
+        let upper = OldMachineTerm::var(Variable(999_481));
         let premise = StoredConditionTerm::signed_less_equal(2u32.into(), upper.clone());
         let context = PureFactContext::new().assume_condition_field(premise.clone(), true);
         let path = context
@@ -5093,7 +5093,7 @@ mod guided_condition_instantiation_tests {
     use super::*;
 
     fn variable(id: u64) -> OldMachineTerm {
-        OldMachineTerm::Variable(Variable(id))
+        OldMachineTerm::var(Variable(id))
     }
 
     fn array_read(index: OldMachineTerm, kind: LoadKind) -> OldMachineTerm {
@@ -5234,10 +5234,7 @@ mod guided_condition_instantiation_tests {
         };
         let one = OldMachineTerm::constant(1);
         let eight = OldMachineTerm::constant(8);
-        let pattern = raw(
-            OverflowOperation::Add,
-            [&OldMachineTerm::Variable(var), &one],
-        );
+        let pattern = raw(OverflowOperation::Add, [&OldMachineTerm::var(var), &one]);
         let body = Proposition::condition_is(pattern.clone(), false);
         for (target, expected) in [
             (
@@ -5466,8 +5463,8 @@ mod comparison_operand_order_tests {
     fn comparison_matching_keeps_equal_bound_aliases_and_mirrored_orders() {
         let _session = crate::kernel::VerificationSession::enter();
         let value = getter(4);
-        let x = OldMachineTerm::Variable(Variable(9_991_001));
-        let bound = OldMachineTerm::Variable(Variable(9_991_002));
+        let x = OldMachineTerm::var(Variable(9_991_001));
+        let bound = OldMachineTerm::var(Variable(9_991_002));
         let limit = OldMachineTerm::constant(2147483646);
         let value_alias = Proposition::condition_is(
             StoredConditionTerm::int32_equal(value.clone(), x.clone()),
@@ -5509,7 +5506,7 @@ mod order_endpoint_key_format_tests {
     use crate::kernel::{Variable, binary_node};
 
     fn var(id: u64) -> Box<OldMachineTerm> {
-        Box::new(OldMachineTerm::Variable(Variable(id)))
+        Box::new(OldMachineTerm::var(Variable(id)))
     }
 
     /// A sum keys at its own format: two `uint32` sums that differ only in
@@ -5707,7 +5704,7 @@ mod shared_wide_order_evidence_tests {
     fn shared_pointer_word_evidence_replays_only_its_selected_relation() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
-        let x = OldMachineTerm::Variable(Variable(992570));
+        let x = OldMachineTerm::var(Variable(992570));
         let tagged = OldMachineTerm::uint64_add(
             OldMachineTerm::integer_address(Address::symbolic(Variable(992571))),
             OldMachineTerm::uint64_constant(1),
@@ -5761,8 +5758,8 @@ mod shared_wide_order_evidence_tests {
                     OldMachineTerm::logical_machine_binary(
                         ty,
                         MachineBinaryOp::Multiply,
-                        OldMachineTerm::Variable(Variable(id)),
-                        OldMachineTerm::Variable(Variable(987000)),
+                        OldMachineTerm::var(Variable(id)),
+                        OldMachineTerm::var(Variable(987000)),
                     )
                 };
                 let term = |id| {
@@ -5877,7 +5874,7 @@ mod shared_wide_order_evidence_tests {
             |id| KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id));
         let observe =
             |root| IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(ty, root).unwrap());
-        let measure = OldMachineTerm::Variable(Variable(987120));
+        let measure = OldMachineTerm::var(Variable(987120));
         let bound = KernelTerm::machine_binary_shared(
             ty,
             MachineBinaryOp::Multiply,
@@ -5969,14 +5966,14 @@ mod shared_wide_order_evidence_tests {
                 ty,
                 MachineBinaryOp::Multiply,
                 load(0),
-                OldMachineTerm::Variable(Variable(987010)),
+                OldMachineTerm::var(Variable(987010)),
             );
             let named = crate::kernel::eval::canonical_term(&native);
             let observe = |term: &OldMachineTerm| {
                 IntegerTerm::Machine(MachineOperandView::Old(term).retain(ty))
             };
-            let a = OldMachineTerm::Variable(Variable(987011));
-            let b = OldMachineTerm::Variable(Variable(987012));
+            let a = OldMachineTerm::var(Variable(987011));
+            let b = OldMachineTerm::var(Variable(987012));
             let first = Proposition::condition_is(
                 StoredConditionTerm::machine_compare(
                     ty,
@@ -6009,7 +6006,7 @@ mod shared_wide_order_evidence_tests {
                 ty,
                 MachineBinaryOp::Multiply,
                 load(8),
-                OldMachineTerm::Variable(Variable(987010)),
+                OldMachineTerm::var(Variable(987010)),
             );
             let different = crate::kernel::eval::canonical_term(&different);
             let unrelated = Proposition::condition_is(

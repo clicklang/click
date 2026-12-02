@@ -2110,11 +2110,12 @@ fn close_claim_directly_from_outcome<'a>(
                 &state.program_point(),
             );
             let evaluate = |expression: &SyntaxTerm| {
-                evaluate_fixed_state_expression_through_kernel(
+                evaluate_fixed_state_program_value(
                     expression,
                     root.facts().assumptions(),
                     ContractEnvironment::new(&values, &array_refs)
                         .with_parameters(parameter_binding),
+                    BTreeMap::new(),
                     FixedStateFrame::new(pre_state, state, None, &RecordedStates::new())
                         .with_retained_result(value),
                     spec_definitions,
@@ -2123,24 +2124,21 @@ fn close_claim_directly_from_outcome<'a>(
                 .ok()
                 // What a read of a stored cell evaluates to is the value
                 // stored there (the read-over-write authority).
-                .map(|value| crate::kernel::read_over_write_program_value(&value))
+                .map(crate::kernel::read_over_write_execution_value)
+                .map(StoredProgramValue::from)
             };
             match (evaluate(left), evaluate(right)) {
                 (Some(kernel_left), Some(kernel_right)) => {
                     let rendered_left =
-                        crate::surface::proof_diagnostics::render::render_program_value_labeled(
+                        crate::surface::proof_diagnostics::render::source_stored_value(
                             &kernel_left,
                             &mut labels,
                         );
                     let rendered_right =
-                        crate::surface::proof_diagnostics::render::render_program_value_labeled(
+                        crate::surface::proof_diagnostics::render::source_stored_value(
                             &kernel_right,
                             &mut labels,
                         );
-                    // Whether the two sides are reads of one address, which
-                    // the unqualified address spelling tells.
-                    let same_address = describe_program_value(&kernel_left, parameter_binding)
-                        == describe_program_value(&kernel_right, parameter_binding);
                     // Two reads of one address of different kinds are two
                     // values whatever happened in between: say that, and not
                     // which state or store set them apart.
@@ -2168,7 +2166,10 @@ fn close_claim_directly_from_outcome<'a>(
                                 "the outcome state"
                             }
                         };
-                        if same_address && kernel_left != kernel_right {
+                        if crate::surface::diagnostics::same_cell_at_different_points(
+                            &kernel_left,
+                            &kernel_right,
+                        ) {
                             let surface_left = describe_contract_expression(left);
                             let surface_right = describe_contract_expression(right);
                             // Each side's memory, named by the point its read
@@ -2178,7 +2179,7 @@ fn close_claim_directly_from_outcome<'a>(
                             let recorded = proof
                                 .outcome_fixed_state_view()
                                 .map(|view| view.fixed_state.recorded_states);
-                            let read_memory = |value: &ProgramValue| {
+                            let read_memory = |value: &StoredProgramValue| {
                                 crate::surface::diagnostics::describe_read_memory(
                                     value,
                                     pre_state.observation_point_id(),
@@ -2244,7 +2245,7 @@ fn close_claim_directly_from_outcome<'a>(
                             // rather than points on the memory history, so the
                             // tracker is asked about the two states this claim
                             // compares.
-                            let model_field = |value: &ProgramValue, role: &str| {
+                            let model_field = |value: &StoredProgramValue, role: &str| {
                                 describe_model_field_mismatch(
                                     value,
                                     state,
@@ -2812,6 +2813,67 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
     let acts_on = |claim_index: usize| implicit_closer || Some(claim_index) == main_claim;
     let capturing_this_tactic =
         path_capture.is_some_and(|capture| capture.tactic_index == *tactic_index);
+    // A scalar result claim can have a counterexample in the retained exit
+    // facts before any resource work. Only the single untouched claim is
+    // eligible here, so a refusal has no preceding claim steps to retain.
+    if restricted_premises.is_none()
+        && !*resource_transition_applied
+        && matches!(outcome, FunctionOutcome::Return { .. })
+        && !function.contract_effect_claim_required()
+        && function.resource_requires().is_empty()
+        && function.resource_ensures().is_empty()
+        && opened_claim.is_none()
+        && claims.len() == 1
+        && acts_on(0)
+        && !closures[0].is_closed()
+        && rewrite_claim_equalities[0].is_empty()
+        && rewritten_claim_proofs[0].is_none()
+        && let Ensure::Proposition(surface_goal @ SyntaxProposition::Comparison { left, right, .. }) =
+            claims[0].clause().ensure()
+        && [left, right].into_iter().any(|term| {
+            matches!(
+                term,
+                SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..) | SyntaxTerm::Multiply(..)
+            )
+        })
+        && let Some(root) = outcome_proof.as_ref()
+        && root.focused_outcome_data().is_some_and(|data| {
+            data.core.state.resources().is_empty() && data.core.effect_facts.is_empty()
+        })
+        && let Ok(goal) = contract_closing_goal(
+            function,
+            proof_context
+                .constants
+                .entry_context
+                .as_ref()
+                .map(|entry| entry.cases.closing_entry()),
+            root.claim_goals()
+                .and_then(|goals| goals.target(&claims[0].key())),
+            pre_state,
+            arguments,
+            outcome,
+            root.facts().assumptions(),
+            &mut None,
+        )
+        && let Ok(proof) = focus_claim_goal(root, goal, &claims[0].key(), surface_goal)
+        && let Some(goal) = proof.goal()
+        && let Some(value) =
+            crate::kernel::search::proposition_search::shared_signed_value_counterexample(
+                proof.facts().assumptions(),
+                goal,
+            )
+    {
+        let surface = describe_click_proposition(surface_goal);
+        let claim_label = function_claim_label(function_block, &claims[0]);
+        let error = proof.step_error(format!(
+            "`ensures {surface}` failed for `{claim_label}` path {path_index}: the goal is false when the signed variables are {value}"
+        ))
+        .with_proof_refusal(crate::surface::ProofRefusal::UnsuccessfulSearch)
+        .with_failing_path(path_index);
+        return Err(error.with_context(format!(
+            "`{proof_label}` path {path_index}, tactic {tactic_index}: checked outcome `{closer_name}` did not retain a complete transition for every pending claim"
+        )));
+    }
     // Written and implicit unrestricted solves prepare resource outputs.
     // A refused construction or fold leaves ownership unchanged, so the
     // claim check can report the missing resource.

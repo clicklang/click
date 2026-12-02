@@ -328,7 +328,7 @@ mod tests {
                 LoadKind::Int32,
             )
             .into(),
-            else_term: OldMachineTerm::Variable(Variable(1006600)).into(),
+            else_term: OldMachineTerm::var(Variable(1006600)).into(),
         };
         let from = opaque(memory.clone(), 1006601);
         for ty in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
@@ -336,7 +336,7 @@ mod tests {
                 spelling: MachineCastSpelling::Generic,
                 from: MachineIntegerType::Int32,
                 to: ty,
-                value: OldMachineTerm::add(v, OldMachineTerm::Variable(Variable(1006602))).into(),
+                value: OldMachineTerm::add(v, OldMachineTerm::var(Variable(1006602))).into(),
             };
             let source = wrap(from.clone());
             for (candidate, expected) in [

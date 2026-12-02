@@ -1002,6 +1002,51 @@ mod tests {
     }
 
     #[test]
+    fn float_read_certification_distinguishes_selected_points_at_both_widths() {
+        use crate::kernel::{
+            Address, KernelFloatType, KernelTermNode, LoadKind, ProgramPoint, SymbolicMemory,
+        };
+
+        let _session = VerificationSession::enter();
+        let memory = SymbolicMemory::new();
+        let first = ProgramPoint::starting_at(&memory).for_exact_read();
+        let second = ProgramPoint::starting_at(&memory).for_exact_read();
+        assert_ne!(first.read_version_id(), second.read_version_id());
+        let cell = Address::symbolic(Variable(999970));
+        for (format, wrong_kind) in [
+            (KernelFloatType::Float32, LoadKind::Float64),
+            (KernelFloatType::Float64, LoadKind::Float32),
+        ] {
+            for (selected, other) in [(&first, &second), (&second, &first)] {
+                let read = KernelTerm::float_read(format, selected.clone(), cell.shared().clone());
+                let KernelTermNode::FloatRead(descriptor) = read.node() else {
+                    panic!("a retained floating read");
+                };
+                assert_eq!(
+                    descriptor.parts().0.read_version_id(),
+                    selected.read_version_id()
+                );
+                let kind = format.load_kind();
+                for (at, address, written_kind, expected) in [
+                    (selected, cell.clone(), kind, true),
+                    (other, cell.clone(), kind, false),
+                    (selected, cell.clone(), wrong_kind, false),
+                    (selected, Address::null(), kind, false),
+                ] {
+                    let old = OldMachineTerm::read_named(at.clone(), address, written_kind);
+                    assert_eq!(
+                        Comparison::default().machine(Operand::Shared(&read), Operand::Old(&old)),
+                        expected,
+                        "{format:?} at {at:?} as {written_kind:?}",
+                    );
+                }
+                assert!(!read.has_cached_native_argument());
+                assert!(!read.has_cached_machine_leaf());
+            }
+        }
+    }
+
+    #[test]
     fn shared_algebraic_read_certification_preserves_address_and_state_identity() {
         use crate::kernel::{Address, AlgebraicTermNode, AlgebraicType, SymbolicMemory};
         let _session = VerificationSession::enter();
@@ -1091,7 +1136,7 @@ mod tests {
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
                 [
-                    &OldMachineTerm::Variable(Variable(999983)),
+                    &OldMachineTerm::var(Variable(999983)),
                     &OldMachineTerm::constant(4),
                 ],
             ),
@@ -1119,9 +1164,7 @@ mod tests {
         ));
         cases.push((
             KernelTerm::variable(KernelType::Program(ProgramType::Bool), Variable(999983)),
-            A::Value(ProgramValue::Bool(OldMachineTerm::Variable(Variable(
-                999983,
-            )))),
+            A::Value(ProgramValue::Bool(OldMachineTerm::var(Variable(999983)))),
         ));
         let raw = A::Value(ProgramValue::Bool(OldMachineTerm::literal_word(
             MachineIntegerType::UInt8,
@@ -1171,7 +1214,7 @@ mod tests {
     #[test]
     fn retained_numeric_calls_keep_native_admission_without_argument_exports() {
         let _session = VerificationSession::enter();
-        let variable = OldMachineTerm::Variable(Variable(999984));
+        let variable = OldMachineTerm::var(Variable(999984));
         for argument in [
             A::Value(ProgramValue::Float32(variable.clone())),
             A::Value(ProgramValue::Float64(variable.clone())),
@@ -1202,7 +1245,7 @@ mod tests {
     #[test]
     fn retained_float_conversions_keep_native_certification_admission() {
         let _session = VerificationSession::enter();
-        let variable = OldMachineTerm::Variable(Variable(999985));
+        let variable = OldMachineTerm::var(Variable(999985));
         for source in [
             variable.clone(),
             OldMachineTerm::opaque_conversion("c_float64_to_float32", variable.clone()),
@@ -1443,7 +1486,7 @@ mod tests {
                 destination,
                 KernelTerm::retained_native_machine_operand(
                     source,
-                    &OldMachineTerm::Variable(crate::kernel::Variable(711)),
+                    &OldMachineTerm::var(crate::kernel::Variable(711)),
                 ),
             )
         };
@@ -1593,21 +1636,19 @@ mod float_call_tests {
     fn float_calls_keep_native_certification_admission_without_exports() {
         let _session = crate::kernel::VerificationSession::enter();
         for argument in [
-            A::Value(ProgramValue::Bool(OldMachineTerm::Variable(Variable(
-                1008213,
-            )))),
+            A::Value(ProgramValue::Bool(OldMachineTerm::var(Variable(1008213)))),
             A::Value(ProgramValue::Bool(OldMachineTerm::literal_word(
                 MachineIntegerType::UInt8,
                 1,
             ))),
             A::Value(ProgramValue::Bool(OldMachineTerm::uint32_constant(1))),
-            A::Value(ProgramValue::Float32(OldMachineTerm::Variable(Variable(
+            A::Value(ProgramValue::Float32(OldMachineTerm::var(Variable(
                 1008210,
             )))),
             A::Integer(crate::kernel::IntegerTerm::Variable(Variable(1008211)).into()),
             A::Value(ProgramValue::Float32(
                 crate::kernel::KernelFloatType::Float32
-                    .written_negate(&OldMachineTerm::Variable(Variable(1008212))),
+                    .written_negate(&OldMachineTerm::var(Variable(1008212))),
             )),
         ] {
             let native = OldMachineTerm::opaque_conversion(

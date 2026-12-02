@@ -1143,7 +1143,7 @@ mod tests {
         use crate::kernel::{IntegerTerm, Variable};
         use MachineIntegerType as M;
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(149_101));
+        let x = OldMachineTerm::var(Variable(149_101));
         for (source, destination, preserving) in [
             (M::Int32, M::Int64, true),
             (M::UInt32, M::Int64, true),
@@ -1307,7 +1307,7 @@ mod tests {
                     continue;
                 }
                 let symbolic = crate::kernel::machine_integer::conversion::convert_value(
-                    source.value_from_term(OldMachineTerm::Variable(variable)),
+                    source.value_from_term(OldMachineTerm::var(variable)),
                     destination,
                 )
                 .unwrap();
@@ -1365,7 +1365,7 @@ mod tests {
                     let inner = OldMachineTerm::machine_integer_cast(
                         source,
                         intermediate,
-                        OldMachineTerm::Variable(variable),
+                        OldMachineTerm::var(variable),
                     );
                     let term =
                         OldMachineTerm::machine_integer_cast(intermediate, destination, inner);
@@ -1467,7 +1467,7 @@ mod tests {
             }
             for destination in types {
                 let symbolic = crate::kernel::machine_integer::conversion::convert_value(
-                    source.value_from_term(OldMachineTerm::Variable(variable)),
+                    source.value_from_term(OldMachineTerm::var(variable)),
                     destination,
                 )
                 .unwrap();
@@ -1838,8 +1838,8 @@ mod tests {
             _ => None,
         };
         let (a, b) = (
-            Box::new(OldMachineTerm::Variable(crate::kernel::Variable(186_021))),
-            Box::new(OldMachineTerm::Variable(crate::kernel::Variable(186_022))),
+            Box::new(OldMachineTerm::var(crate::kernel::Variable(186_021))),
+            Box::new(OldMachineTerm::var(crate::kernel::Variable(186_022))),
         );
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
             let sum = binary_node!(@ format, Add, a.clone(), b.clone());

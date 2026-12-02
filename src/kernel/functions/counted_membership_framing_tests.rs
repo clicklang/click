@@ -66,7 +66,7 @@ fn caller_flat_exclusions_keep_new_composites_fragments_and_views() {
     let object = |index| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(index)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(index)), 4),
         )
     };
     let cell = object(783_901);
@@ -238,12 +238,12 @@ fn retained_membership_does_not_preserve_the_shared_body_across_a_call() {
         let before = base
             .store(
                 shared.clone(),
-                ProgramValue::Int32(OldMachineTerm::Variable(old_name)),
+                ProgramValue::Int32(OldMachineTerm::var(old_name)),
             )
             .store(private.clone(), int32(7));
         let assumptions = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::int32_equal(
-                OldMachineTerm::Variable(old_name),
+                OldMachineTerm::var(old_name),
                 OldMachineTerm::constant(0),
             ),
             true,
@@ -297,7 +297,7 @@ fn retained_membership_does_not_preserve_the_shared_body_across_a_call() {
         );
         let post_facts = assumptions.assume_condition_field(
             StoredConditionTerm::int32_equal(
-                OldMachineTerm::Variable(new_name),
+                OldMachineTerm::var(new_name),
                 OldMachineTerm::constant(1),
             ),
             true,

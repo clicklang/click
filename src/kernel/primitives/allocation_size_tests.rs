@@ -13,7 +13,7 @@ fn hash_of(value: &impl std::hash::Hash) -> u64 {
 #[test]
 fn a_32_bit_size_hashes_and_prints_as_its_bytes() {
     let _session = crate::kernel::VerificationSession::enter();
-    let bytes = OldMachineTerm::Variable(Variable(7));
+    let bytes = OldMachineTerm::var(Variable(7));
     let narrow = AllocationSize::int32(bytes.clone());
     let wide = AllocationSize::new(bytes.clone(), AllocationSizeKind::UInt64);
     assert_eq!(hash_of(&narrow), hash_of(&bytes));
@@ -61,7 +61,7 @@ fn allocation_tokens_and_ranges_carry_the_allocation_size_kind() {
 #[test]
 fn a_64_bit_size_counts_its_elements_at_uint64() {
     let _session = crate::kernel::VerificationSession::enter();
-    let n = OldMachineTerm::Variable(Variable(7));
+    let n = OldMachineTerm::var(Variable(7));
     let wide = |bytes| AllocationSize::new(bytes, AllocationSizeKind::UInt64);
     let product = wide(OldMachineTerm::uint64_multiply(
         n.clone(),
@@ -93,7 +93,7 @@ fn a_64_bit_size_counts_its_elements_at_uint64() {
 #[test]
 fn allocation_size_rewrite_keeps_the_mappers_exact_call_argument_payload() {
     let _session = crate::kernel::VerificationSession::enter();
-    let argument = OldMachineTerm::Variable(Variable(10993631));
+    let argument = OldMachineTerm::var(Variable(10993631));
     let inner = |argument| OldMachineTerm::ClickFunctionApplication {
         name: "size_payload".into(),
         arguments: vec![argument],

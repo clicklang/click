@@ -15,7 +15,7 @@ fn seeded(count: u32) -> SymbolicMemory {
             &pointer("local:array-source", 0),
             ProgramType::UInt32,
             count,
-            ProgramValue::UInt32(OldMachineTerm::Variable(Variable(912_345))),
+            ProgramValue::UInt32(OldMachineTerm::var(Variable(912_345))),
             false,
         )
         .unwrap()

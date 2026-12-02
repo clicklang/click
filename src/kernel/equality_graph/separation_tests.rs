@@ -132,7 +132,7 @@ fn empty_unknown_ranges_views_and_pointer_value_inequality_supply_no_address_sep
         left: Box::new(Resource::Memory(MemoryRange::new(
             a.clone(),
             0u32.into(),
-            OldMachineTerm::Variable(Variable(990_050)),
+            OldMachineTerm::var(Variable(990_050)),
         ))),
         right: Box::new(Resource::Memory(range(&b, 0, 1))),
     };

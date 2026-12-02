@@ -18,7 +18,7 @@ fn thin(id: u64) -> ProgramValue {
 }
 
 fn count(id: u64) -> OldMachineTerm {
-    OldMachineTerm::Variable(Variable(id))
+    OldMachineTerm::var(Variable(id))
 }
 
 fn named_slice(id: u64) -> ProgramValue {

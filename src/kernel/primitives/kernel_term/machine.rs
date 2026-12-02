@@ -1122,7 +1122,7 @@ mod word_call_tests {
     fn pure_word_calls_preserve_written_formats_and_replay_as_the_same_producer() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
-        let source = OldMachineTerm::Variable(Variable(1_006_321));
+        let source = OldMachineTerm::var(Variable(1_006_321));
         let handle = KernelTerm::thread_handle(ThreadHandleId(17));
         let slice = SharedPureApplication::intern(
             "slice".into(),
@@ -1400,7 +1400,7 @@ mod tests {
                 let bits = OldMachineTerm::Binary {
                     format,
                     op: operator,
-                    left: Box::new(OldMachineTerm::Variable(Variable(991100))),
+                    left: Box::new(OldMachineTerm::var(Variable(991100))),
                     right: Box::new(constant.clone()),
                 };
                 let source = PureFunctionArgument::Value(wrap_exact(format, bits));
@@ -1481,7 +1481,7 @@ mod tests {
 
     #[test]
     fn machine_import_keeps_complete_pointer_integer_metadata() {
-        let value = ProgramValue::UInt64(OldMachineTerm::Variable(Variable(991101)))
+        let value = ProgramValue::UInt64(OldMachineTerm::var(Variable(991101)))
             .complete_word(Address::symbolic(Variable(991102)));
         let source = PureFunctionArgument::Value(value);
         let term = KernelTermImport::default().argument(&source);

@@ -154,12 +154,12 @@ mod tests {
         for (ty, word, divisor) in [
             (
                 MachineIntegerType::Int32,
-                OldMachineTerm::Variable(Variable(173_001)),
+                OldMachineTerm::var(Variable(173_001)),
                 OldMachineTerm::constant(8),
             ),
             (
                 MachineIntegerType::Int64,
-                OldMachineTerm::Variable(Variable(173_001)),
+                OldMachineTerm::var(Variable(173_001)),
                 OldMachineTerm::int64_constant(8),
             ),
         ] {
@@ -256,7 +256,7 @@ mod tests {
     fn a_signed_divisor_is_read_at_its_format() {
         // The word `0xfffffff8` is `-8` in `int32`, which bounds nothing,
         // though its unsigned reading is a large positive number.
-        let x = Box::new(OldMachineTerm::Variable(Variable(173_002)));
+        let x = Box::new(OldMachineTerm::var(Variable(173_002)));
         for divisor in [
             OldMachineTerm::constant(-8i32 as u32),
             OldMachineTerm::constant(0),

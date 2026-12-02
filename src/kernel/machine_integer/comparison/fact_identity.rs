@@ -124,7 +124,7 @@ mod tests {
             left: Box::new(OldMachineTerm::constant(2)),
             right: Box::new(OldMachineTerm::constant(3)),
         };
-        let variable = OldMachineTerm::Variable(Variable(994713));
+        let variable = OldMachineTerm::var(Variable(994713));
         let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::UInt32,
             CompareRelation::Equal,

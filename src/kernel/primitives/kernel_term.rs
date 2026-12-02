@@ -1680,7 +1680,7 @@ impl KernelTerm {
     pub(crate) fn checked_call(ty: KernelType, name: String, arguments: Vec<Self>) -> Self {
         Self::intern(ty, KernelTermNode::Call { name, arguments })
     }
-    pub(in crate::kernel) fn machine_word_call(
+    pub(crate) fn machine_word_call(
         format: MachineIntegerType,
         name: String,
         arguments: Vec<Self>,
@@ -2461,7 +2461,7 @@ mod tests {
             spelling: MachineCastSpelling::Generic,
             from: MachineIntegerType::Int8,
             to: format,
-            value: Box::new(OldMachineTerm::Variable(Variable(87654326))),
+            value: Box::new(OldMachineTerm::var(Variable(87654326))),
         };
         let term = KernelTermImport::default().machine(format, &cast);
         let shared = SharedMachineIntegerTerm::from_shared(format, term).unwrap();
@@ -2475,7 +2475,7 @@ mod tests {
         assert!(observation.value_reading().is_some());
         let opaque = KernelTerm::imported_scalar(
             format.program_type(),
-            &OldMachineTerm::Variable(Variable(87654327)),
+            &OldMachineTerm::var(Variable(87654327)),
         );
         let parent =
             KernelTerm::arithmetic_binary(format, MachineBinaryOp::Add, [opaque.clone(), opaque])
@@ -2492,7 +2492,7 @@ mod tests {
             (MachineIntegerType::Int32, LoadKind::Int32),
             (MachineIntegerType::Int64, LoadKind::Bits64),
         ] {
-            let word = OldMachineTerm::Variable(Variable(87654328));
+            let word = OldMachineTerm::var(Variable(87654328));
             let slot = KernelTerm::imported_scalar(format.program_type(), &word);
             let binary = |op, a, b| KernelTerm::machine_binary_shared(format, op, [a, b]);
             let native = |op, a, b| OldMachineTerm::Binary {
@@ -2632,7 +2632,7 @@ mod tests {
 
     #[test]
     fn machine_observation_retains_its_format_and_reconstructs_after_source_drop() {
-        let word = OldMachineTerm::Variable(Variable(87654322));
+        let word = OldMachineTerm::var(Variable(87654322));
         let mut observations = Vec::new();
         for format in [
             MachineIntegerType::Int32,
@@ -2664,9 +2664,8 @@ mod tests {
 
     #[test]
     fn checker_bridge_preserves_calls_and_machine_types() {
-        let input = PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::Variable(
-            Variable(70),
-        )));
+        let input =
+            PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::var(Variable(70))));
         let call = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
             "foo".into(),
             vec![input],

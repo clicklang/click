@@ -523,7 +523,7 @@ fn loop_back_edge_rejects_heap_and_resource_state_changes() {
 #[test]
 fn final_iteration_condition_can_use_the_pre_body_bound() {
     let original = Variable(91_001);
-    let original_bits = OldMachineTerm::Variable(original);
+    let original_bits = OldMachineTerm::var(original);
     let state = ExecutionState::new().with_local(
         "i",
         int32(OldMachineTerm::add(
@@ -560,7 +560,7 @@ fn final_iteration_condition_can_use_the_pre_body_bound() {
 
 #[test]
 fn join_state_forgets_changed_scalars_and_memory() {
-    let stable_x = int32(OldMachineTerm::Variable(Variable(7)));
+    let stable_x = int32(OldMachineTerm::var(Variable(7)));
     let pointer = Address::new("heap".into(), AddressOffset::constant(0));
     let state_zero = ExecutionState::new()
         .with_local("x", stable_x.clone())
@@ -771,8 +771,8 @@ fn concrete_max_function_call_preserves_caller_locals() {
 fn symbolic_max_function_call_reports_branch_facts() {
     let a = Variable(14);
     let b = Variable(15);
-    let a_bits = OldMachineTerm::Variable(a);
-    let b_bits = OldMachineTerm::Variable(b);
+    let a_bits = OldMachineTerm::var(a);
+    let b_bits = OldMachineTerm::var(b);
     let condition = program_max_lt_condition(a_bits.clone(), b_bits.clone());
     let state = ExecutionState::new();
     let function = program_max_function();
@@ -1472,7 +1472,7 @@ fn statement_checks_share_one_execution_environment_variable_index() {
         "indexed",
         Vec::new(),
         program_return(ProgramExpression::value(ProgramValue::Int32(
-            OldMachineTerm::Variable(reserved),
+            OldMachineTerm::var(reserved),
         ))),
     );
     let environment = ExecutionEnvironment::new().with_function(indexed_function);
@@ -1514,7 +1514,7 @@ fn statement_checks_share_one_execution_environment_variable_index() {
         "changed",
         Vec::new(),
         program_return(ProgramExpression::value(ProgramValue::Int32(
-            OldMachineTerm::Variable(Variable(1_000_001)),
+            OldMachineTerm::var(Variable(1_000_001)),
         ))),
     ));
     assert_eq!(changed.variable_index.build_count(), 0);
@@ -1574,9 +1574,9 @@ fn environment_variable_scans_do_not_multiply_by_statement_count() {
             body = program_seq(
                 program_assign(
                     "symbolic",
-                    ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(
-                        Variable(1_000_000 + index),
-                    ))),
+                    ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::var(Variable(
+                        1_000_000 + index,
+                    )))),
                 ),
                 body,
             );
@@ -1664,7 +1664,7 @@ fn loop_head_preserves_sparse_body_field_view_reservations() {
         )])
         .unwrap(),
         [crate::kernel::AlgebraicValue::Program(int32(
-            OldMachineTerm::Variable(Variable(base + 1)),
+            OldMachineTerm::var(Variable(base + 1)),
         ))]
         .into_iter()
         .collect(),
@@ -1837,7 +1837,7 @@ fn unknown_call_assign_is_runtime_error() {
 fn unreadable_guard_operand_leaves_the_condition_undecided() {
     let pointer = Address::new("external".into(), AddressOffset::constant(0));
     let state = ExecutionState::new()
-        .with_local("a", int32(OldMachineTerm::Variable(Variable(1))))
+        .with_local("a", int32(OldMachineTerm::var(Variable(1))))
         .with_local(
             "p",
             ProgramValue::typed_pointer(pointer, ProgramType::Int32Pointer),
@@ -2010,7 +2010,7 @@ fn executor_budgets_cap_steps_calls_and_paths() {
     );
 
     let branchy_statement = program_if(
-        ProgramExpression::value(int32(OldMachineTerm::Variable(Variable(75)))),
+        ProgramExpression::value(int32(OldMachineTerm::var(Variable(75)))),
         program_return(crate::kernel::program_expression::int32_literal(1)),
         program_return(crate::kernel::program_expression::int32_literal(0)),
     );
@@ -2210,7 +2210,7 @@ fn verified_loop_rules_are_selected_by_their_exact_prerequisites() {
 fn verified_loop_rule_prerequisites_are_not_reproved_from_ambient_facts() {
     let (statement, base_rule) = prerequisite_loop_rule_fixture();
     let state = ExecutionState::new().with_local("i", int32(0));
-    let bound = OldMachineTerm::Variable(Variable(900_001));
+    let bound = OldMachineTerm::var(Variable(900_001));
     let required =
         StoredConditionTerm::signed_greater_equal(bound.clone(), OldMachineTerm::constant(0));
     let stronger = StoredConditionTerm::signed_greater_equal(bound, OldMachineTerm::constant(1));
@@ -2248,7 +2248,7 @@ fn verified_loop_rule_prerequisites_are_not_reproved_from_ambient_facts() {
 
 fn loop_rule_guard(value: u32) -> crate::kernel::StoredConditionTerm {
     StoredConditionTerm::int32_equal(
-        OldMachineTerm::Variable(Variable(900_000)),
+        OldMachineTerm::var(Variable(900_000)),
         OldMachineTerm::constant(value),
     )
 }
@@ -2457,8 +2457,7 @@ fn loop_entry_goals_retain_satisfied_duplicate_declarations() {
 
 #[test]
 fn loop_entry_goals_preserve_guarded_judgments() {
-    let state =
-        ExecutionState::new().with_local("i", int32(OldMachineTerm::Variable(Variable(600))));
+    let state = ExecutionState::new().with_local("i", int32(OldMachineTerm::var(Variable(600))));
     let proposition = SpecProposition::Comparison {
         left: SpecExpression::value(int32(0)),
         operator: ComparisonOperator::LessEqual,
@@ -2502,7 +2501,7 @@ fn guard_operand_fact(variable: u64, nonzero: bool) -> Proposition {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::Variable(Variable(variable)),
+                &OldMachineTerm::var(Variable(variable)),
                 &OldMachineTerm::constant(0),
             ],
         ),
@@ -2782,7 +2781,7 @@ fn a_rebound_binder_field_never_reuses_a_havocked_local_variable() {
 fn loop_preservation_contexts_allocate_above_the_executions_counter() {
     let loop_entry_state = ExecutionState::new()
         .with_local("i", int32(0))
-        .with_local("n", int32(OldMachineTerm::Variable(Variable(7))));
+        .with_local("n", int32(OldMachineTerm::var(Variable(7))));
     let condition = crate::kernel::program_expression::less_than(
         crate::kernel::program_expression::variable("i"),
         crate::kernel::program_expression::variable("n"),

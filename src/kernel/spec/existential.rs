@@ -143,7 +143,7 @@ mod tests {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::Variable(variable),
+                    &OldMachineTerm::var(variable),
                     &OldMachineTerm::constant(value),
                 ],
             ),

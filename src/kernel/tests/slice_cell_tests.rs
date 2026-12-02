@@ -9,7 +9,7 @@ use super::*;
 use crate::kernel::VerificationSession;
 
 fn count(id: u64) -> OldMachineTerm {
-    OldMachineTerm::Variable(Variable(id))
+    OldMachineTerm::var(Variable(id))
 }
 
 fn wide(pointer: u64, length: u64) -> Pointer {

@@ -1,7 +1,6 @@
 use super::*;
 #[cfg(test)]
 use crate::kernel::CompareRelation;
-use crate::kernel::binary_term;
 use crate::kernel::{MachineIntegerType, MachineOperandView, MachineUnaryOp, OverflowOperation};
 use crate::kernel::{OffsetTree, OffsetView};
 
@@ -768,15 +767,13 @@ pub(in crate::surface) enum StatementPrerequisitePolicy {
 /// state transport is defined.
 const SOURCE_CAPABILITY_MAX_NODES: usize = 4096;
 
-fn is_one_byte_external_range(bytes: &OldMachineTerm) -> bool {
+fn is_one_byte_external_range(bytes: MachineOperandView<'_>) -> bool {
+    let bytes = bytes.written_input_view();
     matches!(
         bytes.written_literal_bits(),
-        Some((
-            crate::kernel::MachineIntegerType::Int32 | crate::kernel::MachineIntegerType::UInt32,
-            1
-        ))
-    ) || matches!(bytes, binary_term!(Int32, Subtract, end, start)
-            if end.as_ref() == &OldMachineTerm::add(start.as_ref().clone(), OldMachineTerm::constant(1)))
+        Some((MachineIntegerType::Int32 | MachineIntegerType::UInt32, 1))
+    ) || matches!(bytes.binary(), Some((MachineIntegerType::Int32, crate::kernel::MachineBinaryOp::Subtract, [end, start]))
+            if end.is_int32_successor_of(start))
 }
 
 /// Recognize only the direct kernel carrier shapes.  The main iterative walk
@@ -838,7 +835,7 @@ fn source_range_universal_is_supported(proposition: &Proposition) -> bool {
     };
     *sort == Sort::ProgramInt32
         && matches!(base.base, crate::kernel::AddressBase::ExternalArgument)
-        && is_one_byte_external_range(bytes.old_form())
+        && is_one_byte_external_range(bytes.operand_view())
 }
 
 /// A whole written existential range can require a caller-witness projection
@@ -859,7 +856,7 @@ fn has_explicit_existential_byte_range(proposition: &Proposition) -> bool {
     else {
         return false;
     };
-    let width = OldMachineTerm::add(OldMachineTerm::Variable(**var), OldMachineTerm::constant(1));
+    let index = OldMachineTerm::Variable(**var);
     let mut work = vec![body.as_ref()];
     let mut visited = 0;
     while let Some(part) = work.pop() {
@@ -875,7 +872,10 @@ fn has_explicit_existential_byte_range(proposition: &Proposition) -> bool {
             }
             Proposition::MemoryLoadable { base, bytes, .. }
                 if base.base == crate::kernel::AddressBase::ExternalArgument
-                    && *bytes.old_form() == width =>
+                    && bytes
+                        .operand_view()
+                        .written_input_view()
+                        .is_int32_successor_of(MachineOperandView::Old(&index)) =>
             {
                 return true;
             }
@@ -1014,7 +1014,7 @@ pub(in crate::surface) fn source_backed_requirement_is_supported(
                 Work::Proposition(Proposition::MemoryLoadable { base, bytes, .. }, _)
                     if quantified_external_range
                         && matches!(base.base, crate::kernel::AddressBase::ExternalArgument)
-                        && (is_one_byte_external_range(bytes.old_form()) || explicit_range) =>
+                        && (is_one_byte_external_range(bytes.operand_view()) || explicit_range) =>
                 {
                     state.saw_external_range = true;
                     work.push(Work::Machine(bytes.operand_view()));

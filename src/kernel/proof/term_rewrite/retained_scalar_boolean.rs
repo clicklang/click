@@ -176,7 +176,7 @@ mod tests {
     fn scalar_machine_predicates_preserve_native_raw_formats_scopes_and_warm_queries() {
         let _session = VerificationSession::enter();
         let from = Variable(998100);
-        let source = OldMachineTerm::Variable(from);
+        let source = OldMachineTerm::var(from);
         for format in crate::kernel::machine_integer::FORMATS {
             let literal = |n| {
                 OldMachineTerm::machine_constant(
@@ -215,7 +215,7 @@ mod tests {
                 for replacement in [
                     literal(0),
                     literal(1),
-                    OldMachineTerm::Variable(Variable(998101)),
+                    OldMachineTerm::var(Variable(998101)),
                 ] {
                     let mut baseline = TermRewrite::for_bits_checked(&source, &replacement);
                     let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
@@ -314,7 +314,7 @@ mod tests {
             let predicate = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
                 CompareRelation::Equal,
-                [&OldMachineTerm::Variable(from), &zero],
+                [&OldMachineTerm::var(from), &zero],
             );
             let conditional = IntegerTerm::If {
                 condition: predicate.clone(),
@@ -325,7 +325,7 @@ mod tests {
                 KernelTermImport::for_exact_field_inputs().stored_condition(&predicate);
             let conditional_root =
                 KernelTermImport::for_exact_field_inputs().integer(&conditional.clone().into());
-            let source = OldMachineTerm::Variable(from);
+            let source = OldMachineTerm::var(from);
             for raw_first in [false, true] {
                 let mut baseline = TermRewrite::for_bits_checked(&source, &zero);
                 let mut rewrite = TermRewrite::for_bits_checked(&source, &zero);
@@ -363,7 +363,7 @@ mod tests {
     fn scalar_guard_selection_preserves_native_literal_work_and_nonfolding() {
         let _session = VerificationSession::enter();
         let from = Variable(998160);
-        let word = OldMachineTerm::Variable(from);
+        let word = OldMachineTerm::var(from);
         let integer_from = Variable(998161);
         let large = IntegerTerm::Constant(num_bigint::BigInt::from(1) << 1024usize);
         let predicates = [
@@ -456,7 +456,7 @@ mod tests {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::Variable(Variable(998180)),
+                &OldMachineTerm::var(Variable(998180)),
                 &OldMachineTerm::constant(0),
             ],
         );

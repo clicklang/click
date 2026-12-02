@@ -896,7 +896,7 @@ mod range_list_equality_graph_tests {
     use super::*;
 
     fn var(id: u64) -> OldMachineTerm {
-        OldMachineTerm::Variable(Variable(id))
+        OldMachineTerm::var(Variable(id))
     }
 
     #[test]
@@ -907,7 +907,7 @@ mod range_list_equality_graph_tests {
         let pointer =
             |index| Address::new("range-list".into(), AddressOffset::scale_int32(index, 4));
         let load = |memory: &SharedMemory, index| {
-            OldMachineTerm::Variable(crate::kernel::load_variable_for_cell_with_origin(
+            OldMachineTerm::var(crate::kernel::load_variable_for_cell_with_origin(
                 &crate::kernel::ProgramPoint::starting_at((memory).memory()),
                 &pointer(index),
                 crate::kernel::LoadKind::Int32,
@@ -3032,7 +3032,7 @@ mod checked_proposition_index_tests {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::Variable(Variable(variable)),
+                    &OldMachineTerm::var(Variable(variable)),
                     &OldMachineTerm::constant(1),
                 ],
             ),
@@ -3198,7 +3198,7 @@ mod checked_proposition_index_tests {
         // certification setup.
         let body_fact = Proposition::condition_is(
             StoredConditionTerm::signed_less_than(
-                OldMachineTerm::Variable(Variable(93_001)),
+                OldMachineTerm::var(Variable(93_001)),
                 OldMachineTerm::constant(8),
             ),
             true,
@@ -3297,7 +3297,7 @@ mod unproved_path_obligation_message_tests {
                 MachineIntegerType::Int32,
                 CompareRelation::LessEqual,
                 [
-                    &OldMachineTerm::Variable(Variable(7)),
+                    &OldMachineTerm::var(Variable(7)),
                     &OldMachineTerm::constant(3),
                 ],
             ),
@@ -3565,7 +3565,7 @@ mod claim_requirement_tests {
     fn claim_identity_requires_its_evaluation_obligations_in_this_context() {
         let domain = Proposition::condition_is(
             StoredConditionTerm::int32_equal(
-                OldMachineTerm::Variable(Variable(991_001)),
+                OldMachineTerm::var(Variable(991_001)),
                 OldMachineTerm::constant(1),
             ),
             true,
@@ -3901,8 +3901,8 @@ mod completion_operand_tests {
     fn completion_uses_retained_condition_identity() {
         let _session = crate::kernel::VerificationSession::enter();
         let address = Address::symbolic(Variable(100_295));
-        let variable = OldMachineTerm::Variable(Variable(100_296));
-        let other_variable = OldMachineTerm::Variable(Variable(100_297));
+        let variable = OldMachineTerm::var(Variable(100_296));
+        let other_variable = OldMachineTerm::var(Variable(100_297));
         let compare = |format, right| {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,

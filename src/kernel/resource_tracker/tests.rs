@@ -952,7 +952,7 @@ mod footprints {
 #[test]
 fn a_cell_value_on_a_path_crosses_only_a_store_its_facts_place_elsewhere() {
     let cell = at(block("global:g"), 0);
-    let index = OldMachineTerm::Variable(Variable(0));
+    let index = OldMachineTerm::var(Variable(0));
     let written = Address::new(
         block("global:g"),
         AddressOffset::scaled_int32_node(index.clone(), 4),

@@ -7853,7 +7853,7 @@ mod integer_expression_tests {
         let expression = SpecIntegerExpression::Negate(Box::new(SpecIntegerExpression::Add(
             Box::new(SpecIntegerExpression::Term(IntegerTerm::Constant(1.into()))),
             Box::new(SpecIntegerExpression::FromMachine(Box::new(
-                SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(variable))),
+                SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(variable))),
             ))),
         )));
         let mut variables = BTreeSet::new();
@@ -7861,11 +7861,8 @@ mod integer_expression_tests {
         assert_eq!(variables, BTreeSet::from([variable]));
         variables.clear();
         let field = AlgebraicValue::Integer(
-            IntegerTerm::from_machine(
-                MachineIntegerType::Int32,
-                OldMachineTerm::Variable(variable),
-            )
-            .unwrap(),
+            IntegerTerm::from_machine(MachineIntegerType::Int32, OldMachineTerm::var(variable))
+                .unwrap(),
         );
         collect_algebraic_value_bitvector_variables(&field, &mut variables);
         assert_eq!(variables, BTreeSet::from([variable]));
@@ -7947,7 +7944,7 @@ mod shared_read_walker_tests {
                         binding,
                         instance: LocalStorageInstance::Implicit,
                     },
-                    AddressOffset::scaled_int32_node(OldMachineTerm::Variable(*bound), 4),
+                    AddressOffset::scaled_int32_node(OldMachineTerm::var(*bound), 4),
                 );
                 StoredConditionTerm::written_address_equal(&local, &Address::symbolic(free))
             });
@@ -8109,7 +8106,7 @@ mod shared_read_walker_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::new(
             AddressBase::Symbolic(Variable(994100)),
-            AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(994101)), 4),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(994101)), 4),
         );
         let raw = OldMachineTerm::read_named(
             ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),

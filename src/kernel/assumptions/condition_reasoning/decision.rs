@@ -3115,7 +3115,7 @@ fn overflow_decision_reads_the_selected_store_without_exporting_the_guard() {
 fn exact_stored_word_comparison_prefers_the_written_fact_to_its_mirror() {
     use crate::kernel::{KernelTerm, KernelTermImport, VerificationSession};
     let _session = VerificationSession::enter();
-    let word = OldMachineTerm::Variable(Variable(991123));
+    let word = OldMachineTerm::var(Variable(991123));
     let literal = OldMachineTerm::uint32_constant(u32::MAX);
     let signed_literal = OldMachineTerm::constant(u32::MAX);
     let format = MachineIntegerType::UInt32;
@@ -3148,8 +3148,8 @@ fn stored_comparison_reuses_written_operands_on_a_warm_decision() {
     let word = OldMachineTerm::Binary {
         format,
         op: MachineBinaryOp::Add,
-        left: Box::new(OldMachineTerm::Variable(Variable(991126))),
-        right: Box::new(OldMachineTerm::Variable(Variable(991127))),
+        left: Box::new(OldMachineTerm::var(Variable(991126))),
+        right: Box::new(OldMachineTerm::var(Variable(991127))),
     };
     let context = PureFactContext::new();
     for (relation, expected, written_first) in [
@@ -3239,8 +3239,8 @@ fn stored_comparison_memoizes_the_selected_read_over_write_answer() {
 #[test]
 fn stored_comparison_decision_cites_the_written_fact_without_export() {
     let _session = crate::kernel::VerificationSession::enter();
-    let left = OldMachineTerm::Variable(Variable(997_624));
-    let right = OldMachineTerm::Variable(Variable(997_625));
+    let left = OldMachineTerm::var(Variable(997_624));
+    let right = OldMachineTerm::var(Variable(997_625));
     let relation = CompareRelation::Equal;
     let fact = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
         MachineIntegerType::UInt32,
@@ -3269,7 +3269,7 @@ fn stored_comparison_decision_cites_the_written_fact_without_export() {
 fn simplified_machine_order_checks_written_endpoints_without_export() {
     let _session = crate::kernel::VerificationSession::enter();
     let context = PureFactContext::new();
-    let word = OldMachineTerm::Variable(Variable(997_628));
+    let word = OldMachineTerm::var(Variable(997_628));
     for (format, bits) in [
         (MachineIntegerType::Int32, i32::MAX as u32),
         (MachineIntegerType::UInt32, u32::MAX),
@@ -3301,7 +3301,7 @@ fn stored_narrow_comparison_reads_distinct_constant_classes() {
     use crate::kernel::{KernelTerm, KernelTermImport, VerificationSession};
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::UInt8;
-    let [a, b] = [Variable(991124), Variable(991125)].map(OldMachineTerm::Variable);
+    let [a, b] = [Variable(991124), Variable(991125)].map(OldMachineTerm::var);
     let equality = |word, bits| {
         StoredConditionTerm::machine_compare(
             format,
@@ -3500,8 +3500,8 @@ mod exact_word_order_tests {
     fn adjacent_bound_views_preserve_answers_mirrors_and_sources() {
         let _session = crate::kernel::VerificationSession::enter();
         let term = OldMachineTerm::add(
-            OldMachineTerm::Variable(Variable(189301)),
-            OldMachineTerm::Variable(Variable(189302)),
+            OldMachineTerm::var(Variable(189301)),
+            OldMachineTerm::var(Variable(189302)),
         );
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
             let root = KernelTermImport::default()
@@ -3617,8 +3617,8 @@ mod shared_order_pipeline_tests {
     fn retained_model_arithmetic_uses_native_facts() {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
-        let x = OldMachineTerm::Variable(Variable(997691));
-        let y = OldMachineTerm::Variable(Variable(997692));
+        let x = OldMachineTerm::var(Variable(997691));
+        let y = OldMachineTerm::var(Variable(997692));
         let sum = OldMachineTerm::logical_machine_binary(ty, Op::Add, x.clone(), 1u32.into());
         let native = StoredConditionTerm::signed_less_equal(0u32.into(), sum.clone());
         let shared = crate::kernel::machine_integer::comparison::retained_arithmetic_comparison(
@@ -3673,8 +3673,8 @@ mod shared_order_pipeline_tests {
     // literal, equality-context and comparison combinations.
     fn check_order_terms(format: MachineIntegerType, terms: Vec<OldMachineTerm>) {
         let mut differences = Vec::new();
-        let x = OldMachineTerm::Variable(Variable(997601));
-        let y = OldMachineTerm::Variable(Variable(997602));
+        let x = OldMachineTerm::var(Variable(997601));
+        let y = OldMachineTerm::var(Variable(997602));
         for value in [None, Some(0u32), Some(1), Some(7), Some(u32::MAX)] {
             let facts = match value {
                 None => PureFactContext::new(),
@@ -3809,9 +3809,9 @@ mod shared_order_pipeline_tests {
     #[test]
     fn shared_order_preserves_transitive_constant_contexts() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(997601));
-        let y = OldMachineTerm::Variable(Variable(997602));
-        let z = OldMachineTerm::Variable(Variable(997603));
+        let x = OldMachineTerm::var(Variable(997601));
+        let y = OldMachineTerm::var(Variable(997602));
+        let z = OldMachineTerm::var(Variable(997603));
         let facts = PureFactContext::new()
             .assume_condition_field(StoredConditionTerm::int32_equal(x.clone(), z.clone()), true)
             .assume_condition_field(StoredConditionTerm::int32_equal(z, 1u32.into()), true);
@@ -4084,15 +4084,15 @@ mod shared_equality_dispatch_tests {
                         let value = OldMachineTerm::logical_machine_binary(
                             ty,
                             Op::Multiply,
-                            OldMachineTerm::Variable(Variable(981001)),
-                            OldMachineTerm::Variable(Variable(981002)),
+                            OldMachineTerm::var(Variable(981001)),
+                            OldMachineTerm::var(Variable(981002)),
                         );
                         let width = if case == 12 { 8 } else { 4 };
                         sources.push(Proposition::condition_is(
                             OldConditionTerm::address_offset_equal(
                                 AddressOffset::scale_int32(value, width),
                                 AddressOffset::scale_int32(
-                                    OldMachineTerm::Variable(Variable(981003)),
+                                    OldMachineTerm::var(Variable(981003)),
                                     width,
                                 ),
                             ),
@@ -4103,14 +4103,14 @@ mod shared_equality_dispatch_tests {
                     13 => {
                         sources.push(Proposition::condition_is(
                             StoredConditionTerm::signed_greater_equal(
-                                OldMachineTerm::Variable(Variable(981001)),
+                                OldMachineTerm::var(Variable(981001)),
                                 OldMachineTerm::constant(3),
                             ),
                             true,
                         ));
                         sources.push(Proposition::condition_is(
                             StoredConditionTerm::signed_less_equal(
-                                OldMachineTerm::Variable(Variable(981001)),
+                                OldMachineTerm::var(Variable(981001)),
                                 OldMachineTerm::constant(5),
                             ),
                             true,
@@ -4118,7 +4118,7 @@ mod shared_equality_dispatch_tests {
                         for value in [3, 4] {
                             sources.push(Proposition::condition_is(
                                 StoredConditionTerm::int32_equal(
-                                    OldMachineTerm::Variable(Variable(981001)),
+                                    OldMachineTerm::var(Variable(981001)),
                                     OldMachineTerm::constant(value),
                                 ),
                                 false,
@@ -4190,14 +4190,14 @@ mod shared_equality_dispatch_tests {
                 let native_product = OldMachineTerm::logical_machine_binary(
                     ty,
                     Op::Multiply,
-                    OldMachineTerm::Variable(Variable(983001)),
-                    OldMachineTerm::Variable(Variable(983002)),
+                    OldMachineTerm::var(Variable(983001)),
+                    OldMachineTerm::var(Variable(983002)),
                 );
                 let offset = |value| AddressOffset::scaled_int32_node(value, width);
                 let source = Proposition::condition_is(
                     OldConditionTerm::address_offset_equal(
                         offset(native_product),
-                        offset(OldMachineTerm::Variable(Variable(983003))),
+                        offset(OldMachineTerm::var(Variable(983003))),
                     ),
                     truth,
                 );
@@ -4251,8 +4251,8 @@ mod intrinsic_context_tests {
     fn intrinsic_queries_never_inherit_context_hypotheses() {
         let _session = crate::kernel::VerificationSession::enter();
         let goal = StoredConditionTerm::int32_equal(
-            OldMachineTerm::Variable(Variable(986001)),
-            OldMachineTerm::Variable(Variable(986002)),
+            OldMachineTerm::var(Variable(986001)),
+            OldMachineTerm::var(Variable(986002)),
         );
         for truth in [true, false] {
             let context = PureFactContext::new().assume_condition_field(goal.clone(), truth);
@@ -4312,7 +4312,7 @@ mod shared_singleton_bound_evidence_tests {
         );
         let observation = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
         let product = IntegerTerm::Machine(observation.clone());
-        let x = OldMachineTerm::Variable(Variable(994003));
+        let x = OldMachineTerm::var(Variable(994003));
         let named = IntegerTerm::from_machine(format, x.clone()).unwrap();
         let lower = Proposition::condition_is(
             crate::kernel::IntegerComparisonOperator::LessEqual
@@ -4336,8 +4336,8 @@ mod shared_singleton_bound_evidence_tests {
         let native_product = OldMachineTerm::Binary {
             format,
             op: MachineBinaryOp::Multiply,
-            left: Box::new(OldMachineTerm::Variable(Variable(994001))),
-            right: Box::new(OldMachineTerm::Variable(Variable(994002))),
+            left: Box::new(OldMachineTerm::var(Variable(994001))),
+            right: Box::new(OldMachineTerm::var(Variable(994002))),
         };
         for (source, native_left, native_right) in
             [(&lower, &native_product, &x), (&upper, &x, &native_product)]
@@ -4398,7 +4398,7 @@ mod wide_observation_tag_regression {
     fn wide_observation_keeps_tagged_address_equality_rules() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
-        let x = OldMachineTerm::Variable(Variable(993801));
+        let x = OldMachineTerm::var(Variable(993801));
         let one = OldMachineTerm::uint64_constant(1);
         let next = OldMachineTerm::uint64_add(x.clone(), one.clone());
         let tagged = OldMachineTerm::uint64_add(
@@ -4501,9 +4501,9 @@ mod shared_offset_evidence_tests {
     #[test]
     fn shared_offset_evidence_preserves_native_sources() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(1008100));
-        let y = OldMachineTerm::Variable(Variable(1008101));
-        let z = OldMachineTerm::Variable(Variable(1008102));
+        let x = OldMachineTerm::var(Variable(1008100));
+        let y = OldMachineTerm::var(Variable(1008101));
+        let z = OldMachineTerm::var(Variable(1008102));
         let a = OldMachineTerm::add(x.clone(), z.clone());
         let b = OldMachineTerm::add(y.clone(), z);
         let cases = [
@@ -4583,7 +4583,7 @@ mod shared_offset_evidence_tests {
             pointer.clone(),
             crate::kernel::ProgramValue::Int32(OldMachineTerm::constant(7)),
         ));
-        let value = OldMachineTerm::Variable(Variable(1008130));
+        let value = OldMachineTerm::var(Variable(1008130));
         let (left, right, changed) = (offset(&old, 4), offset(&value, 4), offset(&new, 4));
         let fact = crate::kernel::IntegerComparisonOperator::Equal.written(
             crate::kernel::IntegerTerm::Machine(
@@ -4613,7 +4613,7 @@ mod shared_offset_evidence_tests {
     #[test]
     fn shared_element_projection_matches_native_syntax_and_wide_refusal() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(1008110));
+        let x = OldMachineTerm::var(Variable(1008110));
         let cases = [
             offset(&x, 4),
             offset(&x, -4),
@@ -4645,7 +4645,7 @@ mod shared_offset_evidence_tests {
 #[test]
 fn float_conversion_checker_rebuild_matches_constant_evaluation() {
     let _session = crate::kernel::VerificationSession::enter();
-    let variable = OldMachineTerm::Variable(Variable(999953));
+    let variable = OldMachineTerm::var(Variable(999953));
     let term = OldMachineTerm::opaque_conversion("c_int32_to_float32", variable.clone());
     let empty = PureFactContext::new();
     assert_eq!(empty.simplify_bitvector_under_assumptions(&term), term);

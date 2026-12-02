@@ -536,7 +536,7 @@ mod tests {
     fn framed_index_transport_preserves_native_constructor_rules() {
         let _session = VerificationSession::enter();
         let after = SymbolicMemory::new();
-        let x = OldMachineTerm::Variable(Variable(1018901));
+        let x = OldMachineTerm::var(Variable(1018901));
         for ty in [
             MachineIntegerType::Int8,
             MachineIntegerType::UInt16,
@@ -678,10 +678,8 @@ mod tests {
             LoadKind::Int32,
         );
         let (variable, _) = crate::kernel::eval::load_variable_for_term(&load).unwrap();
-        let term = OldMachineTerm::add(
-            OldMachineTerm::Variable(variable),
-            OldMachineTerm::Variable(variable),
-        );
+        let term =
+            OldMachineTerm::add(OldMachineTerm::var(variable), OldMachineTerm::var(variable));
         let after = before.clone().store(
             pointer.offset_by_bytes(8),
             ProgramValue::Int32(OldMachineTerm::constant(9)),
@@ -703,7 +701,7 @@ mod tests {
             then_term: Box::new(OldMachineTerm::constant(1)),
             else_term: Box::new(OldMachineTerm::constant(2)),
         };
-        let term = OldMachineTerm::add(term, OldMachineTerm::Variable(Variable(1018902)));
+        let term = OldMachineTerm::add(term, OldMachineTerm::var(Variable(1018902)));
         parity(
             MachineIntegerType::Int32,
             &term,
@@ -728,7 +726,7 @@ mod tests {
             Box::new(Address::null()),
             crate::kernel::AddressObjectClass::NONE,
         );
-        let x = OldMachineTerm::Variable(Variable(1018912));
+        let x = OldMachineTerm::var(Variable(1018912));
         for ty in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
             let one = if ty == MachineIntegerType::Int64 {
                 OldMachineTerm::int64_constant(1)
@@ -794,8 +792,8 @@ mod tests {
                 )
                 .unwrap()
             };
-            let x = OldMachineTerm::Variable(Variable(1018960));
-            let y = OldMachineTerm::Variable(Variable(1018961));
+            let x = OldMachineTerm::var(Variable(1018960));
+            let y = OldMachineTerm::var(Variable(1018961));
             let compound = OldMachineTerm::Binary {
                 format: ty,
                 op: MachineBinaryOp::Add,
@@ -829,13 +827,13 @@ mod tests {
                 spelling: MachineCastSpelling::Generic,
                 from: MachineIntegerType::Int32,
                 to: ty,
-                value: OldMachineTerm::Variable(Variable(1018963)).into(),
+                value: OldMachineTerm::var(Variable(1018963)).into(),
             };
             let other_cast = OldMachineTerm::Cast {
                 spelling: MachineCastSpelling::Generic,
                 from: MachineIntegerType::UInt64,
                 to: ty,
-                value: OldMachineTerm::Variable(Variable(1018959)).into(),
+                value: OldMachineTerm::var(Variable(1018959)).into(),
             };
             let operands = [
                 other_cast,
@@ -949,7 +947,7 @@ mod tests {
                 }
             }
         }
-        let index = OldMachineTerm::Variable(Variable(1018953));
+        let index = OldMachineTerm::var(Variable(1018953));
         let query = pointer.with_offset(AddressOffset::scaled_int32_node(index.clone(), 4));
         let load = OldMachineTerm::read_named(
             ProgramPoint::at(

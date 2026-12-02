@@ -9194,6 +9194,9 @@ pub struct SymbolicMemory {
     /// the interning key, and never kept in the arena: it follows the value
     /// a path executes, not the content.
     pub(super) pending_steps: Option<Arc<program_point::StepLog>>,
+    /// A stored match can have the same numeric identity as a sibling
+    /// with a different written binding. Keep this path's storage roots.
+    pub(super) retains_written_cells: bool,
     pub(super) blocks: std::sync::Arc<MemoryBlocks>,
     pub(super) cells: std::sync::Arc<CellStore>,
     /// Typed views of address-overlapping union storage. A union member is
@@ -9398,6 +9401,7 @@ impl SymbolicMemory {
         let mut result = Self {
             construction: None,
             pending_steps: None,
+            retains_written_cells: self.retains_written_cells,
             blocks: std::sync::Arc::new((*self.blocks).clone()),
             cells: std::sync::Arc::new((*self.cells).clone()),
             union_cells: std::sync::Arc::new((*self.union_cells).clone()),
@@ -11113,7 +11117,7 @@ pub(super) fn memory_derivation_generation() -> u64 {
 /// against an earlier child of the same base along the changed paths only.
 pub(crate) fn intern_derivation_base(memory: &mut SymbolicMemory) -> SharedMemory {
     let base = intern_memory_ref(memory);
-    if !memory.same_storage_roots(base.memory()) {
+    if !memory.retains_written_cells && !memory.same_storage_roots(base.memory()) {
         *memory = base.memory().clone();
     }
     base
@@ -11165,7 +11169,9 @@ pub(crate) fn record_memory_derivation(result: &mut SymbolicMemory, derivation: 
         roots: result.diagnostic_roots(),
         kind: MemoryConstructionKind::Transition(derivation.clone()),
     }));
-    if let Some(child) = recorded_child_matching(result, derivation.base()) {
+    if !result.retains_written_cells
+        && let Some(child) = recorded_child_matching(result, derivation.base())
+    {
         // Already this base's recorded child: its derivation slot is filled,
         // so recording would change nothing but the storage handed back.
         *result = child;
@@ -11197,7 +11203,7 @@ pub(crate) fn record_memory_derivation(result: &mut SymbolicMemory, derivation: 
     let next_id = C_MEMORY_ARENA.with(|arena| arena.borrow().1.memories.len());
     let derived = intern_memory_ref_with_read_identity(result, read_identity);
     let interned_here = derived.id as usize >= next_id;
-    if !result.same_storage_roots(derived.memory()) {
+    if !result.retains_written_cells && !result.same_storage_roots(derived.memory()) {
         *result = derived.memory().clone();
     }
     result.pending_steps = Some(program_point::StepLog::push(
@@ -11399,6 +11405,19 @@ fn intern_memory_ref_with_read_identity(
     intern_memory_with(std::borrow::Cow::Borrowed(memory), None, read_identity)
 }
 
+/// Select the caller's retained payload while using the arena's content identity.
+fn select_memory_payload(
+    source: &SymbolicMemory,
+    canonical: &Arc<SymbolicMemory>,
+) -> Arc<SymbolicMemory> {
+    if source.retains_written_cells && !source.same_storage_roots(canonical) {
+        let mut selected = source.clone();
+        selected.pending_steps = None;
+        return Arc::new(selected);
+    }
+    canonical.clone()
+}
+
 fn intern_memory_with(
     memory: std::borrow::Cow<'_, SymbolicMemory>,
     base: Option<&SymbolicMemory>,
@@ -11413,7 +11432,7 @@ fn intern_memory_with(
                 arena: *token,
                 id,
                 content_hash,
-                memory: arena.memories[id as usize].clone(),
+                memory: select_memory_payload(&memory, &arena.memories[id as usize]),
             };
         }
         record_memory_structural_lookup_work();
@@ -11438,12 +11457,13 @@ fn intern_memory_with(
             arena
                 .shallow_identities
                 .insert(shallow_identity, (id, content_hash));
+            let selected = select_memory_payload(&memory, &arena.memories[id as usize]);
             arena.shallow_pins.push(memory.into_owned());
             return SharedMemory {
                 arena: *token,
                 id,
                 content_hash,
-                memory: arena.memories[id as usize].clone(),
+                memory: selected,
             };
         }
         let id = u32::try_from(arena.memories.len()).expect("memory arena exhausted");

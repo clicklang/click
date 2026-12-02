@@ -11,7 +11,7 @@ const FORMATS: [MachineIntegerType; 8] = [
     MachineIntegerType::UInt64,
 ];
 fn value(format: MachineIntegerType, id: u64) -> SpecExpression {
-    SpecExpression::value(format.value_from_term(OldMachineTerm::Variable(Variable(id))))
+    SpecExpression::value(format.value_from_term(OldMachineTerm::var(Variable(id))))
 }
 fn literal(format: MachineIntegerType, n: i64) -> SpecExpression {
     SpecExpression::value(format.value_from_term(
@@ -100,8 +100,8 @@ fn bitwise_not_and_annotated_narrow_match_native() {
     let _session = VerificationSession::enter();
     for format in FORMATS {
         for term in [
-            OldMachineTerm::Variable(Variable(995602)),
-            OldMachineTerm::opaque_conversion("not", OldMachineTerm::Variable(Variable(995603))),
+            OldMachineTerm::var(Variable(995602)),
+            OldMachineTerm::opaque_conversion("not", OldMachineTerm::var(Variable(995603))),
             crate::kernel::machine_integer::range::constant_word(format, &0.into()).unwrap(),
         ] {
             for shared in [false, true] {
@@ -180,7 +180,7 @@ fn shared_bitwise_smart_constructors_preserve_native_component_normalization() {
         value(format, 993452),
         SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::opaque_conversion(
             "opaque_bits",
-            OldMachineTerm::Variable(Variable(993453)),
+            OldMachineTerm::var(Variable(993453)),
         ))),
     ] {
         for inner in [
@@ -200,8 +200,8 @@ fn shared_bitwise_smart_constructors_preserve_native_component_normalization() {
 #[test]
 fn retained_tag_side_facts_use_exact_bounds_without_changing_the_word() {
     let _session = VerificationSession::enter();
-    let word = OldMachineTerm::Variable(Variable(993460));
-    let tag = OldMachineTerm::Variable(Variable(993461));
+    let word = OldMachineTerm::var(Variable(993460));
+    let tag = OldMachineTerm::var(Variable(993461));
     let empty = PureFactContext::new();
     let bounded = empty
         .clone()
@@ -258,7 +258,7 @@ fn retained_tag_side_facts_use_exact_bounds_without_changing_the_word() {
 #[test]
 fn retained_tag_addition_selects_only_a_true_exact_clear_guard() {
     let _session = VerificationSession::enter();
-    let word = OldMachineTerm::Variable(Variable(993462));
+    let word = OldMachineTerm::var(Variable(993462));
     let low = OldMachineTerm::uint64_bitwise_and(word.clone(), OldMachineTerm::uint64_constant(1));
     let expression = SpecExpression::BitwiseAnd(
         Box::new(SpecExpression::value(ProgramValue::UInt64(
@@ -327,7 +327,7 @@ fn nested_bitwise_evaluator_retains_values_and_unsupported_widths_decline() {
         assert_eq!(native_results(actual), evaluate(&expression, true));
     }
     for f in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
-        let x = input(f, &OldMachineTerm::Variable(Variable(995621)), true);
+        let x = input(f, &OldMachineTerm::var(Variable(995621)), true);
         assert!(bitwise_not(&x, None).is_none());
         for op in [
             MachineBinaryOp::BitwiseAnd,

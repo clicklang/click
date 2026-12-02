@@ -354,8 +354,8 @@ mod memory_condition_match_tests {
             format,
             relation,
             [
-                &OldMachineTerm::Variable(Variable(left)),
-                &OldMachineTerm::Variable(Variable(right)),
+                &OldMachineTerm::var(Variable(left)),
+                &OldMachineTerm::var(Variable(right)),
             ],
         )
     }
@@ -417,7 +417,7 @@ mod memory_condition_match_tests {
     #[test]
     fn unsigned_atom_memory_conditions_use_indexed_word_identities() {
         let _session = crate::kernel::VerificationSession::enter();
-        let var = |id| OldMachineTerm::Variable(Variable(id));
+        let var = |id| OldMachineTerm::var(Variable(id));
         let sum = OldMachineTerm::add(var(996_000), var(996_001));
         let base = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::int32_equal(var(996_001), 0u32.into()),
@@ -461,13 +461,13 @@ mod memory_condition_match_tests {
         };
         let raw = load(&memory);
         let named =
-            OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_term(&raw).unwrap().0);
+            OldMachineTerm::var(crate::kernel::eval::load_variable_for_term(&raw).unwrap().0);
         let changed = memory
             .clone()
             .store(pointer.clone(), ProgramValue::Int32(9u32.into()));
         let condition = |kind, term| {
             let left = OldMachineTerm::add(term, 1u32.into());
-            let right = OldMachineTerm::Variable(Variable(999_001));
+            let right = OldMachineTerm::var(Variable(999_001));
             match kind {
                 0 | 1 => StoredConditionTerm::written_machine_comparison_with_raw_reads(
                     [MachineIntegerType::Int32, MachineIntegerType::UInt32][kind],
@@ -520,7 +520,7 @@ mod memory_condition_match_tests {
     #[test]
     fn compound_memory_condition_miss_requires_the_explicit_spelling() {
         let _session = crate::kernel::VerificationSession::enter();
-        let var = |id| OldMachineTerm::Variable(Variable(id));
+        let var = |id| OldMachineTerm::var(Variable(id));
         let condition = |kind, id| {
             let left = OldMachineTerm::add(var(id), 1u32.into());
             let right = var(999_012);
@@ -1220,8 +1220,8 @@ impl SelectedFacts<'_> {
 #[test]
 fn selected_overflow_guards_keep_cited_antecedents_and_restricted_lookup() {
     let _session = crate::kernel::VerificationSession::enter();
-    let left = OldMachineTerm::Variable(Variable(997214));
-    let right = OldMachineTerm::Variable(Variable(997215));
+    let left = OldMachineTerm::var(Variable(997214));
+    let right = OldMachineTerm::var(Variable(997215));
     let guard = StoredConditionTerm::signed_add_overflows(left.clone(), right.clone());
     let goal = StoredConditionTerm::signed_subtract_overflows(left, right);
     let source = Proposition::condition_is(guard.clone(), false);
@@ -1284,8 +1284,8 @@ mod checking_attribution_tests {
                         instrumentation::emit(VerificationEvent::TacticStarted(tactic.clone()));
                         let context = PureFactContext::new();
                         let query = StoredConditionTerm::signed_less_than(
-                            OldMachineTerm::Variable(Variable(945_000)),
-                            OldMachineTerm::Variable(Variable(945_001)),
+                            OldMachineTerm::var(Variable(945_000)),
+                            OldMachineTerm::var(Variable(945_001)),
                         );
                         let (_, work) = instrumentation::measure_deterministic_work(|| {
                             for _ in 0..if expensive_check { 1 } else { 8 } {
@@ -1430,7 +1430,7 @@ mod retained_order_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let [a, b] = [root(993511), root(993512)];
         let guard = StoredConditionTerm::int32_equal(
-            OldMachineTerm::Variable(Variable(993513)),
+            OldMachineTerm::var(Variable(993513)),
             OldMachineTerm::constant(7),
         );
         let source = Proposition::Implies(
@@ -1463,13 +1463,13 @@ mod retained_order_tests {
             Box::new(Proposition::condition_is(
                 StoredConditionTerm::signed_less_equal(
                     OldMachineTerm::constant(0),
-                    OldMachineTerm::Variable(k),
+                    OldMachineTerm::var(k),
                 ),
                 true,
             )),
             Box::new(Proposition::condition_is(
                 StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::Variable(k),
+                    OldMachineTerm::var(k),
                     OldMachineTerm::constant(2),
                 ),
                 true,

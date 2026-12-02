@@ -4,8 +4,8 @@ use crate::kernel::{KernelTermExport, KernelTermImport, MachineOperandView as V}
 #[test]
 fn shared_index_addresses_preserve_native_queries_and_late_aliases() {
     let _session = crate::kernel::VerificationSession::enter();
-    let a = OldMachineTerm::Variable(Variable(991401));
-    let b = OldMachineTerm::Variable(Variable(991402));
+    let a = OldMachineTerm::var(Variable(991401));
+    let b = OldMachineTerm::var(Variable(991402));
     let inputs = [
         a.clone(),
         OldMachineTerm::add(a.clone(), b),
@@ -98,8 +98,8 @@ fn scaled_offset_keys_and_congruence_retain_shared_operands() {
         let expression = |variable| OldMachineTerm::Binary {
             format: ty,
             op: crate::kernel::MachineBinaryOp::Add,
-            left: OldMachineTerm::Variable(Variable(variable)).into(),
-            right: OldMachineTerm::Variable(Variable(variable)).into(),
+            left: OldMachineTerm::var(Variable(variable)).into(),
+            right: OldMachineTerm::var(Variable(variable)).into(),
         };
         let left = offset(expression(991420), 4);
         let right = offset(expression(991421), 4);

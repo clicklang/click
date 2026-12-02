@@ -9,7 +9,7 @@ use crate::kernel::MachineIntegerType as Ty;
 use crate::kernel::VerificationSession;
 
 fn var(id: u64) -> OldMachineTerm {
-    OldMachineTerm::Variable(Variable(id))
+    OldMachineTerm::var(Variable(id))
 }
 
 fn cast(source: Ty, destination: Ty, value: OldMachineTerm) -> OldMachineTerm {

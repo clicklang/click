@@ -402,7 +402,7 @@ fn expired_nested_reasoning_does_not_poison_resolution_memo() {
     let key = ResolutionQueryKey::BitvectorEqual(
         7_490_001,
         false,
-        OldMachineTerm::Variable(Variable(7_490_002)),
+        OldMachineTerm::var(Variable(7_490_002)),
         OldMachineTerm::constant(1),
     );
     // Expiry occurs inside the memo boundary, including at a helper which
@@ -1716,9 +1716,9 @@ pub(in crate::kernel) fn pointer_offsets_equal_for_memory_resolution(
 #[cfg(test)]
 #[test]
 fn a_byte_product_offset_is_its_element_offset_only_where_it_does_not_wrap() {
-    let index = OldMachineTerm::Variable(Variable(861));
-    let other = OldMachineTerm::Variable(Variable(862));
-    let base = AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(863)), 4);
+    let index = OldMachineTerm::var(Variable(861));
+    let other = OldMachineTerm::var(Variable(862));
+    let base = AddressOffset::scale_int32(OldMachineTerm::var(Variable(863)), 4);
     let bytes = |product: OldMachineTerm| {
         AddressOffset::add(base.clone(), AddressOffset::scale_int32(product, 1))
     };
@@ -1769,7 +1769,7 @@ fn a_byte_product_offset_is_its_element_offset_only_where_it_does_not_wrap() {
 #[cfg(test)]
 #[test]
 fn indexed_field_offsets_use_exact_displacements() {
-    let index = OldMachineTerm::Variable(Variable(849));
+    let index = OldMachineTerm::var(Variable(849));
     let offset = AddressOffset::add(
         AddressOffset::constant(4),
         AddressOffset::scale_int32(index.clone(), 4),
@@ -1814,7 +1814,7 @@ fn indexed_field_offsets_use_exact_displacements() {
 #[cfg(test)]
 #[test]
 fn a_constant_index_outside_the_recorded_bounds_is_a_different_offset() {
-    let index = OldMachineTerm::Variable(Variable(851));
+    let index = OldMachineTerm::var(Variable(851));
     let scaled = AddressOffset::scale_int32(index.clone(), 4);
     let at_least_one = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(1), index.clone()),
@@ -1854,7 +1854,7 @@ fn a_constant_index_outside_the_recorded_bounds_is_a_different_offset() {
 #[cfg(test)]
 #[test]
 fn memory_resolution_uses_graph_offset_congruence_in_branch_scope() {
-    let scalar = |id: u64| OldMachineTerm::Variable(Variable(91_000 + id));
+    let scalar = |id: u64| OldMachineTerm::var(Variable(91_000 + id));
     let offset = |id| {
         AddressOffset::add(
             AddressOffset::constant(4),
@@ -1934,10 +1934,10 @@ fn memory_resolution_uses_pointer_classes_across_blocks() {
 fn memory_resolution_graph_offsets_keep_load_states_distinct() {
     let _session = crate::kernel::VerificationSession::enter();
     let before = crate::kernel::intern_memory(SymbolicMemory::new().with_block("offset-load", 16));
-    let scalar = |id: u64| OldMachineTerm::Variable(Variable(95_000 + id));
+    let scalar = |id: u64| OldMachineTerm::var(Variable(95_000 + id));
     let address = |index| Address::new("offset-load".into(), AddressOffset::scale_int32(index, 4));
     let loaded = |memory: &SharedMemory, index| {
-        OldMachineTerm::Variable(crate::kernel::load_variable_for_cell_with_origin(
+        OldMachineTerm::var(crate::kernel::load_variable_for_cell_with_origin(
             &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             &address(index),
             crate::kernel::LoadKind::Int32,
@@ -5340,9 +5340,9 @@ pub(in crate::kernel) fn memories_match_for_pointer_load_under_assumptions(
 #[cfg(test)]
 #[test]
 fn offset_resolution_does_not_promote_wrapped_index_equality() {
-    let i = OldMachineTerm::Variable(Variable(90_001));
-    let j = OldMachineTerm::Variable(Variable(90_002));
-    let k = OldMachineTerm::Variable(Variable(90_003));
+    let i = OldMachineTerm::var(Variable(90_001));
+    let j = OldMachineTerm::var(Variable(90_002));
+    let k = OldMachineTerm::var(Variable(90_003));
     let scaled = |index: OldMachineTerm| AddressOffset::scale_int32(index, 4);
     let sum = AddressOffset::raw_add(scaled(i.clone()), scaled(j.clone()));
     let other = scaled(k.clone());
@@ -5384,9 +5384,9 @@ fn offset_resolution_does_not_promote_wrapped_index_equality() {
 #[cfg(test)]
 #[test]
 fn offset_resolution_accepts_exact_index_equalities_at_each_width() {
-    let i = OldMachineTerm::Variable(Variable(90_011));
-    let j = OldMachineTerm::Variable(Variable(90_012));
-    let k = OldMachineTerm::Variable(Variable(90_013));
+    let i = OldMachineTerm::var(Variable(90_011));
+    let j = OldMachineTerm::var(Variable(90_012));
+    let k = OldMachineTerm::var(Variable(90_013));
     let index_sum = OldMachineTerm::add(i.clone(), j.clone());
     let fact = StoredConditionTerm::int32_equal(index_sum, k.clone());
     let symbolic = PureFactContext::new().assume_condition_field(fact.clone(), true);
@@ -5425,8 +5425,8 @@ fn offset_resolution_accepts_exact_index_equalities_at_each_width() {
 #[test]
 fn mixed_index_offsets_require_exact_observations_and_matching_strides() {
     use crate::kernel::{IntegerTerm, MachineIntegerType};
-    let wide = OldMachineTerm::Variable(Variable(81001));
-    let narrow = OldMachineTerm::Variable(Variable(81002));
+    let wide = OldMachineTerm::var(Variable(81001));
+    let narrow = OldMachineTerm::var(Variable(81002));
     let observed_wide =
         IntegerTerm::from_machine(MachineIntegerType::UInt64, wide.clone()).unwrap();
     let observed_narrow =
@@ -5450,7 +5450,7 @@ fn mixed_index_offsets_require_exact_observations_and_matching_strides() {
                 pointer_offsets_equal_for_memory_resolution(&left, &right, &checked),
                 Some(true)
             );
-            let common = AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(81003)), 4);
+            let common = AddressOffset::scale_int32(OldMachineTerm::var(Variable(81003)), 4);
             assert_eq!(
                 pointer_offsets_equal_for_memory_resolution(
                     &AddressOffset::add(common.clone(), left),
@@ -5568,8 +5568,8 @@ mod retained_endpoint_tests {
     #[test]
     fn retained_endpoint_equality_preserves_memory_and_arithmetic_rules() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(993811));
-        let y = OldMachineTerm::Variable(Variable(993812));
+        let x = OldMachineTerm::var(Variable(993811));
+        let y = OldMachineTerm::var(Variable(993812));
         let zero = OldMachineTerm::constant(0);
         let one = OldMachineTerm::constant(1);
         let p = Address::symbolic(Variable(993813));

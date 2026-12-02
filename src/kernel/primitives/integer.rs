@@ -127,7 +127,7 @@ struct SharedPureApplicationNode {
 }
 
 enum ApplicationSlot {
-    Machine {
+    Scalar {
         producer: crate::kernel::RetainedProgramValue,
         output: OnceLock<PureFunctionArgument>,
     },
@@ -137,7 +137,7 @@ enum ApplicationSlot {
 impl ApplicationSlot {
     fn new(argument: PureFunctionArgument) -> Self {
         match argument {
-            PureFunctionArgument::Value(value @ integer_c_value!(_)) => Self::Machine {
+            PureFunctionArgument::Value(value) if Self::retains_scalar(&value) => Self::Scalar {
                 producer: value.into(),
                 output: OnceLock::new(),
             },
@@ -145,9 +145,16 @@ impl ApplicationSlot {
         }
     }
 
+    fn retains_scalar(value: &ProgramValue) -> bool {
+        matches!(
+            value,
+            integer_c_value!(_) | ProgramValue::Float32(_) | ProgramValue::Float64(_)
+        )
+    }
+
     fn written(&self) -> &PureFunctionArgument {
         match self {
-            Self::Machine { producer, output } => {
+            Self::Scalar { producer, output } => {
                 output.get_or_init(|| PureFunctionArgument::Value(producer.old_form().clone()))
             }
             Self::Input(argument) => argument,
@@ -326,12 +333,12 @@ impl SharedPureApplication {
         // A caller never receives a previous producer's native/shared reading,
         // and repeated readings do not accumulate a bucket of payload versions.
         // A descriptor-only application can borrow the supplied argument vector
-        // as its complete written call. Only native machine slots need splitting
-        // into a lookup key and a replayable producer.
+        // as its complete written call. Native scalar slots keep their producer
+        // alongside the application identity.
         let native_output = OnceLock::new();
         let slots = if arguments
             .iter()
-            .any(|argument| matches!(argument, PureFunctionArgument::Value(integer_c_value!(_))))
+            .any(|argument| matches!(argument, PureFunctionArgument::Value(value) if ApplicationSlot::retains_scalar(value)))
         {
             Some(arguments.into_iter().map(ApplicationSlot::new).collect())
         } else {
@@ -481,14 +488,23 @@ impl SharedPureApplication {
             None => self.supplied_arguments().len(),
         }
     }
-    pub(in crate::kernel) fn written_machine_argument(
+    pub(in crate::kernel) fn written_scalar_argument(
         &self,
         index: usize,
     ) -> Option<&crate::kernel::RetainedProgramValue> {
         match &self.0.slots.as_ref()?[index] {
-            ApplicationSlot::Machine { producer, .. } => Some(producer),
+            ApplicationSlot::Scalar { producer, .. } => Some(producer),
             ApplicationSlot::Input(_) => None,
         }
+    }
+
+    pub(in crate::kernel) fn written_machine_argument(
+        &self,
+        index: usize,
+    ) -> Option<&crate::kernel::RetainedProgramValue> {
+        let producer = self.written_scalar_argument(index)?;
+        MachineIntegerType::from_program_type(producer.program_type())?;
+        Some(producer)
     }
 
     pub(crate) fn argument(&self, index: usize) -> &PureFunctionArgument {
@@ -2861,6 +2877,25 @@ mod tests {
                 )))
             });
             assert_eq!(first, second);
+            let key =
+                crate::kernel::execution_value::storage_keys::ScalarStorageKey::mixed_call(&first);
+            assert_eq!(
+                key,
+                crate::kernel::execution_value::storage_keys::ScalarStorageKey::mixed_call(&second)
+            );
+            for application in [&first, &second] {
+                let [ApplicationSlot::Scalar { producer, output }] =
+                    application.0.slots.as_deref().expect("retained float slot")
+                else {
+                    panic!("one float slot");
+                };
+                assert!(output.get().is_none());
+                assert!(matches!(
+                    producer.root().expect("retained float read").node(),
+                    KernelTermNode::FloatRead(_)
+                ));
+                assert!(application.0.native_output.get().is_none());
+            }
             for (application, exact) in [(second, !exact_first), (first, exact_first)] {
                 let PureFunctionArgument::Value(ProgramValue::Float32(OldMachineTerm::MemoryLoad(
                     at,
@@ -3034,7 +3069,7 @@ mod tests {
         use MachineBinaryOp as O;
         use MachineIntegerType as Ty;
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = |id| OldMachineTerm::Variable(Variable(id));
+        let variable = |id| OldMachineTerm::var(Variable(id));
         let binary = |format, op, left, right| OldMachineTerm::Binary {
             format,
             op,
@@ -3130,7 +3165,7 @@ mod tests {
         let value = OldMachineTerm::Binary {
             format: MachineIntegerType::Int64,
             op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::Variable(Variable(953000))),
+            left: Box::new(OldMachineTerm::var(Variable(953000))),
             right: Box::new(OldMachineTerm::int64_constant(1)),
         };
         let mut costs = Vec::new();
@@ -3413,8 +3448,8 @@ mod tests {
         let start = Variable(31_102);
         let end = Variable(31_103);
         let index = IntegerRangeFoldIndex::Int32 {
-            start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::Variable(start)),
-            end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::Variable(end)),
+            start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(start)),
+            end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(end)),
         };
         let initial = IntegerTerm::constant_i64(0);
         let body = IntegerTerm::var(accumulator);
@@ -3680,7 +3715,7 @@ mod tests {
                 IntegerTerm::var(accumulator),
                 IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
                     MachineIntegerType::Int32,
-                    OldMachineTerm::Variable(item),
+                    OldMachineTerm::var(item),
                 )),
             );
             let theorem = crate::kernel::prove_integer_range_fold_append(
@@ -3802,7 +3837,7 @@ mod tests {
 
     #[test]
     fn typed_machine_observations_are_canonical_but_signedness_is_distinct() {
-        let value = OldMachineTerm::Variable(Variable(77));
+        let value = OldMachineTerm::var(Variable(77));
         let signed = SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, value.clone());
         let signed_again =
             SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, value.clone());
@@ -4063,8 +4098,8 @@ mod explicit_input_after_lookup_tests {
         let native = OldMachineTerm::Binary {
             format: ty,
             op: MachineBinaryOp::Multiply,
-            left: Box::new(OldMachineTerm::Variable(Variable(993273))),
-            right: Box::new(OldMachineTerm::Variable(Variable(993274))),
+            left: Box::new(OldMachineTerm::var(Variable(993273))),
+            right: Box::new(OldMachineTerm::var(Variable(993274))),
         };
         let observation = SharedMachineIntegerTerm::index(ty, native.clone());
         let structural = observation.structural_value();
@@ -4082,8 +4117,8 @@ mod explicit_input_after_lookup_tests {
         let native = OldMachineTerm::Binary {
             format: ty,
             op: MachineBinaryOp::Multiply,
-            left: Box::new(OldMachineTerm::Variable(Variable(993271))),
-            right: Box::new(OldMachineTerm::Variable(Variable(993272))),
+            left: Box::new(OldMachineTerm::var(Variable(993271))),
+            right: Box::new(OldMachineTerm::var(Variable(993272))),
         };
         let root = KernelTermImport::default()
             .machine_arithmetic(ty, &native)

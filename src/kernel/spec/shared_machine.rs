@@ -507,7 +507,7 @@ mod tests {
                 i64::MIN
             };
             for (a, b) in [
-                (OldMachineTerm::Variable(Variable(991901)), constant(2)),
+                (OldMachineTerm::var(Variable(991901)), constant(2)),
                 (constant(min), constant(-1)),
                 (constant(3), constant(0)),
             ] {
@@ -579,11 +579,11 @@ mod tests {
                     (constant(1), constant(0)),
                     (constant(1), constant(1)),
                     (constant(1), constant(u64::from(format.format().bits()))),
-                    (OldMachineTerm::Variable(Variable(991902)), constant(1)),
-                    (constant(1), OldMachineTerm::Variable(Variable(991903))),
+                    (OldMachineTerm::var(Variable(991902)), constant(1)),
+                    (constant(1), OldMachineTerm::var(Variable(991903))),
                     (
-                        OldMachineTerm::Variable(Variable(991902)),
-                        OldMachineTerm::Variable(Variable(991903)),
+                        OldMachineTerm::var(Variable(991902)),
+                        OldMachineTerm::var(Variable(991903)),
                     ),
                 ] {
                     let left = Box::new(SpecExpression::value(wrap(format, left)));
@@ -626,7 +626,7 @@ mod tests {
                 i64::MAX
             };
             let minimum = -maximum - 1;
-            let variable = OldMachineTerm::Variable(Variable(990004));
+            let variable = OldMachineTerm::var(Variable(990004));
             for (left, right) in [
                 (variable.clone(), variable.clone()),
                 (variable.clone(), constant(0)),
@@ -678,7 +678,7 @@ mod tests {
             let leaf = |n| {
                 Box::new(SpecExpression::value(wrap(
                     format,
-                    OldMachineTerm::Variable(Variable(n)),
+                    OldMachineTerm::var(Variable(n)),
                 )))
             };
             for expression in [
@@ -773,7 +773,7 @@ mod tests {
             let opaque = OldMachineTerm::bool_cast_stored(
                 format,
                 StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::Variable(Variable(990020)),
+                    OldMachineTerm::var(Variable(990020)),
                     OldMachineTerm::constant(0),
                 ),
             );
@@ -805,7 +805,7 @@ mod tests {
     fn shared_signed_domains_retain_held_resource_metadata() {
         let operand = || {
             Box::new(SpecExpression::value(ProgramValue::Int32(
-                OldMachineTerm::Variable(Variable(990005)),
+                OldMachineTerm::var(Variable(990005)),
             )))
         };
         let expression = SpecExpression::Add(operand(), operand());
@@ -847,7 +847,7 @@ mod tests {
             } else {
                 OldMachineTerm::uint64_constant(u64::MAX)
             };
-            for left in [OldMachineTerm::Variable(Variable(990001)), maximum] {
+            for left in [OldMachineTerm::var(Variable(990001)), maximum] {
                 for operator in [
                     MachineBinaryOp::Add,
                     MachineBinaryOp::Subtract,
@@ -872,7 +872,7 @@ mod tests {
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
             let leaf = OldMachineTerm::opaque_conversion(
                 "result_identity",
-                OldMachineTerm::Variable(Variable(992220)),
+                OldMachineTerm::var(Variable(992220)),
             );
             let expression = SpecExpression::Subtract(
                 Box::new(SpecExpression::value(wrap(format, leaf))),
@@ -900,7 +900,7 @@ mod tests {
             let format = MachineIntegerType::UInt64;
             let leaf = OldMachineTerm::opaque_conversion(
                 "observation_owner",
-                OldMachineTerm::Variable(Variable(id)),
+                OldMachineTerm::var(Variable(id)),
             );
             SpecValue::Shared(KernelTerm::machine_binary_shared(
                 format,
@@ -934,7 +934,7 @@ mod tests {
                     requirement: Box::new(SpecProposition::Comparison {
                         left: SpecExpression::value(wrap(
                             format,
-                            OldMachineTerm::Variable(Variable(id)),
+                            OldMachineTerm::var(Variable(id)),
                         )),
                         operator: ComparisonOperator::NotEqual,
                         right: SpecExpression::value(wrap(
@@ -945,7 +945,7 @@ mod tests {
                     }),
                     value: Box::new(SpecExpression::value(wrap(
                         format,
-                        OldMachineTerm::Variable(Variable(id)),
+                        OldMachineTerm::var(Variable(id)),
                     ))),
                 })
             };
@@ -1011,12 +1011,12 @@ mod tests {
     fn partial_and_deferred_arithmetic_keeps_its_obligations() {
         let signed = || {
             Box::new(SpecExpression::value(ProgramValue::Int32(
-                OldMachineTerm::Variable(Variable(990002)),
+                OldMachineTerm::var(Variable(990002)),
             )))
         };
         let unsigned = || {
             Box::new(SpecExpression::value(ProgramValue::UInt64(
-                OldMachineTerm::Variable(Variable(990003)),
+                OldMachineTerm::var(Variable(990003)),
             )))
         };
         for expression in [

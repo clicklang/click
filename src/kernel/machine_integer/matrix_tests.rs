@@ -81,7 +81,7 @@ fn constant(ty: Ty, value: &BigInt) -> OldMachineTerm {
 /// at 32 bits and more, and for a narrow format the conversion of an
 /// `int32` variable, as a narrow value is never a bare unregistered word.
 fn value(ty: Ty, variable: u64) -> OldMachineTerm {
-    let word = OldMachineTerm::Variable(Variable(variable));
+    let word = OldMachineTerm::var(Variable(variable));
     if ty.format().bits() < 32 {
         OldMachineTerm::Cast {
             spelling: MachineCastSpelling::Generic,
@@ -1118,7 +1118,7 @@ fn the_conversion_table_has_one_term_per_pair_of_formats() {
 #[test]
 fn a_division_reads_only_at_its_own_signedness() {
     let (x, four) = (
-        OldMachineTerm::Variable(Variable(172_071)),
+        OldMachineTerm::var(Variable(172_071)),
         OldMachineTerm::constant(4),
     );
     let signed = binary_node!(Int32, Divide, Box::new(x.clone()), Box::new(four.clone()));

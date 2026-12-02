@@ -6277,7 +6277,7 @@ mod nonnegative_successor_tests {
     /// scanned every condition fact, so a miss grew with unrelated facts.
     #[test]
     fn successor_rule_ignores_unrelated_condition_facts() {
-        let term = OldMachineTerm::Variable(Variable(96_000));
+        let term = OldMachineTerm::var(Variable(96_000));
         let goal = StoredConditionTerm::signed_less_equal(
             OldMachineTerm::constant(0),
             OldMachineTerm::add(term.clone(), OldMachineTerm::constant(1)),
@@ -6295,8 +6295,8 @@ mod nonnegative_successor_tests {
                 for index in 0..unrelated {
                     context = context.assume_condition_field(
                         StoredConditionTerm::signed_less_than(
-                            OldMachineTerm::Variable(Variable(96_100 + index)),
-                            OldMachineTerm::Variable(Variable(96_600 + index)),
+                            OldMachineTerm::var(Variable(96_100 + index)),
+                            OldMachineTerm::var(Variable(96_600 + index)),
                         ),
                         true,
                     );
@@ -6744,7 +6744,7 @@ mod shared_range_index_tests {
     #[test]
     fn shared_wide_coordinates_require_full_width_bounds() {
         let _session = VerificationSession::enter();
-        let wide = OldMachineTerm::Variable(Variable(1018320));
+        let wide = OldMachineTerm::var(Variable(1018320));
         let narrow = OldMachineTerm::add(
             OldMachineTerm::uint32_from_64(wide.clone()),
             OldMachineTerm::constant(1),
@@ -6883,13 +6883,12 @@ mod shared_range_index_tests {
     #[test]
     fn retained_range_query_accepts_original_native_symbolic_bounds() {
         let _session = VerificationSession::enter();
-        let start = OldMachineTerm::Variable(Variable(1018320));
-        let end = OldMachineTerm::Variable(Variable(1018321));
-        let absolute =
-            OldMachineTerm::add(start.clone(), OldMachineTerm::Variable(Variable(1018322)));
+        let start = OldMachineTerm::var(Variable(1018320));
+        let end = OldMachineTerm::var(Variable(1018321));
+        let absolute = OldMachineTerm::add(start.clone(), OldMachineTerm::var(Variable(1018322)));
         let base = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(1018323)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(1018323)), 4),
         );
         let pointer = base.offset_by_int32_elements(absolute.clone());
         let range = MemoryRange::new(base.clone(), start.clone(), end.clone());

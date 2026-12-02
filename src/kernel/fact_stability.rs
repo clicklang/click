@@ -220,7 +220,7 @@ int32 id(int32 x) {
                         crate::kernel::ProgramType::Int32,
                     ),
                     base: crate::kernel::Address::symbolic(Variable(700)),
-                    bytes: (OldMachineTerm::Variable(var)).into(),
+                    bytes: (OldMachineTerm::var(var)).into(),
                     wide: false,
                 },
             )
@@ -251,7 +251,7 @@ int32 id(int32 x) {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::Variable(Variable(7)),
+                    &OldMachineTerm::var(Variable(7)),
                     &OldMachineTerm::constant(0),
                 ],
             ),

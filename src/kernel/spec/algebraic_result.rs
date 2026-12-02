@@ -173,7 +173,7 @@ mod storage_tests {
     #[test]
     fn imported_program_fields_preserve_native_call_argument_carriers() {
         let _session = VerificationSession::enter();
-        let word = OldMachineTerm::Variable(Variable(1012150));
+        let word = OldMachineTerm::var(Variable(1012150));
         let call = |argument| {
             ProgramValue::UInt32(OldMachineTerm::ClickFunctionApplication {
                 name: "imported_field_identity".into(),

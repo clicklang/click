@@ -201,7 +201,7 @@ fn retained_plain_origin_requires_an_exact_allowed_atom() {
     };
     let _session = crate::kernel::VerificationSession::enter();
     for (ty, term, expected) in [
-        (T::Int32, OldMachineTerm::Variable(Variable(994530)), true),
+        (T::Int32, OldMachineTerm::var(Variable(994530)), true),
         (T::Int32, OldMachineTerm::constant(3), true),
         (T::UInt32, OldMachineTerm::uint32_constant(3), true),
         (T::Int64, OldMachineTerm::int64_constant(3), true),

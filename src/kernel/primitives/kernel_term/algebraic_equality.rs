@@ -255,7 +255,7 @@ mod tests {
     #[test]
     fn stored_constructor_equality_keeps_boolean_call_argument_spelling() {
         let _session = crate::kernel::VerificationSession::enter();
-        let word = OldMachineTerm::Variable(Variable(999674));
+        let word = OldMachineTerm::var(Variable(999674));
         let arguments = [
             PureFunctionArgument::Value(ProgramValue::Int32(word.clone())),
             PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(

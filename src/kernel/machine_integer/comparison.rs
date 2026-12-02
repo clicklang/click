@@ -1934,7 +1934,7 @@ mod borrowed_comparison_tests {
     fn promoted_variable_bounds_replay_at_the_written_machine_format() {
         use MachineIntegerType as M;
         use MachineOperandView as V;
-        let word = OldMachineTerm::Variable(Variable(982414));
+        let word = OldMachineTerm::var(Variable(982414));
         for source in [M::Int8, M::UInt8, M::Int16, M::UInt16] {
             let variable = KernelTerm::from_written_machine_leaf(source, &word).unwrap();
             for destination in [M::Int32, M::UInt32] {
@@ -2018,7 +2018,7 @@ mod borrowed_comparison_tests {
                 let symbolic = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
                     relation,
-                    [&OldMachineTerm::Variable(Variable(992597)), &right],
+                    [&OldMachineTerm::var(Variable(992597)), &right],
                 );
                 assert_eq!(
                     literal_native_comparison_value(symbolic.producer_view()),
@@ -2072,8 +2072,8 @@ mod borrowed_comparison_tests {
                     format,
                     relation,
                     [
-                        &OldMachineTerm::Variable(Variable(982412)),
-                        &OldMachineTerm::Variable(Variable(982413)),
+                        &OldMachineTerm::var(Variable(982412)),
+                        &OldMachineTerm::var(Variable(982413)),
                     ],
                 );
                 let (_, _, [left, right]) = condition.producer_view().comparison().unwrap();

@@ -585,7 +585,7 @@ mod tests {
             OldMachineTerm::add_at(
                 MachineIntegerType::Int32,
                 read.clone(),
-                OldMachineTerm::Variable(bound),
+                OldMachineTerm::var(bound),
             ),
             4,
         );

@@ -1599,8 +1599,7 @@ mod retained_cycle_tests {
             [variable.clone(), variable],
         );
         let value = observed(root);
-        let other =
-            IntegerTerm::from_machine(ty, OldMachineTerm::Variable(Variable(995302))).unwrap();
+        let other = IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(995302))).unwrap();
         let exports = KernelTermExport::machine_export_count();
         for mirrored in [false, true] {
             assert!(
@@ -1665,8 +1664,8 @@ mod retained_fold_endpoint_tests {
     #[test]
     fn shared_fold_affine_matching_preserves_the_native_multiset_rule() {
         let _session = VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(999001));
-        let y = OldMachineTerm::Variable(Variable(999002));
+        let x = OldMachineTerm::var(Variable(999001));
+        let y = OldMachineTerm::var(Variable(999002));
         let one = OldMachineTerm::constant(1);
         let sum = raw(Op::Add, x.clone(), y.clone());
         let cases = [
@@ -1719,8 +1718,8 @@ mod retained_fold_endpoint_tests {
             let native = |variable| OldMachineTerm::Binary {
                 format,
                 op: Op::Add,
-                left: Box::new(OldMachineTerm::Variable(variable)),
-                right: Box::new(OldMachineTerm::Variable(variable)),
+                left: Box::new(OldMachineTerm::var(variable)),
+                right: Box::new(OldMachineTerm::var(variable)),
             };
             let source = StoredConditionTerm::machine_compare(
                 format,

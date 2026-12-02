@@ -31,7 +31,7 @@ fn join(
 #[test]
 fn retained_raw_bool_join_preserves_the_word_and_uses_a_shared_guard() {
     let _session = VerificationSession::enter();
-    let raw = ProgramValue::Bool(OldMachineTerm::Variable(Variable(10993757)));
+    let raw = ProgramValue::Bool(OldMachineTerm::var(Variable(10993757)));
     let word = SpecValue::Shared(
         KernelTermImport::default().argument(&PureFunctionArgument::Value(raw.clone())),
     );
@@ -218,8 +218,7 @@ fn conditional_join_preserves_mixed_word_rules_and_bool_refusals() {
 #[test]
 fn conditional_evaluation_keeps_guarded_domains_and_ignores_ambient_truth() {
     let _session = VerificationSession::enter();
-    let state =
-        ExecutionState::new().with_local("x", int32(OldMachineTerm::Variable(Variable(998130))));
+    let state = ExecutionState::new().with_local("x", int32(OldMachineTerm::var(Variable(998130))));
     let x = || SpecExpression::ProgramExpression(ProgramExpression::Variable("x".into()));
     let condition = SpecProposition::Comparison {
         left: x(),
@@ -256,7 +255,7 @@ fn conditional_evaluation_keeps_guarded_domains_and_ignores_ambient_truth() {
     let condition = StoredConditionTerm::machine_compare(
         MachineIntegerType::Int32,
         CompareRelation::GreaterThan,
-        OldMachineTerm::Variable(Variable(998130)),
+        OldMachineTerm::var(Variable(998130)),
         OldMachineTerm::constant(0),
     );
     for truth in [false, true] {
@@ -325,7 +324,7 @@ fn exact_rewrites_keep_opaque_conditional_observation_identity() {
     );
     let unrelated = Proposition::condition_is(
         StoredConditionTerm::int32_equal(
-            OldMachineTerm::Variable(Variable(998207)),
+            OldMachineTerm::var(Variable(998207)),
             OldMachineTerm::constant(99),
         ),
         true,

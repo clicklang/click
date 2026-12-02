@@ -90,7 +90,7 @@ fn pointer_values_do_not_adopt_fact_supplied_bounds() {
 /// so both branches are lowered and a proof step picks the arm.
 #[test]
 fn a_specification_condition_folds_only_when_it_is_constant() {
-    let flag = OldMachineTerm::Variable(Variable(4241));
+    let flag = OldMachineTerm::var(Variable(4241));
     let constant_true = StoredConditionTerm::signed_less_than(
         OldMachineTerm::constant(1),
         OldMachineTerm::constant(2),
@@ -131,7 +131,7 @@ fn a_specification_condition_folds_only_when_it_is_constant() {
 // prove; C's conversion owes none and is the same low word.
 #[test]
 fn checked_wide_to_int_narrowing_requires_each_representability_bound() {
-    let value = OldMachineTerm::Variable(Variable(912));
+    let value = OldMachineTerm::var(Variable(912));
     let lower = crate::kernel::StoredConditionTerm::int64_signed_greater_equal(
         value.clone(),
         OldMachineTerm::int64_constant(i64::from(i32::MIN)),
@@ -278,8 +278,8 @@ fn wide_to_int_narrowing_checks_signed_and_unsigned_boundaries() {
 
 #[test]
 fn wide_equality_bounds_keep_width_sign_and_exact_premises() {
-    let x = OldMachineTerm::Variable(Variable(950));
-    let y = OldMachineTerm::Variable(Variable(951));
+    let x = OldMachineTerm::var(Variable(950));
+    let y = OldMachineTerm::var(Variable(951));
     let signed_bound = crate::kernel::StoredConditionTerm::int64_signed_less_equal(
         x.clone(),
         OldMachineTerm::int64_constant(0),
@@ -352,7 +352,7 @@ fn unsigned_64_to_32_narrowing_preserves_only_low_bits() {
             OldMachineTerm::constant(expected)
         );
     }
-    let x = OldMachineTerm::Variable(Variable(1));
+    let x = OldMachineTerm::var(Variable(1));
     for wide in [
         OldMachineTerm::uint64_from_32(x.clone()),
         OldMachineTerm::int64_from_32(x.clone()),
@@ -368,7 +368,7 @@ fn unsigned_64_to_32_narrowing_preserves_only_low_bits() {
 
 #[test]
 fn narrowed_shift_bounds_do_not_discard_possible_high_counts() {
-    let x = OldMachineTerm::Variable(Variable(1));
+    let x = OldMachineTerm::var(Variable(1));
     for count in 0..=64 {
         let narrowed = OldMachineTerm::uint32_from_64(OldMachineTerm::uint64_logical_shift_right(
             x.clone(),
@@ -424,8 +424,8 @@ fn narrowed_shift_bounds_do_not_discard_possible_high_counts() {
 
 #[test]
 fn bitwise_xor_normalizes_swap_identities() {
-    let x = OldMachineTerm::Variable(Variable(1));
-    let y = OldMachineTerm::Variable(Variable(2));
+    let x = OldMachineTerm::var(Variable(1));
+    let y = OldMachineTerm::var(Variable(2));
     let x_xor_y = OldMachineTerm::bitwise_xor(x.clone(), y.clone());
     let recovered_x = OldMachineTerm::bitwise_xor(y.clone(), x_xor_y.clone());
     let recovered_y = OldMachineTerm::bitwise_xor(x_xor_y, x.clone());
@@ -699,8 +699,7 @@ fn floating_point_conditions_follow_ieee_ordering_and_classification() {
 #[test]
 fn symbolic_floating_conditions_split_and_preserve_float_truthiness() {
     let variable = Variable(901);
-    let state =
-        ExecutionState::new().with_local("value", float32(OldMachineTerm::Variable(variable)));
+    let state = ExecutionState::new().with_local("value", float32(OldMachineTerm::var(variable)));
     let outcomes = |condition| {
         prove_symbolic_program_condition_evaluation(
             state.clone(),
@@ -975,8 +974,7 @@ fn floating_point_arithmetic_preserves_ieee_exceptions_and_ties() {
 #[test]
 fn symbolic_floating_arithmetic_remains_typed_and_opaque() {
     let variable = Variable(902);
-    let state =
-        ExecutionState::new().with_local("value", float32(OldMachineTerm::Variable(variable)));
+    let state = ExecutionState::new().with_local("value", float32(OldMachineTerm::var(variable)));
     let expression = crate::kernel::program_expression::add(
         crate::kernel::program_expression::variable("value"),
         crate::kernel::program_expression::float32_literal(1.0f32.to_bits()),
@@ -1048,9 +1046,9 @@ fn symbolic_float_conversions_remain_typed_and_float_to_integer_is_guarded() {
     let f64_variable = Variable(904);
     let integer_variable = Variable(905);
     let state = ExecutionState::new()
-        .with_local("f32", float32(OldMachineTerm::Variable(f32_variable)))
-        .with_local("f64", float64(OldMachineTerm::Variable(f64_variable)))
-        .with_local("integer", int32(OldMachineTerm::Variable(integer_variable)));
+        .with_local("f32", float32(OldMachineTerm::var(f32_variable)))
+        .with_local("f64", float64(OldMachineTerm::var(f64_variable)))
+        .with_local("integer", int32(OldMachineTerm::var(integer_variable)));
 
     let theorem = prove_program_expression_evaluation(
         state.clone(),
@@ -1135,14 +1133,14 @@ fn symbolic_float_cast_bounds_retain_the_operand_and_refute_nan() {
         (
             KernelFloatType::Float32,
             crate::kernel::KernelFloatType::Float32
-                .evaluated_machine_negate(OldMachineTerm::Variable(variable)),
+                .evaluated_machine_negate(OldMachineTerm::var(variable)),
             0xbf80_0000,
             0x4f80_0000,
         ),
         (
             KernelFloatType::Float64,
             crate::kernel::KernelFloatType::Float64
-                .evaluated_machine_negate(OldMachineTerm::Variable(variable)),
+                .evaluated_machine_negate(OldMachineTerm::var(variable)),
             0xbff0_0000_0000_0000,
             0x41f0_0000_0000_0000,
         ),
@@ -1309,7 +1307,7 @@ fn wide_shift_counts_are_checked_before_narrowing() {
                             + u64::from(left_is_64_bit) * 2
                             + u64::from(unsigned_count),
                     );
-                    let count_term = OldMachineTerm::Variable(count_variable);
+                    let count_term = OldMachineTerm::var(count_variable);
                     let (count_value, count_type, count_fact) = if unsigned_count {
                         (
                             ProgramValue::UInt64(count_term.clone()),
@@ -1515,7 +1513,7 @@ fn void_local_declaration_is_an_explicit_type_error() {
 #[test]
 fn symbolic_condition_evaluation_exposes_both_truthiness_paths() {
     let x = Variable(90);
-    let state = ExecutionState::new().with_local("x", int32(OldMachineTerm::Variable(x)));
+    let state = ExecutionState::new().with_local("x", int32(OldMachineTerm::var(x)));
     let condition = crate::kernel::program_expression::greater_equal(
         crate::kernel::program_expression::variable("x"),
         crate::kernel::program_expression::int32_literal(0),
@@ -1568,8 +1566,8 @@ fn int32_subtraction_is_native() {
 
 #[test]
 fn nonnegative_ordered_subtraction_does_not_overflow() {
-    let position = OldMachineTerm::Variable(Variable(24));
-    let length = OldMachineTerm::Variable(Variable(25));
+    let position = OldMachineTerm::var(Variable(24));
+    let length = OldMachineTerm::var(Variable(25));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
             StoredConditionTerm::signed_greater_equal(
@@ -1732,7 +1730,7 @@ fn pointer_values_preserve_their_exact_c_types_without_changing_address_identity
 
 #[test]
 fn explicit_wide_integer_pointer_cast_accepts_only_proven_null_without_origin() {
-    let word = OldMachineTerm::Variable(Variable(4242));
+    let word = OldMachineTerm::var(Variable(4242));
     for value in [
         ProgramValue::UInt64(word.clone()),
         ProgramValue::Int64(word.clone()),
@@ -1879,7 +1877,7 @@ fn spec_pointer_equality_lowers_to_a_pure_fact() {
 
 #[test]
 fn finite_float_context_proves_reflexive_comparisons() {
-    let value = OldMachineTerm::Variable(Variable(22_102));
+    let value = OldMachineTerm::var(Variable(22_102));
     let finite = crate::kernel::KernelFloatType::Float64
         .classification(value.clone(), FloatClassification::Finite);
     let assumptions = PureFactContext::new().assume_condition_field(finite, true);
@@ -2621,7 +2619,7 @@ fn pointer_addition_rejects_an_int32_index_beyond_the_object() {
 
 #[test]
 fn uint64_pointer_index_bounds_use_the_full_value() {
-    let index = OldMachineTerm::Variable(Variable(93_815));
+    let index = OldMachineTerm::var(Variable(93_815));
     let offset = AddressOffset::scaled_int64_node(index.clone(), 1, true);
     assert_eq!(byte_offset_from_pointer_offset(&offset.clone()), None);
 
@@ -2987,7 +2985,7 @@ fn pointer_order_and_subtraction_require_external_parameters_to_share_an_object(
     let external = |variable| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(variable)), 4),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(variable)), 4),
         )
     };
     let left = external(31_000);
@@ -3140,7 +3138,7 @@ fn null_pointers_have_no_object_provenance_for_ordering_or_subtraction() {
 fn an_external_pointer_does_not_share_an_object_with_itself_until_nonnull() {
     let pointer = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(31_050)), 4),
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(31_050)), 4),
     );
     let state = ExecutionState::new().with_local("pointer", ProgramValue::pointer(pointer));
 
@@ -3190,7 +3188,7 @@ fn an_external_pointer_does_not_share_an_object_with_itself_until_nonnull() {
 fn nonempty_loadability_establishes_external_pointer_object_provenance() {
     let pointer = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(31_060)), 4),
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(31_060)), 4),
     );
     let state = ExecutionState::new().with_local("pointer", ProgramValue::pointer(pointer.clone()));
     let loadable = |bytes| Proposition::MemoryLoadable {
@@ -3241,13 +3239,13 @@ fn nonempty_loadability_establishes_external_pointer_object_provenance() {
 fn pointer_arithmetic_preserves_external_object_identity() {
     let left = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(31_100)), 4),
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(31_100)), 4),
     );
     let right = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(31_101)), 4),
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(31_101)), 4),
     );
-    let derived_left = left.offset_by_int32_elements(OldMachineTerm::Variable(Variable(31_102)));
+    let derived_left = left.offset_by_int32_elements(OldMachineTerm::var(Variable(31_102)));
     let derived_right = right.offset_by_int32_elements(OldMachineTerm::constant(1));
 
     assert_eq!(
@@ -3393,8 +3391,8 @@ fn fixed_bound_store_loop_touches_only_valid_pointer_range() {
 fn symbolic_loadable_discharges_pointer_access_obligation() {
     let i = Variable(67);
     let n = Variable(68);
-    let i_bits = OldMachineTerm::Variable(i);
-    let n_bits = OldMachineTerm::Variable(n);
+    let i_bits = OldMachineTerm::var(i);
+    let n_bits = OldMachineTerm::var(n);
     let memory = SymbolicMemory::new();
     let base = Address::new("array".into(), AddressOffset::constant(0));
     let state = ExecutionState::new()
@@ -3442,7 +3440,7 @@ fn symbolic_loadable_discharges_pointer_access_obligation() {
 
 #[test]
 fn signed_order_solver_knows_int32_universal_bounds() {
-    let x = OldMachineTerm::Variable(Variable(71));
+    let x = OldMachineTerm::var(Variable(71));
     let int_min = OldMachineTerm::constant(i32::MIN as u32);
     let int_max = OldMachineTerm::constant(i32::MAX as u32);
     let assumptions = PureFactContext::new();
@@ -3475,7 +3473,7 @@ fn signed_order_solver_knows_int32_universal_bounds() {
 
 #[test]
 fn strict_positive_bound_rules_out_decrement_overflow() {
-    let value = OldMachineTerm::Variable(Variable(72_001));
+    let value = OldMachineTerm::var(Variable(72_001));
     let assumptions = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::signed_less_than(OldMachineTerm::constant(1), value.clone()),
         true,
@@ -3492,7 +3490,7 @@ fn strict_positive_bound_rules_out_decrement_overflow() {
 
 #[test]
 fn nonnegative_bound_rules_out_decrement_overflow() {
-    let value = OldMachineTerm::Variable(Variable(72_002));
+    let value = OldMachineTerm::var(Variable(72_002));
     let assumptions = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::signed_greater_equal(value.clone(), OldMachineTerm::constant(0)),
         true,
@@ -3510,7 +3508,7 @@ fn nonnegative_bound_rules_out_decrement_overflow() {
 #[test]
 fn interval_arithmetic_uses_lower_bound_for_incremented_values() {
     let i = Variable(73);
-    let i_bits = OldMachineTerm::Variable(i);
+    let i_bits = OldMachineTerm::var(i);
     let incremented = binary_node!(
         Int32,
         Add,
@@ -3561,7 +3559,7 @@ fn interval_arithmetic_uses_lower_bound_for_incremented_values() {
 
 #[test]
 fn nonnegative_successor_requires_no_overflow_evidence() {
-    let x = OldMachineTerm::Variable(Variable(74_001));
+    let x = OldMachineTerm::var(Variable(74_001));
     let successor = OldMachineTerm::add(x.clone(), OldMachineTerm::constant(1));
     let assumptions = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::signed_greater_equal(x.clone(), OldMachineTerm::constant(0)),
@@ -3593,7 +3591,7 @@ fn nonnegative_successor_requires_no_overflow_evidence() {
 #[test]
 fn additive_upper_bound_covers_incremented_pointer_access() {
     let j = Variable(74);
-    let j_bits = OldMachineTerm::Variable(j);
+    let j_bits = OldMachineTerm::var(j);
     let incremented = OldMachineTerm::add(j_bits.clone(), OldMachineTerm::constant(1));
     let base = Address::new("p".into(), AddressOffset::constant(0));
     let pointer = base.offset_by_int32_elements(incremented.clone());
@@ -3626,11 +3624,11 @@ fn additive_upper_bound_covers_incremented_pointer_access() {
 
 #[test]
 fn relative_dependent_range_is_covered_by_owned_range() {
-    let owner = OldMachineTerm::Variable(Variable(75));
-    let backing = OldMachineTerm::Variable(Variable(76));
-    let index = OldMachineTerm::Variable(Variable(77));
-    let length = OldMachineTerm::Variable(Variable(78));
-    let capacity = OldMachineTerm::Variable(Variable(79));
+    let owner = OldMachineTerm::var(Variable(75));
+    let backing = OldMachineTerm::var(Variable(76));
+    let index = OldMachineTerm::var(Variable(77));
+    let length = OldMachineTerm::var(Variable(78));
+    let capacity = OldMachineTerm::var(Variable(79));
     let base = Address::new("owner".into(), AddressOffset::constant(0));
     let backing_start = OldMachineTerm::subtract(backing.clone(), owner.clone());
     let indexed_start =
@@ -3668,8 +3666,8 @@ fn relative_dependent_range_is_covered_by_owned_range() {
 
 #[test]
 fn addition_cancels_a_negated_pointer_base() {
-    let base = OldMachineTerm::Variable(Variable(90));
-    let index = OldMachineTerm::Variable(Variable(91));
+    let base = OldMachineTerm::var(Variable(90));
+    let index = OldMachineTerm::var(Variable(91));
     let negative_base = OldMachineTerm::subtract(OldMachineTerm::constant(0), base.clone());
 
     assert_eq!(
@@ -3680,7 +3678,7 @@ fn addition_cancels_a_negated_pointer_base() {
 
 #[test]
 fn negative_equality_fact_decides_equality_false() {
-    let x = OldMachineTerm::Variable(Variable(79));
+    let x = OldMachineTerm::var(Variable(79));
     let assumptions = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::int32_equal(x.clone(), OldMachineTerm::constant(0)),
         false,
@@ -3696,8 +3694,8 @@ fn negative_equality_fact_decides_equality_false() {
 
 #[test]
 fn equality_facts_are_transitive() {
-    let i = OldMachineTerm::Variable(Variable(84));
-    let k = OldMachineTerm::Variable(Variable(85));
+    let i = OldMachineTerm::var(Variable(84));
+    let k = OldMachineTerm::var(Variable(85));
     let assumptions = PureFactContext::new()
         .assume_condition_field(StoredConditionTerm::int32_equal(k.clone(), i.clone()), true)
         .assume_condition_field(
@@ -3715,8 +3713,8 @@ fn equality_facts_are_transitive() {
 
 #[test]
 fn equality_transports_signed_order_facts_in_both_directions() {
-    let selected = OldMachineTerm::Variable(Variable(86));
-    let key = OldMachineTerm::Variable(Variable(87));
+    let selected = OldMachineTerm::var(Variable(86));
+    let key = OldMachineTerm::var(Variable(87));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
             StoredConditionTerm::int32_equal(selected.clone(), key.clone()),
@@ -3749,8 +3747,8 @@ fn equality_transports_signed_order_facts_in_both_directions() {
 
 #[test]
 fn solve_combines_equality_with_discrete_integer_bounds() {
-    let length = OldMachineTerm::Variable(Variable(87_100));
-    let owner_length = OldMachineTerm::Variable(Variable(87_101));
+    let length = OldMachineTerm::var(Variable(87_100));
+    let owner_length = OldMachineTerm::var(Variable(87_101));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
             StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(2), length.clone()),
@@ -3771,8 +3769,8 @@ fn solve_combines_equality_with_discrete_integer_bounds() {
 
 #[test]
 fn solve_evaluates_equality_arithmetic_chains() {
-    let old_split = OldMachineTerm::Variable(Variable(87_102));
-    let split = OldMachineTerm::Variable(Variable(87_103));
+    let old_split = OldMachineTerm::var(Variable(87_102));
+    let split = OldMachineTerm::var(Variable(87_103));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
             StoredConditionTerm::int32_equal(old_split.clone(), OldMachineTerm::constant(1)),
@@ -3796,9 +3794,9 @@ fn solve_evaluates_equality_arithmetic_chains() {
 
 #[test]
 fn equality_transport_reaches_chains_and_arithmetic_terms() {
-    let x = OldMachineTerm::Variable(Variable(88));
-    let y = OldMachineTerm::Variable(Variable(89));
-    let z = OldMachineTerm::Variable(Variable(90));
+    let x = OldMachineTerm::var(Variable(88));
+    let y = OldMachineTerm::var(Variable(89));
+    let z = OldMachineTerm::var(Variable(90));
     let assumptions = PureFactContext::new()
         .assume_condition_field(StoredConditionTerm::int32_equal(x.clone(), y), true)
         .assume_condition_field(StoredConditionTerm::int32_equal(z.clone(), x), true)
@@ -3827,7 +3825,7 @@ fn equality_transport_reaches_chains_and_arithmetic_terms() {
 
 #[test]
 fn excluded_small_integer_range_is_inconsistent() {
-    let k = OldMachineTerm::Variable(Variable(80));
+    let k = OldMachineTerm::var(Variable(80));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
             StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), k.clone()),
@@ -3860,7 +3858,7 @@ fn excluded_small_integer_range_is_inconsistent() {
 fn excluded_range_endpoints_force_the_remaining_value() {
     // `0 <= k < 4` with `k != 0`, `k != 1` and `k != 3` leaves only `k == 2`;
     // without the exclusion at either end the value stays undecided.
-    let k = OldMachineTerm::Variable(Variable(87));
+    let k = OldMachineTerm::var(Variable(87));
     let bounded = PureFactContext::new()
         .assume_condition_field(
             StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), k.clone()),
@@ -3896,7 +3894,7 @@ fn excluded_range_endpoints_force_the_remaining_value() {
 
 #[test]
 fn a_signed_interval_moves_past_excluded_endpoints() {
-    let k = OldMachineTerm::Variable(Variable(88));
+    let k = OldMachineTerm::var(Variable(88));
     let assumptions = [1, 2, 3, 5].into_iter().fold(
         PureFactContext::new()
             .assume_condition_field(
@@ -3924,7 +3922,7 @@ fn a_signed_interval_moves_past_excluded_endpoints() {
 
 #[test]
 fn singleton_integer_range_forces_equality() {
-    let k = OldMachineTerm::Variable(Variable(86));
+    let k = OldMachineTerm::var(Variable(86));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
             StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), k.clone()),
@@ -4020,7 +4018,7 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
             assert!(obligation.context().unwrap().starts_with("int8 narrowing"));
         }
     }
-    let value = OldMachineTerm::Variable(Variable(815));
+    let value = OldMachineTerm::var(Variable(815));
     let bounds = [
         StoredConditionTerm::signed_greater_equal(
             value.clone(),
@@ -4110,7 +4108,7 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
 
 #[test]
 fn signed_byte_arithmetic_promotes_with_range_facts() {
-    let value = ProgramExpression::value(int8(OldMachineTerm::Variable(Variable(817))));
+    let value = ProgramExpression::value(int8(OldMachineTerm::var(Variable(817))));
     let expression = ProgramExpression::Subtract(
         Box::new(ProgramExpression::Multiply(
             Box::new(value),
@@ -4187,7 +4185,7 @@ fn exact_signed_constant_bounds_preserve_frozen_load_identity() {
 
 #[test]
 fn exact_signed_constant_bounds_check_signed_endpoints() {
-    let value = OldMachineTerm::Variable(Variable(87_900));
+    let value = OldMachineTerm::var(Variable(87_900));
     let empty = PureFactContext::new();
     for (bound, greater, expected) in [(i32::MAX, true, false), (i32::MIN, false, false)] {
         let condition = if greater {
@@ -4372,7 +4370,7 @@ fn uint64_bit_reinterpretation_has_a_distinct_checked_cast_boundary() {
 #[test]
 fn reinterpreted_unsigned_arithmetic_keeps_signed_operators_and_definedness() {
     let source = OldMachineTerm::uint64_subtract(
-        OldMachineTerm::Variable(Variable(139_001)),
+        OldMachineTerm::var(Variable(139_001)),
         OldMachineTerm::uint64_constant(1),
     );
     let converted = OldMachineTerm::int64_from_uint64_bits(source.clone());
@@ -4506,12 +4504,12 @@ fn modulo_casts_are_explicit_integer_boundaries_and_preserve_operand_definedness
 #[test]
 fn a_modular_narrowing_files_its_range_and_no_identity_with_its_operand() {
     for (index, source) in [
-        ProgramValue::Int32(OldMachineTerm::Variable(Variable(983_101))),
-        crate::kernel::uint32(OldMachineTerm::Variable(Variable(983_102))),
-        ProgramValue::Int64(OldMachineTerm::Variable(Variable(983_103))),
-        ProgramValue::UInt64(OldMachineTerm::Variable(Variable(983_104))),
-        ProgramValue::Int128(OldMachineTerm::Variable(Variable(983_105))),
-        ProgramValue::UInt128(OldMachineTerm::Variable(Variable(983_106))),
+        ProgramValue::Int32(OldMachineTerm::var(Variable(983_101))),
+        crate::kernel::uint32(OldMachineTerm::var(Variable(983_102))),
+        ProgramValue::Int64(OldMachineTerm::var(Variable(983_103))),
+        ProgramValue::UInt64(OldMachineTerm::var(Variable(983_104))),
+        ProgramValue::Int128(OldMachineTerm::var(Variable(983_105))),
+        ProgramValue::UInt128(OldMachineTerm::var(Variable(983_106))),
     ]
     .into_iter()
     .enumerate()
@@ -4558,7 +4556,7 @@ fn a_modular_narrowing_files_its_range_and_no_identity_with_its_operand() {
 
 #[test]
 fn unsigned_narrowing_distributes_constant_subtraction_modulo_the_low_word() {
-    let value = OldMachineTerm::Variable(Variable(983_120));
+    let value = OldMachineTerm::var(Variable(983_120));
     for decrement in [0, 1, 1u64 << 32, u64::MAX] {
         assert_eq!(
             OldMachineTerm::uint32_from_64(OldMachineTerm::uint64_subtract(
@@ -4680,7 +4678,7 @@ fn substitution_maps_the_bounds_start_with_the_address() {
             SubobjectBounds::new(address(0), OldMachineTerm::constant(4)),
         )),
     );
-    let replacement = OldMachineTerm::Variable(Variable(98_102));
+    let replacement = OldMachineTerm::var(Variable(98_102));
     let ProgramValue::Pointer(substituted) =
         substitute_bitvector_variable_in_program_value(&value, base, &replacement)
     else {
@@ -4870,7 +4868,7 @@ fn checked_term(value: &ProgramValue) -> OldMachineTerm {
 #[test]
 fn array_index_conversion_is_independent_of_bounds() {
     let _session = crate::kernel::VerificationSession::enter();
-    let i = OldMachineTerm::Variable(Variable(989_970));
+    let i = OldMachineTerm::var(Variable(989_970));
     let empty = PureFactContext::new();
     let bounded = empty.clone().assume_condition_field(
         StoredConditionTerm::unsigned_less_than(i.clone(), OldMachineTerm::uint32_constant(4)),
@@ -4915,7 +4913,7 @@ fn array_index_conversion_is_independent_of_bounds() {
 
 #[test]
 fn widened_index_bounds_use_the_full_unsigned_value() {
-    let x = OldMachineTerm::Variable(Variable(989_973));
+    let x = OldMachineTerm::var(Variable(989_973));
     let wide = OldMachineTerm::uint64_from_32(x.clone());
     let bounded = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::unsigned_less_than(x.clone(), OldMachineTerm::uint32_constant(4)),
@@ -4997,8 +4995,8 @@ fn index_observation_follows_machine_arithmetic() {
 
 #[test]
 fn tag_clearing_lowering_keeps_the_written_word_under_bounds() {
-    let word = OldMachineTerm::Variable(Variable(989_990));
-    let tag = OldMachineTerm::Variable(Variable(989_991));
+    let word = OldMachineTerm::var(Variable(989_990));
+    let tag = OldMachineTerm::var(Variable(989_991));
     let mask = OldMachineTerm::uint64_constant(!3);
     let bounded = PureFactContext::new()
         .assume_condition_field(
@@ -5107,8 +5105,8 @@ fn specification_volatile_reads_do_not_create_execution_events() {
 #[test]
 fn unsigned_division_reports_its_domain_even_when_already_known() {
     let _session = crate::kernel::VerificationSession::enter();
-    let left = OldMachineTerm::Variable(Variable(991_601));
-    let right = OldMachineTerm::Variable(Variable(991_602));
+    let left = OldMachineTerm::var(Variable(991_601));
+    let right = OldMachineTerm::var(Variable(991_602));
     let zero = StoredConditionTerm::machine_compare(
         MachineIntegerType::UInt32,
         crate::kernel::CompareRelation::Equal,

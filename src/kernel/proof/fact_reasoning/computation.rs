@@ -2069,7 +2069,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let n = IntegerTerm::from_machine(
             MachineIntegerType::Int32,
-            OldMachineTerm::Variable(Variable(402904)),
+            OldMachineTerm::var(Variable(402904)),
         )
         .unwrap();
         let observed =

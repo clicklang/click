@@ -457,7 +457,7 @@ mod tests {
     #[test]
     fn field_views_preserve_native_identity_order_hash_and_debug() {
         let _session = VerificationSession::enter();
-        let word = OldMachineTerm::Variable(Variable(10993302));
+        let word = OldMachineTerm::var(Variable(10993302));
         let call = |arg| {
             AlgebraicValue::Program(ProgramValue::UInt32(
                 OldMachineTerm::ClickFunctionApplication {
@@ -504,9 +504,9 @@ mod tests {
                 assert_eq!(fields.cmp(&stored), native.cmp(&other));
             }
         }
-        let value = AlgebraicValue::Program(ProgramValue::UInt32(OldMachineTerm::Variable(
-            Variable(10993305),
-        )));
+        let value = AlgebraicValue::Program(ProgramValue::UInt32(OldMachineTerm::var(Variable(
+            10993305,
+        ))));
         let fields = ResourceFieldValues::from(vec![value.clone()]);
         let minted = ResourceFieldValues::from_minted(vec![value]);
         assert_eq!(fields, minted);
@@ -581,7 +581,7 @@ mod tests {
                 resource: Box::new(Resource::Instance(instance(fields, ty))),
             };
             for (from, expected) in [
-                (Variable(10993308), wrap(OldMachineTerm::Variable(variable))),
+                (Variable(10993308), wrap(OldMachineTerm::var(variable))),
                 (variable, wrap(OldMachineTerm::constant(7))),
             ] {
                 let mapped = crate::kernel::substitute_int32_variable_in_proposition(

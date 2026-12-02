@@ -124,8 +124,8 @@ mod tests {
 
     fn terms() -> (OldMachineTerm, OldMachineTerm) {
         (
-            OldMachineTerm::Variable(Variable(970_001)),
-            OldMachineTerm::Variable(Variable(970_002)),
+            OldMachineTerm::var(Variable(970_001)),
+            OldMachineTerm::var(Variable(970_002)),
         )
     }
     fn result(left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {

@@ -13,7 +13,7 @@ fn retained(ty: MachineIntegerType, term: &OldMachineTerm) -> SharedMachineInteg
 fn exact_coordinate_reconstruction_preserves_native_signed_shapes() {
     let _session = crate::kernel::VerificationSession::enter();
     use MachineIntegerType as T;
-    let variable = OldMachineTerm::Variable(Variable(993100));
+    let variable = OldMachineTerm::var(Variable(993100));
     for ty in [T::Int32, T::Int64, T::UInt64] {
         let constant = |n| match ty {
             T::Int32 => OldMachineTerm::constant(n as u32),
@@ -169,7 +169,7 @@ fn retained_block_bounds_require_the_full_index_and_preserve_missing_bounds() {
         );
         let state = ExecutionState::new()
             .with_memory(SymbolicMemory::new().with_block(base.base.clone(), 64));
-        let variable = OldMachineTerm::Variable(Variable(993200));
+        let variable = OldMachineTerm::var(Variable(993200));
         let pointer = base.with_offset(AddressOffset::int64_scaled(
             retained(ty, &variable),
             4,
@@ -259,7 +259,7 @@ fn wide_block_bounds_keep_signed_extension_and_opaque_offset_refusals() {
         OldMachineTerm::uint64_constant(64),
         AllocationSizeKind::UInt64,
     );
-    let index = OldMachineTerm::Variable(Variable(993400));
+    let index = OldMachineTerm::var(Variable(993400));
     let offset = AddressOffset::int32_scaled(retained(ty, &index), 4);
     let exports = KernelTermExport::machine_export_count();
     let guards = wide_block_bounds_of_32_bit_offset(&offset.clone(), &size).unwrap();
@@ -332,8 +332,8 @@ fn widened_index_order_keeps_its_common_format_with_separate_bounds() {
     let _session = crate::kernel::VerificationSession::enter();
 
     use MachineIntegerType as T;
-    let i = OldMachineTerm::Variable(Variable(993120));
-    let n = OldMachineTerm::Variable(Variable(993121));
+    let i = OldMachineTerm::var(Variable(993120));
+    let n = OldMachineTerm::var(Variable(993121));
     let wide_i = retained(T::Int32, &i).checking_cast_operand(T::Int64);
     let query = formation_comparison(
         T::Int64,

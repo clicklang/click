@@ -251,8 +251,8 @@ mod tests {
 
     #[test]
     fn rust_shift_carrier_discharges_only_established_count_domains() {
-        let left = ProgramValue::Int8(OldMachineTerm::Variable(Variable(991_500)));
-        let count = OldMachineTerm::Variable(Variable(991_501));
+        let left = ProgramValue::Int8(OldMachineTerm::var(Variable(991_500)));
+        let count = OldMachineTerm::var(Variable(991_501));
         let right = uint32(count.clone());
         let bound =
             StoredConditionTerm::unsigned_less_than(count, OldMachineTerm::uint32_constant(8));
@@ -411,8 +411,8 @@ mod tests {
                     MachineIntegerType::UInt64 => ProgramValue::UInt64(term),
                     _ => unreachable!(),
                 };
-                let left = OldMachineTerm::Variable(Variable(991_000));
-                let right = OldMachineTerm::Variable(Variable(991_001));
+                let left = OldMachineTerm::var(Variable(991_000));
+                let right = OldMachineTerm::var(Variable(991_001));
                 for mode in [SpecDivision::Total, SpecDivision::CDefined] {
                     let path = apply_spec_machine_arithmetic(
                         op,
@@ -457,7 +457,7 @@ mod tests {
 
     #[test]
     fn symbolic_arithmetic_retains_cancellation_and_identity_nodes() {
-        let x = OldMachineTerm::Variable(Variable(991_100));
+        let x = OldMachineTerm::var(Variable(991_100));
         let one = OldMachineTerm::constant(1);
         let sum = OldMachineTerm::logical_machine_binary(
             MachineIntegerType::Int32,

@@ -180,7 +180,7 @@ mod tests {
         if format == MachineIntegerType::Int64 {
             values.push(OldMachineTerm::legacy_cast(
                 MachineCastSpelling::Int64From32,
-                Box::new(OldMachineTerm::Variable(Variable(999202))),
+                Box::new(OldMachineTerm::var(Variable(999202))),
             ));
         }
         values
@@ -313,7 +313,7 @@ mod tests {
         for format in crate::kernel::machine_integer::FORMATS {
             for operation in operations() {
                 let variable = Variable(999201);
-                let word = OldMachineTerm::Variable(variable);
+                let word = OldMachineTerm::var(variable);
                 let zero = OldMachineTerm::machine_constant(
                     MachineIntegerConstant::from_signed(format.format(), 0).unwrap(),
                 );
@@ -393,7 +393,7 @@ mod tests {
                         },
                     )
                 });
-                let word = OldMachineTerm::Variable(Variable(999203));
+                let word = OldMachineTerm::var(Variable(999203));
                 let roots = reads.each_ref().map(|read| {
                     let mut import = KernelTermImport::default();
                     KernelTerm::boolean_overflow_raw(

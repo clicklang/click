@@ -252,7 +252,7 @@ mod tests {
                 }
             }
         }
-        let native = OldMachineTerm::Variable(Variable(999801));
+        let native = OldMachineTerm::var(Variable(999801));
         let roots = [KernelFloatType::Float32, KernelFloatType::Float64].map(|format| {
             let root = KernelTermImport::default().float(format, &native);
             let view = FloatOperandView::from_shared(&root).unwrap();
@@ -278,8 +278,8 @@ mod tests {
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
             let native = OldMachineTerm::If {
                 condition: crate::kernel::StoredConditionTerm::constant(true),
-                then_term: Box::new(OldMachineTerm::Variable(Variable(999937))),
-                else_term: Box::new(OldMachineTerm::Variable(Variable(999938))),
+                then_term: Box::new(OldMachineTerm::var(Variable(999937))),
+                else_term: Box::new(OldMachineTerm::var(Variable(999938))),
             };
             let root = KernelTermImport::default().float(format, &native);
             assert!(matches!(root.node(), KernelTermNode::ImportedScalar(_)));
@@ -298,14 +298,14 @@ mod tests {
                 KernelFloatType::Float32 => crate::kernel::KernelFloatType::Float32.written_binary(
                     FloatBinaryOperator::Add,
                     [
-                        &OldMachineTerm::Variable(Variable(999802)),
+                        &OldMachineTerm::var(Variable(999802)),
                         &OldMachineTerm::constant(0),
                     ],
                 ),
                 KernelFloatType::Float64 => crate::kernel::KernelFloatType::Float64.written_binary(
                     FloatBinaryOperator::Add,
                     [
-                        &OldMachineTerm::Variable(Variable(999802)),
+                        &OldMachineTerm::var(Variable(999802)),
                         &OldMachineTerm::uint64_constant(0),
                     ],
                 ),

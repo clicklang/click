@@ -3131,6 +3131,14 @@ impl<'a> Proof<'a> {
         self.with_surface_local_scope(&parent.state.locals().values)
     }
 
+    pub(in crate::surface::proof) fn restore_branch_local_scope_from(&self, parent: &Self) -> Self {
+        let mut locals = parent.state.locals().clone();
+        locals.next_choice_variable = locals
+            .next_choice_variable
+            .max(self.state.locals().next_choice_variable);
+        self.with_kernel_state(self.state.with_locals(locals))
+    }
+
     /// Focuses one proof-level execution case. No C transition is repeated;
     /// the recorded polarity is re-presented only as the focused branch operation's
     /// local delta.

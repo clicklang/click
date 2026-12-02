@@ -21,7 +21,7 @@ fn retained_widening_casts_match_native_terms_at_every_supported_width() {
             if source.format().bits() >= destination.format().bits() {
                 continue;
             }
-            let variable = OldMachineTerm::Variable(Variable(995430));
+            let variable = OldMachineTerm::var(Variable(995430));
             let one =
                 crate::kernel::machine_integer::range::constant_word(source, &1.into()).unwrap();
             let high = num_bigint::BigInt::from(1u8)
@@ -70,9 +70,7 @@ fn retained_widening_casts_match_native_terms_at_every_supported_width() {
 #[test]
 fn widening_producer_keeps_other_boundaries_outside_its_slice() {
     let _session = VerificationSession::enter();
-    let native = SpecValue::Native(ProgramValue::Int32(OldMachineTerm::Variable(Variable(
-        995431,
-    ))));
+    let native = SpecValue::Native(ProgramValue::Int32(OldMachineTerm::var(Variable(995431))));
     let converted = shared_machine::cast_widening(&native, ProgramType::Int64).unwrap();
     let expected = crate::kernel::machine_integer::conversion::convert_value(
         native.into_native(),
@@ -82,7 +80,7 @@ fn widening_producer_keeps_other_boundaries_outside_its_slice() {
     assert_eq!(SpecValue::Shared(converted).into_native(), expected);
     let root = KernelTermImport::default().machine(
         MachineIntegerType::Int32,
-        &OldMachineTerm::Variable(Variable(995431)),
+        &OldMachineTerm::var(Variable(995431)),
     );
     for target in [
         ProgramType::Int8,
@@ -98,7 +96,7 @@ fn widening_producer_keeps_other_boundaries_outside_its_slice() {
         MachineIntegerType::Int32,
         &OldMachineTerm::opaque_conversion(
             "unmigrated_widen",
-            OldMachineTerm::Variable(Variable(995431)),
+            OldMachineTerm::var(Variable(995431)),
         ),
     );
     assert!(shared_machine::cast_widening(&SpecValue::Shared(call), ProgramType::Int64).is_none());

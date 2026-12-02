@@ -199,6 +199,10 @@ impl OutcomeExecutionFacts {
             merged: Arc::default(),
         }
     }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.facts.is_empty() && self.effects.is_empty()
+    }
 }
 
 impl From<crate::kernel::ExecutionFacts> for OutcomeExecutionFacts {

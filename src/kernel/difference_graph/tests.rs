@@ -2049,10 +2049,10 @@ fn cached_context_graph_tracks_shared_order_addition() {
                 OldMachineTerm::Binary {
                     format,
                     op: MachineBinaryOp::Multiply,
-                    left: Box::new(OldMachineTerm::Variable(Variable(993221))),
-                    right: Box::new(OldMachineTerm::Variable(Variable(993221))),
+                    left: Box::new(OldMachineTerm::var(Variable(993221))),
+                    right: Box::new(OldMachineTerm::var(Variable(993221))),
                 },
-                OldMachineTerm::Variable(Variable(993222)),
+                OldMachineTerm::var(Variable(993222)),
             );
 
             for truth in [false, true] {
@@ -2118,7 +2118,7 @@ fn retained_equalities_exclusions_and_aliases_follow_context_updates() {
             assert_eq!(parent.built().unwrap().decide_stored(&query), None);
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
-        let y = OldMachineTerm::Variable(Variable(993232));
+        let y = OldMachineTerm::var(Variable(993232));
         // An already bounded variable has the same node when the next
         // equality names it by a shared root. Only its fresh alias can move.
         let source =
@@ -2249,8 +2249,8 @@ fn native_equality_after_shared_admission_keeps_existing_bounds() {
         let native_root = OldMachineTerm::Binary {
             format,
             op: MachineBinaryOp::Multiply,
-            left: Box::new(OldMachineTerm::Variable(Variable(993261))),
-            right: Box::new(OldMachineTerm::Variable(Variable(993261))),
+            left: Box::new(OldMachineTerm::var(Variable(993261))),
+            right: Box::new(OldMachineTerm::var(Variable(993261))),
         };
         let y = variable(993262);
         let native_alias = StoredConditionTerm::machine_compare(
@@ -2294,7 +2294,7 @@ fn shared_narrow_sources_widen_without_export_and_follow_context_changes() {
         let root =
             KernelTerm::machine_binary_shared(format, MachineBinaryOp::Multiply, [x.clone(), x]);
         let seven = OldMachineTerm::narrow_constant(format, 7);
-        let native_x = OldMachineTerm::Variable(Variable(993281));
+        let native_x = OldMachineTerm::var(Variable(993281));
         let native_root = OldMachineTerm::machine_binary(
             format,
             MachineBinaryOp::Multiply,

@@ -2611,7 +2611,7 @@ fn renaming_a_shared_range_preserves_both_written_endpoints() {
     let result = substituted_range_span(
         MachineOperandView::Shared(&original),
         Variable(991943),
-        &OldMachineTerm::Variable(Variable(991944)),
+        &OldMachineTerm::var(Variable(991944)),
     )
     .unwrap();
     assert_eq!(result.root(), Some(&expected));
@@ -3701,8 +3701,8 @@ mod integer_equality_fact_index_tests {
             }
             facts = facts.with_kernel_checked_fact(alias.clone());
             assert_eq!(facts.load_equalities_mentioning(&goal), vec![alias.clone()]);
-            let comparisons = facts
-                .equality_atom_lookup_comparisons(&OldMachineTerm::Variable(Variable(949_001)));
+            let comparisons =
+                facts.equality_atom_lookup_comparisons(&OldMachineTerm::var(Variable(949_001)));
             let height = (u32::BITS - size.leading_zeros()) as usize;
             assert!(comparisons <= 2 * height + 4, "{size}: {comparisons}");
             assert!(
@@ -3786,11 +3786,11 @@ mod integer_equality_fact_index_tests {
         free_offset: Option<Variable>,
         bytes: u32,
     ) -> Proposition {
-        let bound_offset = AddressOffset::scaled_int32_node(OldMachineTerm::Variable(binder), 4);
+        let bound_offset = AddressOffset::scaled_int32_node(OldMachineTerm::var(binder), 4);
         let offset = free_offset.map_or(bound_offset.clone(), |free| {
             AddressOffset::raw_add(
                 bound_offset,
-                AddressOffset::scaled_int32_node(OldMachineTerm::Variable(free), 1),
+                AddressOffset::scaled_int32_node(OldMachineTerm::var(free), 1),
             )
         });
         crate::kernel::quantifiers::test_forall(
@@ -3815,11 +3815,11 @@ mod integer_equality_fact_index_tests {
         free_offset: Option<Variable>,
         bytes: u32,
     ) -> Proposition {
-        let bound_offset = AddressOffset::scaled_int32_node(OldMachineTerm::Variable(binder), 4);
+        let bound_offset = AddressOffset::scaled_int32_node(OldMachineTerm::var(binder), 4);
         let offset = free_offset.map_or(bound_offset.clone(), |free| {
             AddressOffset::raw_add(
                 bound_offset,
-                AddressOffset::scaled_int32_node(OldMachineTerm::Variable(free), 1),
+                AddressOffset::scaled_int32_node(OldMachineTerm::var(free), 1),
             )
         });
         crate::kernel::quantifiers::test_exists(
@@ -3842,7 +3842,7 @@ mod integer_equality_fact_index_tests {
             crate::kernel::Resource::Memory(crate::kernel::MemoryRange::new(
                 Address::new(block.into(), AddressOffset::constant(0)),
                 OldMachineTerm::constant(0),
-                OldMachineTerm::Variable(Variable(210_000)),
+                OldMachineTerm::var(Variable(210_000)),
             ))
         };
         let separation = Proposition::ResourceSeparate {
@@ -3852,7 +3852,7 @@ mod integer_equality_fact_index_tests {
         let bound = Proposition::condition_is(
             StoredConditionTerm::signed_less_equal(
                 OldMachineTerm::constant(0),
-                OldMachineTerm::Variable(Variable(210_000)),
+                OldMachineTerm::var(Variable(210_000)),
             ),
             true,
         );
@@ -3883,7 +3883,7 @@ mod integer_equality_fact_index_tests {
 
     #[test]
     fn induction_domain_uses_only_the_selected_signed_bound_bucket() {
-        let measure = OldMachineTerm::Variable(Variable(123456));
+        let measure = OldMachineTerm::var(Variable(123456));
         for size in [8, 32, 128, 512] {
             let unrelated = (0..size)
                 .map(|index| {
@@ -3892,7 +3892,7 @@ mod integer_equality_fact_index_tests {
                             MachineIntegerType::Int32,
                             CompareRelation::GreaterEqual,
                             [
-                                &OldMachineTerm::Variable(Variable(index)),
+                                &OldMachineTerm::var(Variable(index)),
                                 &OldMachineTerm::constant(0),
                             ],
                         ),
@@ -4060,7 +4060,7 @@ mod integer_equality_fact_index_tests {
                 Address::new("quantified-viewable".into(), AddressOffset::constant(0)),
                 // A value the binder does not name: an occurrence of the
                 // binder inside the body's state would be bound too.
-                ProgramValue::Int32(OldMachineTerm::Variable(Variable(207_900))),
+                ProgramValue::Int32(OldMachineTerm::var(Variable(207_900))),
             );
         let changed_memory = memory.clone().store(
             Address::new("quantified-viewable".into(), AddressOffset::constant(0)),
@@ -4502,7 +4502,7 @@ mod integer_equality_fact_index_tests {
                 IntegerTerm::var(accumulator),
                 IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
                     MachineIntegerType::Int32,
-                    OldMachineTerm::Variable(item),
+                    OldMachineTerm::var(item),
                 )),
             ),
         );
@@ -4654,7 +4654,7 @@ mod retained_root_context_tests {
                 .map(|index| {
                     Proposition::condition_is(
                         StoredConditionTerm::int32_equal(
-                            OldMachineTerm::Variable(Variable(970_000 + u64::from(index))),
+                            OldMachineTerm::var(Variable(970_000 + u64::from(index))),
                             OldMachineTerm::constant(index),
                         ),
                         true,
@@ -5089,7 +5089,7 @@ mod integer_witness_freshness_tests {
         let facts = PureFactStore::from_ordered(&[
             Proposition::condition_is(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(load),
+                    OldMachineTerm::var(load),
                     OldMachineTerm::constant(0),
                 ),
                 true,
@@ -5120,7 +5120,7 @@ mod quantified_conjunct_projection_tests {
     fn equals(var: u64, constant: u32) -> Proposition {
         Proposition::condition_is(
             StoredConditionTerm::int32_equal(
-                OldMachineTerm::Variable(Variable(var)),
+                OldMachineTerm::var(Variable(var)),
                 OldMachineTerm::constant(constant),
             ),
             true,
@@ -5129,7 +5129,7 @@ mod quantified_conjunct_projection_tests {
     fn at_most(var: u64, bound: u32) -> Proposition {
         Proposition::condition_is(
             StoredConditionTerm::signed_less_equal(
-                OldMachineTerm::Variable(Variable(var)),
+                OldMachineTerm::var(Variable(var)),
                 OldMachineTerm::constant(bound),
             ),
             true,
@@ -5366,7 +5366,7 @@ mod unified_store_tests {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::Variable(Variable(901_091)),
+                    &OldMachineTerm::var(Variable(901_091)),
                     &OldMachineTerm::constant(7),
                 ],
             ),

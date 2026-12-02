@@ -51,7 +51,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
             let integer = OldMachineTerm::add(
-                OldMachineTerm::Variable(Variable(1008200)),
+                OldMachineTerm::var(Variable(1008200)),
                 OldMachineTerm::constant(1),
             );
             let arguments = [

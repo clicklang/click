@@ -384,7 +384,7 @@ mod shared_query_tests {
         use crate::kernel::{MachineBinaryOp, Variable};
         let _session = crate::kernel::VerificationSession::enter();
         for format in FORMATS {
-            let variable = OldMachineTerm::Variable(Variable(982201));
+            let variable = OldMachineTerm::var(Variable(982201));
             let words = [
                 variable.clone(),
                 OldMachineTerm::Binary {
@@ -440,7 +440,7 @@ mod shared_query_tests {
         };
         let _session = crate::kernel::VerificationSession::enter();
         for format in FORMATS {
-            let variable = OldMachineTerm::Variable(Variable(982204));
+            let variable = OldMachineTerm::var(Variable(982204));
             let words = [
                 variable.clone(),
                 OldMachineTerm::Binary {

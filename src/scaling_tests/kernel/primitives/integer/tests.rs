@@ -28,7 +28,7 @@ fn preparing_a_selected_machine_slot_ignores_other_arguments() {
         });
         assert!(application.0.native_output.get().is_none());
         assert!(application.0.slots.as_ref().expect("machine slots")[..index].iter().all(
-            |slot| matches!(slot, ApplicationSlot::Machine { output, .. } if output.get().is_none())
+            |slot| matches!(slot, ApplicationSlot::Scalar { output, .. } if output.get().is_none())
         ));
         samples.push(work);
     }

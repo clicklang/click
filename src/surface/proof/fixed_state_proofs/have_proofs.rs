@@ -623,26 +623,6 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
 /// kernel's spec form like a contract expression and evaluated by the kernel
 /// at the proof's state. Calls named in `opaque_click_functions` stay
 /// applications: the proof unfolds them itself.
-pub(in crate::surface) fn evaluate_fixed_state_expression_through_kernel(
-    expression: &SyntaxTerm,
-    assumptions: &PureFactContext,
-    contract_environment: ContractEnvironment<'_>,
-    fixed_state: FixedStateFrame<'_>,
-    spec_definitions: SpecDefinitions<'_>,
-    opaque_click_functions: &std::collections::BTreeSet<String>,
-) -> Result<ProgramValue, String> {
-    evaluate_fixed_state_program_value(
-        expression,
-        assumptions,
-        contract_environment,
-        BTreeMap::new(),
-        fixed_state,
-        spec_definitions,
-        opaque_click_functions,
-    )
-    .map(crate::kernel::ExecutionValue::into_native)
-}
-
 pub(in crate::surface) fn evaluate_fixed_state_program_value(
     expression: &SyntaxTerm,
     assumptions: &PureFactContext,

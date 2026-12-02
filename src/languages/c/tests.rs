@@ -11023,13 +11023,15 @@ fn c_syntax_targets_kernel_float_argument_conversion() {
     else {
         panic!("integer-to-double call argument should return a double");
     };
-    assert!(retained_result.shared().is_some(), "shared Float64 result");
-    let crate::kernel::ProgramValue::Float64(value) = retained_result.clone().into_native() else {
-        panic!("expected Float64 result");
-    };
+    let root = retained_result.shared().expect("shared Float64 result");
+    let value = crate::kernel::FloatOperandView::from_shared(root).expect("floating-point result");
+    assert_eq!(value.format(), crate::kernel::KernelFloatType::Float64);
     assert_eq!(
-        value,
-        crate::kernel::OldMachineTerm::uint64_constant(1.0f64.to_bits())
+        value.literal(),
+        Some((
+            crate::kernel::MachineIntegerType::UInt64,
+            u128::from(1.0f64.to_bits())
+        ))
     );
 }
 

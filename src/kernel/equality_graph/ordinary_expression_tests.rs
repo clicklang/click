@@ -7,7 +7,7 @@ use crate::kernel::{
 };
 
 fn word(v: u64) -> OldMachineTerm {
-    OldMachineTerm::Variable(Variable(v))
+    OldMachineTerm::var(Variable(v))
 }
 fn binary_operations() -> Vec<B> {
     vec![
@@ -406,7 +406,7 @@ fn a_uint32_constant_is_one_class_with_its_word() {
         let word = OldMachineTerm::constant(bits);
         let formatted = OldMachineTerm::uint32_constant(bits);
         assert!(graph.are_int32_equal(&word, &formatted), "{bits}");
-        let x = OldMachineTerm::Variable(Variable(961_001));
+        let x = OldMachineTerm::var(Variable(961_001));
         assert!(
             graph.are_int32_equal(
                 &binary_node!(

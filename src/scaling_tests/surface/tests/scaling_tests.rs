@@ -7766,14 +7766,6 @@ fn atomic_retained_evidence_expands_without_unrelated_conditions() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn failing_solve_work_is_flat_along_a_variable_chain() {
-    let solve_work = |sample: &ScalingSample| {
-        sample
-            .named_work
-            .iter()
-            .filter(|(name, _)| name.ends_with("tactic `solve`"))
-            .map(|(_, work)| *work)
-            .sum::<usize>()
-    };
     let sources = |size: usize| {
         let c_parameters = (0..=size)
             .map(|index| format!("int x{index}"))
@@ -7789,12 +7781,13 @@ fn failing_solve_work_is_flat_along_a_variable_chain() {
         (
             format!("int chain({c_parameters}) {{\n    return 0;\n}}\n"),
             format!(
-                "verifying \"chain.c\";\n\nint32 chain({parameters}) {{\n    requires 0 <= x0;\n{requires}    requires x{size} <= 100;\n    ensures x0 + 1 <= 50;\n}}\n"
+                "verifying \"chain.c\";\n\nint32 chain({parameters}) {{\n    requires 0 <= x0;\n{requires}    requires x{size} <= 100;\n    ensures x0 + 1 <= 50;\n}} by {{\n    step_until(function.exit);\n    close();\n}}\n"
             ),
         )
     };
     let mut work = Vec::new();
-    // Keep the short initialization/control case and the original 8/32 guard.
+    // Measure the whole closer after the C body, separately from execution.
+    // Keep the short initialization case and the original 8/32 guard.
     for size in [4, 8, 32] {
         let (c_source, click_source) = sources(size);
         let (verified, sample) = scaling_sample(size, || {
@@ -7804,12 +7797,17 @@ fn failing_solve_work_is_flat_along_a_variable_chain() {
             verified.is_err(),
             "`x0 + 1 <= 50` does not follow at size {size}"
         );
-        work.push(solve_work(&sample));
+        work.push(
+            *sample
+                .named_work
+                .get("smart tactic `close`")
+                .expect("the failing close() should record its work"),
+        );
     }
     assert!(work[0] > 0, "{work:?}");
     assert!(
         *work.last().unwrap() <= work[1].saturating_add(work[1] / 4),
-        "a failing solve's work grew with the chain past the bounded sizes: {work:?}"
+        "a failing close()'s work grew with the chain past the bounded sizes: {work:?}"
     );
 }
 

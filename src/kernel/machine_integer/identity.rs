@@ -253,8 +253,8 @@ fn explicit_operation_identity_keeps_its_read_operands() {
     use crate::kernel::{Address, LoadKind, ProgramValue, SymbolicMemory, Variable};
     let _session = crate::kernel::VerificationSession::enter();
     let format = MachineIntegerType::Int32;
-    let x = OldMachineTerm::Variable(Variable(989_773));
-    let y = OldMachineTerm::Variable(Variable(989_774));
+    let x = OldMachineTerm::var(Variable(989_773));
+    let y = OldMachineTerm::var(Variable(989_774));
     let address = Address::symbolic(Variable(989_775));
     let stored = OldMachineTerm::logical_machine_binary(
         format,
@@ -376,7 +376,7 @@ fn inverse_operation_mapping_matches_boxed_conversion_routes() {
     let _session = crate::kernel::VerificationSession::enter();
     for source in super::FORMATS {
         let value =
-            IntegerTerm::from_machine(source, OldMachineTerm::Variable(Variable(989781))).unwrap();
+            IntegerTerm::from_machine(source, OldMachineTerm::var(Variable(989781))).unwrap();
         for target in super::FORMATS {
             for rhs in [
                 value.clone(),
@@ -474,8 +474,8 @@ fn shared_operation_bounds_keep_written_overflow_authority_without_export() {
     let written = OldMachineTerm::Binary {
         format,
         op: MachineBinaryOp::Add,
-        left: Box::new(OldMachineTerm::Variable(Variable(989798))),
-        right: Box::new(OldMachineTerm::Variable(Variable(989799))),
+        left: Box::new(OldMachineTerm::var(Variable(989798))),
+        right: Box::new(OldMachineTerm::var(Variable(989799))),
     };
     let operand = SharedMachineIntegerTerm::from_shared(
         format,

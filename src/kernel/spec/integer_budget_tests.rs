@@ -41,8 +41,8 @@ fn deferred_integer_multiply_precharges_product_work_without_active_tactic() {
 fn from_machine_requires_program_overflow_path_fact() {
     let left = Variable(31);
     let right = Variable(32);
-    let left_bits = OldMachineTerm::Variable(left);
-    let right_bits = OldMachineTerm::Variable(right);
+    let left_bits = OldMachineTerm::var(left);
+    let right_bits = OldMachineTerm::var(right);
     let state = ExecutionState::new()
         .with_local("left", int32(left_bits.clone()))
         .with_local("right", int32(right_bits.clone()));
@@ -99,8 +99,8 @@ fn integer_existential_scopes_definedness_with_its_witness() {
     let left = Variable(701);
     let right = Variable(702);
     let witness = Variable(703);
-    let left_bits = OldMachineTerm::Variable(left);
-    let right_bits = OldMachineTerm::Variable(right);
+    let left_bits = OldMachineTerm::var(left);
+    let right_bits = OldMachineTerm::var(right);
     let state = ExecutionState::new()
         .with_local("left", int32(left_bits.clone()))
         .with_local("right", int32(right_bits.clone()));
@@ -212,7 +212,7 @@ fn bitvector_substitution_reaches_machine_integer_proposition() {
         crate::kernel::IntegerComparisonOperator::Equal.condition(
             IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
                 MachineIntegerType::Int32,
-                OldMachineTerm::Variable(variable),
+                OldMachineTerm::var(variable),
             )),
             IntegerTerm::constant_i64(7),
         ),
@@ -372,7 +372,7 @@ fn integer_fold_loadable_obligation_keeps_carriers_separate() {
         memory: SymbolicMemory::new(),
         base: Address::new(
             AddressBase::Concrete("array".into()),
-            AddressOffset::scaled_int32_node(OldMachineTerm::Variable(shared_id), 4),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(shared_id), 4),
         ),
         bytes: (OldMachineTerm::constant(4)).into(),
         wide: false,
@@ -416,7 +416,7 @@ fn integer_fold_loadable_obligation_sees_integer_in_registered_pointer() {
         memory: SymbolicMemory::new(),
         base: Address::new(
             AddressBase::Concrete("array".into()),
-            AddressOffset::scaled_int32_node(OldMachineTerm::Variable(load), 4),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(load), 4),
         ),
         bytes: (OldMachineTerm::constant(4)).into(),
         wide: false,
@@ -518,7 +518,7 @@ fn raw_int32_load_definition(variable: Variable, read: OldMachineTerm) -> Propos
         StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&OldMachineTerm::Variable(variable), &read],
+            [&OldMachineTerm::var(variable), &read],
         ),
         true,
     )
@@ -666,7 +666,7 @@ fn nonempty_integer_fold_is_logical_but_checked_reads_remain_scoped() {
             ProgramType::Int32Pointer,
         )))),
         elements: Box::new(SpecExpression::value(ProgramValue::Int32(
-            OldMachineTerm::Variable(item),
+            OldMachineTerm::var(item),
         ))),
         byte_width: 4,
     };
@@ -920,8 +920,8 @@ fn integer_to_machine_symbolic_values_keep_carrier_and_range_obligations() {
     let left = Variable(991);
     let right = Variable(992);
     let state = ExecutionState::new()
-        .with_local("left", int32(OldMachineTerm::Variable(left)))
-        .with_local("right", int32(OldMachineTerm::Variable(right)));
+        .with_local("left", int32(OldMachineTerm::var(left)))
+        .with_local("right", int32(OldMachineTerm::var(right)));
     let expression = SpecExpression::IntegerToMachine {
         value: Box::new(SpecIntegerExpression::FromMachine(Box::new(
             SpecExpression::ProgramExpression(crate::kernel::program_expression::add(

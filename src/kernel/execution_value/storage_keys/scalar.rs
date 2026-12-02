@@ -283,7 +283,7 @@ impl ScalarStorageKey {
     pub(in crate::kernel) fn mixed_call(application: &SharedPureApplication) -> Self {
         let slots = (0..application.arity())
             .map(|index| {
-                if let Some(value) = application.written_machine_argument(index) {
+                if let Some(value) = application.written_scalar_argument(index) {
                     ArgumentKey::Program(value.storage_key().clone())
                 } else {
                     ArgumentKey::native(application.argument(index))

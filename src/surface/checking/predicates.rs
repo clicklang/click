@@ -271,16 +271,10 @@ pub(in crate::surface) fn decode_predicate_arguments(
                         parameter.name()
                     ));
                 };
-                let Some(term_source_0 @ Term::ProgramValue(_)) = arguments.get(index + 1) else {
-                    return Err(format!(
-                        "predicate `{}` argument `{}` is missing its array-ref pointer",
-                        definition.name(),
-                        parameter.name()
-                    ));
-                };
-                let (Some(ProgramValue::Pointer(pointer)),) =
-                    (term_source_0.program_value_native(),)
-                else {
+                let Some(pointer) = arguments.get(index + 1).and_then(|term| match term {
+                    Term::ProgramValue(value) => value.pointer(),
+                    _ => None,
+                }) else {
                     return Err(format!(
                         "predicate `{}` argument `{}` is missing its array-ref pointer",
                         definition.name(),
@@ -320,7 +314,7 @@ pub(in crate::surface) fn decode_predicate_arguments(
                         parameter.name()
                     ));
                 };
-                values.insert(parameter.name().to_string(), value.old_form().clone());
+                values.insert_retained(parameter.name().to_string(), value.retained().clone());
                 index += 1;
             }
         }
@@ -337,4 +331,46 @@ pub(in crate::surface) fn decode_predicate_arguments(
         expanded_len,
         arguments.len()
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn predicate_unfolding_binds_the_selected_word_and_refuses_it_as_an_array() {
+        use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, KernelType};
+        let _session = crate::kernel::VerificationSession::enter();
+        let file = crate::surface::parser::parse_file_items(
+            "predicate scalar(x: uint32) { x == 0 } predicate array(p: int32[]) { p[0] == 0 }",
+        )
+        .unwrap();
+        let state = ExecutionState::new();
+        let point = state.program_point();
+        let frame = Term::ExecutionState(Box::new(state));
+        let root = KernelTerm::checked_call(
+            KernelType::Program(ProgramType::UInt32),
+            "predicate_operand".into(),
+            vec![],
+        );
+        let value = Term::ProgramValue(ExecutionValue::Shared(root.clone()).into());
+        let exports = KernelTermExport::machine_export_count();
+        let (_, values, _) = decode_predicate_arguments(
+            &file.predicate_definitions()[0],
+            &[frame.clone(), value.clone()],
+        )
+        .unwrap();
+        assert_eq!(values.get_retained("x").unwrap().root(), Some(&root));
+        let refusal = decode_predicate_arguments(
+            &file.predicate_definitions()[1],
+            &[frame, Term::ArrayReadPoint(point), value],
+        )
+        .unwrap_err();
+        assert!(
+            refusal.contains("missing its array-ref pointer"),
+            "{refusal}"
+        );
+        assert!(!root.has_cached_native_argument());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 }

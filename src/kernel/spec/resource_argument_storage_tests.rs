@@ -39,7 +39,7 @@ fn resource_argument_evaluation_keeps_the_existing_program_producer() {
 fn resource_argument_arrays_keep_native_identity_order_hash_and_debug() {
     use std::hash::{Hash, Hasher};
     let _session = crate::kernel::VerificationSession::enter();
-    let word = OldMachineTerm::Variable(Variable(10993602));
+    let word = OldMachineTerm::var(Variable(10993602));
     let call = |argument| {
         AlgebraicValue::Program(ProgramValue::UInt32(
             OldMachineTerm::ClickFunctionApplication {

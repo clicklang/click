@@ -54,7 +54,7 @@ fn condition(a: &AlgebraicTerm, b: &AlgebraicTerm, truth: bool) -> Proposition {
     )
 }
 fn scalar(id: u64) -> AlgebraicValue {
-    AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::Variable(Variable(id))))
+    AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::var(Variable(id))))
 }
 
 #[test]
@@ -141,8 +141,8 @@ fn algebraic_closure_propagates_late_model_and_scalar_merges_through_calls() {
     let rhs = constructor(&ty, "Node", vec![scalar(23)]);
     assert!(!graph.are_algebraic_equal(&lhs, &rhs));
     graph.add_int32_equality(
-        &OldMachineTerm::Variable(Variable(22)),
-        &OldMachineTerm::Variable(Variable(23)),
+        &OldMachineTerm::var(Variable(22)),
+        &OldMachineTerm::var(Variable(23)),
     );
     assert!(graph.are_algebraic_equal(&lhs, &rhs));
 }
@@ -298,7 +298,7 @@ fn scalar_conflicts_follow_model_congruence() {
 fn scalar_constant_conflicts_preserve_machine_widths() {
     let _session = crate::kernel::VerificationSession::enter();
     let mut graph = EqualityGraph::default();
-    let x = OldMachineTerm::Variable(Variable(700));
+    let x = OldMachineTerm::var(Variable(700));
     graph.add_int32_equality(&x, &OldMachineTerm::constant(0));
     graph.add_uint64_equality(&x, &OldMachineTerm::uint64_constant(1));
     assert!(!graph.has_scalar_constant_conflict());
@@ -315,16 +315,16 @@ fn scalar_read_conflicts_require_the_same_state() {
     let p = Address::new("cell".into(), AddressOffset::constant(0));
     let before = SymbolicMemory::new().with_block("cell", 4).store(
         p.clone(),
-        ProgramValue::Int32(OldMachineTerm::Variable(Variable(500))),
+        ProgramValue::Int32(OldMachineTerm::var(Variable(500))),
     );
     let after = before.clone().store(
         p.clone(),
-        ProgramValue::Int32(OldMachineTerm::Variable(Variable(501))),
+        ProgramValue::Int32(OldMachineTerm::var(Variable(501))),
     );
     let memory = crate::kernel::intern_memory(before);
     let changed = crate::kernel::intern_memory(after);
     let read = |memory: crate::kernel::SharedMemory| {
-        OldMachineTerm::Variable(crate::kernel::load_variable_for_cell_with_origin(
+        OldMachineTerm::var(crate::kernel::load_variable_for_cell_with_origin(
             &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &p,
             crate::kernel::LoadKind::Int32,
@@ -431,8 +431,8 @@ fn constructor_classes_join_fields_and_refute_distinct_variants() {
     let second = eq(&constructor(&ty, "Node", vec![scalar(93)]), &alias);
     let fields = Proposition::condition_is(
         StoredConditionTerm::int32_equal(
-            OldMachineTerm::Variable(Variable(92)),
-            OldMachineTerm::Variable(Variable(93)),
+            OldMachineTerm::var(Variable(92)),
+            OldMachineTerm::var(Variable(93)),
         ),
         true,
     );
@@ -547,8 +547,8 @@ fn constructor_injectivity_splits_wide_pointer_counts() {
         Address::symbolic(Variable(99)),
     );
     let (n, m) = (
-        OldMachineTerm::Variable(Variable(100)),
-        OldMachineTerm::Variable(Variable(101)),
+        OldMachineTerm::var(Variable(100)),
+        OldMachineTerm::var(Variable(101)),
     );
     let node = |address: &Address, count: &OldMachineTerm| {
         constructor(

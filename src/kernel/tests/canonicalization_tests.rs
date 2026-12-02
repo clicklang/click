@@ -501,7 +501,7 @@ fn canonical_term_is_idempotent_at_multiple_term_depths() {
 
 #[test]
 fn canonical_term_is_independent_of_contextual_equalities() {
-    let term = OldMachineTerm::Variable(Variable(30_004));
+    let term = OldMachineTerm::var(Variable(30_004));
     let canonical = crate::kernel::eval::canonical_term(&term);
     let equal_to_one = PureFactContext::new().assume_condition_field(
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
@@ -781,7 +781,7 @@ fn canonical_offset_term_is_complete_and_idempotent_at_multiple_depths() {
 
 #[test]
 fn pointer_offset_add_coalesces_nested_constant_displacements() {
-    let base = AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(17)), 4);
+    let base = AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(17)), 4);
     let nested = AddressOffset::add(
         AddressOffset::add(base.clone(), AddressOffset::constant(4)),
         AddressOffset::constant(4),
@@ -797,7 +797,7 @@ fn load_variables_are_congruent_through_ground_index_equalities() {
     // two structural reads retain different addresses. Congruence in the
     // equality graph identifies them only with the required index equality.
     let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block("data", 8));
-    let index = OldMachineTerm::Variable(Variable(7));
+    let index = OldMachineTerm::var(Variable(7));
     let indexed = OldMachineTerm::read_named(
         ProgramPoint::at(&memory),
         Box::new(Address::new(
@@ -845,7 +845,7 @@ fn load_variables_are_congruent_through_ground_index_equalities() {
     // A different constant index selects a different cell.
     let other = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::int32_equal(
-            OldMachineTerm::Variable(Variable(7)),
+            OldMachineTerm::var(Variable(7)),
             OldMachineTerm::constant(1),
         ),
         true,
@@ -916,7 +916,7 @@ fn substitution_reaches_through_a_load_variable_with_a_bound_index() {
         )
     };
     let indexed_load_variable = crate::kernel::eval::canonical_term(&cell(
-        AddressOffset::scaled_int32_node(OldMachineTerm::Variable(bound), 4),
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(bound), 4),
     ));
     assert!(matches!(
         indexed_load_variable,
@@ -948,7 +948,7 @@ fn load_variables_compare_as_loads_under_bounds_pinned_indices() {
     // recorded equality mentions the index, so the comparison must view the
     // load variables as their loads and decide the addresses from bounds.
     let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block("p", 12));
-    let j = OldMachineTerm::Variable(Variable(7));
+    let j = OldMachineTerm::var(Variable(7));
     let cell = |offset: AddressOffset| {
         crate::kernel::eval::canonical_term(&OldMachineTerm::read_named(
             ProgramPoint::at(&memory),
@@ -986,7 +986,7 @@ fn load_variable_free_variables_include_its_state_cells() {
     let written = SymbolicMemory::new().with_block("p", 12).store(
         Address::new(
             "p".into(),
-            AddressOffset::scaled_int32_node(OldMachineTerm::Variable(counter), 4),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(counter), 4),
         ),
         ProgramValue::Int32(OldMachineTerm::constant(5)),
     );
@@ -1008,9 +1008,10 @@ fn symbolic_memory_block_sizes_are_free_and_substitutable() {
     let memory = SymbolicMemory {
         construction: None,
         pending_steps: None,
+        retains_written_cells: false,
         blocks: std::sync::Arc::new(MemoryBlocks::from_iter([(
             block.clone(),
-            MemoryBlock::with_symbolic_size(AllocationSize::int32(OldMachineTerm::Variable(
+            MemoryBlock::with_symbolic_size(AllocationSize::int32(OldMachineTerm::var(
                 size_variable,
             ))),
         )])),
@@ -1062,6 +1063,7 @@ fn nested_state_load_named(
     let level_memory = |cells| SymbolicMemory {
         construction: None,
         pending_steps: None,
+        retains_written_cells: false,
         blocks: blocks.clone(),
         cells: std::sync::Arc::new(cells),
         union_cells: std::sync::Arc::default(),
@@ -1105,7 +1107,7 @@ fn a_live_memorys_counted_variables_are_its_walked_variables() {
             ),
         )
     };
-    let value = |variable: u64| ProgramValue::Int32(OldMachineTerm::Variable(Variable(variable)));
+    let value = |variable: u64| ProgramValue::Int32(OldMachineTerm::var(Variable(variable)));
     let source =
         crate::kernel::intern_memory(SymbolicMemory::new().with_block("counted-source", 64));
     let mut memory = SymbolicMemory::new();
@@ -1281,7 +1283,7 @@ fn a_materialized_pointer_cell_is_named_by_the_load_it_holds() {
 /// scaled index (at its signed value) or a `Constant` summand joins the shift.
 #[test]
 fn a_scaled_index_sum_is_one_atom_and_a_constant_index_is_a_shift() {
-    let u = OldMachineTerm::Variable(Variable(7_960_000));
+    let u = OldMachineTerm::var(Variable(7_960_000));
     let scaled = |value: OldMachineTerm| AddressOffset::scaled_int32_node(value, 4);
     let wrapping = scaled(binary_node!(
         Int32,
