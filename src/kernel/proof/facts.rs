@@ -290,7 +290,7 @@ pub(crate) struct PureFactStore {
     quantified_conjunct_projections:
         PersistentMap<QuantifiedEquivalenceKey, PersistentSequence<Arc<Proposition>>>,
     implications_by_consequent:
-        PersistentMap<MemoryErasedPropositionKey, PersistentSequence<ImplicationCandidate>>,
+        PersistentMap<ImplicationConsequentKey, PersistentSequence<ImplicationCandidate>>,
     /// Alpha-invariant selection for quantified implication consequents.
     /// Checked equivalence still guards state and free-variable identity.
     implications_by_quantified_consequent:
@@ -305,6 +305,20 @@ pub(crate) struct PureFactStore {
 struct StatementFactBatch {
     parent: Option<Arc<StatementFactBatch>>,
     introduced: Arc<Vec<Arc<Proposition>>>,
+}
+
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
+enum ImplicationConsequentKey {
+    ReadEquality(Proposition),
+    Other(MemoryErasedPropositionKey),
+}
+
+fn implication_consequent_key(proposition: &Proposition) -> ImplicationConsequentKey {
+    if crate::kernel::assumptions::exact_propagation::is_read_version_equality(proposition) {
+        ImplicationConsequentKey::ReadEquality(proposition.clone())
+    } else {
+        ImplicationConsequentKey::Other(memory_erased_proposition_key(proposition))
+    }
 }
 
 /// One indexed prefix of an available implication chain. The consequent key
@@ -1020,6 +1034,15 @@ impl PureFactStore {
 
     pub(in crate::kernel) fn with_fact(&self, fact: Proposition) -> Self {
         self.with_fact_in_context(fact, |_| None)
+    }
+
+    /// A local proof can select a guarded read equality by its two endpoints.
+    /// The introduced antecedent need not publish every earlier observation
+    /// that also follows from it.
+    pub(in crate::kernel) fn with_introduced_antecedent(&self, fact: Proposition) -> Self {
+        let mut child = self.clone();
+        child.assumptions = child.assumptions.deferring_guarded_read_equalities();
+        child.with_fact(fact)
     }
 
     fn with_fact_in_context(
@@ -1901,7 +1924,7 @@ impl PureFactStore {
         };
         if self
             .implications_by_consequent
-            .get(&memory_erased_proposition_key(required))
+            .get(&implication_consequent_key(required))
             .is_some_and(|bucket| {
                 bucket.iter().any(|candidate| {
                     candidate.whole.is_none()
@@ -1933,7 +1956,7 @@ impl PureFactStore {
     ) -> Option<(Proposition, Proposition)> {
         let bucket = self
             .implications_by_consequent
-            .get(&memory_erased_proposition_key(required))?;
+            .get(&implication_consequent_key(required))?;
         bucket.iter().find_map(|candidate| {
             let whole = candidate.whole.as_ref()?;
             if &candidate.consequent != required
@@ -1965,7 +1988,7 @@ impl PureFactStore {
     ) -> Vec<Proposition> {
         let ordinary = self
             .implications_by_consequent
-            .get(&memory_erased_proposition_key(required));
+            .get(&implication_consequent_key(required));
         let quantified = quantified_equivalence_index_key(required)
             .and_then(|key| self.implications_by_quantified_consequent.get(&key));
         ordinary
@@ -2416,7 +2439,7 @@ impl PureFactStore {
     #[cfg(test)]
     pub(crate) fn implication_bucket_len(&self, key: &MemoryErasedPropositionKey) -> Option<usize> {
         self.implications_by_consequent
-            .get(key)
+            .get(&ImplicationConsequentKey::Other(key.clone()))
             .map(PersistentSequence::len)
     }
 
@@ -3456,14 +3479,14 @@ fn index_quantified_conjunct_projections(
 }
 
 fn index_implication_consequents(
-    mut index: PersistentMap<MemoryErasedPropositionKey, PersistentSequence<ImplicationCandidate>>,
+    mut index: PersistentMap<ImplicationConsequentKey, PersistentSequence<ImplicationCandidate>>,
     mut quantified_index: PersistentMap<
         QuantifiedEquivalenceKey,
         PersistentSequence<ImplicationCandidate>,
     >,
     fact: &Proposition,
 ) -> (
-    PersistentMap<MemoryErasedPropositionKey, PersistentSequence<ImplicationCandidate>>,
+    PersistentMap<ImplicationConsequentKey, PersistentSequence<ImplicationCandidate>>,
     PersistentMap<QuantifiedEquivalenceKey, PersistentSequence<ImplicationCandidate>>,
 ) {
     let mut depth = 0;
@@ -3494,7 +3517,7 @@ fn index_implication_consequents(
             let mut conjuncts = Vec::new();
             collect_owned_atomic_conjuncts(consequent, &mut conjuncts);
             for conjunct in &conjuncts {
-                let key = memory_erased_proposition_key(conjunct);
+                let key = implication_consequent_key(conjunct);
                 let mut bucket = index.get(&key).cloned().unwrap_or_default();
                 bucket.push(ImplicationCandidate {
                     antecedents: antecedents.clone(),
@@ -3504,17 +3527,10 @@ fn index_implication_consequents(
                 index = index.with_inserted(key, bucket);
             }
         }
-        let normalized = consequent.clone();
-        let mut keys = vec![memory_erased_proposition_key(consequent)];
-        let normalized_key = memory_erased_proposition_key(&normalized);
-        if !keys.contains(&normalized_key) {
-            keys.push(normalized_key);
-        }
-        for key in keys {
-            let mut bucket = index.get(&key).cloned().unwrap_or_default();
-            bucket.push(candidate.clone());
-            index = index.with_inserted(key, bucket);
-        }
+        let key = implication_consequent_key(consequent);
+        let mut bucket = index.get(&key).cloned().unwrap_or_default();
+        bucket.push(candidate.clone());
+        index = index.with_inserted(key, bucket);
         if let Some(key) = quantified_equivalence_index_key(consequent) {
             let mut bucket = quantified_index.get(&key).cloned().unwrap_or_default();
             bucket.push(candidate);

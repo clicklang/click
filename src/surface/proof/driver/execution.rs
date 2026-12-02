@@ -1669,31 +1669,47 @@ fn apply_frontier_source_tactic<'a>(
     } else if let ProofTactic::ApplyTheorem(application) = &indexed.tactic {
         apply_written_theorem(&proof, application)?
     } else if let Some(have) = frontier_have(&indexed.tactic) {
-        let nested = proof.driver().open_source_have(have)?;
-        let goal = nested.goal().cloned();
-        let mut failed_check = None;
-        let selected = solve_nested_have(nested, have, &mut failed_check)
-            .map_err(|error| {
-                source_have_error(
-                    &proof,
-                    have,
-                    indexed.index,
-                    goal.as_ref(),
-                    Some(error),
-                    false,
-                )
-            })?
-            .ok_or_else(|| {
-                source_have_error(
-                    &proof,
-                    have,
-                    indexed.index,
-                    goal.as_ref(),
-                    failed_check.take(),
-                    true,
-                )
-            })?;
-        selected.join()?
+        let check = || {
+            let nested = proof.driver().open_source_have(have)?;
+            let goal = nested.goal().cloned();
+            let mut failed_check = None;
+            let selected = solve_nested_have(nested, have, &mut failed_check)
+                .map_err(|error| {
+                    source_have_error(
+                        &proof,
+                        have,
+                        indexed.index,
+                        goal.as_ref(),
+                        Some(error),
+                        false,
+                    )
+                })?
+                .ok_or_else(|| {
+                    source_have_error(
+                        &proof,
+                        have,
+                        indexed.index,
+                        goal.as_ref(),
+                        failed_check.take(),
+                        true,
+                    )
+                })?;
+            selected.join()
+        };
+        if matches!(have.proposition, SyntaxProposition::Implies(..))
+            && proof.facts().assumptions().has_guarded_read_watches()
+        {
+            let (result, skipped) = crate::kernel::with_guarded_read_selection(check);
+            if result.is_err() && skipped && !crate::instrumentation::deadline_exceeded() {
+                // The proof may use an unselected equality implicitly. Check its
+                // original body from the same parent with ordinary propagation.
+                check()?
+            } else {
+                result?
+            }
+        } else {
+            check()?
+        }
     } else if let ProofTactic::ExecuteUntil(point) = &indexed.tactic {
         match crate::kernel::search::ProofSearch::try_execute_until(&(proof), point)? {
             Some(executed) => executed,

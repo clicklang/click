@@ -158,6 +158,7 @@ pub(crate) use termination::{CallDependency, program_function_call_dependencies}
 mod threads;
 
 pub use api::*;
+pub(crate) use assumptions::exact_propagation::with_guarded_read_selection;
 pub(crate) use assumptions::proposition_has_free_bitvector_variable;
 pub(crate) use assumptions::{
     PureFactContextIdScope, SelectedFacts, arm_frame_composite_definitions,

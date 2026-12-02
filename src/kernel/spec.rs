@@ -1486,7 +1486,9 @@ fn lower_simple_spec_implication_chain_in(
         return Ok(None);
     }
 
-    let mut chain_assumptions = assumptions.clone();
+    // Temporary guards discharge requirements of the written consequent.
+    // Proofs select earlier read equalities by their exact endpoints.
+    let mut chain_assumptions = assumptions.clone().deferring_guarded_read_equalities();
     let mut lowered_antecedents = Vec::with_capacity(antecedents.len());
     let antecedent_count = antecedents.len();
     for antecedent in &antecedents {
@@ -1743,7 +1745,7 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
                 budget,
             )? {
                 let right_assumptions = assumptions_with_path_context(
-                    assumptions,
+                    &assumptions.clone().deferring_guarded_read_equalities(),
                     &left_path.facts,
                     &left_path.obligations,
                 )
