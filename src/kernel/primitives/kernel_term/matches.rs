@@ -3,6 +3,11 @@
 //! selection or schema checking happens at this representation boundary.
 use super::*;
 
+#[cfg(test)]
+thread_local! {
+    static SCALAR_MATCH_OUTPUTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct KernelMatchArm {
     pub(crate) variant: String,
@@ -472,11 +477,18 @@ impl KernelMatch {
         bodies.pop().ok_or("missing match output")
     }
 
+    #[cfg(test)]
+    pub(in crate::kernel) fn scalar_output_count() -> usize {
+        SCALAR_MATCH_OUTPUTS.with(std::cell::Cell::get)
+    }
+
     pub(super) fn export_scalar_arms(
         &self,
         export: &mut KernelTermExport,
         bodies: impl ExactSizeIterator<Item = OldMachineTerm>,
     ) -> Result<OldMachineTerm, &'static str> {
+        #[cfg(test)]
+        SCALAR_MATCH_OUTPUTS.with(|count| count.set(count.get() + 1));
         debug_assert_eq!(self.arms.len(), bodies.len());
         Ok(OldMachineTerm::AlgebraicMatch {
             scrutinee: self.export_scrutinee(export)?,
