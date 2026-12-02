@@ -591,7 +591,12 @@ impl Pointer {
     }
 
     /// A wide pointer's element count (`s.len()`). `None` for a thin pointer.
-    pub(crate) fn len(&self) -> Option<&OldMachineTerm> {
+    pub(crate) fn len(&self) -> Option<&KernelTerm> {
+        self.shared().len()
+    }
+
+    /// The written count for callers that return a native machine word.
+    pub(crate) fn written_element_count(&self) -> Option<&OldMachineTerm> {
         self.metadata().map(PointerMetadata::element_count)
     }
 

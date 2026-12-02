@@ -221,7 +221,7 @@ fn a_read_of_an_unknown_slice_cell_names_its_parts() {
     };
     assert_eq!(load.cell(), &cell(0));
     assert!(matches!(
-        read.len(),
+        read.written_element_count(),
         Some(OldMachineTerm::MemoryLoad(_, count, LoadKind::SliceCount)) if count.load() == load
     ));
     let shared = crate::kernel::intern_memory(memory);
@@ -232,7 +232,7 @@ fn a_read_of_an_unknown_slice_cell_names_its_parts() {
             cell(offset),
             LoadKind::Bits64,
         );
-        assert_ne!(read.len(), Some(&word));
+        assert_ne!(read.written_element_count(), Some(&word));
     }
     // The slice type is kept; `str` and `[u8]` reads are reads of one load.
     let text = loaded_slice(&logical_load(
@@ -267,8 +267,8 @@ fn a_logical_read_of_a_stored_slice_names_its_read() {
         Some(s.clone())
     );
     assert_eq!(
-        crate::kernel::eval::read_over_write_value(read.len().unwrap()),
-        s.len().cloned()
+        crate::kernel::eval::read_over_write_value(read.written_element_count().unwrap()),
+        s.written_element_count().cloned()
     );
     assert_eq!(
         crate::kernel::eval::pointer_read_over_write_program_value(read.address()),
@@ -325,7 +325,7 @@ fn a_store_into_a_slice_cell_ends_its_read_over_write() {
             None
         );
         assert_eq!(
-            crate::kernel::eval::read_over_write_value(read.len().unwrap()),
+            crate::kernel::eval::read_over_write_value(read.written_element_count().unwrap()),
             None
         );
     }
@@ -352,7 +352,7 @@ fn slice_and_thin_reads_of_one_cell_stay_apart() {
         None
     );
     assert_eq!(
-        crate::kernel::eval::read_over_write_value(read.len().unwrap()),
+        crate::kernel::eval::read_over_write_value(read.written_element_count().unwrap()),
         None
     );
 }

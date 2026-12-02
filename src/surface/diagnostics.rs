@@ -9067,7 +9067,7 @@ fn describe_pointer_value(value: &crate::kernel::Pointer) -> String {
         );
         return format!("slice::from_raw_parts({address}, {count})");
     }
-    match value.len() {
+    match value.written_element_count() {
         Some(count) => format!(
             "slice::from_raw_parts({address}, {})",
             describe_bitvector(count)

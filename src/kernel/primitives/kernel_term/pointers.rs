@@ -671,7 +671,10 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let thin = element_source();
         let wide = thin.clone().with_element_count(count(1000104));
-        assert_eq!(wide.len(), Some(&count(1000104)));
+        assert_eq!(
+            wide.shared().element_count_operand().unwrap().variable(),
+            Some(&Variable(1000104))
+        );
         assert_eq!(
             wide.metadata(),
             Some(PointerMetadata::ElementCount(&count(1000104)))
@@ -725,7 +728,14 @@ mod tests {
                 &OldMachineTerm::Variable(to),
             )
         });
-        assert_eq!(substituted.len(), Some(&count(to.0)));
+        assert_eq!(
+            substituted
+                .shared()
+                .element_count_operand()
+                .unwrap()
+                .variable(),
+            Some(&Variable(to.0))
+        );
         assert_eq!(substituted.as_ptr(), wide.as_ptr());
         let mut thin_calls = 0;
         let thin = complete_source().map_pointers(Address::clone, |term| {
@@ -747,7 +757,14 @@ mod tests {
             wide
         );
         let respelled = wide.map_addresses(Address::clone, |_| count(to.0));
-        assert_eq!(respelled.len(), Some(&count(to.0)));
+        assert_eq!(
+            respelled
+                .shared()
+                .element_count_operand()
+                .unwrap()
+                .variable(),
+            Some(&Variable(to.0))
+        );
         assert_eq!(respelled.as_ptr(), wide.as_ptr());
         assert_eq!(respelled.program_type(), wide.program_type());
         let mut thin_respellings = 0;

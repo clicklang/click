@@ -16,7 +16,7 @@ fn component_reads_beside_unrelated_slices(size: u64) -> usize {
         };
         assumptions = assumptions.assume_condition_field(
             StoredConditionTerm::uint64_equal(
-                slice.len().expect("a wide pointer").clone(),
+                slice.written_element_count().expect("a wide pointer").clone(),
                 OldMachineTerm::uint64_constant(index),
             ),
             true,
@@ -27,7 +27,7 @@ fn component_reads_beside_unrelated_slices(size: u64) -> usize {
     let ProgramValue::Pointer(slice) = &target else {
         panic!("a slice is a pointer value");
     };
-    let expected_length = ProgramValue::UInt64(slice.len().expect("a wide pointer").clone());
+    let expected_length = ProgramValue::UInt64(slice.written_element_count().expect("a wide pointer").clone());
     let expected_data = ProgramValue::Pointer(slice.as_ptr());
     let state = state.with_local("target", target);
     let target = || Box::new(ProgramExpression::Variable(BindingName::from("target")));

@@ -250,6 +250,76 @@ fn bitvector_substitution_reaches_machine_integer_proposition() {
 }
 
 #[test]
+fn fold_obligation_binds_an_integer_carried_only_by_a_slice_count() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let accumulator = Variable(71_090);
+    let item = Variable(71_091);
+    let index: IntegerFoldIndexResult = IntegerRangeFoldIndex::Int32 {
+        start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0)),
+        end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(4)),
+    }
+    .into();
+    let data = Pointer::new(
+        Address::symbolic(Variable(71_092)),
+        ProgramType::UInt8Pointer,
+    );
+    let application = SharedPureApplication::intern(
+        "bytes".into(),
+        vec![PureFunctionArgument::Integer(
+            IntegerTerm::var(accumulator).into(),
+        )],
+    );
+    let requirement = |slice| Proposition::Predicate {
+        name: "holds_slice".into(),
+        arguments: vec![Term::ProgramValue(ProgramValue::Pointer(slice).into())],
+    };
+    let counted = requirement(data.clone().with_application_count(&application));
+    let literal = requirement(data.with_element_count(OldMachineTerm::uint64_constant(2)));
+    assert!(proposition_mentions_integer_variable(&counted, accumulator));
+    assert!(!proposition_mentions_integer_variable(
+        &literal,
+        accumulator
+    ));
+    let wrapped = integer_range_fold_body_obligation(counted, &index, accumulator, item).unwrap();
+    let Proposition::ForAll {
+        var: bound_accumulator,
+        sort: Sort::Integer,
+        body,
+        ..
+    } = wrapped
+    else {
+        panic!("slice count must keep the accumulator in scope");
+    };
+    let Proposition::ForAll {
+        var: bound_item,
+        sort: Sort::ProgramInt32,
+        body,
+        ..
+    } = *body
+    else {
+        panic!("expected the fold item binder");
+    };
+    assert_ne!(bound_accumulator, bound_item);
+    let Proposition::Implies(_, claim) = *body else {
+        panic!("expected the range guard");
+    };
+    let Proposition::Predicate { arguments, .. } = *claim else {
+        panic!("expected the slice predicate");
+    };
+    let [Term::ProgramValue(value)] = arguments.as_slice() else {
+        panic!("expected its slice argument");
+    };
+    let ProgramValue::Pointer(slice) = value.old_form() else {
+        panic!("expected a slice");
+    };
+    let count = slice.counted_application().unwrap();
+    assert!(
+        matches!(count.arguments(), [PureFunctionArgument::Integer(argument)]
+        if argument.as_ref() == &IntegerTerm::var(*bound_accumulator))
+    );
+}
+
+#[test]
 fn integer_fold_loadable_obligation_keeps_carriers_separate() {
     let shared_id = Variable(71_100);
     let index: IntegerFoldIndexResult = IntegerRangeFoldIndex::Int32 {

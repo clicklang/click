@@ -204,6 +204,41 @@ impl<'a> BitvectorSubstitution<'a> {
             .unwrap_or_else(|| result.into_term())
     }
 
+    fn pointer_value(&self, pointer: &Pointer) -> Pointer {
+        let Some(source) = pointer.counted_application() else {
+            return pointer.map_pointers(
+                |address| self.pointer(address),
+                |count| self.bitvector(count),
+            );
+        };
+        let count = self.counted_application(source);
+        // Data, provenance, and count may share a producer or have independently
+        // written, numerically equal calls. Rewrite each selected payload once.
+        let mut applications =
+            std::collections::HashMap::from([(source.payload_id(), count.clone())]);
+        let mapped = pointer.map_address_fields(|address| {
+            let AddressBase::PureFunctionApplication(old) = &address.base else {
+                return self.pointer(address);
+            };
+            let application = applications
+                .entry(old.payload_id())
+                .or_insert_with(|| self.counted_application(old));
+            Address::new(
+                AddressBase::PureFunctionApplication(application.clone()),
+                substitute_bitvector_variable_in_pointer_offset(
+                    &address.offset,
+                    self.from,
+                    self.operand(),
+                ),
+            )
+        });
+        if count.payload_id() == source.payload_id() {
+            mapped
+        } else {
+            mapped.with_replaced_typed_count(KernelTerm::application_count(&count))
+        }
+    }
+
     fn counted_application(&self, application: &SharedPureApplication) -> SharedPureApplication {
         let arguments: Vec<_> = application
             .arguments()
@@ -387,12 +422,7 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
                 }
             }
             WrittenPointerEquality::Pointer(pointers) => {
-                let values = pointers.map(|pointer| {
-                    pointer.map_pointers(
-                        |address| self.pointer(address),
-                        |count| self.bitvector(count),
-                    )
-                });
+                let values = pointers.map(|pointer| self.pointer_value(pointer));
                 WrittenPointerEquality::Pointer(values.each_ref()).stored()
             }
             WrittenPointerEquality::Address([left, right]) => {
@@ -2307,7 +2337,7 @@ mod resource_frame_substitution_tests {
                             (Some(name), Some(ty))
                         );
                         assert_eq!(&pointer.address().offset, expected);
-                        assert_eq!(pointer.len(), Some(count));
+                        assert_eq!(pointer.written_element_count(), Some(count));
                         assert_eq!(pointer.provenance(), &Address::symbolic(provenance));
                         let bounds = pointer.array_object().bounds().unwrap();
                         assert_eq!(bounds.start(), &Address::symbolic(provenance));
@@ -7829,10 +7859,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_value<'r>(
         ProgramValue::PointerInteger(record) => ProgramValue::PointerInteger(PointerIntegerValue {
             kind: record.kind.clone(),
             numeric: Box::new(substitution.program_value(&record.numeric)),
-            pointer: Box::new(record.pointer.map_pointers(
-                |p| substitution.pointer(p),
-                |count| substitution.bitvector(count),
-            )),
+            pointer: Box::new(substitution.pointer_value(&record.pointer)),
         }),
         ProgramValue::Parameter(term) => ProgramValue::Parameter(Box::new(
             substitute_bitvector_variable_in_algebraic_term(term, from, substitution.operand()),
@@ -7851,32 +7878,9 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_value<'r>(
         ProgramValue::UInt128(bits) => ProgramValue::UInt128(substitution.bitvector(bits)),
         ProgramValue::Float32(bits) => ProgramValue::Float32(substitution.bitvector(bits)),
         ProgramValue::Float64(bits) => ProgramValue::Float64(substitution.bitvector(bits)),
-        ProgramValue::Pointer(pointer) if let Some(source) = pointer.whole_slice_application() => {
-            let application = substitution.counted_application(source);
-            let mapped = pointer.map_address_fields(|address| {
-                if matches!(&address.base, AddressBase::PureFunctionApplication(old)
-                        if old.payload_id() == source.payload_id())
-                {
-                    Address::new(
-                        AddressBase::PureFunctionApplication(application.clone()),
-                        substitute_bitvector_variable_in_pointer_offset(
-                            &address.offset,
-                            from,
-                            substitution.operand(),
-                        ),
-                    )
-                } else {
-                    substitution.pointer(address)
-                }
-            });
-            ProgramValue::Pointer(
-                mapped.with_replaced_typed_count(KernelTerm::application_count(&application)),
-            )
+        ProgramValue::Pointer(pointer) => {
+            ProgramValue::Pointer(substitution.pointer_value(pointer))
         }
-        ProgramValue::Pointer(pointer) => ProgramValue::Pointer(pointer.map_pointers(
-            |address| substitution.pointer(address),
-            |count| substitution.bitvector(count),
-        )),
     }
 }
 

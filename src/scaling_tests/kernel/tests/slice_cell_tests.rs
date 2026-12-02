@@ -130,13 +130,13 @@ fn symbolic_slice_reads_ignore_unrelated_cells() {
             let read = loaded_slice(&logical_load(&memory, 0, bytes()));
             (
                 crate::kernel::eval::slice_read_over_write_value(&read),
-                crate::kernel::eval::read_over_write_value(read.len().unwrap()),
+                crate::kernel::eval::read_over_write_value(read.written_element_count().unwrap()),
                 crate::kernel::eval::pointer_read_over_write_program_value(read.address()),
             )
         });
         assert_eq!(
             resolved,
-            (Some(s.clone()), s.len().cloned(), Some(s.as_ptr()))
+            (Some(s.clone()), s.written_element_count().cloned(), Some(s.as_ptr()))
         );
         samples.push(work);
     }

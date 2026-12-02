@@ -2780,7 +2780,7 @@ fn integer_carrier_in_pointer_offset(offset: &AddressOffset, variable: Variable)
                 || integer_carrier_in_pointer_offset(right, variable)
         }
         OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
-            integer_carrier_in_offset_index(index.operand_view(), variable)
+            integer_carrier_in_machine_operand(index.operand_view(), variable)
         }
     }
 }
@@ -2794,7 +2794,7 @@ fn integer_carrier_in_stored_offset(offset: &StoredPointerOffset, variable: Vari
                 integer_carrier_in_bitvector(&OldMachineTerm::Variable(*load), variable)
             }
             node => node.index().is_some_and(|index| {
-                integer_carrier_in_offset_index(
+                integer_carrier_in_machine_operand(
                     SharedAddressOffset::exact_index(index).operand_view(),
                     variable,
                 )
@@ -2804,12 +2804,12 @@ fn integer_carrier_in_stored_offset(offset: &StoredPointerOffset, variable: Vari
     })
 }
 
-fn integer_carrier_in_offset_index(operand: MachineOperandView<'_>, variable: Variable) -> bool {
+fn integer_carrier_in_machine_operand(operand: MachineOperandView<'_>, variable: Variable) -> bool {
     if let Some(load) = operand.variable() {
         integer_carrier_in_bitvector(&OldMachineTerm::Variable(*load), variable)
     } else {
-        // The existing rule conservatively retains every composite.
-        operand.literal().is_none()
+        // A composite can hide a registered read carrying the accumulator.
+        operand.written_literal_bits().is_none()
     }
 }
 
@@ -2894,7 +2894,20 @@ fn integer_carrier_in_bitvector(term: &OldMachineTerm, variable: Variable) -> bo
 fn integer_carrier_in_program_value(value: &ProgramValue, variable: Variable) -> bool {
     match value.numeric_value() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::Pointer(pointer) => integer_carrier_in_pointer(pointer, variable),
+        ProgramValue::Pointer(pointer) => {
+            pointer
+                .pointers()
+                .any(|address| integer_carrier_in_pointer(address, variable))
+                || pointer
+                    .metadata_operands()
+                    .any(|count| integer_carrier_in_machine_operand(count, variable))
+                || pointer.bounds().is_some_and(|bounds| {
+                    integer_carrier_in_machine_operand(
+                        MachineOperandView::from(bounds.width()),
+                        variable,
+                    )
+                })
+        }
         ProgramValue::Parameter(term) => integer_carrier_in_algebraic(term, variable),
         ProgramValue::Void => false,
         ProgramValue::Int8(term) => integer_carrier_in_bitvector(term, variable),
@@ -3041,9 +3054,9 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
                     .chain(right.pointers())
                     .any(|p| integer_carrier_in_pointer(p, variable))
                     || left
-                        .metadata_terms()
-                        .chain(right.metadata_terms())
-                        .any(|count| integer_carrier_in_bitvector(count, variable))
+                        .metadata_operands()
+                        .chain(right.metadata_operands())
+                        .any(|count| integer_carrier_in_machine_operand(count, variable))
             }
 
             crate::kernel::binary_bitvector_condition!(left, right) => {
@@ -9057,22 +9070,15 @@ fn indexed_array_version(source: &ProgramPoint, block: &AddressBase) -> Option<P
 pub(in crate::kernel) fn program_value_bitvector_term(
     value: &ProgramValue,
 ) -> Option<OldMachineTerm> {
-    let value = value.numeric_value();
+    program_value_bitvector_input(value).cloned()
+}
+
+pub(in crate::kernel) fn program_value_bitvector_input(
+    value: &ProgramValue,
+) -> Option<&OldMachineTerm> {
     match value.numeric_value() {
+        crate::kernel::arithmetic_c_value!(term) => Some(term),
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::Bool(term) => Some(term.clone()),
-        ProgramValue::Int8(term) => Some(term.clone()),
-        ProgramValue::Int16(term)
-        | ProgramValue::Int32(term)
-        | ProgramValue::UInt8(term)
-        | ProgramValue::UInt16(term)
-        | ProgramValue::UInt32(term)
-        | ProgramValue::Int64(term)
-        | ProgramValue::UInt64(term)
-        | ProgramValue::Int128(term)
-        | ProgramValue::UInt128(term)
-        | ProgramValue::Float32(term)
-        | ProgramValue::Float64(term) => Some(term.clone()),
         ProgramValue::Void | ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => None,
     }
 }
