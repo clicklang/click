@@ -1067,15 +1067,26 @@ impl StoredConditionTerm {
         left: OldMachineTerm,
         right: OldMachineTerm,
     ) -> Self {
-        use crate::kernel::{bits32_constant, constant_u32};
-        if let (bits32_constant!(a), bits32_constant!(b)) = (&left, &right) {
-            return Self::constant(
-                relation.holds(constant_u32(*a) as i32, constant_u32(*b) as i32),
-            );
+        Self::signed_word32_comparison_views(relation, (&left).into(), (&right).into())
+    }
+
+    pub(crate) fn signed_word32_comparison_views(
+        relation: CompareRelation,
+        left: MachineOperandView<'_>,
+        right: MachineOperandView<'_>,
+    ) -> Self {
+        if let (Some(a), Some(b)) = (
+            left.written_input_view().written_word32(),
+            right.written_input_view().written_word32(),
+        ) {
+            return Self::constant(relation.holds(a as i32, b as i32));
         }
         let format = MachineIntegerType::Int32;
+        let (MachineOperandView::Old(left), MachineOperandView::Old(right)) = (left, right) else {
+            return Self::written_machine_comparison(format, relation, [left, right]);
+        };
         let mut import = KernelTermImport::for_exact_field_inputs();
-        let operands = [&left, &right].map(|operand| {
+        let operands = [left, right].map(|operand| {
             written_arithmetic_operand(format, operand, &mut import, false).unwrap_or_else(|| {
                 Self::machine_predicate_operand(format, MachineOperandView::Old(operand))
             })
