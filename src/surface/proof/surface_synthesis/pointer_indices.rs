@@ -14,7 +14,9 @@ impl SourceIndex {
     pub(super) fn operand_view(&self) -> V<'_> {
         match self {
             Self::Native(term) => V::Old(term),
-            Self::Shared(term) => term.operand_view(),
+            Self::Shared(term) => term
+                .written_root()
+                .map_or_else(|| term.operand_view(), V::Shared),
         }
     }
     #[cfg(test)]

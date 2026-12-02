@@ -1525,6 +1525,48 @@ fn a_store_wider_than_an_element_is_refused_by_bytes_not_by_index() {
         "the store to `a[j]` may have written it. `i != j` is already available, so stating \
          it again will not help."
     );
+
+    let format = MachineIntegerType::Int32;
+    let sum = crate::kernel::KernelTerm::machine_binary_shared(
+        format,
+        crate::kernel::MachineBinaryOp::Add,
+        [
+            crate::kernel::KernelTerm::variable(
+                crate::kernel::KernelType::Program(ProgramType::Int32),
+                Variable(1),
+            ),
+            crate::kernel::KernelTerm::int32_literal(1),
+        ],
+    );
+    let sum_as_written = crate::kernel::KernelTermExport::machine(&sum).unwrap();
+    let differ = Proposition::condition_is(
+        crate::kernel::StoredConditionTerm::written_machine_comparison(
+            format,
+            CompareRelation::Equal,
+            [crate::kernel::MachineOperandView::Shared(&sum), (&j).into()],
+        ),
+        false,
+    );
+    let before = crate::kernel::KernelTermExport::machine_export_count();
+    for (read, store) in [
+        (sum_as_written.clone(), j.clone()),
+        (j.clone(), sum_as_written),
+    ] {
+        let cause = super::diagnostics::store_cause_between_indexes_with_facts_for_tests(
+            "a",
+            ("i + 1", Some(read)),
+            ("j", Some(store)),
+            Some(4),
+            4,
+            Some(4),
+            &[&differ],
+        );
+        assert!(cause.contains("is already available"), "{cause}");
+    }
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        before
+    );
     let unrelated = Proposition::condition_is(
         raw_machine_comparison(
             MachineIntegerType::Int32,

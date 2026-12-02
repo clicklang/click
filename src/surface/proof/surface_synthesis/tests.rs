@@ -4911,6 +4911,17 @@ fn equal_machine_reads_raise_and_replay_each_branches_local_declaration() {
         });
         assert_eq!(branches[0].0, branches[1].0);
         for (value, branch, name) in branches.into_iter().rev() {
+            let base = Address::symbolic(Variable(1_008_521));
+            let indexed = Address::new(
+                base.base.clone(),
+                AddressOffset::int32_scaled(value.clone(), 4),
+            );
+            let source_index = synthesis_element_index(&indexed, &base, 4).expect("source index");
+            let (_, indexed_cell, indexed_kind) = source_index
+                .operand_view()
+                .written_read_point()
+                .expect("written source index read");
+            assert_eq!(indexed_kind, crate::kernel::LoadKind::Int32);
             let stored = crate::kernel::SharedIntegerTerm::intern(
                 crate::kernel::IntegerTerm::Machine(value),
             );
@@ -4925,6 +4936,7 @@ fn equal_machine_reads_raise_and_replay_each_branches_local_declaration() {
                 };
                 assert_eq!(binding.spelling(), Some(name), "{stage}");
             };
+            assertion(&indexed_cell, "source pointer index");
             let (_, address, _) = crate::kernel::MachineOperandView::Shared(root)
                 .written_read_point()
                 .expect("selected read");

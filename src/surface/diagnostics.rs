@@ -4593,8 +4593,10 @@ fn states_terms_differ(
         else {
             return false;
         };
-        let [a, b] = sides.map(crate::kernel::MachineOperandView::written_predicate_operand);
-        (a.as_ref() == left && b.as_ref() == right) || (a.as_ref() == right && b.as_ref() == left)
+        let [a, b] = sides;
+        let [left, right] = [left, right].map(MachineOperandView::Old);
+        (a.same_predicate_operand(left) && b.same_predicate_operand(right))
+            || (a.same_predicate_operand(right) && b.same_predicate_operand(left))
     })
 }
 
@@ -5489,20 +5491,22 @@ pub(in crate::surface) fn describe_pointer(
         {
             return field;
         }
-        if let Some(index) = diagnostic_pointer_element_index_from_base(
+        if let Some(spelled) = with_diagnostic_pointer_index(
             pointer,
             base,
             diagnostic_parameter_element_width(parameter),
+            |index| {
+                let name = crate::surface::surface_parameter_binding(parameter.binding_name());
+                if index.written_literal_bits() == Some((MachineIntegerType::Int32, 0)) {
+                    name.to_string()
+                } else {
+                    format!(
+                        "{name}[{}]",
+                        describe_address_index(index, parameter_binding)
+                    )
+                }
+            },
         ) {
-            let spelled = if index == OldMachineTerm::constant(0) {
-                crate::surface::surface_parameter_binding(parameter.binding_name()).to_string()
-            } else {
-                format!(
-                    "{}[{}]",
-                    crate::surface::surface_parameter_binding(parameter.binding_name()),
-                    describe_address_index((&index).into(), parameter_binding)
-                )
-            };
             if best.as_ref().is_none_or(|best| spelled.len() < best.len()) {
                 best = Some(spelled);
             }
@@ -5634,8 +5638,11 @@ fn describe_parameter_struct_field_pointer(
         if byte_width.is_some_and(|byte_width| pointee_width != byte_width) {
             return None;
         }
-        let field_offset = diagnostic_pointer_element_index_from_base(&loaded_at, base, 1)?;
-        (field.offset().bytes().map(OldMachineTerm::constant) == Some(field_offset)).then(|| {
+        let bytes = field.offset().bytes()?;
+        let matches_offset = with_diagnostic_pointer_index(&loaded_at, base, 1, |index| {
+            index.written_literal_bits() == Some((MachineIntegerType::Int32, u128::from(bytes)))
+        })?;
+        matches_offset.then(|| {
             describe_field_place(
                 &crate::surface::surface_parameter_binding(parameter.binding_name()).to_string(),
                 name,
@@ -5926,101 +5933,106 @@ fn describe_scaled_index(
     }
 }
 
-pub(super) fn diagnostic_pointer_element_index_from_base(
+fn diagnostic_pointer_element_index_from_base(
     pointer: &Address,
     base: &Address,
     byte_width: i64,
 ) -> Option<OldMachineTerm> {
+    with_diagnostic_pointer_index(pointer, base, byte_width, written_diagnostic_index)
+}
+
+fn with_diagnostic_pointer_index<R>(
+    pointer: &Address,
+    base: &Address,
+    byte_width: i64,
+    use_index: impl FnOnce(MachineOperandView<'_>) -> R,
+) -> Option<R> {
     if pointer.base != base.base {
         return None;
     }
-
     if pointer.offset == base.offset {
-        return Some(OldMachineTerm::constant(0));
+        return Some(use_index((&OldMachineTerm::constant(0)).into()));
     }
-
-    if matches!(base.offset.view(), OffsetView::Constant(0)) {
-        return diagnostic_element_index_from_pointer_offset(&pointer.offset, byte_width);
+    let displacement = match pointer.offset.view() {
+        _ if matches!(base.offset.view(), OffsetView::Constant(0)) => Some(&pointer.offset),
+        OffsetView::Add(left, right) if left == &base.offset => Some(right),
+        OffsetView::Add(left, right) if right == &base.offset => Some(left),
+        _ => None,
+    };
+    if let Some(offset) = displacement {
+        return with_diagnostic_offset_index(offset, byte_width, use_index);
     }
+    // Cancel the base's own summands, so ((a + k) + 1) - a prints as k + 1.
+    if pointer.offset_from_base(base).is_some()
+        && let Ok(width) = u32::try_from(byte_width)
+        && let Some(index) = pointer.element_index_from_base_with_width(base, width)
+    {
+        return Some(use_index((&index).into()));
+    }
+    let pointer_index =
+        with_diagnostic_offset_index(&pointer.offset, byte_width, written_diagnostic_index)?;
+    let base_index =
+        with_diagnostic_offset_index(&base.offset, byte_width, written_diagnostic_index)?;
+    Some(use_index(
+        (&bitvector32_subtract(pointer_index, base_index)).into(),
+    ))
+}
 
-    match pointer.offset.view() {
-        OffsetView::Add(left, right) if left == &base.offset => {
-            diagnostic_element_index_from_pointer_offset(right, byte_width)
-        }
-        OffsetView::Add(left, right) if right == &base.offset => {
-            diagnostic_element_index_from_pointer_offset(left, byte_width)
-        }
-        _ => {
-            // Name the element as the kernel does: the base's own summands
-            // cancel exactly, so `((a + k) + 1) - a` prints as `k + 1`.
-            if pointer.offset_from_base(base).is_some()
-                && let Ok(width) = u32::try_from(byte_width)
-                && let Some(index) = pointer.element_index_from_base_with_width(base, width)
-            {
-                return Some(index);
-            }
-            if let (Some(pointer_index), Some(base_index)) = (
-                diagnostic_element_index_from_pointer_offset(&pointer.offset, byte_width),
-                diagnostic_element_index_from_pointer_offset(&base.offset, byte_width),
-            ) {
-                Some(bitvector32_subtract(pointer_index, base_index))
-            } else {
-                None
-            }
-        }
+/// Native input for the range arithmetic and stated-index fact readers.
+fn written_diagnostic_index(view: MachineOperandView<'_>) -> OldMachineTerm {
+    match view {
+        MachineOperandView::Old(word) => word.clone(),
+        MachineOperandView::Shared(root) => root.retained_machine_leaf().unwrap_or_else(|| {
+            crate::kernel::KernelTermExport::machine(root)
+                .expect("written diagnostic address index")
+        }),
     }
 }
 
-pub(super) fn diagnostic_element_index_from_pointer_offset(
+fn with_diagnostic_offset_index<R>(
     offset: &AddressOffset,
     byte_width: i64,
-) -> Option<OldMachineTerm> {
-    match offset.view() {
-        OffsetView::Constant(offset) if offset % byte_width == 0 => {
-            let index = offset / byte_width;
-            (i32::MIN as i64..=i32::MAX as i64)
-                .contains(&index)
-                .then_some(OldMachineTerm::constant((index as i32) as u32))
-        }
+    use_index: impl FnOnce(MachineOperandView<'_>) -> R,
+) -> Option<R> {
+    use crate::kernel::MachineCastSpelling as S;
+    let (index, wide) = match offset.view() {
         OffsetView::Int32Scaled {
-            index: value,
-            byte_width: actual_width,
-        } if actual_width == byte_width => Some(value.structural_value().clone()),
-        // An index widened to 64 bits before scaling (a `uint32` index, or
-        // an `int32` one on a wide address) is still the index the source
-        // wrote. The widening decides the address, not the element's name.
+            index,
+            byte_width: width,
+        } if width == byte_width => (index, false),
         OffsetView::Int64Scaled {
-            index: value,
-            byte_width: actual_width,
+            index,
+            byte_width: width,
             ..
-        } if actual_width == byte_width => {
-            use crate::kernel::MachineCastSpelling as S;
-            // Only these written widenings name their narrow source index.
-            if let Some((S::Int64From32 | S::UInt64From32 | S::Int64FromUInt32, _, _, narrow)) =
-                value.operand_view_preserving_casts().cast()
-            {
-                return Some(match narrow {
-                    MachineOperandView::Old(word) => word.clone(),
-                    MachineOperandView::Shared(root) => {
-                        crate::kernel::KernelTermExport::machine(root)
-                            .expect("structural output of the source index")
-                    }
-                });
-            }
-            Some(value.structural_value().clone())
+        } if width == byte_width => (index, true),
+        OffsetView::Constant(bytes) if byte_width != 0 && bytes % byte_width == 0 => {
+            let index = i32::try_from(bytes / byte_width).ok()?;
+            return Some(use_index((&OldMachineTerm::constant(index as u32)).into()));
         }
         OffsetView::Add(left, right) if matches!(left.view(), OffsetView::Constant(0)) => {
-            diagnostic_element_index_from_pointer_offset(right, byte_width)
+            return with_diagnostic_offset_index(right, byte_width, use_index);
         }
         OffsetView::Add(left, right) if matches!(right.view(), OffsetView::Constant(0)) => {
-            diagnostic_element_index_from_pointer_offset(left, byte_width)
+            return with_diagnostic_offset_index(left, byte_width, use_index);
         }
-        OffsetView::Add(left, right) => Some(bitvector32_add(
-            diagnostic_element_index_from_pointer_offset(left, byte_width)?,
-            diagnostic_element_index_from_pointer_offset(right, byte_width)?,
-        )),
-        _ => None,
+        OffsetView::Add(left, right) => {
+            let left = with_diagnostic_offset_index(left, byte_width, written_diagnostic_index)?;
+            let right = with_diagnostic_offset_index(right, byte_width, written_diagnostic_index)?;
+            return Some(use_index((&bitvector32_add(left, right)).into()));
+        }
+        _ => return None,
+    };
+    let view = match index.written_root() {
+        Some(root) => MachineOperandView::Shared(root),
+        None => MachineOperandView::Old(index.structural_value()),
+    };
+    if wide
+        && let Some((S::Int64From32 | S::UInt64From32 | S::Int64FromUInt32, _, _, narrow)) =
+            view.cast()
+    {
+        return Some(use_index(narrow));
     }
+    Some(use_index(view))
 }
 
 /// Spell IEEE bits without host float formatting or NaN canonicalization.
@@ -9389,15 +9401,23 @@ mod wide_pointer_description_tests {
             let cast =
                 KernelTerm::machine_cast_shared(spelling, source, destination, input.clone());
             let expected = KernelTermExport::machine(if peel { &input } else { &cast }).unwrap();
-            let observed = SharedMachineIntegerTerm::from_shared(destination, cast).unwrap();
+            let observed =
+                SharedMachineIntegerTerm::from_shared(destination, cast.clone()).unwrap();
             let offset = AddressOffset::int64_scaled(observed.clone(), 4, destination == M::UInt64);
-            assert_eq!(
-                diagnostic_element_index_from_pointer_offset(&offset, 8),
-                None
-            );
+            let exports = KernelTermExport::machine_export_count();
+            assert!(with_diagnostic_offset_index(&offset, 8, |_| ()).is_none());
+            let selected = with_diagnostic_offset_index(&offset, 4, |view| {
+                let MachineOperandView::Shared(root) = view else {
+                    panic!("captured index")
+                };
+                root.clone()
+            })
+            .unwrap();
+            assert_eq!(&selected, if peel { &input } else { &cast });
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert!(!observed.has_boxed_operand());
             assert_eq!(
-                diagnostic_element_index_from_pointer_offset(&offset, 4),
+                with_diagnostic_offset_index(&offset, 4, written_diagnostic_index),
                 Some(expected)
             );
             if peel {
@@ -9450,6 +9470,21 @@ mod wide_pointer_description_tests {
             crate::kernel::SharedMachineIntegerTerm::from_shared(M::Int32, root).unwrap();
         let offset = AddressOffset::int32_scaled(observed.clone(), 4);
         assert_eq!(describe_pointer_offset(&offset), format!("{expected} * 4"));
+        let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+        let parameters = [crate::languages::interface::ImportedParameter::new(
+            crate::languages::interface::InterfaceType::Int32Pointer,
+            "p".into(),
+            None,
+        )];
+        let arguments = [ProgramExpression::value(ProgramValue::typed_pointer(
+            base.clone(),
+            ProgramType::Int32Pointer,
+        ))];
+        let indexed = Address::new(base.base.clone(), offset);
+        assert_eq!(
+            describe_pointer(&indexed, ParameterBinding::new(&parameters, &arguments)),
+            format!("p[{expected}]"),
+        );
         assert!(!observed.has_boxed_operand());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
