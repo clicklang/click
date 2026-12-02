@@ -7,7 +7,7 @@
 use super::*;
 #[cfg(test)]
 use crate::kernel::constant_u32;
-use crate::kernel::execution_value::storage_keys::ScalarAtom;
+use crate::kernel::execution_value::storage_keys::{AddressKey, ScalarAtom};
 use crate::kernel::{MachineCastSpelling, cast_term};
 mod arithmetic_imports;
 mod machine_view;
@@ -843,7 +843,7 @@ enum MachineIntegerOperand {
         _identity: Option<SharedMachineIntegerTerm>,
     },
     Selected {
-        identity: SharedMachineIntegerTerm,
+        identity: Option<SharedMachineIntegerTerm>,
         producer: WrittenObservation,
         root: OnceLock<KernelTerm>,
         word: OnceLock<OldMachineTerm>,
@@ -860,7 +860,7 @@ enum MachineIntegerOperand {
 enum WrittenObservation {
     Read(WrittenMachineRead),
     Root(KernelTerm),
-    Address(Box<Address>, AddressObjectClass),
+    Address(SharedAddress, AddressObjectClass),
 }
 
 impl WrittenObservation {
@@ -871,7 +871,7 @@ impl WrittenObservation {
             }),
             Self::Root(root) => root.clone(),
             Self::Address(address, class) => {
-                KernelTerm::numeric_address_term(ty, address, class.clone())
+                KernelTerm::shared_pointer_address_observation(ty, address.clone(), class.clone())
             }
         }
     }
@@ -879,10 +879,11 @@ impl WrittenObservation {
     fn word(&self) -> OldMachineTerm {
         match self {
             Self::Read(read) => read.clone().into_word(),
-            Self::Root(root) => KernelTermExport::machine(root).expect("selected read"),
-            Self::Address(address, class) => {
-                OldMachineTerm::IntegerAddress(address.clone(), class.clone())
-            }
+            Self::Root(root) => KernelTermExport::machine(root).expect("selected observation root"),
+            Self::Address(address, class) => OldMachineTerm::IntegerAddress(
+                Box::new(address.export().expect("selected written address")),
+                class.clone(),
+            ),
         }
     }
 }
@@ -979,6 +980,9 @@ impl SharedMachineIntegerTerm {
     /// directly: a cached native input may still contain a reserved name,
     /// and native state equality is not a cross-arena structural key.
     pub(crate) fn index(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
+        if matches!(value, OldMachineTerm::IntegerAddress(..)) {
+            return Self::intern(ty, value);
+        }
         let mut import = KernelTermImport::default();
         if let Some(term) = import.machine_arithmetic(ty, &value) {
             let shared = Self::from_shared(ty, term).expect("admitted index operand");
@@ -1024,22 +1028,21 @@ impl SharedMachineIntegerTerm {
     }
 
     pub fn intern(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
-        if !matches!(
-            value,
-            OldMachineTerm::MemoryLoad(..) | OldMachineTerm::IntegerAddress(..)
-        ) {
-            return Self::intern_numeric(ty, value);
-        }
-        let identity = Self::intern_numeric(ty, value.clone());
-        let producer = match value {
+        match value {
             OldMachineTerm::IntegerAddress(address, class) => {
-                WrittenObservation::Address(address, class)
+                let address = address.shared();
+                Self::with_written_observation(
+                    Self::address_identity(ty, address, &class),
+                    WrittenObservation::Address(address.clone(), class),
+                )
             }
-            read => {
-                WrittenObservation::Read(WrittenMachineRead::from_word(read).expect("matched read"))
+            read @ OldMachineTerm::MemoryLoad(..) => {
+                let identity = Self::intern_numeric(ty, read.clone());
+                let producer = WrittenMachineRead::from_word(read).expect("matched read");
+                Self::with_written_observation(identity, WrittenObservation::Read(producer))
             }
-        };
-        Self::with_written_observation(identity, producer)
+            word => Self::intern_numeric(ty, word),
+        }
     }
 
     pub(super) fn from_selected_read_root(
@@ -1055,13 +1058,37 @@ impl SharedMachineIntegerTerm {
 
     pub(super) fn from_selected_address_root(
         ty: MachineIntegerType,
+        root: &KernelTerm,
+    ) -> Option<Self> {
+        let KernelTermNode::IntegerAddress {
+            address,
+            object_class,
+            ..
+        } = root.node()
+        else {
+            return None;
+        };
+        let class = AddressObjectClass::new(object_class.clone());
+        let identity = Self::address_identity(ty, address, &class);
+        Some(Self::with_written_observation(
+            identity,
+            WrittenObservation::Root(root.clone()),
+        ))
+    }
+
+    fn address_identity(
+        ty: MachineIntegerType,
         address: &SharedAddress,
         class: &AddressObjectClass,
-    ) -> Option<Self> {
-        let address = Box::new(address.export().ok()?);
-        let producer = WrittenObservation::Address(address, class.clone());
-        let identity = Self::intern_numeric(ty, producer.word());
-        Some(Self::with_written_observation(identity, producer))
+    ) -> Self {
+        Self::intern_key(MachineIntegerKey::address(ty, address), || {
+            MachineIntegerOperand::Selected {
+                identity: None,
+                producer: WrittenObservation::Address(address.clone(), class.clone()),
+                root: OnceLock::new(),
+                word: OnceLock::new(),
+            }
+        })
     }
 
     fn with_written_observation(identity: Self, producer: WrittenObservation) -> Self {
@@ -1069,7 +1096,7 @@ impl SharedMachineIntegerTerm {
             id: identity.id(),
             ty: identity.ty(),
             operand: MachineIntegerOperand::Selected {
-                identity,
+                identity: Some(identity),
                 producer,
                 root: OnceLock::new(),
                 word: OnceLock::new(),
@@ -1335,6 +1362,9 @@ impl SharedMachineIntegerTerm {
     }
 
     fn intern_native_identity(ty: MachineIntegerType, value: &OldMachineTerm) -> Self {
+        if let OldMachineTerm::IntegerAddress(address, class) = value {
+            return Self::address_identity(ty, address.shared(), class);
+        }
         Self::intern_key(MachineIntegerKey::native(ty, value), || {
             MachineIntegerOperand::Legacy(value.clone())
         })
@@ -1360,7 +1390,9 @@ impl SharedMachineIntegerTerm {
 
     pub(crate) fn shared_operand(&self) -> Option<&KernelTerm> {
         match &self.0.operand {
-            MachineIntegerOperand::Selected { identity, .. } => identity.shared_operand(),
+            MachineIntegerOperand::Selected { identity, .. } => {
+                identity.as_ref().and_then(Self::shared_operand)
+            }
             MachineIntegerOperand::ExactShared { producer, .. } => producer.shared_operand(),
             MachineIntegerOperand::Shared { term, .. } => Some(term),
             MachineIntegerOperand::Application { .. }
@@ -1536,6 +1568,10 @@ struct MachineIntegerKey {
 #[derive(Debug, Eq, PartialEq, Hash)]
 enum MachineIntegerSourceKey {
     Shared(KernelTerm),
+    Address {
+        arena: u32,
+        value: AddressKey,
+    },
     Scalar {
         arena: u32,
         value: ScalarAtom,
@@ -1562,6 +1598,9 @@ impl MachineIntegerKey {
         if let OldMachineTerm::ClickFunctionApplication { name, arguments } = value {
             return Self::application(ty, SharedPureApplication::identity_for(name, arguments));
         }
+        if let OldMachineTerm::IntegerAddress(address, _) = value {
+            return Self::address(ty, address.shared());
+        }
         let arena = super::memory_arena_token();
         let source = match ScalarAtom::native(value) {
             Some(value) => MachineIntegerSourceKey::Scalar { arena, value },
@@ -1571,6 +1610,16 @@ impl MachineIntegerKey {
             },
         };
         Self { ty, source }
+    }
+
+    fn address(ty: MachineIntegerType, address: &SharedAddress) -> Self {
+        Self {
+            ty,
+            source: MachineIntegerSourceKey::Address {
+                arena: super::memory_arena_token(),
+                value: AddressKey::shared(address),
+            },
+        }
     }
 
     fn application(ty: MachineIntegerType, application: Arc<PureApplicationIdentity>) -> Self {
@@ -3103,15 +3152,21 @@ mod tests {
             assert_eq!(first.id(), second.id());
             for (selected, class) in [(&second, classes[1]), (&first, classes[0])] {
                 let ty = Some(CAccessClass::Scalar(class));
+                let exports = KernelTermExport::machine_export_count();
                 let root = selected.written_root().expect("selected address");
-                let word = KernelTermExport::machine(root).unwrap();
                 let integer = SharedIntegerTerm::intern(IntegerTerm::Machine(selected.clone()));
                 let Some(IntegerTerm::Machine(recovered)) = integer.root().integer_native_compat()
                 else {
                     panic!("retained observation");
                 };
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                assert!(selected.retained_written_operand().is_none());
+                assert!(recovered.retained_written_operand().is_none());
                 assert_eq!(recovered.id(), selected.id());
-                for written in [&word, selected.value(), recovered.value()] {
+                let word = KernelTermExport::machine(root).unwrap();
+                let indexed = SharedMachineIntegerTerm::index(selected.ty(), word.clone());
+                assert_eq!(indexed.id(), selected.id());
+                for written in [&word, selected.value(), recovered.value(), indexed.value()] {
                     let OldMachineTerm::IntegerAddress(pointer, class) = written else {
                         panic!("written address");
                     };
