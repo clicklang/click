@@ -49,10 +49,6 @@ const QUARANTINED: &[(&str, &str)] = &[
         "loop_break_exit_contract_call_joins_another_call.md",
         "point-named reads: break exits through a contract call no longer join",
     ),
-    (
-        "struct_union_by_value_copy.md",
-        "point-named reads: proof needs an explicit step the memory walk supplied",
-    ),
 ];
 
 /// Mdtests the ten-minute gate leaves to the nightly run
