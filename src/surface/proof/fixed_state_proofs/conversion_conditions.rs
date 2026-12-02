@@ -746,7 +746,9 @@ pub(in crate::surface::proof) fn describe_dropped_fold_body(
         ));
     }
 
-    let (premises, premise_total) = consulted_premises(assumptions, site).render(&mut labels);
+    let sample = consulted_premises(assumptions, site);
+    let premise_total = sample.total;
+    let premises = sample.render(&mut labels);
     if premise_total == 0 {
         message.push_str(
             "\n  premises consulted: none — the premise set this lowering was given is empty, so \
