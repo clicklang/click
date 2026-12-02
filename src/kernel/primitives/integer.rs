@@ -7,7 +7,7 @@
 use super::*;
 #[cfg(test)]
 use crate::kernel::constant_u32;
-use crate::kernel::execution_value::storage_keys::ScalarLookupKey;
+use crate::kernel::execution_value::storage_keys::ScalarAtom;
 use crate::kernel::{MachineCastSpelling, cast_term};
 mod machine_view;
 mod operand_correspondence;
@@ -894,7 +894,6 @@ thread_local! {
 }
 
 pub(crate) fn clear_machine_observation_memo() {
-    crate::kernel::execution_value::storage_keys::clear_native_arithmetic_keys();
     observation_identity::clear();
     MACHINE_OBSERVATION_IMPORTS.with(|seen| seen.borrow_mut().clear());
 }
@@ -1437,7 +1436,7 @@ enum MachineIntegerSourceKey {
     Shared(KernelTerm),
     Scalar {
         arena: u32,
-        value: ScalarLookupKey,
+        value: ScalarAtom,
     },
     Compound {
         arena: u32,
@@ -1462,10 +1461,8 @@ impl MachineIntegerKey {
             return Self::application(ty, SharedPureApplication::identity_for(name, arguments));
         }
         let arena = super::memory_arena_token();
-        let source = match ScalarLookupKey::native(value) {
+        let source = match ScalarAtom::native(value) {
             Some(value) => MachineIntegerSourceKey::Scalar { arena, value },
-            // A scoped match probe cannot build fresh keys for all its arms.
-            // Use the written key until compound inputs have a prepared key.
             None => MachineIntegerSourceKey::Compound {
                 arena,
                 value: value.clone(),

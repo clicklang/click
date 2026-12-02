@@ -38,30 +38,13 @@ const WORD_BINARY_RANK: u8 = 2;
 /// The discriminants also preserve the native atom hash used in memory content
 /// identity. Reads and counts own their lookup identity alone.
 #[repr(isize)]
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[derive(Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(in crate::kernel) enum ScalarAtom {
     Constant(MachineIntegerType, u128) = 0,
     Variable(Variable) = 1,
     Read(Load, LoadKind) = 9,
     ThreadHandle(ThreadHandleId) = 18,
     ApplicationCount(Arc<PureApplicationIdentity>) = 19,
-}
-
-/// Native lookup for a scalar-only answer. Common word atoms are already
-/// small enough to use directly as a hash key.
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub(in crate::kernel) enum ScalarLookupKey {
-    Atom(ScalarAtom),
-    Arithmetic(ArithmeticObservationKey),
-}
-
-impl ScalarLookupKey {
-    pub(in crate::kernel) fn native(word: &OldMachineTerm) -> Option<Self> {
-        match ScalarAtom::native(word) {
-            Some(atom) => Some(Self::Atom(atom)),
-            None => ArithmeticObservationKey::new(word).map(Self::Arithmetic),
-        }
-    }
 }
 
 impl KernelTerm {
@@ -934,144 +917,10 @@ fn has_scalar_key(root: &KernelTerm) -> bool {
                 || KernelFloatType::from_program_type(*ty).is_some())
 }
 
-/// Plain arithmetic has a compact prefix spelling. It needs a single
-/// allocation on a new lookup and no rebuilt tree on a repeated lookup.
-#[derive(Clone, Debug)]
-pub(in crate::kernel) struct ArithmeticObservationKey {
-    syntax: Arc<[ArithmeticToken]>,
-    fingerprint: u64,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
-enum ArithmeticToken {
-    Binary(MachineBinaryOp, MachineIntegerType),
-    Unary(MachineUnaryOp, MachineIntegerType),
-    Cast(MachineCastSpelling, MachineIntegerType, MachineIntegerType),
-    Leaf(WrittenMachineLeaf),
-}
-
-impl ArithmeticObservationKey {
-    fn new(word: &OldMachineTerm) -> Option<Self> {
-        if !matches!(
-            word,
-            OldMachineTerm::Binary { .. }
-                | OldMachineTerm::Unary { .. }
-                | OldMachineTerm::Cast { .. }
-        ) {
-            return None;
-        }
-        let mut hash = crate::id_hash::FingerprintHasher::default();
-        for token in arithmetic_tokens(word) {
-            token?.hash(&mut hash);
-        }
-        let fingerprint = hash.finish();
-        let found = NATIVE_ARITHMETIC_KEYS.with(|keys| {
-            keys.borrow()
-                .get(&fingerprint)?
-                .iter()
-                .find(|candidate| {
-                    arithmetic_tokens(word).eq(candidate.syntax.iter().copied().map(Some))
-                })
-                .cloned()
-        });
-        if let Some(key) = found {
-            return Some(key);
-        }
-        let syntax = arithmetic_tokens(word)
-            .map(|token| {
-                let token = token.expect("arithmetic spelling");
-                // Leaf payloads are copied inline with their enclosing operation.
-                if !matches!(token, ArithmeticToken::Leaf(_)) {
-                    crate::instrumentation::record_deterministic_work(1);
-                }
-                token
-            })
-            .collect();
-        let key = Self {
-            syntax,
-            fingerprint,
-        };
-        NATIVE_ARITHMETIC_KEYS.with(|keys| {
-            keys.borrow_mut()
-                .entry(fingerprint)
-                .or_default()
-                .push(key.clone())
-        });
-        Some(key)
-    }
-}
-
-impl PartialEq for ArithmeticObservationKey {
-    fn eq(&self, other: &Self) -> bool {
-        self.fingerprint == other.fingerprint
-            && (Arc::ptr_eq(&self.syntax, &other.syntax) || self.syntax == other.syntax)
-    }
-}
-impl Eq for ArithmeticObservationKey {}
-impl PartialOrd for ArithmeticObservationKey {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-impl Ord for ArithmeticObservationKey {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.syntax.cmp(&other.syntax)
-    }
-}
-impl Hash for ArithmeticObservationKey {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.fingerprint.hash(state);
-    }
-}
-
-fn arithmetic_tokens(word: &OldMachineTerm) -> impl Iterator<Item = Option<ArithmeticToken>> + '_ {
-    use OldMachineTerm as Word;
-    let mut pending = vec![word];
-    std::iter::from_fn(move || {
-        Some(match pending.pop()? {
-            Word::Binary {
-                op,
-                format,
-                left,
-                right,
-            } => {
-                pending.extend([right.as_ref(), left.as_ref()]);
-                Some(ArithmeticToken::Binary(*op, *format))
-            }
-            Word::Unary {
-                op,
-                format,
-                operand,
-            } => {
-                pending.push(operand);
-                Some(ArithmeticToken::Unary(*op, *format))
-            }
-            Word::Cast {
-                spelling,
-                from,
-                to,
-                value,
-            } => {
-                pending.push(value);
-                Some(ArithmeticToken::Cast(*spelling, *from, *to))
-            }
-            leaf => MachineOperandView::from(leaf)
-                .written_leaf()
-                .map(ArithmeticToken::Leaf),
-        })
-    })
-}
-
 thread_local! {
-    static NATIVE_ARITHMETIC_KEYS: std::cell::RefCell<crate::id_hash::U64Map<Vec<ArithmeticObservationKey>>> = Default::default();
     static SCALAR_KEYS: std::cell::RefCell<crate::id_hash::U64Map<ScalarStorageKey>> = Default::default();
 }
-pub(in crate::kernel) fn clear_native_arithmetic_keys() {
-    NATIVE_ARITHMETIC_KEYS.with(|keys| keys.borrow_mut().clear());
-}
-
 pub(super) fn clear_session_key_memos() {
-    clear_native_arithmetic_keys();
     SCALAR_KEYS.with(|keys| keys.borrow_mut().clear());
 }
 pub(super) fn for_root(source: &KernelTerm) -> ScalarStorageKey {
