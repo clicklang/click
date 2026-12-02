@@ -190,7 +190,7 @@ impl RegionFootprint {
                 }
             }
         }
-        let changed = after.resources().changed_facts_since(before.resources());
+        let changed = after.resources().footprint_facts_since(before.resources());
         let complete = changed.is_some() && recorded;
 
         if let Some(changed) = changed {
