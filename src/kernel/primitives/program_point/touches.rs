@@ -64,6 +64,12 @@ struct TouchCell {
     touch: Touch,
 }
 
+impl PartialEq for TouchCell {
+    fn eq(&self, other: &Self) -> bool {
+        self.end == other.end && self.touch.same(&other.touch)
+    }
+}
+
 #[derive(Clone, Debug)]
 struct TouchObject {
     /// The newest point that may have changed bytes of the object no cell
@@ -93,6 +99,42 @@ impl TouchObject {
             origin: None,
             cells: PersistentMap::default(),
         }
+    }
+
+    /// The object at a join of an arm holding `left` and one holding
+    /// `right`, either absent when the arm left it untouched since `barrier`.
+    /// Cells the arms changed alike keep their point; a cell they left
+    /// differently was last changed at the join.
+    fn joined(left: Option<&Self>, right: Option<&Self>, barrier: &Touch, touch: &Touch) -> Self {
+        let untouched = || Self {
+            stamp: barrier.clone(),
+            latest: barrier.clone(),
+            origin: None,
+            cells: PersistentMap::default(),
+        };
+        let left = left.cloned().unwrap_or_else(untouched);
+        let right = right.cloned().unwrap_or_else(untouched);
+        let origin = match (&left.origin, &right.origin) {
+            (Some(a), Some(b)) if a != b => return Self::stamped(touch),
+            (Some(a), _) | (None, Some(a)) => Some(a.clone()),
+            (None, None) => None,
+        };
+        if !left.stamp.same(&right.stamp) {
+            return Self::stamped(touch);
+        }
+        let mut result = left.clone();
+        result.origin = origin;
+        for (start, in_left, in_right) in left.cells.diff(&right.cells) {
+            for cell in [in_left, in_right].into_iter().flatten() {
+                result.write(*start, cell.end, touch);
+            }
+        }
+        result.latest = if left.latest.same(&right.latest) {
+            left.latest.clone()
+        } else {
+            touch.clone()
+        };
+        result
     }
 
     /// The newest point that may have changed bytes `start..end`.
@@ -418,10 +460,14 @@ impl TouchIndex {
             if !other.visible_latest.same(&first.visible_latest) {
                 result.visible_latest = touch.clone();
             }
-            for (key, _, _) in first.blocks.diff(&other.blocks) {
-                result
-                    .blocks
-                    .insert(key.clone(), TouchObject::stamped(touch));
+            for (key, left, right) in first.blocks.diff(&other.blocks) {
+                let merged = TouchObject::joined(
+                    result.blocks.get(key).or(left),
+                    right,
+                    &first.barrier,
+                    touch,
+                );
+                result.blocks.insert(key.clone(), merged);
             }
         }
         result

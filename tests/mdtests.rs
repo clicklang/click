@@ -74,10 +74,6 @@ const QUARANTINED: &[(&str, &str)] = &[
         "point-named reads: proof needs an explicit step the memory walk supplied",
     ),
     (
-        "join_preserves_uncached_reads.md",
-        "point-named reads: proof needs an explicit step the memory walk supplied",
-    ),
-    (
         "local_read_versions_across_control_boundaries.md",
         "point-named reads: proof needs an explicit step the memory walk supplied",
     ),
