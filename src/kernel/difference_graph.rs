@@ -28,10 +28,7 @@ use crate::kernel::{CompareRelation, OverflowOperation};
 use crate::kernel::{MachineBinaryOp, MachineUnaryOp};
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{OffsetTree, OffsetView};
-use crate::kernel::{
-    bits32_constant, constant_i64, constant_u32, constant_u64, int32_constant, int64_constant,
-    native_constant, uint64_constant,
-};
+use crate::kernel::{constant_i64, constant_u32, constant_u64};
 use crate::persistent::PersistentMap;
 
 mod operand_views;
@@ -1394,14 +1391,22 @@ impl DifferenceGraph {
             // A word read as unsigned is its signed reading modulo 2^32:
             // the same value when that reading is non-negative, 2^32 more
             // when it is negative.
-            if matches!(term, int32_constant!(_)) {
+            if matches!(
+                term.written_literal_bits(),
+                Some((crate::kernel::MachineIntegerType::Int32, _))
+            ) {
                 return domain.range();
             }
             charge();
             let (low, high) = self.term_interval(Domain::Int32, term);
             return wrap_interval(domain, low, high);
         }
-        if matches!(term, T::Variable(_) | int32_constant!(_)) {
+        if term.written_variable().is_some()
+            || matches!(
+                term.written_literal_bits(),
+                Some((crate::kernel::MachineIntegerType::Int32, _))
+            )
+        {
             // No operands to read: nothing to charge.
             return domain.range();
         }
@@ -2045,8 +2050,13 @@ fn wrap_range((min, max): (i128, i128), low: i128, high: i128) -> (i128, i128) {
 fn word_domain(term: &OldMachineTerm) -> Domain {
     use OldMachineTerm as T;
     match term {
-        uint64_constant!(_)
-        | T::Binary {
+        literal_word
+            if let Some((crate::kernel::MachineIntegerType::UInt64, _)) =
+                literal_word.written_literal_bits() =>
+        {
+            Domain::UInt64
+        }
+        T::Binary {
             format: MachineIntegerType::UInt64,
             op:
                 MachineBinaryOp::Add
@@ -2702,15 +2712,42 @@ fn wrap(domain: Domain, value: i128) -> i128 {
 fn constant(domain: Domain, term: &OldMachineTerm) -> Option<i128> {
     match (domain, term) {
         // A `uint32` constant's word is the `Constant` of its bits (K1).
-        (Domain::Int32, bits32_constant!(value)) => Some(i128::from(constant_u32(*value) as i32)),
-        (Domain::Int64, int64_constant!(value)) => Some(i128::from(constant_i64(*value))),
-        (Domain::UInt64, uint64_constant!(value)) => Some(i128::from(constant_u64(*value))),
-        (Domain::UInt64, int64_constant!(value)) if constant_i64(*value) >= 0 => {
+        (Domain::Int32, literal_word) if let Some(value) = &literal_word.written_word32_bits() => {
+            Some(i128::from(constant_u32(*value) as i32))
+        }
+        (Domain::Int64, literal_word)
+            if let Some((crate::kernel::MachineIntegerType::Int64, value)) =
+                &literal_word.written_literal_bits() =>
+        {
             Some(i128::from(constant_i64(*value)))
         }
-        (Domain::UInt32, bits32_constant!(value)) => Some(i128::from(constant_u32(*value))),
-        (Domain::Narrow(format), native_constant!(constant_format, bits))
-            if *constant_format == format =>
+        (Domain::UInt64, literal_word)
+            if let Some((crate::kernel::MachineIntegerType::UInt64, value)) =
+                &literal_word.written_literal_bits() =>
+        {
+            Some(i128::from(constant_u64(*value)))
+        }
+        (Domain::UInt64, literal_word)
+            if let Some((crate::kernel::MachineIntegerType::Int64, value)) =
+                &literal_word.written_literal_bits()
+                && constant_i64(*value) >= 0 =>
+        {
+            Some(i128::from(constant_i64(*value)))
+        }
+        (Domain::UInt32, literal_word) if let Some(value) = &literal_word.written_word32_bits() => {
+            Some(i128::from(constant_u32(*value)))
+        }
+        (Domain::Narrow(format), literal_word)
+            if let Some((
+                constant_format @ (crate::kernel::MachineIntegerType::Int8
+                | crate::kernel::MachineIntegerType::UInt8
+                | crate::kernel::MachineIntegerType::Int16
+                | crate::kernel::MachineIntegerType::UInt16
+                | crate::kernel::MachineIntegerType::Int128
+                | crate::kernel::MachineIntegerType::UInt128),
+                bits,
+            )) = &literal_word.written_literal_bits()
+                && *constant_format == format =>
         {
             crate::kernel::MachineIntegerConstant::from_term_bits(format.format(), *bits).to_i128()
         }

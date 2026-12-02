@@ -1,15 +1,12 @@
 use super::*;
 use crate::kernel::MachineBinaryOp;
+use crate::kernel::constant_u32;
 use crate::kernel::{
     BooleanOperandView, CompareRelation, MachineIntegerType, MachineOperandView, OverflowOperation,
 };
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{OffsetTree as _, OffsetView};
 use crate::kernel::{binary_term, unary_term};
-use crate::kernel::{
-    bits32_constant, constant_i64, constant_u32, constant_u64, int32_constant, int64_constant,
-    uint32_constant, uint64_constant,
-};
 use crate::surface::proof_diagnostics::render::{
     render_resource_diagnostic, render_resource_fact_diagnostic, render_resource_facts_diagnostic,
 };
@@ -2642,7 +2639,9 @@ fn constant_addend(term: &OldMachineTerm) -> Option<i64> {
         return Some(i64::from(value as i32));
     }
     match term {
-        bits32_constant!(value) => Some(i64::from(constant_u32(*value) as i32)),
+        literal_word if let Some(value) = &literal_word.written_word32_bits() => {
+            Some(i64::from(constant_u32(*value) as i32))
+        }
         binary_term!(Int32, Add, left, right) => {
             Some(constant_addend(left)? + constant_addend(right)?)
         }
@@ -2665,9 +2664,9 @@ fn subtract_constant(term: &OldMachineTerm, amount: u32) -> Option<OldMachineTer
         return Some(term.clone());
     }
     match term {
-        bits32_constant!(value) => Some(OldMachineTerm::constant(
-            constant_u32(*value).wrapping_sub(amount),
-        )),
+        literal_word if let Some(value) = &literal_word.written_word32_bits() => Some(
+            OldMachineTerm::constant(constant_u32(*value).wrapping_sub(amount)),
+        ),
         binary_term!(Int32, Add, left, right) => {
             if let Some(left) = left.as_const() {
                 return Some(bitvector32_add(
@@ -2695,7 +2694,7 @@ fn exact_quotient(term: &OldMachineTerm, width: u32) -> Option<OldMachineTerm> {
         return Some(term.clone());
     }
     match term {
-        bits32_constant!(value) => {
+        literal_word if let Some(value) = &literal_word.written_word32_bits() => {
             let value = constant_u32(*value) as i32;
             (value % width as i32 == 0)
                 .then(|| OldMachineTerm::constant((value / width as i32) as u32))
@@ -6007,14 +6006,20 @@ pub(super) fn diagnostic_element_index_from_pointer_offset(
 pub(in crate::surface) fn exact_float_literal_spelling(value: &ProgramValue) -> Option<String> {
     use crate::kernel::MachineIntegerType;
     match value {
-        ProgramValue::Float32(OldMachineTerm::Constant {
-            format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            bits,
-        }) if *bits <= u128::from(u32::MAX) => Some(format!("float32_from_bits(0x{bits:08x})")),
-        ProgramValue::Float64(OldMachineTerm::Constant {
-            format: MachineIntegerType::UInt64,
-            bits,
-        }) if *bits <= u128::from(u64::MAX) => Some(format!("float64_from_bits(0x{bits:016x}u64)")),
+        ProgramValue::Float32(word) => {
+            let (MachineIntegerType::Int32 | MachineIntegerType::UInt32, bits) =
+                word.written_literal_bits()?
+            else {
+                return None;
+            };
+            Some(format!("float32_from_bits(0x{bits:08x})"))
+        }
+        ProgramValue::Float64(word) => {
+            let (MachineIntegerType::UInt64, bits) = word.written_literal_bits()? else {
+                return None;
+            };
+            Some(format!("float64_from_bits(0x{bits:016x}u64)"))
+        }
         _ => None,
     }
 }
@@ -6050,10 +6055,7 @@ fn describe_wide_range_no_wrap(
         .map_or(0, crate::kernel::MemoryRange::element_width);
     let product = format!(
         "{} * {}",
-        describe_program_value(
-            &ProgramValue::UInt64(no_wrap.count.clone()),
-            parameter_binding
-        ),
+        describe_execution_value(no_wrap.count.value(), parameter_binding),
         no_wrap.factor
     );
     let elements = if width == 1 {
@@ -6105,6 +6107,20 @@ pub(super) fn describe_execution_value(
     typed_literal_spelling(spelled, suffix)
 }
 
+fn describe_written_machine_literal(format: MachineIntegerType, bits: u128) -> String {
+    use MachineIntegerType as T;
+    let value =
+        crate::kernel::MachineIntegerConstant::from_term_bits(format.format(), bits).to_integer();
+    match format {
+        T::Int8 | T::UInt8 | T::Int16 | T::UInt16 | T::Int32 => value.to_string(),
+        T::UInt32 => format!("{value}u32"),
+        T::Int64 => format!("{value}i64"),
+        T::UInt64 => format!("{value}u64"),
+        T::Int128 => format!("{value}i128"),
+        T::UInt128 => format!("{value}u128"),
+    }
+}
+
 /// Describe a captured word in the declaration context in which it was written.
 fn describe_machine_word(
     word: crate::kernel::MachineOperandView<'_>,
@@ -6114,7 +6130,7 @@ fn describe_machine_word(
     use crate::kernel::MachineOperandView;
     let written = word.written_input_view();
     if let Some(crate::kernel::WrittenMachineLeaf::Literal(format, bits)) = written.written_leaf() {
-        return describe_bitvector_with_context(&OldMachineTerm::Constant { format, bits }, names);
+        return describe_written_machine_literal(format, bits);
     }
     if format.format().bits() <= 64 {
         let name = if let Some(naming) = names.naming {
@@ -6215,7 +6231,9 @@ pub(super) fn describe_program_value(
             describe_bitvector_with_context(value, parameter_binding),
             "u8",
         ),
-        ProgramValue::UInt32(bits32_constant!(value)) => {
+        ProgramValue::UInt32(literal_word)
+            if let Some(value) = &literal_word.written_word32_bits() =>
+        {
             format!("{value}u32", value = constant_u32(*value))
         }
         ProgramValue::UInt32(value) => typed_literal_spelling(
@@ -8695,25 +8713,10 @@ pub(super) fn describe_bitvector_with_context(
             )
         ),
 
-        int32_constant!(value) => format!("{}", constant_u32(*value) as i32),
-        uint32_constant!(value) => format!("{value}u32", value = constant_u32(*value)),
-        int64_constant!(value) => format!("{value}i64", value = constant_i64(*value)),
-        uint64_constant!(value) => format!("{value}u64", value = constant_u64(*value)),
-        crate::kernel::native_constant!(format, bits) if format.format().bits() < 32 => {
-            crate::kernel::MachineIntegerConstant::from_term_bits(format.format(), *bits)
-                .to_integer()
-                .to_string()
+        OldMachineTerm::RetainedLiteral(leaf) => {
+            let (format, bits) = leaf.literal_bits();
+            describe_written_machine_literal(format, bits)
         }
-        crate::kernel::native_constant!(format, bits) => format!(
-            "{}{}128",
-            crate::kernel::MachineIntegerConstant::from_term_bits(format.format(), *bits)
-                .to_integer(),
-            if format.format().is_signed() {
-                "i"
-            } else {
-                "u"
-            }
-        ),
         // A diagnostic prints the load represented by a load variable,
         // never the kernel variable's id.
         OldMachineTerm::Variable(variable)
@@ -8879,7 +8882,7 @@ pub(super) fn describe_parameter_bitvector(
     // A constant is its literal. A local that happens to hold the same
     // value does not name it: `b->content[0u64..n]` is not
     // `b->content[skipped..n]`.
-    if matches!(term, OldMachineTerm::Constant { .. }) {
+    if term.written_literal_bits().is_some() {
         return None;
     }
     describe_matching_parameter(parameter_binding, |value| {

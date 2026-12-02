@@ -226,10 +226,7 @@ mod tests {
             let mut identities = std::collections::HashSet::new();
             for carrier in carriers {
                 for bits in patterns {
-                    let native = OldMachineTerm::Constant {
-                        format: *carrier,
-                        bits: *bits,
-                    };
+                    let native = OldMachineTerm::literal_word(*carrier, *bits);
                     let value = format.value(native.clone());
                     let argument = PureFunctionArgument::Value(value.clone());
                     let root = KernelTermImport::default().argument(&argument);
@@ -348,10 +345,7 @@ impl KernelTerm {
                 // its child leaves through this same slot.
                 let value = match self.node() {
                     KernelTermNode::FloatLiteral { carrier, bits } => {
-                        format.value(OldMachineTerm::Constant {
-                            format: *carrier,
-                            bits: *bits,
-                        })
+                        format.value(OldMachineTerm::literal_word(*carrier, *bits))
                     }
                     KernelTermNode::ImportedScalar(input) => format.value(input.value().clone()),
                     KernelTermNode::Variable(variable) => {

@@ -781,6 +781,72 @@ mod condition_output_tests {
         assert!(!root.has_cached_native_argument());
     }
     #[test]
+    fn indexed_specification_reads_keep_the_selected_cell_or_return_its_requested_native_output() {
+        use crate::kernel::{Address, AddressOffset, LoadKind, MachineOperandView};
+        let _session = crate::kernel::VerificationSession::enter();
+        let entry = ExecutionState::new().begin_function_entry_memory();
+        let cell = Address::new(
+            "local:indexed-spec-result".into(),
+            AddressOffset::constant(0),
+        );
+        let state = entry.clone().with_memory(entry.memory().clone().store(
+            cell.clone(),
+            ProgramValue::UInt32(OldMachineTerm::constant(7)),
+        ));
+        let ty = ProgramType::UInt32;
+        let pointer = SpecValue::Native(ProgramValue::typed_pointer(
+            cell.clone(),
+            ProgramType::UInt32Pointer,
+        ))
+        .retain_pointer_result();
+        let pointer_root = pointer.shared().unwrap();
+        assert!(!pointer_root.has_cached_native_argument());
+        for disabled in [false, true] {
+            for exact in [false, true] {
+                let selected = if exact {
+                    state.program_point().for_exact_read()
+                } else {
+                    state
+                        .program_point()
+                        .ordinary_typed_version(&cell, ty)
+                        .unwrap()
+                };
+                let expression = SpecExpression::MemoryLoad {
+                    point: SpecPoint::Current,
+                    pointer: Box::new(SpecExpression::Value(pointer.clone().into())),
+                    value_type: ty,
+                    exact,
+                };
+                let mut budget = ExecutionBudget::new();
+                let mut evaluation = SpecEvaluation::logical(&mut budget);
+                evaluation.machine_result_production_disabled = disabled;
+                let exports = KernelTermExport::machine_export_count();
+                let paths = evaluate_spec_expression_paths_with_loop_entry_in(
+                    &state,
+                    &expression,
+                    None,
+                    &PureFactContext::new(),
+                    &mut evaluation,
+                )
+                .unwrap();
+                let [path] = paths.as_slice() else {
+                    panic!("one selected read")
+                };
+                let (_, word) = path.value.written_machine().unwrap();
+                assert_eq!(matches!(word, MachineOperandView::Shared(_)), !disabled);
+                let (point, address, kind) = word.written_read_point().unwrap();
+                assert!(point.written_read_key() == selected.written_read_key());
+                assert_eq!((address, kind), (cell.clone(), LoadKind::UInt32));
+                if !disabled {
+                    assert!(!pointer_root.has_cached_native_argument());
+                    assert_eq!(KernelTermExport::machine_export_count(), exports);
+                    assert!(!path.value.shared().unwrap().has_cached_native_argument());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn specification_capture_keeps_selected_read_and_written_variable_distinct() {
         use crate::kernel::{Address, LoadKind, ProgramPoint, SymbolicMemory};
 
@@ -837,10 +903,7 @@ mod condition_output_tests {
         for (carrier, written) in [(Int32, UInt32), (UInt64, Int64), (UInt128, UInt128)] {
             for (word, expected) in [
                 (
-                    OldMachineTerm::Constant {
-                        format: written,
-                        bits: written.format().mask(),
-                    },
+                    OldMachineTerm::literal_word(written, written.format().mask()),
                     crate::kernel::WrittenMachineLeaf::Literal(written, written.format().mask()),
                 ),
                 (
@@ -902,7 +965,7 @@ mod condition_output_tests {
                     KernelTerm::variable(KernelType::Program(format.program_type()), variable),
                 ),
                 (
-                    OldMachineTerm::Constant { format, bits: 7 },
+                    OldMachineTerm::literal_word(format, 7),
                     KernelTerm::machine_word(format, 7),
                 ),
             ] {

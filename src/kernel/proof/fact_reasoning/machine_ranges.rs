@@ -5,7 +5,6 @@
 use crate::kernel::{
     BooleanOperandView, CompareRelation, IntegerComparisonOperator, KernelTerm, KernelTermNode,
     MachineBinaryOp, MachineIntegerConstant, MachineIntegerType, MachineOperandView,
-    OldMachineTerm,
 };
 use num_traits::ToPrimitive;
 
@@ -219,7 +218,7 @@ impl Check {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::OldConditionTerm;
+    use crate::kernel::{OldConditionTerm, OldMachineTerm};
 
     #[test]
     fn masked_unsigned_ranges_skip_the_masked_operand() {

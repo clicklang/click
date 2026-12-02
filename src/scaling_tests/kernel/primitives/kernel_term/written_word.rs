@@ -8,11 +8,22 @@ fn untyped_nested_call_lends_one_slot_with_whole_call_and_sibling_outputs_cold()
     for arity in [2, 64, 1024] {
         let variables =
             || (0..arity).map(|i| OldMachineTerm::Variable(Variable(998000 + i as u64)));
-        let large =
-            WrittenWordSlot::untyped_call("large".into(), variables().map(WrittenWordSlot::from));
-        let g =
-            WrittenWordSlot::untyped_call("g".into(), [OldMachineTerm::Variable(x).into(), large]);
-        let root = KernelTerm::written_word_call(MachineIntegerType::UInt8, "f".into(), [g]);
+        let call = |name: &str, arguments| OldMachineTerm::PureFunctionApplication {
+            name: name.into(),
+            arguments,
+        };
+        let written = call(
+            "f",
+            vec![call(
+                "g",
+                vec![
+                    OldMachineTerm::Variable(x),
+                    call("large", variables().collect()),
+                ],
+            )],
+        );
+        let root =
+            KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt8, written.clone());
         let KernelTermNode::WrittenMachine(KernelWrittenMachine {
             source: WrittenMachineSource::Expression { value, .. },
             ..
@@ -68,20 +79,6 @@ fn untyped_nested_call_lends_one_slot_with_whole_call_and_sibling_outputs_cold()
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_cold_calls();
 
-        let call = |name: &str, arguments| OldMachineTerm::PureFunctionApplication {
-            name: name.into(),
-            arguments,
-        };
-        let written = call(
-            "f",
-            vec![call(
-                "g",
-                vec![
-                    OldMachineTerm::Variable(x),
-                    call("large", variables().collect()),
-                ],
-            )],
-        );
         assert_eq!(
             root.scalar_storage_key(),
             ScalarStorageKey::native(&written)

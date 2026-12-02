@@ -360,7 +360,11 @@ impl Declarations<'_> {
             ProgramExpression::AddressOf(target)
             | ProgramExpression::CheckedObjectAddress(target) => match target.as_ref() {
                 ProgramExpression::TypedLoad { value_type, .. } => Some(*value_type),
-                ProgramExpression::Variable(name) => self.c_variable_type(name),
+                // A struct object's address is its pointer carrier, whose
+                // element its fields are read through.
+                ProgramExpression::Variable(name) => self
+                    .c_variable_type(name)
+                    .or_else(|| self.is_struct_object(name).then(struct_carrier_element)),
                 // `&p[i]` and `&*p` point at `p`'s element: `*&p[i]` reads
                 // what `p[i]` reads, not an `int32`.
                 ProgramExpression::Index(base, _) | ProgramExpression::Load(base) => {
@@ -522,6 +526,16 @@ impl Declarations<'_> {
             })
     }
 
+    /// Whether the resolved C declaration `name` is a struct object, local
+    /// or static.
+    fn is_struct_object(&self, name: &crate::kernel::BindingName) -> bool {
+        let name = self.source_binding(name.clone());
+        name.local_id()
+            .and_then(|id| id.struct_name())
+            .or_else(|| name.static_id().and_then(|id| id.struct_name()))
+            .is_some()
+    }
+
     /// The element type of the global or static array `name`: the entry
     /// state's, or the declared one when there is no entry state.
     pub(super) fn global_array_element_type(
@@ -558,4 +572,10 @@ fn declared_value_type(name: &crate::kernel::BindingName) -> Option<ProgramType>
         Some(element) => element.pointer_to(),
         None => Some(ty),
     }
+}
+
+/// The element of a struct's pointer carrier: a struct type is carried as an
+/// `int32 *`, whose fields come from the struct's declared layout.
+fn struct_carrier_element() -> ProgramType {
+    ProgramType::Int32
 }

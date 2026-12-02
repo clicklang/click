@@ -324,13 +324,10 @@ mod tests {
                 let (_, [written, literal]) =
                     condition.written_machine_predicate_operands().unwrap();
                 assert_eq!(written, left);
-                assert!(matches!(
-                    literal,
-                    OldMachineTerm::Constant {
-                        format: MachineIntegerType::UInt32,
-                        bits: 0x8000_0000,
-                    }
-                ));
+                assert_eq!(
+                    literal.written_literal_bits(),
+                    Some((MachineIntegerType::UInt32, 0x8000_0000))
+                );
                 assert!(
                     condition
                         .root()
@@ -446,8 +443,8 @@ mod tests {
                         let arguments =
                             [import.machine(format, left), import.machine(format, right)];
                         let actual = KernelTerm::boolean_comparison(format, relation, arguments);
-                        if matches!(left, OldMachineTerm::Constant { .. })
-                            && matches!(right, OldMachineTerm::Constant { .. })
+                        if left.written_literal_bits().is_some()
+                            && right.written_literal_bits().is_some()
                         {
                             assert_eq!(
                                 actual,

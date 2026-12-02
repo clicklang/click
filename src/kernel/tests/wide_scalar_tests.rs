@@ -1,7 +1,7 @@
 use super::*;
 use crate::kernel::MachineCastSpelling;
 use crate::kernel::binary_node;
-use crate::kernel::uint64_constant;
+
 use num_bigint::BigInt;
 
 fn evaluated(expression: ProgramExpression) -> ExpressionOutcome {
@@ -556,9 +556,7 @@ fn wide_cast_function_argument_widens_and_return_narrows_without_truncating_earl
                 ..
             },
             ..
-        } if matches!(value.native().as_ref(), ProgramValue::UInt64(uint64_constant!(
-                    0xFFFF_FFFF_FFFF_FFFF
-                )))
+        } if matches!(value.native().as_ref(), ProgramValue::UInt64(word) if word.written_literal_bits() == Some((crate::kernel::MachineIntegerType::UInt64, u128::from(u64::MAX))))
     ));
 }
 

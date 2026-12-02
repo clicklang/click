@@ -365,11 +365,18 @@ pub(super) fn fixed_memory_bound(expression: &ProgramExpression) -> Option<Progr
         return None;
     };
     let (format, word) = value.value().written_machine()?;
-    let literal = word.written_input_view().literal()?;
-    match (format, &literal) {
-        (MachineIntegerType::Int32, bits32_constant!(_)) => Some(ProgramValue::Int32(literal)),
-        (MachineIntegerType::Int64, int64_constant!(_)) => Some(ProgramValue::Int64(literal)),
-        (MachineIntegerType::UInt64, uint64_constant!(_)) => Some(ProgramValue::UInt64(literal)),
+    let word = word.written_input_view();
+    let (written, _) = word.written_literal_bits()?;
+    match (format, written) {
+        (MachineIntegerType::Int32, MachineIntegerType::Int32 | MachineIntegerType::UInt32) => {
+            Some(ProgramValue::Int32(word.literal()?))
+        }
+        (MachineIntegerType::Int64, MachineIntegerType::Int64) => {
+            Some(ProgramValue::Int64(word.literal()?))
+        }
+        (MachineIntegerType::UInt64, MachineIntegerType::UInt64) => {
+            Some(ProgramValue::UInt64(word.literal()?))
+        }
         _ => None,
     }
 }

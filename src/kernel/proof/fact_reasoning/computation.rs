@@ -7,9 +7,7 @@ use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
 use crate::kernel::machine_integer::bounds::positive_literal_remainder_divisor;
 use crate::kernel::machine_integer::comparison::written_integer_comparison;
 use crate::kernel::*;
-use crate::kernel::{
-    constant_i64, constant_u32, constant_u64, int32_constant, int64_constant, uint64_constant,
-};
+use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
 /// Whether this leaf is true by direct computation alone. A negated
 /// connective can be checked here as a leaf of the caller's structural walk.
@@ -289,24 +287,34 @@ fn trivial_machine_comparison_value(
     relation: CompareRelation,
     [left, right]: [&OldMachineTerm; 2],
 ) -> Option<bool> {
-    // Equality accepts literal words of either signedness at this width.
+    if left == right {
+        return Some(relation.holds(0, 0));
+    }
+    literal_machine_comparison(
+        format,
+        relation,
+        [left, right].map(MachineOperandView::from),
+    )
+}
+
+fn literal_machine_comparison(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    [left, right]: [MachineOperandView<'_>; 2],
+) -> Option<bool> {
+    let (left, right) = (left.written_literal()?, right.written_literal()?);
+    let (a, x) = left.written_bits();
+    let (b, y) = right.written_bits();
+    if (a, x) == (b, y) {
+        return Some(relation.holds(0, 0));
+    }
     if relation == CompareRelation::Equal
-        && let (
-            OldMachineTerm::Constant { format: a, bits: x },
-            OldMachineTerm::Constant { format: b, bits: y },
-        ) = (left, right)
         && a.format().width() == format.format().width()
         && b.format().width() == format.format().width()
     {
         return Some(x == y);
     }
-    if left == right {
-        return Some(relation.holds(0, 0));
-    }
-    Some(relation.holds(
-        format.constant_from_term(left)?.to_integer(),
-        format.constant_from_term(right)?.to_integer(),
-    ))
+    left.compare_at(format, relation, &right)
 }
 
 fn literal_integer_order(
@@ -346,7 +354,7 @@ pub(in crate::kernel) fn literal_value_if_guard(guard: BooleanOperandView<'_>) -
         _ => guard,
     };
     let (format, relation, [left, right]) = guard.comparison()?;
-    trivial_machine_comparison_value(format, relation, [&left.literal()?, &right.literal()?])
+    literal_machine_comparison(format, relation, [left, right])
 }
 
 pub(in crate::kernel) fn is_literal_value_if_guard_root(guard: &KernelTerm) -> bool {
@@ -925,7 +933,9 @@ fn is_constructor_payload_literal(field: &AlgebraicValue) -> bool {
     match field {
         AlgebraicValue::Integer(IntegerTerm::Constant(_)) => true,
         AlgebraicValue::Program(ProgramValue::Bool(word)) => word.bool_constant_value().is_some(),
-        AlgebraicValue::Program(integer_c_value!(OldMachineTerm::Constant { format, .. })) => {
+        AlgebraicValue::Program(integer_c_value!(word))
+            if let Some((format, _)) = word.written_literal_bits() =>
+        {
             field.value_type() == AlgebraicValueType::Program(format.program_type())
         }
         _ => false,
@@ -1347,15 +1357,24 @@ fn collect_machine_affine_atoms(
                 atom_key,
             );
         }
-        (int32_constant!(value), false) => {
+        (literal_word, false)
+            if let Some((crate::kernel::MachineIntegerType::Int32, value)) =
+                &literal_word.written_literal_bits() =>
+        {
             *constant =
                 constant.wrapping_add(coefficient.wrapping_mul(u64::from(constant_u32(*value))));
         }
-        (int64_constant!(value), true) => {
+        (literal_word, true)
+            if let Some((crate::kernel::MachineIntegerType::Int64, value)) =
+                &literal_word.written_literal_bits() =>
+        {
             *constant =
                 constant.wrapping_add(coefficient.wrapping_mul(constant_i64(*value) as u64));
         }
-        (uint64_constant!(value), true) => {
+        (literal_word, true)
+            if let Some((crate::kernel::MachineIntegerType::UInt64, value)) =
+                &literal_word.written_literal_bits() =>
+        {
             *constant = constant.wrapping_add(coefficient.wrapping_mul(constant_u64(*value)));
         }
         (atom, _) => {

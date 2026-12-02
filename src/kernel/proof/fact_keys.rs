@@ -21,10 +21,7 @@ use crate::kernel::{
 use crate::kernel::{CompareRelation, FloatCondition, Pointer};
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{OffsetTree, OffsetView};
-use crate::kernel::{
-    bits32_constant, constant_i64, constant_u32, constant_u64, int64_constant, native_constant,
-    uint64_constant,
-};
+use crate::kernel::{constant_i64, constant_u32, constant_u64};
 use num_bigint::BigInt;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -2740,14 +2737,36 @@ fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
             )?),
         ),
 
-        native_constant!(_, _) => {
+        literal_word
+            if let Some((
+                crate::kernel::MachineIntegerType::Int8
+                | crate::kernel::MachineIntegerType::UInt8
+                | crate::kernel::MachineIntegerType::Int16
+                | crate::kernel::MachineIntegerType::UInt16
+                | crate::kernel::MachineIntegerType::Int128
+                | crate::kernel::MachineIntegerType::UInt128,
+                _,
+            )) = literal_word.written_literal_bits() =>
+        {
             AlphaBitvectorKey::MachineIntegerConstant(term.as_machine_constant()?)
         }
 
         // A `uint32` constant is its word's `Constant` (rule K1).
-        bits32_constant!(value) => AlphaBitvectorKey::Constant(constant_u32(*value)),
-        int64_constant!(value) => AlphaBitvectorKey::Int64Constant(constant_i64(*value)),
-        uint64_constant!(value) => AlphaBitvectorKey::UInt64Constant(constant_u64(*value)),
+        literal_word if let Some(value) = &literal_word.written_word32_bits() => {
+            AlphaBitvectorKey::Constant(constant_u32(*value))
+        }
+        literal_word
+            if let Some((crate::kernel::MachineIntegerType::Int64, value)) =
+                &literal_word.written_literal_bits() =>
+        {
+            AlphaBitvectorKey::Int64Constant(constant_i64(*value))
+        }
+        literal_word
+            if let Some((crate::kernel::MachineIntegerType::UInt64, value)) =
+                &literal_word.written_literal_bits() =>
+        {
+            AlphaBitvectorKey::UInt64Constant(constant_u64(*value))
+        }
         OldMachineTerm::Variable(variable) => {
             if let Some(ordinal) = bindings.bitvector.get(variable) {
                 AlphaBitvectorKey::Variable(AlphaVariableKey::Bound(*ordinal))

@@ -3,7 +3,7 @@ use crate::kernel::assumptions::PointerDomain;
 use super::*;
 use crate::kernel::MachineCastSpelling;
 use crate::kernel::binary_node;
-use crate::kernel::{constant_u32, int32_constant};
+use crate::kernel::constant_u32;
 
 #[test]
 fn logical_and_of_two_call_carriers_retains_both_operands() {
@@ -3972,7 +3972,12 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
         let mut obligations = Vec::new();
         // C's conversion is the low byte, read as signed, owing nothing.
         let word = match &input {
-            ProgramValue::Int32(int32_constant!(word)) => constant_u32(*word),
+            ProgramValue::Int32(literal_word)
+                if let Some((crate::kernel::MachineIntegerType::Int32, word)) =
+                    &literal_word.written_literal_bits() =>
+            {
+                constant_u32(*word)
+            }
             narrow @ (ProgramValue::Int16(_) | ProgramValue::UInt8(_)) => {
                 MachineIntegerType::from_program_type(narrow.program_type())
                     .and_then(|ty| ty.constant_from_value(narrow))

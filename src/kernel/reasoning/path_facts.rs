@@ -1,9 +1,7 @@
 use super::*;
 use crate::kernel::CompareRelation;
 use crate::kernel::binary_term;
-use crate::kernel::{
-    bits32_constant, constant_i64, constant_u32, constant_u64, int64_constant, uint64_constant,
-};
+use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
 /// Whether a memory fact about `base` established in `range_memory` still
 /// describes an available region in `current_memory`: the block must be
@@ -480,9 +478,21 @@ pub(in crate::kernel) fn program_values_definitely_distinct(
 ) -> bool {
     fn constant(bits: &OldMachineTerm) -> Option<u64> {
         match bits {
-            bits32_constant!(value) => Some(u64::from(constant_u32(*value))),
-            int64_constant!(value) => Some(constant_i64(*value) as u64),
-            uint64_constant!(value) => Some(constant_u64(*value)),
+            literal_word if let Some(value) = &literal_word.written_word32_bits() => {
+                Some(u64::from(constant_u32(*value)))
+            }
+            literal_word
+                if let Some((crate::kernel::MachineIntegerType::Int64, value)) =
+                    &literal_word.written_literal_bits() =>
+            {
+                Some(constant_i64(*value) as u64)
+            }
+            literal_word
+                if let Some((crate::kernel::MachineIntegerType::UInt64, value)) =
+                    &literal_word.written_literal_bits() =>
+            {
+                Some(constant_u64(*value))
+            }
             _ => None,
         }
     }
@@ -542,7 +552,8 @@ pub(in crate::kernel) fn shared_element_index_from_offset(
     if element_width == 0 {
         return None;
     }
-    let constant = |n: u32| S::intern(T::Int32, OldMachineTerm::constant(n));
+    let constant =
+        |n: u32| S::from_shared(T::Int32, KernelTerm::int32_literal(n)).expect("word index");
     let root = |v: &S| KernelTerm::retained_machine_operand(T::Int32, v.operand_view());
     match offset.view() {
         OffsetView::Add(a, b) => {
@@ -1057,8 +1068,9 @@ pub(in crate::kernel) fn element_count_from_bytes(
         binary_term!(Int32, Multiply, left, right) if left.as_ref() == &element_width => {
             Some(right.as_ref().clone())
         }
-        bits32_constant!(bytes)
-            if constant_u32(*bytes).is_multiple_of(element_width.as_const()?) =>
+        literal_word
+            if let Some(bytes) = &literal_word.written_word32_bits()
+                && constant_u32(*bytes).is_multiple_of(element_width.as_const()?) =>
         {
             Some(OldMachineTerm::constant(
                 constant_u32(*bytes) / element_width.as_const()?,

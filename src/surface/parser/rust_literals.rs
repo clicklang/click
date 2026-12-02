@@ -1,9 +1,7 @@
 //! Integer literal spellings for Rust sidecars. Suffixes fix a native type;
 //! unsuffixed magnitudes remain specification integers for contextual typing.
 use super::*;
-use crate::kernel::{
-    bits32_constant, constant_i64, constant_u32, constant_u64, int64_constant, uint64_constant,
-};
+use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum IntegerSuffix {
@@ -269,36 +267,53 @@ impl IntegerLiteral {
             _ => value,
         };
         Ok(match value {
-            ProgramValue::Int32(bits32_constant!(bits)) => {
+            ProgramValue::Int32(literal_word)
+                if let Some(bits) = literal_word.written_word32_bits() =>
+            {
                 CExpression::Int32Literal(constant_u32(bits))
             }
-            ProgramValue::UInt8(bits32_constant!(bits)) => {
+            ProgramValue::UInt8(literal_word)
+                if let Some(bits) = literal_word.written_word32_bits() =>
+            {
                 CExpression::UInt8Literal(constant_u32(bits) as u8)
             }
-            ProgramValue::UInt32(bits32_constant!(bits)) => {
+            ProgramValue::UInt32(literal_word)
+                if let Some(bits) = literal_word.written_word32_bits() =>
+            {
                 CExpression::UInt32Literal(constant_u32(bits))
             }
-            ProgramValue::Int64(int64_constant!(value)) => {
+            ProgramValue::Int64(literal_word)
+                if let Some((crate::kernel::MachineIntegerType::Int64, value)) =
+                    literal_word.written_literal_bits() =>
+            {
                 CExpression::Int64Literal(constant_i64(value))
             }
-            ProgramValue::UInt64(uint64_constant!(value)) => {
+            ProgramValue::UInt64(literal_word)
+                if let Some((crate::kernel::MachineIntegerType::UInt64, value)) =
+                    literal_word.written_literal_bits() =>
+            {
                 CExpression::UInt64Literal(constant_u64(value))
             }
-            ProgramValue::Int8(bits32_constant!(bits))
-            | ProgramValue::Int16(bits32_constant!(bits))
-            | ProgramValue::UInt16(bits32_constant!(bits)) => CExpression::Cast {
-                interface_type: match value {
-                    ProgramValue::Int8(_) => InterfaceType::Int8,
-                    ProgramValue::Int16(_) => InterfaceType::Int16,
-                    _ => InterfaceType::UInt16,
-                },
-                expression: Box::new(CExpression::Int32Literal(constant_u32(bits))),
-                struct_name: None,
-                struct_size: None,
-                pointee_volatile: false,
-                pointee_constant: false,
-                explicit_qualification: false,
-            },
+            ProgramValue::Int8(ref word)
+            | ProgramValue::Int16(ref word)
+            | ProgramValue::UInt16(ref word)
+                if let Some(bits) =
+                    crate::kernel::MachineOperandView::from(word).written_word32() =>
+            {
+                CExpression::Cast {
+                    interface_type: match value {
+                        ProgramValue::Int8(_) => InterfaceType::Int8,
+                        ProgramValue::Int16(_) => InterfaceType::Int16,
+                        _ => InterfaceType::UInt16,
+                    },
+                    expression: Box::new(CExpression::Int32Literal(bits)),
+                    struct_name: None,
+                    struct_size: None,
+                    pointee_volatile: false,
+                    pointee_constant: false,
+                    explicit_qualification: false,
+                }
+            }
             _ => unreachable!("literal constants"),
         })
     }

@@ -18,7 +18,6 @@ use crate::kernel::unary_node;
 use crate::kernel::unary_term;
 use crate::kernel::{MachineBinaryOp, MachineIntegerType, ProgramPoint};
 use crate::kernel::{OffsetTree, OffsetView};
-use crate::kernel::{bits32_constant, constant_i64, constant_u64, int64_constant, uint64_constant};
 use crate::persistent::{PersistentMap, PersistentSet};
 use std::sync::Arc;
 
@@ -525,6 +524,8 @@ pub(super) struct TermClasses {
     // Derived residue operations use shallow graph IDs. Repeated cancellation
     // of shared prefixes reuses this cache; a restriction starts a new graph.
     modular_word_operations: PersistentMap<(MachineBinaryOp, u64, u64), u64>,
+    // Only the 8- and 16-bit masks and sign bits used by narrow casts.
+    narrow_cast_constants: PersistentMap<u32, u64>,
     // Exact shared operands retain their handles. Class IDs are stable even
     // after union; callers use root(), and persistent clones isolate branches.
     shared_machine_classes:
@@ -1780,8 +1781,15 @@ impl TermClasses {
                 None
             }
             Node::MachineNarrow(atom) => {
-                if let Some(crate::kernel::native_constant!(_, bits)) =
-                    atom.operand_view().literal()
+                if let Some((
+                    crate::kernel::MachineIntegerType::Int8
+                    | crate::kernel::MachineIntegerType::UInt8
+                    | crate::kernel::MachineIntegerType::Int16
+                    | crate::kernel::MachineIntegerType::UInt16
+                    | crate::kernel::MachineIntegerType::Int128
+                    | crate::kernel::MachineIntegerType::UInt128,
+                    bits,
+                )) = atom.operand_view().written_literal_bits()
                 {
                     self.narrow_constants.insert(id, bits as u32);
                 }
@@ -1791,9 +1799,10 @@ impl TermClasses {
                 if let Some(handle) = value.operand_view().thread_handle() {
                     self.thread_handles.insert(id, Some(handle));
                 }
-                let literal = match value.operand_view().literal() {
-                    Some(uint64_constant!(value)) => Some(constant_u64(value)),
-                    Some(int64_constant!(value)) => Some(constant_i64(value) as u64),
+                let literal = match value.operand_view().written_literal_bits() {
+                    Some((MachineIntegerType::Int64 | MachineIntegerType::UInt64, bits)) => {
+                        Some(bits as u64)
+                    }
                     _ => None,
                 };
                 if let Some(value) = literal {
@@ -2281,7 +2290,7 @@ impl TermClasses {
         // opaque endpoint before registering that explicit expression.
         for atom in [&left, &right] {
             if let Node::Int32(value) = atom
-                && !matches!(value.operand_view().literal(), Some(bits32_constant!(_)))
+                && value.operand_view().written_word32().is_none()
                 && !self.nodes.contains_key(atom)
             {
                 return Some(false);

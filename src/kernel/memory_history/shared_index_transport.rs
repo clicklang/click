@@ -27,6 +27,11 @@ pub(super) fn normalize_exact_index(
     value: &SharedMachineIntegerTerm,
     assumptions: &PureFactContext,
 ) -> Option<SharedMachineIntegerTerm> {
+    // A written leaf contains no memory load. In particular, a declared
+    // variable stays that variable even if it also names a registered load.
+    if value.operand_view().written_leaf().is_some() {
+        return Some(value.clone());
+    }
     map_index(
         value,
         |leaf| Some(normalize_exact_memory_loads_in_bitvector(leaf, assumptions)),
@@ -251,7 +256,12 @@ pub(in crate::kernel) fn transported_scaled_index(
                 if let (Some(index), Some(stride)) = (
                     widened(index),
                     stride.literal().and_then(|v| match v {
-                        int64_constant!(v) => Some(crate::kernel::constant_i64(v)),
+                        literal_word
+                            if let Some((crate::kernel::MachineIntegerType::Int64, v)) =
+                                literal_word.written_literal_bits() =>
+                        {
+                            Some(crate::kernel::constant_i64(v))
+                        }
                         _ => None,
                     }),
                 ) && let Ok(stride) = u32::try_from(stride)
