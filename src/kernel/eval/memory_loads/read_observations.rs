@@ -279,7 +279,12 @@ pub(super) fn origin_for_cell(
     STATE.with(|state| {
         let state = state.borrow();
         let record = state.records.get(&id)?;
-        (record.epoch == epoch).then(|| record.origin.shared_memory().clone())
+        // An entry read can first be named from a materialized entry
+        // view. Both views are at the same point, and the setup edges in
+        // the arena add no execution history for framing.
+        let same_entry =
+            point.is_entry_read() && point.memory_point_id() == record.origin.memory_point_id();
+        (record.epoch == epoch && !same_entry).then(|| record.origin.shared_memory().clone())
     })
 }
 
