@@ -82,23 +82,7 @@ const QUARANTINED: &[(&str, &str)] = &[
         "point-named reads: proof needs an explicit step the memory walk supplied",
     ),
     (
-        "loop_break_exit_contract_call_different_store_first_rejected.md",
-        "point-named reads: break exits through a contract call no longer join",
-    ),
-    (
-        "loop_break_exit_contract_call_different_store_rejected.md",
-        "point-named reads: break exits through a contract call no longer join",
-    ),
-    (
-        "loop_break_exit_contract_call_joins_a_direct_store.md",
-        "point-named reads: break exits through a contract call no longer join",
-    ),
-    (
         "loop_break_exit_contract_call_joins_another_call.md",
-        "point-named reads: break exits through a contract call no longer join",
-    ),
-    (
-        "loop_break_exit_contract_call_store_first_joins.md",
         "point-named reads: break exits through a contract call no longer join",
     ),
     (
