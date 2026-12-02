@@ -335,7 +335,8 @@ have their own goals.
 
 `finish()` is supported for direct C branch arms at their boundary,
 direct arms of function-proof `if`, `cases`, and `outcomes`, and
-logical arms in proposition proofs without an explicit interface.
+logical arms in proposition proofs. A proposition interface applies to
+continuing arms when a sibling finishes the enclosing proposition.
 An execution `match` can mix finishing arms with one continuing
 constructor. A direct `if` or `cases` arm in `maintain` can finish
 the iteration. Routing through other nested scopes and joining several

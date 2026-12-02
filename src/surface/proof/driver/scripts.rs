@@ -228,6 +228,39 @@ impl<'a> ProofScope<'a> {
     }
 }
 
+struct PropositionArmInterface<'a> {
+    assertions: &'a [ProofAssertion],
+    goal: SyntaxProposition,
+}
+
+impl<'a> PropositionArmInterface<'a> {
+    fn new(proof: &Proof<'_>, assertions: &'a [ProofAssertion]) -> Result<Self, ClickError> {
+        let mut facts = assertions.iter().map(|assertion| match assertion {
+            ProofAssertion::Fact(fact) => Ok(fact.clone()),
+            ProofAssertion::Resource(_) => Err(proof
+                .step_error("a proposition proof's `ensuring` interface can only contain facts")),
+        });
+        let goal = facts
+            .try_fold(None, |left, right| {
+                let right = right?;
+                Ok::<_, ClickError>(Some(match left {
+                    None => right,
+                    Some(left) => SyntaxProposition::And(Box::new(left), Box::new(right)),
+                }))
+            })?
+            .unwrap_or_else(|| crate::surface::bool_truth(crate::surface::bool_literal(true)));
+        Ok(Self { assertions, goal })
+    }
+
+    fn at_join(proof: &Proof<'_>, assertions: &'a [ProofAssertion]) -> Result<Self, ClickError> {
+        let interface = Self::new(proof, assertions)?;
+        // The assertion can mention only the names at the join. A payload
+        // name from one constructor must not be resolved inside that arm.
+        proof.lower_proposition_spelling(&interface.goal)?;
+        Ok(interface)
+    }
+}
+
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     /// Check a logical join by proving its interface in the constructor or
     /// proposition arms, then publish just the facts shared by those arms.
@@ -237,21 +270,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         assertions: &[ProofAssertion],
         implicit_tail: bool,
     ) -> Result<Proof<'a>, ClickError> {
-        let mut facts = assertions.iter().map(|assertion| match assertion {
-            ProofAssertion::Fact(fact) => Ok(fact.clone()),
-            ProofAssertion::Resource(_) => Err(self
-                .proof
-                .step_error("a proposition proof's `ensuring` interface can only contain facts")),
-        });
-        let proposition = facts
-            .try_fold(None, |left, right| {
-                let right = right?;
-                Ok::<_, ClickError>(Some(match left {
-                    None => right,
-                    Some(left) => SyntaxProposition::And(Box::new(left), Box::new(right)),
-                }))
-            })?
-            .unwrap_or_else(|| crate::surface::bool_truth(crate::surface::bool_literal(true)));
+        let proposition = PropositionArmInterface::new(self.proof, assertions)?.goal;
         let have = ProofHave {
             proposition,
             proof: SourceProof::Script(vec![split]),
@@ -420,14 +439,27 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         body: &[ProofTactic],
         sites: &[ProofStepSite],
         implicit_tail: bool,
+        interface: Option<&PropositionArmInterface<'_>>,
     ) -> Result<Proof<'a>, ClickError> {
         let position = script_finish_position(body);
+        if let Some(interface) = interface
+            && position.is_none()
+        {
+            return self.run_proposition_interface_arm(body, sites, implicit_tail, interface);
+        }
         if body.is_empty() {
             return Ok(self.proof.clone());
         }
         let tactics = script_arm_with_continuation(body, &[]);
         let mut awaiting_join = None;
-        let done = self.run_linear_script(
+        let finishing;
+        let proof = if interface.is_some() {
+            finishing = self.proof.retain_proposition_arm_finish();
+            &finishing
+        } else {
+            self.proof
+        };
+        let done = proof.driver().run_linear_script(
             &tactics,
             sites,
             &mut None,
@@ -450,11 +482,52 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             .step_error("proposition arm did not complete its proof"))
     }
 
+    fn run_proposition_interface_arm(
+        &self,
+        tactics: &[ProofTactic],
+        sites: &[ProofStepSite],
+        implicit_tail: bool,
+        interface: &PropositionArmInterface<'_>,
+    ) -> Result<Proof<'a>, ClickError> {
+        let scope = self.open_have(interface.goal.clone())?;
+        let mut body = tactics.to_vec();
+        body.push(ProofTactic::Close);
+        let mut locations = sites.to_vec();
+        locations.push(
+            sites
+                .last()
+                .cloned()
+                .unwrap_or_else(|| self.proof.site().clone()),
+        );
+        let mut end = scope.body().clone();
+        let completed = scope
+            .body()
+            .driver()
+            .run_linear_script(
+                &body,
+                &locations,
+                &mut None,
+                None,
+                implicit_tail,
+                false,
+                None,
+                Some(&mut end),
+            )?
+            .ok_or_else(|| {
+                self.proof
+                    .step_error("joining arm did not establish its interface")
+            })?;
+        let mut common = ReturnJoinFacts::default();
+        common.include(scope.body(), &end)?;
+        scope.join_proposition_interface_arm(completed, common.into_common().collect())
+    }
+
     fn run_joining_proposition_cases(
         &self,
         arms: &[ProofCaseArm],
         site: &ProofStepSite,
         implicit_tail: bool,
+        interface: Option<&PropositionArmInterface<'_>>,
     ) -> Result<Proof<'a>, ClickError> {
         let (last, leading) = arms
             .split_last()
@@ -481,14 +554,17 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 .collect::<Vec<_>>();
             proof
                 .driver()
-                .run_proposition_arm(body, &locations, implicit_tail)
+                .run_proposition_arm(body, &locations, implicit_tail, interface)
         };
         let left = split_proof.focus_branch(ids[0])?;
         let left = match leading {
             [first] => run_leaf(left, 0, first)?,
-            _ => left
-                .driver()
-                .run_joining_proposition_cases(leading, site, implicit_tail)?,
+            _ => left.driver().run_joining_proposition_cases(
+                leading,
+                site,
+                implicit_tail,
+                interface,
+            )?,
         };
         let right = left
             .focus_branch(ids[1])?
@@ -509,7 +585,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             shared.into_common(),
             |left, right| ProofStep::Cases {
                 disjunction,
-                ensuring: None,
+                ensuring: interface.map(|interface| interface.assertions.to_vec()),
                 left_proof: Box::new(left),
                 right_proof: Box::new(right),
             },
@@ -701,6 +777,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         source: &ProofMatch,
         site: &ProofStepSite,
         implicit_tail: bool,
+        interface: Option<&PropositionArmInterface<'_>>,
     ) -> Result<Proof<'a>, ClickError> {
         let branches = plan
             .joining_arms()
@@ -721,9 +798,12 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 .filter(|slot| Some(*slot) != finish)
                 .map(|slot| site.in_arm(index, "case", slot))
                 .collect::<Vec<_>>();
-            entered = arm
-                .driver()
-                .run_proposition_arm(&pattern.tactics, &sites, implicit_tail)?;
+            entered = arm.driver().run_proposition_arm(
+                &pattern.tactics,
+                &sites,
+                implicit_tail,
+                interface,
+            )?;
             certificates.push(entered.certificate_since(&arm_marker)?);
             if let Some(trace) = &mut trace {
                 let equation = equation
@@ -1169,7 +1249,16 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     proof = selected.join()?;
                 }
                 ProofTactic::If(proof_if) => {
-                    if pure_source && common.is_none() && proof_if.ensuring.is_none() {
+                    let finishes = [&proof_if.then_tactics, &proof_if.else_tactics]
+                        .iter()
+                        .any(|body| script_finish_position(body).is_some());
+                    if pure_source && common.is_none() && (proof_if.ensuring.is_none() || finishes)
+                    {
+                        let interface = proof_if
+                            .ensuring
+                            .as_deref()
+                            .map(|assertions| PropositionArmInterface::at_join(&proof, assertions))
+                            .transpose()?;
                         let (split_proof, split, ids) =
                             proof.split_focused_if(proof_if.condition.clone())?;
                         let marker = split_proof.checkpoint();
@@ -1192,7 +1281,12 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                                 .focus_branch(ids[arm])?
                                 .restore_branch_local_scope_from(&split_proof)
                                 .driver()
-                                .run_proposition_arm(body, &locations, implicit_tail)?;
+                                .run_proposition_arm(
+                                    body,
+                                    &locations,
+                                    implicit_tail,
+                                    interface.as_ref(),
+                                )?;
                             if !entered.focused_discharged() {
                                 common_facts.include_with_case(
                                     &proof,
@@ -1210,7 +1304,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                                 common_facts.into_common(),
                                 |left, right| ProofStep::If {
                                     condition: proof_if.condition.clone(),
-                                    ensuring: None,
+                                    ensuring: proof_if.ensuring.clone(),
                                     then_proof: Box::new(left),
                                     else_proof: Box::new(right),
                                 },
@@ -1370,9 +1464,23 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         return Err(proof
                             .step_error("a structural induction match does not take `ensuring`"));
                     }
-                    let joining = pure_source && common.is_none() && source.ensuring.is_none();
+                    let finishes = source
+                        .arms
+                        .iter()
+                        .any(|arm| script_finish_position(&arm.tactics).is_some());
+                    let joining =
+                        pure_source && common.is_none() && (source.ensuring.is_none() || finishes);
                     if joining {
-                        let (prepared, plan) = proof.prepare_pure_match(source, true)?;
+                        let interface = source
+                            .ensuring
+                            .as_deref()
+                            .map(|assertions| PropositionArmInterface::at_join(&proof, assertions))
+                            .transpose()?;
+                        let mut plain = source.clone();
+                        if interface.is_some() {
+                            Arc::make_mut(&mut plain).ensuring = None;
+                        }
+                        let (prepared, plan) = proof.prepare_pure_match(&plain, true)?;
                         proof = prepared
                             .driver()
                             .run_joining_pure_match(
@@ -1381,6 +1489,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                                 source,
                                 &sites[index],
                                 implicit_tail,
+                                interface.as_ref(),
                             )?
                             .at_site(&sites[index]);
                         if let Some(capture) = nested_capture {
@@ -1464,13 +1573,26 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     return finish(proof, unfinished);
                 }
                 ProofTactic::Cases(proof_cases) => {
-                    if pure_source && common.is_none() && proof_cases.ensuring.is_none() {
+                    let finishes = proof_cases
+                        .arms()
+                        .iter()
+                        .any(|arm| script_finish_position(arm.tactics()).is_some());
+                    if pure_source
+                        && common.is_none()
+                        && (proof_cases.ensuring.is_none() || finishes)
+                    {
+                        let interface = proof_cases
+                            .ensuring
+                            .as_deref()
+                            .map(|assertions| PropositionArmInterface::at_join(&proof, assertions))
+                            .transpose()?;
                         proof = proof
                             .driver()
                             .run_joining_proposition_cases(
                                 proof_cases.arms(),
                                 &sites[index],
                                 implicit_tail,
+                                interface.as_ref(),
                             )?
                             .at_site(&sites[index]);
                         if let Some(capture) = nested_capture {

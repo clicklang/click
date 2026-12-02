@@ -45,6 +45,7 @@ run_addressed_linear_script
 run_linear_script
 run_return_arm
 run_proposition_arm
+run_proposition_interface_arm
 run_joining_proposition_cases
 run_return_interface
 run_conjunct_proofs

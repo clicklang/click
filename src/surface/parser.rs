@@ -20506,10 +20506,7 @@ mod tactic_classification_tests {
                         form.id
                     ));
                 }
-            } else if !matches!(
-                class,
-                TacticClass::Smart(_) | TacticClass::Control(ControlTactic::Finish)
-            ) {
+            } else if !matches!(class, TacticClass::Smart(_)) {
                 failures.push(format!("{}: non-smart form has no certificate", form.id));
             }
         }

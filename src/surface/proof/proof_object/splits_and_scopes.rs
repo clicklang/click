@@ -928,6 +928,17 @@ impl<'a> Proof<'a> {
         })
     }
 
+    pub(in crate::surface::proof) fn retain_proposition_arm_finish(&self) -> Self {
+        Self {
+            node: ProofNode::step_child(
+                &self.node,
+                self.focused_branch_id(),
+                Arc::new(ProofStep::Finish),
+            ),
+            ..self.clone()
+        }
+    }
+
     pub(in crate::surface::proof) fn join_proposition_branch(
         &self,
         root: &Self,
