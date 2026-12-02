@@ -833,6 +833,14 @@ impl ScalarStorageKey {
         values.pop().expect("scalar key")
     }
     pub(in crate::kernel) fn shared(root: &KernelTerm) -> Self {
+        if root.ty() == &KernelType::Bool {
+            return match BooleanStorageKey::shared(root).0 {
+                BooleanKeyKind::Word(word) => word,
+                BooleanKeyKind::Cast(to, condition) => {
+                    Self::new(ScalarShape::BoolCast(to, condition))
+                }
+            };
+        }
         if let Some(producer) = root.written_machine_slot() {
             let ProgramStorageKey::Scalar(_, key) = producer.storage_key() else {
                 unreachable!("machine argument carrier");

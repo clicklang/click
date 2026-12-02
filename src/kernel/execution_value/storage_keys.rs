@@ -30,9 +30,9 @@ impl BooleanStorageKey {
     pub(super) fn shared(root: &KernelTerm) -> Self {
         if root.ty() == &KernelType::Program(ProgramType::Bool) {
             return match root.node() {
-                KernelTermNode::Variable(_) | KernelTermNode::ImportedScalar(_) => {
-                    root.scalar_storage_key().into_boolean()
-                }
+                KernelTermNode::Variable(_)
+                | KernelTermNode::ImportedScalar(_)
+                | KernelTermNode::Match(_) => root.scalar_storage_key().into_boolean(),
                 KernelTermNode::ObservedArgument(_) | KernelTermNode::CallArgument(_) => {
                     let Some(PureFunctionArgument::Value(ProgramValue::Bool(word))) =
                         root.written_argument()

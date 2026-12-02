@@ -334,6 +334,14 @@ mod tests {
                 PureFunctionArgument::Value(ProgramValue::Parameter(Box::new(algebraic.clone()))),
             ),
             (
+                AlgebraicValueType::Program(ProgramType::Float32),
+                PureFunctionArgument::Value(ProgramValue::Float32(OldMachineTerm::var(variable))),
+            ),
+            (
+                AlgebraicValueType::Program(ProgramType::Float64),
+                PureFunctionArgument::Value(ProgramValue::Float64(OldMachineTerm::var(variable))),
+            ),
+            (
                 AlgebraicValueType::Program(ProgramType::Int32),
                 PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(variable))),
             ),
@@ -371,7 +379,11 @@ mod tests {
                 _ => declaration.clone(),
             };
             let matched = KernelMatch::new(
-                body.ty().clone(),
+                if body.ty() == &KernelType::Bool {
+                    KernelType::Program(ProgramType::Bool)
+                } else {
+                    body.ty().clone()
+                },
                 scrutinee,
                 vec![(
                     KernelMatchArm {
@@ -391,11 +403,12 @@ mod tests {
                 &names,
             )
             .unwrap();
-            if let KernelType::Program(ty) = &matched.result_type
-                && let Some(format) = MachineIntegerType::from_program_type(*ty)
-            {
-                let value = format
-                    .value_from_term(matched.export_machine(&mut Default::default()).unwrap());
+            if let KernelType::Program(ty) = &matched.result_type {
+                let value = ProgramValue::from_bitvector_term(
+                    *ty,
+                    matched.export_machine(&mut Default::default()).unwrap(),
+                )
+                .unwrap();
                 let source = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(*ty)]);
                 let state = ExecutionState::new()
                     .with_local("payload", ProgramValue::Parameter(Box::new(source)));

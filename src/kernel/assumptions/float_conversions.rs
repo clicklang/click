@@ -181,7 +181,8 @@ pub(super) fn fingerprint(root: FloatOperandView<'_>, policy: OperandFingerprint
             children
         } else {
             3u8.hash(&mut hash);
-            let native = value.old_form().expect("float atom");
+            // The exact spelling also identifies scoped matches in both indexes.
+            let native = value.written_operand().expect("float fingerprint operand");
             match policy {
                 OperandFingerprintPolicy::MemoryBlind => {
                     hash_memory_blind_bitvector(native, &mut hash)

@@ -62,6 +62,86 @@ fn export_value(
     }
 }
 
+impl KernelTermImport {
+    /// Nested C bool matches can mix logical Bool arms and raw word arms.
+    /// Consume completed children once, preserving the carrier of each leaf.
+    pub(crate) fn boolean_word_match(&mut self, source: &OldMachineTerm) -> KernelTerm {
+        let mut pending = vec![(source, false)];
+        let mut values = Vec::new();
+        while let Some((word, finish)) = pending.pop() {
+            let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = word else {
+                values.push(
+                    self.argument(&PureFunctionArgument::Value(ProgramValue::Bool(
+                        word.clone(),
+                    ))),
+                );
+                continue;
+            };
+            if !finish {
+                pending.push((word, true));
+                pending.extend(arms.iter().rev().map(|arm| (&arm.body, false)));
+                continue;
+            }
+            let bodies = values.split_off(values.len() - arms.len());
+            let matched = KernelMatch::from_scalar_arm_bodies(
+                &mut Self::for_exact_field_inputs(),
+                ProgramType::Bool,
+                scrutinee,
+                arms,
+                bodies.into_iter(),
+            );
+            values.push(matched.into_term());
+        }
+        values.pop().expect("Boolean match")
+    }
+}
+
+impl KernelTerm {
+    /// Reading the truth of a C bool match observes its written arms at UInt8.
+    /// The scrutinee and declarations stay outside this change of carrier.
+    pub(in crate::kernel) fn boolean_match_truth(&self) -> Option<Self> {
+        if self.ty() != &KernelType::Program(ProgramType::Bool)
+            || !matches!(self.node(), KernelTermNode::Match(_))
+        {
+            return None;
+        }
+        let byte = MachineIntegerType::UInt8;
+        let word = self
+            .map_children_cached(
+                |_| None,
+                |term| match term.node() {
+                    KernelTermNode::Match(matched) => Some(&matched.arguments[1..]),
+                    _ => None,
+                },
+                |body| {
+                    let word = match body.node() {
+                        KernelTermNode::ImportedScalar(input) => input.value(),
+                        _ => {
+                            let Some(ProgramValue::Bool(word)) = body.boolean_value() else {
+                                return Err("expected Boolean arm");
+                            };
+                            return Ok(Self::retained_machine_operand(byte, (&word).into()));
+                        }
+                    };
+                    Ok(Self::retained_machine_operand(byte, word.into()))
+                },
+                |term, bodies| {
+                    let KernelTermNode::Match(matched) = term.node() else {
+                        unreachable!()
+                    };
+                    Ok(KernelMatch::new(
+                        KernelType::Program(byte.program_type()),
+                        matched.arguments[0].clone(),
+                        matched.arms.iter().cloned().zip(bodies).collect(),
+                    )?
+                    .into_term())
+                },
+            )
+            .ok()?;
+        Some(Self::nonzero_byte(word))
+    }
+}
+
 impl KernelMatchArm {
     pub(crate) fn import(
         import: &mut KernelTermImport,
@@ -166,7 +246,12 @@ impl KernelMatch {
         if !matches!(scrutinee.ty(), KernelType::Algebraic(_)) {
             return Err("match scrutinee is not algebraic");
         }
-        if arms.iter().any(|(_, body)| body.ty() != &result_type) {
+        // A C bool arm can carry either a raw program word or a logical Bool.
+        if arms.iter().any(|(_, body)| {
+            body.ty() != &result_type
+                && !(result_type == KernelType::Program(ProgramType::Bool)
+                    && body.ty() == &KernelType::Bool)
+        }) {
             return Err("match arm result type differs");
         }
         let mut arguments = Vec::with_capacity(arms.len() + 1);
@@ -239,16 +324,31 @@ impl KernelMatch {
         let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = value else {
             return None;
         };
+        let bodies = arms.iter().map(|arm| {
+            KernelTerm::retained_machine_operand(format, MachineOperandView::Old(&arm.body))
+        });
+        Some(Self::from_scalar_arm_bodies(
+            import,
+            format.program_type(),
+            scrutinee,
+            arms,
+            bodies,
+        ))
+    }
+
+    pub(super) fn from_scalar_arm_bodies(
+        import: &mut KernelTermImport,
+        ty: ProgramType,
+        scrutinee: &AlgebraicTerm,
+        arms: &[AlgebraicBitvectorMatchArm],
+        bodies: impl ExactSizeIterator<Item = KernelTerm>,
+    ) -> Self {
+        debug_assert_eq!(arms.len(), bodies.len());
         let scrutinee = import.algebraic(scrutinee);
         let arms = arms
             .iter()
-            .map(|arm| {
-                // Arithmetic carriers retain unsupported syntax as opaque
-                // leaves, just as they do outside a match arm.
-                let body = KernelTerm::retained_machine_operand(
-                    format,
-                    MachineOperandView::Old(&arm.body),
-                );
+            .zip(bodies)
+            .map(|(arm, body)| {
                 KernelMatchArm::import(
                     import,
                     &arm.variant,
@@ -258,10 +358,7 @@ impl KernelMatch {
                 )
             })
             .collect();
-        Some(
-            Self::new(KernelType::Program(format.program_type()), scrutinee, arms)
-                .expect("native machine match types"),
-        )
+        Self::new(KernelType::Program(ty), scrutinee, arms).expect("written scalar match types")
     }
     pub(crate) fn import_algebraic(
         import: &mut KernelTermImport,
@@ -333,20 +430,65 @@ impl KernelMatch {
         let KernelType::Program(ty) = self.result_type else {
             return Err("expected machine match");
         };
-        if MachineIntegerType::from_program_type(ty).is_none() {
-            return Err("expected machine integer match");
+        let export_body = match ty {
+            ProgramType::Bool | ProgramType::Float32 | ProgramType::Float64 => {
+                |body: &KernelTerm| match KernelTermExport::default().argument(body)? {
+                    PureFunctionArgument::Value(
+                        ProgramValue::Bool(word)
+                        | ProgramValue::Float32(word)
+                        | ProgramValue::Float64(word),
+                    ) => Ok(word),
+                    _ => Err("expected scalar match arm"),
+                }
+            }
+            ty if MachineIntegerType::from_program_type(ty).is_some() => KernelTermExport::machine,
+            _ => return Err("expected machine match"),
+        };
+        // A nested match contributes one completed word to its enclosing arm.
+        // Moving those words avoids cloning or recursing through boxed prefixes.
+        enum Task<'a> {
+            Match(&'a KernelMatch),
+            Body(&'a KernelTerm),
+            Finish(&'a KernelMatch),
         }
+        let mut pending = vec![Task::Match(self)];
+        let mut bodies = Vec::new();
+        while let Some(task) = pending.pop() {
+            match task {
+                Task::Match(matched) => {
+                    pending.push(Task::Finish(matched));
+                    pending.extend(matched.arguments[1..].iter().rev().map(Task::Body));
+                }
+                Task::Body(body) => match body.node() {
+                    KernelTermNode::Match(nested) => pending.push(Task::Match(nested)),
+                    _ => bodies.push(export_body(body)?),
+                },
+                Task::Finish(matched) => {
+                    let words = bodies.split_off(bodies.len() - matched.arms.len());
+                    bodies.push(matched.export_scalar_arms(export, words.into_iter())?);
+                }
+            }
+        }
+        bodies.pop().ok_or("missing match output")
+    }
+
+    pub(super) fn export_scalar_arms(
+        &self,
+        export: &mut KernelTermExport,
+        bodies: impl ExactSizeIterator<Item = OldMachineTerm>,
+    ) -> Result<OldMachineTerm, &'static str> {
+        debug_assert_eq!(self.arms.len(), bodies.len());
         Ok(OldMachineTerm::AlgebraicMatch {
             scrutinee: self.export_scrutinee(export)?,
             arms: self
                 .arms
                 .iter()
-                .zip(&self.arguments[1..])
+                .zip(bodies)
                 .map(|(arm, body)| {
                     Ok(AlgebraicBitvectorMatchArm {
                         variant: arm.variant.clone(),
                         bindings: arm.export_bindings(export)?,
-                        body: KernelTermExport::machine(body)?,
+                        body,
                         binding_names: arm.binding_names.clone(),
                     })
                 })

@@ -277,6 +277,115 @@ fn value_or_match(scrutinee: SpecAlgebraicExpression) -> SpecExpression {
     }
 }
 
+#[test]
+fn symbolic_scalar_matches_retain_float_and_boolean_arm_producers() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let variable = Variable(7031);
+    let bool_call = KernelTerm::checked_call(KernelType::Bool, "guard".into(), vec![]);
+    for bodies in [
+        [
+            ProgramValue::Float32(OldMachineTerm::uint32_constant(0x8000_0000)),
+            ProgramValue::Float32(OldMachineTerm::constant(0x7fc0_1234)),
+        ],
+        [
+            ProgramValue::Float64(OldMachineTerm::uint64_constant(1 << 63)),
+            ProgramValue::Float64(OldMachineTerm::uint64_constant(0x7ff8_0000_0000_1234)),
+        ],
+        [
+            ProgramValue::Bool(OldMachineTerm::var(variable)),
+            bool_call.boolean_value().unwrap(),
+        ],
+    ] {
+        let mut source = value_or_match(SpecAlgebraicExpression {
+            algebraic_type: maybe_type(),
+            node: SpecAlgebraicExpressionNode::Variable(Variable(7030)),
+        });
+        let SpecExpression::AlgebraicMatch { arms, .. } = &mut source else {
+            unreachable!()
+        };
+        for (arm, value) in arms.iter_mut().zip(&bodies) {
+            arm.body = SpecExpression::value(value.clone());
+        }
+        let exports = || {
+            (
+                KernelTermExport::algebraic_export_count(),
+                KernelTermExport::float_export_count(),
+                KernelTermExport::machine_export_count(),
+            )
+        };
+        let before = exports();
+        let paths = evaluate_spec_expression_paths_with_loop_entry_in(
+            &ExecutionState::new(),
+            &source,
+            None,
+            &PureFactContext::new(),
+            &mut SpecEvaluation::logical(&mut ExecutionBudget::new()),
+        )
+        .unwrap();
+        let [path] = paths.as_slice() else {
+            panic!("one symbolic match")
+        };
+        let root = path.value.shared().expect("retained result");
+        let KernelTermNode::Match(matched) = root.node() else {
+            panic!("typed match")
+        };
+        assert_eq!(
+            matched.result_type,
+            KernelType::Program(bodies[0].program_type())
+        );
+        assert_eq!(matched.arms[1].binding_names.get(0), Some("value"));
+        let key =
+            crate::kernel::execution_value::storage_keys::ProgramStorageKey::for_value(&path.value);
+        assert_eq!(exports(), before);
+
+        let truth = path.value.boolean();
+        if bodies[0].program_type() == ProgramType::Bool {
+            assert!(truth.is_some());
+            path.value.program_truth_claim().unwrap();
+            for other in [
+                SpecValue::from(ProgramValue::bool_constant(true)),
+                SpecValue::from(bool_call.clone()),
+            ] {
+                path.value
+                    .comparison_in(ComparisonOperator::Equal, &other, false)
+                    .unwrap()
+                    .expect("Bool equality");
+            }
+            assert_eq!(exports(), before);
+        }
+
+        let written = path.value.clone().into_native();
+        if let Some(truth) = truth {
+            assert!(
+                crate::kernel::BooleanOperandView::Shared(&truth).syntax_equal(
+                    crate::kernel::BooleanOperandView::Shared(
+                        &SpecValue::from(written.clone()).boolean().unwrap()
+                    )
+                )
+            );
+        }
+        assert_eq!(written.program_type(), bodies[0].program_type());
+        assert_eq!(
+            key,
+            crate::kernel::execution_value::storage_keys::ProgramStorageKey::native(&written)
+        );
+        let Some(OldMachineTerm::AlgebraicMatch { scrutinee, arms }) =
+            program_value_bitvector_input(&written)
+        else {
+            panic!("written scalar match")
+        };
+        assert_eq!(scrutinee.node, AlgebraicTermNode::Variable(Variable(7030)));
+        assert_eq!(arms[0].variant, "None");
+        assert_eq!(arms[1].variant, "Some");
+        for (arm, value) in arms.iter().zip(&bodies) {
+            assert_eq!(Some(&arm.body), program_value_bitvector_input(value));
+        }
+        if let Some(float) = path.value.float() {
+            assert!(float.syntax_equal(FloatOperandView::from_value(&written).unwrap()));
+        }
+    }
+}
+
 fn envelope_type(maybe_type: &AlgebraicType) -> AlgebraicType {
     let maybe_value_type = maybe_type.value_type();
     let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![

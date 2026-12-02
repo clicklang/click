@@ -871,6 +871,12 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
             KernelTermNode::ApplicationCount(count) => {
                 collect_argument_list_carriers(count.application.arguments(), variables);
             }
+            KernelTermNode::Match(matched)
+                if FloatOperandView::from_shared(term).is_some()
+                    && variables.pointer_terms.is_none() =>
+            {
+                retained_matches::collect_match_carriers(matched, variables)
+            }
             KernelTermNode::FloatLiteral { .. }
             | KernelTermNode::MachineLiteral(_)
             | KernelTermNode::ThreadHandle(_) => {}
@@ -904,7 +910,10 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
             }
             _ => {
                 if let Some(float) = FloatOperandView::from_shared(term) {
-                    collect_bitvector_carriers(float.old_form().expect("float atom"), variables);
+                    collect_bitvector_carriers(
+                        float.written_operand().expect("written float operand"),
+                        variables,
+                    );
                 } else if let Some(written) = term.retained_machine_input() {
                     collect_bitvector_carriers(written, variables);
                 } else {

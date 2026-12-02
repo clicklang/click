@@ -138,3 +138,35 @@ fn numeric_match_opaque_scrutinee_identity_keeps_exact_roots_and_shared_bodies()
         assert!(work <= 100 * size + 1000, "size={size}, work={work}");
     }
 }
+
+#[test]
+fn nested_boolean_and_float_match_outputs_move_completed_arms_once() {
+    for depth in [8, 32, 128] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut import = KernelTermImport::for_exact_field_inputs();
+        let source = import.algebraic(&KernelMatch::test_scrutinee(Vec::new()));
+        for leaf in [
+            ProgramValue::bool_constant(true),
+            ProgramValue::Float64(OldMachineTerm::uint64_constant(1 << 63)),
+        ] {
+            let ty = KernelType::Program(leaf.program_type());
+            let mut root = import.argument(&PureFunctionArgument::Value(leaf));
+            for _ in 0..depth {
+                let arm = KernelMatchArm {
+                    variant: "Arm".into(),
+                    bindings: Vec::new(),
+                    binding_names: Default::default(),
+                };
+                root = KernelMatch::new(ty.clone(), source.clone(), vec![(arm, root)])
+                    .unwrap()
+                    .into_term();
+            }
+            let (round_trip, work) = crate::instrumentation::measure_deterministic_work(|| {
+                let output = KernelTermExport::default().argument(&root).unwrap();
+                import.argument(&output)
+            });
+            assert_eq!(root, round_trip);
+            assert!(work <= 40 * depth + 32, "depth={depth}, work={work}");
+        }
+    }
+}

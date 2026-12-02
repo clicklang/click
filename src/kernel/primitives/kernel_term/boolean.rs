@@ -857,7 +857,7 @@ impl KernelTerm {
         )
     }
 
-    fn map_children_cached<T: Clone, E>(
+    pub(super) fn map_children_cached<T: Clone, E>(
         &self,
         mut cached: impl FnMut(&Self) -> Option<T>,
         children_of: impl Fn(&Self) -> Option<&[Self]>,
@@ -891,9 +891,7 @@ impl KernelTerm {
             let result = connective(term, children)?;
             rewritten.insert(term.id(), result);
         }
-        Ok(rewritten
-            .remove(&self.id())
-            .expect("rewritten Boolean root"))
+        Ok(rewritten.remove(&self.id()).expect("rewritten root"))
     }
 }
 

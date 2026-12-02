@@ -19,24 +19,25 @@ impl KernelTermImport {
         if let Some(value) = byte.constant_from_term(word) {
             return KernelTerm::boolean_literal(value.bits() != 0);
         }
+        KernelTerm::nonzero_byte(self.machine(byte, word))
+    }
+}
+
+impl KernelTerm {
+    pub(in crate::kernel) fn nonzero_byte(word: Self) -> Self {
+        let byte = MachineIntegerType::UInt8;
         let zero = KernelMachineLiteral::constant_term(MachineIntegerConstant::from_term_bits(
             byte.format(),
             0,
         ));
-        let equal = KernelTerm::boolean_comparison_raw(
-            byte,
-            CompareRelation::Equal,
-            [self.machine(byte, word), zero],
-        );
+        let equal = KernelTerm::boolean_comparison_raw(byte, CompareRelation::Equal, [word, zero]);
         KernelTerm::boolean_if_raw([
             equal,
             KernelTerm::boolean_literal(false),
             KernelTerm::boolean_literal(true),
         ])
     }
-}
 
-impl KernelTerm {
     pub(crate) fn boolean_literal(value: bool) -> Self {
         // These two closed roots contain no declaration or session data.
         static LITERALS: [OnceLock<KernelTerm>; 2] = [const { OnceLock::new() }; 2];
