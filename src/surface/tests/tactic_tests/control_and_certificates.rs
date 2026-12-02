@@ -1124,6 +1124,7 @@ fn tactic_certificate_rejects_a_bare_invariant_closure() {
 #[cfg_attr(feature = "fast-gate", ignore = "covered by control_batch_10")]
 fn step_certificate_rejects_a_loop_step_with_an_unplanned_phase() {
     let complete = CertificateStructuralClause {
+        source_occurrence: None,
         region: CodeRegion::Loop(0),
         label: None,
         decreases: None,

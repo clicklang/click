@@ -47,6 +47,126 @@ struct JoinFacts<'a> {
     return_interface: Option<&'a [ProofAssertion]>,
 }
 
+impl<'a> Proof<'a> {
+    /// The maintenance driver keeps the checked resource lease on its
+    /// own path until restoration, including C transfers.
+    pub(in crate::surface::proof) fn enter_maintenance_resource_scope(
+        &self,
+        resource: ResourceClause,
+    ) -> Result<Self, ClickError> {
+        let scope = self.begin_open(resource.clone(), usize::MAX)?;
+        let ProofScopeStructure::Open { restoration, .. } = scope.structure.as_ref() else {
+            unreachable!("with opens a resource scope");
+        };
+        let restoration = restoration.clone();
+        let mut opened = self.with_kernel_state(scope.body.state);
+        if !matches!(
+            restoration,
+            OpenResourceRestoration::Declared {
+                preserve_exposed_body: true
+            }
+        ) {
+            opened.node = ProofNode::step_child(
+                &self.node,
+                self.focused_branch_id(),
+                Arc::new(ProofStep::UnfoldResource(resource.clone())),
+            );
+        }
+        let (opened, ()) = opened.edit_execution_presentation(|presentation| {
+            presentation.maintenance_scope = Some(Arc::new(MaintenanceResourceScope {
+                resource,
+                restoration,
+                enclosing: presentation.maintenance_scope.clone(),
+            }));
+        })?;
+        Ok(opened)
+    }
+
+    pub(in crate::surface::proof) fn leave_maintenance_resource_scope(
+        &self,
+        expected: Option<&ResourceClause>,
+    ) -> Result<Self, ClickError> {
+        let scope = self
+            .execution()
+            .and_then(|execution| execution.presentation.maintenance_scope.clone())
+            .ok_or_else(|| self.step_error("maintenance resource restoration has no open scope"))?;
+        if expected.is_some_and(|resource| resource != &scope.resource) {
+            return Err(self.step_error("maintenance resource scopes must close in order"));
+        }
+        let restored = if self.is_at_function_exit() {
+            self.defer_post_execution_source_tactic(
+                0,
+                usize::MAX,
+                PostExecutionTactic::CloseOpen {
+                    resource: scope.resource.clone(),
+                    restoration: Some(scope.restoration.clone()),
+                    retain_deferred_body: false,
+                    emit_fold: true,
+                },
+                None,
+            )?
+        } else {
+            match &scope.restoration {
+                OpenResourceRestoration::Named(instance)
+                    if self.holds_open_instance(instance)? =>
+                {
+                    self.clone()
+                }
+                OpenResourceRestoration::Named(instance) => {
+                    self.apply_explicit_open_instance_fold(&scope.resource, instance)?
+                }
+                OpenResourceRestoration::Declared {
+                    preserve_exposed_body,
+                } => {
+                    let region = ProofScope {
+                        root: self.clone(),
+                        body: self.clone(),
+                        introduced_facts: Vec::new(),
+                        loop_entry_goal: None,
+                        structure: Box::new(ProofScopeStructure::Open {
+                            resource: scope.resource.clone(),
+                            source_index: usize::MAX,
+                            restoration: scope.restoration.clone(),
+                        }),
+                    };
+                    let checked = region.close_open_scope_from(
+                        self,
+                        &scope.resource,
+                        usize::MAX,
+                        &scope.restoration,
+                    )?;
+                    let mut restored = self.with_kernel_state(checked.state);
+                    if !preserve_exposed_body {
+                        restored.node = ProofNode::step_child(
+                            &self.node,
+                            self.focused_branch_id(),
+                            Arc::new(ProofStep::FoldResource(scope.resource.clone())),
+                        );
+                    }
+                    restored
+                }
+            }
+        };
+        Ok(restored
+            .edit_execution_presentation(|presentation| {
+                presentation.maintenance_scope = scope.enclosing.clone();
+            })?
+            .0)
+    }
+
+    pub(in crate::surface::proof) fn restore_maintenance_scopes(
+        mut self,
+    ) -> Result<Self, ClickError> {
+        while self
+            .execution()
+            .is_some_and(|execution| execution.presentation.maintenance_scope.is_some())
+        {
+            self = self.leave_maintenance_resource_scope(None)?;
+        }
+        Ok(self)
+    }
+}
+
 impl<'a> ProofScope<'a> {
     pub(in crate::surface::proof) fn is_complete(&self) -> bool {
         self.body.is_complete()
@@ -1015,6 +1135,7 @@ impl<'a> ProofScope<'a> {
                         resource: resource.clone(),
                         restoration: Some(restoration.clone()),
                         retain_deferred_body,
+                        emit_fold: false,
                     },
                     Some(body.state.locals().values.clone()),
                 );

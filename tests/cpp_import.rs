@@ -2608,6 +2608,45 @@ fn scalar_int32_profile_catches_a_modular_throw_with_a_typed_payload() {
         .map_err(|error| error.to_string())
     })
     .expect("the checked caught payload remains available on replay at function exit");
+    let finishing_source = sidecar_source.replacen(
+        "exceptional ensures exception == 7;",
+        "ensures should_throw == false; exceptional ensures exception == 7; exceptional ensures should_throw == true;",
+        1,
+    );
+    let finishing_project = click_project.with_entry_source(format!(
+        r#"{finishing_source} by {{
+            outcomes ensuring {{ fact should_throw == false; }} {{
+                returned => {{}}
+                threw(error) => {{
+                    finish();
+                    step_until(function.exit);
+                    have error == 7 by close();
+                    close();
+                }}
+            }}
+            have should_throw == false by close();
+            step_until(function.exit);
+            close();
+        }}"#,
+    ));
+    let expanded_finishing = expand_project_claim_source_by_label(
+        &finishing_project,
+        &ProgramInputs::program(&prepared),
+        "caller.contract",
+    )
+    .expect("expand a finishing caught outcome and its continuing sibling");
+    assert!(
+        expanded_finishing.contains("threw(error) =>"),
+        "{expanded_finishing}"
+    );
+    click::surface::without_proof_search_for_claim("caller.contract", || {
+        verify_program_prepared_project(
+            &finishing_project.with_entry_source(expanded_finishing),
+            &prepared,
+        )
+        .map_err(|error| error.to_string())
+    })
+    .expect("the finishing outcome skips the interface on checked replay");
     let expanded = expand_project_claim_source_by_label(
         &click_project,
         &ProgramInputs::program(&prepared),

@@ -571,11 +571,18 @@ impl ProofLocals {
     }
 }
 
+struct MaintenanceResourceScope {
+    resource: ResourceClause,
+    restoration: OpenResourceRestoration,
+    enclosing: Option<Arc<Self>>,
+}
+
 /// Execution data whose unchanged pieces can be shared by checked `Proof`
 /// successors. Pure facts live in `ProofState::facts`; this contains only the
 /// frontier state, certificate-construction metadata, and persistent branch evidence.
 #[derive(Clone)]
 pub(in crate::surface::proof) struct ExecutionProofPresentation {
+    maintenance_scope: Option<Arc<MaintenanceResourceScope>>,
     pub(in crate::surface::proof) loop_return_proofs: PersistentMap<usize, PlannedLoopReturns>,
     /// The immutable states recorded under program points or proof marks,
     /// which `at(selector, ...)` premises resolve against.
@@ -605,6 +612,7 @@ pub(in crate::surface::proof) struct ExecutionProofPresentation {
     pub(in crate::surface::proof) frontier_loop_clauses: FrontierLoopClauses,
     /// Outcome tactics deferred during execution, applied in order at
     /// finalization; joins carry each arm's suffix.
+    pub(in crate::surface::proof) finished_by_loop_guard: bool,
     pub(in crate::surface::proof) post_execution_tactics:
         PersistentSequence<DeferredPostExecutionTactic>,
     /// Value names introduced by tactics scheduled directly on this frontier.
@@ -805,6 +813,12 @@ impl ExecutionProofState {
             .outcome_evidence
             .get(path_index)
             .cloned()
+            .or_else(|| {
+                let proof = self.loop_return_proof(path_index)?;
+                let mut evidence = proof.otherwise.as_ref()?.evidence.clone();
+                evidence.loop_return = Some(proof.clone());
+                Some(evidence)
+            })
             .unwrap_or_else(|| OutcomeEvidence {
                 terminal_statement_case: None,
                 checked_leaf_facts: self.presentation.checked_leaf_facts.clone(),
@@ -876,12 +890,14 @@ impl ExecutionProofState {
             core,
             ExecutionProofPresentation {
                 loop_return_proofs: PersistentMap::default(),
+                maintenance_scope: None,
                 recorded_states,
                 surface_propositions,
                 resource_body_clauses: PersistentSequence::default(),
                 case_assumptions: PersistentSequence::default(),
                 path_branch_premises: PersistentSequence::default(),
                 frontier_loop_clauses: FrontierLoopClauses::default(),
+                finished_by_loop_guard: false,
                 post_execution_tactics: PersistentSequence::default(),
                 deferred_value_bindings: DeferredValueBindings::default(),
                 partitioned_post_execution_tactics: PersistentSequence::default(),
@@ -1354,7 +1370,7 @@ struct TerminalStatementCase {
 }
 
 #[derive(Clone)]
-struct OutcomeEvidence {
+pub(super) struct OutcomeEvidence {
     terminal_statement_case: Option<Arc<TerminalStatementCase>>,
     checked_leaf_facts: Option<Arc<CheckedLeafFacts>>,
     loop_return: Option<Arc<LoopReturnProof>>,

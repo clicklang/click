@@ -835,6 +835,7 @@ pub(super) fn scoped_loop_exit_facts(
     facts: &crate::kernel::ExecutionFacts,
     context: &PlanningExecutionContext,
     environment: &ExecutionProofEnvironment<'_>,
+    check_interface: bool,
 ) -> (Vec<bool>, Vec<Proposition>) {
     use crate::surface::proof::raise_lower_audit::{self, RoundTrip};
 
@@ -849,11 +850,15 @@ pub(super) fn scoped_loop_exit_facts(
         context,
         environment,
     );
-    let claims = environment
-        .function_block
-        .structural_clauses()
-        .for_loop(loop_index)
-        .map_or_else(Vec::new, loop_exit_claims);
+    let claims = if check_interface {
+        environment
+            .function_block
+            .structural_clauses()
+            .for_loop(loop_index)
+            .map_or_else(Vec::new, loop_exit_claims)
+    } else {
+        Vec::new()
+    };
     let addresses_in_scope = |proposition: &Proposition| {
         !crate::kernel::proof::term_rewrite::proposition_pointer_terms(proposition)
             .iter()
@@ -1571,6 +1576,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     let mut leaves = Vec::new();
     let mut refuted_case_paths = Vec::new();
     let mut unfinished = Vec::new();
+    expand_finishing_maintenance_scopes(&mut program);
     with_preservation_continuation_record(|| {
         advance_preservation_region(
             root,
@@ -1648,7 +1654,9 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     let deferred_frontier = unfinished
         .first()
         .map(|path| path.report(&claim_label, &leaves));
+    let mut selected_guards = BTreeMap::new();
     for (leaf_index, leaf) in leaves.into_iter().enumerate() {
+        let leaf = leaf.restore_maintenance_scopes()?;
         leaf.record_nested_accepted_trace(&claim_label, leaf_index);
         let context_execution = leaf.execution_view()?.execution.clone();
         for rule in context_execution.core.frontier_loop_rules.iter() {
@@ -1664,7 +1672,15 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             .presentation
             .case_assumptions
             .iter()
-            .map(ProofCaseChoice::from)
+            .map(|case| {
+                if let Some(index) = case.loop_guard
+                    && let Some(site) = proof_site_for_driver.as_ref()
+                    && capture_selects_source(expansion_capture.as_deref(), site, case.tactic_index)
+                {
+                    selected_guards.insert(case.tactic_index, index);
+                }
+                ProofCaseChoice::from(case)
+            })
             .collect::<Vec<_>>();
         let source_tactics = leaf.path_certificate()?.to_proof_tactics();
         // Automatically planned splits already give each path its own
@@ -1920,7 +1936,9 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
                     });
                 }
                 return_proofs.push(Arc::new(LoopReturnProof {
+                    otherwise: None,
                     loop_index,
+                    source_occurrence: Some(environment.frontier_loop_source.loop_source_index),
                     owners: {
                         let mut owners = PersistentSequence::default();
                         owners.push((
@@ -2109,6 +2127,18 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         return Err(frontier);
     }
     let certificate = merge_phase_path_aligned_certificates(&claim_label, certificate_paths)?;
+    if let Some(site) = proof_site_for_driver.as_ref() {
+        for (source, index) in selected_guards {
+            let step = checked_loop_step(certificate.steps(), index, Some(source))
+                .ok_or_else(|| ClickError::new("selected nested guard expansion lost its loop"))?;
+            record_proof_site_tactic_expansion(
+                expansion_capture.as_deref_mut(),
+                site,
+                source,
+                &[step.to_proof_tactic()],
+            );
+        }
+    }
     if capture_shared_closer {
         let capture = expansion_capture.expect("selected shared closer");
         let selected = preserve_source_index + source_tactic_count(&tactics[..tactics.len() - 1]);

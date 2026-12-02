@@ -609,7 +609,7 @@ impl StoredMemoryValue {
         };
         Self(std::sync::Arc::new(StoredMemoryData {
             word_output: Default::default(),
-            value: StoredProgramPayload::memory(value),
+            value: StoredProgramPayload::new(value),
             key: Default::default(),
             observed,
         }))
@@ -1543,14 +1543,14 @@ pub(crate) struct WrittenLeafBinary {
 }
 
 #[derive(Clone, Debug)]
-enum WrittenOperandLeaf {
+pub(crate) enum WrittenOperandLeaf {
     Variable(super::RetainedMachineVariable),
     Literal(SharedMachineLeaf),
     Shared(SharedMachineLeaf),
 }
 
 impl WrittenOperandLeaf {
-    fn from_word(word: &OldMachineTerm) -> Option<Self> {
+    pub(in crate::kernel) fn from_word(word: &OldMachineTerm) -> Option<Self> {
         Some(match word {
             OldMachineTerm::RetainedVariable(variable) => Self::Variable(variable.clone()),
             OldMachineTerm::RetainedLiteral(leaf) => Self::Literal(leaf.clone()),
@@ -1559,14 +1559,14 @@ impl WrittenOperandLeaf {
         })
     }
 
-    fn leaf(&self) -> WrittenMachineLeaf {
+    pub(in crate::kernel) fn leaf(&self) -> WrittenMachineLeaf {
         match self {
             Self::Variable(variable) => WrittenMachineLeaf::Variable(*variable.variable()),
             Self::Literal(leaf) | Self::Shared(leaf) => leaf.written(),
         }
     }
 
-    fn word(&self) -> OldMachineTerm {
+    pub(in crate::kernel) fn word(&self) -> OldMachineTerm {
         match self {
             Self::Variable(variable) => OldMachineTerm::RetainedVariable(variable.clone()),
             Self::Literal(leaf) => OldMachineTerm::RetainedLiteral(leaf.clone()),
@@ -1725,17 +1725,10 @@ impl StoredProgramPayload {
         }
     }
 
-    fn memory(value: ExecutionValue) -> Self {
-        match Self::new(value) {
-            Self::Value(value @ ExecutionValue::Native(_)) => Self::local(value),
-            stored => stored,
-        }
-    }
-
     fn pointer_integer(word: PointerIntegerValue) -> Self {
         Self::PointerInteger {
             word: WrittenPointerInteger {
-                numeric: RetainedProgramValue::from_payload(Self::memory((*word.numeric).into())),
+                numeric: RetainedProgramValue::from_payload(Self::new((*word.numeric).into())),
                 pointer: word.pointer,
                 kind: word.kind,
             },
@@ -1845,9 +1838,9 @@ impl StoredProgramPayload {
             }
             word @ OldMachineTerm::Binary { .. } => match WrittenLeafBinary::from_word(&word) {
                 Some(operation) => WrittenMachineProducer::Binary(operation),
-                None => return Self::Value(wrap_exact_machine_value(carrier, word).into()),
+                None => WrittenMachineProducer::Word(Box::new(word.into())),
             },
-            word => return Self::Value(wrap_exact_machine_value(carrier, word).into()),
+            word => WrittenMachineProducer::Word(Box::new(word.into())),
         };
         Self::Machine {
             carrier,
@@ -1958,6 +1951,21 @@ impl RetainedProgramValue {
         }))
     }
 
+    pub(in crate::kernel) fn written_arithmetic(&self) -> Option<crate::kernel::PredicateWord<'_>> {
+        use crate::kernel::PredicateWord;
+
+        match &self.0.value {
+            StoredProgramPayload::Machine {
+                written: WrittenMachineProducer::Word(slot),
+                ..
+            } => PredicateWord::from_slot(slot),
+            StoredProgramPayload::Value(ExecutionValue::Shared(root)) => {
+                PredicateWord::from_view(MachineOperandView::Shared(root))
+            }
+            _ => None,
+        }
+    }
+
     pub(in crate::kernel) fn written_leaf_binary(&self) -> Option<&WrittenLeafBinary> {
         let StoredProgramPayload::Machine {
             written: WrittenMachineProducer::Binary(operation),
@@ -2033,17 +2041,6 @@ impl RetainedProgramValue {
                     KernelTerm::numeric_address_term(*carrier, address, class.clone()),
                 ),
             },
-        }
-    }
-
-    /// A supplied native word can still be compared by reference without
-    /// asking a retained producer to construct a compatibility output.
-    pub(in crate::kernel) fn native_machine_input(&self) -> Option<&OldMachineTerm> {
-        match &self.0.value {
-            StoredProgramPayload::Value(ExecutionValue::Native(
-                crate::kernel::integer_c_value!(word),
-            )) => Some(word),
-            _ => None,
         }
     }
 

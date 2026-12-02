@@ -2414,6 +2414,7 @@ pub(super) fn prove_symbolic_program_function_verification_paths(
                         &path.obligations,
                     ));
                     SymbolicExecutionPath {
+                        finishes_loop_guard: false,
                         descent_step: None,
                         completion_origin: None,
                         call_result: None,
@@ -2506,7 +2507,11 @@ pub(crate) fn program_function_execution_candidates_from_completed_outcomes(
     let paths: Vec<_> = paths
         .into_iter()
         .map(|(outcome, publication, obligations, borrow_evidence)| {
-            let crate::kernel::proof::CompletedExecutionFacts { facts, additional } = publication;
+            use crate::kernel::proof::CompletedExecutionFacts;
+            let (facts, additional) = match publication {
+                CompletedExecutionFacts::Fresh { facts, additional } => (facts, additional),
+                CompletedExecutionFacts::Retained(candidate) => return candidate,
+            };
             let completion_delta = additional.map(|facts| public_execution_pure_facts(&facts));
             let effect_facts = memory_effect_execution_facts(&facts);
             let facts = public_execution_pure_facts(&facts);

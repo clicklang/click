@@ -372,6 +372,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                         // identities the head invented; continue from where
                         // that left the counter, not from where it started.
                         next_kernel_variable: preservation.next_kernel_variable(),
+                        finishes_loop_guard: context.finishes_loop_guard,
                         resume_at_statement: context.resume_at_statement,
                     });
                 }
@@ -618,6 +619,7 @@ fn split_execution_proof_branch_contexts(
                 case_path: {
                     let mut case_path = context.case_path.clone();
                     case_path.push(ProofCaseChoice {
+                        loop_guard: None,
                         disjunction: false,
                         condition: surface_program_condition(
                             condition,
@@ -631,6 +633,7 @@ fn split_execution_proof_branch_contexts(
                 },
                 next_opaque_call: context.next_opaque_call,
                 next_kernel_variable: context.next_kernel_variable,
+                finishes_loop_guard: context.finishes_loop_guard,
                 resume_at_statement: context.resume_at_statement,
             };
             if transition.is_true {
@@ -727,10 +730,11 @@ fn advance_execution_proof_statement(
                 &guard_points_by_context.expect("checked guard point records")[context_index][index]
             });
             let (index, tactics) = otherwise.expect("only installed for an otherwise block");
+            let (prefix, finishing) = crate::surface::verification::split_loop_otherwise(tactics);
             match verify_loop_otherwise(
                 expansion_capture.as_deref_mut(),
                 index,
-                tactics,
+                prefix,
                 loop_entry,
                 exit_state,
                 facts,
@@ -740,7 +744,11 @@ fn advance_execution_proof_statement(
             ) {
                 Ok((facts, certificate)) => {
                     otherwise_certificate = Some(certificate);
-                    Some(facts)
+                    Some(if finishing.is_some() {
+                        crate::kernel::LoopOtherwiseExit::Finishing(facts)
+                    } else {
+                        crate::kernel::LoopOtherwiseExit::Joining(facts)
+                    })
                 }
                 Err(error) => {
                     otherwise_error = Some(locate_loop_phase_error(
@@ -752,21 +760,22 @@ fn advance_execution_proof_statement(
                 }
             }
         };
-        let scope_exit_facts =
-            |state: &ExecutionState,
-             iterations: &crate::kernel::IntegerTerm,
-             exits: &[(ExecutionState, crate::kernel::ExecutionFacts)],
-             facts: &crate::kernel::ExecutionFacts| {
-                scoped_loop_exit_facts(
-                    loop_index.expect("selected loop"),
-                    state,
-                    iterations,
-                    exits,
-                    facts,
-                    &context,
-                    environment,
-                )
-            };
+        let scope_exit_facts = |state: &ExecutionState,
+                                iterations: &crate::kernel::IntegerTerm,
+                                exits: &[(ExecutionState, crate::kernel::ExecutionFacts)],
+                                facts: &crate::kernel::ExecutionFacts,
+                                check_interface| {
+            scoped_loop_exit_facts(
+                loop_index.expect("selected loop"),
+                state,
+                iterations,
+                exits,
+                facts,
+                &context,
+                environment,
+                check_interface,
+            )
+        };
         let exit_fact_scope = loop_index
             .is_some()
             .then_some(&scope_exit_facts as &crate::kernel::LoopExitFactScope<'_>);
@@ -980,6 +989,8 @@ fn advance_execution_proof_statement(
                     case_path: context.case_path.clone(),
                     next_opaque_call: context.next_opaque_call,
                     next_kernel_variable: context.next_kernel_variable,
+                    finishes_loop_guard: context.finishes_loop_guard
+                        || transition.native_step.finishes_loop_guard(),
                     resume_at_statement: None,
                 }),
                 StatementOutcome::Jump { target, state } => {
@@ -994,6 +1005,7 @@ fn advance_execution_proof_statement(
                         case_path: context.case_path.clone(),
                         next_opaque_call: context.next_opaque_call,
                         next_kernel_variable: context.next_kernel_variable,
+                        finishes_loop_guard: context.finishes_loop_guard,
                         resume_at_statement: Some(target.statement_index),
                     });
                 }

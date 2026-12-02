@@ -671,6 +671,7 @@ mod certificate_tests {
             vec![
                 PathCertificate {
                     case_path: vec![ProofCaseChoice {
+                        loop_guard: None,
                         disjunction: false,
                         condition: condition.clone(),
                         value: true,
@@ -681,6 +682,7 @@ mod certificate_tests {
                 },
                 PathCertificate {
                     case_path: vec![ProofCaseChoice {
+                        loop_guard: None,
                         disjunction: false,
                         condition: condition.clone(),
                         value: false,
@@ -735,6 +737,7 @@ mod certificate_tests {
             vec![
                 PathCertificate {
                     case_path: vec![ProofCaseChoice {
+                        loop_guard: None,
                         disjunction: false,
                         condition,
                         value: true,
@@ -745,6 +748,7 @@ mod certificate_tests {
                 },
                 PathCertificate {
                     case_path: vec![ProofCaseChoice {
+                        loop_guard: None,
                         disjunction: false,
                         condition: other,
                         value: false,
