@@ -3424,12 +3424,21 @@ impl OpenedContractEntry {
         // Contract facts and `function.entry` must name the same observation
         // point, including when binding by-value parameters allocated storage.
         let entry_state = contract.argument_state().clone();
+        // Prepare the bound locals' reservation summary along with the
+        // entry. The first statement reuses this checked state.
+        entry_state.prepare_execution_variable_reservations();
         let cases = Arc::new(crate::kernel::prepare_function_contract_entry_cases(
             contract,
             environment.byte_order_fact(),
         ));
         let mut facts = PureFactStore::from_ordered(&propositions);
         facts.prepare_entry_resources(caller_state.resources());
+        // Binding the arguments forked the resource index before the proof's
+        // assumptions were established. Prepare that fork for the same graph
+        // so the first statement sees its indexed ownership evidence.
+        entry_state
+            .resources()
+            .synchronize_memory_equalities(facts.assumptions());
         let entry = CheckedFunctionEntry::construct(
             caller_state,
             function,
@@ -5983,9 +5992,8 @@ pub(crate) struct ExecutionFrontier {
     pub(crate) position: FrontierPosition,
     pub(crate) region: ExecutionRegionKind,
     pub(crate) execution_start_state: Option<ExecutionState>,
-    /// A checked member exchange or proof interface has materialized the
-    /// function entry before its first C statement. The first step must use
-    /// that checked successor instead of binding the arguments again.
+    /// The executable entry is already materialized from the checked opening,
+    /// a member exchange, or a proof interface. The first step uses that state.
     pub(crate) entry_member_prefix: bool,
     pub(crate) next_statement_index: usize,
     pub(crate) continuations: PersistentSequence<ProofExecutionContinuation>,
@@ -9072,8 +9080,8 @@ impl ExecutionProofCore {
     }
 
     /// A proof at its original checked entry already owns the argument-bound
-    /// state. Begin the retained trace there before checking an observation.
-    pub(crate) fn materialize_observation_entry(&mut self) {
+    /// state. Start its retained trace there when it opens the C frontier.
+    pub(crate) fn materialize_original_entry(&mut self) {
         if !self.frontier.is_at_function_entry()
             || self.frontier.entry_member_prefix
             || self.evidence_state.is_some()

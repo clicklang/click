@@ -24,7 +24,12 @@ pub(in crate::surface::proof) fn check_statement_step_with_policy(
     let claim_label = proof_context.claim_label;
     let tactic_index = proof_context.tactic_index;
 
-    let state: &mut ExecutionState = &mut execution.core.state;
+    // The proof's premises and observable resources are those it had before
+    // this statement. The checked entry supplies the bound C state for the
+    // statement itself and for its entry program point.
+    let incoming_state = execution.core.state.clone();
+    let state = &*incoming_state;
+    execution.core.materialize_original_entry();
     let assumptions = requirement_pure_facts.assumptions();
     // A bare `step()` executes in the whole proof context: prerequisites
     // are proved from it, and nothing is transported per step because the
@@ -36,7 +41,7 @@ pub(in crate::surface::proof) fn check_statement_step_with_policy(
     record_current_statement_entry(
         &execution.core.frontier,
         &mut execution.presentation.recorded_states,
-        state,
+        &execution.core.state,
         function_block,
         function,
         arguments,

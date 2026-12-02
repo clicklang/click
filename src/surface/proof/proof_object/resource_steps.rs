@@ -2726,7 +2726,7 @@ impl<'a> Proof<'a> {
         let (before, spellings, derivations) = match &mut execution {
             Some(execution) => {
                 if at_frontier {
-                    execution.core.materialize_observation_entry();
+                    execution.core.materialize_original_entry();
                 }
                 (
                     &*execution.core.state,
