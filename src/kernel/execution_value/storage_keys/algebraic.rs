@@ -48,6 +48,48 @@ impl AlgebraicStorageKey {
             && matches!(&key_var.0.node, Node::Atom(Atom::Variable(found)) if *found == variable)
     }
 
+    pub(super) fn matches_native_term(&self, value: &AlgebraicTerm) -> bool {
+        match &value.node {
+            AlgebraicTermNode::Variable(variable) => {
+                self.matches_native_variable(&value.algebraic_type, *variable)
+            }
+            _ => *self == Self::native(value),
+        }
+    }
+
+    pub(super) fn matches_native_field(&self, value: &AlgebraicValue) -> bool {
+        if let Some((ty, variable)) = Self::native_program_variable(value) {
+            let Node::List(parts) = &self.0.node else {
+                return false;
+            };
+            let [tag, payload] = parts.as_slice() else {
+                return false;
+            };
+            let Node::List(payload) = &payload.0.node else {
+                return false;
+            };
+            let [_, key] = payload.as_slice() else {
+                return false;
+            };
+            return matches!(tag.0.node, Node::Atom(Atom::Tag(0)))
+                && matches!(&key.0.node, Node::Atom(Atom::Program(ProgramStorageKey::Scalar(carrier, key)))
+                    if *carrier == ty && key.atom() == Some(&ScalarAtom::Variable(variable)));
+        }
+        *self == Self::native_field(value)
+    }
+
+    fn native_program_variable(value: &AlgebraicValue) -> Option<(ProgramType, Variable)> {
+        let AlgebraicValue::Program(program) = value else {
+            return None;
+        };
+        let (crate::kernel::integer_c_value!(OldMachineTerm::Variable(variable))) = program else {
+            return None;
+        };
+        crate::kernel::registered_load_kind_for_variable(variable)
+            .is_none()
+            .then(|| (program.program_type(), *variable))
+    }
+
     fn atom(value: Atom) -> Self {
         Self::new(Node::Atom(value))
     }
@@ -56,6 +98,20 @@ impl AlgebraicStorageKey {
     }
     fn tag(value: u8) -> Self {
         Self::atom(Atom::Tag(value))
+    }
+    fn variable(ty: &AlgebraicType, variable: Variable) -> Self {
+        VARIABLE_KEYS.with(|keys| {
+            keys.borrow_mut()
+                .entry((ty.clone(), variable))
+                .or_insert_with(|| {
+                    Self::list(vec![
+                        Self::atom(Atom::Type(ty.clone())),
+                        Self::tag(0),
+                        Self::atom(Atom::Variable(variable)),
+                    ])
+                })
+                .clone()
+        })
     }
     fn program_payload(value: ProgramStorageKey) -> Self {
         match value {
@@ -97,6 +153,12 @@ impl AlgebraicStorageKey {
         Self::list(vec![Self::tag(rank), payload])
     }
     pub(in crate::kernel) fn native_field(value: &AlgebraicValue) -> Self {
+        if let Some((ty, variable)) = Self::native_program_variable(value) {
+            return Self::stored_program_field(&ProgramStorageKey::Scalar(
+                ty,
+                ScalarStorageKey::from_atom(ScalarAtom::Variable(variable)),
+            ));
+        }
         Self::field(&KernelTermImport::for_exact_field_inputs().match_field(value))
     }
     pub(in crate::kernel) fn field(root: &KernelTerm) -> Self {
@@ -123,11 +185,11 @@ impl AlgebraicStorageKey {
         let KernelType::Algebraic(ty) = root.ty() else {
             unreachable!("algebraic key")
         };
+        if let KernelTermNode::Variable(variable) = root.node() {
+            return Self::variable(ty, *variable);
+        }
         let mut parts = vec![Self::atom(Atom::Type(ty.clone()))];
         match root.node() {
-            KernelTermNode::Variable(v) => {
-                parts.extend([Self::tag(0), Self::atom(Atom::Variable(*v))])
-            }
             KernelTermNode::Constructor(c) => parts.extend([
                 Self::tag(1),
                 Self::atom(Atom::Name(c.variant.clone())),
@@ -178,6 +240,9 @@ impl AlgebraicStorageKey {
         Self::list(parts)
     }
     pub(in crate::kernel) fn native(value: &AlgebraicTerm) -> Self {
+        if let AlgebraicTermNode::Variable(variable) = &value.node {
+            return Self::variable(&value.algebraic_type, *variable);
+        }
         for_root(&KernelTermImport::for_exact_field_inputs().algebraic(value))
     }
 }
@@ -252,9 +317,13 @@ impl Drop for AlgebraicStorageKey {
         }
     }
 }
-thread_local! { static KEYS: std::cell::RefCell<crate::id_hash::U64Map<AlgebraicStorageKey>> = Default::default(); }
+thread_local! {
+    static KEYS: std::cell::RefCell<crate::id_hash::U64Map<AlgebraicStorageKey>> = Default::default();
+    static VARIABLE_KEYS: std::cell::RefCell<std::collections::HashMap<(AlgebraicType, Variable), AlgebraicStorageKey>> = Default::default();
+}
 pub(super) fn clear_session_key_memos() {
     KEYS.with(|keys| keys.borrow_mut().clear());
+    VARIABLE_KEYS.with(|keys| keys.borrow_mut().clear());
 }
 fn dependencies(root: &KernelTerm) -> Vec<&KernelTerm> {
     let children: Vec<&KernelTerm> = match root.node() {

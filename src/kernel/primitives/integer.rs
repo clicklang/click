@@ -7,7 +7,9 @@
 use super::*;
 #[cfg(test)]
 use crate::kernel::constant_u32;
-use crate::kernel::execution_value::storage_keys::{AddressKey, ArgumentKey, ScalarAtom};
+use crate::kernel::execution_value::storage_keys::{
+    AddressKey, ArgumentKey, ScalarAtom, ScalarStorageKey,
+};
 use crate::kernel::{MachineCastSpelling, cast_term};
 mod arithmetic_imports;
 mod machine_view;
@@ -1013,7 +1015,7 @@ impl SharedMachineIntegerTerm {
         if let Some(found) = arithmetic_imports::Probe::new(value).and_then(|probe| probe.get(ty)) {
             return Some(found);
         }
-        Self::retained_import_key(&MachineIntegerKey::native(ty, value))
+        Self::retained_import_key(&MachineIntegerKey::indexed_native(ty, value)?)
     }
 
     fn retained_import_key(key: &MachineIntegerKey) -> Option<Self> {
@@ -1202,7 +1204,8 @@ impl SharedMachineIntegerTerm {
         let arithmetic = arithmetic_imports::Probe::new(&value);
         let key = arithmetic
             .is_none()
-            .then(|| MachineIntegerKey::native(ty, &value));
+            .then(|| MachineIntegerKey::indexed_native(ty, &value))
+            .flatten();
         let found = arithmetic
             .as_ref()
             .and_then(|probe| probe.get(ty))
@@ -1322,12 +1325,19 @@ impl SharedMachineIntegerTerm {
                 return Some(shared);
             }
         }
-        let mut key = MachineIntegerKey::native(ty, value);
-        if let Some(found) = Self::retained_import_key(&key) {
+        let key = MachineIntegerKey::indexed_native(ty, value);
+        if let Some(found) = key.as_ref().and_then(Self::retained_import_key) {
             return Some(found);
         }
-        key.ty = alternate;
-        let root = Self::retained_import_key(&key)
+        let alternate_key = key
+            .as_ref()
+            .map(|key| MachineIntegerKey {
+                ty: alternate,
+                source: key.source.clone(),
+            })
+            .or_else(|| MachineIntegerKey::indexed_native(alternate, value));
+        let root = alternate_key
+            .and_then(|key| Self::retained_import_key(&key))
             .and_then(|retained| {
                 retained
                     .shared_operand()
@@ -1338,8 +1348,8 @@ impl SharedMachineIntegerTerm {
         // Use the same numeric observation as `intern`, while preserving
         // the exact imported root at its producer boundary.
         let shared = Self::arithmetic_observation(ty, root)?;
-        key.ty = ty;
-        shared.remember_explicit_import(key);
+        shared
+            .remember_explicit_import(key.unwrap_or_else(|| MachineIntegerKey::native(ty, value)));
         Some(shared)
     }
 
@@ -1352,7 +1362,9 @@ impl SharedMachineIntegerTerm {
     ) {
         let shared = Self::from_shared(ty, root).expect("typed arithmetic root");
         if !arithmetic_imports::Probe::new(value).is_some_and(|probe| probe.remember(&shared)) {
-            shared.remember_explicit_import(MachineIntegerKey::native(ty, value));
+            let key = MachineIntegerKey::indexed_native(ty, value)
+                .unwrap_or_else(|| MachineIntegerKey::native(ty, value));
+            shared.remember_explicit_import(key);
         }
     }
 
@@ -1423,7 +1435,9 @@ impl SharedMachineIntegerTerm {
         if let OldMachineTerm::IntegerAddress(address, class) = value {
             return Self::address_identity(ty, address.shared(), class);
         }
-        Self::intern_written(MachineIntegerKey::native(ty, value), || value.clone())
+        let key = MachineIntegerKey::indexed_native(ty, value)
+            .unwrap_or_else(|| MachineIntegerKey::native(ty, value));
+        Self::intern_written(key, || value.clone())
     }
 
     fn intern_written(key: MachineIntegerKey, word: impl FnOnce() -> OldMachineTerm) -> Self {
@@ -1666,7 +1680,7 @@ struct MachineIntegerKey {
     source: MachineIntegerSourceKey,
 }
 
-#[derive(Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
 enum MachineIntegerSourceKey {
     Shared(KernelTerm),
     Address {
@@ -1679,7 +1693,8 @@ enum MachineIntegerSourceKey {
     },
     Compound {
         arena: u32,
-        value: OldMachineTerm,
+        fingerprint: u64,
+        value: ScalarStorageKey,
     },
     Application {
         arena: u32,
@@ -1690,27 +1705,68 @@ impl MachineIntegerKey {
     // A boxed conversion's Integer child may read a machine observation while
     // preparing its identity. Hash it before taking the machine interner lock.
     fn fingerprint(&self) -> u64 {
+        if let MachineIntegerSourceKey::Compound {
+            arena, fingerprint, ..
+        } = &self.source
+        {
+            return Self::compound_bucket(self.ty, *arena, *fingerprint);
+        }
         let mut hasher = crate::id_hash::FingerprintHasher::default();
         self.hash(&mut hasher);
         hasher.finish()
     }
 
     fn native(ty: MachineIntegerType, value: &OldMachineTerm) -> Self {
+        Self::native_key(ty, value, false).expect("insertion can prepare a new word key")
+    }
+
+    fn indexed_native(ty: MachineIntegerType, value: &OldMachineTerm) -> Option<Self> {
+        Self::native_key(ty, value, true)
+    }
+
+    fn native_key(ty: MachineIntegerType, value: &OldMachineTerm, indexed: bool) -> Option<Self> {
         if let OldMachineTerm::ClickFunctionApplication { name, arguments } = value {
-            return Self::application(ty, SharedPureApplication::identity_for(name, arguments));
+            return Some(Self::application(
+                ty,
+                SharedPureApplication::identity_for(name, arguments),
+            ));
         }
         if let OldMachineTerm::IntegerAddress(address, _) = value {
-            return Self::address(ty, address.shared());
+            return Some(Self::address(ty, address.shared()));
         }
         let arena = super::memory_arena_token();
-        let source = match ScalarAtom::native(value) {
-            Some(value) => MachineIntegerSourceKey::Scalar { arena, value },
-            None => MachineIntegerSourceKey::Compound {
+        let source = if let Some(value) = ScalarAtom::native(value) {
+            MachineIntegerSourceKey::Scalar { arena, value }
+        } else {
+            let mut hash = crate::id_hash::FingerprintHasher::default();
+            value.hash(&mut hash);
+            let fingerprint = hash.finish();
+            let key = if indexed {
+                let bucket = Self::compound_bucket(ty, arena, fingerprint);
+                let candidates = MACHINE_INTEGER_INTERNER
+                    .get()?
+                    .lock()
+                    .expect("machine Integer interner lock poisoned")
+                    .compound_candidates(bucket, ty, arena, fingerprint)?;
+                candidates
+                    .into_iter()
+                    .find(|key| key.matches_native(value))?
+            } else {
+                ScalarStorageKey::native(value)
+            };
+            MachineIntegerSourceKey::Compound {
                 arena,
-                value: value.clone(),
-            },
+                fingerprint,
+                value: key,
+            }
         };
-        Self { ty, source }
+        Some(Self { ty, source })
+    }
+
+    fn compound_bucket(ty: MachineIntegerType, arena: u32, fingerprint: u64) -> u64 {
+        let mut hash = crate::id_hash::FingerprintHasher::default();
+        (ty, arena, fingerprint).hash(&mut hash);
+        hash.finish()
     }
 
     fn address(ty: MachineIntegerType, address: &SharedAddress) -> Self {
@@ -1744,6 +1800,35 @@ struct MachineIntegerInterner {
 static MACHINE_INTEGER_INTERNER: OnceLock<Mutex<MachineIntegerInterner>> = OnceLock::new();
 
 impl MachineIntegerInterner {
+    fn compound_candidates(
+        &self,
+        bucket: u64,
+        format: MachineIntegerType,
+        arena: u32,
+        fingerprint: u64,
+    ) -> Option<Vec<ScalarStorageKey>> {
+        Some(
+            self.values
+                .get(&bucket)?
+                .iter()
+                .filter_map(|(key, _)| {
+                    let MachineIntegerSourceKey::Compound {
+                        arena: candidate_arena,
+                        fingerprint: candidate_fingerprint,
+                        value,
+                    } = &key.source
+                    else {
+                        return None;
+                    };
+                    (key.ty == format
+                        && *candidate_arena == arena
+                        && *candidate_fingerprint == fingerprint)
+                        .then(|| value.clone())
+                })
+                .collect(),
+        )
+    }
+
     fn find(&self, key: &MachineIntegerKey, fingerprint: u64) -> Option<SharedMachineIntegerTerm> {
         self.values
             .get(&fingerprint)?
@@ -4465,6 +4550,31 @@ mod tests {
 #[cfg(test)]
 mod explicit_input_after_lookup_tests {
     use super::*;
+
+    #[test]
+    fn compound_observation_probes_keep_their_format_and_arena() {
+        let word = OldMachineTerm::PureFunctionApplication {
+            name: "selected_compound_observation".into(),
+            arguments: vec![OldMachineTerm::var(Variable(993279))],
+        };
+        let signed = MachineIntegerType::Int32;
+        let unsigned = MachineIntegerType::UInt32;
+        for [first, second] in [[signed, unsigned], [unsigned, signed]] {
+            let _session = crate::kernel::VerificationSession::enter();
+            assert!(MachineIntegerKey::indexed_native(first, &word).is_none());
+            let first_observation = SharedMachineIntegerTerm::intern(first, word.clone());
+            let first_key =
+                MachineIntegerKey::indexed_native(first, &word).expect("admitted compound");
+            assert_eq!(first_key, MachineIntegerKey::native(first, &word));
+            assert!(MachineIntegerKey::indexed_native(second, &word).is_none());
+            let second_observation = SharedMachineIntegerTerm::intern(second, word.clone());
+            assert_ne!(first_observation, second_observation);
+            assert_eq!(
+                SharedMachineIntegerTerm::intern(first, word.clone()),
+                first_observation
+            );
+        }
+    }
 
     #[test]
     fn equal_compound_observations_raise_their_own_read_point() {

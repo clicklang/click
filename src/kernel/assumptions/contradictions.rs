@@ -25,8 +25,7 @@
 //!
 //! See `docs/internals/verification-efficiency.md`.
 
-use super::checked_scalar_facts::ScalarOperandKey as Key;
-use super::contradiction_endpoints::EndpointKeys;
+use super::contradiction_endpoints::{EndpointKeys, Key};
 use super::proposition_reasoning::normalized_contradiction_condition;
 #[cfg(test)]
 use crate::kernel::CompareRelation;
@@ -331,8 +330,8 @@ impl Contradictions {
                     )
                 } else {
                     (
-                        Key::Written(graph),
-                        Key::Written(super::proposition_reasoning::order_endpoint_key(term)),
+                        Key::written(&graph),
+                        Key::written(&super::proposition_reasoning::order_endpoint_key(term)),
                     )
                 }
             }

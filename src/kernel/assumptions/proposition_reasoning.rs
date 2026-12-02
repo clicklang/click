@@ -4026,8 +4026,8 @@ impl PureFactContext {
         let memo_key = memo_id.map(|memo_id| {
             (
                 memo_id,
-                checked_scalar_facts::ScalarOperandKey::Written(left.clone()),
-                checked_scalar_facts::ScalarOperandKey::Written(right.clone()),
+                NumericWordKey::written(left),
+                NumericWordKey::written(right),
             )
         });
         if let Some(memo_key) = &memo_key
@@ -4089,8 +4089,8 @@ impl PureFactContext {
         if let Some(answer) = local.get(&keys) {
             return *answer;
         }
-        let scoped =
-            ambient_assumptions_memo_id(self).map(|scope| (scope, keys.0.clone(), keys.1.clone()));
+        let scoped = ambient_assumptions_memo_id(self)
+            .map(|scope| (scope, keys.0.numeric_key(), keys.1.numeric_key()));
         if let Some(answer) = scoped
             .as_ref()
             .and_then(|key| TRANSPORT_EQUAL_MEMO.with(|memo| memo.borrow().get(key).copied()))

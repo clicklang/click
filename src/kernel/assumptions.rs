@@ -15,6 +15,7 @@ use super::primitives::{AtomicConditionKey, BitvectorComparisonOp, WrittenCondit
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
 use crate::kernel::difference_graph::DifferenceGraph;
+use crate::kernel::execution_value::storage_keys::{ScalarAtom, ScalarStorageKey};
 use crate::kernel::primitives::PointerMetadata;
 use crate::kernel::{
     BooleanOperandView, CompareRelation, OverflowOperation, StoredConditionTerm,
@@ -23,10 +24,78 @@ use crate::kernel::{
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 use std::borrow::Cow;
+use std::hash::{Hash, Hasher};
 
+/// These queries return numbers, so the identity can discard written source
+/// locations and declarations belonging to the input producer.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
+enum NumericWordKey {
+    Shared(crate::kernel::equality_graph::MachineAtom),
+    Atom(ScalarAtom),
+    Compound(ScalarStorageKey),
+}
+
+impl NumericWordKey {
+    fn written(term: &OldMachineTerm) -> Self {
+        ScalarAtom::native(term)
+            .map(Self::Atom)
+            .unwrap_or_else(|| Self::Compound(Self::compound(term)))
+    }
+
+    fn compound(term: &OldMachineTerm) -> ScalarStorageKey {
+        let mut hash = crate::id_hash::FingerprintHasher::default();
+        term.hash(&mut hash);
+        let bucket = hash.finish();
+        // Comparing an opaque argument may consult an Integer observation.
+        // Release the memo borrow before reading its exact typed witness.
+        let candidates = NUMERIC_WORD_KEYS.with(|memo| memo.borrow().get(&bucket).cloned());
+        if let Some(key) = candidates
+            .into_iter()
+            .flatten()
+            .find(|key| key.matches_native(term))
+        {
+            return key;
+        }
+        let key = ScalarStorageKey::native(term);
+        NUMERIC_WORD_KEYS.with(|memo| {
+            let mut memo = memo.borrow_mut();
+            if memo.len() >= DECIDE_MEMO_LIMIT {
+                memo.clear();
+            }
+            memo.entry(bucket).or_default().push(key.clone());
+        });
+        key
+    }
+}
+
+impl Ord for NumericWordKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use NumericWordKey::*;
+        use std::cmp::Ordering;
+
+        match (self, other) {
+            (Shared(left), Shared(right)) => left.cmp(right),
+            (Shared(_), _) => Ordering::Less,
+            (_, Shared(_)) => Ordering::Greater,
+            (Atom(left), Atom(right)) => left.cmp(right),
+            (Compound(left), Compound(right)) => left.cmp(right),
+            // A read and a count are atoms but follow several compound
+            // variants in the written order used for indexed candidates.
+            (Atom(atom), Compound(word)) => word.cmp_atom(atom).reverse(),
+            (Compound(word), Atom(atom)) => word.cmp_atom(atom),
+        }
+    }
+}
+
+impl PartialOrd for NumericWordKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[derive(Debug, Eq, PartialEq, Hash)]
 enum SignedIntervalOperandKey {
-    Written(OldMachineTerm),
+    Written(NumericWordKey),
     Shared(crate::kernel::KernelTerm),
 }
 
@@ -1251,10 +1320,13 @@ thread_local! {
     static LOGICAL_READ_MEMO_IDS: RefCell<std::collections::HashMap<(u64, u64), u64>> =
         RefCell::new(std::collections::HashMap::new());
     static TRANSPORT_EQUAL_MEMO: RefCell<
-        std::collections::HashMap<(u64, checked_scalar_facts::ScalarOperandKey, checked_scalar_facts::ScalarOperandKey), bool>,
+        std::collections::HashMap<(u64, NumericWordKey, NumericWordKey), bool>,
     > = RefCell::new(std::collections::HashMap::new());
+    static NUMERIC_WORD_KEYS: RefCell<
+        crate::id_hash::U64Map<Vec<ScalarStorageKey>>,
+    > = Default::default();
     static CONSTANT_NORMALIZATION_MEMO: RefCell<
-        std::collections::HashMap<(u64, OldMachineTerm), Option<i64>>,
+        std::collections::HashMap<(u64, NumericWordKey), Option<i64>>,
     > = RefCell::new(std::collections::HashMap::new());
     static SIGNED_INTERVAL_MEMO: RefCell<
         std::collections::HashMap<(u64, SignedIntervalOperandKey), Option<(i64, i64)>>,
@@ -1279,6 +1351,7 @@ pub(crate) fn clear_assumption_memos() {
     ASSUMPTIONS_MEMO_IDS.with(|ids| ids.borrow_mut().clear());
     LOGICAL_READ_MEMO_IDS.with(|ids| ids.borrow_mut().clear());
     TRANSPORT_EQUAL_MEMO.with(|memo| memo.borrow_mut().clear());
+    NUMERIC_WORD_KEYS.with(|memo| memo.borrow_mut().clear());
     CONSTANT_NORMALIZATION_MEMO.with(|memo| memo.borrow_mut().clear());
     SIGNED_INTERVAL_MEMO.with(|memo| memo.borrow_mut().clear());
     ATOMIC_DERIVATION_MEMO.with(|memo| memo.borrow_mut().clear());

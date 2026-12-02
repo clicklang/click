@@ -1,10 +1,30 @@
 //! Context-local, shared keys for the contradiction index's additive readings.
 //! Repeated children contribute a coefficient; they are never expanded as trees.
-use super::checked_scalar_facts::ScalarOperandKey as Key;
+use super::checked_scalar_facts::ScalarOperandKey;
 use super::*;
-use crate::kernel::{KernelTerm, KernelTermImport, MachineBinaryOp, MachineOperandView as V};
+use crate::kernel::{
+    KernelTerm, KernelTermImport, MachineBinaryOp, MachineOperandView as V,
+    equality_graph::MachineAtom,
+};
 use crate::persistent::PersistentMap;
 use std::sync::Arc;
+
+/// A class and its order edges need only the normalized endpoint identity.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum Key {
+    Shared(MachineAtom),
+    Written(NumericWordKey),
+}
+
+impl Key {
+    pub(super) fn new(view: V<'_>) -> Self {
+        ScalarOperandKey::project_key(MachineIntegerType::Int32, view, Self::Shared, Self::written)
+    }
+
+    pub(super) fn written(term: &OldMachineTerm) -> Self {
+        Self::Written(NumericWordKey::written(term))
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 struct Sum {
@@ -113,16 +133,9 @@ impl EndpointKeys {
         }
     }
     pub(super) fn normalized_legacy(&mut self, term: &OldMachineTerm) -> Key {
-        self.normalized_legacy_pair(term).1
-    }
-
-    pub(super) fn normalized_legacy_pair(&mut self, term: &OldMachineTerm) -> (Key, Key) {
         match KernelTermImport::default().machine_arithmetic(MachineIntegerType::Int32, term) {
-            Some(term) => (Key::new(V::Shared(&term)), self.shared(&term)),
-            None => {
-                let key = Key::Written(term.clone());
-                (key.clone(), key)
-            }
+            Some(term) => self.shared(&term),
+            None => Key::written(term),
         }
     }
 

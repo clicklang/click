@@ -1002,13 +1002,13 @@ impl PureFactContext {
         // Successful ranges and completed refusals depend only on the fact
         // set and operand. Memoize both so successive shared prefixes do not
         // revisit an overflowing subtree. Interrupted queries remain uncached.
-        // Shared keys retain syntax identity; legacy keys keep their spelling.
+        // Shared queries use their syntax root, and written queries use a scalar key.
         let key = ambient_assumptions_memo_id(self).map(|id| {
             (
                 id,
                 match term {
                     MachineOperandView::Old(term) => {
-                        SignedIntervalOperandKey::Written(term.clone())
+                        SignedIntervalOperandKey::Written(NumericWordKey::written(term))
                     }
                     MachineOperandView::Shared(term) => {
                         SignedIntervalOperandKey::Shared(term.clone())

@@ -218,23 +218,27 @@ impl ArgumentKey {
         }
     }
 
-    fn matches_native(&self, value: &PureFunctionArgument) -> bool {
+    fn matches_native<'a>(
+        &'a self,
+        value: &'a PureFunctionArgument,
+        pending: &mut Vec<(&'a ScalarStorageKey, &'a OldMachineTerm)>,
+    ) -> bool {
         match (self, value) {
-            (
-                Self::Algebraic(key),
-                PureFunctionArgument::Algebraic(AlgebraicTerm {
-                    algebraic_type,
-                    node: crate::kernel::AlgebraicTermNode::Variable(variable),
-                }),
-            ) => key.matches_native_variable(algebraic_type, *variable),
+            (Self::Algebraic(key), PureFunctionArgument::Algebraic(value)) => {
+                key.matches_native_term(value)
+            }
             (
                 Self::Program(ProgramStorageKey::Scalar(ty, key)),
                 PureFunctionArgument::Value(value),
-            ) if let (crate::kernel::integer_c_value!(word)
+            ) if let crate::kernel::integer_c_value!(word)
             | ProgramValue::Float32(word)
-            | ProgramValue::Float64(word)) = value =>
+            | ProgramValue::Float64(word) = value =>
             {
-                *ty == value.program_type() && key.matches_native(word)
+                if *ty != value.program_type() {
+                    return false;
+                }
+                pending.push((key, word));
+                true
             }
             _ => *self == Self::native(value),
         }
@@ -474,6 +478,15 @@ impl ScalarStorageKey {
         self.0.fingerprint
     }
 
+    /// Compare a compound word to a leaf using native variant order.
+    pub(in crate::kernel) fn cmp_atom(&self, atom: &ScalarAtom) -> Ordering {
+        self.0
+            .shape
+            .rank()
+            .cmp(&atom.rank())
+            .then(Ordering::Greater)
+    }
+
     fn new(shape: ScalarShape) -> Self {
         crate::instrumentation::record_deterministic_work(1);
         let mut hash = std::collections::hash_map::DefaultHasher::new();
@@ -483,25 +496,140 @@ impl ScalarStorageKey {
             fingerprint: hash.finish(),
         }))
     }
-    fn matches_native(&self, word: &OldMachineTerm) -> bool {
-        match (&self.0.shape, word) {
-            (ScalarShape::Atom(atom), word) => ScalarAtom::native(word).as_ref() == Some(atom),
-            (
-                ScalarShape::Call(name, keys),
-                OldMachineTerm::ClickFunctionApplication {
-                    name: written_name,
-                    arguments,
-                },
-            ) => {
-                name == written_name
-                    && keys.len() == arguments.len()
-                    && keys
+    /// Check a bucket entry against a borrowed native word. Only the selected
+    /// syntax is read, and common shapes need no second storage key.
+    pub(in crate::kernel) fn matches_native(&self, word: &OldMachineTerm) -> bool {
+        let mut pending = vec![(self, word)];
+        while let Some((key, word)) = pending.pop() {
+            match (&key.0.shape, word) {
+                (ScalarShape::Atom(atom), word) => {
+                    if ScalarAtom::native(word).as_ref() != Some(atom) {
+                        return false;
+                    }
+                }
+                (
+                    ScalarShape::WordBinary(op, format, children),
+                    OldMachineTerm::Binary {
+                        op: written_op,
+                        format: written_format,
+                        left,
+                        right,
+                    },
+                ) if op == written_op && format == written_format => {
+                    pending.extend([
+                        (&children[1], right.as_ref()),
+                        (&children[0], left.as_ref()),
+                    ]);
+                }
+                (
+                    ScalarShape::WordUnary(format, op, child),
+                    OldMachineTerm::Unary {
+                        format: written_format,
+                        op: written_op,
+                        operand,
+                    },
+                ) if format == written_format && op == written_op => {
+                    pending.push((child, operand));
+                }
+                (
+                    ScalarShape::Cast(spelling, child, from, to),
+                    OldMachineTerm::Cast {
+                        spelling: written_spelling,
+                        value,
+                        from: written_from,
+                        to: written_to,
+                    },
+                ) if (spelling, from, to) == (written_spelling, written_from, written_to) => {
+                    pending.push((child, value));
+                }
+                (
+                    ScalarShape::Match(scrutinee, arms),
+                    OldMachineTerm::AlgebraicMatch {
+                        scrutinee: written,
+                        arms: written_arms,
+                    },
+                ) if arms.len() == written_arms.len() => {
+                    if !scrutinee.matches_native_term(written) {
+                        return false;
+                    }
+                    for (arm, written_arm) in arms.iter().zip(written_arms).rev() {
+                        if arm.variant != written_arm.variant
+                            || arm.bindings.len() != written_arm.bindings.len()
+                            || !arm
+                                .bindings
+                                .iter()
+                                .zip(&written_arm.bindings)
+                                .all(|(binding, word)| binding.matches_native_field(word))
+                        {
+                            return false;
+                        }
+                        pending.push((&arm.body, &written_arm.body));
+                    }
+                }
+                (
+                    ScalarShape::Fold(children, acc, index),
+                    OldMachineTerm::RangeFold {
+                        start,
+                        end,
+                        initial,
+                        accumulator,
+                        item,
+                        body,
+                    },
+                ) if (acc, index) == (accumulator, item) => {
+                    pending.extend(
+                        children
+                            .iter()
+                            .zip([start, end, initial, body].map(Box::as_ref))
+                            .rev(),
+                    );
+                }
+                (
+                    ScalarShape::If(condition, children),
+                    OldMachineTerm::If {
+                        condition: written,
+                        then_term,
+                        else_term,
+                    },
+                ) if *condition == ConditionStorageKey::stored(written) => {
+                    pending.extend([
+                        (&children[1], else_term.as_ref()),
+                        (&children[0], then_term.as_ref()),
+                    ]);
+                }
+                (
+                    ScalarShape::Application(name, keys),
+                    OldMachineTerm::PureFunctionApplication {
+                        name: written,
+                        arguments,
+                    },
+                ) if name == written && keys.len() == arguments.len() => {
+                    pending.extend(keys.iter().zip(arguments).rev());
+                }
+                (
+                    ScalarShape::Call(name, keys),
+                    OldMachineTerm::ClickFunctionApplication {
+                        name: written,
+                        arguments,
+                    },
+                ) if name == written && keys.len() == arguments.len() => {
+                    if !keys
                         .iter()
                         .zip(arguments)
-                        .all(|(key, argument)| key.matches_native(argument))
+                        .rev()
+                        .all(|(key, arg)| key.matches_native(arg, &mut pending))
+                    {
+                        return false;
+                    }
+                }
+                _ => {
+                    if *key != Self::native(word) {
+                        return false;
+                    }
+                }
             }
-            _ => *self == Self::native(word),
         }
+        true
     }
 
     pub(in crate::kernel) fn native(value: &OldMachineTerm) -> Self {
