@@ -9326,7 +9326,22 @@ fn describe_float_condition(
 }
 
 fn describe_float_diagnostic_operand(operand: crate::kernel::FloatOperandView<'_>) -> String {
-    use crate::kernel::{FloatOperandView, KernelTermNode};
+    use crate::kernel::{BitvectorBinaryOp, FloatOperandView, KernelFloatType, KernelTermNode};
+    if let Some(child) = operand.negate() {
+        return format!("-{}", describe_float_diagnostic_operand(child));
+    }
+    if let Some((operator, [left, right])) = operand.binary() {
+        let operator = match operand.format() {
+            KernelFloatType::Float32 => BitvectorBinaryOp::Float32(operator),
+            KernelFloatType::Float64 => BitvectorBinaryOp::Float64(operator),
+        };
+        return format!(
+            "({} {} {})",
+            describe_float_diagnostic_operand(left),
+            operator.program_symbol(),
+            describe_float_diagnostic_operand(right)
+        );
+    }
     let binding = ParameterBinding::default();
     if let FloatOperandView::Shared(root) = operand {
         if let KernelTermNode::FloatRead(read) = root.node()
@@ -9348,12 +9363,12 @@ fn describe_float_diagnostic_operand(operand: crate::kernel::FloatOperandView<'_
 mod float_diagnostic_tests {
     use super::*;
     use crate::kernel::{
-        FloatClassification, KernelFloatType, KernelTerm, KernelTermImport, ProgramPoint,
-        StoredConditionTerm, SymbolicMemory,
+        FloatBinaryOperator, FloatClassification, KernelFloatType, KernelTerm, KernelTermImport,
+        ProgramPoint, StoredConditionTerm, SymbolicMemory,
     };
 
     #[test]
-    fn float_predicate_leaves_keep_their_written_diagnostics_and_cold_cache() {
+    fn float_predicate_operands_keep_their_written_diagnostics_and_cold_cache() {
         let _session = crate::kernel::VerificationSession::enter();
         let point = ProgramPoint::starting_at(&SymbolicMemory::new());
         let cell = Address::symbolic(Variable(985_399));
@@ -9384,6 +9399,16 @@ mod float_diagnostic_tests {
             let classify =
                 KernelTerm::float_classify(format, FloatClassification::Finite, variable.clone())
                     .unwrap();
+            let negate = KernelTerm::float_negate(format, read.clone()).unwrap();
+            let sum = KernelTerm::float_binary(
+                format,
+                FloatBinaryOperator::Add,
+                [negate.clone(), literal.clone()],
+            )
+            .unwrap();
+            let classify_sum =
+                KernelTerm::float_classify(format, FloatClassification::Finite, sum.clone())
+                    .unwrap();
             for (root, expected) in [
                 (
                     compare,
@@ -9393,6 +9418,14 @@ mod float_diagnostic_tests {
                     classify,
                     format!("isFinite({})", describe_bitvector(&declared)),
                 ),
+                (
+                    classify_sum,
+                    format!(
+                        "isFinite((-{} + {}))",
+                        describe_bitvector(&supplied_read),
+                        describe_bitvector(&bits)
+                    ),
+                ),
             ] {
                 let stored = StoredConditionTerm::from_root(root).unwrap();
                 assert_eq!(
@@ -9400,7 +9433,7 @@ mod float_diagnostic_tests {
                     expected
                 );
             }
-            for root in [read, literal, variable] {
+            for root in [read, literal, variable, negate, sum] {
                 assert!(!root.has_cached_native_argument());
             }
         }
