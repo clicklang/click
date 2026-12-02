@@ -3315,6 +3315,7 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
     let mut entry_transitions = Vec::new();
     let mut mutex_uses = Vec::new();
     let mut mutex_use_requirements = BTreeMap::new();
+    let mut footprint_pending = false;
     // Reserve exclusive requirements first. This makes the partition stable
     // under source reordering and prevents a view from hiding a later write.
     for requirement in requirements
@@ -3329,6 +3330,16 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             .is_some_and(|range| memory_range_is_proven_empty(range, assumptions))
         {
             continue;
+        }
+        // Symbolic scalar ranges select an indexed supplier. Publish the
+        // previous batch before any reservation that may enter another route.
+        if footprint_pending
+            && !requirement.fact.memory_own_range().is_some_and(|range| {
+                range.has_symbolic_bounds() && range.symbolic_object().is_none()
+            })
+        {
+            residual.prepare_boundary_footprints();
+            footprint_pending = false;
         }
         if let Resource::MutexUse(identity) = requirement.fact.resource()
             && !same_thread_protocol_effect
@@ -3569,19 +3580,29 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
                 binding: binding.clone(),
             });
         }
-        residual = match fragment_reservation {
-            Some((remaining, supports, origins)) if supports.len() == 1 => {
-                split_origins = origins;
-                remaining
+        if let Some((remaining, supports, origins)) = fragment_reservation
+            && supports.len() == 1
+        {
+            split_origins = origins;
+            residual = remaining;
+        } else if residual.take_exact_memory_owner_without_footprint(
+            occurrence,
+            &requirement.fact,
+            &mut split_origins,
+        ) {
+            footprint_pending = true;
+        } else {
+            if std::mem::take(&mut footprint_pending) {
+                residual.prepare_boundary_footprints();
             }
-            _ => residual
+            residual = residual
                 .without_fact_incrementally_with_origins(
                     &requirement.fact,
                     assumptions,
                     &mut split_origins,
                 )
-                .ok_or_else(|| missing_own_requirement(&requirement.fact))?,
-        };
+                .ok_or_else(|| missing_own_requirement(&requirement.fact))?;
+        }
         callee_resources = callee_resources
             .install_established_partition([requirement.fact.clone()], assumptions)
             .map(|(context, _)| context)
@@ -3598,6 +3619,9 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
         canonical_transferred_ownership.push(canonical_caller_fact);
         transferred_ownership_sources.push(Some(occurrence));
         transferred_ownership.push(requirement.clone());
+    }
+    if footprint_pending {
+        residual.prepare_boundary_footprints();
     }
 
     let mut borrow_roots = Vec::new();

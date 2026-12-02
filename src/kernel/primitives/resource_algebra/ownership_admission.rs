@@ -281,7 +281,7 @@ impl ResourceContext {
     {
         #[cfg(test)]
         let _fast = crate::kernel::search::FastOperationScope::enter("returned output partition");
-        let (retained, mut frame, outputs) = transfer.into_parts();
+        let (retained, frame, outputs) = transfer.into_parts();
         if frame.storage.facts.is_empty() {
             frame.synchronize_memory_equalities(assumptions);
         }
@@ -312,12 +312,8 @@ impl ResourceContext {
                 }
             }
         }
-        let mut inserted = Vec::with_capacity(outputs.facts().len());
-        for fact in outputs.facts() {
-            let entry = frame.storage.next_entry_id;
-            frame.insert_fact(fact.clone());
-            inserted.push((fact.clone(), frame.occurrence(entry)));
-        }
+        let (frame, inserted) =
+            frame.unchecked_with_facts_and_occurrences(outputs.facts().iter().cloned());
         frame.advance_prepared_memory_equalities(assumptions);
         Ok((frame, inserted))
     }
