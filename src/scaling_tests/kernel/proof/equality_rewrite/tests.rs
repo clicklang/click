@@ -273,55 +273,67 @@ fn native_equality_rewrite_preserves_wide_order_and_truth_value() {
             facts
         })
         .collect();
-    let comparisons = [MachineIntegerType::Int64, MachineIntegerType::UInt64]
-        .into_iter()
-        .flat_map(|format| {
-            [
-                CompareRelation::LessThan,
-                CompareRelation::LessEqual,
-                CompareRelation::GreaterThan,
-                CompareRelation::GreaterEqual,
-            ]
-            .map(move |relation| {
-                move |left, right| OldConditionTerm::Compare {
-                    format,
-                    relation,
-                    left,
-                    right,
-                }
-            })
-        });
-    for make in comparisons {
+    use CompareRelation::{GreaterEqual, GreaterThan, LessEqual, LessThan};
+    use MachineIntegerType::{Int64, UInt64};
+    let comparisons = [Int64, UInt64].into_iter().flat_map(|format| {
+        [LessThan, LessEqual, GreaterThan, GreaterEqual].map(|relation| (format, relation))
+    });
+    for (format, relation) in comparisons {
+        let make = |left, right| OldConditionTerm::Compare {
+            format,
+            relation,
+            left,
+            right,
+        };
+        let signed_min = OldMachineTerm::int64_constant(i64::MIN);
+        let unsigned_max = OldMachineTerm::uint64_constant(u64::MAX);
         for bound in [
-            OldMachineTerm::int64_constant(i64::MIN),
-            OldMachineTerm::uint64_constant(u64::MAX),
+            OldMachineTerm::int64_constant(7),
+            signed_min.clone(),
+            unsigned_max.clone(),
         ] {
+            // A type endpoint can decide the comparison. Interior bounds
+            // still exercise exact substitution for every relation.
+            let literal = match (format, relation) {
+                (Int64, LessThan) if bound == signed_min => Some(false),
+                (Int64, GreaterEqual) if bound == signed_min => Some(true),
+                (UInt64, LessEqual) if bound == unsigned_max => Some(true),
+                (UInt64, GreaterThan) if bound == unsigned_max => Some(false),
+                _ => None,
+            };
+            let written = make(Box::new(y.clone()), Box::new(bound.clone()));
+            let rewritten = match literal {
+                Some(value) => StoredConditionTerm::constant(value),
+                None => written.clone().into(),
+            };
             for truth in [false, true] {
                 let goal = Proposition::condition_is(
                     make(Box::new(x.clone()), Box::new(bound.clone())),
                     truth,
                 );
-                let expected = Proposition::condition_is(
-                    make(Box::new(y.clone()), Box::new(bound.clone())),
-                    truth,
-                );
+                let expected = Proposition::condition_is(rewritten.clone(), truth);
                 assert!(
                     PureFactStore::default()
                         .check_equality_rewrite(&goal, &cited)
                         .is_err()
                 );
+                let forged = Proposition::condition_is(written.clone(), !truth);
                 let mut costs = Vec::new();
                 for facts in &fact_sets {
                     let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
                         facts.check_equality_rewrite(&goal, &cited)
                     });
                     let mut checked = result.unwrap();
-                    assert_eq!(checked.proposition(), &expected);
-                    let forged = Proposition::condition_is(
-                        make(Box::new(y.clone()), Box::new(bound.clone())),
-                        !truth,
+                    assert_eq!(
+                        checked.proposition(),
+                        &expected,
+                        "{format:?} {relation:?} {bound:?}"
                     );
                     assert!(!checked.try_present_as(&forged));
+                    if literal.is_some() {
+                        let opposite = Proposition::condition_is(rewritten.clone(), !truth);
+                        assert!(!checked.try_present_as(&opposite));
+                    }
                     assert_eq!(checked.proposition(), &expected);
                     costs.push(work);
                 }
