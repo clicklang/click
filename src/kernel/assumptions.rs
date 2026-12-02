@@ -2759,6 +2759,16 @@ fn collect_scoped_leaf_memory_load_keys(
     leaf: MachineOperandView<'_>,
     keys: &mut BTreeSet<(AddressBase, u64)>,
 ) {
+    if let MachineOperandView::Shared(root) = leaf {
+        match root.node() {
+            KernelTermNode::IntegerToMachine { .. } => return,
+            KernelTermNode::BoolCast { .. } => {
+                let (_, guard) = leaf.boolean_conversion().expect("stored Boolean cast");
+                return collect_stored_condition_memory_load_keys(&guard, keys);
+            }
+            _ => {}
+        }
+    }
     if let MachineOperandView::Shared(root) = leaf
         && matches!(root.node(), KernelTermNode::FloatConvert { .. })
     {
