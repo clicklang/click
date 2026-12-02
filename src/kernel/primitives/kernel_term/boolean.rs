@@ -682,6 +682,25 @@ impl<'a> BooleanOperandView<'a> {
         ))
     }
 
+    /// Inspect just the left operand. A consumer selecting this field need not
+    /// open the right operand's written expression.
+    pub(crate) fn written_comparison_left(
+        self,
+    ) -> Option<(CompareRelation, MachineOperandView<'a>)> {
+        let Self::Shared(root) = self else {
+            return None;
+        };
+        let KernelTermNode::BoolCompare {
+            relation,
+            arguments: [left, _],
+            ..
+        } = root.node()
+        else {
+            return None;
+        };
+        Some((*relation, MachineOperandView::Shared(left)))
+    }
+
     pub(crate) fn comparison(
         self,
     ) -> Option<(
@@ -711,6 +730,33 @@ fn written_predicate_operand(root: &KernelTerm) -> MachineOperandView<'_> {
     match root.node() {
         KernelTermNode::WrittenMachine(input) => MachineOperandView::Old(input.value()),
         _ => MachineOperandView::Shared(root),
+    }
+}
+
+impl KernelTerm {
+    pub(in crate::kernel) fn machine_predicate_roots(
+        &self,
+    ) -> Option<(crate::kernel::BitvectorComparisonOp, [&Self; 2])> {
+        use crate::kernel::BitvectorComparisonOp;
+        Some(match self.node() {
+            KernelTermNode::BoolCompare {
+                format,
+                relation,
+                arguments,
+            } => (
+                BitvectorComparisonOp::Compare(*format, *relation),
+                arguments.each_ref(),
+            ),
+            KernelTermNode::BoolOverflow {
+                format,
+                operation,
+                arguments,
+            } => (
+                BitvectorComparisonOp::Overflows(*format, *operation),
+                arguments.each_ref(),
+            ),
+            _ => return None,
+        })
     }
 }
 

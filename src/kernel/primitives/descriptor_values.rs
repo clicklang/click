@@ -789,12 +789,10 @@ impl ConditionFacts {
         left: &OldMachineTerm,
         right: &OldMachineTerm,
     ) -> Option<bool> {
-        self.get_atomic(ConditionIdentity::Overflows {
-            format,
-            op,
-            left,
-            right,
-        })
+        self.get_atomic(ConditionIdentity::machine_predicate(
+            BitvectorComparisonOp::Overflows(format, op),
+            [left, right],
+        ))
     }
 }
 
@@ -1765,6 +1763,25 @@ impl StoredConditionTerm {
                 ))
             }
             KernelTermNode::BoolCompare { .. } | KernelTermNode::BoolOverflow { .. } => {
+                if let Some((operator, operands)) = root.machine_predicate_roots()
+                    && operands.iter().any(|root| {
+                        PredicateWord::from_view(MachineOperandView::Shared(root)).is_some()
+                    })
+                {
+                    let written = operands.map(|root| {
+                        let view = MachineOperandView::Shared(root);
+                        PredicateWord::from_view(view)
+                            .is_none()
+                            .then(|| view.written_predicate_operand())
+                    });
+                    let operands = [0, 1].map(|index| match &written[index] {
+                        Some(word) => MachineOperandView::Old(word.as_ref()),
+                        None => MachineOperandView::Shared(operands[index]),
+                    });
+                    return read(ConditionIdentity::retained_machine_predicate(
+                        operator, operands,
+                    ));
+                }
                 let (operator, operands) = self
                     .written_machine_predicate_operands()
                     .expect("machine predicate");

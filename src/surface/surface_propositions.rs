@@ -82,7 +82,8 @@ impl StoreReadKey {
         let Proposition::ConditionIs(condition, true) = equation else {
             return None;
         };
-        let (_, CompareRelation::Equal, [left, _]) = condition.producer_view().comparison()? else {
+        let (CompareRelation::Equal, left) = condition.producer_view().written_comparison_left()?
+        else {
             return None;
         };
         // Inspect only the written read. The store value can be arbitrarily deep.
