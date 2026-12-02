@@ -36,12 +36,12 @@ fn wide_scalar_root_validation_does_not_scan_legacy_operand_trees() {
     for size in [16, 64, 256, 1024] {
         let mut term = OldMachineTerm::var(Variable(148_006));
         for _ in 0..size {
-            term = OldMachineTerm::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Add,
-                left: Box::new(term),
-                right: Box::new(OldMachineTerm::uint64_constant(1)),
-            };
+            term = OldMachineTerm::written_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::Add,
+                term,
+                OldMachineTerm::uint64_constant(1),
+            );
         }
         let (accepted, work) = crate::instrumentation::measure_deterministic_work(|| {
             MachineIntegerType::UInt128.accepts_wide_term(&term)

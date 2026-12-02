@@ -3193,7 +3193,7 @@ thread_local! {
         std::collections::HashMap<(Load, LoadKind), (ScalarReadComparisonIdentity, bool)>,
     > = Default::default();
     static TERM_CACHE: std::cell::RefCell<
-        std::collections::HashMap<crate::kernel::memory_history::CanonicalWordKey, OldMachineTerm>,
+        std::collections::HashMap<crate::kernel::memory_history::CanonicalWordKey, crate::kernel::WrittenWordSlot>,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
     #[cfg(test)]
     static LOAD_SUBSTITUTION_TERM_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -3392,9 +3392,44 @@ fn stored_pointer_address(address: &Address) -> Option<Address> {
     )))
 }
 
+/// A comparison rewrite belongs to its input producer. Its root already
+/// identifies the full written arithmetic DAG, including its selected reads.
+#[derive(Default)]
+pub(in crate::kernel) struct ComparisonMemo {
+    conditions: std::collections::HashMap<(KernelTerm, bool), Option<Proposition>>,
+    others: std::collections::HashMap<Proposition, Option<Proposition>>,
+}
+impl ComparisonMemo {
+    pub(in crate::kernel) fn get(&self, input: &Proposition) -> Option<&Option<Proposition>> {
+        match input {
+            Proposition::ConditionIs(field, truth) => {
+                self.conditions.get(&(field.kernel_operand(), *truth))
+            }
+            _ => self.others.get(input),
+        }
+    }
+    pub(in crate::kernel) fn insert(&mut self, input: &Proposition, result: Option<Proposition>) {
+        if self.conditions.len() + self.others.len() >= 4096 {
+            self.clear();
+        }
+        match input {
+            Proposition::ConditionIs(field, truth) => {
+                self.conditions
+                    .insert((field.kernel_operand(), *truth), result);
+            }
+            _ => {
+                self.others.insert(input.clone(), result);
+            }
+        }
+    }
+    pub(in crate::kernel) fn clear(&mut self) {
+        self.conditions.clear();
+        self.others.clear();
+    }
+}
+
 thread_local! {
-    static COMPARISON_FORMS: std::cell::RefCell<std::collections::HashMap<Proposition, Option<Proposition>>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
+    static COMPARISON_FORMS: std::cell::RefCell<ComparisonMemo> = Default::default();
 }
 
 /// The comparison form of `proposition`: each read of a stored cell
@@ -3444,11 +3479,7 @@ pub(crate) fn comparison_form(proposition: &Proposition) -> Option<Proposition> 
         result = Some(decided);
     }
     COMPARISON_FORMS.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.len() >= 4096 {
-            cache.clear();
-        }
-        cache.insert(proposition.clone(), result.clone());
+        cache.borrow_mut().insert(proposition, result.clone());
     });
     result
 }
@@ -3552,32 +3583,37 @@ fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
     collector.collect(proposition);
     let mut variables = std::collections::BTreeSet::new();
     collector.extend_into(&mut variables);
-    let reads = collector.take_read_terms().collect::<Vec<_>>();
+    let reads = collector.take_read_inputs().collect::<Vec<_>>();
     // A read of a library or enum value is the value its state stores
     // at that address, as a scalar read is: one cell lookup, no walk. A
     // value of a type Click knows only by name is not one of these.
     let algebraic_reads = reads
         .iter()
-        .filter_map(|read| {
-            let OldMachineTerm::MemoryLoad(memory, pointer, LoadKind::Algebraic(read_type)) = read
-            else {
+        .filter_map(|(read, kind)| {
+            let LoadKind::Algebraic(read_type) = kind else {
                 return None;
             };
             if read_type.has_abstract_size() {
                 return None;
             }
-            let ProgramValue::Parameter(stored) = memory.shared_memory().known_value(pointer)?
+            let (point, address) = read.parts();
+            let address = address.written().ok()?;
+            let ProgramValue::Parameter(stored) = point.shared_memory().known_value(address)?
             else {
                 return None;
             };
-            Some(((memory.point().clone(), pointer.address().clone()), *stored))
+            Some(((point.clone(), address.clone()), *stored))
         })
         .collect::<std::collections::HashMap<_, _>>();
     let replacements = variables
         .into_iter()
         .filter(is_load_variable)
         .map(OldMachineTerm::var)
-        .chain(reads)
+        .chain(
+            reads
+                .into_iter()
+                .map(|(read, kind)| read.written_scalar(kind)),
+        )
         .filter_map(|read| read_over_write_value(&read).map(|value| (read, value)));
     let mut resolved =
         crate::kernel::proof::term_rewrite::TermRewrite::comparison_read_batch_with_algebraic(
@@ -3813,7 +3849,6 @@ fn stored_slice_at(point: &ProgramPoint, cell: &Address) -> Option<ExecutionValu
             cell,
             crate::kernel::WIDE_POINTER_BYTE_WIDTH,
         )
-        .map(ExecutionValue::Native)
     })?;
     stored.shared_pointer()?.len()?;
     Some(stored)
@@ -3937,15 +3972,13 @@ pub(crate) fn pointer_read_over_write_decoded_value(
     if !holds_pointer_cell(read.defining_memory.memory(), &read.defining_address) {
         return None;
     }
-    let ProgramValue::Pointer(stored) = memory_shown_cell_value(
+    let stored = memory_shown_cell_value(
         &read.defining_memory,
         &read.defining_address,
         crate::kernel::C_POINTER_BYTE_WIDTH,
-    )?
-    else {
-        return None;
-    };
-    (stored.address() != pointer && decodes_as(&stored, category)).then_some(stored)
+    )?;
+    let stored = stored.pointer()?;
+    (stored.address() != pointer && decodes_as(stored, category)).then(|| stored.clone())
 }
 
 thread_local! {
@@ -3954,7 +3987,7 @@ thread_local! {
     // while its own walk runs (the walk asks block distinctness, which asks
     // this) answers nothing rather than recursing.
     static MEMORY_SHOWN_CELLS: std::cell::RefCell<
-        std::collections::HashMap<(SharedMemory, Address, u32), Option<ProgramValue>>,
+        std::collections::HashMap<(SharedMemory, Address, u32), Option<ExecutionValue>>,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
     static MEMORY_SHOWN_IN_PROGRESS: std::cell::RefCell<
         std::collections::HashSet<(SharedMemory, Address, u32)>,
@@ -3984,7 +4017,7 @@ fn memory_shown_cell_value(
     memory: &SharedMemory,
     address: &Address,
     bytes: u32,
-) -> Option<ProgramValue> {
+) -> Option<ExecutionValue> {
     let key = (memory.clone(), address.clone(), bytes);
     if let Some(hit) = MEMORY_SHOWN_CELLS.with(|cache| cache.borrow().get(&key).cloned()) {
         return hit;
@@ -4008,12 +4041,14 @@ fn memory_shown_cell_value_uncached(
     memory: &SharedMemory,
     address: &Address,
     bytes: u32,
-) -> Option<ProgramValue> {
+) -> Option<ExecutionValue> {
     // The read's own state must hold the cell: a projection interned from
     // several sources names its oldest, which need not be this read's.
-    let held = memory
-        .known_value(address)
-        .or_else(|| memory.known_union_pointer(address))?;
+    let held = memory.known_retained_value(address).or_else(|| {
+        memory
+            .known_union_pointer(address)
+            .map(ExecutionValue::from)
+    })?;
     let source = crate::kernel::prelude::canonical_load_projection_source(memory, address)
         .unwrap_or_else(|| memory.clone());
     let (last_memory, last_stopped_by) =
@@ -4398,14 +4433,11 @@ fn stored_pointer_for_load(load: &Load, category: Option<PointerLoadCategory>) -
     if !holds_pointer_cell(memory.memory(), cell) {
         return None;
     }
-    let ProgramValue::Pointer(stored) =
-        memory_shown_cell_value(memory, cell, crate::kernel::C_POINTER_BYTE_WIDTH)?
-    else {
-        return None;
-    };
+    let stored = memory_shown_cell_value(memory, cell, crate::kernel::C_POINTER_BYTE_WIDTH)?;
+    let stored = stored.pointer()?;
     (!matches!(&stored.address().base, AddressBase::Load(own) if own == load)
-        && decodes_as(&stored, category))
-    .then_some(stored)
+        && decodes_as(stored, category))
+    .then(|| stored.clone())
 }
 
 /// The stored address of the pointer read, decoded at `category` (none: the
@@ -4744,7 +4776,7 @@ fn proposition_mentions_structural_read(proposition: &Proposition) -> bool {
         crate::kernel::proof::term_rewrite::IntegerSubstitutionVariableCollector::uncharged();
     collector.collect_read_terms();
     collector.collect(proposition);
-    collector.take_read_terms().next().is_some()
+    collector.take_read_inputs().next().is_some()
 }
 
 /// The identities load variables are minted from.
@@ -4766,7 +4798,8 @@ pub(crate) fn canonical_term(term: &OldMachineTerm) -> OldMachineTerm {
         CanonicalWordInput::Rewrite(key) => key,
     };
     if let Some(key) = &key
-        && let Some(hit) = TERM_CACHE.with(|cache| cache.borrow().get(key).cloned())
+        && let Some(hit) =
+            TERM_CACHE.with(|cache| cache.borrow().get(key).map(|word| word.written().clone()))
     {
         return hit;
     }
@@ -4786,7 +4819,7 @@ pub(crate) fn canonical_term(term: &OldMachineTerm) -> OldMachineTerm {
             if cache.len() >= 100_000 {
                 cache.clear();
             }
-            cache.insert(key, result.clone());
+            cache.insert(key, result.clone().into());
         });
     }
     result
@@ -5295,6 +5328,9 @@ fn select_scalar_reads_impl(
     retain_selected: bool,
     may_have_pointer: &mut bool,
 ) -> OldMachineTerm {
+    if SharedMachineIntegerTerm::read_free_arithmetic_depth(term).is_some() {
+        return term.clone();
+    }
     enum Task<'a> {
         VisitTerm(&'a OldMachineTerm),
         VisitCondition(&'a crate::kernel::StoredConditionTerm),
@@ -5330,7 +5366,7 @@ fn select_scalar_reads_impl(
                 // when this entire expression consists of ordinary machine arithmetic.
                 if !*may_have_pointer {
                     *may_have_pointer = match term {
-                        OldMachineTerm::Binary { .. }
+                        OldMachineTerm::RetainedBinary { .. }
                         | OldMachineTerm::RetainedUnary(_)
                         | OldMachineTerm::RetainedLiteral(_) => false,
                         OldMachineTerm::RetainedVariable(variable) => {
@@ -5726,6 +5762,14 @@ pub(in crate::kernel) fn term_mentions_a_memory_load(term: &OldMachineTerm) -> b
     match term {
         OldMachineTerm::SharedLeaf(_) => false,
         OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => false,
+        OldMachineTerm::RetainedBinary { left, right, .. } => {
+            [left.root(), right.root()].into_iter().any(|child| {
+                operand_mentions_a_memory_load(crate::kernel::MachineOperandView::Shared(child))
+            })
+        }
+        OldMachineTerm::RetainedUnary(unary) => operand_mentions_a_memory_load(
+            crate::kernel::MachineOperandView::Shared(unary.parts().2),
+        ),
         OldMachineTerm::MemoryLoad(_, _, _) => true,
         OldMachineTerm::IntegerAddress(pointer, _) => pointer
             .offset
@@ -7035,12 +7079,19 @@ mod tests {
             ProgramType::UInt8Pointer,
         )
         .with_application_count(&calls[0]);
+        let stored_root = KernelTerm::shared_pointer_value(stored.shared().clone());
         let cell = Address::new("counted_slice_cell".into(), AddressOffset::constant(0));
         let memory = intern_memory_ref(
-            &SymbolicMemory::new().store(cell.clone(), ProgramValue::Pointer(stored.clone())),
+            &SymbolicMemory::new().store_retained(cell.clone(), stored_root.clone().into()),
         );
         let ty = ProgramType::SlicePointer(SliceElement::UInt8);
-        let read = Pointer::slice_read(ProgramPoint::unplaced(&memory), &cell, ty);
+        let point = ProgramPoint::unplaced(&memory);
+        assert!(point.read_version_id().is_none());
+        for _ in 0..2 {
+            let selected = stored_slice_at(&point, &cell).expect("stored slice");
+            assert_eq!(selected.shared(), Some(&stored_root));
+        }
+        let read = Pointer::slice_read(point, &cell, ty);
         let mixed = read.as_ptr().with_application_count(&calls[1]);
         let before = KernelTermExport::machine_export_count();
         assert!(mixed.slice_read_load().is_none());
@@ -9851,12 +9902,12 @@ mod tests {
         for kind in [PointerIntegerKind::Exact, PointerIntegerKind::Tagged] {
             let bits = OldMachineTerm::integer_address(target.clone());
             let bits = if kind == PointerIntegerKind::Tagged {
-                OldMachineTerm::Binary {
-                    format: MachineIntegerType::UInt64,
-                    op: MachineBinaryOp::BitwiseOr,
-                    left: Box::new(bits),
-                    right: Box::new(OldMachineTerm::uint64_constant(1)),
-                }
+                OldMachineTerm::written_binary(
+                    MachineIntegerType::UInt64,
+                    MachineBinaryOp::BitwiseOr,
+                    bits,
+                    OldMachineTerm::uint64_constant(1),
+                )
             } else {
                 bits
             };
@@ -11446,7 +11497,7 @@ fn arithmetic_comparison_normalizes_selected_read_addresses_without_changing_ter
     );
     assert!(matches!(
         written,
-        OldMachineTerm::Binary {
+        OldMachineTerm::RetainedBinary {
             op: MachineBinaryOp::Add,
             ..
         }

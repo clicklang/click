@@ -20,6 +20,8 @@ pub(crate) use algebraic_call::KernelAlgebraicCall;
 mod algebraic_equality;
 mod float;
 mod machine;
+mod written_binary;
+pub use written_binary::StoredBinaryOperand;
 mod written_unary;
 pub use written_unary::StoredMachineUnary;
 mod written_word;
@@ -624,6 +626,7 @@ struct NodeKeyData {
     node: KernelTermNode,
     shared_machine_operand: bool,
     known_machine_output: bool,
+    plain_word_depth: Option<std::num::NonZeroU32>,
     written_arithmetic: written_unary::WrittenArithmetic,
     mathematical_integer: bool,
     integer_observation_arithmetic: bool,
@@ -1064,6 +1067,30 @@ impl NodeKey {
             fingerprint: hash.finish(),
             shared_machine_operand,
             known_machine_output,
+            plain_word_depth: match &node {
+                KernelTermNode::Variable(name) if !crate::kernel::is_load_variable(name) => {
+                    std::num::NonZeroU32::new(1)
+                }
+                KernelTermNode::MachineLiteral(_) | KernelTermNode::ThreadHandle(_) => {
+                    std::num::NonZeroU32::new(1)
+                }
+                KernelTermNode::MachineUnary { operand, .. } => operand
+                    .0
+                    .key
+                    .0
+                    .plain_word_depth
+                    .and_then(|n| n.checked_add(1)),
+                KernelTermNode::MachineBinary {
+                    arguments: [a, b], ..
+                } => {
+                    a.0.key
+                        .0
+                        .plain_word_depth
+                        .zip(b.0.key.0.plain_word_depth)
+                        .and_then(|(a, b)| a.max(b).checked_add(1))
+                }
+                _ => None,
+            },
             written_arithmetic: written_unary::WrittenArithmetic::for_node(&node),
             opaque_observation_boundary,
             machine_conversions,
@@ -1156,6 +1183,13 @@ impl Interner {
 }
 
 impl KernelTerm {
+    pub(in crate::kernel) fn captured_machine_application(&self) -> Option<&SharedPureApplication> {
+        match self.0.machine_leaf.0.get()? {
+            MachineLeaf::Application(application) => Some(application),
+            _ => None,
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn downgrade(&self) -> WeakKernelTerm {
         WeakKernelTerm(Arc::downgrade(&self.0))
@@ -1210,6 +1244,16 @@ impl KernelTerm {
                         machine::wrap_exact(
                             carrier,
                             self.written_machine_atom().expect("scalar leaf"),
+                        )
+                    }
+                    KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
+                        if self.0.key.0.known_machine_output
+                            && let KernelType::Program(ty) = self.ty()
+                            && let Some(format) = MachineIntegerType::from_program_type(*ty) =>
+                    {
+                        machine::wrap_exact(
+                            format,
+                            self.written_operator().expect("written operator"),
                         )
                     }
                     KernelTermNode::MachineObservationInput {
@@ -1340,6 +1384,15 @@ impl KernelTerm {
 
     pub(crate) fn has_opaque_observation_boundary(&self) -> bool {
         self.0.key.0.opaque_observation_boundary
+    }
+
+    /// Height of arithmetic built exclusively from literals, threads and unreserved names.
+    pub(in crate::kernel) fn plain_word_depth(&self) -> Option<usize> {
+        self.0
+            .key
+            .0
+            .plain_word_depth
+            .map(|depth| depth.get() as usize)
     }
 
     /// Reads in the machine arithmetic fragment. Integer conversion payloads
@@ -1740,21 +1793,25 @@ impl KernelTerm {
         }
         match operand {
             MachineOperandView::Shared(root) => root.with_machine_observation_type(format),
-            MachineOperandView::Old(_) if operand.binary().is_some() => {
-                let (operation_format, op, children) = operand.binary().unwrap();
-                Self::machine_binary_shared_as(
+            MachineOperandView::Old(OldMachineTerm::RetainedBinary {
+                format: operator_format,
+                op,
+                left,
+                right,
+            }) => {
+                let root = Self::machine_binary_shared_as(
                     format,
-                    operation_format,
-                    op,
-                    [
-                        Self::retained_machine_operand_in(import, operation_format, children[0]),
-                        Self::retained_machine_operand_in(
-                            import,
-                            children[1].binary_right_format(op, operation_format),
-                            children[1],
-                        ),
-                    ],
-                )
+                    *operator_format,
+                    *op,
+                    [left.root().clone(), right.root().clone()],
+                );
+                import
+                    .import_written_operator(
+                        &root,
+                        format,
+                        written_unary::WrittenOperatorImport::Retained,
+                    )
+                    .expect("written binary operands")
             }
             MachineOperandView::Old(OldMachineTerm::RetainedUnary(unary)) => {
                 unary.root().with_machine_observation_type(format)
@@ -1821,6 +1878,20 @@ impl KernelTerm {
         format: MachineIntegerType,
         value: OldMachineTerm,
     ) -> Self {
+        if let OldMachineTerm::RetainedBinary {
+            format: operator_format,
+            op,
+            left,
+            right,
+        } = &value
+        {
+            return Self::machine_binary_shared_as(
+                format,
+                *operator_format,
+                *op,
+                [left.root().clone(), right.root().clone()],
+            );
+        }
         if let OldMachineTerm::RetainedUnary(unary) = &value {
             return unary.root().with_machine_observation_type(format);
         }
@@ -2527,12 +2598,7 @@ mod tests {
             let word = OldMachineTerm::var(Variable(87654328));
             let slot = KernelTerm::imported_scalar(format.program_type(), &word);
             let binary = |op, a, b| KernelTerm::machine_binary_shared(format, op, [a, b]);
-            let native = |op, a, b| OldMachineTerm::Binary {
-                format,
-                op,
-                left: Box::new(a),
-                right: Box::new(b),
-            };
+            let native = |op, a, b| OldMachineTerm::written_binary(format, op, a, b);
             let pair = binary(MachineBinaryOp::Add, slot.clone(), slot.clone());
             let root = binary(MachineBinaryOp::BitwiseXor, pair, slot);
             let written_pair = native(MachineBinaryOp::Add, word.clone(), word.clone());
@@ -2614,18 +2680,18 @@ mod tests {
     fn wide_comparison_reads_wrapped_operands_with_their_written_literal_rules() {
         use MachineIntegerType::{Int32, Int64};
         let literal = OldMachineTerm::constant(2);
-        let computed = OldMachineTerm::Binary {
-            format: Int32,
-            op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::constant(1)),
-            right: Box::new(OldMachineTerm::constant(1)),
-        };
-        let wide_sum = OldMachineTerm::Binary {
-            format: Int64,
-            op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::int64_constant(1)),
-            right: Box::new(OldMachineTerm::int64_constant(1)),
-        };
+        let computed = OldMachineTerm::written_binary(
+            Int32,
+            MachineBinaryOp::Add,
+            OldMachineTerm::constant(1),
+            OldMachineTerm::constant(1),
+        );
+        let wide_sum = OldMachineTerm::written_binary(
+            Int64,
+            MachineBinaryOp::Add,
+            OldMachineTerm::int64_constant(1),
+            OldMachineTerm::int64_constant(1),
+        );
         let wide =
             |n| KernelTermImport::default().machine(Int64, &OldMachineTerm::int64_constant(n));
         for (ty, input, shifted, widened) in [

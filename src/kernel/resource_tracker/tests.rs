@@ -1371,12 +1371,12 @@ fn retained_boolean_dependencies_keep_read_order_and_opaque_calls() {
         MachineIntegerType::Int32,
         CompareRelation::Equal,
         [
-            &OldMachineTerm::Binary {
-                format: MachineIntegerType::Int32,
-                op: crate::kernel::MachineBinaryOp::Add,
-                left: Box::new(read("global:g")),
-                right: Box::new(read("global:h")),
-            },
+            &OldMachineTerm::written_binary(
+                MachineIntegerType::Int32,
+                crate::kernel::MachineBinaryOp::Add,
+                read("global:g"),
+                read("global:h"),
+            ),
             &OldMachineTerm::constant(0),
         ],
     );

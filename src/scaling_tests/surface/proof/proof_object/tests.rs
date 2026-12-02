@@ -123,12 +123,7 @@ fn same_block_offset_rewrite_work(
     let shifted = base.with_offset(AddressOffset::raw_add(
         base.offset.clone(),
         AddressOffset::scaled_int32_node(
-            binary_node!(
-                Int32,
-                Subtract,
-                Box::new(OldMachineTerm::constant(4)),
-                Box::new(k.clone()),
-            ),
+            binary_node!(Int32, Subtract, OldMachineTerm::constant(4), k.clone(),),
             4,
         ),
     ));
@@ -152,8 +147,8 @@ fn same_block_offset_rewrite_work(
                                 binary_node!(
                                     Int32,
                                     Subtract,
-                                    Box::new(OldMachineTerm::constant(4)),
-                                    Box::new(old.clone()),
+                                    OldMachineTerm::constant(4),
+                                    old.clone(),
                                 ),
                                 4,
                             ),
@@ -1555,7 +1550,7 @@ fn indexed_rewrite_does_not_spell_registered_read_definitions() {
             .iter()
             .cloned()
             .fold(OldMachineTerm::constant(0), |sum, read| {
-                binary_node!(Int32, Add, Box::new(sum), Box::new(read))
+                binary_node!(Int32, Add, sum, read)
             });
         let goal = Proposition::condition_is(
             raw_machine_comparison(
@@ -1869,8 +1864,8 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             let stored = binary_node!(
                 UInt32,
                 Remainder,
-                Box::new(OldMachineTerm::var(Variable(8_179_600 + index as u64,))),
-                Box::new(OldMachineTerm::constant(7)),
+                OldMachineTerm::var(Variable(8_179_600 + index as u64,)),
+                OldMachineTerm::constant(7),
             );
             memory = memory.store(pointer.clone(), ProgramValue::UInt32(stored.clone()));
             let load = OldMachineTerm::read_named(
@@ -1914,12 +1909,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             left,
-            &binary_node!(
-                Int32,
-                Add,
-                Box::new(right.clone()),
-                Box::new(OldMachineTerm::constant(1))
-            ),
+            &binary_node!(Int32, Add, right.clone(), OldMachineTerm::constant(1)),
         );
         assert!(!crate::kernel::is_store_fact(
             different_value.producer_view(),
@@ -1965,7 +1955,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             .iter()
             .cloned()
             .fold(OldMachineTerm::constant(0), |sum, read| {
-                binary_node!(Int32, Add, Box::new(sum), Box::new(read))
+                binary_node!(Int32, Add, sum, read)
             });
         let goal = Proposition::condition_is(
             raw_machine_comparison(
@@ -2173,12 +2163,7 @@ fn check_impossible_offset_rewrite_search(already_intrinsic: bool, native: bool)
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     &words[0],
-                    &binary_node!(
-                        Int32,
-                        Add,
-                        Box::new(words[base].clone()),
-                        Box::new(OldMachineTerm::constant(1)),
-                    ),
+                    &binary_node!(Int32, Add, words[base].clone(), OldMachineTerm::constant(1),),
                 )
             } else {
                 crate::kernel::IntegerComparisonOperator::Equal

@@ -4,7 +4,7 @@ fn var(id: u64) -> OldMachineTerm {
     OldMachineTerm::var(Variable(id))
 }
 fn add(left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
-    binary_node!(Int32, Add, Box::new(left), Box::new(right))
+    binary_node!(Int32, Add, left, right)
 }
 fn eq(left: OldMachineTerm, right: OldMachineTerm) -> crate::kernel::StoredConditionTerm {
     StoredConditionTerm::int32_equal(left, right)
@@ -76,11 +76,8 @@ fn int32_addition_does_not_cancel_commute_or_merge_other_sorts() {
     assert!(!graph.are_int32_equal(&var(1), &var(2)));
     assert!(!graph.are_int32_equal(&add(var(1), var(3)), &add(var(3), var(1))));
     graph.add_int32_equality(&var(1), &var(2));
-    let wide = |v| OldMachineTerm::Binary {
-        format: MachineIntegerType::Int64,
-        op: MachineBinaryOp::Add,
-        left: Box::new(v),
-        right: Box::new(var(3)),
+    let wide = |v| {
+        OldMachineTerm::written_binary(MachineIntegerType::Int64, MachineBinaryOp::Add, v, var(3))
     };
     assert!(!graph.are_int32_equal(&wide(var(1)), &wide(var(2))));
     assert!(!graph.are_int32_equal(&add(var(1), var(3)), &wide(var(1))));

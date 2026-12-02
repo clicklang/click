@@ -77,7 +77,7 @@ impl StoredMachineTerm {
         Self::new(self.format(), rewrite(self.old_form()))
     }
     pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
-        match self.root() {
+        match self.0.written_operand_root() {
             Some(root) => MachineOperandView::Shared(root),
             None => self.old_form().into(),
         }
@@ -87,6 +87,17 @@ impl StoredMachineTerm {
     }
     pub(crate) fn root(&self) -> Option<&KernelTerm> {
         self.0.root()
+    }
+
+    /// Recover an exact retained producer, including an input read whose
+    /// native compatibility result has not been requested.
+    pub(in crate::kernel) fn producer_root(&self) -> Option<KernelTerm> {
+        self.0.producer_root()
+    }
+
+    #[cfg(test)]
+    pub(in crate::kernel) fn has_written_output(&self) -> bool {
+        self.0.has_written_machine_output()
     }
     pub(in crate::kernel) fn storage_key(
         &self,
@@ -274,12 +285,12 @@ mod tests {
         let variable = OldMachineTerm::var(Variable(10994061));
         let literal = OldMachineTerm::uint32_constant(u32::MAX);
         for (left, right) in [(variable.clone(), literal.clone()), (literal, variable)] {
-            let native = OldMachineTerm::Binary {
-                op: MachineBinaryOp::Add,
+            let native = OldMachineTerm::written_binary(
                 format,
-                left: Box::new(left.clone()),
-                right: Box::new(right.clone()),
-            };
+                MachineBinaryOp::Add,
+                left.clone(),
+                right.clone(),
+            );
             let root = KernelTerm::machine_binary_shared(
                 format,
                 MachineBinaryOp::Add,
@@ -300,16 +311,16 @@ mod tests {
     fn hashing_a_compound_descriptor_keeps_its_written_output_cold() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let native = OldMachineTerm::Binary {
-            op: MachineBinaryOp::Add,
+        let native = OldMachineTerm::written_binary(
             format,
-            left: Box::new(OldMachineTerm::written_unary(
+            MachineBinaryOp::Add,
+            OldMachineTerm::written_unary(
                 format,
                 MachineUnaryOp::BitwiseNot,
                 OldMachineTerm::var(Variable(10994062)),
-            )),
-            right: Box::new(OldMachineTerm::constant(7)),
-        };
+            ),
+            OldMachineTerm::constant(7),
+        );
         let descriptor = StoredMachineTerm::new(format, native.clone());
         fn hash(word: &impl Hash) -> u64 {
             let mut state = std::hash::DefaultHasher::new();
@@ -580,17 +591,6 @@ fn is_machine_atom(term: &OldMachineTerm) -> bool {
     is_literal_or_variable(term) || matches!(term, OldMachineTerm::SharedLeaf(_))
 }
 
-fn is_shallow_machine_arithmetic(
-    term: &OldMachineTerm,
-    accepts_atom: impl Fn(&OldMachineTerm) -> bool,
-) -> bool {
-    match term {
-        OldMachineTerm::RetainedUnary(_) => false,
-        OldMachineTerm::Binary { left, right, .. } => accepts_atom(left) && accepts_atom(right),
-        _ => accepts_atom(term),
-    }
-}
-
 /// Import the written arithmetic tree bottom-up. The result carrier is selected
 /// by the parent, and may differ from the operator's own signedness.
 fn written_arithmetic_operand(
@@ -599,8 +599,10 @@ fn written_arithmetic_operand(
     import: &mut KernelTermImport,
     mut retain_numeric_import: bool,
 ) -> Option<KernelTerm> {
+    use MachineOperandView as V;
     enum Frame<'a> {
-        Visit(MachineIntegerType, &'a OldMachineTerm),
+        Visit(MachineIntegerType, V<'a>),
+        Remember(u64, MachineIntegerType),
         Binary(MachineIntegerType, MachineIntegerType, MachineBinaryOp),
         Cast(
             MachineIntegerType,
@@ -609,65 +611,62 @@ fn written_arithmetic_operand(
             MachineIntegerType,
         ),
     }
-    if is_shallow_machine_arithmetic(term, is_machine_atom) {
+    let view = V::from(term);
+    if is_machine_atom(term)
+        || view.binary().is_some_and(|(_, _, operands)| {
+            operands
+                .iter()
+                .all(|operand| operand.written_leaf().is_some())
+        })
+    {
         return Some(import.machine(result, term));
     }
-    let mut pending = vec![Frame::Visit(result, term)];
-    let mut operands = Vec::new();
+    let mut pending = vec![Frame::Visit(result, view)];
+    let mut operands: Vec<KernelTerm> = Vec::new();
+    let mut imported = std::collections::HashMap::<(u64, MachineIntegerType), KernelTerm>::new();
     while let Some(frame) = pending.pop() {
         match frame {
-            Frame::Visit(result, term) => match term {
-                OldMachineTerm::Binary {
-                    format,
-                    op,
-                    left,
-                    right,
-                } => {
+            Frame::Remember(id, result) => {
+                imported.insert((id, result), operands.last()?.clone());
+            }
+            Frame::Visit(result, operand) => {
+                if let V::Shared(root) = operand {
+                    if let Some(done) = imported.get(&(root.id(), result)) {
+                        operands.push(done.clone());
+                        continue;
+                    }
+                    pending.push(Frame::Remember(root.id(), result));
+                }
+                if let Some((format, op, [left, right])) = operand.binary() {
                     crate::instrumentation::record_deterministic_work(1);
-                    pending.push(Frame::Binary(result, *format, *op));
-                    let right_format =
-                        MachineOperandView::from(right.as_ref()).binary_right_format(*op, *format);
-                    pending.push(Frame::Visit(right_format, right));
-                    pending.push(Frame::Visit(*format, left));
-                }
-                OldMachineTerm::RetainedUnary(unary) => {
-                    // A typed operand may contain a written load name.
-                    retain_numeric_import = false;
-                    operands.push(unary.root().with_machine_observation_type(result));
-                }
-                OldMachineTerm::Cast {
-                    spelling,
-                    from,
-                    to,
-                    value,
-                } => {
-                    // Export restores the fixed formats of a legacy spelling.
-                    // Keep a nonstandard written pair in its original carrier.
-                    if spelling
+                    pending.push(Frame::Binary(result, format, op));
+                    pending.push(Frame::Visit(right.binary_right_format(op, format), right));
+                    pending.push(Frame::Visit(format, left));
+                } else if let Some((encoding, from, to, value)) = operand.cast() {
+                    if encoding
                         .legacy_formats()
-                        .is_some_and(|pair| pair != (*from, *to))
+                        .is_some_and(|pair| pair != (from, to))
                     {
                         return None;
                     }
                     crate::instrumentation::record_deterministic_work(1);
-                    pending.push(Frame::Cast(result, *spelling, *from, *to));
-                    pending.push(Frame::Visit(*from, value));
-                }
-                // A written variable keeps its name, including a registered
-                // load name. The parent supplies its result format.
-                OldMachineTerm::RetainedVariable(variable) => {
-                    let variable = variable.variable();
-                    retain_numeric_import &= !crate::kernel::is_load_variable(variable);
+                    pending.push(Frame::Cast(result, encoding, from, to));
+                    pending.push(Frame::Visit(from, value));
+                } else if operand.unary().is_some() {
+                    retain_numeric_import = false;
+                    operands.push(KernelTerm::retained_machine_operand(result, operand));
+                } else if let Some(id) = operand.variable() {
+                    retain_numeric_import &= !crate::kernel::is_load_variable(id);
                     operands.push(KernelTerm::variable(
                         KernelType::Program(result.program_type()),
-                        *variable,
+                        *id,
                     ));
+                } else if operand.written_leaf().is_some() {
+                    operands.push(KernelTerm::retained_machine_operand(result, operand));
+                } else {
+                    return None;
                 }
-                OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::SharedLeaf(_) => {
-                    operands.push(import.machine(result, term))
-                }
-                _ => return None,
-            },
+            }
             Frame::Binary(result, format, op) => {
                 let right = operands.pop().expect("right arithmetic operand");
                 let left = operands.pop().expect("left arithmetic operand");
@@ -713,7 +712,7 @@ fn written_machine_comparison(
             || matches!(
                 term,
                 OldMachineTerm::RetainedUnary(_)
-                    | OldMachineTerm::Binary { .. }
+                    | OldMachineTerm::RetainedBinary { .. }
                     | OldMachineTerm::Cast { .. }
             )
     }) {
@@ -1366,9 +1365,19 @@ impl StoredConditionTerm {
         left: &OldMachineTerm,
         right: &OldMachineTerm,
     ) -> Self {
+        Self::signed_int32_at_least_views(left.into(), right.into())
+    }
+
+    pub(in crate::kernel) fn signed_int32_at_least_views(
+        left: MachineOperandView<'_>,
+        right: MachineOperandView<'_>,
+    ) -> Self {
         let format = MachineIntegerType::Int32;
         let mut import = KernelTermImport::for_exact_field_inputs();
-        let operands = [left, right].map(|operand| import.machine(format, operand));
+        let operands = [left, right].map(|operand| match operand {
+            MachineOperandView::Shared(root) => root.clone(),
+            MachineOperandView::Old(word) => import.machine(format, word),
+        });
         Self::from_root(KernelTerm::boolean_comparison(
             format,
             CompareRelation::GreaterEqual,
@@ -2413,18 +2422,18 @@ mod protocol_value_tests {
         let _session = crate::kernel::VerificationSession::enter();
         for (word, count) in [(T::Int32, T::UInt64), (T::UInt64, T::Int32)] {
             let variable = OldMachineTerm::var(Variable(87654127));
-            let count_expression = OldMachineTerm::Binary {
-                op: MachineBinaryOp::Add,
-                format: count,
-                left: Box::new(variable.clone()),
-                right: Box::new(variable.clone()),
-            };
-            let shift = OldMachineTerm::Binary {
-                op: MachineBinaryOp::ShiftRight,
-                format: word,
-                left: Box::new(variable.clone()),
-                right: Box::new(count_expression),
-            };
+            let count_expression = OldMachineTerm::written_binary(
+                count,
+                MachineBinaryOp::Add,
+                variable.clone(),
+                variable.clone(),
+            );
+            let shift = OldMachineTerm::written_binary(
+                word,
+                MachineBinaryOp::ShiftRight,
+                variable.clone(),
+                count_expression,
+            );
             let comparison = StoredConditionTerm::from_written_machine_comparison(
                 word,
                 CompareRelation::LessThan,
@@ -2477,12 +2486,12 @@ mod protocol_value_tests {
                 operand = OldMachineTerm::written_unary(
                     signed,
                     MachineUnaryOp::BitwiseNot,
-                    OldMachineTerm::Binary {
-                        format: unsigned,
-                        op: MachineBinaryOp::ShiftRight,
-                        left: Box::new(operand),
-                        right: Box::new(OldMachineTerm::var(Variable(10993900 + index))),
-                    },
+                    OldMachineTerm::written_binary(
+                        unsigned,
+                        MachineBinaryOp::ShiftRight,
+                        operand,
+                        OldMachineTerm::var(Variable(10993900 + index)),
+                    ),
                 );
             }
 
@@ -2583,16 +2592,16 @@ mod protocol_value_tests {
                 kind,
             );
             let (name, _) = crate::kernel::eval::load_variable_for_term(&read).unwrap();
-            let operand = OldMachineTerm::Binary {
+            let operand = OldMachineTerm::written_binary(
                 format,
-                op: MachineBinaryOp::Add,
-                left: Box::new(OldMachineTerm::written_unary(
+                MachineBinaryOp::Add,
+                OldMachineTerm::written_unary(
                     format,
                     MachineUnaryOp::BitwiseNot,
                     OldMachineTerm::var(name),
-                )),
-                right: Box::new(one),
-            };
+                ),
+                one,
+            );
             let written = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
                 CompareRelation::Equal,
@@ -2622,12 +2631,12 @@ mod protocol_value_tests {
                     MachineUnaryOp::BitwiseNot,
                     unsigned.clone(),
                 ),
-                OldMachineTerm::Binary {
-                    format: MachineIntegerType::UInt32,
-                    op: MachineBinaryOp::Divide,
-                    left: Box::new(OldMachineTerm::var(Variable(10993895))),
-                    right: Box::new(signed.clone()),
-                },
+                OldMachineTerm::written_binary(
+                    MachineIntegerType::UInt32,
+                    MachineBinaryOp::Divide,
+                    OldMachineTerm::var(Variable(10993895)),
+                    signed.clone(),
+                ),
             ),
             (
                 MachineIntegerType::UInt32,
@@ -3013,12 +3022,12 @@ mod term_payload_contract_tests {
             assert_eq!(stored.clone().root().map(KernelTerm::id), Some(root.id()));
             assert!(!root.has_cached_native_argument());
             assert_eq!(KernelTermExport::machine_export_count(), exports);
-            let native = OldMachineTerm::Binary {
+            let native = OldMachineTerm::written_binary(
                 format,
-                op: MachineBinaryOp::Add,
-                left: Box::new(OldMachineTerm::var(variables[0])),
-                right: Box::new(OldMachineTerm::var(variables[1])),
-            };
+                MachineBinaryOp::Add,
+                OldMachineTerm::var(variables[0]),
+                OldMachineTerm::var(variables[1]),
+            );
             let input = StoredMachineTerm::from(native.clone());
             assert_eq!(stored.old_form(), &native);
             assert_eq!(stored, input);

@@ -457,7 +457,7 @@ fn term_mentions_pointer(term: &OldMachineTerm, target: &crate::kernel::Address)
             binary_term!(Bits32, Add, left, right)
             | binary_term!(Bits32, Subtract, left, right)
             | binary_term!(Bits32, Multiply, left, right)
-            | OldMachineTerm::Binary {
+            | OldMachineTerm::RetainedBinary {
                 format: MachineIntegerType::UInt64,
                 op:
                     MachineBinaryOp::Add
@@ -688,7 +688,7 @@ fn bounded_term_work_count(root: &OldMachineTerm, count: &mut usize) -> bool {
             binary_term!(Bits32, Add, left, right)
             | binary_term!(Bits32, Subtract, left, right)
             | binary_term!(Bits32, Multiply, left, right)
-            | OldMachineTerm::Binary {
+            | OldMachineTerm::RetainedBinary {
                 format: MachineIntegerType::UInt64,
                 op:
                     MachineBinaryOp::Add
@@ -1001,12 +1001,7 @@ mod tests {
     fn deep_float_candidate_is_rejected_before_recursive_helpers() {
         let mut term = OldMachineTerm::var(Variable(1));
         for _ in 0..300 {
-            term = binary_node!(
-                Int32,
-                Add,
-                Box::new(term),
-                Box::new(OldMachineTerm::constant(1))
-            );
+            term = binary_node!(Int32, Add, term, OldMachineTerm::constant(1));
         }
         let goal = Proposition::condition_is(
             crate::kernel::KernelFloatType::Float32.written_predicate(

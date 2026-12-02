@@ -312,6 +312,14 @@ fn signed_not(term: MachineOperandView<'_>) -> Option<MachineOperandView<'_>> {
 }
 
 fn signed_read(term: MachineOperandView<'_>) -> Option<crate::kernel::KernelTerm> {
+    let term = match term {
+        MachineOperandView::Shared(root)
+            if let Some(word @ OldMachineTerm::MemoryLoad(..)) = root.retained_machine_input() =>
+        {
+            MachineOperandView::Old(word)
+        }
+        term => term,
+    };
     match term {
         MachineOperandView::Old(word @ OldMachineTerm::MemoryLoad(..)) => {
             crate::kernel::KernelTermImport::default()
@@ -374,7 +382,7 @@ pub(crate) enum SignedArithmeticComparison {
 /// An 8- or 16-bit value is a value of its own width, so its 32-bit
 /// observation is its widening, which every one- and two-byte value keeps.
 /// One match on the root.
-fn widened_narrowed_operand(
+pub(crate) fn widened_narrowed_operand(
     term: MachineOperandView<'_>,
 ) -> Option<(
     MachineOperandView<'_>,
@@ -1104,12 +1112,12 @@ mod tests {
         );
         let computed = OldMachineTerm::legacy_cast(
             MachineCastSpelling::UInt32From64,
-            Box::new(OldMachineTerm::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Add,
-                left: Box::new(variable),
-                right: Box::new(OldMachineTerm::uint64_constant(2)),
-            }),
+            Box::new(OldMachineTerm::written_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::Add,
+                variable,
+                OldMachineTerm::uint64_constant(2),
+            )),
         );
         assert!(is_opaque_atom(&computed));
         assert_ne!(
@@ -1176,7 +1184,7 @@ mod format_tests {
     /// would read as an `int32` one (decision G7).
     #[test]
     fn the_signed_fragment_refuses_a_uint32_sign_free_operator() {
-        let operand = || Box::new(OldMachineTerm::var(Variable(186_001)));
+        let operand = || OldMachineTerm::var(Variable(186_001));
         assert!(signed_binary((&binary_node!(Int32, Add, operand(), operand())).into()).is_some());
         assert!(
             signed_binary((&binary_node!(Int32, Divide, operand(), operand())).into()).is_some()

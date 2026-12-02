@@ -2,7 +2,9 @@ use super::prelude::*;
 use super::{ResourceDescription, ResourceFieldSchema};
 use crate::kernel::constant_u32;
 use crate::kernel::eval::SpecDivision;
-use crate::kernel::{CompareRelation, MachineOperandView, ProgramPoint, StoredPointerOffset};
+use crate::kernel::{
+    CompareRelation, MachineOperandView, OverflowOperation, ProgramPoint, StoredPointerOffset,
+};
 use crate::kernel::{OffsetTree, OffsetView};
 
 mod existential;
@@ -7023,7 +7025,6 @@ fn evaluate_resource_count_paths(
                     creation.observe_symbolic(&description)
                 };
                 if let Some(symbolic) = symbolic {
-                    let entry = symbolic.entry_count.clone();
                     // An imported control's checked equality to a population
                     // count entails this bound, including any member owned by
                     // the helper at entry. It is not an arbitrary C assumption.
@@ -7034,15 +7035,18 @@ fn evaluate_resource_count_paths(
                     if let Some((true, quantity)) = &symbolic.symbolic_delta
                         && symbolic.delta > 0
                     {
-                        let overflow = StoredConditionTerm::signed_add_overflows(
-                            quantity.clone(),
-                            OldMachineTerm::constant(symbolic.delta as u32),
+                        let numerical = OldMachineTerm::constant(symbolic.delta as u32);
+                        let [left, right] = [quantity.operand_view(), (&numerical).into()];
+                        let overflow = StoredConditionTerm::machine_overflows_views(
+                            MachineIntegerType::Int32,
+                            OverflowOperation::Add,
+                            [left, right],
                         );
-                        let no_overflow = Proposition::signed_arithmetic_domain(
+                        let no_overflow = Proposition::signed_arithmetic_domain_views(
                             MachineIntegerType::Int32,
                             MachineBinaryOp::Add,
-                            quantity,
-                            &OldMachineTerm::constant(symbolic.delta as u32),
+                            left,
+                            right,
                         );
                         if !path_assumptions.proves_exact(&no_overflow)
                             && PureFactContext::decide_intrinsic_operand(overflow.producer_view())
@@ -7057,9 +7061,19 @@ fn evaluate_resource_count_paths(
                         }
                     }
                     let delta = symbolic.combined_delta();
-                    let count = match delta {
-                        None => entry,
-                        Some((true, quantity)) => {
+                    let Some((produce, quantity)) = delta else {
+                        return Ok(SpecExpressionPath {
+                            value: symbolic.entry_count.producer_root().map_or_else(
+                                || symbolic.entry_count.into_value(),
+                                ExecutionValue::Shared,
+                            ),
+                            facts,
+                            obligations,
+                        });
+                    };
+                    let entry = symbolic.entry_count.old_form().clone();
+                    let count = match produce {
+                        true => {
                             let overflow = StoredConditionTerm::signed_add_overflows(
                                 entry.clone(),
                                 quantity.clone(),
@@ -7089,7 +7103,7 @@ fn evaluate_resource_count_paths(
                             }
                             OldMachineTerm::add(entry, quantity)
                         }
-                        Some((false, quantity)) => {
+                        false => {
                             let condition =
                                 StoredConditionTerm::signed_int32_at_least(&entry, &quantity);
                             let within = Proposition::condition_is(condition.clone(), true);

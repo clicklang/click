@@ -303,6 +303,15 @@ impl Comparison {
                 if af != bf || ao != bo {
                     return false;
                 }
+                if !width && matches!((left, right), (Operand::Old(_), Operand::Old(_))) {
+                    // Written binary children retain typed handles. Admission
+                    // still checks the written width grammar at both children.
+                    if !self.machine_operands(al, bl, true) || !self.machine_operands(ar, br, true)
+                    {
+                        return false;
+                    }
+                    continue;
+                }
                 pending.extend([(al, bl), (ar, br)]);
                 continue;
             }
@@ -848,6 +857,7 @@ mod tests {
         assert!(expected[2][2]);
         assert!(!expected[3][3]);
         assert!(!expected[5][5]);
+        assert!(!expected[6][6]);
         let exports = KernelTermExport::machine_export_count();
         for (i, a) in trees.iter().enumerate() {
             for (j, b) in trees.iter().enumerate() {

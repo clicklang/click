@@ -784,17 +784,12 @@ fn concise_reason_keeps_list_entries_and_definitions_whole() {
 fn click_addition_cancels_a_negated_pointer_base() {
     let base = OldMachineTerm::var(Variable(90));
     let index = OldMachineTerm::var(Variable(91));
-    let negative_base = binary_node!(
-        Int32,
-        Subtract,
-        Box::new(OldMachineTerm::constant(0)),
-        Box::new(base.clone()),
-    );
+    let negative_base = binary_node!(Int32, Subtract, OldMachineTerm::constant(0), base.clone(),);
 
     assert_eq!(
         super::lowering::bitvector32_add(
             negative_base,
-            binary_node!(Int32, Add, Box::new(base), Box::new(index.clone())),
+            binary_node!(Int32, Add, base, index.clone()),
         ),
         index
     );
@@ -3803,12 +3798,12 @@ fn call_resource_diagnostic_distinguishes_exact_pointer_arguments_and_states() {
                     binary_node!(
                         Int32,
                         Subtract,
-                        Box::new(OldMachineTerm::read_named(
+                        OldMachineTerm::read_named(
                             crate::kernel::ProgramPoint::at(&(intern_memory(memory))),
                             Box::new(read.clone()),
                             LoadKind::Int32,
-                        )),
-                        Box::new(OldMachineTerm::var(Variable(993451))),
+                        ),
+                        OldMachineTerm::var(Variable(993451)),
                     ),
                     4,
                 ),

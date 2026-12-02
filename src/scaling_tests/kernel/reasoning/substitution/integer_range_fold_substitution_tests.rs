@@ -11,15 +11,15 @@ fn bound_variable_collection_keeps_shared_fold_endpoints_and_scopes() {
             let accumulator = Variable(1002001);
             let converted = Variable(1002002);
             let free_body = Variable(1002003);
-            let native = OldMachineTerm::Binary {
+            let native = OldMachineTerm::written_binary(
                 format,
-                op: MachineBinaryOp::Add,
-                left: Box::new(OldMachineTerm::var(item)),
-                right: Box::new(OldMachineTerm::IntegerToMachine {
+                MachineBinaryOp::Add,
+                OldMachineTerm::var(item),
+                OldMachineTerm::IntegerToMachine {
                     value: IntegerTerm::Variable(converted).into(),
                     destination: format,
-                }),
-            };
+                },
+            );
             let mut root = KernelTermImport::default()
                 .machine_arithmetic(format, &native)
                 .unwrap();

@@ -16,10 +16,22 @@ impl TermClasses {
             W::Bits64 => MachineIntegerType::UInt64,
             W::Bits128 => MachineIntegerType::UInt128,
         };
-        let atom = MachineAtom::from_numeric_operand(
-            format,
-            crate::kernel::MachineOperandView::Shared(term),
-        );
+        let atom = if let N::Variable(name) = term.node() {
+            // Variable graph nodes are keyed by declaration and carrier width.
+            let root = KernelTerm::variable(
+                crate::kernel::KernelType::Program(format.program_type()),
+                *name,
+            );
+            MachineAtom(
+                crate::kernel::SharedMachineIntegerTerm::from_shared(format, root)
+                    .expect("machine variable"),
+            )
+        } else {
+            MachineAtom::from_numeric_operand(
+                format,
+                crate::kernel::MachineOperandView::Shared(term),
+            )
+        };
         self.intern_node(match width {
             W::Bits8 | W::Bits16 => Node::MachineNarrow(atom),
             W::Bits32 => Node::Int32(atom),
@@ -495,6 +507,9 @@ impl TermClasses {
                     term.machine_conversion_leaf().expect("conversion leaf"),
                     width,
                 ),
+                N::Variable(variable) if !crate::kernel::is_load_variable(variable) => {
+                    self.intern_opaque_shared_machine(term, width)
+                }
                 N::Variable(variable) => self.intern_typed_machine(&T::var(*variable), width),
                 N::MachineLiteral(_) => {
                     crate::instrumentation::record_deterministic_work(1);
@@ -720,12 +735,12 @@ mod tests {
                 let _session = crate::kernel::VerificationSession::enter();
                 let variable = T::var(Variable(982410));
                 let other = T::var(Variable(982411));
-                let left = T::Binary {
+                let left = T::written_binary(
                     format,
-                    op: MachineBinaryOp::Add,
-                    left: Box::new(variable.clone()),
-                    right: Box::new(other.clone()),
-                };
+                    MachineBinaryOp::Add,
+                    variable.clone(),
+                    other.clone(),
+                );
                 let mut import = KernelTermImport::default();
                 let shared_left = import.machine(format, &left);
                 let shared_right = import.machine(format, &other);
@@ -789,12 +804,12 @@ mod tests {
             } else {
                 T::uint64_constant(1)
             };
-            let child = T::Binary {
-                format: MachineIntegerType::UInt32,
-                op: MachineBinaryOp::Add,
-                left: Box::new(variable.clone()),
-                right: Box::new(literal.clone()),
-            };
+            let child = T::written_binary(
+                MachineIntegerType::UInt32,
+                MachineBinaryOp::Add,
+                variable.clone(),
+                literal.clone(),
+            );
             for op in [
                 MachineBinaryOp::Add,
                 MachineBinaryOp::Subtract,
@@ -802,23 +817,18 @@ mod tests {
                 MachineBinaryOp::ShiftRight,
             ] {
                 for left in [variable.clone(), child.clone()] {
-                    let term = T::Binary {
+                    let term = T::written_binary(format, op, left, literal.clone());
+                    let cancellation = T::written_binary(
                         format,
-                        op,
-                        left: Box::new(left),
-                        right: Box::new(literal.clone()),
-                    };
-                    let cancellation = T::Binary {
-                        format,
-                        op: MachineBinaryOp::Subtract,
-                        left: Box::new(T::Binary {
+                        MachineBinaryOp::Subtract,
+                        T::written_binary(
                             format,
-                            op: MachineBinaryOp::Add,
-                            left: Box::new(term.clone()),
-                            right: Box::new(literal.clone()),
-                        }),
-                        right: Box::new(literal.clone()),
-                    };
+                            MachineBinaryOp::Add,
+                            term.clone(),
+                            literal.clone(),
+                        ),
+                        literal.clone(),
+                    );
                     let complement = T::written_unary(
                         format,
                         crate::kernel::MachineUnaryOp::BitwiseNot,
@@ -895,12 +905,7 @@ mod tests {
                 MachineBinaryOp::BitwiseXor,
             ] {
                 for right in [variable(981001), constant(0), constant(1)] {
-                    let boxed = T::Binary {
-                        format,
-                        op,
-                        left: Box::new(variable(981000)),
-                        right: Box::new(right),
-                    };
+                    let boxed = T::written_binary(format, op, variable(981000), right.clone());
                     let shared = KernelTermImport::default().machine(format, &boxed);
                     let observation =
                         SharedMachineIntegerTerm::from_shared(format, shared.clone()).unwrap();
@@ -912,11 +917,7 @@ mod tests {
                     let observed = IntegerTerm::Machine(observation);
                     classes.intern_integer(&observed);
                     classes.add_typed_equality(width, &variable(981000), &constant(3));
-                    let mut replaced = boxed.clone();
-                    let T::Binary { left, .. } = &mut replaced else {
-                        unreachable!()
-                    };
-                    **left = constant(3);
+                    let replaced = T::written_binary(format, op, constant(3), right);
                     let after = classes.intern_typed_machine(&replaced, width);
                     let again = classes.intern_shared_machine(&shared, width);
                     assert_eq!(classes.root(after), classes.root(again));

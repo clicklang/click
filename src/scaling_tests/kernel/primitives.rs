@@ -8,15 +8,15 @@ use super::*;
 fn deep_uint8_value(depth: u64) -> OldMachineTerm {
     let mut value = OldMachineTerm::var(Variable(930_000));
     for _ in 0..depth {
-        value = OldMachineTerm::Binary {
-            format: MachineIntegerType::UInt8,
-            op: MachineBinaryOp::Add,
-            left: Box::new(value),
-            right: Box::new(OldMachineTerm::machine_constant(
+        value = OldMachineTerm::written_binary(
+            MachineIntegerType::UInt8,
+            MachineBinaryOp::Add,
+            value,
+            OldMachineTerm::machine_constant(
                 MachineIntegerConstant::from_signed(MachineIntegerType::UInt8.format(), 1)
                     .expect("1 is a uint8 value"),
-            )),
-        };
+            ),
+        );
     }
     value
 }

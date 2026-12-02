@@ -1714,57 +1714,47 @@ fn bounded_uint64_tag_equation(
     value: &OldMachineTerm,
     assumptions: &PureFactContext,
 ) -> Option<StoredConditionTerm> {
-    if let OldMachineTerm::Binary {
-        format: MachineIntegerType::UInt64,
-        op: MachineBinaryOp::BitwiseAnd,
-        left: inner,
-        right: mask,
-    } = value
-        && let Some(mask) = mask.uint64_as_const()
-    {
-        let (a, b, addition) = match inner.as_ref() {
-            OldMachineTerm::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::BitwiseOr,
-                left: a,
-                right: b,
-            } => (a, b, false),
-            OldMachineTerm::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Add,
-                left: a,
-                right: b,
-            } => (a, b, true),
-            _ => return None,
+    use MachineBinaryOp::{Add, BitwiseAnd, BitwiseOr};
+    use MachineIntegerType::UInt64;
+
+    let (UInt64, BitwiseAnd, [inner, mask]) = MachineOperandView::from(value).binary()? else {
+        return None;
+    };
+    let mask = mask.uint64_constant()?;
+    let (UInt64, op @ (BitwiseOr | Add), [a, b]) = inner.binary()? else {
+        return None;
+    };
+    for (word, tag) in [(a, b), (b, a)] {
+        let Some(bits) = super::pointer_tags::tag_bound_citing(
+            tag,
+            assumptions,
+            &mut super::pointer_tags::UsedFacts::new(),
+        ) else {
+            continue;
         };
-        for (word, tag) in [(a, b), (b, a)] {
-            let Some(bits) = super::pointer_tags::tag_bound_citing(
-                crate::kernel::MachineOperandView::Old(tag),
-                assumptions,
-                &mut super::pointer_tags::UsedFacts::new(),
-            ) else {
+        if bits & mask != 0 {
+            continue;
+        }
+        // This program-path fact uses the written predicate's exact lookup.
+        let written = match word {
+            MachineOperandView::Old(word) => word.clone(),
+            MachineOperandView::Shared(root) => {
+                KernelTermExport::machine(root).expect("written tag operand")
+            }
+        };
+        if op == Add {
+            let Some(alignment) = bits.checked_add(1).and_then(u64::checked_next_power_of_two)
+            else {
                 continue;
             };
-            if bits & mask != 0 {
+            if !word_low_bits_clear(&written, alignment - 1, assumptions) {
                 continue;
             }
-            if addition {
-                let Some(alignment) = bits.checked_add(1).and_then(u64::checked_next_power_of_two)
-                else {
-                    continue;
-                };
-                if !word_low_bits_clear(word, alignment - 1, assumptions) {
-                    continue;
-                }
-            }
-            return Some(StoredConditionTerm::uint64_equal(
-                value.clone(),
-                OldMachineTerm::uint64_bitwise_and(
-                    word.as_ref().clone(),
-                    OldMachineTerm::uint64_constant(mask),
-                ),
-            ));
         }
+        return Some(StoredConditionTerm::uint64_equal(
+            value.clone(),
+            OldMachineTerm::uint64_bitwise_and(written, OldMachineTerm::uint64_constant(mask)),
+        ));
     }
     None
 }

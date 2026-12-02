@@ -983,22 +983,17 @@ mod shared_operand_tests {
                     MachineBinaryOp::Subtract,
                     MachineBinaryOp::BitwiseAnd,
                 ] {
-                    words.push(OldMachineTerm::Binary {
-                        format: source,
+                    words.push(OldMachineTerm::written_binary(
+                        source,
                         op,
-                        left: Box::new(words[0].clone()),
-                        right: Box::new(
-                            source
-                                .constant_term(
-                                    MachineIntegerConstant::from_integer(
-                                        source.format(),
-                                        &7.into(),
-                                    )
+                        words[0].clone(),
+                        source
+                            .constant_term(
+                                MachineIntegerConstant::from_integer(source.format(), &7.into())
                                     .unwrap(),
-                                )
-                                .unwrap(),
-                        ),
-                    });
+                            )
+                            .unwrap(),
+                    ));
                 }
             }
             if matches!(source.format().bits(), 32 | 64) {
@@ -1067,40 +1062,38 @@ mod shared_operand_tests {
                     MachineBinaryOp::Multiply,
                 ] {
                     for n in [0, 1, 7] {
-                        words.push(OldMachineTerm::Binary {
-                            format: source,
+                        words.push(OldMachineTerm::written_binary(
+                            source,
                             op,
-                            left: Box::new(OldMachineTerm::var(Variable(982104))),
-                            right: Box::new(
-                                source
-                                    .constant_term(
-                                        MachineIntegerConstant::from_integer(
-                                            source.format(),
-                                            &n.into(),
-                                        )
-                                        .unwrap(),
+                            OldMachineTerm::var(Variable(982104)),
+                            source
+                                .constant_term(
+                                    MachineIntegerConstant::from_integer(
+                                        source.format(),
+                                        &n.into(),
                                     )
                                     .unwrap(),
-                            ),
-                        });
+                                )
+                                .unwrap(),
+                        ));
                     }
                 }
             }
             if source == MachineIntegerType::UInt64 {
                 for op in [MachineBinaryOp::Add, MachineBinaryOp::Subtract] {
-                    words.push(OldMachineTerm::Binary {
-                        format: source,
+                    words.push(OldMachineTerm::written_binary(
+                        source,
                         op,
-                        left: Box::new(OldMachineTerm::uint64_constant(u64::MAX)),
-                        right: Box::new(OldMachineTerm::uint64_constant(1)),
-                    });
+                        OldMachineTerm::uint64_constant(u64::MAX),
+                        OldMachineTerm::uint64_constant(1),
+                    ));
                 }
-                words.push(OldMachineTerm::Binary {
-                    format: source,
-                    op: MachineBinaryOp::Add,
-                    left: Box::new(OldMachineTerm::uint64_constant(7)),
-                    right: Box::new(OldMachineTerm::var(Variable(982104))),
-                });
+                words.push(OldMachineTerm::written_binary(
+                    source,
+                    MachineBinaryOp::Add,
+                    OldMachineTerm::uint64_constant(7),
+                    OldMachineTerm::var(Variable(982104)),
+                ));
             }
             for destination in super::super::FORMATS {
                 for word in &words {

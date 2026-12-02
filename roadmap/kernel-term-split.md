@@ -330,6 +330,16 @@ Complement export keeps a shared prefix intact and rejects a nonword
 operand. A numeric import can resolve a registered load name while an
 exact-field import reproduces its declaration.
 
+The binary deletion replaces the recursive operands of
+`OldMachineTerm::Binary` with two `StoredBinaryOperand` handles. Use
+`MachineOperandView::binary()` to borrow the operator and both children.
+Each handle supplies its own `written()` output on demand. The result
+carrier, operator format and shift-count format can differ. Checking uses
+the count's format before applying the signed or unsigned shift rule.
+Written comparison import visits a shared child once per observation format.
+The XOR normalizer counts parity over shared subexpressions and keeps the
+first written occurrence of each surviving operand.
+
 The step 4a deletion probe at `cb12c0a370` removed only the enum arm and ran
 `cargo check --all-targets --features fast-gate`. The compiler reported the
 missing arm at 70 distinct lines across 38 files, including tests. Two
@@ -1246,6 +1256,12 @@ binding declarations. A sibling memory branch can advance without changing the
 binding names that another branch raises from an equal memory key.
 [PR 5059](https://github.com/clicklang/click/pull/5059)
 
+Stored floating calls, matches and recognized conversions use retained
+producers in locals and memory cells. Equal keys keep each branch's argument
+or operand read points. Captured machine calls also build their keys from
+their selected argument slots and keep the complete written call cold until
+explicit output is requested.
+
 A native arithmetic lookup uses the retained typed import to check a
 fingerprint match. Signed and unsigned probes reuse the same written syntax
 within one verification session.
@@ -1320,6 +1336,14 @@ Memory-resolution equality memos and recursion guards share the prepared typed
 word keys for their selected operands. Guard reentry and incomplete-query
 handling stay within the same branch and proof scope.
 
+The comparison read collector keeps the exact point and address of its first
+selected structural read for each key. Presence checks use the retained
+descriptor directly, and diagnostic output renders the selected descriptor.
+Atomic load canonicalization and comparison-form word caches keep their written
+results. Cold and warm reads preserve each selected address's declaration.
+The pointer-read cache also retains the selected cell. An unplaced counted
+slice lookup keeps its own application producer when the answer is cached.
+
 Machine condition-side indexes and overflow decisions use typed operand keys.
 When canonicalization preserves read-free arithmetic, the index reuses the
 retained arithmetic identity. A lookup still returns the admitted condition
@@ -1351,6 +1375,13 @@ form.
 The checked completion index files literal outcomes by their typed carrier,
 written format and bits. A complete pointer-sized word keeps its pointer and
 tag in the key. Compound results bypass the literal index.
+
+Specialized returned authority evidence keeps the selected population count
+in machine storage. A count without a delta keeps the original producer
+from the live ledger, including its exact read point. Two replay orders
+preserve the first admitted count in each sibling branch.
+The specification count observation also keeps the selected entry and member
+quantities in storage while checking the count bound.
 
 Step 21 remains open for the remaining compound word slots, observation inputs
 and machine-keyed maps.

@@ -241,7 +241,9 @@ pub(super) fn collect_load_keys(root: &KernelTerm, keys: &mut BTreeSet<(AddressB
                     .machine_predicate()
                     .expect("machine predicate operands");
                 for operand in operands {
-                    collect_bitvector_memory_load_keys(&operand.written_predicate_operand(), keys);
+                    visit_machine_operand_scoped_leaves(operand, |leaf| {
+                        collect_scoped_leaf_memory_load_keys(leaf, keys)
+                    });
                 }
             }
             KernelTermNode::AlgebraicEqual { .. } => {

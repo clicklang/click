@@ -265,12 +265,12 @@ mod tests {
         )
     }
     fn result(left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
-        OldMachineTerm::Binary {
-            format: MachineIntegerType::Int32,
-            op: MachineBinaryOp::Divide,
-            left: Box::new(left),
-            right: Box::new(right),
-        }
+        OldMachineTerm::written_binary(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Divide,
+            left,
+            right,
+        )
     }
 
     #[test]

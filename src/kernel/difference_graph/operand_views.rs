@@ -1034,12 +1034,7 @@ mod tests {
             };
             let x = OldMachineTerm::var(Variable(997801));
             let n = OldMachineTerm::var(Variable(997802));
-            let native = |op, left, right| OldMachineTerm::Binary {
-                format: ty,
-                op,
-                left: Box::new(left),
-                right: Box::new(right),
-            };
+            let native = |op, left, right| OldMachineTerm::written_binary(ty, op, left, right);
             let twice = native(MachineBinaryOp::Multiply, word(2), x.clone());
             let limit = if ty == MachineIntegerType::Int32 {
                 1073741823
@@ -1165,12 +1160,7 @@ mod tests {
                 cases.push((
                     Domain::Int32,
                     ty,
-                    OldMachineTerm::Binary {
-                        format: ty,
-                        op,
-                        left: Box::new(x.clone()),
-                        right: Box::new(OldMachineTerm::constant(3)),
-                    },
+                    OldMachineTerm::written_binary(ty, op, x.clone(), OldMachineTerm::constant(3)),
                 ));
             }
         }
@@ -1268,12 +1258,12 @@ mod tests {
                 MachineIntegerType::UInt64 => OldMachineTerm::uint64_constant(2),
                 _ => OldMachineTerm::constant(2),
             };
-            let left = OldMachineTerm::Binary {
-                format: ty,
-                op: MachineBinaryOp::Add,
-                left: Box::new(OldMachineTerm::var(Variable(997851))),
-                right: Box::new(two),
-            };
+            let left = OldMachineTerm::written_binary(
+                ty,
+                MachineBinaryOp::Add,
+                OldMachineTerm::var(Variable(997851)),
+                two,
+            );
             let right = OldMachineTerm::var(Variable(997852));
             let mut graph = DifferenceGraph::new();
             graph.assume_stored_condition(
@@ -1348,12 +1338,12 @@ mod tests {
                 MachineIntegerType::UInt64 => OldMachineTerm::uint64_constant(n as u64),
                 _ => OldMachineTerm::constant(n as u32),
             };
-            let native_left = OldMachineTerm::Binary {
-                format: ty,
-                op: MachineBinaryOp::Multiply,
-                left: Box::new(OldMachineTerm::var(Variable(997861))),
-                right: Box::new(word(3)),
-            };
+            let native_left = OldMachineTerm::written_binary(
+                ty,
+                MachineBinaryOp::Multiply,
+                OldMachineTerm::var(Variable(997861)),
+                word(3),
+            );
             let native_right = OldMachineTerm::var(Variable(997862));
             let left = KernelTermImport::default()
                 .machine_arithmetic(ty, &native_left)

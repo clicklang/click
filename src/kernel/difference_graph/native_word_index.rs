@@ -92,11 +92,13 @@ fn typed_and_written_variables_share_one_lookup_in_each_branch() {
 #[test]
 fn a_fingerprint_match_still_checks_the_written_operand() {
     use crate::kernel::{MachineBinaryOp, MachineIntegerType, Variable};
-    let word = |operation| OldMachineTerm::Binary {
-        op: operation,
-        format: MachineIntegerType::Int32,
-        left: Box::new(OldMachineTerm::var(Variable(9167))),
-        right: Box::new(OldMachineTerm::constant(3)),
+    let word = |operation| {
+        OldMachineTerm::written_binary(
+            MachineIntegerType::Int32,
+            operation,
+            OldMachineTerm::var(Variable(9167)),
+            OldMachineTerm::constant(3),
+        )
     };
     let sum = word(MachineBinaryOp::Add);
     let product = word(MachineBinaryOp::Multiply);

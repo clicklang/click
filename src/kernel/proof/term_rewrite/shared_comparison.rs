@@ -1077,12 +1077,12 @@ fn comparison_read_fixture(value: OldMachineTerm) -> (Variable, Variable) {
             .store(pointer(index.clone()), ProgramValue::Int32(value)),
     );
     let point = crate::kernel::ProgramPoint::starting_at(memory.memory());
-    let written = OldMachineTerm::Binary {
-        format: ty,
-        op: MachineBinaryOp::Add,
-        left: Box::new(index.clone()),
-        right: Box::new(OldMachineTerm::constant(0)),
-    };
+    let written = OldMachineTerm::written_binary(
+        ty,
+        MachineBinaryOp::Add,
+        index.clone(),
+        OldMachineTerm::constant(0),
+    );
     let load = crate::kernel::eval::load_variable_for_exact_cell(
         &point,
         &pointer(written),
@@ -1330,12 +1330,12 @@ mod tests {
     fn shared_conditional_remainders_preserve_selected_guards() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
-            let n = OldMachineTerm::Binary {
+            let n = OldMachineTerm::written_binary(
                 format,
-                op: MachineBinaryOp::Add,
-                left: OldMachineTerm::var(Variable(985001)).into(),
-                right: OldMachineTerm::var(Variable(985002)).into(),
-            };
+                MachineBinaryOp::Add,
+                OldMachineTerm::var(Variable(985001)),
+                OldMachineTerm::var(Variable(985002)),
+            );
             let constant = |number| {
                 crate::kernel::machine_integer::range::constant_word(
                     format,
@@ -1347,32 +1347,31 @@ mod tests {
                 let d = constant(divisor);
                 let inputs = [
                     n.clone(),
-                    OldMachineTerm::Binary {
+                    OldMachineTerm::written_binary(
                         format,
-                        op: MachineBinaryOp::Subtract,
-                        left: n.clone().into(),
-                        right: d.clone().into(),
-                    },
-                    OldMachineTerm::Binary {
+                        MachineBinaryOp::Subtract,
+                        n.clone(),
+                        d.clone(),
+                    ),
+                    OldMachineTerm::written_binary(
                         format,
-                        op: MachineBinaryOp::Subtract,
-                        left: n.clone().into(),
-                        right: OldMachineTerm::Binary {
+                        MachineBinaryOp::Subtract,
+                        n.clone(),
+                        OldMachineTerm::written_binary(
                             format,
-                            op: MachineBinaryOp::Remainder,
-                            left: n.clone().into(),
-                            right: d.clone().into(),
-                        }
-                        .into(),
-                    },
+                            MachineBinaryOp::Remainder,
+                            n.clone(),
+                            d.clone(),
+                        ),
+                    ),
                 ];
                 for input in inputs {
-                    let native = OldMachineTerm::Binary {
+                    let native = OldMachineTerm::written_binary(
                         format,
-                        op: MachineBinaryOp::Remainder,
-                        left: input.into(),
-                        right: d.clone().into(),
-                    };
+                        MachineBinaryOp::Remainder,
+                        input,
+                        d.clone(),
+                    );
                     let guards = native
                         .guarded_remainder_rewrite()
                         .map(|(guards, _)| guards)
@@ -1399,12 +1398,12 @@ mod tests {
             low.clone(),
             OldMachineTerm::sign_cast32(T::UInt32, T::Int32, low),
         ] {
-            let input = OldMachineTerm::Binary {
-                format: T::Int32,
-                op: MachineBinaryOp::Remainder,
-                left: low.into(),
-                right: OldMachineTerm::constant(5).into(),
-            };
+            let input = OldMachineTerm::written_binary(
+                T::Int32,
+                MachineBinaryOp::Remainder,
+                low,
+                OldMachineTerm::constant(5),
+            );
             let guards = input.guarded_remainder_rewrite().unwrap().0;
             check_conditional_parity(T::Int32, input, guards);
         }
@@ -1426,12 +1425,12 @@ mod tests {
         ] {
             for destination in [T::Int8, T::UInt8, T::Int16, T::UInt16] {
                 let value = if source.format().bits() >= 32 {
-                    OldMachineTerm::Binary {
-                        format: source,
-                        op: MachineBinaryOp::Add,
-                        left: OldMachineTerm::var(Variable(985011)).into(),
-                        right: OldMachineTerm::var(Variable(985012)).into(),
-                    }
+                    OldMachineTerm::written_binary(
+                        source,
+                        MachineBinaryOp::Add,
+                        OldMachineTerm::var(Variable(985011)),
+                        OldMachineTerm::var(Variable(985012)),
+                    )
                 } else {
                     OldMachineTerm::var(Variable(985011))
                 };
@@ -1548,12 +1547,12 @@ mod tests {
                 value: source.clone(),
                 destination: format,
             };
-            let expression = OldMachineTerm::Binary {
+            let expression = OldMachineTerm::written_binary(
                 format,
-                op: MachineBinaryOp::Add,
-                left: Box::new(conversion.clone()),
-                right: Box::new(conversion),
-            };
+                MachineBinaryOp::Add,
+                conversion.clone(),
+                conversion,
+            );
             for destination in formats {
                 for native in [
                     OldMachineTerm::Cast {
@@ -1601,12 +1600,12 @@ mod tests {
         let replacement = OldMachineTerm::add(source.clone(), a.clone());
         for native in [
             source.clone(),
-            OldMachineTerm::Binary {
+            OldMachineTerm::written_binary(
                 format,
-                op: MachineBinaryOp::Multiply,
-                left: Box::new(source.clone()),
-                right: Box::new(source.clone()),
-            },
+                MachineBinaryOp::Multiply,
+                source.clone(),
+                source.clone(),
+            ),
             OldMachineTerm::add(b, a),
         ] {
             let expected = TermRewrite::for_bits_checked(&source, &replacement).bits(&native);
@@ -1684,12 +1683,12 @@ mod tests {
             value: IntegerTerm::Variable(variable).into(),
             destination: format,
         };
-        let native = OldMachineTerm::Binary {
+        let native = OldMachineTerm::written_binary(
             format,
-            op: MachineBinaryOp::Multiply,
-            left: Box::new(source),
-            right: Box::new(OldMachineTerm::var(variable)),
-        };
+            MachineBinaryOp::Multiply,
+            source,
+            OldMachineTerm::var(variable),
+        );
         let root = imported(format, native.clone());
         let empty = BTreeMap::new();
         for shadowed in [false, true] {
@@ -1740,12 +1739,8 @@ mod tests {
                 MachineBinaryOp::ShiftRight,
                 MachineBinaryOp::BitwiseAnd,
             ] {
-                let native = OldMachineTerm::Binary {
-                    format,
-                    op,
-                    left: Box::new(variable.clone()),
-                    right: Box::new(variable.clone()),
-                };
+                let native =
+                    OldMachineTerm::written_binary(format, op, variable.clone(), variable.clone());
                 let root = imported(format, native.clone());
                 for number in [0, 1, 7] {
                     let replacement = crate::kernel::machine_integer::range::constant_word(
@@ -1933,10 +1928,10 @@ mod tests {
         let expression = |integer| {
             imported(
                 format,
-                OldMachineTerm::Binary {
+                OldMachineTerm::written_binary(
                     format,
-                    op: MachineBinaryOp::Add,
-                    left: Box::new(OldMachineTerm::IntegerToMachine {
+                    MachineBinaryOp::Add,
+                    OldMachineTerm::IntegerToMachine {
                         destination: format,
                         value: IntegerTerm::Add(
                             IntegerTerm::Variable(integer).into(),
@@ -1947,9 +1942,9 @@ mod tests {
                             .into(),
                         )
                         .into(),
-                    }),
-                    right: Box::new(OldMachineTerm::var(c)),
-                },
+                    },
+                    OldMachineTerm::var(c),
+                ),
             )
         };
         let (left, right) = (expression(a), expression(b));
@@ -2058,11 +2053,8 @@ mod tests {
                 crate::kernel::machine_integer::range::constant_word(format, &0.into()).unwrap();
             let one =
                 crate::kernel::machine_integer::range::constant_word(format, &1.into()).unwrap();
-            let make = |op, a: OldMachineTerm, b: OldMachineTerm| OldMachineTerm::Binary {
-                format,
-                op,
-                left: Box::new(a),
-                right: Box::new(b),
+            let make = |op, a: OldMachineTerm, b: OldMachineTerm| {
+                OldMachineTerm::written_binary(format, op, a, b)
             };
             let add = make(MachineBinaryOp::Add, x.clone(), y.clone());
             let sub = make(MachineBinaryOp::Subtract, x.clone(), y.clone());

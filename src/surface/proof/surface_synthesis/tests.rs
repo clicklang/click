@@ -1069,13 +1069,8 @@ fn external_byte_range_requirement(binder: Variable, length: &OldMachineTerm) ->
                 bytes: (binary_node!(
                     Int32,
                     Subtract,
-                    Box::new(binary_node!(
-                        Int32,
-                        Add,
-                        Box::new(index.clone()),
-                        Box::new(OldMachineTerm::constant(1)),
-                    )),
-                    Box::new(index),
+                    binary_node!(Int32, Add, index.clone(), OldMachineTerm::constant(1),),
+                    index,
                 ))
                 .into(),
                 wide: false,
@@ -1141,13 +1136,8 @@ fn external_symbolic_element_requirement_term(
         bytes: (binary_node!(
             Int32,
             Subtract,
-            Box::new(binary_node!(
-                Int32,
-                Add,
-                Box::new(index.clone()),
-                Box::new(OldMachineTerm::constant(1)),
-            )),
-            Box::new(index),
+            binary_node!(Int32, Add, index.clone(), OldMachineTerm::constant(1),),
+            index,
         ))
         .into(),
         wide: false,
@@ -1441,13 +1431,13 @@ fn strlen_symbolic_element_range_rejects_wrong_identity() {
         bytes: (binary_node!(
             Int32,
             Subtract,
-            Box::new(binary_node!(
+            binary_node!(
                 Int32,
                 Add,
-                Box::new(OldMachineTerm::var(Variable(100_001))),
-                Box::new(OldMachineTerm::constant(1)),
-            )),
-            Box::new(OldMachineTerm::var(Variable(100_001))),
+                OldMachineTerm::var(Variable(100_001)),
+                OldMachineTerm::constant(1),
+            ),
+            OldMachineTerm::var(Variable(100_001)),
         ))
         .into(),
         wide: false,
@@ -1602,13 +1592,13 @@ fn non_external_named_range_still_uses_general_synthesis() {
         bytes: (binary_node!(
             Int32,
             Subtract,
-            Box::new(binary_node!(
+            binary_node!(
                 Int32,
                 Add,
-                Box::new(OldMachineTerm::var(Variable(100_001))),
-                Box::new(OldMachineTerm::constant(1)),
-            )),
-            Box::new(OldMachineTerm::var(Variable(100_001))),
+                OldMachineTerm::var(Variable(100_001)),
+                OldMachineTerm::constant(1),
+            ),
+            OldMachineTerm::var(Variable(100_001)),
         ))
         .into(),
         wide: false,
@@ -1755,13 +1745,8 @@ fn external_element_range_requirement(
         bytes: (binary_node!(
             Int32,
             Multiply,
-            Box::new(binary_node!(
-                Int32,
-                Subtract,
-                Box::new(end),
-                Box::new(start)
-            )),
-            Box::new(OldMachineTerm::constant(width)),
+            binary_node!(Int32, Subtract, end, start),
+            OldMachineTerm::constant(width),
         ))
         .into(),
         wide: false,
@@ -2816,8 +2801,8 @@ fn strlen_existential_guard_round_trips_without_duplicate_guard() {
     let increment = binary_node!(
         Int32,
         Add,
-        Box::new(OldMachineTerm::var(variable)),
-        Box::new(OldMachineTerm::constant(1)),
+        OldMachineTerm::var(variable),
+        OldMachineTerm::constant(1),
     );
     let requirement = crate::kernel::quantifiers::test_exists(
         "len".to_string(),
@@ -2923,8 +2908,8 @@ fn strlen_guard_prefix_synthesis_scales_linearly_and_fails_closed() {
                 &binary_node!(
                     Int32,
                     Add,
-                    Box::new(OldMachineTerm::var(variable)),
-                    Box::new(OldMachineTerm::constant(1)),
+                    OldMachineTerm::var(variable),
+                    OldMachineTerm::constant(1),
                 ),
             ),
             true,
@@ -3174,15 +3159,10 @@ fn synthesized_unsigned_operations_and_computed_orders_relower_exactly() {
     let quotient = binary_node!(
         UInt32,
         Divide,
-        Box::new(OldMachineTerm::uint32_constant(u32::MAX)),
-        Box::new(unsigned(divisor.clone())),
+        OldMachineTerm::uint32_constant(u32::MAX),
+        unsigned(divisor.clone()),
     );
-    let remainder = binary_node!(
-        UInt32,
-        Remainder,
-        Box::new(unsigned(x.clone())),
-        Box::new(unsigned(divisor))
-    );
+    let remainder = binary_node!(UInt32, Remainder, unsigned(x.clone()), unsigned(divisor));
     for condition in [
         raw_machine_comparison(
             MachineIntegerType::UInt32,
@@ -10342,12 +10322,12 @@ fn recorded_machine_names_keep_the_selected_call_and_read_event_without_export()
         MachineBinaryOp::Add,
         [a, b].map(|v| KernelTerm::variable(KernelType::Program(ProgramType::Int32), v)),
     );
-    let written = OldMachineTerm::Binary {
-        op: MachineBinaryOp::Add,
-        format: MachineIntegerType::Int32,
-        left: Box::new(OldMachineTerm::var(a)),
-        right: Box::new(OldMachineTerm::var(b)),
-    };
+    let written = OldMachineTerm::written_binary(
+        MachineIntegerType::Int32,
+        MachineBinaryOp::Add,
+        OldMachineTerm::var(a),
+        OldMachineTerm::var(b),
+    );
     let value = ExecutionValue::Shared(root.clone());
     let exports = KernelTermExport::machine_export_count();
     let mut recorded = RecordedStates::new();

@@ -34,7 +34,7 @@ fn narrow_constants_fold_modulo_their_width() {
     // A count at or past the width is not folded, as at 32 bits.
     assert!(matches!(
         fold(Ty::UInt8, Op::ShiftLeft, 1, 8),
-        OldMachineTerm::Binary { .. }
+        OldMachineTerm::RetainedBinary { .. }
     ));
     assert_eq!(
         OldMachineTerm::machine_unary(
@@ -64,20 +64,11 @@ fn a_narrow_operator_has_its_own_width() {
             "{format:?}"
         );
         // A 32-bit word is not a narrow operand.
-        let mixed = OldMachineTerm::Binary {
-            format,
-            op: Op::Add,
-            left: Box::new(OldMachineTerm::constant(1)),
-            right: Box::new(var(1)),
-        };
+        let mixed =
+            OldMachineTerm::written_binary(format, Op::Add, OldMachineTerm::constant(1), var(1));
         assert!(crate::kernel::term_width(&mixed).is_err(), "{format:?}");
         // Division reads a sign and stays promoted.
-        let quotient = OldMachineTerm::Binary {
-            format,
-            op: Op::Divide,
-            left: Box::new(var(1)),
-            right: Box::new(var(2)),
-        };
+        let quotient = OldMachineTerm::written_binary(format, Op::Divide, var(1), var(2));
         assert!(crate::kernel::term_width(&quotient).is_err(), "{format:?}");
     }
 }

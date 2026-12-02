@@ -10,20 +10,20 @@ fn word(memory: &SharedMemory, pointer: &Address, bytes: u32) -> OldMachineTerm 
     ))
 }
 fn packed(value: &OldMachineTerm, parent: &Address) -> OldMachineTerm {
-    OldMachineTerm::Binary {
-        format: MachineIntegerType::UInt64,
-        op: MachineBinaryOp::Add,
-        left: Box::new(OldMachineTerm::IntegerAddress(
+    OldMachineTerm::written_binary(
+        MachineIntegerType::UInt64,
+        MachineBinaryOp::Add,
+        OldMachineTerm::IntegerAddress(
             Box::new(parent.clone()),
             crate::kernel::AddressObjectClass::NONE,
-        )),
-        right: Box::new(OldMachineTerm::Binary {
-            format: MachineIntegerType::UInt64,
-            op: MachineBinaryOp::BitwiseAnd,
-            left: Box::new(value.clone()),
-            right: Box::new(OldMachineTerm::uint64_constant(1)),
-        }),
-    }
+        ),
+        OldMachineTerm::written_binary(
+            MachineIntegerType::UInt64,
+            MachineBinaryOp::BitwiseAnd,
+            value.clone(),
+            OldMachineTerm::uint64_constant(1),
+        ),
+    )
 }
 fn fact(a: OldMachineTerm, b: OldMachineTerm) -> Proposition {
     Proposition::condition_is(StoredConditionTerm::uint64_equal(a, b), true)
@@ -324,11 +324,13 @@ fn machine_observation_cast_round_trip_is_congruent_inside_arithmetic() {
             value: IntegerTerm::Machine(observed).into(),
             destination: format,
         };
-        let parent = |left: OldMachineTerm| OldMachineTerm::Binary {
-            format,
-            op: crate::kernel::MachineBinaryOp::Add,
-            left: left.into(),
-            right: OldMachineTerm::var(Variable(989802)).into(),
+        let parent = |left: OldMachineTerm| {
+            OldMachineTerm::written_binary(
+                format,
+                crate::kernel::MachineBinaryOp::Add,
+                left,
+                OldMachineTerm::var(Variable(989802)),
+            )
         };
         let goal = crate::kernel::StoredConditionTerm::machine_compare(
             format,
@@ -461,17 +463,16 @@ fn machine_fold_endpoint_congruence_retains_shared_operands() {
             MachineIntegerType::Int32
         };
         let fold = |value: OldMachineTerm| {
-            let native = OldMachineTerm::Binary {
+            let native = OldMachineTerm::written_binary(
                 format,
-                op: MachineBinaryOp::Add,
-                left: value.into(),
-                right: if unsigned {
+                MachineBinaryOp::Add,
+                value,
+                if unsigned {
                     OldMachineTerm::uint64_constant(1)
                 } else {
                     OldMachineTerm::constant(1)
-                }
-                .into(),
-            };
+                },
+            );
             let root = crate::kernel::KernelTermImport::default()
                 .machine_arithmetic(MachineIntegerType::Int32, &native)
                 .unwrap();

@@ -472,14 +472,14 @@ fn explicit_wide_add_sub_nodes_cancel_in_the_comparison_graph() {
                 graph.are_uint64_equal(&term, &expected),
                 "{format:?} {op:?}: {term:?} != {expected:?}"
             );
-            assert!(matches!(term, OldMachineTerm::Binary { .. }));
+            assert!(matches!(term, OldMachineTerm::RetainedBinary { .. }));
         }
         assert!(graph.are_uint64_equal(&difference(1), &base));
         assert!(!graph.are_uint64_equal(&difference(2), &base));
         assert!(
             matches!(
                 difference(1),
-                OldMachineTerm::Binary {
+                OldMachineTerm::RetainedBinary {
                     op: Op::Subtract,
                     ..
                 }

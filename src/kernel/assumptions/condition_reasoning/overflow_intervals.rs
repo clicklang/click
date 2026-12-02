@@ -1241,12 +1241,8 @@ mod tests {
         let mut import = KernelTermImport::default();
         let x = OldMachineTerm::var(Variable(994711));
         let one = OldMachineTerm::constant(1);
-        let sum = OldMachineTerm::Binary {
-            format,
-            op: MachineBinaryOp::Add,
-            left: Box::new(one.clone()),
-            right: Box::new(one.clone()),
-        };
+        let sum =
+            OldMachineTerm::written_binary(format, MachineBinaryOp::Add, one.clone(), one.clone());
         for (left, right, expected) in [
             (OldMachineTerm::constant(0), x.clone(), Some(false)),
             (x.clone(), OldMachineTerm::constant(0), Some(false)),
@@ -1290,12 +1286,7 @@ mod tests {
             } else {
                 x.clone()
             };
-            let written = OldMachineTerm::Binary {
-                format: ty,
-                op,
-                left: Box::new(x.clone()),
-                right: Box::new(right),
-            };
+            let written = OldMachineTerm::written_binary(ty, op, x.clone(), right);
             let root = KernelTermImport::default()
                 .machine_arithmetic(ty, &written)
                 .unwrap();
@@ -1914,8 +1905,8 @@ mod tests {
         let a = OldMachineTerm::var(Variable(93_010));
         let b = OldMachineTerm::var(Variable(93_011));
         for result in [
-            binary_node!(Int32, Subtract, Box::new(a.clone()), Box::new(b.clone())),
-            binary_node!(Int32, Multiply, Box::new(a.clone()), Box::new(b.clone())),
+            binary_node!(Int32, Subtract, a.clone(), b.clone()),
+            binary_node!(Int32, Multiply, a.clone(), b.clone()),
         ] {
             let assumptions = PureFactContext::new()
                 .assume_condition_field(
@@ -2436,12 +2427,12 @@ mod tests {
     fn masked_comparison_views_preserve_written_verdicts() {
         let context = PureFactContext::new();
         for mask in [0, 127, i32::MAX as u32, u32::MAX] {
-            let masked = OldMachineTerm::Binary {
-                format: MachineIntegerType::Int32,
-                op: MachineBinaryOp::BitwiseAnd,
-                left: Box::new(OldMachineTerm::var(Variable(985301))),
-                right: Box::new(OldMachineTerm::constant(mask)),
-            };
+            let masked = OldMachineTerm::written_binary(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::BitwiseAnd,
+                OldMachineTerm::var(Variable(985301)),
+                OldMachineTerm::constant(mask),
+            );
             for bound in [0, 42, 128, u32::MAX] {
                 for relation in [
                     CompareRelation::LessThan,
@@ -2555,7 +2546,7 @@ mod shared_widened_query_tests {
             left: &OldMachineTerm,
             right: &OldMachineTerm,
         ) -> Option<bool> {
-            let OldMachineTerm::Binary {
+            let OldMachineTerm::RetainedBinary {
                 format: MachineIntegerType::Int64,
                 op: MachineBinaryOp::Add,
                 left: a,
@@ -2757,12 +2748,12 @@ mod shared_overflow_query_tests {
     fn ordinary_overflow_queries_retain_legacy_sources_and_branch_scope() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let written = OldMachineTerm::Binary {
+        let written = OldMachineTerm::written_binary(
             format,
-            op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::var(Variable(983717))),
-            right: Box::new(OldMachineTerm::var(Variable(983718))),
-        };
+            MachineBinaryOp::Add,
+            OldMachineTerm::var(Variable(983717)),
+            OldMachineTerm::var(Variable(983718)),
+        );
         let operand = SharedMachineIntegerTerm::from_shared(
             format,
             KernelTermImport::default()

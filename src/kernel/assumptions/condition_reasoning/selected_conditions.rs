@@ -827,8 +827,8 @@ impl SelectedFacts<'_> {
                         binary_node!(
                             Int32,
                             Add,
-                            Box::new(right.as_ref().clone()),
-                            Box::new(OldMachineTerm::constant(1)),
+                            right.as_ref().clone(),
+                            OldMachineTerm::constant(1),
                         ),
                     )) == Some(true)
                         && self.has_exact_bitvector_inequality_after_cancellation(&left, &right)

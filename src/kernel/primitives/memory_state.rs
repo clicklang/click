@@ -3,7 +3,6 @@ use crate::kernel::CheckedPopulationMemberExchange;
 use crate::kernel::ResourceDescription;
 #[cfg(test)]
 use crate::kernel::binary_node;
-use crate::kernel::binary_term;
 use crate::kernel::population_authority::storage_creation::is_external_population_anchor;
 use crate::kernel::{CheckedPopulationAuthorityExchange, ExecutionValue};
 use crate::kernel::{CompareRelation, OverflowOperation};
@@ -151,6 +150,22 @@ fn push_registered_load(
 /// per-width operator node had before the nodes were merged.
 fn havoc_machine_binary_tag(format: MachineIntegerType, op: MachineBinaryOp) -> &'static str {
     use MachineBinaryOp as Op;
+    match (format, op) {
+        (MachineIntegerType::Int32, Op::Add) => return "ta",
+        (MachineIntegerType::Int32, Op::Subtract) => return "ts",
+        (MachineIntegerType::Int32, Op::Multiply) => return "tm",
+        (MachineIntegerType::Int32, Op::Divide) => return "td",
+        (MachineIntegerType::UInt32, Op::Divide) => return "tud",
+        (MachineIntegerType::Int32, Op::Remainder) => return "tr",
+        (MachineIntegerType::UInt32, Op::Remainder) => return "tur",
+        (MachineIntegerType::Int32, Op::ShiftLeft) => return "tl",
+        (MachineIntegerType::Int32, Op::ShiftRight) => return "tar",
+        (MachineIntegerType::UInt32, Op::ShiftRight) => return "tlr",
+        (MachineIntegerType::Int32, Op::BitwiseAnd) => return "tba",
+        (MachineIntegerType::Int32, Op::BitwiseOr) => return "tbo",
+        (MachineIntegerType::Int32, Op::BitwiseXor) => return "tbx",
+        _ => {}
+    }
     let signed = format != MachineIntegerType::UInt64;
     match (signed, op) {
         (true, Op::Add) => "ti64a",
@@ -395,45 +410,6 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                             let _ = write!(identity, "tv{};", variable.0);
                         }
                     }
-                    binary_term!(Int32, Add, left, right) => {
-                        push_havoc_binary(&mut identity, &mut tasks, "ta", *left, *right)
-                    }
-                    binary_term!(Int32, Subtract, left, right) => {
-                        push_havoc_binary(&mut identity, &mut tasks, "ts", *left, *right)
-                    }
-                    binary_term!(Int32, Multiply, left, right) => {
-                        push_havoc_binary(&mut identity, &mut tasks, "tm", *left, *right)
-                    }
-                    binary_term!(Int32, Divide, left, right) => {
-                        push_havoc_binary(&mut identity, &mut tasks, "td", *left, *right)
-                    }
-                    binary_term!(UInt32, Divide, left, right) => {
-                        push_havoc_binary(&mut identity, &mut tasks, "tud", *left, *right)
-                    }
-                    binary_term!(Int32, Remainder, left, right) => {
-                        push_havoc_binary(&mut identity, &mut tasks, "tr", *left, *right)
-                    }
-                    binary_term!(UInt32, Remainder, left, right) => {
-                        push_havoc_binary(&mut identity, &mut tasks, "tur", *left, *right)
-                    }
-                    binary_term!(Int32, ShiftLeft, left, right) => {
-                        push_havoc_binary(&mut identity, &mut tasks, "tl", *left, *right)
-                    }
-                    binary_term!(Int32, ShiftRight, left, right) => {
-                        push_havoc_binary(&mut identity, &mut tasks, "tar", *left, *right)
-                    }
-                    binary_term!(UInt32, ShiftRight, left, right) => {
-                        push_havoc_binary(&mut identity, &mut tasks, "tlr", *left, *right)
-                    }
-                    binary_term!(Int32, BitwiseAnd, left, right) => {
-                        push_havoc_binary(&mut identity, &mut tasks, "tba", *left, *right)
-                    }
-                    binary_term!(Int32, BitwiseOr, left, right) => {
-                        push_havoc_binary(&mut identity, &mut tasks, "tbo", *left, *right)
-                    }
-                    binary_term!(Int32, BitwiseXor, left, right) => {
-                        push_havoc_binary(&mut identity, &mut tasks, "tbx", *left, *right)
-                    }
                     crate::kernel::OldMachineTerm::RetainedUnary(unary)
                         if unary.parts().0 == crate::kernel::MachineIntegerType::Int32 =>
                     {
@@ -525,7 +501,7 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         tasks.push(HavocIdentityTask::Text(")"));
                         tasks.push(HavocIdentityTask::Bitvector(unary.written_child().clone()));
                     }
-                    OldMachineTerm::Binary {
+                    OldMachineTerm::RetainedBinary {
                         format,
                         op,
                         left,
@@ -534,8 +510,8 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         &mut identity,
                         &mut tasks,
                         havoc_machine_binary_tag(format, op),
-                        *left,
-                        *right,
+                        left.written().clone(),
+                        right.written().clone(),
                     ),
                     OldMachineTerm::BoolCast { to, value } => {
                         let _ = write!(identity, "tbcast{to:?}(");
@@ -1246,12 +1222,7 @@ mod havoc_identity_tests {
 
     fn nested_term(depth: usize, tail: u32) -> OldMachineTerm {
         (0..depth).fold(OldMachineTerm::constant(tail), |term, _| {
-            binary_node!(
-                Int32,
-                Add,
-                Box::new(OldMachineTerm::constant(0)),
-                Box::new(term)
-            )
+            binary_node!(Int32, Add, OldMachineTerm::constant(0), term)
         })
     }
 
@@ -2315,7 +2286,7 @@ fn held_term_atom(term: &OldMachineTerm, hasher: &mut impl std::hash::Hasher) {
         return;
     }
     let shape = match term {
-        OldMachineTerm::Binary { format, op, .. } => HeldMachineShape::Binary(*format, *op),
+        OldMachineTerm::RetainedBinary { format, op, .. } => HeldMachineShape::Binary(*format, *op),
         OldMachineTerm::RetainedUnary(unary) => {
             let (format, op, _) = unary.parts();
             HeldMachineShape::Unary(format, op)
@@ -2343,11 +2314,64 @@ pub(crate) fn held_term_fingerprint(term: &OldMachineTerm) -> u64 {
         return hasher.finish();
     }
     held_term_atom(term, &mut hasher);
-    if let Some((_, left, right)) = term.as_binary() {
+    if let OldMachineTerm::RetainedBinary { left, right, .. } = term {
+        for operand in [left, right] {
+            if held_kernel_term_atom(operand.root(), &mut hasher).is_none() {
+                held_term_atom(operand.written(), &mut hasher);
+            }
+        }
+    } else if let Some((_, left, right)) = term.as_binary() {
         held_term_atom(left, &mut hasher);
         held_term_atom(right, &mut hasher);
     }
     hasher.finish()
+}
+
+fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()> {
+    use KernelTermNode as N;
+    use std::hash::Hash;
+    if let Some(leaf) = MachineOperandView::Shared(term).written_leaf() {
+        leaf.hash(hash);
+        return Some(());
+    }
+    let shape = match term.node() {
+        N::MachineBinary {
+            format, operator, ..
+        } => HeldMachineShape::Binary(*format, *operator),
+        N::MachineUnary {
+            format, operator, ..
+        } => HeldMachineShape::Unary(*format, *operator),
+        N::MachineCast { encoding, .. } => HeldMachineShape::Cast(*encoding),
+        N::BoolCast { .. } => HeldMachineShape::BoolCast,
+        N::IntegerToMachine { .. } => HeldMachineShape::IntegerToMachine,
+        N::Call { .. } => HeldMachineShape::Call,
+        N::MachineIf { .. } => HeldMachineShape::Conditional,
+        N::MemoryLoad { .. } => {
+            held_term_atom(term.machine_read_leaf()?, hash);
+            return Some(());
+        }
+        N::ApplicationCount(_) => {
+            "application count".hash(hash);
+            return Some(());
+        }
+        N::WrittenMachine(input) => {
+            held_term_atom(input.value(), hash);
+            return Some(());
+        }
+        N::MachineObservationInput { observation, .. } => {
+            held_term_atom(observation.value(), hash);
+            return Some(());
+        }
+        N::ImportedScalar(input)
+            if MachineIntegerType::from_program_type(input.carrier()).is_some() =>
+        {
+            held_term_atom(input.value(), hash);
+            return Some(());
+        }
+        _ => return None,
+    };
+    shape.hash(hash);
+    Some(())
 }
 
 /// The existing local-name index key, read from common roots and their two
@@ -2363,60 +2387,15 @@ fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
         ("algebraic", variable).hash(&mut hasher);
         return Some(hasher.finish());
     }
-    fn atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()> {
-        use KernelTermNode as N;
-        if let Some(leaf) = MachineOperandView::Shared(term).written_leaf() {
-            leaf.hash(hash);
-            return Some(());
-        }
-        let shape = match term.node() {
-            N::MachineBinary {
-                format, operator, ..
-            } => HeldMachineShape::Binary(*format, *operator),
-            N::MachineUnary {
-                format, operator, ..
-            } => HeldMachineShape::Unary(*format, *operator),
-            N::MachineCast { encoding, .. } => HeldMachineShape::Cast(*encoding),
-            N::BoolCast { .. } => HeldMachineShape::BoolCast,
-            N::IntegerToMachine { .. } => HeldMachineShape::IntegerToMachine,
-            N::Call { .. } => HeldMachineShape::Call,
-            N::MachineIf { .. } => HeldMachineShape::Conditional,
-            N::MemoryLoad { .. } => {
-                held_term_atom(term.machine_read_leaf()?, hash);
-                return Some(());
-            }
-            N::ApplicationCount(_) => {
-                "application count".hash(hash);
-                return Some(());
-            }
-            N::WrittenMachine(input) => {
-                held_term_atom(input.value(), hash);
-                return Some(());
-            }
-            N::MachineObservationInput { observation, .. } => {
-                held_term_atom(observation.value(), hash);
-                return Some(());
-            }
-            N::ImportedScalar(input)
-                if MachineIntegerType::from_program_type(input.carrier()).is_some() =>
-            {
-                held_term_atom(input.value(), hash);
-                return Some(());
-            }
-            _ => return None,
-        };
-        shape.hash(hash);
-        Some(())
-    }
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     if let Some(application) = MachineOperandView::Shared(term).counted_application() {
         hash_held_count(application.payload_id(), &mut hash);
         return Some(hash.finish());
     }
-    atom(term, &mut hash)?;
+    held_kernel_term_atom(term, &mut hash)?;
     if let KernelTermNode::MachineBinary { arguments, .. } = term.node() {
-        atom(&arguments[0], &mut hash)?;
-        atom(&arguments[1], &mut hash)?;
+        held_kernel_term_atom(&arguments[0], &mut hash)?;
+        held_kernel_term_atom(&arguments[1], &mut hash)?;
     }
     Some(hash.finish())
 }
@@ -10039,7 +10018,7 @@ impl ExecutionState {
     pub(in crate::kernel) fn returned_authority_counts(
         &self,
         authorities: &[ResourceFact],
-    ) -> Result<Vec<OldMachineTerm>, String> {
+    ) -> Result<Vec<StoredMachineTerm>, String> {
         let descriptions = authorities
             .iter()
             .map(|fact| match fact.resource() {
@@ -10047,13 +10026,25 @@ impl ExecutionState {
                 _ => Err("expected an emitted authority".into()),
             })
             .collect::<Result<Vec<_>, String>>()?;
-        self.authority_counts_for_descriptions(descriptions)
+        self.retained_authority_counts(descriptions)
     }
 
     fn authority_counts_for_descriptions(
         &self,
         descriptions: Vec<ResourceDescription>,
     ) -> Result<Vec<OldMachineTerm>, String> {
+        self.retained_authority_counts(descriptions).map(|counts| {
+            counts
+                .into_iter()
+                .map(|count| count.old_form().clone())
+                .collect()
+        })
+    }
+
+    fn retained_authority_counts(
+        &self,
+        descriptions: Vec<ResourceDescription>,
+    ) -> Result<Vec<StoredMachineTerm>, String> {
         let mut counts = Vec::with_capacity(descriptions.len());
         for description in descriptions {
             let Some([crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))]) =
@@ -10074,30 +10065,13 @@ impl ExecutionState {
             let count = if !external && matches!(anchor.offset.view(), OffsetView::Constant(0)) {
                 events
                     .observe_term(&anchor.base, description.family())
+                    .map(StoredMachineTerm::from)
                     .map_err(|_| "Requires a current authority count")?
             } else {
-                let imported = events
+                events
                     .observe_symbolic(&description)
-                    .ok_or("Requires a current authority count")?;
-                if let Some((produce, quantity)) = imported.combined_delta() {
-                    if produce {
-                        OldMachineTerm::add(imported.entry_count, quantity)
-                    } else {
-                        OldMachineTerm::subtract(imported.entry_count, quantity)
-                    }
-                } else {
-                    match imported.delta.cmp(&0) {
-                        std::cmp::Ordering::Equal => imported.entry_count,
-                        std::cmp::Ordering::Greater => OldMachineTerm::add(
-                            imported.entry_count,
-                            OldMachineTerm::constant(imported.delta.unsigned_abs()),
-                        ),
-                        std::cmp::Ordering::Less => OldMachineTerm::subtract(
-                            imported.entry_count,
-                            OldMachineTerm::constant(imported.delta.unsigned_abs()),
-                        ),
-                    }
-                }
+                    .map(|count| count.into_current_count())
+                    .ok_or("Requires a current authority count")?
             };
             counts.push(count);
         }
@@ -12964,13 +12938,8 @@ mod local_variable_spelling_tests {
             binary_node!(
                 Int32,
                 Add,
-                Box::new(binary_node!(
-                    Int32,
-                    Add,
-                    Box::new(term),
-                    Box::new(x.clone())
-                )),
-                Box::new(OldMachineTerm::constant(1)),
+                binary_node!(Int32, Add, term, x.clone()),
+                OldMachineTerm::constant(1),
             )
         };
         let terms = [

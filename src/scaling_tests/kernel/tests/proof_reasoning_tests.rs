@@ -1170,7 +1170,7 @@ fn guarded_implication_lookup_is_keyed_by_consequent_operands() {
                     {
                         let condition = StoredConditionTerm::int32_equal(
                             new,
-                            binary_node!(Int32, Add, Box::new(old), Box::new(delta)),
+                            binary_node!(Int32, Add, old, delta),
                         );
                         if shared {
                             crate::kernel::machine_integer::comparison::retained_arithmetic_comparison(condition.producer_view()).unwrap()
@@ -1370,12 +1370,12 @@ fn wide_constant_arithmetic_work_scales_with_selected_expression() {
     for size in [4, 16, 64] {
         let mut expression = variable.clone();
         for _ in 0..size {
-            expression = OldMachineTerm::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Divide,
-                left: Box::new(expression),
-                right: Box::new(OldMachineTerm::uint64_constant(1)),
-            };
+            expression = OldMachineTerm::written_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::Divide,
+                expression,
+                OldMachineTerm::uint64_constant(1),
+            );
         }
         let (value, work) = crate::instrumentation::measure_deterministic_work(|| {
             facts.wide_constant_from_equalities(&expression)

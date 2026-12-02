@@ -263,12 +263,12 @@ fn importing_an_opposite_numeric_reading_reuses_the_retained_word_dag() {
             let _session = crate::kernel::VerificationSession::enter();
             let mut native = OldMachineTerm::var(Variable(993281));
             for index in 0..size {
-                native = OldMachineTerm::Binary {
-                    format: signed,
-                    op: MachineBinaryOp::Multiply,
-                    left: Box::new(native),
-                    right: Box::new(OldMachineTerm::var(Variable(993282 + index))),
-                };
+                native = OldMachineTerm::written_binary(
+                    signed,
+                    MachineBinaryOp::Multiply,
+                    native,
+                    OldMachineTerm::var(Variable(993282 + index)),
+                );
             }
             let original = SharedMachineIntegerTerm::intern(unsigned, native.clone());
             let exports = crate::kernel::KernelTermExport::machine_export_count();

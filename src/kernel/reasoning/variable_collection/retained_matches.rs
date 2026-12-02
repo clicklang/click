@@ -216,12 +216,12 @@ mod tests {
                     OldMachineTerm::var(Variable(2)),
                 ))],
                 binding_names: Default::default(),
-                body: OldMachineTerm::Binary {
-                    format: MachineIntegerType::Int32,
-                    op: MachineBinaryOp::Add,
-                    left: Box::new(OldMachineTerm::var(Variable(2))),
-                    right: Box::new(OldMachineTerm::var(Variable(3))),
-                },
+                body: OldMachineTerm::written_binary(
+                    MachineIntegerType::Int32,
+                    MachineBinaryOp::Add,
+                    OldMachineTerm::var(Variable(2)),
+                    OldMachineTerm::var(Variable(3)),
+                ),
             }],
         };
         let format = MachineIntegerType::Int32;
