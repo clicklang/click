@@ -345,8 +345,16 @@ share one checked continuation while finishing constructors prove the
 iteration separately. In a function's resource scope, a direct logical arm
 can finish when all paths complete execution within the scope. With a named
 resource, a direct proof `if`, binary `cases`, or C `branch` can leave one
-continuing arm that restores the resource and carries on outside the block. Routing through other nested
-scopes remains part of this design.
+continuing arm that restores the resource and carries on outside the block.
+A finishing arm inside `with` in a `maintain` proof still needs support.
+
+A loop's `otherwise` block currently proves facts for the false-guard
+exit through `have` statements. Supporting `finish()` there requires
+retaining the checked false-guard successor for the arm's private proof.
+A `break` may also leave with the guard false after changing its inputs.
+The two destinations come from the checked control-flow edges. Only the
+joining exits owe the loop's `ensuring` interface.
+
 See [the current tactic reference](../reference/tactics/index.md#what-facts-survive-a-join).
 
 ## Observable facts
