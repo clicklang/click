@@ -104,6 +104,43 @@ fn mixed_range_bounds_widen_the_selected_producer_at_its_written_signedness() {
     );
 }
 
+#[test]
+fn loadable_specification_keeps_the_selected_end_producer() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new();
+    let base = SpecExpression::value(ProgramValue::pointer(Address::symbolic(Variable(10994027))));
+    let start = SpecExpression::value(ProgramValue::Int32(0u32.into()));
+    for carrier in [ProgramType::Int32, ProgramType::UInt64] {
+        let end =
+            KernelTerm::checked_call(KernelType::Program(carrier), "selected_end".into(), vec![]);
+        let end_expression = SpecExpression::value(ExecutionValue::Shared(end.clone()));
+        let exports = KernelTermExport::machine_export_count();
+        let mut execution = ExecutionBudget::default();
+        let paths = lower_spec_memory_loadable_at_state_in(
+            SpecScope::new(&state, None, &NO_ALGEBRAIC_BINDINGS),
+            &SpecPoint::Current,
+            &base,
+            &start,
+            &end_expression,
+            1,
+            &PureFactContext::new(),
+            &mut SpecEvaluation::logical(&mut execution),
+            false,
+        )
+        .unwrap();
+        let [path] = paths.as_slice() else {
+            panic!("one loadable path")
+        };
+        let Proposition::MemoryLoadable { bytes, wide, .. } = &path.proposition else {
+            panic!("loadable proposition")
+        };
+        assert_eq!(*wide, carrier == ProgramType::UInt64);
+        assert_eq!(bytes.root(), Some(&end));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!end.has_cached_native_argument());
+    }
+}
+
 mod scaling_tests {
     use super::*;
     include!("../../scaling_tests/kernel/spec/range_storage_tests.rs");

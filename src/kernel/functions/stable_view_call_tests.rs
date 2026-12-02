@@ -2980,7 +2980,10 @@ fn refused_composite_assembly_retains_the_failed_source_clause() {
     assert_eq!(source.spelling, "*p == 0");
     assert_eq!(
         source.bindings,
-        vec![("p".into(), ProgramValue::pointer(pointer()))]
+        vec![(
+            String::from("p"),
+            StoredProgramValue::from(ProgramValue::pointer(pointer()))
+        )]
     );
 }
 

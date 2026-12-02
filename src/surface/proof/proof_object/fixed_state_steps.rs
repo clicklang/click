@@ -1927,7 +1927,7 @@ impl<'a> Proof<'a> {
             })
             .collect();
         let state = ExecutionState::at_point(&context.theorem_context.point);
-        let value = evaluate_fixed_state_expression_through_kernel_with_algebraic_values(
+        let value = evaluate_fixed_state_program_value(
             checked_witness.value(),
             self.facts().assumptions(),
             ContractEnvironment::new(&values, &arrays),
@@ -2218,35 +2218,38 @@ impl<'a> Proof<'a> {
                 .capture_instantiate_integer_argument(argument)
                 .map(InstanceArgument::Integer);
         }
-        let value = self.capture_native_argument(argument)?;
-        let uint64 = Sort::ProgramInteger(crate::kernel::MachineIntegerType::UInt64);
-        match (binder, value) {
-            (Sort::ProgramInt32, ProgramValue::Int32(argument)) => {
-                Ok(InstanceArgument::Machine(argument))
-            }
-            (binder, ProgramValue::UInt64(argument)) if *binder == uint64 => {
-                Ok(InstanceArgument::Machine(argument))
-            }
-            (
-                Sort::ProgramPointer(_) | Sort::ProgramObjectPointer(_, _),
-                ProgramValue::Pointer(pointer),
-            ) => Ok(InstanceArgument::Pointer(pointer)),
-            (binder, _) if *binder == uint64 => {
-                Err(self.step_error("`instantiate` argument did not evaluate to uint64"))
-            }
-            (Sort::ProgramPointer(_) | Sort::ProgramObjectPointer(_, _), _) => {
-                Err(self.step_error("`instantiate` argument did not evaluate to a pointer"))
-            }
+        let value = self.capture_program_argument(argument)?;
+        match binder {
+            Sort::ProgramInteger(crate::kernel::MachineIntegerType::UInt64) => value
+                .machine_word(crate::kernel::MachineIntegerType::UInt64)
+                .map(|word| {
+                    InstanceArgument::Machine(word.written_predicate_operand().into_owned())
+                })
+                .ok_or_else(|| {
+                    self.step_error("`instantiate` argument did not evaluate to uint64")
+                }),
+            Sort::ProgramPointer(_) | Sort::ProgramObjectPointer(_, _) => value
+                .pointer()
+                .cloned()
+                .map(InstanceArgument::Pointer)
+                .ok_or_else(|| {
+                    self.step_error("`instantiate` argument did not evaluate to a pointer")
+                }),
+            Sort::ProgramInt32 => value
+                .int32_word()
+                .map(|word| {
+                    InstanceArgument::Machine(word.written_predicate_operand().into_owned())
+                })
+                .ok_or_else(|| self.step_error("`instantiate` argument did not evaluate to int32")),
             _ => Err(self.step_error("`instantiate` argument did not evaluate to int32")),
         }
     }
 
-    /// Capture a native theorem operand with its original scalar or pointer
-    /// type, in exactly the environment used by explicit instantiation.
-    pub(in crate::surface::proof) fn capture_native_argument(
+    /// Capture the selected scalar or pointer at the point used by explicit instantiation.
+    pub(in crate::surface::proof) fn capture_program_argument(
         &self,
         written_argument: &SyntaxTerm,
-    ) -> Result<ProgramValue, ClickError> {
+    ) -> Result<StoredProgramValue, ClickError> {
         let argument = self.substitute_fixed_state_locals_in_expression(written_argument)?;
         let value = if let ProofContext::Pure(context) = self.context.as_ref() {
             let mut binders = BinderSet::new();
@@ -2274,7 +2277,7 @@ impl<'a> Proof<'a> {
                     context
                         .theorem_context
                         .values
-                        .get(name)
+                        .get_retained(name)
                         .map(|value| (name.clone(), value.clone()))
                 })
                 .collect();
@@ -2303,7 +2306,7 @@ impl<'a> Proof<'a> {
                 })
                 .collect();
             let state = ExecutionState::at_point(&context.theorem_context.point);
-            evaluate_fixed_state_expression_through_kernel_with_algebraic_values(
+            evaluate_fixed_state_program_value(
                 &argument,
                 self.facts().assumptions(),
                 ContractEnvironment::new(&values, &arrays),
@@ -2357,7 +2360,7 @@ impl<'a> Proof<'a> {
                         .map(|value| (name, value))
                 })
                 .collect();
-            evaluate_fixed_state_expression_through_kernel_with_algebraic_values(
+            evaluate_fixed_state_program_value(
                 &argument,
                 self.facts().assumptions(),
                 ContractEnvironment::new(&values, &array_refs),
@@ -2372,7 +2375,7 @@ impl<'a> Proof<'a> {
                 "could not evaluate `instantiate` argument: {message}"
             ))
         })?;
-        Ok(value)
+        Ok(value.into())
     }
 
     /// An `Integer` binder's argument, captured as a mathematical value in

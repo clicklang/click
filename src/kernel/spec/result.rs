@@ -272,8 +272,7 @@ impl SpecValue {
             program_value_bitvector_term(&value)?,
         )
     }
-    #[cfg(test)]
-    pub(super) fn comparison(
+    pub(crate) fn comparison(
         &self,
         op: ComparisonOperator,
         right: &Self,

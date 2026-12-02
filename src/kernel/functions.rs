@@ -6264,10 +6264,7 @@ fn prepare_verified_function_call<'a>(
             &path_assumptions,
             budget,
         )? {
-            Ok(values) => values
-                .into_iter()
-                .map(StoredProgramValue::from)
-                .collect::<Vec<_>>(),
+            Ok(values) => values,
             Err(message) => {
                 return Ok(Err(FunctionPath::new(
                     FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(message)),
@@ -7858,7 +7855,7 @@ fn call_value_arguments(
     environment: &ExecutionEnvironment,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Result<Vec<ProgramValue>, String>> {
+) -> ExecutionResult<Result<Vec<StoredProgramValue>, String>> {
     let parameters = interface.value_parameters();
     let selected = environment
         .selected_call_value_arguments
@@ -7954,17 +7951,24 @@ fn call_value_arguments(
         else {
             continue;
         };
-        let agrees = |left: ResourceFieldValue<'_>, right: ResourceFieldValue<'_>| match (
-            left.as_program_value(),
-            right.as_program_value(),
+        let agrees = |held: &ResourceFieldValues, index| match (
+            probe_arguments.program_value(index),
+            held.program_value(index),
         ) {
-            (Some(ProgramValue::Pointer(left)), Some(ProgramValue::Pointer(right))) => {
-                left.address() == right.address()
-            }
-            _ => left == right,
+            (Some(left), Some(right)) => match (left.shared_pointer(), right.shared_pointer()) {
+                (Some(left), Some(right)) => left
+                    .node()
+                    .address
+                    .written()
+                    .ok()
+                    .zip(right.node().address.written().ok())
+                    .is_some_and(|(left, right)| left == right),
+                _ => left.same_written_value(&right),
+            },
+            _ => probe_arguments.get(index) == held.get(index),
         };
         let matching_values = |candidates: &mut dyn Iterator<Item = &ResourceFact>| {
-            let mut found: Vec<ProgramValue> = Vec::new();
+            let mut found: Vec<StoredProgramValue> = Vec::new();
             for candidate in candidates {
                 crate::instrumentation::record_deterministic_work(1);
                 let Resource::Composite {
@@ -7976,23 +7980,20 @@ fn call_value_arguments(
                 };
                 if held != name
                     || held_arguments.len() != probe_arguments.len()
-                    || !arguments
-                        .iter()
-                        .zip(probe_arguments.iter().zip(held_arguments.iter()))
-                        .all(|(argument, (probe, held))| {
-                            is_parameter(argument) || agrees(probe, held)
-                        })
+                    || !arguments.iter().enumerate().all(|(index, argument)| {
+                        is_parameter(argument) || agrees(held_arguments, index)
+                    })
                 {
                     continue;
                 }
-                let Some(value) = held_arguments
-                    .get(position)
-                    .and_then(ResourceFieldValue::as_program_value)
-                else {
+                let Some(value) = held_arguments.program_value(position) else {
                     continue;
                 };
-                if !found.contains(value) {
-                    found.push(value.clone());
+                if !found
+                    .iter()
+                    .any(|previous| previous.value().same_written_value(&value))
+                {
+                    found.push(value.into());
                 }
             }
             found
@@ -8008,7 +8009,7 @@ fn call_value_arguments(
         {
             found = string_literal_instance_values(
                 definition,
-                &(probe_arguments).native_values(),
+                probe_arguments,
                 position,
                 parameter.program_type(),
                 caller_state,
@@ -8564,7 +8565,7 @@ fn project_explicit_memory_segments(
                 projection_assumptions =
                     assumptions_with_path_context(&projection_assumptions, &facts, &[]);
                 evidence_facts.extend(facts);
-                let range = canonical_memory_range(segment.into_range());
+                let range = canonical_memory_range(segment);
                 ranges.insert(range);
             }
             Err(message) => return Ok(Err(message.into())),
@@ -11274,7 +11275,7 @@ fn candidate_composite_view_adapter(
     let mut gap = None;
     let facts_hold = composite_definition_facts_hold(
         definition,
-        &(arguments).native_values(),
+        arguments,
         caller_state,
         assumptions,
         budget,
@@ -11439,7 +11440,7 @@ struct UnestablishedCompositeFact {
 /// with the call's argument bindings, for the assembly refusal.
 fn composite_definition_facts_hold(
     definition: &CompositeResourceDefinition,
-    arguments: &[AlgebraicValue],
+    arguments: &ResourceFieldValues,
     caller_state: &ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
@@ -11453,20 +11454,24 @@ fn composite_definition_facts_hold(
     }
     let mut state = ExecutionState::at_point(&caller_state.program_point())
         .with_resource_context(caller_state.resources().clone());
-    for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
-        let Some(argument) = argument.as_program_value() else {
+    for (index, parameter) in definition.parameters().iter().enumerate() {
+        let Some(argument) = arguments.program_value(index) else {
             return Ok(false);
         };
         if parameter.program_type() != argument.program_type() {
             return Ok(false);
         }
-        state.locals.set_typed(
-            parameter.binding_name().clone(),
-            argument.clone(),
-            parameter.program_type(),
-        );
+        state = state.with_retained_local(parameter.binding_name().clone(), argument);
     }
-    if bind_composite_witnesses(definition, arguments, &mut state, assumptions).is_none() {
+    if !definition.witnesses().is_empty()
+        && bind_composite_witnesses(
+            definition,
+            &arguments.native_values(),
+            &mut state,
+            assumptions,
+        )
+        .is_none()
+    {
         return Ok(false);
     }
     if evaluate_composite_resource_body_condition(definition, &state, assumptions, budget)
@@ -11502,14 +11507,14 @@ fn composite_definition_facts_hold(
                     bindings: definition
                         .parameters()
                         .iter()
-                        .zip(arguments)
-                        .map(|(parameter, argument)| {
+                        .enumerate()
+                        .map(|(index, parameter)| {
                             (
                                 parameter.name().to_owned(),
-                                argument
-                                    .as_program_value()
+                                arguments
+                                    .program_value(index)
                                     .expect("the definition's C arguments were bound above")
-                                    .clone(),
+                                    .into(),
                             )
                         })
                         .collect(),
@@ -11534,13 +11539,13 @@ fn composite_definition_facts_hold(
 /// lies within the literal, since the definition's frontier covers it.
 fn string_literal_instance_values(
     definition: &CompositeResourceDefinition,
-    arguments: &[AlgebraicValue],
+    arguments: &ResourceFieldValues,
     position: usize,
     parameter_type: ProgramType,
     caller_state: &ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Vec<ProgramValue>> {
+) -> ExecutionResult<Vec<StoredProgramValue>> {
     if definition.is_recursive()
         || definition.owns_population_authority()
         || !definition.witnesses().is_empty()
@@ -11548,11 +11553,9 @@ fn string_literal_instance_values(
     {
         return Ok(Vec::new());
     }
-    let Some(remaining) = arguments.iter().enumerate().find_map(|(index, argument)| {
-        let Some(ProgramValue::Pointer(pointer)) = argument.as_program_value() else {
-            return None;
-        };
-        let pointer = pointer.address();
+    let Some(remaining) = (0..arguments.len()).find_map(|index| {
+        let argument = arguments.program_value(index)?;
+        let pointer = argument.shared_pointer()?.node().address.written().ok()?;
         let AddressBase::StringLiteral { bytes, .. } = &pointer.base else {
             return None;
         };
@@ -11564,13 +11567,16 @@ fn string_literal_instance_values(
         return Ok(Vec::new());
     };
     let mut values = Vec::new();
+    let mut fields: Vec<_> = (0..arguments.len())
+        .map(|index| arguments.stored_field(index).expect("resource field"))
+        .collect();
     for value in 0..remaining {
         crate::instrumentation::record_deterministic_work(1);
         let Some(candidate) = string_literal_instance_constant(parameter_type, value) else {
             return Ok(Vec::new());
         };
-        let mut instance = arguments.to_vec();
-        instance[position] = AlgebraicValue::Program(candidate.clone());
+        fields[position] = StoredResourceField::from_program(candidate.clone().into());
+        let instance = ResourceFieldValues::from_stored(fields.iter().cloned());
         if composite_definition_facts_hold(
             definition,
             &instance,
@@ -11579,7 +11585,7 @@ fn string_literal_instance_values(
             budget,
             &mut None,
         )? {
-            values.push(candidate);
+            values.push(candidate.into());
         }
     }
     Ok(values)
@@ -11667,14 +11673,7 @@ fn string_literal_composite_holds(
     if !within_literals {
         return Ok(false);
     }
-    composite_definition_facts_hold(
-        definition,
-        &(arguments).native_values(),
-        state,
-        assumptions,
-        budget,
-        &mut None,
-    )
+    composite_definition_facts_hold(definition, arguments, state, assumptions, budget, &mut None)
 }
 
 /// The pieces of a viewed composite whose checked one-level expansion is
@@ -11724,7 +11723,7 @@ fn local_storage_composite_pieces(
     let mut unestablished = None;
     if !composite_definition_facts_hold(
         definition,
-        &(arguments).native_values(),
+        arguments,
         state,
         assumptions,
         budget,
@@ -20656,11 +20655,8 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
                     )));
                 }
             };
-            let range = EvaluatedMemorySegment {
-                element_width,
-                ..segment
-            }
-            .into_range();
+            let mut range = segment;
+            range.element_width = element_width;
             Ok(Ok(if resource.is_view() {
                 ResourceFact::view_memory(range)
             } else {
@@ -20798,15 +20794,16 @@ pub(super) fn evaluate_iterated_resource_spec(
         }
         _ => return failure("guard value"),
     };
-    let Some(iterated) = crate::kernel::IteratedMemory::new(
+    let (lower, upper) = element.retained_bounds();
+    let Some(iterated) = crate::kernel::IteratedMemory::new_stored(
         &spec.owner,
-        element.base,
+        element.base.clone(),
         spec.element.element_width,
         spec.stride,
         spec.start_offset,
         spec.end_offset,
-        element.start,
-        element.end,
+        lower.clone(),
+        upper.clone(),
         crate::kernel::IteratedGuard::new_stored(
             guard_base,
             spec.guard_cell_type,
