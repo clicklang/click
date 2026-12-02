@@ -57,7 +57,13 @@ fn shared_machine_collectors_preserve_carriers_binders_and_loads() {
                 right: leaf.into(),
             };
             let machine = shared(&native, format);
-            let integer_exports = KernelTermExport::integer_export_count();
+            let KernelTermNode::MachineBinary { arguments, .. } =
+                machine.shared_operand().unwrap().node()
+            else {
+                panic!("expected the native binary expression")
+            };
+            let conversion = matches!(arguments[1].node(), KernelTermNode::IntegerToMachine { .. })
+                .then(|| arguments[1].clone());
             check_pointer_index_collectors(&native, &machine);
             let observed = IntegerTerm::Machine(machine);
             let exports = KernelTermExport::machine_export_count();
@@ -111,7 +117,12 @@ fn shared_machine_collectors_preserve_carriers_binders_and_loads() {
                 collect_bitvector_scope_summary(&native, &mut Default::default()).max
             );
             assert_eq!(KernelTermExport::machine_export_count(), exports);
-            assert_eq!(KernelTermExport::integer_export_count(), integer_exports);
+            if let Some(conversion) = conversion {
+                assert!(
+                    !conversion.has_cached_machine_leaf(),
+                    "collectors must read the retained Integer operand"
+                );
+            }
         }
     }
 }
