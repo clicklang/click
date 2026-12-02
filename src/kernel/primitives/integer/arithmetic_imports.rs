@@ -77,10 +77,21 @@ impl<'a> Probe<'a> {
         let Some(root) = stored.shared_operand() else {
             return false;
         };
-        tokens(MachineOperandView::Old(self.word))
-            .map(|(token, _)| token)
-            .eq(tokens(MachineOperandView::Shared(root)).map(|(token, _)| token))
+        matches_native_root(self.word, root)
     }
+}
+
+pub(super) fn matches_native_root(word: &OldMachineTerm, root: &KernelTerm) -> bool {
+    let mut retained = tokens(MachineOperandView::Shared(root));
+    for (token, _) in tokens(MachineOperandView::Old(word)) {
+        let Some(token) = token else {
+            return false;
+        };
+        if retained.next().map(|(token, _)| token) != Some(Some(token)) {
+            return false;
+        }
+    }
+    retained.next().is_none()
 }
 
 pub(super) fn read_free_depth(word: &OldMachineTerm) -> Option<usize> {

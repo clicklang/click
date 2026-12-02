@@ -1,5 +1,5 @@
-use crate::kernel::OldMachineTerm;
 use crate::kernel::execution_value::storage_keys::{ScalarAtom, ScalarLookupKey};
+use crate::kernel::{KernelTerm, OldMachineTerm};
 use crate::persistent::PersistentMap;
 use std::hash::{Hash, Hasher};
 
@@ -24,28 +24,35 @@ impl<S: Ord, V: Clone> NativeWordIndex<S, V> {
             return None;
         }
         let bucket = self.buckets.get(&(scope, fingerprint(word)))?;
-        Self::find(bucket, &ScalarLookupKey::from_native(word))
+        bucket
+            .iter()
+            .find_map(|(candidate, value)| candidate.matches_native(word).then_some(value))
     }
 
     pub(super) fn get_variable(&self, scope: S, variable: crate::kernel::Variable) -> Option<&V> {
         let atom = ScalarAtom::Variable(variable);
         let bucket = self.buckets.get(&(scope, fingerprint(&atom)))?;
-        Self::find(bucket, &ScalarLookupKey::Atom(atom))
+        bucket.iter().find_map(|(key, value)| {
+            matches!(key, ScalarLookupKey::Atom(candidate) if candidate == &atom).then_some(value)
+        })
     }
 
-    fn find<'a>(bucket: &'a [(ScalarLookupKey, V)], key: &ScalarLookupKey) -> Option<&'a V> {
-        bucket
-            .iter()
-            .find_map(|(candidate, value)| (candidate == key).then_some(value))
-    }
-
-    pub(super) fn insert(&mut self, scope: S, word: &OldMachineTerm, value: V) {
+    pub(super) fn insert(
+        &mut self,
+        scope: S,
+        word: &OldMachineTerm,
+        retained: Option<KernelTerm>,
+        value: V,
+    ) {
         let bucket_key = (scope, fingerprint(word));
         let mut bucket = self.buckets.get(&bucket_key).cloned().unwrap_or_default();
-        let key = ScalarLookupKey::from_native(word);
-        if let Some((_, old)) = bucket.iter_mut().find(|(candidate, _)| candidate == &key) {
+        if let Some((_, old)) = bucket.iter_mut().find(|(key, _)| key.matches_native(word)) {
             *old = value;
         } else {
+            let key = retained
+                .filter(|root| root.matches_native_arithmetic(word))
+                .map(ScalarLookupKey::Arithmetic)
+                .unwrap_or_else(|| ScalarLookupKey::from_native(word));
             bucket.push((key, value));
         }
         self.buckets.insert(bucket_key, bucket);
@@ -69,10 +76,10 @@ fn typed_and_written_variables_share_one_lookup_in_each_branch() {
         [MachineIntegerType::UInt32, MachineIntegerType::Int32],
     ] {
         let mut original = NativeWordIndex::default();
-        original.insert(first, &word, 3);
+        original.insert(first, &word, None, 3);
         let mut sibling = original.clone();
-        sibling.insert(first, &word, 5);
-        sibling.insert(second, &word, 7);
+        sibling.insert(first, &word, None, 5);
+        sibling.insert(second, &word, None, 7);
         assert_eq!(original.get_variable(first, variable), Some(&3));
         assert_eq!(original.get(second, &word), None);
         assert_eq!(sibling.get_variable(first, variable), Some(&5));
@@ -99,7 +106,7 @@ fn a_fingerprint_match_still_checks_the_written_operand() {
         vec![(ScalarLookupKey::from_native(&product), 13)],
     );
     assert_eq!(index.get((), &sum), None);
-    index.insert((), &sum, 17);
+    index.insert((), &sum, None, 17);
     assert_eq!(index.get((), &sum), Some(&17));
     assert_eq!(
         index.buckets.get(&((), fingerprint(&sum))).unwrap().len(),

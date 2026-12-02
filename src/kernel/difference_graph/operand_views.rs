@@ -133,7 +133,7 @@ impl DifferenceGraph {
         domain: Domain,
         term: &OldMachineTerm,
         node: NodeId,
-    ) {
+    ) -> Option<crate::kernel::KernelTerm> {
         let named_read = matches!(term, OldMachineTerm::Variable(variable)
             if crate::kernel::is_load_variable(variable));
         if !named_read && matches!(term, OldMachineTerm::Variable(_))
@@ -143,7 +143,7 @@ impl DifferenceGraph {
                 domain,
                 Key::for_format(format(domain), V::Old(term)),
             ));
-            return;
+            return None;
         }
         // Index only arithmetic admitted by a written fact. Opaque legacy
         // payloads stay in the original table and are never imported here.
@@ -170,16 +170,17 @@ impl DifferenceGraph {
             .or_else(|| {
                 crate::kernel::KernelTermImport::default().machine_arithmetic(interpretation, term)
             });
-        if let Some(root) = root {
+        if let Some(root) = &root {
             // A compatibility name can introduce a read before any shared
             // comparison does. Index its descriptor at the same coordinate,
             // so structural address indices use the already-admitted bounds.
             self.has_shared_admissions |= root.has_machine_reads();
-            let key = Key::for_format(format(domain), V::Shared(&root));
+            let key = Key::for_format(format(domain), V::Shared(root));
             self.shared_queries
                 .invalidate(Read::Operand(domain, key.clone()));
             self.operand_affines.insert((domain, key), (Some(node), 0));
         }
+        root
     }
 
     pub(super) fn invalidate_operand(&mut self, domain: Domain, term: V<'_>) {

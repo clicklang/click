@@ -36,6 +36,18 @@ impl AlgebraicStorageKey {
             fingerprint: hash.finish(),
         }))
     }
+    pub(super) fn matches_native_variable(&self, ty: &AlgebraicType, variable: Variable) -> bool {
+        let Node::List(parts) = &self.0.node else {
+            return false;
+        };
+        let [key_type, kind, key_var] = parts.as_slice() else {
+            return false;
+        };
+        matches!(&key_type.0.node, Node::Atom(Atom::Type(found)) if found == ty)
+            && matches!(&kind.0.node, Node::Atom(Atom::Tag(0)))
+            && matches!(&key_var.0.node, Node::Atom(Atom::Variable(found)) if *found == variable)
+    }
+
     fn atom(value: Atom) -> Self {
         Self::new(Node::Atom(value))
     }

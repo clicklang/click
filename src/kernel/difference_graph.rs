@@ -447,11 +447,11 @@ impl DifferenceGraph {
             charge();
             let node = node.expect("checked above");
             if let Some(atom) = new.variable().copied().map(OldMachineTerm::Variable) {
-                self.nodes.insert(domain, &atom, node);
-                self.index_operand_node(domain, &atom, node);
+                let root = self.index_operand_node(domain, &atom, node);
+                self.nodes.insert(domain, &atom, root, node);
             } else if let V::Old(term) = new {
-                self.nodes.insert(domain, term, node);
-                self.index_operand_node(domain, term, node);
+                let root = self.index_operand_node(domain, term, node);
+                self.nodes.insert(domain, term, root, node);
             } else {
                 self.has_shared_admissions = true;
                 self.invalidate_operand(domain, new);
@@ -827,8 +827,8 @@ impl DifferenceGraph {
         self.next += 1;
         match term {
             V::Old(written) => {
-                self.nodes.insert(domain, written, node);
-                self.index_operand_node(domain, written, node);
+                let root = self.index_operand_node(domain, written, node);
+                self.nodes.insert(domain, written, root, node);
             }
             V::Shared(_) => {
                 let key = OperandKey::for_format(operand_views::format(domain), term);
@@ -2236,7 +2236,7 @@ impl Residues {
                     ))
                 })
                 .unwrap_or_else(|| OperandKey::Written(written.clone()));
-            self.native_keys.insert((), written, key.clone());
+            self.native_keys.insert((), written, None, key.clone());
             key
         } else {
             self.has_shared_sources = true;
