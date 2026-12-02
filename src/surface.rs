@@ -2274,6 +2274,8 @@ impl std::fmt::Debug for StructuralClause {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StructuralClauseData {
     region: CodeRegion,
+    /// Proof-certificate routing for a checked source occurrence.
+    source_occurrence: Option<usize>,
     label: Option<String>,
     decreases: Option<TerminationMeasure>,
     /// Whether the head declares `loop diverges`: this loop may not exit.

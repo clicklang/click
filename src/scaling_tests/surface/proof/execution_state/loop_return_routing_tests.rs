@@ -11,6 +11,7 @@ fn loop_return_closer_routing_scales_with_certificate_size() {
         let mut returns = Vec::new();
         for index in 0..size {
             steps.push(ProofStep::Loop(CertificateStructuralClause {
+                source_occurrence: None,
                 region: CodeRegion::Loop(index),
                 label: None,
                 decreases: None,
@@ -26,6 +27,7 @@ fn loop_return_closer_routing_scales_with_certificate_size() {
             }));
             returns.push((
                 Arc::new(LoopReturnProof {
+                    source_occurrence: None,
                     otherwise: None,
                     loop_index: index,
                     owners: PersistentSequence::default(),

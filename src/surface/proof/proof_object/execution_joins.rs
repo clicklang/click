@@ -2380,13 +2380,14 @@ impl<'a> Proof<'a> {
         parent: &ExecutionProofState,
         arms: &[CheckedExecutionJoinArm<'_>; 2],
     ) -> Result<(), ClickError> {
+        let mut plans = BTreeMap::<usize, PlannedLoopReturns>::new();
         for arm in arms {
             let paths = arm
                 .execution
                 .core
                 .pending_loop_paths_since(&parent.core)
                 .ok_or_else(|| self.step_error("joining arm lost its inherited loop exits"))?;
-            for path in paths {
+            for mut path in paths {
                 let index = path
                     .loop_index
                     .ok_or_else(|| self.step_error("loop path has no owner"))?;
@@ -2396,19 +2397,34 @@ impl<'a> Proof<'a> {
                     .loop_return_proofs
                     .get(&index)
                     .ok_or_else(|| self.step_error("loop path lost its surface owner"))?;
-                if let Some(existing) = execution.presentation.loop_return_proofs.get(&index)
-                    && !Arc::ptr_eq(&existing.paths, &planned.paths)
-                {
-                    return Err(self.step_error(
-                        "both joining arms retained different exits for the same loop",
-                    ));
+                let merged = plans.entry(index).or_insert_with(|| {
+                    execution
+                        .presentation
+                        .loop_return_proofs
+                        .get(&index)
+                        .cloned()
+                        .unwrap_or_else(|| planned.clone())
+                });
+                if !Arc::ptr_eq(&merged.paths, &planned.paths) {
+                    let mut proof = planned
+                        .paths
+                        .get(path.return_index)
+                        .ok_or_else(|| self.step_error("loop path lost its checked return proof"))?
+                        .clone();
+                    path.return_index = merged.paths.len();
+                    if let Some(guard) = &mut Arc::make_mut(&mut proof).otherwise {
+                        Arc::make_mut(guard).ordinal = path.return_index;
+                    }
+                    Arc::make_mut(&mut merged.paths).push(proof);
                 }
-                execution
-                    .presentation
-                    .loop_return_proofs
-                    .insert(index, planned.clone());
                 execution.core.append_checked_pending_loop_path(path);
             }
+        }
+        for (index, plan) in plans {
+            execution
+                .presentation
+                .loop_return_proofs
+                .insert(index, plan);
         }
         Ok(())
     }

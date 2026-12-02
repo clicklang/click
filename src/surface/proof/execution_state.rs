@@ -2069,6 +2069,7 @@ pub(super) struct PlannedLoopReturns {
 pub(super) struct LoopReturnProof {
     pub(super) otherwise: Option<Arc<FinishingLoopOutcome>>,
     pub(super) loop_index: usize,
+    pub(super) source_occurrence: Option<usize>,
     pub(super) owners: PersistentSequence<(usize, usize)>,
     pub(super) case_path: Vec<ProofCaseChoice>,
     pub(super) tactics: PersistentSequence<DeferredPostExecutionTactic>,
@@ -2076,6 +2077,7 @@ pub(super) struct LoopReturnProof {
     pub(super) batch_captures: imbl::OrdMap<usize, DeferredTacticCapture>,
 }
 
+#[derive(Clone)]
 pub(super) struct FinishingLoopOutcome {
     pub(super) evidence: OutcomeEvidence,
     pub(super) facts: PureFactStore,
@@ -2535,24 +2537,23 @@ pub(super) fn append_loop_return_closers(
             _ => unreachable!(),
         }
     }
-    let mut by_loop = BTreeMap::<usize, Vec<(&LoopReturnProof, Vec<ProofTactic>)>>::new();
+    type LoopClosers<'a> =
+        BTreeMap<(usize, Option<usize>), Vec<(&'a LoopReturnProof, Vec<ProofTactic>)>>;
+    let mut by_loop = LoopClosers::new();
     for (returned, post, grouped, per_claim) in returns {
         let closer = claim_index.map_or(grouped, |index| &per_claim[index]);
         by_loop
-            .entry(returned.loop_index)
+            .entry((returned.loop_index, returned.source_occurrence))
             .or_default()
             .push((returned, post.iter().chain(closer).cloned().collect()));
     }
-    fn visit(
-        steps: &mut [ProofStep],
-        by_loop: &mut BTreeMap<usize, Vec<(&LoopReturnProof, Vec<ProofTactic>)>>,
-    ) -> Result<(), ClickError> {
+    fn visit(steps: &mut [ProofStep], by_loop: &mut LoopClosers<'_>) -> Result<(), ClickError> {
         for step in steps {
             crate::instrumentation::record_deterministic_work(1);
             match step {
                 ProofStep::Loop(clause) => {
                     if let CodeRegion::Loop(index) = clause.region
-                        && let Some(returns) = by_loop.remove(&index)
+                        && let Some(returns) = by_loop.remove(&(index, clause.source_occurrence))
                     {
                         for (returned, suffix) in returns {
                             let phase = if returned.otherwise.is_some() {
@@ -2674,7 +2675,7 @@ pub(super) fn complete_loop_return_expansion(
     }) else {
         return Ok(());
     };
-    let step = checked_loop_step(steps, loop_index)
+    let step = checked_loop_step(steps, loop_index, capture.source_index)
         .ok_or_else(|| ClickError::new("selected loop return expansion lost its loop"))?;
     capture.result = Some(Ok(
         ProofCertificate::from_steps(vec![step.clone()])?.to_proof_tactics()
@@ -2682,22 +2683,29 @@ pub(super) fn complete_loop_return_expansion(
     Ok(())
 }
 
-pub(super) fn checked_loop_step(steps: &[ProofStep], index: usize) -> Option<&ProofStep> {
+pub(super) fn checked_loop_step(
+    steps: &[ProofStep],
+    index: usize,
+    source: Option<usize>,
+) -> Option<&ProofStep> {
     for step in steps {
         match step {
-            ProofStep::Loop(clause) if clause.region == CodeRegion::Loop(index) => {
+            ProofStep::Loop(clause)
+                if clause.region == CodeRegion::Loop(index)
+                    && source.is_none_or(|source| clause.source_occurrence == Some(source)) =>
+            {
                 return Some(step);
             }
             ProofStep::Loop(clause) => {
                 if let Some(found) = clause
                     .preserve_proof
                     .as_ref()
-                    .and_then(|proof| checked_loop_step(proof.steps(), index))
+                    .and_then(|proof| checked_loop_step(proof.steps(), index, source))
                     .or_else(|| {
                         clause
                             .otherwise_proof
                             .as_ref()
-                            .and_then(|proof| checked_loop_step(proof.steps(), index))
+                            .and_then(|proof| checked_loop_step(proof.steps(), index, source))
                     })
                 {
                     return Some(found);
@@ -2707,13 +2715,13 @@ pub(super) fn checked_loop_step(steps: &[ProofStep], index: usize) -> Option<&Pr
                 arms, continuation, ..
             } => {
                 for arm in arms {
-                    if let Some(found) = checked_loop_step(arm.proof.steps(), index) {
+                    if let Some(found) = checked_loop_step(arm.proof.steps(), index, source) {
                         return Some(found);
                     }
                 }
                 if let Some(found) = continuation
                     .as_ref()
-                    .and_then(|proof| checked_loop_step(proof.steps(), index))
+                    .and_then(|proof| checked_loop_step(proof.steps(), index, source))
                 {
                     return Some(found);
                 }
@@ -2723,8 +2731,8 @@ pub(super) fn checked_loop_step(steps: &[ProofStep], index: usize) -> Option<&Pr
                 threw_proof,
                 ..
             } => {
-                if let Some(found) = checked_loop_step(returned_proof.steps(), index)
-                    .or_else(|| checked_loop_step(threw_proof.steps(), index))
+                if let Some(found) = checked_loop_step(returned_proof.steps(), index, source)
+                    .or_else(|| checked_loop_step(threw_proof.steps(), index, source))
                 {
                     return Some(found);
                 }
@@ -2744,14 +2752,14 @@ pub(super) fn checked_loop_step(steps: &[ProofStep], index: usize) -> Option<&Pr
                 right_proof: else_proof,
                 ..
             } => {
-                if let Some(found) = checked_loop_step(then_proof.steps(), index)
-                    .or_else(|| checked_loop_step(else_proof.steps(), index))
+                if let Some(found) = checked_loop_step(then_proof.steps(), index, source)
+                    .or_else(|| checked_loop_step(else_proof.steps(), index, source))
                 {
                     return Some(found);
                 }
             }
             ProofStep::Open { proof, .. } => {
-                if let Some(found) = checked_loop_step(proof.steps(), index) {
+                if let Some(found) = checked_loop_step(proof.steps(), index, source) {
                     return Some(found);
                 }
             }

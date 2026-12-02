@@ -1938,6 +1938,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
                 return_proofs.push(Arc::new(LoopReturnProof {
                     otherwise: None,
                     loop_index,
+                    source_occurrence: Some(environment.frontier_loop_source.loop_source_index),
                     owners: {
                         let mut owners = PersistentSequence::default();
                         owners.push((
@@ -2128,7 +2129,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     let certificate = merge_phase_path_aligned_certificates(&claim_label, certificate_paths)?;
     if let Some(site) = proof_site_for_driver.as_ref() {
         for (source, index) in selected_guards {
-            let step = checked_loop_step(certificate.steps(), index)
+            let step = checked_loop_step(certificate.steps(), index, Some(source))
                 .ok_or_else(|| ClickError::new("selected nested guard expansion lost its loop"))?;
             record_proof_site_tactic_expansion(
                 expansion_capture.as_deref_mut(),

@@ -450,6 +450,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
         },
     );
     let mut expanded_loop = loop_template.bound_to_loop(loop_index);
+    expanded_loop.source_occurrence = Some(source_index);
     expanded_loop.initialize_proof = Some(SourceProof::Script(
         certificates
             .initialize
