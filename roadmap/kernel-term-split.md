@@ -1106,6 +1106,12 @@ with the same numeric argument can each raise the read point supplied by
 their own program-value argument.
 [PR 5019](https://github.com/clicklang/click/pull/5019)
 
+Unsized word slots now retain integer addresses, Integer conversions, and
+floating operations directly. Stored conversions keep the written destination
+and the separate program carrier. The null-address reading and the conversion
+replay both use the selected producer.
+[PR 5023](https://github.com/clicklang/click/pull/5023)
+
 Step 21 remains open for stored compound values, observation inputs and the
 remaining machine-keyed maps.
 
