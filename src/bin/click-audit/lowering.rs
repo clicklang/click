@@ -462,7 +462,16 @@ fn verify_target(target: &Path) -> Result<(), String> {
                     .mdtest
                     .as_ref()
                     .and_then(|mdtest| mdtest.expectation.clone());
-                Ok((verify_source(&source), expectation))
+                let verdict = if source
+                    .mdtest
+                    .as_ref()
+                    .is_some_and(|mdtest| mdtest.checked_only)
+                {
+                    click::surface::without_proof_search(|| verify_source(&source))
+                } else {
+                    verify_source(&source)
+                };
+                Ok((verdict, expectation))
             },
         )
         .map_err(|error| format!("failed to start a verifier thread: {error}"))?
@@ -580,6 +589,22 @@ mod tests {
 
     fn record(outcome: &str, claim: &str, original: &str, container: &str) -> String {
         format!("{outcome}\tfact\tkind\t{claim}\tstep\twritten\t{original}\t\t\t{container}\n")
+    }
+
+    #[test]
+    fn lowering_audits_honor_the_verification_mode_of_each_markdown_block() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("bound.md");
+        for (mode, expected) in [
+            (" checked-only", "fail: requires the current goal"),
+            ("", "pass"),
+        ] {
+            let fixture = format!(
+                "```click{mode}\ntheorem bound(x: int32) {{\n    requires x <= 5;\n    ensures x <= 10 by close();\n}}\n```\n\n```expect\n{expected}\n```\n"
+            );
+            fs::write(&path, fixture).unwrap();
+            verify_target(&path).unwrap();
+        }
     }
 
     /// A fact counts once per container, claim and rendering; a fact at no
