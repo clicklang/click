@@ -1274,7 +1274,8 @@ impl<'a> MachineOperandView<'a> {
         if let Self::Shared(root) = self
             && let KernelTermNode::MachineLiteral(literal) = root.node()
         {
-            return Some(literal.clone());
+            return (!matches!(literal, KernelMachineLiteral::Unmasked(..)))
+                .then(|| literal.clone());
         }
         let (format, bits) = self.written_literal_bits()?;
         (bits <= format.format().mask()).then(|| KernelMachineLiteral::from_term_bits(format, bits))
@@ -1529,6 +1530,27 @@ impl<'a> MachineOperandView<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn importing_a_written_literal_preserves_bits_above_its_format() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let bits = (1u128 << 100) | 1;
+        for format in [
+            MachineIntegerType::Int8,
+            MachineIntegerType::UInt32,
+            MachineIntegerType::Int64,
+        ] {
+            let input = OldMachineTerm::Constant { format, bits };
+            let root = KernelTermImport::default().machine(MachineIntegerType::UInt64, &input);
+            let view = MachineOperandView::Shared(&root);
+            assert_eq!(view.written_literal_bits(), Some((format, bits)));
+            assert!(view.written_literal().is_none());
+            assert_eq!(
+                crate::kernel::KernelTermExport::machine(&root).unwrap(),
+                input
+            );
+        }
+    }
 
     #[test]
     fn written_literals_read_each_carrier_without_exporting_or_folding() {

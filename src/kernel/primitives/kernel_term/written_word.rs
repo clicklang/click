@@ -50,7 +50,7 @@ impl WrittenWordInput {
 #[derive(Debug)]
 pub(crate) enum WrittenWordSlot {
     Variable(Variable, OnceLock<OldMachineTerm>),
-    Literal(MachineIntegerType, u128, OnceLock<OldMachineTerm>),
+    Literal(KernelTerm, OnceLock<OldMachineTerm>),
     SharedLeaf(SharedMachineLeaf, OnceLock<OldMachineTerm>),
     Count(SharedPureApplication, OnceLock<OldMachineTerm>),
     Read(WrittenMachineRead, OnceLock<OldMachineTerm>),
@@ -61,9 +61,10 @@ impl WrittenWordSlot {
     fn new(word: OldMachineTerm) -> Self {
         match word {
             OldMachineTerm::Variable(variable) => Self::Variable(variable, OnceLock::new()),
-            OldMachineTerm::Constant { format, bits } => {
-                Self::Literal(format, bits, OnceLock::new())
-            }
+            OldMachineTerm::Constant { format, bits } => Self::Literal(
+                KernelTerm::written_machine_literal(format, bits),
+                OnceLock::new(),
+            ),
             OldMachineTerm::SharedLeaf(leaf) => Self::SharedLeaf(leaf, OnceLock::new()),
             OldMachineTerm::PureApplicationCount(call) => Self::Count(call, OnceLock::new()),
             other => match WrittenMachineRead::from_word(other) {
@@ -80,10 +81,9 @@ impl WrittenWordSlot {
 
     fn written(&self) -> &OldMachineTerm {
         match self {
-            Self::Literal(format, bits, word) => word.get_or_init(|| OldMachineTerm::Constant {
-                format: *format,
-                bits: *bits,
-            }),
+            Self::Literal(root, word) => {
+                word.get_or_init(|| root.written_machine_atom().expect("literal slot"))
+            }
             Self::SharedLeaf(leaf, word) => {
                 word.get_or_init(|| OldMachineTerm::SharedLeaf(leaf.clone()))
             }
@@ -153,7 +153,7 @@ mod tests {
         let (_, slots) = root.node().written_word_slots().unwrap();
         let [
             _,
-            WrittenWordSlot::Literal(_, _, literal),
+            WrittenWordSlot::Literal(literal_root, literal),
             WrittenWordSlot::SharedLeaf(leaf, handle),
             WrittenWordSlot::Count(_, count),
         ] = slots
@@ -166,6 +166,16 @@ mod tests {
         };
         assert_eq!(selected.root().id(), leaf.root().id());
         assert!(literal.get().is_none() && count.get().is_none());
+        let view = MachineOperandView::Shared(literal_root);
+        assert_eq!(view.written_literal_bits(), Some((format, 0x101)));
+        assert!(view.written_literal().is_none());
+        assert_ne!(*literal_root, KernelTerm::machine_word(format, 1));
+        assert_eq!(
+            slots[1].word().written_literal_bits(),
+            Some((format, 0x101))
+        );
+        assert!(slots[1].word().as_machine_constant().is_none());
+        assert!(count.get().is_none());
         assert_eq!(root.retained_machine_input(), Some(&original));
     }
 }
