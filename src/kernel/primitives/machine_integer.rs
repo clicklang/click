@@ -8,10 +8,7 @@
 use super::{MachineIntegerType, OldMachineTerm, ProgramValue};
 use crate::kernel::MachineCastSpelling;
 use crate::kernel::machine_integer::format_audit::{self, WordIdentity};
-use crate::kernel::{
-    bits32_constant, constant_i64, constant_u32, constant_u64, int32_constant, int64_constant,
-    native_constant, uint32_constant, uint64_constant,
-};
+use crate::kernel::{bits32_constant, constant_u32, int32_constant, uint32_constant};
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 
@@ -499,35 +496,9 @@ impl MachineIntegerType {
         self,
         value: &OldMachineTerm,
     ) -> Option<MachineIntegerConstant> {
-        match (self, value) {
-            (
-                Self::Int8
-                | Self::UInt8
-                | Self::Int16
-                | Self::UInt16
-                | Self::Int128
-                | Self::UInt128,
-                native_constant!(format, bits),
-            ) if *format == self => {
-                Some(MachineIntegerConstant::from_term_bits(self.format(), *bits))
-            }
-            (Self::Int32, bits32_constant!(value)) => MachineIntegerConstant::from_signed(
-                self.format(),
-                i128::from(constant_u32(*value) as i32),
-            ),
-            (Self::UInt32, bits32_constant!(value)) => MachineIntegerConstant::from_unsigned(
-                self.format(),
-                u128::from(constant_u32(*value)),
-            ),
-            (Self::Int64, int64_constant!(value)) => {
-                MachineIntegerConstant::from_signed(self.format(), i128::from(constant_i64(*value)))
-            }
-            (Self::UInt64, uint64_constant!(value)) => MachineIntegerConstant::from_unsigned(
-                self.format(),
-                u128::from(constant_u64(*value)),
-            ),
-            _ => None,
-        }
+        super::MachineOperandView::from(value)
+            .written_literal()?
+            .constant_at(self)
     }
 
     pub(crate) fn constant_from_value(
@@ -695,10 +666,7 @@ impl OldMachineTerm {
 
     /// The bits of a root 32-bit constant of either format.
     pub(crate) fn constant32(&self) -> Option<u32> {
-        match self {
-            bits32_constant!(value) => Some(constant_u32(*value)),
-            _ => None,
-        }
+        super::MachineOperandView::from(self).written_word32()
     }
 
     /// A `uint32` constant as its word's `Constant` (rule K1); every other

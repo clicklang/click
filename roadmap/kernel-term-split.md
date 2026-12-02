@@ -190,14 +190,21 @@ The same probe compiled the library test configuration with both arms
 deleted. Its 5,278 diagnostics span 4,686 source lines in 552 files.
 The remaining callers include test fixtures that build native words directly.
 
-For a written spec value, use
-`KernelTerm::from_written_machine_leaf(carrier, &word)` to keep the
-literal spelling and variable declaration. It leaves registered variables
-as variables. Evaluating a program expression still selects its recorded
-load. Borrow a variable from a native word slot with
+Step 11d merged in [PR 4963](https://github.com/clicklang/click/pull/4963)
+at `fd7f02f6c5`. A captured specification value keeps its selected
+producer. A written machine leaf keeps its literal spelling or its declared
+variable. Evaluating a program expression still selects its recorded
+load. Replaying a promoted 8- or 16-bit variable preserves its original
+machine comparison. Borrow a variable from a native word slot with
 `word.written_variable()` or directly from a typed operand with
 `MachineOperandView::variable()`. Trace and source printers use
 `written_leaf()` for literal bits and names.
+
+Use `StoredProgramValue::producer_root()` on a captured value to retrieve
+its producer or introduce its written leaf directly from the descriptor.
+`MachineOperandView::written_literal()` reads the literal at its written
+format. Its `constant_at(carrier)` method checks whether that spelling
+admits the requested numeric observation.
 
 The step 4a deletion probe at `cb12c0a370` removed only the enum arm and ran
 `cargo check --all-targets --features fast-gate`. The compiler reported the
@@ -1054,6 +1061,11 @@ argument slots. The alpha key keeps the enclosing binder environment and the
 application name. The free-variable, capture, scope and connection readers
 also consume those slots directly.
 
+Pointer alpha keys, storage keys, equality-graph counts, and Surface slice
+construction read the retained count. Naming a slice checks the written
+producers of both its data and count. Logical pointer equality still compares
+application identity.
+
 Step 18 still has a written count reader. `Pointer::len` returns
 `Option<&OldMachineTerm>`. For a pure slice application it reaches
 `PointerMetadata::from_kernel`, then `MachineComponent::try_written`, then
@@ -1080,6 +1092,11 @@ maps each retained result through `ExecutionValue::into_native`. Returning
 a stored word works for resource substitution through `StoredMachineTerm::from_root`.
 The native evaluator and rewrite signatures still require the boxed output.
 [PR 4933](https://github.com/clicklang/click/pull/4933)
+
+Surface normalization of a stored machine fold visits its bounds, initial
+value and body as typed operands, preserving both callback identities.
+Conditional and nested fold operands share the normalizer's DAG cache.
+The native `normalize_bitvector` result still requires a written word.
 
 After the Step 11 handoff, disabling only the machine exporter's fold arm
 still breaks `pure_short_int32_range_folds_keep_structure.md`.

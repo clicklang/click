@@ -1761,8 +1761,12 @@ impl TermClasses {
         a: &crate::kernel::Pointer,
         b: &crate::kernel::Pointer,
     ) -> Option<(u64, u64)> {
-        let (a, b) = (a.len()?, b.len()?);
-        Some((self.intern_uint64(a), self.intern_uint64(b)))
+        let counts = [
+            a.shared().element_count_operand()?,
+            b.shared().element_count_operand()?,
+        ];
+        let [left, right] = self.machine_classes(W::Bits64, counts);
+        Some((left, right))
     }
 
     pub(in crate::kernel::equality_graph) fn merge_pointer_read_domains(

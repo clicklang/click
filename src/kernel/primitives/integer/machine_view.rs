@@ -1,10 +1,9 @@
 //! Borrowed root views of machine operands. Inspecting a shared root never
 //! requests its boxed expansion; child observations retain child handles.
 use super::*;
+use crate::kernel::constant_i64;
 use crate::kernel::constant_u32;
-use crate::kernel::int32_constant;
 use crate::kernel::{MachineCastSpelling, ProgramPoint};
-use crate::kernel::{constant_i64, int64_constant};
 
 // Only written machine variables are cached. Registered-load dependencies are
 // resolved by each collector against its current registry, never cached here.
@@ -546,7 +545,10 @@ impl SharedMachineIntegerTerm {
             ),
 
             MachineIntegerOperand::Shared { term, .. }
-                if matches!(term.node(), KernelTermNode::Call { .. }) =>
+                if matches!(
+                    term.node(),
+                    KernelTermNode::Call { .. } | KernelTermNode::ApplicationCount(_)
+                ) =>
             {
                 MachineOperandView::Shared(term)
             }
@@ -776,6 +778,23 @@ impl<'a> MachineOperandView<'a> {
                     arms,
                 })
             }
+            _ => None,
+        }
+    }
+
+    /// The exact written producer of a slice length.
+    pub(crate) fn counted_application(self) -> Option<&'a SharedPureApplication> {
+        let written = match self {
+            Self::Shared(root) => match root.node() {
+                KernelTermNode::ApplicationCount(count) => return Some(&count.application),
+                _ => root
+                    .written_machine_input()
+                    .or_else(|| root.retained_machine_input())?,
+            },
+            Self::Old(written) => written,
+        };
+        match written {
+            OldMachineTerm::PureApplicationCount(application) => Some(application),
             _ => None,
         }
     }
@@ -1023,8 +1042,8 @@ impl<'a> MachineOperandView<'a> {
 
     pub(crate) fn accepts_cast_operand(mut self, mut ty: MachineIntegerType) -> bool {
         loop {
-            if let Some(value) = self.literal() {
-                return ty.constant_from_term(&value).is_some();
+            if let Some(value) = self.written_literal() {
+                return value.constant_at(ty).is_some();
             }
             if self.variable().is_some() {
                 return true;
@@ -1165,9 +1184,13 @@ impl<'a> MachineOperandView<'a> {
         else {
             return None;
         };
-        if right.literal() == Some(OldMachineTerm::constant(value)) {
+        let wanted = Some(WrittenMachineLeaf::Literal(
+            MachineIntegerType::Int32,
+            u128::from(value),
+        ));
+        if right.written_leaf() == wanted {
             Some(left)
-        } else if left.literal() == Some(OldMachineTerm::constant(value)) {
+        } else if left.written_leaf() == wanted {
             Some(right)
         } else {
             None
@@ -1180,9 +1203,13 @@ impl<'a> MachineOperandView<'a> {
         else {
             return None;
         };
-        if let Some(int32_constant!(value)) = right.literal() {
+        if let Some(WrittenMachineLeaf::Literal(MachineIntegerType::Int32, value)) =
+            right.written_leaf()
+        {
             Some((left, constant_u32(value)))
-        } else if let Some(int32_constant!(value)) = left.literal() {
+        } else if let Some(WrittenMachineLeaf::Literal(MachineIntegerType::Int32, value)) =
+            left.written_leaf()
+        {
             Some((right, constant_u32(value)))
         } else {
             None
@@ -1195,13 +1222,28 @@ impl<'a> MachineOperandView<'a> {
         else {
             return None;
         };
-        let Some(int32_constant!(value)) = right.literal() else {
+        let Some(WrittenMachineLeaf::Literal(MachineIntegerType::Int32, value)) =
+            right.written_leaf()
+        else {
             return None;
         };
         Some((left, constant_u32(value)))
     }
 
-    /// Literal payload only, without descending through an operation.
+    /// The literal at this root, keeping its written width and signedness.
+    pub(crate) fn written_literal(self) -> Option<KernelMachineLiteral> {
+        if let Self::Shared(root) = self
+            && let KernelTermNode::MachineLiteral(literal) = root.node()
+        {
+            return Some(literal.clone());
+        }
+        let WrittenMachineLeaf::Literal(format, bits) = self.written_leaf()? else {
+            return None;
+        };
+        (bits <= format.format().mask()).then(|| KernelMachineLiteral::from_term_bits(format, bits))
+    }
+
+    /// Compatibility payload for callers that own a native word.
     pub(crate) fn literal(self) -> Option<OldMachineTerm> {
         if let Some(value) = self.retained_native_input() {
             return Self::Old(value).literal();
@@ -1272,7 +1314,7 @@ impl<'a> MachineOperandView<'a> {
         if let Some((MachineCastSpelling::UInt32From64, _, _, operand)) = self.cast()
             && let Some((MachineIntegerType::UInt64, MachineBinaryOp::ShiftRight, [_, count])) =
                 operand.binary()
-            && let Some(OldMachineTerm::Constant { bits, .. }) = count.literal()
+            && let Some(WrittenMachineLeaf::Literal(_, bits)) = count.written_leaf()
             && bits < 64
         {
             return (u64::MAX >> bits as u32).min(u32::MAX as u64) as u32;
@@ -1282,7 +1324,9 @@ impl<'a> MachineOperandView<'a> {
 
     pub(crate) fn int64_width_interval(self) -> Option<(i64, i64)> {
         use crate::kernel::MachineCastSpelling as E;
-        if let Some(int64_constant!(value)) = self.literal() {
+        if let Some(WrittenMachineLeaf::Literal(MachineIntegerType::Int64, value)) =
+            self.written_leaf()
+        {
             return Some((constant_i64(value), constant_i64(value)));
         }
         match self.cast() {
@@ -1331,6 +1375,9 @@ impl<'a> MachineOperandView<'a> {
     }
 
     pub(crate) fn observe(self, ty: MachineIntegerType) -> Option<IntegerTerm> {
+        if let Some(literal) = self.written_literal() {
+            return Some(IntegerTerm::constant(literal.constant_at(ty)?.to_integer()));
+        }
         if let Self::Shared(term) = self
             && !term.has_opaque_observation_boundary()
             && matches!(
@@ -1370,9 +1417,6 @@ impl<'a> MachineOperandView<'a> {
             && let Some(value) = term.machine_conversion_leaf()
         {
             return Self::Old(value).observe(ty);
-        }
-        if let Some(literal) = self.literal() {
-            return IntegerTerm::from_machine(ty, literal);
         }
         match self {
             Self::Shared(term)
@@ -1451,6 +1495,50 @@ impl<'a> MachineOperandView<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn written_literals_read_each_carrier_without_exporting_or_folding() {
+        use MachineIntegerType::*;
+        let formats = [
+            Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Int128, UInt128,
+        ];
+        let _session = crate::kernel::VerificationSession::enter();
+        for source in formats {
+            let bits = source.format().mask();
+            let native = OldMachineTerm::Constant {
+                format: source,
+                bits,
+            };
+            let typed = KernelTerm::machine_word(source, bits);
+            let before = KernelTermExport::machine_export_count();
+            for view in [
+                MachineOperandView::from(&native),
+                MachineOperandView::Shared(&typed),
+            ] {
+                let literal = view.written_literal().unwrap();
+                assert_eq!(literal.written_bits(), (source, bits));
+                for destination in formats {
+                    let expected = (destination == source
+                        || destination.format().bits() == 32 && source.format().bits() == 32)
+                        .then_some(bits);
+                    assert_eq!(literal.constant_at(destination).map(|v| v.bits()), expected);
+                    assert_eq!(view.accepts_cast_operand(destination), expected.is_some());
+                    assert_eq!(
+                        view.observe(destination),
+                        expected.map(|bits| IntegerTerm::constant(
+                            MachineIntegerConstant::from_term_bits(destination.format(), bits)
+                                .to_integer(),
+                        )),
+                    );
+                }
+            }
+            assert_eq!(KernelTermExport::machine_export_count(), before);
+        }
+        let one = KernelTerm::int32_literal(1);
+        let sum =
+            KernelTerm::machine_binary_shared(Int32, MachineBinaryOp::Add, [one.clone(), one]);
+        assert_eq!(MachineOperandView::Shared(&sum).written_literal(), None);
+    }
 
     #[test]
     fn conversion_observations_preserve_numeric_identity_and_wide_refusals() {

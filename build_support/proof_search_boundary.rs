@@ -282,7 +282,7 @@ pub fn inventory(path: &str, file: &syn::File) -> BTreeMap<String, usize> {
             } else if matches!(
                 caller.as_str(),
                 "apply_frontier_source_tactic"
-                    | "run_addressed_linear_script"
+                    | "run_linear_script"
                     | "solve_nested_have"
                     | "close_post_execution_claims_with_solve"
                     | "close_bundle_member_by_solve"

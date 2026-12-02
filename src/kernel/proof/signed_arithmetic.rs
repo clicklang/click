@@ -7,8 +7,8 @@ use crate::kernel::MachineIntegerType;
 use crate::kernel::binary_node;
 use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
 use crate::kernel::{MachineCastSpelling, cast_term};
+use crate::kernel::{MachineOperandView, WrittenMachineLeaf};
 use crate::kernel::{binary_term, unary_term};
-use crate::kernel::{bits32_constant, constant_u32, constant_u64, uint64_constant};
 use num_bigint::BigInt;
 use num_traits::{One, Zero};
 use std::collections::BTreeMap;
@@ -162,10 +162,10 @@ fn signed_arithmetic_atom_key(root: &OldMachineTerm) -> Option<SignedArithmeticA
     }
     while let Some(term) = pending.pop() {
         let units = match term {
-            bits32_constant!(value) => {
-                (u32::BITS - constant_u32(*value).leading_zeros()) as usize + 2
+            word if let Some(value) = MachineOperandView::from(word).written_word32() => {
+                (u32::BITS - value.leading_zeros()) as usize + 2
             }
-            OldMachineTerm::Variable(_) => 2,
+            word if word.written_variable().is_some() => 2,
             OldMachineTerm::PureFunctionApplication { name, arguments } => {
                 name.len().saturating_add(arguments.len()).saturating_add(3)
             }
@@ -177,10 +177,10 @@ fn signed_arithmetic_atom_key(root: &OldMachineTerm) -> Option<SignedArithmeticA
             return None;
         }
         match term {
-            bits32_constant!(value) => {
-                push_token!(SignedArithmeticAtomToken::Constant(constant_u32(*value)));
+            word if let Some(value) = MachineOperandView::from(word).written_word32() => {
+                push_token!(SignedArithmeticAtomToken::Constant(value));
             }
-            OldMachineTerm::Variable(variable) => {
+            word if let Some(variable) = word.written_variable() => {
                 push_token!(SignedArithmeticAtomToken::Variable(*variable));
             }
             OldMachineTerm::MemoryLoad(..) => {
@@ -204,7 +204,7 @@ fn signed_arithmetic_atom_key(root: &OldMachineTerm) -> Option<SignedArithmeticA
                         return None;
                     }
                     let (operator, left, right) = match native {
-                        OldMachineTerm::Variable(variable) => {
+                        word if let Some(variable) = word.written_variable() => {
                             push_token!(SignedArithmeticAtomToken::Variable(*variable));
                             continue;
                         }
@@ -214,10 +214,12 @@ fn signed_arithmetic_atom_key(root: &OldMachineTerm) -> Option<SignedArithmeticA
                             push_token!(SignedArithmeticAtomToken::Read(read));
                             continue;
                         }
-                        uint64_constant!(value) => {
-                            push_token!(SignedArithmeticAtomToken::NativeConstant(constant_u64(
-                                *value
-                            )));
+                        word if let Some(WrittenMachineLeaf::Literal(
+                            MachineIntegerType::UInt64,
+                            bits,
+                        )) = MachineOperandView::from(word).written_leaf() =>
+                        {
+                            push_token!(SignedArithmeticAtomToken::NativeConstant(bits as u64));
                             continue;
                         }
                         native => match native.as_binary() {
@@ -646,10 +648,10 @@ fn charge_term_work(root: &OldMachineTerm) -> bool {
     let mut pending = vec![root];
     while let Some(term) = pending.pop() {
         let units = match term {
-            bits32_constant!(value) => {
-                (u32::BITS - constant_u32(*value).leading_zeros()) as usize + 2
+            word if let Some(value) = MachineOperandView::from(word).written_word32() => {
+                (u32::BITS - value.leading_zeros()) as usize + 2
             }
-            OldMachineTerm::Variable(_) => 2,
+            word if word.written_variable().is_some() => 2,
             OldMachineTerm::PureFunctionApplication { name, arguments } => {
                 name.len().saturating_add(arguments.len()).saturating_add(2)
             }
@@ -703,12 +705,10 @@ fn signed_term_work(root: &OldMachineTerm) -> usize {
     while let Some(term) = pending.pop() {
         units = units.saturating_add(1);
         match term {
-            bits32_constant!(value) => {
-                units = units.saturating_add(
-                    (u32::BITS - constant_u32(*value).leading_zeros()) as usize + 1,
-                );
+            word if let Some(value) = MachineOperandView::from(word).written_word32() => {
+                units = units.saturating_add((u32::BITS - value.leading_zeros()) as usize + 1);
             }
-            OldMachineTerm::Variable(_) => {}
+            word if word.written_variable().is_some() => {}
             binary_term!(Int32, Add, left, right)
             | binary_term!(Int32, Subtract, left, right)
             | binary_term!(Int32, Multiply, left, right)
@@ -934,8 +934,8 @@ fn affine_difference(
     let mut pending = vec![(left, BigInt::one()), (right, -BigInt::one())];
     while let Some((term, coefficient)) = pending.pop() {
         match term {
-            bits32_constant!(value) => {
-                let value = BigInt::from(constant_u32(*value) as i32);
+            word if let Some(value) = MachineOperandView::from(word).written_word32() => {
+                let value = BigInt::from(value as i32);
                 if !charge_bigint_binary_work(&coefficient, &value) {
                     return None;
                 }

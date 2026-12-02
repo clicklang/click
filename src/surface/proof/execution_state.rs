@@ -1772,6 +1772,12 @@ pub(super) enum PostExecutionTactic {
     },
     Apply(TheoremApplication),
     Have(ProofHave),
+    /// An exhaustive split at a single returned state, checked as a
+    /// proposition proof while retaining the facts common to its live arms.
+    ReturnJoin {
+        have: ProofHave,
+        assertions: Arc<[ProofAssertion]>,
+    },
     /// A sole surviving arm checks its interface on each reached outcome.
     Ensuring(Arc<[ProofAssertion]>),
     /// Surface-only control structure scheduled after terminal execution.
@@ -1843,6 +1849,14 @@ impl DeferredValueBindings {
 }
 
 impl PostExecutionTactic {
+    pub(super) fn have(&self) -> Option<(&ProofHave, Option<&[ProofAssertion]>)> {
+        match self {
+            Self::Have(have) => Some((have, None)),
+            Self::ReturnJoin { have, assertions } => Some((have, Some(assertions))),
+            _ => None,
+        }
+    }
+
     pub(super) fn reads_deferred_binding(&self, bindings: &DeferredValueBindings) -> bool {
         if bindings.names.is_empty() {
             return false;
@@ -1852,7 +1866,7 @@ impl PostExecutionTactic {
             // The stated goal can be independent of the witness even
             // when its written proof uses it. Check that proof after the
             // return-time resource rewrite has produced the binding.
-            Self::Have(have)
+            Self::Have(have) | Self::ReturnJoin { have, .. }
                 if bindings.has_unfold_witnesses
                     && matches!(have.proof, SourceProof::Script(_)) =>
             {
@@ -1867,7 +1881,15 @@ impl PostExecutionTactic {
             | Self::Have(ProofHave {
                 proposition: condition,
                 ..
-            }) => {
+            })
+            | Self::ReturnJoin {
+                have:
+                    ProofHave {
+                        proposition: condition,
+                        ..
+                    },
+                ..
+            } => {
                 crate::surface::lowering::collect_click_proposition_referenced_names(
                     condition, &mut names,
                 );
@@ -2258,6 +2280,7 @@ pub(super) fn post_execution_tactic_timing(
             ("with", "control")
         }
         PostExecutionTactic::Ensuring(_) => ("ensuring", "simple"),
+        PostExecutionTactic::ReturnJoin { .. } => ("ensuring", "control"),
         PostExecutionTactic::If { .. } => ("if", "control"),
         PostExecutionTactic::CallOutcomes { .. } => ("outcomes", "control"),
         PostExecutionTactic::Match { .. } => ("match", "control"),

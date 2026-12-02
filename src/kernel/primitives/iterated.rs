@@ -280,7 +280,7 @@ impl IteratedMemory {
     /// this so that every term the fact carries is visited exactly once.
     pub(crate) fn map_terms(
         &self,
-        mut term: impl FnMut(&OldMachineTerm) -> OldMachineTerm,
+        mut term: impl FnMut(&StoredMachineTerm) -> StoredMachineTerm,
         mut pointer: impl FnMut(&Address) -> Address,
     ) -> Self {
         Self {
@@ -290,33 +290,25 @@ impl IteratedMemory {
             stride: self.stride,
             start_offset: self.start_offset,
             end_offset: self.end_offset,
-            lower: self.lower.map_native(&mut term),
-            upper: self.upper.map_native(&mut term),
+            lower: term(&self.lower),
+            upper: term(&self.upper),
             guard: IteratedGuard {
                 base: pointer(&self.guard.base),
                 cell_type: self.guard.cell_type,
                 cell_width: self.guard.cell_width,
                 holds_when_equal: self.guard.holds_when_equal,
-                value: self.guard.value.map_native(&mut term),
+                value: term(&self.guard.value),
             },
-            holes: self
-                .holes
-                .iter()
-                .map(|value| value.map_native(&mut term))
-                .collect::<Vec<_>>()
-                .into(),
+            holes: self.holes.iter().map(term).collect::<Vec<_>>().into(),
         }
     }
 
-    /// Every bitvector term the fact carries, pointers' offsets excluded.
-    pub(crate) fn terms(&self) -> impl Iterator<Item = &OldMachineTerm> {
-        [
-            self.lower.old_form(),
-            self.upper.old_form(),
-            self.guard.value.old_form(),
-        ]
-        .into_iter()
-        .chain(self.holes.iter().map(StoredMachineTerm::old_form))
+    /// Every machine operand the fact carries, excluding pointer offsets.
+    pub(crate) fn operands(&self) -> impl Iterator<Item = MachineOperandView<'_>> {
+        [&self.lower, &self.upper, &self.guard.value]
+            .into_iter()
+            .chain(self.holes.iter())
+            .map(StoredMachineTerm::operand_view)
     }
 
     /// Both pointers the fact carries.

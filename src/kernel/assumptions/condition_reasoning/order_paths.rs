@@ -1,7 +1,6 @@
 use super::*;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
-use crate::kernel::{bits32_constant, constant_u32};
 use crate::kernel::{constant_u64, uint64_constant};
 
 impl PureFactContext {
@@ -3003,12 +3002,8 @@ impl PureFactContext {
             .each_ref()
             .map(|operand| operand.operand_view());
         fn small(operand: MachineOperandView<'_>) -> Option<u64> {
-            match operand.literal()? {
-                bits32_constant!(value) if constant_u32(value) <= i32::MAX as u32 => {
-                    Some(u64::from(constant_u32(value)))
-                }
-                _ => None,
-            }
+            let word = operand.written_word32()?;
+            (word <= i32::MAX as u32).then_some(u64::from(word))
         }
         fn low_word(operand: MachineOperandView<'_>) -> Option<MachineOperandView<'_>> {
             match operand.cast()? {

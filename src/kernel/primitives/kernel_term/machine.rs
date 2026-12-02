@@ -18,19 +18,26 @@ impl KernelTerm {
         carrier: MachineIntegerType,
         word: &OldMachineTerm,
     ) -> Option<Self> {
-        let node = match MachineOperandView::from(word) {
-            MachineOperandView::Shared(root) => {
-                return Some(root.with_machine_observation_type(carrier));
+        let operand = MachineOperandView::from(word);
+        if let MachineOperandView::Shared(root) = operand {
+            return Some(root.with_machine_observation_type(carrier));
+        }
+        Self::from_written_leaf(carrier, operand.written_leaf()?)
+    }
+
+    pub(in crate::kernel) fn from_written_leaf(
+        carrier: MachineIntegerType,
+        leaf: WrittenMachineLeaf,
+    ) -> Option<Self> {
+        let node = match leaf {
+            WrittenMachineLeaf::Literal(format, bits) => {
+                if bits > format.format().mask() {
+                    return None;
+                }
+                KernelTermNode::MachineLiteral(KernelMachineLiteral::from_term_bits(format, bits))
             }
-            MachineOperandView::Old(OldMachineTerm::Constant { format, bits })
-                if *bits <= format.format().mask() =>
-            {
-                KernelTermNode::MachineLiteral(KernelMachineLiteral::from_term_bits(*format, *bits))
-            }
-            MachineOperandView::Old(OldMachineTerm::Variable(var)) => {
-                KernelTermNode::Variable(*var)
-            }
-            _ => return None,
+            WrittenMachineLeaf::Variable(variable) => KernelTermNode::Variable(variable),
+            WrittenMachineLeaf::ThreadHandle(id) => KernelTermNode::ThreadHandle(id),
         };
         Some(Self::intern(
             KernelType::Program(carrier.program_type()),
@@ -108,13 +115,6 @@ impl KernelTerm {
 
     /// Borrow a selected operand already owned by its machine input.
     pub(crate) fn retained_machine_input(&self) -> Option<&OldMachineTerm> {
-        if let KernelTermNode::ApplicationCount(count) = self.node() {
-            return Some(
-                self.0.machine_leaf.get_or_init(|| {
-                    OldMachineTerm::PureApplicationCount(count.application.clone())
-                }),
-            );
-        }
         retained_machine_input(self.node())
     }
 
@@ -187,6 +187,13 @@ impl KernelTerm {
     /// mathematical integer conversion. The surrounding machine DAG is never
     /// exported; conversion Integer payloads stay shared.
     pub(crate) fn machine_conversion_leaf(&self) -> Option<&OldMachineTerm> {
+        if let KernelTermNode::ApplicationCount(count) = self.node() {
+            return Some(
+                self.0.machine_leaf.get_or_init(|| {
+                    OldMachineTerm::PureApplicationCount(count.application.clone())
+                }),
+            );
+        }
         if let KernelTermNode::IntegerAddress {
             address,
             object_class,

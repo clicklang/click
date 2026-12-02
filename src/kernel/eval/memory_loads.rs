@@ -3790,14 +3790,17 @@ fn slice_read_side_over_write_value(side: &Pointer) -> Option<Pointer> {
         return None;
     }
     let stored = stored_slice_of_load(load)?;
-    let count = side.len()?;
-    let count = read_over_write_value(count).unwrap_or_else(|| count.clone());
-    Some(
-        stored
-            .as_ptr()
-            .with_element_count(count)
-            .with_type(side.program_type()),
-    )
+    if side.same_metadata_as(&read) {
+        return Some(stored.with_type(side.program_type()));
+    }
+    let data = stored.as_ptr();
+    let resolved = if let Some(application) = side.counted_application() {
+        data.with_application_count(application)
+    } else {
+        let count = side.len()?;
+        data.with_element_count(read_over_write_value(count).unwrap_or_else(|| count.clone()))
+    };
+    Some(resolved.with_type(side.program_type()))
 }
 
 /// A symbolic read of the slice cell at `address`
@@ -5509,7 +5512,7 @@ pub(in crate::kernel) fn operand_mentions_a_memory_load(
         };
         return term_mentions_a_memory_load(term);
     };
-    if operand.read().is_some() {
+    if operand.read().is_some() || matches!(root.node(), KernelTermNode::ApplicationCount(_)) {
         return true;
     }
     if matches!(root.node(), KernelTermNode::FloatConvert { .. }) {
@@ -5531,7 +5534,9 @@ pub(in crate::kernel) fn operand_mentions_a_memory_load(
     leaves.iter().any(|(_, leaf)| {
         matches!(
             leaf.node(),
-            KernelTermNode::Fold(_) | KernelTermNode::Match(_)
+            KernelTermNode::Fold(_)
+                | KernelTermNode::Match(_)
+                | KernelTermNode::ApplicationCount(_)
         ) || if matches!(leaf.node(), KernelTermNode::FloatConvert { .. }) {
             shared_float_mentions_a_memory_load(leaf)
         } else {
@@ -5694,9 +5699,9 @@ fn predicate_mentions_a_memory_load(condition: &OldConditionTerm) -> bool {
                     operand_mentions_a_memory_load(value.operand_view())
                 })
             }) || left
-                .metadata_terms()
-                .chain(right.metadata_terms())
-                .any(term_mentions_a_memory_load)
+                .metadata_operands()
+                .chain(right.metadata_operands())
+                .any(operand_mentions_a_memory_load)
         }
 
         crate::kernel::binary_bitvector_condition!(left, right) => {
@@ -6835,6 +6840,49 @@ pub(crate) fn proposition_mentions_scalar_read(proposition: &Proposition) -> boo
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn resolving_slice_data_preserves_the_selected_application_count() {
+        use crate::kernel::{
+            KernelTermExport, MachineIntegerType, PureFunctionArgument, SharedMachineIntegerTerm,
+            SharedPureApplication, SliceElement, VerificationSession,
+        };
+        let _session = VerificationSession::enter();
+        let argument = OldMachineTerm::constant(5);
+        let calls = [
+            PureFunctionArgument::Value(ProgramValue::Int32(argument.clone())),
+            PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
+                MachineIntegerType::Int32,
+                argument,
+            )),
+        ]
+        .map(|arg| SharedPureApplication::intern("bytes_of".into(), vec![arg]));
+        assert_eq!(calls[0], calls[1]);
+        assert_ne!(calls[0].payload_id(), calls[1].payload_id());
+        let stored = Pointer::new(
+            Address::symbolic(Variable(17205)),
+            ProgramType::UInt8Pointer,
+        )
+        .with_application_count(&calls[0]);
+        let cell = Address::new("counted_slice_cell".into(), AddressOffset::constant(0));
+        let memory = intern_memory_ref(
+            &SymbolicMemory::new().store(cell.clone(), ProgramValue::Pointer(stored.clone())),
+        );
+        let ty = ProgramType::SlicePointer(SliceElement::UInt8);
+        let read = Pointer::slice_read(ProgramPoint::unplaced(&memory), &cell, ty);
+        let mixed = read.as_ptr().with_application_count(&calls[1]);
+        let before = KernelTermExport::machine_export_count();
+        assert!(mixed.slice_read_load().is_none());
+        for (source, call) in [(&read, &calls[0]), (&mixed, &calls[1])] {
+            let resolved = slice_read_side_over_write_value(source).expect("stored slice data");
+            assert_eq!(resolved.as_ptr(), stored.as_ptr());
+            assert_eq!(
+                resolved.counted_application().unwrap().payload_id(),
+                call.payload_id()
+            );
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+    }
+
     #[test]
     fn a_pointer_read_is_named_by_its_version_point() {
         // A pointer cell read before and after a store to another object

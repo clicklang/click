@@ -14,7 +14,6 @@ use super::{
 use crate::kernel::CompareRelation;
 use crate::kernel::assumptions::observation_comparisons::PropositionKey;
 use crate::kernel::binary_node;
-use crate::kernel::binary_term;
 use crate::kernel::*;
 use crate::kernel::{OffsetTree, OffsetView};
 use crate::kernel::{bits32_constant, constant_u32};
@@ -2474,9 +2473,7 @@ pub(crate) fn restore_range_span_spelling(
             point: point.clone(),
             memory,
             base,
-            bytes: substituted_range_span(bytes.old_form(), from, to)
-                .map(Into::into)
-                .unwrap_or(folded),
+            bytes: substituted_range_span(bytes.operand_view(), from, to).unwrap_or(folded),
             wide: false,
         },
         (Proposition::And(left, right), Proposition::And(renamed_left, renamed_right)) => {
@@ -2518,34 +2515,104 @@ pub(crate) fn restore_range_span_spelling(
 /// shape the folding constructors would collapse it to. `None` when the term
 /// is not a written range span, which is every other byte count.
 fn substituted_range_span(
-    bytes: &OldMachineTerm,
+    bytes: MachineOperandView<'_>,
     from: Variable,
     to: &OldMachineTerm,
-) -> Option<OldMachineTerm> {
+) -> Option<StoredMachineTerm> {
+    use MachineBinaryOp::{Multiply, Subtract};
+    use MachineIntegerType::Int32;
+    use MachineOperandView::{Old, Shared};
+
+    let (count, width) = match bytes.binary()? {
+        (Int32, Multiply, [count, width]) => {
+            let width = width.literal()?;
+            if !matches!(width, bits32_constant!(_)) {
+                return None;
+            }
+            (count, Some(width))
+        }
+        (Int32, Subtract, _) => (bytes, None),
+        _ => return None,
+    };
+    let (Int32, Subtract, endpoints) = count.binary()? else {
+        return None;
+    };
     let substitute = |term: &OldMachineTerm| {
         crate::kernel::reasoning::substitute_bitvector_variable(term, from, to)
     };
-    let (count, width) = match bytes {
-        binary_term!(Int32, Multiply, count, width) => match width.as_ref() {
-            bits32_constant!(_) => (count.as_ref(), Some(width.as_ref().clone())),
-            _ => return None,
-        },
-        count @ binary_term!(Int32, Subtract, _, _) => (count, None),
-        _ => return None,
-    };
-    let binary_term!(Int32, Subtract, end, start) = count else {
-        return None;
-    };
-    let count = binary_node!(
-        Int32,
-        Subtract,
-        Box::new(substitute(end)),
-        Box::new(substitute(start))
-    );
-    Some(match width {
-        Some(width) => binary_node!(Int32, Multiply, Box::new(count), Box::new(width)),
+    if let [Old(end), Old(start)] = endpoints {
+        let count = binary_node!(
+            Int32,
+            Subtract,
+            Box::new(substitute(end)),
+            Box::new(substitute(start))
+        );
+        return Some(
+            match width {
+                Some(width) => binary_node!(Int32, Multiply, Box::new(count), Box::new(width)),
+                None => count,
+            }
+            .into(),
+        );
+    }
+    let endpoints = endpoints.map(|endpoint| {
+        let word = match endpoint {
+            Old(term) => StoredMachineTerm::new(Int32, substitute(term)),
+            Shared(root) => crate::kernel::reasoning::substitute_bitvector_variable_in_word(
+                &StoredMachineTerm::from_value(root.clone().into()).expect("range endpoint"),
+                from,
+                to,
+            ),
+        };
+        word.root().cloned().unwrap_or_else(|| {
+            KernelTermImport::for_exact_field_inputs().machine(Int32, word.old_form())
+        })
+    });
+    let count = KernelTerm::machine_binary_shared(Int32, Subtract, endpoints);
+    let span = match width {
+        Some(width) => KernelTerm::machine_binary_shared(
+            Int32,
+            Multiply,
+            [
+                count,
+                KernelTermImport::for_exact_field_inputs().machine(Int32, &width),
+            ],
+        ),
         None => count,
-    })
+    };
+    StoredMachineTerm::from_value(span.into())
+}
+
+#[test]
+fn renaming_a_shared_range_preserves_both_written_endpoints() {
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let variable = |id| KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id));
+    let span = |start: KernelTerm| {
+        let end = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [start.clone(), KernelTerm::int32_literal(1)],
+        );
+        let count =
+            KernelTerm::machine_binary_shared(format, MachineBinaryOp::Subtract, [end, start]);
+        KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Multiply,
+            [count, KernelTerm::int32_literal(4)],
+        )
+    };
+    let original = span(variable(991943));
+    let expected = span(variable(991944));
+    let exports = KernelTermExport::machine_export_count();
+    let result = substituted_range_span(
+        MachineOperandView::Shared(&original),
+        Variable(991943),
+        &OldMachineTerm::Variable(Variable(991944)),
+    )
+    .unwrap();
+    assert_eq!(result.root(), Some(&expected));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 fn index_state_fact(

@@ -100,6 +100,9 @@ fn collect_machine_operand_carriers(
                         );
                     }
                 }
+                KernelTermNode::ApplicationCount(count) => {
+                    collect_argument_list_carriers(count.application.arguments(), variables);
+                }
                 KernelTermNode::FloatConvert { operand, .. } => {
                     collect_numeric_carriers(std::slice::from_ref(operand), variables);
                 }
@@ -453,23 +456,11 @@ pub(crate) fn program_declaration_variable(value: &ProgramValue) -> Option<Varia
 fn program_value_declaration_variable(value: &ProgramValue) -> Option<Variable> {
     match value {
         ProgramValue::PointerInteger(record) => program_value_declaration_variable(&record.numeric),
-        ProgramValue::Int8(OldMachineTerm::Variable(variable)) => Some(*variable),
         // A `Bool` binder (Stage 5), carried as its cast.
         ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. }) => {
             value.operand_view().variable().copied()
         }
-        ProgramValue::Bool(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int16(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt8(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt16(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int32(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt32(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int64(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt64(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int128(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt128(OldMachineTerm::Variable(variable))
-        | ProgramValue::Float32(OldMachineTerm::Variable(variable))
-        | ProgramValue::Float64(OldMachineTerm::Variable(variable)) => Some(*variable),
+        crate::kernel::arithmetic_c_value!(word) => word.written_variable().copied(),
         ProgramValue::Pointer(pointer)
             if matches!(
                 &pointer.address().base,
@@ -492,9 +483,6 @@ fn replace_program_declaration_variable(value: &mut ProgramValue, variable: Vari
         ProgramValue::PointerInteger(record) => {
             replace_program_declaration_variable(&mut record.numeric, variable);
         }
-        ProgramValue::Int8(term) if matches!(term, OldMachineTerm::Variable(_)) => {
-            *term = OldMachineTerm::Variable(variable);
-        }
         ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. }) => {
             if value.operand_view().variable().is_some() {
                 *value = StoredConditionTerm::variable(variable);
@@ -507,27 +495,14 @@ fn replace_program_declaration_variable(value: &mut ProgramValue, variable: Vari
                 *value = StoredConditionTerm::machine_compare(
                     format,
                     relation,
-                    OldMachineTerm::Variable(variable),
+                    OldMachineTerm::var(variable),
                     zero,
                 )
                 .negated();
             }
         }
-        ProgramValue::Bool(term)
-        | ProgramValue::Int16(term)
-        | ProgramValue::UInt8(term)
-        | ProgramValue::UInt16(term)
-        | ProgramValue::Int32(term)
-        | ProgramValue::UInt32(term)
-        | ProgramValue::Int64(term)
-        | ProgramValue::UInt64(term)
-        | ProgramValue::Int128(term)
-        | ProgramValue::UInt128(term)
-        | ProgramValue::Float32(term)
-        | ProgramValue::Float64(term)
-            if matches!(term, OldMachineTerm::Variable(_)) =>
-        {
-            *term = OldMachineTerm::Variable(variable);
+        crate::kernel::arithmetic_c_value!(word) if word.written_variable().is_some() => {
+            *word = OldMachineTerm::var(variable);
         }
         ProgramValue::Pointer(pointer)
             if matches!(
@@ -704,25 +679,12 @@ fn collect_condition_view_carriers(root: BooleanOperandView<'_>, variables: &mut
             KernelTermNode::Call { arguments, .. } => {
                 let at_root = matches!(root, BooleanOperandView::Shared(root) if term == root);
                 if let Some(call) = term.written_boolean_application() {
-                    collect_call_argument_carriers(call, variables);
+                    collect_argument_list_carriers(call.arguments(), variables);
                 } else {
                     collect_boolean_call_carriers(arguments, at_root, variables);
                 }
             }
             _ => collect_predicate_carriers(&BooleanOperandView::Shared(term).native(), variables),
-        }
-    }
-}
-
-fn collect_call_argument_carriers(
-    application: &SharedPureApplication,
-    variables: &mut CarrierVariables,
-) {
-    let mut seen = BTreeSet::new();
-    for argument in application.arguments() {
-        collect_argument_carriers(argument, variables, &mut seen);
-        if variables.exhausted() {
-            return;
         }
     }
 }
@@ -1105,6 +1067,19 @@ fn collect_integer_carriers(
     }
 }
 
+fn collect_argument_list_carriers(
+    arguments: &[PureFunctionArgument],
+    variables: &mut CarrierVariables,
+) {
+    let mut seen = BTreeSet::new();
+    for argument in arguments {
+        collect_argument_carriers(argument, variables, &mut seen);
+        if variables.exhausted() {
+            return;
+        }
+    }
+}
+
 fn collect_argument_carriers(
     argument: &PureFunctionArgument,
     variables: &mut CarrierVariables,
@@ -1176,8 +1151,8 @@ fn collect_program_value_carriers(value: &ProgramValue, variables: &mut CarrierV
             for component in pointer.pointers() {
                 collect_pointer_carriers(component, variables);
             }
-            for count in pointer.metadata_terms() {
-                collect_bitvector_carriers(count, variables);
+            for count in pointer.metadata_operands() {
+                collect_machine_operand_carriers(count, variables);
             }
         }
     }
@@ -1522,23 +1497,10 @@ fn collect_bitvector_carriers(term: &OldMachineTerm, variables: &mut CarrierVari
             }
         }
         OldMachineTerm::ClickFunctionApplication { arguments, .. } => {
-            let mut seen = BTreeSet::new();
-            for argument in arguments {
-                collect_argument_carriers(argument, variables, &mut seen);
-                if variables.exhausted() {
-                    return;
-                }
-            }
+            collect_argument_list_carriers(arguments, variables);
         }
-        // A slice application's count carries its application's arguments.
         OldMachineTerm::PureApplicationCount(application) => {
-            let mut seen = BTreeSet::new();
-            for argument in application.arguments() {
-                collect_argument_carriers(argument, variables, &mut seen);
-                if variables.exhausted() {
-                    return;
-                }
-            }
+            collect_argument_list_carriers(application.arguments(), variables);
         }
         OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
             let mut seen = BTreeSet::new();
@@ -6161,8 +6123,8 @@ impl<'a> TermRewrite<'a> {
                         for address in pointer.pointers() {
                             collect_pointer_carriers(address, &mut variables);
                         }
-                        for count in pointer.metadata_terms() {
-                            collect_bitvector_carriers(count, &mut variables);
+                        for count in pointer.metadata_operands() {
+                            collect_machine_operand_carriers(count, &mut variables);
                         }
                     }
                 }
@@ -6798,7 +6760,7 @@ impl<'a> TermRewrite<'a> {
     ) -> KernelTerm {
         let mut rewrite = Self::for_bits(from, to);
         let mut variables = rewrite.new_carrier_variables();
-        collect_call_argument_carriers(call, &mut variables);
+        collect_argument_list_carriers(call.arguments(), &mut variables);
         rewrite.reserve_source_variables(variables);
         let rewritten = call.map_arguments(|argument| rewrite.argument(argument));
         if rewrite.refusal().is_some() || rewritten == *call {
@@ -8390,6 +8352,32 @@ mod tests {
     use crate::kernel::{
         AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType,
     };
+
+    #[test]
+    fn a_slice_count_reserves_machine_and_integer_arguments_for_rewrite() {
+        let _session = VerificationSession::enter();
+        let data = Variable(120471);
+        let machine = Variable(120472);
+        let integer = Variable(120473);
+        let application = SharedPureApplication::intern(
+            "counted_bytes".into(),
+            vec![
+                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::Variable(machine))),
+                PureFunctionArgument::Integer(IntegerTerm::Variable(integer).into()),
+            ],
+        );
+        let slice = Pointer::new(Address::symbolic(data), ProgramType::UInt8Pointer)
+            .with_application_count(&application);
+        let root = KernelTerm::application_count(&application);
+        let before = KernelTermExport::machine_export_count();
+        let mut carriers = CarrierVariables::default();
+        collect_program_value_carriers(&ProgramValue::Pointer(slice), &mut carriers);
+        assert!(carriers.program_values.contains(&data));
+        assert!(carriers.program_values.contains(&machine));
+        assert!(carriers.integer.contains(&integer));
+        assert!(!root.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+    }
 
     #[test]
     fn replay_matches_conditional_conversion_sources_without_boxing_their_operands() {
