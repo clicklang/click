@@ -620,6 +620,7 @@ impl ScalarStorageKey {
                                 let (load, kind) = read.identity();
                                 Self::from_atom(ScalarAtom::Read(load, kind))
                             }
+                            WrittenWordSlot::Produced(producer) => producer.storage_key().clone(),
                             WrittenWordSlot::Other(word) => Self::native(word),
                         })
                         .collect(),
