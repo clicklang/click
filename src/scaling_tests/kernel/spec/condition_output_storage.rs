@@ -71,6 +71,52 @@ fn comparison_output_producers_keep_growing_logical_and_integer_roots() {
 }
 
 #[test]
+fn bool_cast_bound_lowering_keeps_constant_work_and_written_operands() {
+    let mut baseline = None;
+    let format = MachineIntegerType::Int32;
+    for depth in [4, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut guard = KernelTerm::variable(KernelType::Bool, Variable(10993736));
+        let other = KernelTerm::variable(KernelType::Bool, Variable(10993737));
+        for _ in 0..depth {
+            guard = KernelTerm::boolean_equal_raw([guard, other.clone()]);
+        }
+        let cast = KernelTerm::bool_cast(format, guard.clone()).unwrap();
+        let bounds = [
+            (
+                0,
+                ComparisonOperator::GreaterEqual,
+                CompareRelation::GreaterEqual,
+            ),
+            (1, ComparisonOperator::LessEqual, CompareRelation::LessEqual),
+            (0, ComparisonOperator::Equal, CompareRelation::Equal),
+            (1, ComparisonOperator::Equal, CompareRelation::Equal),
+        ];
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            for (bits, operator, relation) in bounds {
+                let literal = KernelTerm::machine_word(format, bits);
+                let expected = KernelTerm::boolean_comparison_raw(
+                    format,
+                    relation,
+                    [cast.clone(), literal.clone()],
+                );
+                let Proposition::ConditionIs(comparison, true) = SpecValue::Shared(cast.clone())
+                    .comparison(operator, &SpecValue::Shared(literal))
+                    .unwrap()
+                    .unwrap()
+                else {
+                    panic!("a positive word comparison");
+                };
+                assert_eq!(comparison.root(), Some(&expected));
+            }
+        });
+        assert_eq!(work, *baseline.get_or_insert(work), "depth={depth}");
+        assert!(!guard.has_cached_native_argument());
+        assert!(!cast.has_cached_machine_leaf());
+    }
+}
+
+#[test]
 fn float_comparisons_and_ternary_guards_read_shared_dags_in_linear_work() {
     for size in [4, 16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();

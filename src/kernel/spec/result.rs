@@ -312,7 +312,21 @@ impl SpecValue {
                 ComparisonOperator::GreaterEqual => CompareRelation::GreaterEqual,
             };
             use crate::kernel::machine_integer::comparison;
-            if !conditional_guard && comparison::retains_int32_match(format, [left, right]) {
+            // Execution records these bounds as word comparisons. Raising
+            // their written casts must lower to the same comparisons.
+            let boolean_word_bound =
+                |cast: MachineOperandView<'_>, bound: MachineOperandView<'_>| {
+                    matches!(bound.written_literal_bits(), Some((_, 0 | 1)))
+                        && matches!(
+                            cast.boolean_conversion(),
+                            Some((MachineIntegerType::Int32, _))
+                        )
+                };
+            if !conditional_guard
+                && (comparison::retains_int32_match(format, [left, right])
+                    || (format == MachineIntegerType::Int32
+                        && (boolean_word_bound(left, right) || boolean_word_bound(right, left))))
+            {
                 let root = KernelTerm::boolean_comparison_raw(
                     format,
                     relation,
