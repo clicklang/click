@@ -582,6 +582,7 @@ impl SharedMachineIntegerTerm {
                 .machine_conversion_leaf()
                 .map(MachineOperandView::Old)
                 .unwrap_or(MachineOperandView::Shared(term)),
+            MachineIntegerOperand::Application { producer, .. } => producer.native_call().into(),
             MachineIntegerOperand::Legacy(value)
             | MachineIntegerOperand::ExactLegacy { value, .. } => value.into(),
         }
