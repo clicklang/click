@@ -1151,11 +1151,11 @@ impl<'a> Proof<'a> {
             }
             arguments.push(match value {
                 crate::kernel::StoredResourceField::Program(value) => {
-                    ProgramExpression::value(value)
+                    crate::kernel::StoredProgramValue::from(value)
                 }
                 crate::kernel::StoredResourceField::Input(
                     crate::kernel::AlgebraicValue::Program(value),
-                ) => ProgramExpression::value(value),
+                ) => crate::kernel::StoredProgramValue::from(value),
                 _ => unreachable!("a C parameter captures a C value"),
             });
         }

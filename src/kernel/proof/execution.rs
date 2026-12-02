@@ -10464,7 +10464,7 @@ impl ExecutionProofCore {
         function_arguments: &[ProgramExpression],
         before_facts: &PureFactStore,
         name: &str,
-        arguments: &[ProgramExpression],
+        arguments: &[crate::kernel::StoredProgramValue],
         environment: &crate::kernel::ExecutionEnvironment,
         outcome: Option<(usize, &super::OutcomeProofCore)>,
     ) -> Result<(ExecutionState, PureFactStore, Vec<ProofObligation>), String> {
