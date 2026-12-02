@@ -131,15 +131,14 @@ fn complete_pointer_words_keep_the_selected_numeric_read_and_native_hash() {
             let PureFunctionArgument::Value(written) = application.argument(0) else {
                 panic!("complete written argument");
             };
-            let read_point = |value: &ProgramValue| {
-                let ProgramValue::UInt64(OldMachineTerm::MemoryLoad(point, _, _)) =
-                    value.numeric_value()
-                else {
-                    panic!("numeric argument read");
-                };
-                point.written_read_key()
+            let (
+                ProgramValue::UInt64(OldMachineTerm::MemoryLoad(selected, _, _)),
+                ProgramValue::UInt64(OldMachineTerm::MemoryLoad(original, _, _)),
+            ) = (written.numeric_value(), word.numeric_value())
+            else {
+                panic!("numeric argument read");
             };
-            assert!(read_point(written) == read_point(word));
+            assert!(selected.point().written_read_key() == original.point().written_read_key());
             let StoredProgramPayload::PointerInteger { output, .. } = &cell.0.value else {
                 panic!("retained complete word");
             };
