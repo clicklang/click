@@ -142,7 +142,6 @@ mod scaling_tests {
 }
 
 #[test]
-#[ignore = "point-named reads: fails after rebasing onto the selected-read refactor; un-ignore when repaired"]
 fn a_wide_read_requires_an_explicit_store_equation_even_through_aliases() {
     let _session = VerificationSession::enter();
     let memory = intern_memory(SymbolicMemory::new().with_block("cells", 32));

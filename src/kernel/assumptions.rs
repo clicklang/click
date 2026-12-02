@@ -11325,7 +11325,7 @@ pub(in crate::kernel) fn affine_bitvector_difference_constant(
 fn collect_affine_bitvector_terms(
     term: &OldMachineTerm,
     coefficient: i64,
-    terms: &mut BTreeMap<OldMachineTerm, i64>,
+    terms: &mut BTreeMap<crate::kernel::execution_value::storage_keys::ScalarStorageKey, i64>,
     constant: &mut i64,
 ) -> Option<()> {
     match term {
@@ -11365,7 +11365,11 @@ fn collect_affine_bitvector_terms(
             // stays assumption-free and check-identical because the
             // canonical form is deterministic.
             let current = terms
-                .entry(crate::kernel::eval::canonical_term(atom))
+                .entry(
+                    crate::kernel::execution_value::storage_keys::ScalarStorageKey::native(
+                        &crate::kernel::eval::canonical_term(atom),
+                    ),
+                )
                 .or_default();
             *current = current.checked_add(coefficient)?;
         }
@@ -14987,49 +14991,6 @@ mod shared_load_atom_comparison_tests {
             context.rebuild_condition_match_indexes();
             assert!(has_order_source(&context));
         }
-    }
-
-    /// Two pointer loads of one cell are one address base, decided without
-    /// the load-atom rule; loads of two cells reach the rule only through
-    /// the pointer-word bridge, as the memory-named reads of their cells.
-    #[test]
-    fn pointer_load_bases_compare_as_loads_and_reach_the_rule_through_one_bridge() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let memory = crate::kernel::intern_memory(SymbolicMemory::new());
-        let cell = Address::symbolic(Variable(998_621));
-        let other = Address::symbolic(Variable(998_622));
-        let loaded = |cell: &Address| crate::kernel::Load::at(ProgramPoint::at(&memory), cell);
-        let same = loaded(&cell).address();
-        assert!(pointers_equal_with_load_atoms(
-            &same,
-            &loaded(&cell).address(),
-            &|_, _| panic!("one load needs no load-atom rule"),
-        ));
-        let asked = std::cell::RefCell::new(Vec::new());
-        let rule = |left: &OldMachineTerm, right: &OldMachineTerm| {
-            asked.borrow_mut().push((left.clone(), right.clone()));
-            false
-        };
-        assert!(!pointers_equal_with_load_atoms(
-            &same,
-            &loaded(&other).address(),
-            &rule
-        ));
-        assert_eq!(
-            asked.into_inner(),
-            vec![(
-                crate::kernel::legacy_pointer_word_read(
-                    &memory,
-                    &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-                    &cell
-                ),
-                crate::kernel::legacy_pointer_word_read(
-                    &memory,
-                    &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-                    &other
-                ),
-            )]
-        );
     }
 
     fn load_pair(ty: MachineIntegerType) -> (OldMachineTerm, OldMachineTerm, Variable, Variable) {

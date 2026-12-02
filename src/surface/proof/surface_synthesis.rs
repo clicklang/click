@@ -4671,14 +4671,38 @@ fn raise_machine_word_call(
             crate::kernel::ExecutionValue::Shared(root),
         )));
     }
-    let arguments = words
-        .iter()
-        .map(|word| match word {
-            MachineOperandView::Shared(root) => {
-                raise_kernel_term(root, parameter_binding, state, bound_variables)
+    raise_machine_word_arguments(name, words, parameter_binding, state, bound_variables)
+}
+
+fn raise_machine_word_arguments(
+    name: &str,
+    words: crate::kernel::MachineCallWords<'_>,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    use crate::kernel::MachineOperandView;
+    let arguments = (0..words.len())
+        .map(|index| {
+            if let Some((nested, children)) = words.retained_untyped_call(index)
+                && crate::kernel::layout_term_spelling(nested, children.len()).is_none()
+            {
+                let _frame = SurfaceSynthesisFrame::enter("function-call")?;
+                return raise_machine_word_arguments(
+                    nested,
+                    children,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                );
             }
-            MachineOperandView::Old(word) => {
-                synthesize_surface_bitvector(word, parameter_binding, state, bound_variables)
+            match words.get(index)? {
+                MachineOperandView::Shared(root) => {
+                    raise_kernel_term(root, parameter_binding, state, bound_variables)
+                }
+                MachineOperandView::Old(word) => {
+                    synthesize_surface_bitvector(word, parameter_binding, state, bound_variables)
+                }
             }
         })
         .collect::<Option<_>>()?;
@@ -4991,6 +5015,18 @@ fn raise_kernel_term_dispatch(
             } else {
                 synthesize_surface_value(term.old_pointer_value()?, parameter_binding, state)?
             }
+        }
+        node if node.written_word_slots().is_some()
+            && matches!(term.ty(), KernelType::Program(ty)
+                if *ty != ProgramType::Bool && MachineIntegerType::from_program_type(*ty)
+                    .is_some_and(|format| format.format().bits() >= 32)) =>
+        {
+            raise_machine_word_call(
+                crate::kernel::MachineOperandView::Shared(term),
+                parameter_binding,
+                state,
+                bound_variables,
+            )?
         }
         Node::WrittenMachine(input) => {
             if input.format().format().bits() < 32 {

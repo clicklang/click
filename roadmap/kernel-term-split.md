@@ -241,7 +241,9 @@ input, including high bits outside its format. Use
 spellings without changing the divisor's high bits or the shift count's
 format.
 
-Native word fields now hold a reference to the typed literal producer. Use
+[PR 5025](https://github.com/clicklang/click/pull/5025) removed
+`OldMachineTerm::Constant` and the old literal patterns on master at
+`db935f1fa2`. Native word fields hold a reference to the typed producer. Use
 `KernelTerm::written_machine_literal(format, bits)` for an input and
 `MachineOperandView::written_literal_bits()` to inspect its exact spelling.
 `written_word32_bits()` selects either 32-bit spelling and returns the whole
@@ -1159,7 +1161,8 @@ its written children even when its result format is unknown. A call builder
 can supply an untyped nested call with `WrittenWordSlot::untyped_call`.
 `slots.nested_call(index)` lends its optional result format, name and
 ordered slots directly. Selecting a child leaves both calls’ whole-word
-outputs and the child’s siblings cold.
+outputs and the child’s siblings cold. Surface raising reads retained call
+slots directly for standalone and nested word calls.
 
 Step 18 substitutes the application slots directly. Its
 [scope and alpha-key change](https://github.com/clicklang/click/pull/4968)

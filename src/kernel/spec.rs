@@ -8269,11 +8269,8 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 assumptions,
                 budget,
             )? {
-                let ProgramValue::Pointer(pointer) = pointer_path.value.into_native() else {
-                    continue;
-                };
-                // A read through a slice reads its thin part, `s.as_ptr()`.
-                if pointer.is_wide() {
+                let ty = pointer_path.value.program_type();
+                if ty.is_slice_pointer() {
                     budget
                         .dropped_runtime_error
                         .get_or_insert(RuntimeError::ThinPointerRequired {
@@ -8281,7 +8278,24 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                         });
                     continue;
                 }
-                let pointer = pointer.into_pointer();
+                if !ty.is_pointer() {
+                    continue;
+                }
+                let pointer = match pointer_path.value {
+                    SpecValue::Shared(ref root) if let Some(pointer) = root.pointer_payload() => {
+                        pointer
+                            .node()
+                            .address
+                            .export()
+                            .expect("specification read address")
+                    }
+                    value => {
+                        let ProgramValue::Pointer(pointer) = value.into_native() else {
+                            continue;
+                        };
+                        pointer.into_pointer()
+                    }
+                };
                 let (memory_view, selected_state) = match memory {
                     SpecPoint::Current => (state.memory(), Some(state)),
                     SpecPoint::FunctionEntry | SpecPoint::LoopEntry => {
@@ -8339,25 +8353,52 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 };
                 let observation = crate::kernel::eval::typed_reads::is_active()
                     .then(|| (read_point.clone(), pointer.clone()));
-                let retain_pointer = value_type.is_pointer() && (*exact || version.is_some());
-                let read_paths = if let Some(version) = version {
-                    vec![crate::kernel::eval::evaluate_indexed_read(
-                        version,
-                        &read_point,
-                        pointer,
-                        *value_type,
-                        pointer_path.facts,
-                        obligations,
-                    )]
-                } else if !*exact
+                if *exact || version.is_some() {
+                    let path = match version {
+                        Some(version) => crate::kernel::eval::evaluate_retained_indexed_read(
+                            version,
+                            &read_point,
+                            pointer,
+                            *value_type,
+                            pointer_path.facts,
+                            obligations,
+                        ),
+                        None => crate::kernel::eval::evaluate_exact_logical_memory_load(
+                            read_point,
+                            pointer,
+                            *value_type,
+                            pointer_path.facts,
+                            obligations,
+                        ),
+                    };
+                    let mut path = if budget.machine_result_production_disabled {
+                        path.into_native().map_value(SpecValue::Native)
+                    } else {
+                        path
+                    };
+                    if let Some((point, address)) = observation
+                        && let ExpressionOutcome::Value(value) = &path.outcome
+                    {
+                        crate::kernel::eval::typed_reads::record_at(
+                            &point,
+                            &address,
+                            &value.native(),
+                        );
+                    }
+                    if value_type.is_pointer() {
+                        path = path.map_value(SpecValue::retain_pointer_result);
+                    }
+                    paths.extend(spec_execution_value_paths_in([path], budget));
+                    continue;
+                }
+                let read_paths = if !*exact
                     && *value_type == ProgramType::UInt32
                     && matches!(pointer.offset.view(), OffsetView::Constant(0))
                     && let Some((value, byte_facts)) = crate::kernel::eval::indexed_uint32_byte_read(
                         &read_point,
                         &pointer,
                         budget.budget.program_byte_order(),
-                    )
-                {
+                    ) {
                     let mut facts = pointer_path.facts;
                     facts.extend(byte_facts);
                     vec![ExpressionPath {
@@ -8365,14 +8406,6 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                         facts,
                         obligations,
                     }]
-                } else if *exact {
-                    crate::kernel::eval::evaluate_exact_logical_memory_load_paths(
-                        read_point,
-                        pointer,
-                        *value_type,
-                        pointer_path.facts,
-                        obligations,
-                    )
                 } else {
                     crate::kernel::eval::evaluate_logical_memory_load_paths_at(
                         &read_point,
@@ -8389,16 +8422,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 {
                     crate::kernel::eval::typed_reads::record_at(&point, &address, value);
                 }
-                if retain_pointer {
-                    paths.extend(spec_execution_value_paths_in(
-                        read_paths.into_iter().map(|path| {
-                            path.map_value(|value| SpecValue::Native(value).retain_pointer_result())
-                        }),
-                        budget,
-                    ));
-                } else {
-                    paths.extend(spec_value_paths_in(read_paths, budget));
-                }
+                paths.extend(spec_value_paths_in(read_paths, budget));
             }
             paths
         }
