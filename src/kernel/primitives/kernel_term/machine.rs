@@ -95,32 +95,26 @@ impl KernelTerm {
     /// Preserve the supplied bits of an unsized word argument. A computed
     /// machine word has already been reduced to the result width.
     pub(crate) fn written_machine_literal(format: MachineIntegerType, bits: u128) -> Self {
-        // These words are used throughout native arithmetic and proof
-        // construction. Keep their roots so requesting a zero or one need
-        // not build and look up another node key.
-        static ZERO_AND_ONE: std::sync::OnceLock<[KernelTerm; 4]> = std::sync::OnceLock::new();
-        let index = match (format, bits) {
-            (MachineIntegerType::Int32, 0) => Some(0),
-            (MachineIntegerType::Int32, 1) => Some(1),
-            (MachineIntegerType::UInt32, 0) => Some(2),
-            (MachineIntegerType::UInt32, 1) => Some(3),
+        // Zero is a recurring operand in arithmetic and proof construction.
+        // Keep the two immutable roots so reading either spelling skips the
+        // allocation and lookup of another interner key.
+        static SIGNED_ZERO: std::sync::OnceLock<KernelTerm> = std::sync::OnceLock::new();
+        static UNSIGNED_ZERO: std::sync::OnceLock<KernelTerm> = std::sync::OnceLock::new();
+        let zero = match (format, bits) {
+            (MachineIntegerType::Int32, 0) => Some((&SIGNED_ZERO, KernelMachineLiteral::Word32(0))),
+            (MachineIntegerType::UInt32, 0) => {
+                Some((&UNSIGNED_ZERO, KernelMachineLiteral::UInt32(0)))
+            }
             _ => None,
         };
-        if let Some(index) = index {
-            return ZERO_AND_ONE.get_or_init(|| {
-                [
-                    (ProgramType::Int32, KernelMachineLiteral::Word32(0)),
-                    (ProgramType::Int32, KernelMachineLiteral::Word32(1)),
-                    (ProgramType::UInt32, KernelMachineLiteral::UInt32(0)),
-                    (ProgramType::UInt32, KernelMachineLiteral::UInt32(1)),
-                ]
-                .map(|(ty, literal)| {
+        if let Some((root, literal)) = zero {
+            return root
+                .get_or_init(|| {
                     Self::intern_node(
-                        KernelType::Program(ty),
+                        KernelType::Program(format.program_type()),
                         KernelTermNode::MachineLiteral(literal),
                     )
                 })
-            })[index]
                 .clone();
         }
         Self::intern(
