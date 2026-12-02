@@ -6589,13 +6589,22 @@ impl BorrowLedger {
         if matches!(footprint, Resource::Emp) || memory_range_is_empty(range) {
             return None;
         }
-        // This internal automatic cell has no source spelling. When the
-        // footprint is one memory range, check block distinctness directly.
-        if matches!(range.base().base, AddressBase::ReferenceCarrier { .. })
-            && let Resource::Memory(protected) = &footprint
-            && range.base().blocks_proven_distinct(protected.base())
-        {
-            return None;
+        if let Resource::Memory(protected) = &footprint {
+            let write_block = &range.base().base;
+            // A Rust iterator's lowered fields occupy automatic storage. An
+            // incoming argument cannot name that storage, even when the
+            // session has no address-taken summary for the function.
+            let iterator_versus_argument = matches!(write_block, AddressBase::AutomaticLocal { binding, .. }
+                    if binding.is_iterator_field())
+                && matches!(protected.base().base, AddressBase::ExternalArgument);
+            // Internal reference carriers have no source address spelling.
+            // Check structural separation before emitting an obligation.
+            if (iterator_versus_argument
+                || matches!(write_block, AddressBase::ReferenceCarrier { .. }))
+                && range.base().blocks_proven_distinct(protected.base())
+            {
+                return None;
+            }
         }
         Some(Self::separation_requirement(
             Resource::Memory(range.clone()),
