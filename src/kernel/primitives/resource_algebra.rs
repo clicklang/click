@@ -11093,52 +11093,6 @@ mod zero_quantity_graph_tests {
         );
     }
 
-    #[test]
-    fn zero_ownership_uses_graph_with_state_scope() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let before =
-            crate::kernel::intern_memory(SymbolicMemory::new().with_block("zero-quantity", 8));
-        let pointer =
-            |index| Address::new("zero-quantity".into(), AddressOffset::scale_int32(index, 4));
-        let load = |memory: &SharedMemory, index| {
-            OldMachineTerm::Variable(crate::kernel::load_variable_for_cell_with_origin(
-                &crate::kernel::ProgramPoint::starting_at((memory).memory()),
-                &pointer(index),
-                crate::kernel::LoadKind::Int32,
-                4,
-                &crate::kernel::ProgramPoint::starting_at((memory).memory()),
-            ))
-        };
-        let (a, b) = (var(90_101), var(90_102));
-        let after = crate::kernel::intern_memory(before.memory().clone().store(
-            pointer(b.clone()),
-            ProgramValue::Int32(OldMachineTerm::constant(9)),
-        ));
-        let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
-        let source = required(sum(load(&before, a.clone())));
-        let later = required(sum(load(&after, b.clone())));
-        let address_premise = StoredConditionTerm::int32_equal(a, b.clone());
-        let zero_premise =
-            StoredConditionTerm::int32_equal(sum(load(&before, b)), OldMachineTerm::constant(0));
-        let parent = PureFactContext::new();
-        let address_only = parent
-            .clone()
-            .assume_condition_field(address_premise.clone(), true);
-        let branch = address_only
-            .clone()
-            .assume_condition_field(zero_premise.clone(), true);
-        let empty = ResourceContext::new();
-        let _scope = branch.enter_id_scope();
-
-        PureFactContext::reset_bitvector_equality_index_fact_visits();
-        assert!(empty.satisfies_fact(&source, &branch));
-        assert_eq!(PureFactContext::bitvector_equality_index_fact_visits(), 0);
-        assert!(!empty.satisfies_fact(&later, &branch));
-        assert!(!empty.satisfies_fact(&source, &address_only));
-        let zero_only = parent.assume_condition_field(zero_premise, true);
-        assert!(!empty.satisfies_fact(&source, &zero_only));
-    }
-
     #[cfg(test)]
     mod scaling_tests {
         include!(

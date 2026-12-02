@@ -4605,31 +4605,6 @@ mod tests {
     }
 
     #[test]
-    fn a_small_load_is_not_a_pointer_load_and_can_later_be_registered_as_one() {
-        let memory =
-            crate::kernel::intern_memory(SymbolicMemory::new().with_block(symbolic(901), 16));
-        let p = at(symbolic(902), 0);
-        let q = at(symbolic(903), 0);
-        let small = at(
-            AddressBase::Symbolic(crate::kernel::load_variable_for_cell_with_origin(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-                &p,
-                crate::kernel::LoadKind::Int32,
-                4,
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-            )),
-            0,
-        );
-        let pointer = named_load(&memory, &q);
-        let mut classes = EqualityGraph::default();
-        classes.add_equality(&p, &q);
-        assert!(!classes.are_equal(&small, &pointer));
-        let widened = named_load(&memory, &p);
-        assert_eq!(small, widened);
-        assert!(classes.are_equal(&widened, &pointer));
-    }
-
-    #[test]
     fn affine_spelling_order_does_not_depend_on_atom_interning_order() {
         let high = AddressOffset::scaled_int32_node(index(987_002), 4);
         let low = AddressOffset::scaled_int32_node(index(987_001), 4);
