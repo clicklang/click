@@ -351,7 +351,6 @@ fn checked_resource_keys_do_not_copy_receipt_resources() {
                         &FunctionContractClaimKey::Ensure(index),
                         ClaimGoalEvidence::Resource(ClaimResourceReceipt {
                             returned_resources: returns.clone(),
-                            contributes_returned_resources: true,
                             defers_resource_transition: false,
                         }),
                         &outcome.identity,

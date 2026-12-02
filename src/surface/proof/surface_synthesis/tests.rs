@@ -3914,6 +3914,8 @@ fn boolean_calls_conditionals_and_equalities_round_trip_in_both_polarities() {
     let no = KernelTerm::boolean_literal(false);
     let negated = KernelTerm::boolean_if_raw([positive.clone(), no.clone(), yes.clone()]);
     for root in [
+        yes.clone(),
+        no.clone(),
         flag.clone(),
         positive.clone(),
         chosen,
@@ -3936,7 +3938,17 @@ fn boolean_calls_conditionals_and_equalities_round_trip_in_both_polarities() {
                 SpecDefinitions::new(&PredicateEnvironment::new(&[]), &ClickFunctionEnvironment::new(file.click_function_definitions())),
                 FixedStateLoweringOptions::default(),
             ).unwrap().0;
-            assert_eq!(lowered, retained, "{surface:?}");
+            if let Some((literal, expected)) = retained.literal_condition() {
+                let (printed_literal, printed_truth) =
+                    lowered.literal_condition().expect("Boolean literal");
+                assert_eq!(
+                    printed_literal == printed_truth,
+                    literal == expected,
+                    "{surface:?}"
+                );
+            } else {
+                assert_eq!(lowered, retained, "{surface:?}");
+            }
         }
     }
 }
@@ -7088,6 +7100,7 @@ fn common_float_predicates_round_trip_existing_spelling() {
                 crate::kernel::KernelFloatType::Float64.written_predicate(&condition)
             };
             let root = condition.kernel_operand();
+            assert!(root.cached_condition_output().is_none());
             let surface =
                 raise_kernel_term(&root, ParameterBinding::default(), &state, &names).unwrap();
             let text = diagnostics::describe_contract_expression(&surface);
@@ -7125,6 +7138,13 @@ fn common_float_predicates_round_trip_existing_spelling() {
                 "{text}"
             );
             assert!(obligations.is_empty(), "{text}");
+            let before = diagnostics::describe_contract_expression(&surface);
+            let _ = crate::kernel::KernelTermExport::default()
+                .argument(&root)
+                .unwrap();
+            let after =
+                raise_kernel_term(&root, ParameterBinding::default(), &state, &names).unwrap();
+            assert_eq!(diagnostics::describe_contract_expression(&after), before);
         }
     }
 }
@@ -7664,6 +7684,11 @@ fn shared_boolean_raising_preserves_overflow_and_algebraic_spelling() {
         right: operand,
     })
     .unwrap();
+    assert_raised_bool(&root, expected.clone());
+    let _ = crate::kernel::KernelTermExport::default()
+        .argument(&root)
+        .unwrap();
+    assert!(root.cached_condition_output().is_none());
     assert_raised_bool(&root, expected);
 }
 
@@ -7969,7 +7994,7 @@ fn machine_comparison_used_as_a_boolean_word_raises_without_exporting_the_guard(
 
 #[test]
 fn shared_pointer_comparisons_preserve_native_spelling() {
-    use crate::kernel::{KernelTermImport, Pointer};
+    use crate::kernel::Pointer;
     let _session = crate::kernel::VerificationSession::enter();
     let left = Pointer::new(
         Address::symbolic(Variable(999988)),
@@ -8009,12 +8034,13 @@ fn shared_pointer_comparisons_preserve_native_spelling() {
             )),
         ),
     ] {
-        let root = KernelTermImport::default().condition(&native);
+        let field = StoredConditionTerm::from_native_input(native.clone());
+        let root = field.kernel_operand();
         for (held, expected_operator) in [
             (true, ComparisonOperator::Equal),
             (false, ComparisonOperator::NotEqual),
         ] {
-            let stored = crate::kernel::StoredConditionTerm::from_root(root.clone()).unwrap();
+            let stored = field.clone();
             let surface = synthesize_surface_proposition(
                 &Proposition::ConditionIs(stored, held),
                 binding,
@@ -8032,6 +8058,11 @@ fn shared_pointer_comparisons_preserve_native_spelling() {
             &names,
         )
         .unwrap();
+        assert_eq!(
+            raise_kernel_term(&root, binding, &state, &names),
+            Some(expected.clone())
+        );
+        assert_eq!(field.old_form(), &native);
         assert_eq!(
             raise_kernel_term(&root, binding, &state, &names),
             Some(expected)

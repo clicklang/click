@@ -37,7 +37,10 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
             for operand in operands {
                 collect_machine_operand_carriers(operand, &mut variables);
             }
-        } else if leaf.float_predicate().is_some() || leaf.algebraic_equality().is_some() {
+        } else if leaf.is_integer_comparison()
+            || leaf.float_predicate().is_some()
+            || leaf.algebraic_equality().is_some()
+        {
             collect_condition_view_carriers(leaf, &mut variables);
         } else if let Some(values) = leaf.pointer_values() {
             for value in values {
@@ -118,6 +121,11 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
         if matches!(leaf.node(), KernelTermNode::BoolLiteral(_)) {
             let result = rewrite.rewrite_boolean_literal(&B::Shared(leaf).stored_field());
             if rewrite.refusal().is_some() { return Err(()); }
+            return Ok(result.kernel_operand());
+        }
+        if B::Shared(leaf).is_integer_comparison() {
+            let field = B::Shared(leaf).stored_field();
+            let result = rewrite.rewrite_stored_integer_comparison(&field).ok_or(())?;
             return Ok(result.kernel_operand());
         }
         if let Some(result) = rewrite.rewrite_float_predicate(B::Shared(leaf)).or_else(|| rewrite.rewrite_algebraic_equality(B::Shared(leaf))) {

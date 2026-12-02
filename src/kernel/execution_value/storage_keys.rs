@@ -10,50 +10,48 @@ use std::{
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub(in crate::kernel) struct BooleanStorageKey(BooleanKeyKind);
 
-// Keep the word/cast split private: all BoolCast inputs are projected by the
-// constructor, so a raw Word can never alias a projected Cast.
+// A written cast retains the condition's existing key across storage handoffs.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 enum BooleanKeyKind {
-    Word(OldMachineTerm),
+    Word(ScalarStorageKey),
     Cast(MachineIntegerType, ConditionStorageKey),
 }
+
 impl BooleanStorageKey {
     pub(super) fn native(word: &OldMachineTerm) -> Self {
         Self(match word {
             OldMachineTerm::BoolCast { to, value } => {
                 BooleanKeyKind::Cast(*to, ConditionStorageKey::stored(value))
             }
-            _ => BooleanKeyKind::Word(word.clone()),
+            _ => BooleanKeyKind::Word(ScalarStorageKey::native(word)),
         })
     }
+
     pub(super) fn shared(root: &KernelTerm) -> Self {
         if root.ty() == &KernelType::Program(ProgramType::Bool) {
             return match root.node() {
-                KernelTermNode::Variable(v) => {
-                    Self(BooleanKeyKind::Word(OldMachineTerm::Variable(*v)))
+                KernelTermNode::Variable(_) | KernelTermNode::ImportedScalar(_) => {
+                    root.scalar_storage_key().into_boolean()
                 }
-                KernelTermNode::ImportedScalar(input) => Self::native(input.value()),
                 KernelTermNode::ObservedArgument(_) | KernelTermNode::CallArgument(_) => {
                     let Some(PureFunctionArgument::Value(ProgramValue::Bool(word))) =
                         root.written_argument()
                     else {
-                        unreachable!()
+                        unreachable!("raw Boolean argument");
                     };
                     Self::native(word)
                 }
                 _ => unreachable!("raw Boolean carrier"),
             };
         }
-        Self(
-            if let Some(value) = BooleanOperandView::Shared(root).constant() {
-                BooleanKeyKind::Word(OldMachineTerm::bool_literal_word(
-                    MachineIntegerType::UInt8,
-                    value,
-                ))
-            } else {
-                BooleanKeyKind::Cast(MachineIntegerType::UInt8, root.condition_storage_key())
-            },
-        )
+        let format = MachineIntegerType::UInt8;
+        Self(match BooleanOperandView::Shared(root).constant() {
+            Some(value) => BooleanKeyKind::Word(ScalarStorageKey::from_atom(ScalarAtom::Constant(
+                format,
+                u128::from(value),
+            ))),
+            None => BooleanKeyKind::Cast(format, root.condition_storage_key()),
+        })
     }
 }
 impl PartialOrd for BooleanStorageKey {
@@ -69,17 +67,16 @@ impl Ord for BooleanStorageKey {
                 at.cmp(bt).then_with(|| a.cmp(b))
             }
             (BooleanKeyKind::Word(a), BooleanKeyKind::Cast(..)) => {
-                native_machine_rank(a).cmp(&BOOL_CAST_RANK)
+                a.written_rank().cmp(&BOOL_CAST_RANK)
             }
             (BooleanKeyKind::Cast(..), BooleanKeyKind::Word(b)) => {
-                BOOL_CAST_RANK.cmp(&native_machine_rank(b))
+                BOOL_CAST_RANK.cmp(&b.written_rank())
             }
         }
     }
 }
 
-// Native OldMachineTerm variant order, shared by both family projections. The
-// exhaustive match forces a review when a new opaque word variant is added.
+// Written variant order shared by the scalar and floating-point keys.
 const PURE_APPLICATION_RANK: u8 = 6;
 const CLICK_APPLICATION_RANK: u8 = 7;
 const FLOAT32_NEGATE_RANK: u8 = 13;
@@ -87,35 +84,6 @@ const FLOAT32_BINARY_RANK: u8 = 14;
 const FLOAT64_NEGATE_RANK: u8 = 15;
 const FLOAT64_BINARY_RANK: u8 = 16;
 const BOOL_CAST_RANK: u8 = 17;
-fn native_machine_rank(value: &OldMachineTerm) -> u8 {
-    match value {
-        OldMachineTerm::RetainedLiteral(_) => 0,
-        OldMachineTerm::Variable(_) => 1,
-        OldMachineTerm::Binary { .. } => 2,
-        OldMachineTerm::Unary { .. } => 3,
-        OldMachineTerm::If { .. } => 4,
-        OldMachineTerm::RangeFold { .. } => 5,
-        OldMachineTerm::PureFunctionApplication { .. } => PURE_APPLICATION_RANK,
-        OldMachineTerm::ClickFunctionApplication { .. } => CLICK_APPLICATION_RANK,
-        OldMachineTerm::AlgebraicMatch { .. } => 8,
-        OldMachineTerm::MemoryLoad(..) => 9,
-        OldMachineTerm::IntegerAddress(..) => 10,
-        OldMachineTerm::IntegerToMachine { .. } => 11,
-        OldMachineTerm::Cast { .. } => 12,
-        OldMachineTerm::FloatArithmetic(operation) => {
-            match (operation.format(), operation.operator()) {
-                (crate::kernel::KernelFloatType::Float32, None) => FLOAT32_NEGATE_RANK,
-                (crate::kernel::KernelFloatType::Float64, None) => FLOAT64_NEGATE_RANK,
-                (crate::kernel::KernelFloatType::Float32, Some(_)) => FLOAT32_BINARY_RANK,
-                (crate::kernel::KernelFloatType::Float64, Some(_)) => FLOAT64_BINARY_RANK,
-            }
-        }
-
-        OldMachineTerm::BoolCast { .. } => BOOL_CAST_RANK,
-        OldMachineTerm::SharedLeaf(_) => 18,
-        OldMachineTerm::PureApplicationCount(_) => 19,
-    }
-}
 
 #[derive(Clone, Debug)]
 pub(in crate::kernel) struct ConditionStorageKey(Arc<ConditionKeyData>);

@@ -1980,7 +1980,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         let (split, branches, open_branches) = self
             .state
             .open_branches
-            .split_at(self.focused_branch, [arm(*left), arm(*right)]);
+            .split_cases_at(self.focused_branch, [arm(*left), arm(*right)]);
         Ok(ProofSplit {
             proof: Self::new(
                 ProofState {
@@ -2033,7 +2033,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         let (split, branches, open_branches) = self
             .state
             .open_branches
-            .split_at(self.focused_branch, [arm(then_fact), arm(else_fact)]);
+            .split_cases_at(self.focused_branch, [arm(then_fact), arm(else_fact)]);
         Ok(ProofSplit {
             proof: Self::new(
                 ProofState {
@@ -2050,6 +2050,91 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
             branches,
             introduced_facts: [Vec::new(), Vec::new()],
         })
+    }
+
+    /// Restore the proposition for the cases that still owe it. An arm that
+    /// already proved the proposition retires its branch; an open arm only
+    /// contributes checked facts which can be expressed by the enclosing
+    /// scope. No fact from a completed arm is needed in the continuation.
+    pub(crate) fn join_proposition_split(
+        &self,
+        root: &Self,
+        split: super::SplitId,
+        children: [BranchId; 2],
+        shared: Vec<Proposition>,
+    ) -> Result<Self, &'static str> {
+        let parent = root.focused_branch;
+        if !self
+            .state
+            .open_branches
+            .same_lineage(&root.state.open_branches)
+            || !split.is_exhaustive_cases()
+            || !split.owns(children)
+            || !split.follows(parent)
+        {
+            return Err("proposition join lost its split identity");
+        }
+        let before = root
+            .state
+            .open_branches
+            .get(parent)
+            .ok_or("proposition join has no parent goal")?;
+        if !matches!(&before.obligation, ProofObligation::Proposition(_))
+            || before.state.execution.is_some()
+        {
+            return Err("proposition join requires a proposition goal");
+        }
+        let arms = children.map(|child| self.state.open_branches.get(child));
+        if arms.iter().all(Option::is_none) {
+            return self
+                .join_closed_split(split, children, parent)
+                .map(|proof| proof.with_locals(root.state.locals.clone()))
+                .map_err(|_| "closed proposition join lost its split identity");
+        }
+        let candidates = arms.iter().flatten();
+        for arm in candidates.clone() {
+            if !matches!(&arm.obligation, ProofObligation::Proposition(_))
+                || arm.state.execution.is_some()
+                || arm
+                    .state
+                    .facts
+                    .introduced_since(&before.state.facts)
+                    .is_none()
+            {
+                return Err("proposition arm cannot continue with the enclosing goal");
+            }
+        }
+        let mut facts = before.state.facts.clone();
+        for fact in &shared {
+            if fact.is_kernel_authority()
+                || !candidates.clone().all(|arm| {
+                    arm.state.facts.holds_false() || arm.state.facts.contains_top_level(fact)
+                })
+            {
+                return Err("proposition arm did not establish a join fact");
+            }
+            facts = facts.with_kernel_checked_have(fact.clone());
+        }
+        let branch = before.with_state(ProofBranchState {
+            facts,
+            execution: None,
+        });
+        let open_branches = self
+            .state
+            .open_branches
+            .join_reserved_at(children, parent, branch)
+            .ok_or("proposition join could not restore its parent goal")?;
+        Ok(Self::new(
+            ProofState {
+                locals: root.state.locals.clone(),
+                open_branches,
+                added_facts: Arc::new(shared.clone()),
+                checked_facts: Arc::new(shared),
+                termination: self.state.termination.clone(),
+                termination_root: self.state.termination_root,
+            },
+            parent,
+        ))
     }
 }
 

@@ -1,6 +1,7 @@
 use super::primitives::*;
 use super::reasoning::*;
 use super::resource_tracker::cell_source::*;
+use crate::kernel::execution_value::storage_keys::ScalarAtom;
 use crate::kernel::{BitvectorUnaryOp, MachineCastSpelling, cast_term};
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{ExecutionFactSource, ExecutionValue};
@@ -1041,20 +1042,22 @@ thread_local! {
     static CHECKED_CALL_EVENT_SCOPES: std::cell::RefCell<Vec<CheckedCallEventScopeFrame>> =
         const { std::cell::RefCell::new(Vec::new()) };
     static CHECKED_ORIGIN_LOAD_EQUALITIES_IN_PROGRESS: std::cell::RefCell<
-        BTreeSet<(OldMachineTerm, OldMachineTerm)>,
+        BTreeSet<(ScalarAtom, ScalarAtom)>,
     > = const { std::cell::RefCell::new(BTreeSet::new()) };
 }
 
 struct CheckedOriginLoadEqualityGuard {
-    query: (OldMachineTerm, OldMachineTerm),
+    query: (ScalarAtom, ScalarAtom),
 }
 
 impl CheckedOriginLoadEqualityGuard {
     fn enter(left: &OldMachineTerm, right: &OldMachineTerm) -> Option<Self> {
+        let left = ScalarAtom::read_operand(left)?;
+        let right = ScalarAtom::read_operand(right)?;
         let query = if left <= right {
-            (left.clone(), right.clone())
+            (left, right)
         } else {
-            (right.clone(), left.clone())
+            (right, left)
         };
         CHECKED_ORIGIN_LOAD_EQUALITIES_IN_PROGRESS.with(|queries| {
             let inserted = queries.borrow_mut().insert(query.clone());
@@ -4901,16 +4904,15 @@ pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> boo
                     ));
                 }
             }
-            Node::Condition(condition, depth) => match condition.try_old_form() {
-                Some(OldConditionTerm::AddressOffsetEqual(left, right)) => {
-                    pending.push(Node::Offset(right, depth + 1));
-                    pending.push(Node::Offset(left, depth + 1));
-                }
-                // Whole-term structural equality forgets the producing declaration
-                // of an address and the argument descriptors of a Boolean call.
-                // Rebuild these guards from the term being queried.
-                _ => return false,
-            },
+            Node::Condition(condition, depth) => {
+                // Structural equality omits address declarations and Boolean call
+                // descriptors. Rebuild those guards from the queried producer.
+                let Some([left, right]) = condition.operand_view().written_offset_operands() else {
+                    return false;
+                };
+                pending.push(Node::Offset(right, depth + 1));
+                pending.push(Node::Offset(left, depth + 1));
+            }
             Node::Offset(offset, depth) => match offset.view() {
                 OffsetView::Constant(_) | OffsetView::Variable(_) => {}
                 OffsetView::Add(left, right) => {

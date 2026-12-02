@@ -112,44 +112,45 @@ impl<'a> FloatOperandView<'a> {
         self.format().carrier_bits(carrier, bits)
     }
     pub(crate) fn variable(self) -> Option<Variable> {
-        match self {
-            Self::Native(_, OldMachineTerm::Variable(variable)) => Some(*variable),
-            Self::Shared(root) => match root.node() {
-                KernelTermNode::Variable(variable) => Some(*variable),
-                KernelTermNode::ObservedArgument(_) | KernelTermNode::CallArgument(_) => {
-                    Self::from_value(match root.written_argument()? {
-                        PureFunctionArgument::Value(value) => value,
-                        _ => return None,
-                    })?
-                    .variable()
-                }
-                _ => None,
-            },
+        if let Self::Shared(root) = self
+            && let KernelTermNode::Variable(variable) = root.node()
+        {
+            return Some(*variable);
+        }
+        match self.written_input()? {
+            OldMachineTerm::Variable(variable) => Some(*variable),
             _ => None,
         }
     }
-    /// Explicit selected native reading. Shared atoms have no child prefix;
-    /// still-native compound operands are borrowed without cloning them.
-    pub(crate) fn old_form(self) -> Option<&'a OldMachineTerm> {
+    /// Borrow an explicitly supplied word without constructing the float's native output.
+    pub(crate) fn written_input(self) -> Option<&'a OldMachineTerm> {
         match self {
-            Self::Native(_, term) => Some(term),
+            Self::Native(_, word) => Some(word),
             Self::Shared(root) => match root.node() {
-                KernelTermNode::FloatRead(_)
-                | KernelTermNode::FloatLiteral { .. }
-                | KernelTermNode::Variable(_) => {
-                    Self::from_value(root.float_native_value()?)?.old_form()
-                }
                 KernelTermNode::ImportedScalar(input) => Some(input.value()),
                 KernelTermNode::ObservedArgument(_) | KernelTermNode::CallArgument(_) => {
-                    Self::from_value(match root.written_argument()? {
-                        PureFunctionArgument::Value(value) => value,
-                        _ => return None,
-                    })?
-                    .old_form()
+                    let PureFunctionArgument::Value(value) = root.written_argument()? else {
+                        return None;
+                    };
+                    Self::from_value(value)?.written_input()
                 }
                 _ => None,
             },
         }
+    }
+    /// Explicit selected native reading of an atom or supplied word.
+    pub(crate) fn old_form(self) -> Option<&'a OldMachineTerm> {
+        if let Self::Shared(root) = self
+            && matches!(
+                root.node(),
+                KernelTermNode::FloatRead(_)
+                    | KernelTermNode::FloatLiteral { .. }
+                    | KernelTermNode::Variable(_)
+            )
+        {
+            return Self::from_value(root.float_native_value()?)?.written_input();
+        }
+        self.written_input()
     }
 }
 
