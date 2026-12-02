@@ -2546,6 +2546,7 @@ fn join_loop_exits(
     )>,
     assumptions: &PureFactContext,
     exit_fact_scope: Option<&LoopExitFactScope<'_>>,
+    check_interface: bool,
     mode: LoopExitFactsMode,
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
@@ -2614,8 +2615,13 @@ fn join_loop_exits(
         mode,
     )?;
     if let Some((scope, source_exits)) = exit_fact_scope.zip(source_exits) {
-        let (admitted, written_exports) =
-            scope(&exit_state, &head.iterations, &source_exits, &facts);
+        let (admitted, written_exports) = scope(
+            &exit_state,
+            &head.iterations,
+            &source_exits,
+            &facts,
+            check_interface,
+        );
         facts = facts
             .into_iter()
             .zip(admitted)
@@ -4863,6 +4869,7 @@ fn execute_program_loop_exit_paths(
                 otherwise_exits.into_iter().map(|(exit, _)| exit).collect(),
                 assumptions,
                 None,
+                false,
                 guard_exit_mode,
                 variables,
                 budget,
@@ -4907,7 +4914,8 @@ fn execute_program_loop_exit_paths(
                     &binders,
                     vec![exit],
                     assumptions,
-                    None,
+                    exit_fact_scope,
+                    false,
                     LoopExitFactsMode::Common,
                     variables,
                     budget,
@@ -4928,6 +4936,7 @@ fn execute_program_loop_exit_paths(
         guard_exits.into_iter().chain(early_exit_entries).collect(),
         assumptions,
         exit_fact_scope,
+        true,
         LoopExitFactsMode::Common,
         variables,
         budget,
@@ -4945,6 +4954,7 @@ fn execute_program_loop_exit_paths(
             exits,
             assumptions,
             exit_fact_scope,
+            true,
             LoopExitFactsMode::Common,
             variables,
             budget,

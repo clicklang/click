@@ -752,21 +752,22 @@ fn advance_execution_proof_statement(
                 }
             }
         };
-        let scope_exit_facts =
-            |state: &ExecutionState,
-             iterations: &crate::kernel::IntegerTerm,
-             exits: &[(ExecutionState, crate::kernel::ExecutionFacts)],
-             facts: &crate::kernel::ExecutionFacts| {
-                scoped_loop_exit_facts(
-                    loop_index.expect("selected loop"),
-                    state,
-                    iterations,
-                    exits,
-                    facts,
-                    &context,
-                    environment,
-                )
-            };
+        let scope_exit_facts = |state: &ExecutionState,
+                                iterations: &crate::kernel::IntegerTerm,
+                                exits: &[(ExecutionState, crate::kernel::ExecutionFacts)],
+                                facts: &crate::kernel::ExecutionFacts,
+                                check_interface| {
+            scoped_loop_exit_facts(
+                loop_index.expect("selected loop"),
+                state,
+                iterations,
+                exits,
+                facts,
+                &context,
+                environment,
+                check_interface,
+            )
+        };
         let exit_fact_scope = loop_index
             .is_some()
             .then_some(&scope_exit_facts as &crate::kernel::LoopExitFactScope<'_>);

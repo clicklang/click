@@ -5507,11 +5507,13 @@ pub(crate) type LoopOtherwiseProof<'a> = dyn FnMut(
 /// Checks the source interface for a loop join. The mask selects checked
 /// common facts in producer order. Written exports are checked in every
 /// concrete predecessor and returned in terms of the abstract successor.
+/// The final argument selects whether this successor owes the interface.
 pub(crate) type LoopExitFactScope<'a> = dyn Fn(
         &ExecutionState,
         &IntegerTerm,
         &[(ExecutionState, ExecutionFacts)],
         &ExecutionFacts,
+        bool,
     ) -> (Vec<bool>, Vec<Proposition>)
     + 'a;
 

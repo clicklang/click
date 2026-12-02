@@ -1760,6 +1760,7 @@ fn false_guard_can_keep_a_checked_successor_separate_from_break() {
         Vec::new(),
         ProgramStatement::Break,
     );
+    let checked_interfaces = std::cell::RefCell::new(Vec::new());
     let (execution, rule) = prove_symbolic_loop_exit_with_proven_phases_using_budget(
         state,
         statement,
@@ -1772,11 +1773,15 @@ fn false_guard_can_keep_a_checked_successor_separate_from_break() {
         Vec::new(),
         &[],
         Some(&mut |_, _, _, _| Some(LoopOtherwiseExit::Finishing(ExecutionFacts::default()))),
-        None,
+        Some(&|_, _, _, facts, check_interface| {
+            checked_interfaces.borrow_mut().push(check_interface);
+            (vec![true; facts.iter().count()], Vec::new())
+        }),
         &mut ExecutionBudget::default(),
     );
     let rule = rule.expect("the checked loop rule keeps both exits");
     assert_eq!(execution.paths().len(), 2);
+    assert_eq!(checked_interfaces.into_inner(), [false, true]);
     assert_eq!(
         (0..2)
             .filter(|&index| rule.loop_guard_finishes(index))

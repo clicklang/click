@@ -835,6 +835,7 @@ pub(super) fn scoped_loop_exit_facts(
     facts: &crate::kernel::ExecutionFacts,
     context: &PlanningExecutionContext,
     environment: &ExecutionProofEnvironment<'_>,
+    check_interface: bool,
 ) -> (Vec<bool>, Vec<Proposition>) {
     use crate::surface::proof::raise_lower_audit::{self, RoundTrip};
 
@@ -849,11 +850,15 @@ pub(super) fn scoped_loop_exit_facts(
         context,
         environment,
     );
-    let claims = environment
-        .function_block
-        .structural_clauses()
-        .for_loop(loop_index)
-        .map_or_else(Vec::new, loop_exit_claims);
+    let claims = if check_interface {
+        environment
+            .function_block
+            .structural_clauses()
+            .for_loop(loop_index)
+            .map_or_else(Vec::new, loop_exit_claims)
+    } else {
+        Vec::new()
+    };
     let addresses_in_scope = |proposition: &Proposition| {
         !crate::kernel::proof::term_rewrite::proposition_pointer_terms(proposition)
             .iter()
