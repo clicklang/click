@@ -504,7 +504,13 @@ impl StoredMemoryValue {
     pub(in crate::kernel) fn keeps_written_machine_producer(&self) -> bool {
         match &self.0.value {
             StoredProgramPayload::Machine { written, .. } => {
-                !matches!(written, WrittenMachineProducer::Variable(_))
+                matches!(
+                    written,
+                    WrittenMachineProducer::Read(_)
+                        | WrittenMachineProducer::Address(..)
+                        | WrittenMachineProducer::MixedCall(_)
+                        | WrittenMachineProducer::IntegerConversion(..)
+                )
             }
             StoredProgramPayload::Value(ExecutionValue::Shared(root)) => {
                 root.has_machine_reads()
