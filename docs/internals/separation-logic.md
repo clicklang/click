@@ -325,16 +325,16 @@ proportional to arm contributions and the written interface, with no
 search for additional facts or scan of the inherited memory or facts.
 
 Bare `if`, `cases`, and `match` in function proofs rejoin when their
-arms meet at a live program point. They can also join fact-only arms in
-a loop body and over the shared returned state. In proposition proofs,
+arms meet at a live program point. They can also join arms after ordinary
+steps in a loop body and over the shared returned state. In proposition proofs,
 bare `if`, `cases`, and `match` rejoin the checked arms that still owe the
 enclosing proposition. Explicit proposition interfaces use the shared
 checked fact-join code. Live call outcomes can rejoin after a catch.
 Loop interfaces apply to ordinary exits, including breaks. Function
 returns from the loop have their own goals.
 
-`finish()` is supported for direct C branch arms at their boundary,
-direct arms of function-proof `if`, `cases`, and `outcomes`, and
+`finish()` is supported for direct C branch arms in function proofs and
+`maintain`, direct arms of function-proof `if`, `cases`, and `outcomes`, and
 logical arms in proposition proofs. A proposition interface applies to
 continuing arms when a sibling finishes the enclosing proposition.
 An execution `match` in a function proof can mix finishing arms with

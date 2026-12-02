@@ -27,8 +27,8 @@ int32 pick(int32 flag) {
         fact value == 0;
     } {
         true => {
-            step();
             finish();
+            step();
             step();
             close();
         }

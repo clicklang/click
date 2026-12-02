@@ -3102,6 +3102,68 @@ impl<'a> Proof<'a> {
         Ok(self.with_kernel_state(state))
     }
 
+    /// Record the checked C branch entry in a preservation path that will
+    /// close separately. Replay selects this branch with a proof condition
+    /// and uses the ordinary emitted step to enter the same C arm.
+    pub(in crate::surface::proof) fn retain_preservation_branch_entry(
+        self,
+        record: &ExecutionSplit<'a>,
+        take_then: bool,
+        source_index: usize,
+    ) -> Result<Self, ClickError> {
+        if record.arm_id(take_then) != Some(self.focused_branch_id()) {
+            return Err(self.step_error("preservation branch entry has a different arm"));
+        }
+        let entry_steps = 1 + usize::from(self.is_at_region_boundary());
+        let tactic_offset = self.path_step_count()?;
+        let (mut proof, recorded) = self.edit_execution_presentation(|presentation| {
+            let Some(decision) = presentation.branch_decisions.ordered.last() else {
+                return false;
+            };
+            if record.sole_feasible_arm().is_none() {
+                let condition = decision.condition.clone();
+                let path_fact = if take_then {
+                    condition.clone()
+                } else {
+                    negate_click_proposition(&condition)
+                };
+                let Some(fact) = presentation.surface_propositions.unique_kernel(&path_fact) else {
+                    return false;
+                };
+                presentation.case_assumptions.push(CaseAssumption {
+                    disjunction_arm: None,
+                    tactic_index: source_index,
+                    condition: condition.clone(),
+                    value: take_then,
+                    fact: Some(fact.clone()),
+                    match_arm: None,
+                });
+                presentation
+                    .surface_record
+                    .path_choices
+                    .push(SurfacePathChoice {
+                        occurrence: source_index,
+                        selector: SurfacePathSelector::Proposition(condition),
+                        value: take_then,
+                        tactic_offset,
+                        scope_end: None,
+                    });
+            }
+            true
+        })?;
+        if !recorded {
+            return Err(proof.step_error("preservation branch lost its checked condition"));
+        }
+        for _ in 0..entry_steps {
+            proof.node = ProofNode::step_child(
+                &proof.node,
+                proof.focused_branch_id(),
+                Arc::new(ProofStep::Step),
+            );
+        }
+        Ok(proof)
+    }
+
     pub(in crate::surface::proof) fn focus_call_outcome_arm(
         &self,
         record: &ExecutionSplit<'a>,
@@ -3601,20 +3663,61 @@ impl<'a> Proof<'a> {
         })
     }
 
-    /// Let a source arm take the shared C continuation privately, to prove
-    /// the function's goals with the arm's own facts.
+    /// Give a finishing source arm its enclosing C continuation. Any
+    /// unexecuted local body remains ahead of that continuation.
     pub(in crate::surface::proof) fn finish_source_branch_arm(
         &self,
         record: &ExecutionSplit<'a>,
     ) -> Result<Self, ClickError> {
-        if record.parent_execution.core.frontier.region != ExecutionRegionKind::Function
-            || !self.is_at_region_boundary()
+        let owner = &record.parent_execution.core.frontier;
+        if !matches!(
+            owner.region,
+            ExecutionRegionKind::Function | ExecutionRegionKind::LoopBody
+        ) || !record
+            .arm_branches
+            .contains(&Some(self.focused_branch_id()))
         {
             return Err(self
-                .step_error("`finish()` requires a function proof's C `branch` arm at its shared continuation")
+                .step_error("`finish()` requires a direct C branch arm in a function or loop proof")
                 .with_failed_tactic("finish"));
         }
-        self.continue_arm_into_parent_frontier(record)
+        let execution = self
+            .execution()
+            .ok_or_else(|| self.step_error("finishing branch lost its frontier"))?;
+        if execution.core.frontier.loop_control != LoopControlExit::BodyEnd
+            || self.is_at_function_exit()
+        {
+            return Ok(self.clone());
+        }
+        if self.is_at_region_boundary() {
+            return self.continue_arm_into_parent_frontier(record);
+        }
+        let mut execution = execution.clone();
+        let frontier = &mut execution.core.frontier;
+        let mut continuations = owner.continuations.clone();
+        if let Some(remaining) = record.continuation_remaining.clone() {
+            continuations.push(ProofExecutionContinuation {
+                remaining: Some(remaining),
+                next_statement_index: record.continuation_index,
+                loop_control: None,
+                exceptional: None,
+            });
+        }
+        for frame in frontier.continuations.iter() {
+            continuations.push(frame.clone());
+        }
+        frontier.region = owner.region;
+        frontier.continuations = continuations;
+        let state = self
+            .state
+            .publish_checked_frontier_transition(
+                self.facts().clone(),
+                execution,
+                Vec::new(),
+                Vec::new(),
+            )
+            .map_err(|error| self.execution_update_error("finish branch arm", error))?;
+        Ok(self.with_kernel_state(state))
     }
 
     /// Preserves the original empty-arm entry point for callers that require

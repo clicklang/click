@@ -340,7 +340,7 @@ the one execution transition that fails.
 | `let { result: name } = step()` | simple | Specialized | Bind a checked assignment, call, or scalar step result. | [Reference](#binding-a-statement-result) |
 | `step_until(statement(i).entry)` | smart | Specialized | Execute up to a selected source point, or to `function.exit`, without splitting. | [Reference](#execution-to-a-point) |
 | `branch [ensuring { ... }] { true => { ... } false => { ... } }` | control | Core | Prove and join the arms of source control flow. | [Reference](#source-branches) |
-| `finish()` | control | Core | Continue one C branch arm through the rest of the function to prove its postconditions. | [Reference](#source-branches) |
+| `finish()` | control | Core | Prove the nearest enclosing goal in one arm and leave the join. | [Reference](#source-branches) |
 | `loop [name] { ... }` | control | Core | Prove a loop from its invariants and ranking obligations. | [Reference](#loop-transitions) |
 | `step(Contract)` | simple | Specialized | Select a named contract for a call. | [Reference](#calls-through-named-contracts) |
 | `step(callee, { binder: instance })` | simple | Specialized | Map a call's instance binders and value parameters, and name what it produces. | [Reference](#calls-with-binder-maps) |
@@ -759,12 +759,12 @@ carries fields: each arm supplies the instance it has bound to `name`, the join
 gives `name` a fresh model, and the interface's `fact` entries are what the
 proof knows about it (`mdtests/branch_ensuring_named_resource.md`).
 
-In a function proof, write `finish();` in the initial tactic sequence of a
-direct C branch arm once it reaches the branch's shared continuation. The
-remaining proof in that arm can step through the shared code using the arm's
-facts and prove the function's postconditions. Only an arm that rejoins
-owes the branch's `ensuring` facts. Put any common proof after the branch
-only if an arm reaches that continuation (see `mdtests/branch_arm_finish.md`).
+Write `finish();` in the initial tactic sequence of a direct C branch arm.
+Its remaining tactics can step through the rest of the C arm and the shared
+code privately. They prove the function's postconditions or, in `maintain`,
+finish the enclosing iteration. Only an arm that rejoins owes the branch's
+`ensuring` facts. See `mdtests/branch_arm_finish.md` and
+`mdtests/a_finishing_c_branch_arm_can_exit_maintenance.md`.
 
 A comparison with `at(mark, ...)` freezes only that marked expression; the
 current side is checked in both arms and the joined state.
@@ -2726,8 +2726,8 @@ establishes the interface. The continuation runs once
 Arms that reach function exit can close their claims separately. A direct
 function-proof arm can use `finish()` to take its own path to function exit.
 Any continuing constructors meet before the shared continuation. In a
-loop's `maintain` proof, arms that only establish facts can rejoin with a
-bare `match`. A direct finishing arm owes the invariants or exit
+loop's `maintain` proof, a bare `match` can also rejoin arms that take
+ordinary steps to the same program point. A direct finishing arm owes the invariants or exit
 conditions for its path. A maintenance match with finishing arms
 currently supports one continuing constructor.
 
@@ -3003,8 +3003,8 @@ establishes the interface.
 
 Arms that reach different destinations can still finish separately
 (`mdtests/proof_if_one_arm_returns_and_the_other_continues.md`). In
-`maintain`, fact-only arms can rejoin and a direct `finish()` arm can
-prove the enclosing iteration separately.
+`maintain`, arms can rejoin after taking ordinary steps to the same program
+point. A direct `finish()` arm can prove the enclosing iteration separately.
 
 An interface can name facts, owned resources and views. `owns name:
 resource(...);` names an instance the join supplies with a fresh model.
@@ -3058,8 +3058,8 @@ can prove facts over the shared returned state, as with `if ... ensuring`.
 In a function proof, bare `cases` also rejoins when its arms reach the same
 live program point. After return, proof-only arms can rejoin over the shared
 returned state (`mdtests/cases_after_execution_rejoins.md`). In `maintain`,
-a bare `cases` can rejoin two fact-only arms, and a direct finishing arm can
-prove the iteration separately.
+a bare `cases` can rejoin arms that take ordinary steps to the same program
+point. A direct finishing arm can prove the iteration separately.
 
 **Failure, checking, and tools:**
 
