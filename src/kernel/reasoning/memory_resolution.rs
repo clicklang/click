@@ -1,5 +1,6 @@
 use super::*;
 use crate::kernel::CompareRelation;
+use crate::kernel::assumptions::NumericWordKey;
 use crate::kernel::binary_term;
 
 /// A memory-resolution query in progress on this thread. The resolvers are
@@ -14,7 +15,7 @@ pub(in crate::kernel) enum ResolutionQuery {
     CommonBaseDistinct(Address, Address),
     AddressEqual(Address, Address),
     OffsetEqual(AddressOffset, AddressOffset),
-    BitvectorEqual(OldMachineTerm, OldMachineTerm),
+    BitvectorEqual([NumericWordKey; 2]),
     OperandEqual(
         crate::kernel::SharedMachineIntegerTerm,
         crate::kernel::SharedMachineIntegerTerm,
@@ -24,7 +25,7 @@ pub(in crate::kernel) enum ResolutionQuery {
     RangeDisjoint(Address, Address),
     RangesSeparate(MemoryRange, MemoryRange),
     RangeContained(MemoryRange, MemoryRange),
-    PointerInRange(Address, Address, OldMachineTerm, OldMachineTerm, u32),
+    PointerInRange(Address, Address, [NumericWordKey; 2], u32),
 }
 
 thread_local! {
@@ -125,7 +126,7 @@ enum ResolutionQueryKey {
     PointerDistinct(u64, bool, Address, Address),
     AddressEqual(u64, bool, Address, Address),
     AddressOffsetEqual(u64, bool, AddressOffset, AddressOffset),
-    BitvectorEqual(u64, bool, OldMachineTerm, OldMachineTerm),
+    BitvectorEqual(u64, bool, [NumericWordKey; 2]),
     OperandEqual(
         u64,
         bool,
@@ -402,8 +403,10 @@ fn expired_nested_reasoning_does_not_poison_resolution_memo() {
     let key = ResolutionQueryKey::BitvectorEqual(
         7_490_001,
         false,
-        OldMachineTerm::var(Variable(7_490_002)),
-        OldMachineTerm::constant(1),
+        [
+            NumericWordKey::written(&OldMachineTerm::var(Variable(7_490_002))),
+            NumericWordKey::written(&OldMachineTerm::constant(1)),
+        ],
     );
     // Expiry occurs inside the memo boundary, including at a helper which
     // formerly called the raw deadline checkpoint without recording a cut.
@@ -2199,10 +2202,8 @@ fn bitvector_terms_equal_for_memory_resolution_unmemoized(
     left: &OldMachineTerm,
     right: &OldMachineTerm,
     assumptions: &PureFactContext,
+    operands: Option<[NumericWordKey; 2]>,
 ) -> bool {
-    if left == right {
-        return true;
-    }
     if let (Some(left), Some(right)) = (
         crate::kernel::assumptions::exact_signed_constant(left, assumptions),
         crate::kernel::assumptions::exact_signed_constant(right, assumptions),
@@ -2212,8 +2213,8 @@ fn bitvector_terms_equal_for_memory_resolution_unmemoized(
     if resolution_interrupted() {
         return false;
     }
-    let Some(_query) =
-        ResolutionQueryGuard::enter(ResolutionQuery::BitvectorEqual(left.clone(), right.clone()))
+    let operands = operands.unwrap_or_else(|| [left, right].map(NumericWordKey::written));
+    let Some(_query) = ResolutionQueryGuard::enter(ResolutionQuery::BitvectorEqual(operands))
     else {
         return false;
     };
@@ -2349,11 +2350,18 @@ pub(in crate::kernel) fn bitvector_terms_proven_equal_for_memory_resolution(
     right: &OldMachineTerm,
     assumptions: &PureFactContext,
 ) -> bool {
-    let key = resolution_query_memo_id(assumptions).map(|(id, bridging)| {
-        ResolutionQueryKey::BitvectorEqual(id, bridging, left.clone(), right.clone())
-    });
+    if left == right {
+        return true;
+    }
+    let scope = resolution_query_memo_id(assumptions);
+    let operands = scope.map(|_| [left, right].map(NumericWordKey::written));
+    let key = scope
+        .zip(operands.as_ref())
+        .map(|((id, bridging), operands)| {
+            ResolutionQueryKey::BitvectorEqual(id, bridging, operands.clone())
+        });
     memoized_resolution_query(key, || {
-        bitvector_terms_equal_for_memory_resolution_unmemoized(left, right, assumptions)
+        bitvector_terms_equal_for_memory_resolution_unmemoized(left, right, assumptions, operands)
     })
 }
 
