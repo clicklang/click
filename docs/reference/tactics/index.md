@@ -3022,8 +3022,8 @@ interface facts and the shared state supplies any listed resources. Click
 continues once on that outcome, retaining facts shared by the arms.
 See [the checked return example](https://github.com/clicklang/click/blob/master/mdtests/if_ensuring_after_return.md).
 
-After return, arms written with `have` and `apply` can rejoin over the
-shared returned state (`mdtests/if_after_execution_rejoins.md`). Arms can
+After return, arms written with `have`, `apply`, and `instantiate` can rejoin
+over the shared returned state (`mdtests/if_after_execution_rejoins.md`). Arms can
 also close their claims separately
 (`mdtests/a_proof_if_after_execution_closes_its_claims_in_each_arm.md`).
 
@@ -3112,10 +3112,10 @@ the shared returned state can rejoin inside the scope as well. See
 A direct `finish()` arm of `if`, `cases`, or
 `match` can prove the enclosing function's goals when the remaining execution
 of each path is proved within the scope. The resource is restored on every
-exit. A direct proof `if` on a named resource can also leave a continuing
-arm that restores the resource and carries on outside the block. See
-`mdtests/finishing_inside_with_checks_resource_restoration.md` and
-`mdtests/finishing_with_arm_leaves_an_outer_continuation.md`.
+exit. In a named resource scope, a direct proof `if` or binary `cases` can
+leave one continuing arm that restores the resource before carrying on
+outside the block. See `mdtests/finishing_inside_with_checks_resource_restoration.md`
+and `mdtests/a_finishing_cases_arm_leaves_a_resource_scope.md`.
 
 **Failure, checking, and tools:**
 

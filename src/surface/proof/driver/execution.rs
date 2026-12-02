@@ -192,7 +192,10 @@ fn fact_interface_steps(body: &InternalProofNode, explicit: bool) -> Option<&[In
         .all(|step| {
             matches!(
                 step.tactic,
-                ProofTactic::Have(_) | ProofTactic::ApplyFact(_) | ProofTactic::ApplyTheorem(_)
+                ProofTactic::Have(_)
+                    | ProofTactic::ApplyFact(_)
+                    | ProofTactic::ApplyTheorem(_)
+                    | ProofTactic::Instantiate { .. }
             ) || explicit && matches!(step.tactic, ProofTactic::Close | ProofTactic::Known)
         })
         .then_some(steps)
@@ -2380,7 +2383,7 @@ fn try_check_structural_function_proof_inner<'a>(
                 }
                 proof = proof.with_execution_tactic_index(*index)?;
                 proof = proof.prepare_entry_interface()?;
-                proof = proof.driver().prove_cases_disjunction(disjunction)?;
+                proof = prove_execution_disjunction(&proof, disjunction)?;
                 let (split, record) =
                     proof.split_focused_execution_disjunction(disjunction.clone())?;
                 let (joined, consumed) = driven!(advance_case_split_arms(
@@ -6213,6 +6216,15 @@ fn advance_linear_open_scope<'a>(
     Ok(Ok(scope))
 }
 
+/// Check case coverage before creating any execution arms. Only this
+/// driver boundary can close the ordinary disjunction obligation.
+fn prove_execution_disjunction<'a>(
+    proof: &Proof<'a>,
+    disjunction: &SyntaxProposition,
+) -> Result<Proof<'a>, ClickError> {
+    proof.driver().prove_cases_disjunction(disjunction)
+}
+
 /// A direct split in a function's resource scope can finish one arm
 /// while its sibling restores the instance and takes the outer continuation.
 #[allow(clippy::too_many_arguments)]
@@ -6227,7 +6239,7 @@ fn try_finish_through_open_scope<'a>(
     if !scope.has_named_restoration() {
         return Ok(Ok(None));
     }
-    let InternalProofNode::If {
+    let (InternalProofNode::If {
         index,
         condition,
         ensuring,
@@ -6235,7 +6247,16 @@ fn try_finish_through_open_scope<'a>(
         else_branch,
         continuation,
         ..
-    } = body
+    }
+    | InternalProofNode::Cases {
+        index,
+        disjunction: condition,
+        ensuring,
+        then_branch,
+        else_branch,
+        continuation,
+        ..
+    }) = body
     else {
         return Ok(Ok(None));
     };
@@ -6247,12 +6268,20 @@ fn try_finish_through_open_scope<'a>(
     };
     let mut capture = expansion_capture.as_deref().cloned();
     let scope = scope.with_execution_tactic_index(*index)?;
-    let scope = if ensuring.is_some() {
+    let disjunction = matches!(body, InternalProofNode::Cases { .. });
+    let scope = if ensuring.is_some() || disjunction {
         scope.prepare_entry_interface()?
     } else {
         scope
     };
-    let (split, record) = scope.split_execution_if(condition.clone())?;
+    let (entry, split, record) = if disjunction {
+        let entry = prove_execution_disjunction(scope.body(), condition)?;
+        let (split, record) = entry.split_focused_execution_disjunction(condition.clone())?;
+        (entry, split, record)
+    } else {
+        let (split, record) = scope.split_execution_if(condition.clone())?;
+        (scope.body().clone(), split, record)
+    };
     let private = driven!(advance_finishing_function_arm(
         split.focus_execution_if_arm(&record, finishing_then)?,
         None,
@@ -6302,7 +6331,7 @@ fn try_finish_through_open_scope<'a>(
         0,
     ));
     let terminal = driven!(finish_terminal_if_arm(continuing));
-    let closed = scope.finish_open_split(&record, terminal)?;
+    let closed = scope.finish_open_split(&entry, &record, terminal)?;
     if let (Some(destination), Some(capture)) = (expansion_capture, capture) {
         *destination = capture;
     }
@@ -6327,7 +6356,8 @@ fn advance_scoped_finishing_cases<'a>(
     let mut consumed = false;
     let scope = driven!(scope.try_execution_case_join(disjunction, |proof| {
         let (split, record) = if disjunction {
-            proof.split_focused_execution_disjunction(condition.clone())?
+            prove_execution_disjunction(&proof, condition)?
+                .split_focused_execution_disjunction(condition.clone())?
         } else {
             proof.split_focused_execution_if(condition.clone())?
         };

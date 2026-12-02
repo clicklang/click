@@ -268,6 +268,20 @@ fn mixed_unfold_outputs_survive_expansion_replay() {
 }
 
 #[test]
+fn a_finishing_cases_arm_replays_with_the_resource_restored() {
+    let (source, program) =
+        mdtest_sources("mdtests/a_finishing_cases_arm_leaves_a_resource_scope.md");
+    let program = crate::cli::source_refs(&program);
+    let claim = "pick.contract";
+    let expanded = expand_c_claim_source_by_label(&source, &program, claim)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    without_implicit_solve_for_claim(claim, || {
+        verify_c_sources(&expanded, &program).map_err(|error| error.report())
+    })
+    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
+#[test]
 fn a_finishing_with_arm_replays_with_the_resource_restored() {
     let (source, program) =
         mdtest_sources("mdtests/finishing_with_arm_leaves_an_outer_continuation.md");
