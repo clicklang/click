@@ -1149,8 +1149,17 @@ raises its own declaration and point.
 [PR 5040](https://github.com/clicklang/click/pull/5040),
 [PR 5046](https://github.com/clicklang/click/pull/5046)
 
-Step 21 remains open for stored compound values, observation inputs and the
-remaining machine-keyed maps.
+Native observation leaf keys retain their exact scalar atoms. Mixed machine
+observations keep each call's selected application beside its numeric identity.
+[PR 5052](https://github.com/clicklang/click/pull/5052)
+
+Floating call slots retain their program carrier and written read point.
+Stored machine choices, folds and matches retain the selected operands and
+binding declarations. A sibling memory branch can advance without changing the
+binding names that another branch raises from an equal memory key.
+
+Step 21 remains open for the remaining compound word slots, observation inputs
+and machine-keyed maps.
 
 ### Remaining call and match output dependencies
 
