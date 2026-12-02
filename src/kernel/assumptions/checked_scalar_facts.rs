@@ -1,8 +1,8 @@
 //! Endpoint-selected equalities and contiguous excluded-value runs.
 //! Admission changes only the written endpoints; queries never enumerate facts.
 use super::*;
-use crate::kernel::integer_exclusions::ExcludedIntegers;
 use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
+use crate::kernel::integer_exclusions::ExcludedIntegers;
 use crate::kernel::machine_integer::{
     Relation,
     comparison::{ComparisonOperand, comparison_field_view, machine_comparison_view},
@@ -132,14 +132,21 @@ pub(in crate::kernel) struct CheckedScalarFacts {
 impl CheckedScalarFacts {
     pub(super) fn adjust(&mut self, condition: &StoredConditionTerm, value: bool) {
         let producer = condition.producer_view();
-        if value && let Some((
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            CompareRelation::Equal, endpoints
-        )) = condition.operand_view().comparison().or_else(|| producer.comparison()) {
+        if value
+            && let Some((
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                CompareRelation::Equal,
+                endpoints,
+            )) = condition
+                .operand_view()
+                .comparison()
+                .or_else(|| producer.comparison())
+        {
             for operand in endpoints {
                 let key = Self::written_key(operand);
                 let sources = self.equalities.get(&key).cloned().unwrap_or_default();
-                self.equalities.insert(key, sources.with_value(condition.clone()));
+                self.equalities
+                    .insert(key, sources.with_value(condition.clone()));
             }
         }
         let equality = match producer.comparison() {
