@@ -3211,17 +3211,20 @@ fn shifted_one_count_bounds(
         comparison::condition_for_operand_views, range::constant_word,
     };
     let bits = format.format().bits();
-    let count_format = match (format, signed) {
-        (MachineIntegerType::UInt32, true) => MachineIntegerType::Int32,
-        (MachineIntegerType::UInt64, true) => MachineIntegerType::Int64,
-        _ => format,
-    };
+    let written = count.binary_right_format(MachineBinaryOp::ShiftLeft, format);
+    let count_format = MachineIntegerType::of_format(crate::kernel::MachineIntegerFormat::new(
+        written.format().width(),
+        signed,
+    ));
     let bound = |relation, endpoint: u32| {
         let literal = constant_word(count_format, &endpoint.into())?;
-        Some(Proposition::condition_is(
-            condition_for_operand_views(count_format, relation, [count, View::Old(&literal)]),
-            true,
-        ))
+        let operands = [count, View::Old(&literal)];
+        let condition = if count.binary().is_some() {
+            StoredConditionTerm::written_machine_comparison(count_format, relation, operands)
+        } else {
+            condition_for_operand_views(count_format, relation, operands)
+        };
+        Some(Proposition::condition_is(condition, true))
     };
     let upper = bound(CompareRelation::LessThan, bits)?;
     Some(if signed {
