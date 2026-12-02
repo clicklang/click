@@ -9309,10 +9309,10 @@ fn describe_float_condition(
                 KernelComparisonOperator::GreaterThan => ">",
                 KernelComparisonOperator::GreaterEqual => ">=",
             };
-            describe_binary_condition(
-                left.written_operand().expect("float operand"),
-                operator,
-                right.written_operand().expect("float operand"),
+            format!(
+                "{} {operator} {}",
+                describe_float_diagnostic_operand(left),
+                describe_float_diagnostic_operand(right)
             )
         }
         FloatCondition::Classification {
@@ -9320,8 +9320,90 @@ fn describe_float_condition(
             value,
         } => format!(
             "is{classification:?}({})",
-            describe_bitvector(value.written_operand().expect("float operand"))
+            describe_float_diagnostic_operand(value)
         ),
+    }
+}
+
+fn describe_float_diagnostic_operand(operand: crate::kernel::FloatOperandView<'_>) -> String {
+    use crate::kernel::{FloatOperandView, KernelTermNode};
+    let binding = ParameterBinding::default();
+    if let FloatOperandView::Shared(root) = operand {
+        if let KernelTermNode::FloatRead(read) = root.node()
+            && let Ok(address) = read.parts().1.written()
+        {
+            return describe_load_at(address, binding);
+        }
+        if let Some((carrier, bits)) = operand.literal() {
+            return describe_written_machine_literal(carrier, bits);
+        }
+        if let Some(variable) = operand.variable() {
+            return describe_machine_variable(variable, binding);
+        }
+    }
+    describe_bitvector(operand.written_operand().expect("float operand"))
+}
+
+#[cfg(test)]
+mod float_diagnostic_tests {
+    use super::*;
+    use crate::kernel::{
+        FloatClassification, KernelFloatType, KernelTerm, KernelTermImport, ProgramPoint,
+        StoredConditionTerm, SymbolicMemory,
+    };
+
+    #[test]
+    fn float_predicate_leaves_keep_their_written_diagnostics_and_cold_cache() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+        let cell = Address::symbolic(Variable(985_399));
+        let names = ParameterBinding::default();
+        for (format, bits) in [
+            (
+                KernelFloatType::Float32,
+                OldMachineTerm::uint32_constant(0x7fc0_0107),
+            ),
+            (
+                KernelFloatType::Float64,
+                OldMachineTerm::uint64_constant(0x7ff8_0000_0000_0107),
+            ),
+        ] {
+            let supplied_read =
+                OldMachineTerm::read_named(point.clone(), cell.clone(), format.load_kind());
+            let declared = OldMachineTerm::var(Variable(985_398));
+            let mut import = KernelTermImport::default();
+            let read = import.float(format, &supplied_read);
+            let literal = import.float(format, &bits);
+            let variable = import.float(format, &declared);
+            let compare = KernelTerm::float_compare(
+                format,
+                KernelComparisonOperator::LessThan,
+                [read.clone(), literal.clone()],
+            )
+            .unwrap();
+            let classify =
+                KernelTerm::float_classify(format, FloatClassification::Finite, variable.clone())
+                    .unwrap();
+            for (root, expected) in [
+                (
+                    compare,
+                    describe_binary_condition(&supplied_read, "<", &bits),
+                ),
+                (
+                    classify,
+                    format!("isFinite({})", describe_bitvector(&declared)),
+                ),
+            ] {
+                let stored = StoredConditionTerm::from_root(root).unwrap();
+                assert_eq!(
+                    describe_condition_with_context(stored.operand_view(), names),
+                    expected
+                );
+            }
+            for root in [read, literal, variable] {
+                assert!(!root.has_cached_native_argument());
+            }
+        }
     }
 }
 
