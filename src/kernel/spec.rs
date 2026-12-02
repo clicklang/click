@@ -7381,13 +7381,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
         SpecExpression::Value(value) => vec![SpecExpressionPath {
             value: if budget.machine_result_production_disabled {
                 value.old_form().clone().into()
-            } else if let Some(root) = value.root() {
-                root.clone().into()
-            } else if let ExecutionValue::Native(native @ crate::kernel::integer_c_value!(word)) =
-                value.value()
-                && let Some(format) = MachineIntegerType::from_program_type(native.program_type())
-                && let Some(root) = KernelTerm::from_written_machine_leaf(format, word)
-            {
+            } else if let Some(root) = value.producer_root() {
                 root.into()
             } else {
                 value
