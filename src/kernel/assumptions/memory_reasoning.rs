@@ -3493,10 +3493,7 @@ impl PureFactContext {
         // fact files its address endpoints by object, so a context with none
         // filed asks nothing.
         if self.equality_graph.has_wide_pointer_sources()
-            && self.uint64_values_known_equal(
-                &OldMachineTerm::integer_address(left.clone()),
-                &OldMachineTerm::integer_address(right.clone()),
-            )
+            && self.equality_graph.numeric_pointer_words_equal(left, right)
         {
             return true;
         }

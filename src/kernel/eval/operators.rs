@@ -6491,10 +6491,7 @@ pub(in crate::kernel) fn program_pointer_comparison_condition(
     if left == Address::null() || right == Address::null() {
         return pointer_equality_condition(left, right);
     }
-    StoredConditionTerm::uint64_equal(
-        OldMachineTerm::integer_address(left),
-        OldMachineTerm::integer_address(right),
-    )
+    StoredConditionTerm::numeric_pointer_address_equal(&left, &right)
 }
 
 pub(in crate::kernel) fn pointer_is_null_condition(pointer: Address) -> StoredConditionTerm {

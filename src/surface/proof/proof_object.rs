@@ -1652,7 +1652,7 @@ pub(in crate::surface::proof) fn register_recorded_state_names(
 /// or a pointer. Inspecting a compound machine word needs only its root.
 enum DiagnosticSourceValue {
     Variable(Variable, ProgramType),
-    Read(OldMachineTerm),
+    Read((crate::kernel::KernelMemoryRead, crate::kernel::LoadKind)),
     Pointer(crate::kernel::Pointer),
 }
 
@@ -1662,19 +1662,16 @@ impl DiagnosticSourceValue {
             if let Some(variable) = word.variable() {
                 return Some(Self::Variable(*variable, format.program_type()));
             }
-            let (point, address, kind) = word.written_read_point()?;
-            return Some(Self::Read(OldMachineTerm::read_named(
-                point.clone(),
-                address,
-                kind,
-            )));
+            return word.written_cell().map(Self::Read);
         }
         match value.native().numeric_value() {
             crate::kernel::arithmetic_c_value!(OldMachineTerm::Variable(v)) => {
                 Some(Self::Variable(*v, value.program_type()))
             }
             crate::kernel::arithmetic_c_value!(read @ OldMachineTerm::MemoryLoad(..)) => {
-                Some(Self::Read(read.clone()))
+                crate::kernel::MachineOperandView::Old(read)
+                    .written_cell()
+                    .map(Self::Read)
             }
             ProgramValue::Pointer(pointer) => Some(Self::Pointer(pointer.clone())),
             _ => None,
@@ -1693,7 +1690,7 @@ fn register_call_result_name(
             labels.fallback_source_name(variable, spelling, ty);
         }
         Some(DiagnosticSourceValue::Read(read)) => {
-            labels.fallback_read_name(&read, spelling);
+            labels.fallback_read_name(read, spelling);
         }
         Some(DiagnosticSourceValue::Pointer(pointer)) => {
             if pointer.is_wide() {
@@ -1800,10 +1797,8 @@ fn register_state_names(
                     }
                     labels.fallback_source_name(variable, format!("at({point}, {name})"), ty);
                 }
-                Some(DiagnosticSourceValue::Read(
-                    ref read @ OldMachineTerm::MemoryLoad(ref memory, _, _),
-                )) => {
-                    if !labels.names_memory(memory.memory()) {
+                Some(DiagnosticSourceValue::Read(read)) => {
+                    if !labels.names_memory(read.0.parts().0.memory()) {
                         labels.fallback_read_name(read, format!("at({point}, {name})"));
                     }
                 }

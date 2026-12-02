@@ -5320,7 +5320,8 @@ impl PureFactContext {
                 let name = OldMachineTerm::Variable(*variable);
                 for ((_, address), (pointer_value, point)) in definitions.iter() {
                     crate::instrumentation::record_deterministic_work(1);
-                    let read = OldMachineTerm::read_named(point.clone(), address.clone(), kind);
+                    let read = crate::kernel::KernelMemoryRead::at(point.clone(), address)
+                        .written_scalar(kind);
                     if self
                         .condition_facts
                         .written_comparison_fact(

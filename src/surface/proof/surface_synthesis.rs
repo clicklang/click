@@ -4962,26 +4962,25 @@ fn raise_kernel_term_dispatch(
                 expression
             }
         }
-        Node::MemoryLoad { .. } => {
-            let read = term.machine_read_leaf()?;
-            match term.ty() {
-                KernelType::Program(value_type @ (ProgramType::Int64 | ProgramType::UInt64))
-                    if matches!(
-                        read,
-                        OldMachineTerm::MemoryLoad(_, _, crate::kernel::LoadKind::Bits64)
-                    ) =>
-                {
-                    synthesize_typed_word_read(
-                        read,
-                        *value_type,
-                        parameter_binding,
-                        state,
-                        bound_variables,
-                    )?
-                }
-                _ => synthesize_surface_bitvector(read, parameter_binding, state, bound_variables)?,
+        Node::MemoryLoad { kind, .. } => match term.ty() {
+            KernelType::Program(value_type @ (ProgramType::Int64 | ProgramType::UInt64))
+                if *kind == crate::kernel::LoadKind::Bits64 =>
+            {
+                synthesize_typed_word_read(
+                    MachineOperandView::Shared(term),
+                    *value_type,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?
             }
-        }
+            _ => synthesize_surface_bitvector(
+                term.machine_read_leaf()?,
+                parameter_binding,
+                state,
+                bound_variables,
+            )?,
+        },
         Node::Variable(variable)
             if let KernelType::Program(ty @ (ProgramType::Float32 | ProgramType::Float64)) =
                 term.ty() =>
@@ -5429,7 +5428,7 @@ pub(super) fn synthesize_surface_resource_subject(
                 if point.read_version_id().is_some())
         {
             return synthesize_typed_word_read(
-                bound,
+                MachineOperandView::Old(bound),
                 ProgramType::UInt64,
                 parameter_binding,
                 state,
@@ -5963,17 +5962,15 @@ fn synthesize_spelled_point_read(
 }
 
 fn scalar_read_in_state(read: &OldMachineTerm, state: &ExecutionState) -> Option<OldMachineTerm> {
-    let OldMachineTerm::MemoryLoad(_, pointer, kind) = read else {
-        return None;
-    };
+    let (_, pointer, kind) = crate::kernel::MachineOperandView::Old(read).written_read_parts()?;
     let site = state.program_point();
-    let selected = crate::kernel::canonical_form_of_load_at(&site, pointer.as_ref().clone(), *kind);
+    let selected = crate::kernel::canonical_form_of_load_at(&site, pointer.clone(), kind);
     (selected == *read).then(|| {
-        OldMachineTerm::read_named(
+        crate::kernel::KernelMemoryRead::at(
             crate::kernel::ProgramPoint::read_at(site.shared_memory(), &site),
-            pointer.as_ref().clone(),
-            *kind,
+            pointer,
         )
+        .written_scalar(kind)
     })
 }
 
@@ -6167,15 +6164,13 @@ fn synthesize_named_integer_local<'a>(
 /// load, at the same selected state, instead of a signed load followed by
 /// an unsigned cast (which introduces a different observation node).
 fn synthesize_typed_word_read(
-    read: &OldMachineTerm,
+    read: MachineOperandView<'_>,
     value_type: ProgramType,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    let OldMachineTerm::MemoryLoad(memory, pointer, kind) = read else {
-        return None;
-    };
+    let (memory, pointer, kind) = read.written_read_parts()?;
     if memory.read_version_id().is_some() {
         return synthesize_point_read(
             memory,
@@ -6186,11 +6181,9 @@ fn synthesize_typed_word_read(
             bound_variables,
         );
     }
-    let read = crate::kernel::canonical_form_of_load_at(memory, pointer.as_ref().clone(), *kind);
+    let read = crate::kernel::canonical_form_of_load_at(memory, pointer.clone(), kind);
     let at_state = |load: &OldMachineTerm, state: &ExecutionState| {
-        let OldMachineTerm::MemoryLoad(_, pointer, _) = load else {
-            return None;
-        };
+        let (_, pointer, _) = MachineOperandView::Old(load).written_read_parts()?;
         let address = synthesize_surface_pointer_expression(
             pointer,
             parameter_binding,

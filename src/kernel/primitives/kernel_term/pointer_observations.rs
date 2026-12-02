@@ -57,7 +57,7 @@ impl KernelTerm {
 
     /// A written numeric address uses a shared observation when its indices
     /// are admitted. Opaque indices keep the exact native leaf.
-    pub(super) fn numeric_address_term(
+    pub(in crate::kernel) fn numeric_address_term(
         format: MachineIntegerType,
         address: &Address,
         object_class: AddressObjectClass,
@@ -70,6 +70,43 @@ impl KernelTerm {
                 &OldMachineTerm::IntegerAddress(Box::new(address.clone()), object_class),
             )
         }
+    }
+
+    /// The numeric word of a pointer, including a pointer made from an integer.
+    pub(in crate::kernel) fn integer_pointer_word(address: &Address) -> Self {
+        let format = MachineIntegerType::UInt64;
+        if let Some(bits) = address.integer_address_bits() {
+            Self::retained_machine_operand(format, MachineOperandView::Old(bits))
+        } else {
+            Self::rewritten_integer_address(format, address, None)
+        }
+    }
+
+    pub(in crate::kernel) fn rewritten_integer_address(
+        format: MachineIntegerType,
+        address: &Address,
+        class: Option<crate::kernel::effective_type::CAccessClass>,
+    ) -> Self {
+        if address == &Address::null() {
+            Self::retained_machine_operand(
+                format,
+                MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            )
+        } else {
+            Self::numeric_address_term(format, address, AddressObjectClass::new(class))
+        }
+    }
+
+    /// Read the single word required by a native cast or rewrite result.
+    pub(in crate::kernel) fn written_object_pointer_word(
+        format: MachineIntegerType,
+        address: &Address,
+        class: Option<crate::kernel::effective_type::CAccessClass>,
+    ) -> OldMachineTerm {
+        let word = Self::rewritten_integer_address(format, address, class);
+        word.written_machine_atom()
+            .or_else(|| word.machine_conversion_leaf().cloned())
+            .expect("pointer observation or folded null")
     }
 
     pub(crate) fn shared_pointer_address_observation(
@@ -137,6 +174,32 @@ mod tests {
     }
 
     #[test]
+    fn integer_address_observation_recovers_the_word_and_keeps_explicit_object_casts() {
+        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+        let _session = crate::kernel::VerificationSession::enter();
+        let value = Variable(1024003);
+        let pointer = Address::from_integer_address(OldMachineTerm::Variable(value));
+        let word = KernelTerm::integer_pointer_word(&pointer);
+        assert_eq!(MachineOperandView::Shared(&word).variable(), Some(&value));
+
+        let class = CAccessClass::Scalar(CScalarClass::Int);
+        let object = KernelTerm::rewritten_integer_address(
+            MachineIntegerType::UInt64,
+            &pointer,
+            Some(class.clone()),
+        );
+        let (address, annotation) = MachineOperandView::Shared(&object)
+            .integer_address_parts()
+            .unwrap();
+        assert!(address.same_written_producer(pointer.shared()));
+        assert_eq!(annotation, Some(&class));
+
+        let null = KernelTerm::integer_pointer_word(&Address::null());
+        assert_eq!(MachineOperandView::Shared(&null).uint64_constant(), Some(0));
+        assert!(!object.has_cached_machine_leaf());
+    }
+
+    #[test]
     fn address_observation_identity_keeps_exact_object_annotations() {
         use crate::kernel::effective_type::{CAccessClass, CScalarClass};
         let _session = crate::kernel::VerificationSession::enter();
@@ -149,6 +212,12 @@ mod tests {
                 AddressObjectClass::new(expected.clone()),
             );
             let root = KernelTermImport::default().machine(MachineIntegerType::UInt64, &native);
+            let (pointer, annotation) = MachineOperandView::Shared(&root)
+                .integer_address_parts()
+                .unwrap();
+            assert_eq!(pointer.written().unwrap(), &address);
+            assert_eq!(annotation, expected.as_ref());
+            assert!(!root.has_cached_machine_leaf());
             let OldMachineTerm::IntegerAddress(_, actual) =
                 KernelTermExport::machine(&root).unwrap()
             else {

@@ -198,9 +198,9 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                 KernelTermNode::FloatBinary { operator, arguments } => {
                     KernelTerm::intern(term.ty().clone(), KernelTermNode::FloatBinary { operator: *operator, arguments: arguments.each_ref().map(&get) })
                 }
-                KernelTermNode::MemoryLoad {point, address, kind, block_payload: Some(_)} => {
+                KernelTermNode::MemoryLoad {point, address, kind, written_point: true, ..} => {
                     KernelTerm::intern(term.ty().clone(), KernelTermNode::MemoryLoad {
-                        point: point.clone(), address: address.clone(), kind: *kind, block_payload: None,
+                        point: point.clone(), address: address.clone(), kind: *kind, block_payload: None, written_point: false,
                     })
                 }
                 KernelTermNode::FloatRead(read) => {

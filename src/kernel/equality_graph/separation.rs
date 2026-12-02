@@ -49,10 +49,7 @@ impl EqualityGraph {
         // Indexed condition applications already propagate operand unions and
         // retain exact source payloads. No independent alias graph is needed.
         for (a, b) in [(&anchors[0], &anchors[1]), (&anchors[1], &anchors[0])] {
-            let condition = StoredConditionTerm::uint64_equal(
-                OldMachineTerm::integer_address(a.clone()),
-                OldMachineTerm::integer_address(b.clone()),
-            );
+            let condition = StoredConditionTerm::numeric_pointer_address_equal(a, b);
             // Equal anchors and literal addresses can simplify to a constant.
             // They need no indexed application (and grant no new conclusion).
             let Some(node) = condition
@@ -91,10 +88,7 @@ impl EqualityGraph {
                 b.integer_address()?.written().ok()?,
             ]
         };
-        let numeric = StoredConditionTerm::uint64_equal(
-            OldMachineTerm::integer_address(a.clone()),
-            OldMachineTerm::integer_address(b.clone()),
-        );
+        let numeric = StoredConditionTerm::numeric_pointer_address_equal(a, b);
         let mut state = self.state.lock().expect("equality graph");
         if state.separation_sources.is_empty() {
             return None;

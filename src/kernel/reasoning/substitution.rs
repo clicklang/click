@@ -216,6 +216,26 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
                 };
             }
             KernelTermNode::Fold(fold) => self.machine_fold(fold),
+            KernelTermNode::MemoryLoad { .. } => {
+                let Some(read) =
+                    substitute_read(MachineOperandView::Shared(root), self.from, self.to)
+                else {
+                    return word.clone();
+                };
+                read.operand(format)
+            }
+            KernelTermNode::IntegerAddress {
+                address,
+                object_class,
+                ..
+            } => {
+                let pointer = substitute_bitvector_variable_in_pointer(
+                    address.written().expect("written integer address"),
+                    self.from,
+                    self.to,
+                );
+                KernelTerm::rewritten_integer_address(format, &pointer, object_class.clone())
+            }
             KernelTermNode::ApplicationCount(count) => {
                 KernelTerm::application_count(&self.counted_application(&count.application))
             }
@@ -6132,6 +6152,43 @@ mod machine_integer_substitution_tests {
         ));
         let after = base.offset_by_bytes(28);
         let replacement = OldMachineTerm::constant(7);
+        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+        let class = CAccessClass::Scalar(CScalarClass::Int);
+        let read_root = KernelTerm::scalar_read_descriptor(
+            MachineIntegerType::Int32,
+            &point,
+            &before,
+            LoadKind::Int32,
+        )
+        .unwrap();
+        let address_root = KernelTerm::numeric_address_term(
+            MachineIntegerType::UInt64,
+            &before,
+            AddressObjectClass::new(Some(class.clone())),
+        );
+        for warm in [false, true] {
+            if warm {
+                read_root.machine_read_leaf();
+                address_root.machine_conversion_leaf();
+            }
+            let rewrite = |root: &KernelTerm| {
+                let word =
+                    StoredMachineTerm::from_value(ExecutionValue::Shared(root.clone())).unwrap();
+                BitvectorSubstitution::new(index, &replacement).stored_word(&word)
+            };
+            let next_read = rewrite(&read_root);
+            let (site, pointer, kind) = next_read.operand_view().written_read_parts().unwrap();
+            assert_eq!(site.read_version_id(), point.read_version_id());
+            assert_eq!(site.shared_memory(), point.shared_memory());
+            assert_eq!((pointer, kind), (&after, LoadKind::Int32));
+            let next_address = rewrite(&address_root);
+            let (pointer, object_class) =
+                next_address.operand_view().integer_address_parts().unwrap();
+            assert_eq!(pointer.written().unwrap(), &after);
+            assert_eq!(object_class, Some(&class));
+            assert_eq!(read_root.has_cached_machine_leaf(), warm);
+            assert_eq!(address_root.has_cached_machine_leaf(), warm);
+        }
         assert_eq!(
             substitute_bitvector_variable(&read(before.clone()), index, &replacement),
             read(after.clone())
@@ -6745,11 +6802,99 @@ fn substitute_through_load_variable(
         );
     }
     Some(crate::kernel::eval::canonical_term(
-        &crate::kernel::OldMachineTerm::read_named(
+        &crate::kernel::KernelMemoryRead::at(
             place(&substituted_memory, &registered),
-            substituted_pointer,
+            &substituted_pointer,
+        )
+        .written_scalar(kind),
+    ))
+}
+
+fn substitute_read(
+    operand: MachineOperandView<'_>,
+    from: Variable,
+    to: &OldMachineTerm,
+) -> Option<RewrittenScalarRead> {
+    let (memory, pointer, kind) = operand.written_read_parts()?;
+    let exact = |point: &ProgramPoint, at: &Address, kind: LoadKind, bytes| {
+        RewrittenScalarRead::Cell(
+            crate::kernel::eval::select_exact_scalar_cell(point, at, kind, bytes),
             kind,
-        ),
+        )
+    };
+    let rewritten_pointer = substitute_bitvector_variable_in_pointer(pointer, from, to);
+    let same_producer = rewritten_pointer
+        .shared()
+        .same_written_producer(pointer.shared());
+    // A certified exact read fixes its program point. Substitute in
+    // the address expression at that point.
+    if memory.is_exact_read() && memory.has_certified_read_view() {
+        if same_producer {
+            return None;
+        }
+        let bytes = crate::kernel::eval::observed_scalar_read_width(memory, pointer, kind)
+            .unwrap_or_else(|| kind.byte_width());
+        return Some(exact(memory, &rewritten_pointer, kind, bytes));
+    }
+    if let Some(entry) = memory.entry_version_after_rewrite(&rewritten_pointer, kind) {
+        if same_producer {
+            return None;
+        }
+        // The selected entry is empty, so only the address changes.
+        // The rewritten read is an access at its new address, as a
+        // read lowered there would record.
+        crate::kernel::eval::record_load_access_width(
+            entry.memory(),
+            &rewritten_pointer,
+            kind.byte_width(),
+        );
+        return Some(exact(&entry, &rewritten_pointer, kind, kind.byte_width()));
+    }
+    let rewritten_memory =
+        substitute_bitvector_variable_in_shared_memory(memory.shared_memory(), from, to);
+    if rewritten_memory == *memory.shared_memory() && same_producer {
+        return None;
+    }
+    let read = crate::kernel::eval::scalar_read_observation(operand).expect("structural read");
+    // A projected state is indexed by the address it was selected
+    // for. Renaming that address must project the original source
+    // again, just as direct lowering at the new binder does.
+    if rewritten_pointer != *pointer
+        && let Some(source) = super::memory_resolution::canonical_load_projection_source(
+            memory.shared_memory(),
+            pointer,
+        )
+    {
+        let source = substitute_bitvector_variable_in_shared_memory(&source, from, to);
+        crate::kernel::eval::record_load_access_width(
+            source.memory(),
+            &rewritten_pointer,
+            read.bytes,
+        );
+        let selected = crate::kernel::KernelMemoryRead::new(
+            ProgramPoint::read_at(&source, memory),
+            rewritten_pointer.shared().clone(),
+        );
+        return Some(RewrittenScalarRead::Value(
+            crate::kernel::eval::canonical_term(&selected.written_scalar(kind)),
+        ));
+    }
+    // Opening a quantifier renames its bound variable in the reads
+    // of its body. Record the access at the renamed address, as a
+    // read lowered there would, so a walk from it frames with this
+    // read's width rather than the widest one.
+    if rewritten_pointer != *pointer {
+        crate::kernel::eval::record_load_access_width(
+            rewritten_memory.memory(),
+            &rewritten_pointer,
+            read.bytes,
+        );
+    }
+    Some(exact(
+        &ProgramPoint::read_at(&rewritten_memory, memory),
+        &rewritten_pointer,
+        kind,
+        read.bytes,
     ))
 }
 
@@ -6823,96 +6968,23 @@ pub(crate) fn substitute_bitvector_variable(
                 term, from, to,
             )
         }
-        OldMachineTerm::MemoryLoad(memory, pointer, kind) => {
-            let rewritten_pointer = substitute_bitvector_variable_in_pointer(pointer, from, to);
-            // A certified exact read fixes its program point. Substitute in
-            // the address expression at that point.
-            if memory.is_exact_read() && memory.has_certified_read_view() {
-                if rewritten_pointer == **pointer {
-                    return term.clone();
-                }
-                let bytes = crate::kernel::eval::observed_scalar_read_width(memory, pointer, *kind)
-                    .unwrap_or_else(|| kind.byte_width());
-                return crate::kernel::eval::scalar_read_for_exact_cell_at(
-                    memory,
-                    &rewritten_pointer,
-                    *kind,
-                    bytes,
-                );
-            }
-            if let Some(entry) = memory.entry_version_after_rewrite(&rewritten_pointer, *kind) {
-                if rewritten_pointer == **pointer {
-                    return term.clone();
-                }
-                // The selected entry is empty, so only the address changes.
-                // The rewritten read is an access at its new address, as a
-                // read lowered there would record.
-                crate::kernel::eval::record_load_access_width(
-                    entry.memory(),
-                    &rewritten_pointer,
-                    kind.byte_width(),
-                );
-                return crate::kernel::eval::scalar_read_for_exact_cell_at(
-                    &entry,
-                    &rewritten_pointer,
-                    *kind,
-                    kind.byte_width(),
-                );
-            }
-            let rewritten_memory =
-                substitute_bitvector_variable_in_shared_memory(memory.shared_memory(), from, to);
-            if rewritten_memory == *memory.shared_memory() && rewritten_pointer == **pointer {
-                return term.clone();
-            }
-            let read = crate::kernel::eval::scalar_read_observation(
-                crate::kernel::MachineOperandView::Old(term),
-            )
-            .expect("structural read");
-            // A projected state is indexed by the address it was selected
-            // for. Renaming that address must project the original source
-            // again, just as direct lowering at the new binder does.
-            if rewritten_pointer != **pointer
-                && let Some(source) = super::memory_resolution::canonical_load_projection_source(
-                    memory.shared_memory(),
-                    pointer,
-                )
-            {
-                let source = substitute_bitvector_variable_in_shared_memory(&source, from, to);
-                crate::kernel::eval::record_load_access_width(
-                    source.memory(),
-                    &rewritten_pointer,
-                    read.bytes,
-                );
-                return crate::kernel::eval::canonical_term(
-                    &crate::kernel::OldMachineTerm::read_named(
-                        ProgramPoint::read_at(&source, memory),
-                        rewritten_pointer,
-                        *kind,
-                    ),
-                );
-            }
-            // Opening a quantifier renames its bound variable in the reads
-            // of its body. Record the access at the renamed address, as a
-            // read lowered there would, so a walk from it frames with this
-            // read's width rather than the widest one.
-            if rewritten_pointer != **pointer {
-                crate::kernel::eval::record_load_access_width(
-                    rewritten_memory.memory(),
-                    &rewritten_pointer,
-                    read.bytes,
-                );
-            }
-            crate::kernel::eval::scalar_read_for_exact_cell_at(
-                &ProgramPoint::read_at(&rewritten_memory, memory),
-                &rewritten_pointer,
-                *kind,
-                read.bytes,
+        OldMachineTerm::MemoryLoad(..) => substitute_read(MachineOperandView::Old(term), from, to)
+            .map_or_else(|| term.clone(), RewrittenScalarRead::written),
+        OldMachineTerm::IntegerAddress(..) => {
+            let (pointer, class) = MachineOperandView::Old(term)
+                .integer_address_parts()
+                .expect("integer address");
+            let address = substitute_bitvector_variable_in_pointer(
+                pointer.written().expect("written integer address"),
+                from,
+                to,
+            );
+            KernelTerm::written_object_pointer_word(
+                MachineIntegerType::UInt64,
+                &address,
+                class.cloned(),
             )
         }
-        OldMachineTerm::IntegerAddress(pointer, class) => OldMachineTerm::object_pointer_address(
-            substitute_bitvector_variable_in_pointer(pointer, from, to),
-            class.class(),
-        ),
         OldMachineTerm::IntegerToMachine { value, destination } => {
             OldMachineTerm::IntegerToMachine {
                 value: substitute_bitvector_variable_in_integer(value.as_ref(), from, to).into(),

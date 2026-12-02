@@ -260,11 +260,10 @@ impl PureFactContext {
         // created without them. The result is canonical so a resolution
         // to an earlier state's load compares by canonical form.
         let viewed = crate::kernel::eval::viewed_as_memory_load(term)?;
-        let OldMachineTerm::MemoryLoad(memory, pointer, kind) = &viewed else {
-            return None;
-        };
+        let (memory, pointer, kind) =
+            crate::kernel::MachineOperandView::Old(&viewed).read_point()?;
         let value = match self
-            .resolve_memory_load_value(memory, pointer, *kind)?
+            .resolve_memory_load_value(memory, pointer, kind)?
             .numeric_value()
             .clone()
         {
@@ -273,7 +272,7 @@ impl PureFactContext {
             // decoding at the state's own point.
             ProgramValue::Parameter(value) => match value.node {
                 AlgebraicTermNode::MemoryLoad { point, pointer } => {
-                    crate::kernel::OldMachineTerm::read_named(point, *pointer, *kind)
+                    crate::kernel::KernelMemoryRead::at(point, &pointer).written_scalar(kind)
                 }
                 _ => return None,
             },

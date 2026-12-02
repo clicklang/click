@@ -44,9 +44,35 @@ impl KernelMemoryRead {
             observation: None,
         }
     }
+    pub(crate) fn at(point: impl Into<ProgramPoint>, address: &Address) -> Self {
+        Self::new(point.into(), address.shared().clone())
+    }
+
     pub(crate) fn parts(&self) -> (&ProgramPoint, &SharedAddress) {
         (&self.point, &self.address)
     }
+    /// Explicit output for callers that still return a native machine value.
+    #[cfg_attr(test, track_caller)]
+    pub(crate) fn written_scalar(&self, kind: LoadKind) -> OldMachineTerm {
+        OldMachineTerm::read_named(
+            self.point.clone(),
+            self.address.export().expect("written read address"),
+            kind,
+        )
+    }
+
+    pub(crate) fn scalar_operand(&self, format: MachineIntegerType, kind: LoadKind) -> KernelTerm {
+        let address = self.address.written().expect("written read address");
+        KernelTerm::scalar_read_descriptor(format, &self.point, address, kind).unwrap_or_else(
+            || {
+                KernelTerm::retained_machine_operand(
+                    format,
+                    MachineOperandView::Old(&self.written_scalar(kind)),
+                )
+            },
+        )
+    }
+
     pub(crate) fn observe(&self, address: SharedAddress) -> Self {
         Self {
             point: self.point.clone(),
@@ -95,15 +121,12 @@ impl KernelTerm {
         {
             return None;
         }
-        let OldMachineTerm::MemoryLoad(point, address, _) =
-            crate::kernel::equality_graph::logical_pointer_read_term(value.address())?
-        else {
-            return None;
-        };
+        let cell = crate::kernel::equality_graph::logical_pointer_read_cell(value.address())?;
+        let (point, address) = cell.parts();
         Some(Self::shared_pointer_read(
             value.shared().clone(),
-            point.into(),
-            address.address().shared().clone(),
+            point.clone(),
+            address.clone(),
         ))
     }
 
@@ -162,6 +185,25 @@ impl KernelTerm {
             return Some((point.point(), address.address().clone(), *kind));
         }
         Some((point, address.export().ok()?, *kind))
+    }
+
+    /// Borrow a cached producer's address or the address stored directly in the read.
+    pub(crate) fn borrowed_read_descriptor(&self) -> Option<(&ProgramPoint, &Address, LoadKind)> {
+        let KernelTermNode::MemoryLoad {
+            point,
+            address,
+            kind,
+            ..
+        } = self.node()
+        else {
+            return None;
+        };
+        if let Some(MachineLeaf::Old(OldMachineTerm::MemoryLoad(point, address, kind))) =
+            self.0.machine_leaf.0.get()
+        {
+            return Some((point.point(), address.address(), *kind));
+        }
+        Some((point, address.written().ok()?, *kind))
     }
 
     /// Selected native read leaf for consumers still using the native atom
@@ -223,6 +265,7 @@ impl KernelTerm {
             KernelTermNode::MemoryLoad {
                 point: point.clone(),
                 address: address.clone(),
+                written_point: true,
                 block_payload: address.atom().block_payload(),
                 kind,
             },
@@ -275,6 +318,46 @@ mod tests {
         };
         let _session = VerificationSession::enter();
         assert_eq!(root.scalar_storage_key(), expected);
+    }
+
+    #[test]
+    fn memory_named_scalar_reads_keep_both_written_sites() {
+        for order in [[0, 1], [1, 0]] {
+            let _session = VerificationSession::enter();
+            let memory = SymbolicMemory::new();
+            let points = [
+                ProgramPoint::starting_at(&memory),
+                ProgramPoint::starting_at(&memory),
+            ];
+            assert_ne!(points[0].id(), points[1].id());
+            assert_eq!(points[0].read_key(), points[1].read_key());
+            let address = Address::symbolic(Variable(989002));
+            let format = MachineIntegerType::Int32;
+            let roots = order.map(|i| {
+                KernelTerm::scalar_read_descriptor(format, &points[i], &address, LoadKind::Int32)
+                    .unwrap()
+            });
+            assert_ne!(roots[0], roots[1]);
+            let [a, b] = roots
+                .each_ref()
+                .map(|r| SharedMachineIntegerTerm::observe_shared(format, r.clone()).unwrap());
+            assert_eq!(a, b);
+            for (root, i) in roots.iter().zip(order) {
+                let (point, _, _) = MachineOperandView::Shared(root)
+                    .written_read_point()
+                    .unwrap();
+                assert_eq!(point.read_site().and_then(|s| s.id()), points[i].id());
+                let selected = crate::kernel::eval::canonical_form_of_load_at(
+                    &points[i],
+                    address.clone(),
+                    LoadKind::Int32,
+                );
+                let (selected, cell, kind) =
+                    MachineOperandView::Old(&selected).read_point().unwrap();
+                assert_eq!(selected.read_site().and_then(|s| s.id()), points[i].id());
+                assert_eq!((cell, kind), (&address, LoadKind::Int32));
+            }
+        }
     }
 
     #[test]
@@ -381,6 +464,12 @@ mod tests {
                 matches!(term.node(), KernelTermNode::MemoryLoad { point: m, address: p, kind: k, .. } if m.shared_memory() == &memory && p == address.shared() && *k == kind)
             );
             assert!(term.is_shared_machine_operand());
+            let view = MachineOperandView::Shared(&term);
+            let (point, selected, selected_kind) = view.written_read_parts().unwrap();
+            assert_eq!(point.shared_memory(), &memory);
+            assert_eq!(selected, &address);
+            assert_eq!(selected_kind, kind);
+            assert!(!term.has_cached_machine_leaf());
             crate::kernel::eval::clear_load_variable_registry();
             assert_eq!(
                 crate::kernel::MachineOperandView::Shared(&term)

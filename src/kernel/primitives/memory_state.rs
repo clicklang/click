@@ -8972,11 +8972,10 @@ impl SymbolicMemory {
         site: &ProgramPoint,
         pointer: &Address,
     ) -> ProgramValue {
-        int32(crate::kernel::OldMachineTerm::read_named(
-            self.legacy_read_point(site),
-            pointer.clone(),
-            LoadKind::Int32,
-        ))
+        int32(
+            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
+                .written_scalar(LoadKind::Int32),
+        )
     }
 
     /// A signed byte read: the two's-complement conversion of the byte's
@@ -8987,11 +8986,10 @@ impl SymbolicMemory {
         site: &ProgramPoint,
         pointer: &Address,
     ) -> ProgramValue {
-        int8(OldMachineTerm::read_named(
-            self.legacy_read_point(site),
-            pointer.clone(),
-            LoadKind::Int8,
-        ))
+        int8(
+            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
+                .written_scalar(LoadKind::Int8),
+        )
     }
 
     #[cfg_attr(test, track_caller)]
@@ -9000,11 +8998,10 @@ impl SymbolicMemory {
         site: &ProgramPoint,
         pointer: &Address,
     ) -> ProgramValue {
-        int16(crate::kernel::OldMachineTerm::read_named(
-            self.legacy_read_point(site),
-            pointer.clone(),
-            LoadKind::Int16,
-        ))
+        int16(
+            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
+                .written_scalar(LoadKind::Int16),
+        )
     }
 
     #[cfg_attr(test, track_caller)]
@@ -9013,11 +9010,10 @@ impl SymbolicMemory {
         site: &ProgramPoint,
         pointer: &Address,
     ) -> ProgramValue {
-        uint8(crate::kernel::OldMachineTerm::read_named(
-            self.legacy_read_point(site),
-            pointer.clone(),
-            LoadKind::UInt8,
-        ))
+        uint8(
+            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
+                .written_scalar(LoadKind::UInt8),
+        )
     }
 
     #[cfg_attr(test, track_caller)]
@@ -9026,11 +9022,10 @@ impl SymbolicMemory {
         site: &ProgramPoint,
         pointer: &Address,
     ) -> ProgramValue {
-        uint16(crate::kernel::OldMachineTerm::read_named(
-            self.legacy_read_point(site),
-            pointer.clone(),
-            LoadKind::UInt16,
-        ))
+        uint16(
+            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
+                .written_scalar(LoadKind::UInt16),
+        )
     }
 
     #[cfg_attr(test, track_caller)]
@@ -9039,11 +9034,10 @@ impl SymbolicMemory {
         site: &ProgramPoint,
         pointer: &Address,
     ) -> ProgramValue {
-        uint32(crate::kernel::OldMachineTerm::read_named(
-            self.legacy_read_point(site),
-            pointer.clone(),
-            LoadKind::UInt32,
-        ))
+        uint32(
+            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
+                .written_scalar(LoadKind::UInt32),
+        )
     }
 
     #[cfg_attr(test, track_caller)]
@@ -9052,11 +9046,10 @@ impl SymbolicMemory {
         site: &ProgramPoint,
         pointer: &Address,
     ) -> ProgramValue {
-        ProgramValue::Int64(crate::kernel::OldMachineTerm::read_named(
-            self.legacy_read_point(site),
-            pointer.clone(),
-            LoadKind::Bits64,
-        ))
+        ProgramValue::Int64(
+            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
+                .written_scalar(LoadKind::Bits64),
+        )
     }
 
     /// The value of algebraic type `parameter` this memory holds at
@@ -9081,11 +9074,10 @@ impl SymbolicMemory {
         site: &ProgramPoint,
         pointer: &Address,
     ) -> ProgramValue {
-        ProgramValue::UInt64(crate::kernel::OldMachineTerm::read_named(
-            self.legacy_read_point(site),
-            pointer.clone(),
-            LoadKind::Bits64,
-        ))
+        ProgramValue::UInt64(
+            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
+                .written_scalar(LoadKind::Bits64),
+        )
     }
 
     #[cfg_attr(test, track_caller)]
@@ -9098,11 +9090,8 @@ impl SymbolicMemory {
         if ty.format().bits() != 128 {
             return None;
         }
-        let load = crate::kernel::OldMachineTerm::read_named(
-            self.legacy_read_point(site),
-            pointer.clone(),
-            LoadKind::of_type(ty.program_type())?,
-        );
+        let load = crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
+            .written_scalar(LoadKind::of_type(ty.program_type())?);
         Some(match ty {
             MachineIntegerType::Int128 => ProgramValue::Int128(load),
             MachineIntegerType::UInt128 => ProgramValue::UInt128(load),
@@ -9115,11 +9104,10 @@ impl SymbolicMemory {
         site: &ProgramPoint,
         pointer: &Address,
     ) -> ProgramValue {
-        ProgramValue::Float32(crate::kernel::OldMachineTerm::read_named(
-            self.legacy_read_point(site),
-            pointer.clone(),
-            LoadKind::Float32,
-        ))
+        ProgramValue::Float32(
+            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
+                .written_scalar(LoadKind::Float32),
+        )
     }
 
     pub(in crate::kernel) fn symbolic_float64_load(
@@ -9127,11 +9115,10 @@ impl SymbolicMemory {
         site: &ProgramPoint,
         pointer: &Address,
     ) -> ProgramValue {
-        ProgramValue::Float64(crate::kernel::OldMachineTerm::read_named(
-            self.legacy_read_point(site),
-            pointer.clone(),
-            LoadKind::Float64,
-        ))
+        ProgramValue::Float64(
+            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
+                .written_scalar(LoadKind::Float64),
+        )
     }
 
     /// [`Self::symbolic_pointer_load`] for a logical read: the pointer read
@@ -9177,11 +9164,13 @@ impl SymbolicMemory {
         value_type: ProgramType,
     ) -> ProgramValue {
         let retained_state = crate::kernel::intern_memory(self.clone());
-        let value = Address::loaded(&crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::read_at(&retained_state, site),
-            pointer.clone(),
-            LoadKind::Int32,
-        ))
+        let value = Address::loaded(
+            &crate::kernel::KernelMemoryRead::at(
+                ProgramPoint::read_at(&retained_state, site),
+                pointer,
+            )
+            .written_scalar(LoadKind::Int32),
+        )
         .expect("a memory load names its read");
         // This factory constructs an exact typed read, just like the seeded
         // cell producer. Keep its defining state and address even when a
@@ -10354,11 +10343,10 @@ impl ExecutionState {
             }
             components.push((
                 description.clone(),
-                Some(crate::kernel::OldMachineTerm::read_named(
-                    self.memory_named_point(),
-                    anchor.clone(),
-                    LoadKind::Int32,
-                )),
+                Some(
+                    crate::kernel::KernelMemoryRead::at(self.memory_named_point(), &anchor)
+                        .written_scalar(LoadKind::Int32),
+                ),
             ));
         }
         Ok(components)

@@ -19,7 +19,7 @@ use crate::kernel::{
     BitvectorComparisonOp, BooleanOperandView, MachineCastSpelling, MachineOperandView,
     StoredConditionTerm,
 };
-use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::{CompareRelation, KernelMemoryRead, LoadKind, MachineIntegerType};
 use crate::kernel::{OffsetTree as _, OffsetView};
 use crate::kernel::{
     bits32_constant, constant_i64, constant_u32, constant_u64, int64_constant, uint64_constant,
@@ -74,7 +74,7 @@ pub(crate) struct MemoryStateLabels {
     recorded_states: Option<crate::surface::RecordedStates>,
     source_names: HashMap<Variable, String>,
     /// Exact structural reads held by source locals or recorded states.
-    source_read_names: HashMap<OldMachineTerm, String>,
+    source_read_names: HashMap<(KernelMemoryRead, LoadKind), String>,
     source_types: HashMap<Variable, crate::kernel::ProgramType>,
     anonymous_names: HashMap<Variable, String>,
     /// How many placeholders (`<unnamed A>`, `<pointer A>`, `<state A>`)
@@ -264,14 +264,11 @@ impl MemoryStateLabels {
                 | crate::kernel::ProgramValue::Float64(term) => term,
                 _ => continue,
             };
-            if matches!(widened_word(term), OldMachineTerm::MemoryLoad(..)) {
-                labels
-                    .source_read_names
-                    .entry(widened_word(term).clone())
-                    .or_insert_with(|| {
-                        crate::surface::diagnostics::rust_variable_spelling(parameter.name())
-                            .unwrap_or_else(|| parameter.name().to_string())
-                    });
+            if let Some(read) = MachineOperandView::Old(widened_word(term)).written_cell() {
+                labels.source_read_names.entry(read).or_insert_with(|| {
+                    crate::surface::diagnostics::rust_variable_spelling(parameter.name())
+                        .unwrap_or_else(|| parameter.name().to_string())
+                });
             }
             if let Some(variable) = diagnostic_machine_binder(widened_word(term).into()) {
                 let variable = &variable;
@@ -833,13 +830,14 @@ impl MemoryStateLabels {
         }
     }
 
-    pub(crate) fn fallback_read_name(&mut self, read: &OldMachineTerm, name: String) {
-        self.source_read_names.entry(read.clone()).or_insert(name);
+    pub(crate) fn fallback_read_name(&mut self, read: (KernelMemoryRead, LoadKind), name: String) {
+        self.source_read_names.entry(read).or_insert(name);
     }
 
     fn source_read_name_for(&self, read: &OldMachineTerm) -> Option<&str> {
+        let cell = MachineOperandView::Old(read).written_cell()?;
         self.source_read_names
-            .get(read)
+            .get(&cell)
             .map(String::as_str)
             .filter(|name| name.len() <= 256)
     }
@@ -3259,6 +3257,61 @@ mod tests {
     use super::render_internal_proposition_labeled as render_proposition_labeled;
     use super::*;
     use crate::kernel::SharedIntegerTerm;
+
+    #[test]
+    fn diagnostic_read_names_follow_each_written_declaration() {
+        use crate::kernel::{
+            AddressBase, LocalBindingId, LocalFunctionId, LocalStorageInstance, ProgramPoint,
+            ProgramType, VerificationSession,
+        };
+        for order in [[0, 1], [1, 0]] {
+            let _session = VerificationSession::enter();
+            let names = ["first", "second"];
+            let addresses = [
+                (names[0], ProgramType::Int32),
+                (names[1], ProgramType::Int64),
+            ]
+            .map(|(name, ty)| {
+                let binding = LocalBindingId::new(
+                    LocalFunctionId::new(None, "labels".into()),
+                    false,
+                    0,
+                    Some(name.into()),
+                );
+                binding.initialize_program_type(ty);
+                Address::new(
+                    AddressBase::AutomaticLocal {
+                        binding,
+                        instance: LocalStorageInstance::Implicit,
+                    },
+                    AddressOffset::constant(0),
+                )
+            });
+            assert_eq!(addresses[0], addresses[1]);
+            let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+            let mut labels = MemoryStateLabels::default();
+            for i in order {
+                labels.fallback_read_name(
+                    (
+                        KernelMemoryRead::at(point.clone(), &addresses[i]),
+                        LoadKind::Int32,
+                    ),
+                    names[i].into(),
+                );
+            }
+            for i in [0, 1] {
+                let cell = KernelMemoryRead::at(point.clone(), &addresses[i]);
+                assert_eq!(
+                    labels.source_read_name_for(&cell.written_scalar(LoadKind::Int32)),
+                    Some(names[i])
+                );
+                assert_eq!(
+                    labels.source_read_name_for(&cell.written_scalar(LoadKind::Bits64)),
+                    None
+                );
+            }
+        }
+    }
 
     #[test]
     fn old_projected_reads_keep_the_recorded_point_without_out_of_scope_values() {

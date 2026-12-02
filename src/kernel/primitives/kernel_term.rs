@@ -173,6 +173,8 @@ pub enum KernelTermNode {
     MemoryLoad {
         point: ProgramPoint,
         address: SharedAddress,
+        /// Producer terms retain the selected site even for memory-named reads.
+        written_point: bool,
         /// The written block payload. Numeric observations omit the declaration.
         block_payload: Option<std::num::NonZeroUsize>,
         kind: LoadKind,
@@ -627,12 +629,14 @@ impl PartialEq for NodeKey {
                             point: a,
                             address: p,
                             kind: k,
+                            written_point: first_written,
                             block_payload: x,
                         },
                         KernelTermNode::MemoryLoad {
                             point: b,
                             address: q,
                             kind: l,
+                            written_point: second_written,
                             block_payload: y,
                         },
                     ) => {
@@ -640,6 +644,8 @@ impl PartialEq for NodeKey {
                         // Comparing their contents across arenas would walk unrelated
                         // memory while registering one selected read.
                         a.read_key() == b.read_key() && p == q && k == l && x == y
+                            && first_written == second_written
+                            && (!*first_written || a.written_read_key() == b.written_read_key())
                     }
                     (
                         KernelTermNode::PointerRead {
@@ -685,6 +691,14 @@ impl NodeKey {
                     name.hash(&mut hash);
                 }
             }
+        }
+        if let KernelTermNode::MemoryLoad {
+            point,
+            written_point: true,
+            ..
+        } = &node
+        {
+            point.written_read_key().hash(&mut hash);
         }
         node.hash(&mut hash);
         // A fresh legacy identity belongs to its producer. Read observations
