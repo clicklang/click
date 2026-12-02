@@ -980,9 +980,6 @@ impl SharedMachineIntegerTerm {
     /// directly: a cached native input may still contain a reserved name,
     /// and native state equality is not a cross-arena structural key.
     pub(crate) fn index(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
-        if matches!(value, OldMachineTerm::IntegerAddress(..)) {
-            return Self::intern(ty, value);
-        }
         let mut import = KernelTermImport::default();
         if let Some(term) = import.machine_arithmetic(ty, &value) {
             let shared = Self::from_shared(ty, term).expect("admitted index operand");
