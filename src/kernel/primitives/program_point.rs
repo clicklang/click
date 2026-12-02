@@ -2150,6 +2150,28 @@ impl ProgramPoint {
             .then_some(&node.touch_index)
     }
 
+    /// The point a `kind` read of `pointer` made at this point is named at:
+    /// the version the index selects for the cell at the node where this
+    /// point's memory is known to hold, as a C read there is named, else
+    /// [`Self::unchanged_since`].
+    pub(crate) fn point_for_read(&self, pointer: &Address, kind: LoadKind) -> Option<Self> {
+        let node = if self.path.id().is_some() {
+            self.path.clone()
+        } else if let ReadSelection::Legacy(LegacyPlace::TrueAt(node)) = &self.read {
+            PathLink(Some(node.clone()), IndexedView::Recorded)
+        } else {
+            return None;
+        };
+        let at = Self {
+            memory: PointMemory::OfPoint,
+            path: node,
+            read: ReadSelection::Legacy(LegacyPlace::OwnPath),
+        };
+        kind.scalar_read_type()
+            .and_then(|value_type| at.read_version(pointer, value_type))
+            .or_else(|| self.unchanged_since(pointer, kind.byte_width()))
+    }
+
     /// The point a read of `bytes` at `pointer` made at this point is named
     /// at: the newest point at or before the read's site after which nothing
     /// on the path could have changed those bytes. A walked snapshot can

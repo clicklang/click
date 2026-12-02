@@ -6250,7 +6250,7 @@ fn mint_load_variable_at(
     // after which nothing on its path could have changed its bytes.
     let version;
     let point = match point.read_version_id() {
-        None => match point.unchanged_since(pointer, kind.byte_width()) {
+        None => match point.point_for_read(pointer, kind) {
             Some(named) => {
                 version = named;
                 &version
@@ -6440,7 +6440,7 @@ pub(in crate::kernel) fn canonical_scalar_read(bits: &OldMachineTerm) -> OldMach
     // A read is named at the newest point after which nothing on its path
     // could have changed its bytes.
     if let OldMachineTerm::MemoryLoad(point, pointer, kind) = bits
-        && let Some(version) = point.unchanged_since(pointer, kind.byte_width())
+        && let Some(version) = point.point_for_read(pointer, *kind)
     {
         return OldMachineTerm::read_named(version, pointer.as_ref().clone(), *kind);
     }
@@ -6455,6 +6455,15 @@ pub(in crate::kernel) fn canonical_scalar_read(bits: &OldMachineTerm) -> OldMach
 }
 
 fn canonical_scalar_cell(descriptor: ScalarReadDescriptor<'_>) -> crate::kernel::KernelMemoryRead {
+    // A read is named at the point the read site selects for its cell, as
+    // every read is, before any memory-history identity is consulted.
+    if descriptor.point().read_version_id().is_none()
+        && let Some(version) = descriptor
+            .point()
+            .point_for_read(descriptor.address(), descriptor.kind())
+    {
+        return crate::kernel::KernelMemoryRead::at(version, descriptor.address());
+    }
     let key = descriptor.lookup_key();
     if let Some((identity, typed)) =
         SCALAR_READ_IDENTITY_CACHE.with(|cache| cache.borrow().get(&key).cloned())
@@ -6548,7 +6557,7 @@ fn load_variable_for_term_uncached(bits: &OldMachineTerm) -> Option<(Variable, O
     // A read is named at the newest point after which nothing on its path
     // could have changed its bytes, as `canonical_scalar_read` names it.
     if let OldMachineTerm::MemoryLoad(point, pointer, kind) = bits
-        && let Some(version) = point.unchanged_since(pointer, kind.byte_width())
+        && let Some(version) = point.point_for_read(pointer, *kind)
     {
         return load_variable_for_term_uncached(&OldMachineTerm::read_named(
             version,

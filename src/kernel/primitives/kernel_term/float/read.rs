@@ -21,9 +21,7 @@ impl KernelTerm {
             None => address
                 .export()
                 .ok()
-                .and_then(|pointer| {
-                    point.unchanged_since(&pointer, format.load_kind().byte_width())
-                })
+                .and_then(|pointer| point.point_for_read(&pointer, format.load_kind()))
                 .unwrap_or(point),
             Some(_) => point,
         };

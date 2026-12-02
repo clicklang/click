@@ -367,7 +367,37 @@ impl TouchIndex {
                 self.reset(touch);
                 return;
             };
-            self.stamp(bucket, touch);
+            // A range at constant bounds changes only its own bytes.
+            let placed = (|| {
+                let base = range.base();
+                let (anchor, displacement) = read_displacement(&base.offset)?;
+                let width = i64::from(range.element_width());
+                let start =
+                    displacement.checked_add(range.signed_constant_start()?.checked_mul(width)?)?;
+                let end =
+                    displacement.checked_add(range.signed_constant_end()?.checked_mul(width)?)?;
+                (start < end).then(|| (read_origin(base, anchor), start, end))
+            })();
+            match (placed, self.blocks.get(bucket)) {
+                (Some((origin, start, end)), Some(block)) if block.origin == origin => {
+                    let mut block = block.clone();
+                    block.write(start, end, touch);
+                    self.touched(bucket, touch);
+                    self.blocks.insert(bucket.clone(), block);
+                }
+                (Some((origin, start, end)), None) => {
+                    let mut block = TouchObject {
+                        stamp: self.barrier.clone(),
+                        latest: self.barrier.clone(),
+                        origin,
+                        cells: PersistentMap::default(),
+                    };
+                    block.write(start, end, touch);
+                    self.touched(bucket, touch);
+                    self.blocks.insert(bucket.clone(), block);
+                }
+                _ => self.stamp(bucket, touch),
+            }
         }
     }
 
