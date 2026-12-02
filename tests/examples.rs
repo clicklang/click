@@ -57,10 +57,6 @@ const QUARANTINED: &[(&str, &str)] = &[
         "owned-split-buffer",
         "point-named reads: proof needs an explicit step the memory walk supplied",
     ),
-    (
-        "rust-array-values",
-        "point-named reads: proof needs an explicit step the memory walk supplied",
-    ),
 ];
 
 /// The hidden prerequisite ratchet (`docs/internals/testing.md`): count the
