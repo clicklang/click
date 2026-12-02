@@ -3472,6 +3472,33 @@ fn describe_load_kind(kind: crate::kernel::LoadKind) -> &'static str {
     }
 }
 
+/// Only a program Bool word can name a scalar read or model-field variable.
+/// A logical Boolean's program spelling is a literal or a cast of its condition.
+fn diagnostic_bool_word(
+    value: &crate::kernel::RetainedProgramValue,
+) -> Option<MachineOperandView<'_>> {
+    if value.program_type() != ProgramType::Bool {
+        return None;
+    }
+    if let Some(root) = value.root() {
+        if root.ty() == &crate::kernel::KernelType::Bool {
+            return None;
+        }
+        if matches!(root.node(), crate::kernel::KernelTermNode::Variable(_)) {
+            return Some(MachineOperandView::Shared(root));
+        }
+        if let Some(crate::kernel::PureFunctionArgument::Value(ProgramValue::Bool(word))) =
+            root.written_argument()
+        {
+            return Some(MachineOperandView::Old(word));
+        }
+    }
+    let ProgramValue::Bool(word) = value.old_form() else {
+        return None;
+    };
+    Some(MachineOperandView::Old(word))
+}
+
 /// Recover the written read across the narrow promotions used by diagnostics.
 fn unresolved_load(
     value: &StoredProgramValue,
@@ -3479,15 +3506,11 @@ fn unresolved_load(
     crate::kernel::ScalarReadObservation,
     Option<crate::kernel::LoadKind>,
 )> {
-    use crate::kernel::{MachineCastSpelling, MachineIntegerType as T, MachineOperandView};
+    use crate::kernel::{MachineCastSpelling, MachineIntegerType as T};
     let numeric = value.retained().numeric_value();
     let mut word = match numeric.value().written_machine() {
         Some((format, word)) if format.format().bits() <= 64 => word.written_input_view(),
-        _ if numeric.program_type() == ProgramType::Bool => match numeric.old_form() {
-            ProgramValue::Bool(word) => MachineOperandView::Old(word),
-            _ => return None,
-        },
-        _ => return None,
+        _ => diagnostic_bool_word(&numeric)?,
     };
     let signed_byte = if numeric.program_type() == ProgramType::Int8
         && let Some((MachineCastSpelling::Generic, T::UInt8, T::Int8, child)) = word.cast()
@@ -3570,10 +3593,10 @@ pub(super) fn unresolved_model_field(
     let numeric = value.retained().numeric_value();
     let variable = if let Some((_, word)) = numeric.value().written_machine() {
         *word.written_input_view().variable()?
+    } else if let Some(float) = numeric.value().float() {
+        float.variable()?
     } else {
-        crate::kernel::model_fields::algebraic_value_variable(
-            crate::kernel::ResourceFieldValue::Program(numeric.old_form()),
-        )?
+        *diagnostic_bool_word(&numeric)?.variable()?
     };
     crate::kernel::model_fields::registered_model_field_origin(variable)
 }
@@ -9574,6 +9597,50 @@ mod wide_pointer_description_tests {
                     owner: "counter".into(),
                 },
             },
+        );
+        let stored = |root: &KernelTerm| {
+            StoredProgramValue::from(crate::kernel::ExecutionValue::Shared(root.clone()))
+        };
+        let exports = crate::kernel::KernelTermExport::float_export_count();
+        for ty in [
+            ProgramType::Float32,
+            ProgramType::Float64,
+            ProgramType::Bool,
+        ] {
+            let root = KernelTerm::variable(KernelType::Program(ty), field);
+            assert_eq!(
+                unresolved_model_field(&stored(&root))
+                    .unwrap()
+                    .field
+                    .as_ref(),
+                "rank"
+            );
+            assert!(!root.has_cached_native_argument());
+        }
+        for format in [
+            crate::kernel::KernelFloatType::Float32,
+            crate::kernel::KernelFloatType::Float64,
+        ] {
+            let value = KernelTerm::variable(KernelType::Program(format.program_type()), field);
+            let negated = KernelTerm::float_negate(format, value).unwrap();
+            assert!(unresolved_model_field(&stored(&negated)).is_none());
+            assert!(!negated.has_cached_native_argument());
+        }
+        let raw = KernelTerm::variable(KernelType::Program(ProgramType::Bool), load);
+        let (observed, kind) = unresolved_load(&stored(&raw)).unwrap();
+        assert_eq!(observed.pointer, address);
+        assert_eq!(kind, Some(LoadKind::Int32));
+        let logical = KernelTerm::variable(KernelType::Bool, load);
+        assert!(unresolved_load(&stored(&logical)).is_none());
+        assert!(
+            unresolved_model_field(&stored(&KernelTerm::variable(KernelType::Bool, field)))
+                .is_none()
+        );
+        assert!(!raw.has_cached_native_argument());
+        assert!(!logical.has_cached_native_argument());
+        assert_eq!(
+            crate::kernel::KernelTermExport::float_export_count(),
+            exports
         );
         let anonymous = Variable(713);
         for (variable, expected) in [
