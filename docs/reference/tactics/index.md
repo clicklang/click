@@ -2736,6 +2736,9 @@ select a constructor from the current return proof state
 (`mdtests/match_after_deferred_outcome_guard.md`).
 At a returned outcome, arms written with `have` and `apply` can rejoin
 over the shared returned state (`mdtests/match_after_execution_rejoins.md`).
+A constructor can use `finish()` after return when at most one constructor
+continues. The continuing constructor checks the interface and the suffix.
+See `mdtests/a_finishing_match_arm_can_leave_a_return_state_join.md`.
 With `ensuring`, the arm bodies can also use `close()` to prove the interface. Each case
 proves the interface facts. The continuation keeps the interface facts and
 any facts established by all live arms in the shared returned state. That

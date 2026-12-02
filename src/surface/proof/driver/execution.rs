@@ -510,7 +510,9 @@ fn defer_post_execution_match<'a>(
             expansion_capture,
         )?));
     }
-    check_match_continuation(&proof, proof_match, source_index, continuation)?;
+    if !arms.iter().any(|arm| direct_finish_site(arm).is_some()) {
+        check_match_continuation(&proof, proof_match, source_index, continuation)?;
+    }
     let bindings = &proof
         .execution()
         .expect("the match is deferred on a terminal frontier")
@@ -1274,7 +1276,10 @@ fn deferred_region_with_bindings(
                     node = continuation;
                     continue;
                 }
-                if proof_match.ensuring.is_none() && !ends_after_split(continuation) {
+                if proof_match.ensuring.is_none()
+                    && !arms.iter().any(|arm| direct_finish_site(arm).is_some())
+                    && !ends_after_split(continuation)
+                {
                     return Err(Decline::TerminalMatchContinuation(*source_index));
                 }
                 deferred.push(deferred_post_execution_match(
@@ -1388,11 +1393,20 @@ fn deferred_post_execution_match(
     bindings: &DeferredValueBindings,
     in_open_scope: bool,
 ) -> Result<DeferredPostExecutionTactic, Decline> {
-    if proof_match.ensuring.is_some() && !in_open_scope {
+    let continuing_arms = arms
+        .iter()
+        .filter(|arm| direct_finish_site(arm).is_none())
+        .count();
+    let routes_finish = continuing_arms < arms.len();
+    if routes_finish && continuing_arms > 1 {
+        return Err(Decline::Shape);
+    }
+    if proof_match.ensuring.is_some() && !in_open_scope && !routes_finish {
         return Err(Decline::Shape);
     }
     let tactic = PostExecutionTactic::Match {
         source: Arc::clone(proof_match),
+        routes_finish,
         arms: arms
             .iter()
             .map(|arm| deferred_region_with_bindings(arm, bindings, in_open_scope))
