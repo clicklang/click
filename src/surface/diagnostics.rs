@@ -4593,8 +4593,10 @@ fn states_terms_differ(
         else {
             return false;
         };
-        let [a, b] = sides.map(crate::kernel::MachineOperandView::written_predicate_operand);
-        (a.as_ref() == left && b.as_ref() == right) || (a.as_ref() == right && b.as_ref() == left)
+        let [a, b] = sides;
+        let [left, right] = [left, right].map(MachineOperandView::Old);
+        (a.same_predicate_operand(left) && b.same_predicate_operand(right))
+            || (a.same_predicate_operand(right) && b.same_predicate_operand(left))
     })
 }
 
