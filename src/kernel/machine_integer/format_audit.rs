@@ -180,7 +180,7 @@ mod tests {
     /// word (decision G1) and recorded.
     #[test]
     fn an_operator_keeps_its_sign_cast_and_an_index_records_its_peel() {
-        let x = OldMachineTerm::Variable(Variable(1));
+        let x = OldMachineTerm::var(Variable(1));
         let plain = capture(|| {
             let _ = OldMachineTerm::add(x.clone(), OldMachineTerm::constant(1));
         });
@@ -220,8 +220,8 @@ mod tests {
     #[test]
     fn a_uint32_value_spelled_by_an_int32_sum_records_its_filing() {
         let (a, b) = (
-            OldMachineTerm::Variable(Variable(1)),
-            OldMachineTerm::Variable(Variable(2)),
+            OldMachineTerm::var(Variable(1)),
+            OldMachineTerm::var(Variable(2)),
         );
         let signed = capture(|| {
             let _ = crate::kernel::int32(OldMachineTerm::add(a.clone(), b.clone()));
@@ -239,7 +239,7 @@ mod tests {
     /// observation of a variable does not.
     #[test]
     fn a_narrow_observation_of_a_word_sum_records_it() {
-        let a = OldMachineTerm::Variable(Variable(1));
+        let a = OldMachineTerm::var(Variable(1));
         let plain = capture(|| {
             let _ = IntegerTerm::from_machine(MachineIntegerType::UInt8, a.clone());
         });
@@ -261,7 +261,7 @@ mod tests {
             let sigma = OldMachineTerm::sign_cast32(
                 MachineIntegerType::UInt32,
                 MachineIntegerType::Int32,
-                OldMachineTerm::Variable(Variable(3)),
+                OldMachineTerm::var(Variable(3)),
             );
             crate::kernel::uint32(OldMachineTerm::multiply(
                 sigma,

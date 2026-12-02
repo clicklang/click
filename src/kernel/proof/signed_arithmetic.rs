@@ -982,7 +982,7 @@ mod tests {
         use crate::kernel::{CompareRelation as R, MachineOperandView, StoredConditionTerm};
         let _session = crate::kernel::VerificationSession::enter();
         let words = [
-            OldMachineTerm::Variable(Variable(249903)),
+            OldMachineTerm::var(Variable(249903)),
             OldMachineTerm::constant(7),
         ];
         let claim = |format, relation, operands: [&OldMachineTerm; 2], truth| {
@@ -1091,12 +1091,12 @@ mod tests {
     }
 
     fn x() -> OldMachineTerm {
-        OldMachineTerm::Variable(Variable(1))
+        OldMachineTerm::var(Variable(1))
     }
 
     #[test]
     fn narrowed_native_variable_is_an_opaque_distinct_signed_atom() {
-        let variable = OldMachineTerm::Variable(Variable(42));
+        let variable = OldMachineTerm::var(Variable(42));
         let narrowed = OldMachineTerm::legacy_cast(
             MachineCastSpelling::UInt32From64,
             Box::new(variable.clone()),
@@ -1108,7 +1108,7 @@ mod tests {
         );
         let changed = OldMachineTerm::legacy_cast(
             MachineCastSpelling::UInt32From64,
-            Box::new(OldMachineTerm::Variable(Variable(43))),
+            Box::new(OldMachineTerm::var(Variable(43))),
         );
         assert_ne!(
             SignedArithmeticAtom::from_term(&narrowed),
@@ -1146,7 +1146,7 @@ mod narrowed_expression_tests {
 
     #[test]
     fn narrowed_native_expression_atom_preserves_structure_and_width() {
-        let n = OldMachineTerm::Variable(Variable(100));
+        let n = OldMachineTerm::var(Variable(100));
         let native = OldMachineTerm::uint64_subtract(
             n.clone(),
             OldMachineTerm::uint64_remainder(n.clone(), OldMachineTerm::uint64_constant(4)),
@@ -1188,7 +1188,7 @@ mod format_tests {
     /// would read as an `int32` one (decision G7).
     #[test]
     fn the_signed_fragment_refuses_a_uint32_sign_free_operator() {
-        let operand = || Box::new(OldMachineTerm::Variable(Variable(186_001)));
+        let operand = || Box::new(OldMachineTerm::var(Variable(186_001)));
         assert!(signed_binary(&binary_node!(Int32, Add, operand(), operand())).is_some());
         assert!(signed_binary(&binary_node!(Int32, Divide, operand(), operand())).is_some());
         assert!(signed_binary(&binary_node!(UInt32, ShiftRight, operand(), operand())).is_some());

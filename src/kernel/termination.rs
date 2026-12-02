@@ -5460,7 +5460,7 @@ mod ranking_member_tests {
     /// cannot be read from it, and the refusal says so.
     #[test]
     fn a_measure_may_not_read_a_volatile_object() {
-        let state = scalar_state(&[("i", OldMachineTerm::Variable(Variable(1)))]);
+        let state = scalar_state(&[("i", OldMachineTerm::var(Variable(1)))]);
         let volatile_read = ProgramExpression::TypedLoad {
             pointer: Box::new(ProgramExpression::Variable(("device".to_string()).into())),
             value_type: ProgramType::Int32,
@@ -5489,8 +5489,8 @@ mod ranking_member_tests {
 
     #[test]
     fn ranking_members_are_ordered_and_right_nested() {
-        let outer = OldMachineTerm::Variable(Variable(1));
-        let inner = OldMachineTerm::Variable(Variable(2));
+        let outer = OldMachineTerm::var(Variable(1));
+        let inner = OldMachineTerm::var(Variable(2));
         let entry = scalar_state(&[("i", outer.clone()), ("j", inner.clone())]);
         let post_outer = OldMachineTerm::subtract(outer.clone(), OldMachineTerm::constant(1));
         let post_inner = OldMachineTerm::add(inner.clone(), OldMachineTerm::constant(1));
@@ -5558,7 +5558,7 @@ mod ranking_member_tests {
     /// and no equality prefix to choose between.
     #[test]
     fn one_component_takes_a_bare_decrease_member() {
-        let value = OldMachineTerm::Variable(Variable(7));
+        let value = OldMachineTerm::var(Variable(7));
         let entry = scalar_state(&[("n", value.clone())]);
         let post = OldMachineTerm::subtract(value.clone(), OldMachineTerm::constant(1));
         let back_edge = scalar_state(&[("n", post.clone())]);
@@ -5609,7 +5609,7 @@ mod ranking_member_tests {
     #[test]
     fn a_pure_component_is_read_at_both_states() {
         let cell = int32_cell("counter");
-        let value = OldMachineTerm::Variable(Variable(11));
+        let value = OldMachineTerm::var(Variable(11));
         let post = OldMachineTerm::subtract(value.clone(), OldMachineTerm::constant(1));
         let entry = ExecutionState::new().with_memory(
             SymbolicMemory::new().store(cell.clone(), ProgramValue::Int32(value.clone())),
@@ -5683,7 +5683,7 @@ mod ranking_member_tests {
     /// carrier in an Integer comparison.
     #[test]
     fn an_integer_component_builds_integer_members() {
-        let value = OldMachineTerm::Variable(Variable(13));
+        let value = OldMachineTerm::var(Variable(13));
         let post = OldMachineTerm::subtract(value.clone(), OldMachineTerm::constant(1));
         let entry = scalar_state(&[("n", value.clone())]);
         let back_edge = scalar_state(&[("n", post.clone())]);
@@ -5738,8 +5738,8 @@ mod ranking_member_tests {
     /// int32 observation retains that carrier in an Integer comparison.
     #[test]
     fn a_mixed_tuple_builds_each_member_in_its_own_carrier() {
-        let outer = OldMachineTerm::Variable(Variable(17));
-        let inner = OldMachineTerm::Variable(Variable(19));
+        let outer = OldMachineTerm::var(Variable(17));
+        let inner = OldMachineTerm::var(Variable(19));
         let post_outer = OldMachineTerm::subtract(outer.clone(), OldMachineTerm::constant(1));
         let post_inner = OldMachineTerm::subtract(inner.clone(), OldMachineTerm::constant(1));
         let entry = scalar_state(&[("i", outer.clone()), ("n", inner.clone())]);
@@ -5890,7 +5890,7 @@ mod ranking_member_tests {
     /// comparison of the two wrapped differences.
     #[test]
     fn an_unsigned_component_ranks_by_unsigned_order() {
-        let value = OldMachineTerm::Variable(Variable(21));
+        let value = OldMachineTerm::var(Variable(21));
         let entry = uint32_state(value.clone());
         let back_edge = uint32_state(OldMachineTerm::add(
             value.clone(),
@@ -5978,7 +5978,7 @@ mod ranking_member_tests {
     /// widening and owes the signed members.
     #[test]
     fn a_narrow_unsigned_component_is_promoted_to_int32() {
-        let value = OldMachineTerm::Variable(Variable(22));
+        let value = OldMachineTerm::var(Variable(22));
         let state = typed_state("x", ProgramValue::UInt8(value.clone()), ProgramType::UInt8);
         let members = ranking_members(
             &state,
@@ -6007,7 +6007,7 @@ mod ranking_member_tests {
     /// value read from a C expression does.
     #[test]
     fn a_pure_uint32_component_ranks_by_unsigned_order() {
-        let value = OldMachineTerm::Variable(Variable(23));
+        let value = OldMachineTerm::var(Variable(23));
         let state = ExecutionState::new();
         let obligations = collect_loop_ranking_obligations(
             &state,
@@ -6071,14 +6071,14 @@ mod ranking_member_tests {
         let left = Proposition::condition_is(
             StoredConditionTerm::signed_less_equal(
                 OldMachineTerm::constant(0),
-                OldMachineTerm::Variable(Variable(1)),
+                OldMachineTerm::var(Variable(1)),
             ),
             true,
         );
         let right = Proposition::condition_is(
             StoredConditionTerm::signed_less_equal(
                 OldMachineTerm::constant(0),
-                OldMachineTerm::Variable(Variable(2)),
+                OldMachineTerm::var(Variable(2)),
             ),
             true,
         );

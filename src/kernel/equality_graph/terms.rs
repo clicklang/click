@@ -3256,8 +3256,8 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let native = OldMachineTerm::add(
-            OldMachineTerm::Variable(Variable(991301)),
-            OldMachineTerm::Variable(Variable(991302)),
+            OldMachineTerm::var(Variable(991301)),
+            OldMachineTerm::var(Variable(991302)),
         );
         let root = KernelTermImport::default()
             .machine_arithmetic(format, &native)
@@ -3457,7 +3457,7 @@ mod tests {
 
     #[test]
     fn late_wide_constants_reconnect_offsets_without_using_low_words_or_wrapping() {
-        let value = OldMachineTerm::Variable(Variable(895_080));
+        let value = OldMachineTerm::var(Variable(895_080));
         let base = Address::symbolic(Variable(895_081));
         let scaled = |width, unsigned| {
             base.with_offset(AddressOffset::scaled_int64_node(
@@ -3508,7 +3508,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let scaled =
             |value, width, unsigned| AddressOffset::scaled_int64_node(value, width, unsigned);
-        let value = OldMachineTerm::Variable(Variable(10));
+        let value = OldMachineTerm::var(Variable(10));
         let signed = scaled(value.clone(), 4, false);
         let target = var(11);
         let mut graph = EqualityGraph::default();
@@ -3524,7 +3524,7 @@ mod tests {
             crate::kernel::ProgramValue::Int32(OldMachineTerm::constant(9)),
         ));
         let load = |memory: &crate::kernel::SharedMemory| {
-            OldMachineTerm::Variable(crate::kernel::load_variable_for_cell_with_origin(
+            OldMachineTerm::var(crate::kernel::load_variable_for_cell_with_origin(
                 &crate::kernel::ProgramPoint::starting_at((memory).memory()),
                 &address,
                 crate::kernel::LoadKind::Int32,
@@ -3573,7 +3573,7 @@ mod tests {
         use crate::kernel::{Pointer, ProgramType, SubobjectBounds};
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::symbolic(Variable(942_001));
-        let width = OldMachineTerm::Variable(Variable(942_002));
+        let width = OldMachineTerm::var(Variable(942_002));
         let bounded = |width| {
             Pointer::new(pointer.clone(), ProgramType::Int32Pointer)
                 .with_bounds(Some(SubobjectBounds::new(pointer.clone(), width)))

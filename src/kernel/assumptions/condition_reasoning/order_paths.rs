@@ -3140,7 +3140,7 @@ mod slice_index_tests {
     fn low_word_index_transport_keeps_the_literal_addend_restriction() {
         use crate::kernel::{KernelTermExport, SharedMachineIntegerTerm};
         let _session = crate::kernel::VerificationSession::enter();
-        let n = OldMachineTerm::Variable(Variable(998191));
+        let n = OldMachineTerm::var(Variable(998191));
         let wide = OldMachineTerm::uint64_add(n.clone(), OldMachineTerm::uint64_constant(2));
         let context = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::uint64_less_equal(wide, OldMachineTerm::uint64_constant(20)),
@@ -3204,8 +3204,8 @@ mod slice_index_tests {
                             }
                         };
                         let n = add(
-                            OldMachineTerm::Variable(Variable(998181)),
-                            OldMachineTerm::Variable(Variable(998182)),
+                            OldMachineTerm::var(Variable(998181)),
+                            OldMachineTerm::var(Variable(998182)),
                         );
                         let wide = if offset == 0 {
                             n.clone()
@@ -3380,7 +3380,7 @@ mod slice_index_tests {
 
     #[test]
     fn wide_order_chains_decide_by_kind_and_refute_by_the_reversed_chain() {
-        let v = |n: u64| OldMachineTerm::Variable(Variable(997000 + n));
+        let v = |n: u64| OldMachineTerm::var(Variable(997000 + n));
         let (a, b, c, d) = (v(0), v(1), v(2), v(3));
         type Order = fn(OldMachineTerm, OldMachineTerm) -> StoredConditionTerm;
         let kinds: [(Order, Order); 2] = [
@@ -3465,8 +3465,8 @@ mod slice_index_tests {
 
     #[test]
     fn wide_order_chains_reach_constants_as_their_kind_compares_them() {
-        let a = OldMachineTerm::Variable(Variable(997100));
-        let b = OldMachineTerm::Variable(Variable(997101));
+        let a = OldMachineTerm::var(Variable(997100));
+        let b = OldMachineTerm::var(Variable(997101));
         let u = OldMachineTerm::uint64_constant;
         let unsigned = PureFactContext::new()
             .assume_condition_field(
@@ -3565,7 +3565,7 @@ mod slice_index_tests {
 
     #[test]
     fn uint64_constant_lower_bound_survives_checked_narrowing() {
-        let value = OldMachineTerm::Variable(Variable(991003));
+        let value = OldMachineTerm::var(Variable(991003));
         let context = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::uint64_less_than(
@@ -3648,7 +3648,7 @@ mod exact_order_path_tests {
     use super::*;
 
     fn var(index: u64) -> OldMachineTerm {
-        OldMachineTerm::Variable(Variable(986_500 + index))
+        OldMachineTerm::var(Variable(986_500 + index))
     }
 
     #[test]
@@ -4052,8 +4052,8 @@ mod memory_order_view_tests {
 
     #[test]
     fn memory_order_views_keep_extremes_successors_and_unsigned_domains() {
-        let x = OldMachineTerm::Variable(Variable(993201));
-        let y = OldMachineTerm::Variable(Variable(993202));
+        let x = OldMachineTerm::var(Variable(993201));
+        let y = OldMachineTerm::var(Variable(993202));
         let sum = OldMachineTerm::Binary {
             format: MachineIntegerType::Int32,
             op: MachineBinaryOp::Add,
@@ -4073,7 +4073,7 @@ mod memory_order_view_tests {
         let lower = le(zero.clone(), x.clone());
         let upper = lt(x.clone(), maximum.clone());
         let below_y = lt(x.clone(), y.clone());
-        let wide = OldMachineTerm::Variable(Variable(993203));
+        let wide = OldMachineTerm::var(Variable(993203));
         let narrowed = OldMachineTerm::uint32_from_64(wide.clone());
         let cases = [
             (
@@ -4202,8 +4202,8 @@ mod shared_read_equality_rule_tests {
         let _session = crate::kernel::VerificationSession::enter();
         // A real recorded store whose disjointness needs the selected index
         // fact (the reversed-history regression uses this same edge shape).
-        let read_index = OldMachineTerm::Variable(Variable(995_781));
-        let write_index = OldMachineTerm::Variable(Variable(995_782));
+        let read_index = OldMachineTerm::var(Variable(995_781));
+        let write_index = OldMachineTerm::var(Variable(995_782));
         let base = Address::new("selected-word".into(), AddressOffset::constant(0));
         let pointer = base.offset_by_elements(read_index.clone(), 4);
         let written = base.offset_by_elements(write_index.clone(), 4);
@@ -4220,7 +4220,7 @@ mod shared_read_equality_rule_tests {
         );
         let read = |memory: SymbolicMemory, at: &Address| {
             let memory = crate::kernel::intern_memory(memory);
-            OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
+            OldMachineTerm::var(crate::kernel::eval::load_variable_for_exact_cell(
                 &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                 at,
                 LoadKind::Int32,
@@ -4274,7 +4274,7 @@ mod shared_read_equality_rule_tests {
                     expected == Some(true)
                 );
             }
-            let extra = OldMachineTerm::Variable(Variable(995_783));
+            let extra = OldMachineTerm::var(Variable(995_783));
             let left_sum = OldMachineTerm::add(left.clone(), extra.clone());
             let right_sum = OldMachineTerm::add(candidate.clone(), extra);
             let left_shared = shared(&left_sum);
@@ -4312,8 +4312,8 @@ mod shared_read_order_bridge_tests {
     fn shared_order_read_index_and_paths_retain_selected_dag_bridge() {
         use crate::kernel::MachineOperandView as V;
         let _session = crate::kernel::VerificationSession::enter();
-        let read_index = OldMachineTerm::Variable(Variable(995_801));
-        let write_index = OldMachineTerm::Variable(Variable(995_802));
+        let read_index = OldMachineTerm::var(Variable(995_801));
+        let write_index = OldMachineTerm::var(Variable(995_802));
         let base = Address::new("order-read-bridge".into(), AddressOffset::constant(0));
         let pointer = base.offset_by_elements(read_index.clone(), 4);
         let write = base.offset_by_elements(write_index.clone(), 4);
@@ -4398,7 +4398,7 @@ mod shared_byte_rebuild_tests {
     #[test]
     fn byte_rebuild_uses_shared_overflow_query_without_losing_bounds() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(1018220));
+        let x = OldMachineTerm::var(Variable(1018220));
         let index = SharedMachineIntegerTerm::index(
             MachineIntegerType::Int32,
             OldMachineTerm::add(x, OldMachineTerm::constant(1)),
@@ -4433,7 +4433,7 @@ mod unsigned_signed_range_tests {
     #[test]
     fn unsigned_small_bound_decision_uses_the_typed_signed_reading() {
         for converted_source in [false, true] {
-            let word = OldMachineTerm::Variable(Variable(730_010));
+            let word = OldMachineTerm::var(Variable(730_010));
             let unsigned = if converted_source {
                 OldMachineTerm::sign_cast32(
                     MachineIntegerType::Int32,

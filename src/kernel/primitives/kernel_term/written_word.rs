@@ -345,8 +345,8 @@ mod tests {
         let g = call("g", vec![OldMachineTerm::Variable(x)]);
         let choice = OldMachineTerm::If {
             condition: StoredConditionTerm::variable(guard),
-            then_term: Box::new(OldMachineTerm::Variable(x)),
-            else_term: Box::new(OldMachineTerm::Variable(y)),
+            then_term: Box::new(OldMachineTerm::var(x)),
+            else_term: Box::new(OldMachineTerm::var(y)),
         };
         let outer = MachineIntegerType::UInt8;
         let raw = call("f", vec![g.clone(), choice.clone()]);
@@ -396,7 +396,7 @@ mod tests {
             [
                 supplied.into(),
                 formatted.into(),
-                OldMachineTerm::Variable(y).into(),
+                OldMachineTerm::var(y).into(),
             ],
         );
         let stored = StoredMachineTerm::from_root(root).unwrap();

@@ -82,7 +82,7 @@ fn wide_casts_match_all_existing_integer_directions() {
             if source.format().bits() <= 64 {
                 leaves.push(OldMachineTerm::opaque_conversion(
                     "wide_cast",
-                    OldMachineTerm::Variable(Variable(995701)),
+                    OldMachineTerm::var(Variable(995701)),
                 ));
             }
             leaves.push(OldMachineTerm::IntegerToMachine {
@@ -95,7 +95,7 @@ fn wide_casts_match_all_existing_integer_directions() {
                     destination,
                 );
             }
-            let initial = root(source, &OldMachineTerm::Variable(Variable(995702)));
+            let initial = root(source, &OldMachineTerm::var(Variable(995702)));
             let intermediate = if source == destination {
                 initial
             } else {
@@ -171,14 +171,14 @@ fn supported_wide_arithmetic_matches_native_values_and_domains() {
                     budget.program_definedness = defined;
                     for case in 0..6 {
                         let operand = |format: MachineIntegerType, id| match case {
-                            0 => OldMachineTerm::Variable(Variable(id)),
+                            0 => OldMachineTerm::var(Variable(id)),
                             1 => word(format, 0.into()),
                             2 => word(format, format.format().bounds().1),
                             3 if id == 995710 => word(format, format.format().bounds().0),
                             3 if format.format().is_signed() => word(format, (-1).into()),
                             5 if format.format().bits() <= 64 => OldMachineTerm::opaque_conversion(
                                 "wide_operand",
-                                OldMachineTerm::Variable(Variable(id)),
+                                OldMachineTerm::var(Variable(id)),
                             ),
                             5 => OldMachineTerm::read_named(
                                 ProgramPoint::at(
@@ -272,7 +272,7 @@ fn wide_producer_keeps_unsupported_operators_and_untyped_words_out() {
     let mut execution = ExecutionBudget::new();
     let budget = SpecEvaluation::logical(&mut execution);
     for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
-        let value: SpecValue = root(format, &OldMachineTerm::Variable(Variable(995712))).into();
+        let value: SpecValue = root(format, &OldMachineTerm::var(Variable(995712))).into();
         for op in [
             MachineBinaryOp::Add,
             MachineBinaryOp::Subtract,
@@ -289,8 +289,8 @@ fn wide_producer_keeps_unsupported_operators_and_untyped_words_out() {
             format,
             MachineBinaryOp::Add,
             [
-                root(format, &OldMachineTerm::Variable(Variable(995713))),
-                root(format, &OldMachineTerm::Variable(Variable(995714))),
+                root(format, &OldMachineTerm::var(Variable(995713))),
+                root(format, &OldMachineTerm::var(Variable(995714))),
             ],
         );
         assert!(cast(&invalid.clone().into(), ProgramType::Int32).is_none());
@@ -311,7 +311,7 @@ fn nested_wide_evaluation_retains_results_and_inherited_debts() {
     let _session = VerificationSession::enter();
     let leaf = |id| {
         Box::new(SpecExpression::value(ProgramValue::Int128(
-            OldMachineTerm::Variable(Variable(id)),
+            OldMachineTerm::var(Variable(id)),
         )))
     };
     let expression = SpecExpression::Remainder(

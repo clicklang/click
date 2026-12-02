@@ -1801,8 +1801,8 @@ mod tests {
         let value = OldMachineTerm::Binary {
             format: MachineIntegerType::Int32,
             op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::Variable(Variable(990301))),
-            right: Box::new(OldMachineTerm::Variable(Variable(990302))),
+            left: Box::new(OldMachineTerm::var(Variable(990301))),
+            right: Box::new(OldMachineTerm::var(Variable(990302))),
         };
         for original in [
             MachineIntegerType::Int16,
@@ -1822,7 +1822,7 @@ mod tests {
                     ) {
                         value.clone()
                     } else {
-                        OldMachineTerm::Variable(Variable(990303))
+                        OldMachineTerm::var(Variable(990303))
                     };
                     let value = OldMachineTerm::Cast {
                         spelling: MachineCastSpelling::Generic,
@@ -2021,7 +2021,7 @@ mod tests {
                 MachineBinaryOp::Remainder,
                 MachineBinaryOp::ShiftRight,
             ] {
-                let left = OldMachineTerm::Variable(Variable(956100));
+                let left = OldMachineTerm::var(Variable(956100));
                 let right = ty
                     .constant_term(
                         MachineIntegerConstant::from_integer(ty.format(), &2.into()).unwrap(),
@@ -2078,7 +2078,7 @@ mod tests {
         let boxed = OldMachineTerm::Binary {
             format: ty,
             op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::Variable(Variable(956101))),
+            left: Box::new(OldMachineTerm::var(Variable(956101))),
             right: Box::new(OldMachineTerm::uint32_constant(0)),
         };
         let shared = KernelTermImport::default().machine(ty, &boxed);
@@ -2121,7 +2121,7 @@ mod cast_tests {
     fn a_sign_cast_of_a_sign_cast_is_observed_through_both() {
         use MachineIntegerType::{Int32, UInt32};
         let _session = crate::kernel::VerificationSession::enter();
-        let a = OldMachineTerm::Variable(Variable(985006));
+        let a = OldMachineTerm::var(Variable(985006));
         for (outer, inner) in [(Int32, UInt32), (UInt32, Int32)] {
             let twice = OldMachineTerm::sign_cast32(
                 inner,
@@ -2223,7 +2223,7 @@ mod cast_tests {
             assert!(!machine.has_boxed_operand());
             let explicit = encoding
                 .unary(source, destination)
-                .build_raw(OldMachineTerm::Variable(Variable(985005)));
+                .build_raw(OldMachineTerm::var(Variable(985005)));
             assert_eq!(explicit.int64_width_interval(), expected);
         }
     }
@@ -2277,7 +2277,7 @@ mod cast_tests {
         let _session = crate::kernel::VerificationSession::enter();
         for source in FORMATS {
             for destination in FORMATS {
-                let base = OldMachineTerm::Variable(Variable(985001));
+                let base = OldMachineTerm::var(Variable(985001));
                 let inner = OldMachineTerm::Cast {
                     spelling: MachineCastSpelling::Generic,
                     from: destination,
@@ -2344,7 +2344,7 @@ mod cast_tests {
                 }
             }
         }
-        let base = OldMachineTerm::Variable(Variable(985002));
+        let base = OldMachineTerm::var(Variable(985002));
         for op in [
             BitvectorUnaryOp::legacy_cast(MachineCastSpelling::Int64From32),
             BitvectorUnaryOp::legacy_cast(MachineCastSpelling::UInt64From32),

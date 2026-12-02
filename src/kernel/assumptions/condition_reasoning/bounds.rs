@@ -1116,14 +1116,14 @@ mod shared_bound_tests {
         let facts = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(a),
+                    OldMachineTerm::var(a),
                     OldMachineTerm::constant(1),
                 ),
                 true,
             )
             .assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(b),
+                    OldMachineTerm::var(b),
                     OldMachineTerm::constant(2),
                 ),
                 true,
@@ -1212,7 +1212,7 @@ mod shared_bound_tests {
             if op == Op::Subtract {
                 let excluded = parent.clone().assume_condition_field(
                     StoredConditionTerm::int32_equal(
-                        OldMachineTerm::Variable(variable),
+                        OldMachineTerm::var(variable),
                         OldMachineTerm::constant(i32::MIN as u32),
                     ),
                     false,
@@ -1227,12 +1227,12 @@ mod shared_bound_tests {
             let safe = parent.clone().assume_condition_field(
                 if op == Op::Add {
                     StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::Variable(variable),
+                        OldMachineTerm::var(variable),
                         OldMachineTerm::constant(endpoint as u32),
                     )
                 } else {
                     StoredConditionTerm::signed_greater_than(
-                        OldMachineTerm::Variable(variable),
+                        OldMachineTerm::var(variable),
                         OldMachineTerm::constant(endpoint as u32),
                     )
                 },
@@ -1245,7 +1245,7 @@ mod shared_bound_tests {
             assert!(!term.has_boxed_operand());
             let overflowing = parent.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(variable),
+                    OldMachineTerm::var(variable),
                     OldMachineTerm::constant(endpoint as u32),
                 ),
                 true,
@@ -1274,8 +1274,8 @@ mod shared_bound_tests {
             ],
         );
         let operand = SharedMachineIntegerTerm::from_shared(ty, root).unwrap();
-        let x = OldMachineTerm::Variable(Variable(994103));
-        let y = OldMachineTerm::Variable(Variable(994104));
+        let x = OldMachineTerm::var(Variable(994103));
+        let y = OldMachineTerm::var(Variable(994104));
         let observe = |term| IntegerTerm::from_machine(ty, term).unwrap();
         let first = crate::kernel::IntegerComparisonOperator::LessEqual
             .condition(observe(x.clone()), IntegerTerm::Machine(operand.clone()));
@@ -1310,8 +1310,8 @@ mod shared_offset_bound_consumers {
         let written = OldMachineTerm::Binary {
             format,
             op: MachineBinaryOp::Add,
-            left: OldMachineTerm::Variable(Variable(998701)).into(),
-            right: OldMachineTerm::Variable(Variable(998702)).into(),
+            left: OldMachineTerm::var(Variable(998701)).into(),
+            right: OldMachineTerm::var(Variable(998702)).into(),
         };
         let root = KernelTermImport::default()
             .machine_arithmetic(format, &written)

@@ -11,7 +11,7 @@ fn int32(term: OldMachineTerm) -> SpecExpression {
 
 fn predecessor_of_hi() -> SpecExpression {
     SpecExpression::Subtract(
-        Box::new(int32(OldMachineTerm::Variable(HI))),
+        Box::new(int32(OldMachineTerm::var(HI))),
         Box::new(int32(OldMachineTerm::constant(1))),
     )
 }
@@ -42,7 +42,7 @@ fn hi_is_positive() -> PureFactContext {
     PureFactContext::new().assume_proposition(Proposition::condition_is(
         StoredConditionTerm::signed_less_equal(
             OldMachineTerm::constant(1),
-            OldMachineTerm::Variable(HI),
+            OldMachineTerm::var(HI),
         ),
         true,
     ))
@@ -52,7 +52,7 @@ fn subtraction_is_defined() -> Proposition {
     Proposition::signed_arithmetic_domain(
         MachineIntegerType::Int32,
         MachineBinaryOp::Subtract,
-        &OldMachineTerm::Variable(HI),
+        &OldMachineTerm::var(HI),
         &OldMachineTerm::constant(1),
     )
 }

@@ -249,7 +249,7 @@ mod tests {
         );
         let comparison =
             KernelTermImport::default().stored_condition(&StoredConditionTerm::int32_equal(
-                OldMachineTerm::Variable(visible),
+                OldMachineTerm::var(visible),
                 OldMachineTerm::constant(0),
             ));
         let root = KernelTerm::boolean_equal_raw([call.clone(), comparison]);
@@ -269,7 +269,7 @@ mod tests {
         let variable = Variable(1005410);
         let observed = IntegerTerm::from_machine(
             MachineIntegerType::Int32,
-            OldMachineTerm::Variable(variable),
+            OldMachineTerm::var(variable),
         )
         .unwrap();
         for operator in [
@@ -304,7 +304,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let native = OldMachineTerm::opaque_conversion(
             "c_float32_to_int32",
-            OldMachineTerm::Variable(Variable(1005399)),
+            OldMachineTerm::var(Variable(1005399)),
         );
         let root =
             crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
@@ -352,7 +352,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let native = OldMachineTerm::RangeFold {
             start: Box::new(OldMachineTerm::constant(0)),
-            end: Box::new(OldMachineTerm::Variable(Variable(1005390))),
+            end: Box::new(OldMachineTerm::var(Variable(1005390))),
             initial: Box::new(OldMachineTerm::constant(0)),
             accumulator: Variable(1005391),
             item: Variable(1005392),
@@ -406,7 +406,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let pointer = Address::new(
             AddressBase::Symbolic(Variable(1005300)),
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(1005301)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(1005301)), 4),
         );
         let memory = intern_memory(SymbolicMemory::new());
         let load = crate::kernel::eval::load_variable_for_cell(
@@ -418,14 +418,14 @@ mod tests {
             destination: MachineIntegerType::Int32,
             value: IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
                 MachineIntegerType::Int32,
-                OldMachineTerm::Variable(Variable(1005302)),
+                OldMachineTerm::var(Variable(1005302)),
             ))
             .into(),
         };
         let native = OldMachineTerm::Binary {
             format: MachineIntegerType::Int32,
             op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::Variable(load)),
+            left: Box::new(OldMachineTerm::var(load)),
             right: Box::new(OldMachineTerm::Binary {
                 format: MachineIntegerType::Int32,
                 op: MachineBinaryOp::Multiply,
@@ -447,7 +447,7 @@ mod tests {
         let wide = SharedMachineIntegerTerm::intern(
             MachineIntegerType::UInt64,
             OldMachineTerm::uint64_add(
-                OldMachineTerm::Variable(Variable(1005303)),
+                OldMachineTerm::var(Variable(1005303)),
                 OldMachineTerm::uint64_constant(7),
             ),
         );

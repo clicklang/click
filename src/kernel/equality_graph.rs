@@ -3714,7 +3714,7 @@ mod tests {
     }
 
     fn index(id: u64) -> OldMachineTerm {
-        OldMachineTerm::Variable(Variable(id))
+        OldMachineTerm::var(Variable(id))
     }
 
     // Retained zero-displacement spellings may share their base's class.
@@ -3723,7 +3723,7 @@ mod tests {
     fn additive_spelling_alignment_is_bounded_when_its_base_is_equal() {
         let mut graph = EqualityGraph::default();
         let base = Address::symbolic(Variable(999_101));
-        let index = OldMachineTerm::Variable(Variable(999_102));
+        let index = OldMachineTerm::var(Variable(999_102));
         let address = base.offset_by_elements(index, 4);
         assert!(graph.add_equality(&base, &address));
         let unrelated = Address::symbolic(Variable(999_103));

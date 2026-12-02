@@ -615,7 +615,7 @@ mod tests {
             4,
         );
         let replacements = [
-            OldMachineTerm::Variable(load),
+            OldMachineTerm::var(load),
             OldMachineTerm::read_named(
                 ProgramPoint::at(&memory),
                 Box::new(address),
@@ -702,7 +702,7 @@ mod tests {
         let from = Variable(991970);
         let address = Address::new(
             AddressBase::Symbolic(Variable(991971)),
-            AddressOffset::scaled_int32_node(OldMachineTerm::Variable(from), 4),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(from), 4),
         );
         let memory = intern_memory(SymbolicMemory::new());
         let read = OldMachineTerm::read_named(
@@ -730,7 +730,7 @@ mod tests {
                 (1u128 << bits) - 1
             };
             cases.extend([
-                (format, OldMachineTerm::Variable(from)),
+                (format, OldMachineTerm::var(from)),
                 (format, OldMachineTerm::literal_word(format, 0)),
                 (format, OldMachineTerm::literal_word(format, mask)),
             ]);
@@ -751,11 +751,11 @@ mod tests {
             ));
             for replacement in [
                 OldMachineTerm::constant(7),
-                OldMachineTerm::Variable(Variable(991972)),
+                OldMachineTerm::var(Variable(991972)),
             ] {
                 for source in [
-                    OldMachineTerm::Variable(from),
-                    OldMachineTerm::Variable(Variable(991973)),
+                    OldMachineTerm::var(from),
+                    OldMachineTerm::var(Variable(991973)),
                 ] {
                     let mut baseline = TermRewrite::for_bits_checked(&source, &replacement);
                     let expected = baseline.integer(&input);

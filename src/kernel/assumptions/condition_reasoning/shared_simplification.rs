@@ -260,7 +260,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let accumulator = Variable(1017103);
         let item = Variable(1017104);
-        let var = OldMachineTerm::Variable;
+        let var = OldMachineTerm::var;
         let facts = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::int32_equal(var(accumulator), OldMachineTerm::constant(2)),
@@ -316,8 +316,8 @@ mod tests {
     #[test]
     fn shared_checking_simplification_matches_native_rules_and_sources() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(1017101));
-        let y = OldMachineTerm::Variable(Variable(1017102));
+        let x = OldMachineTerm::var(Variable(1017101));
+        let y = OldMachineTerm::var(Variable(1017102));
         let narrow = OldMachineTerm::machine_integer_cast(
             T::Int8,
             T::Int32,

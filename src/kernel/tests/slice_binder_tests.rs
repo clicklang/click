@@ -23,7 +23,7 @@ fn named(variable: Variable) -> Pointer {
 }
 
 fn count_of(variable: Variable) -> OldMachineTerm {
-    OldMachineTerm::Variable(variable.element_count())
+    OldMachineTerm::var(variable.element_count())
 }
 
 /// `s.len() == 7 && s == t`: one fact about the binder's count alone and one
@@ -120,7 +120,7 @@ fn instantiating_a_slice_binder_takes_the_value_count() {
         Address::symbolic(Variable(966_022)),
         ProgramType::UInt8Pointer,
     )
-    .with_element_count(OldMachineTerm::Variable(Variable(966_023)));
+    .with_element_count(OldMachineTerm::var(Variable(966_023)));
     let instantiated =
         crate::kernel::substitute_pointer_value_in_proposition(body, *var, &value).unwrap();
     assert_eq!(instantiated, body_over(&value, other));

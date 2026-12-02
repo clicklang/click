@@ -173,7 +173,7 @@ mod tests {
                     bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
                         OldMachineTerm::Variable(Variable(bound)),
                     ))],
-                    body: OldMachineTerm::Variable(Variable(bound)),
+                    body: OldMachineTerm::var(Variable(bound)),
                     binding_names: Default::default(),
                 })
                 .collect(),
@@ -193,7 +193,7 @@ mod tests {
                 CompareRelation::LessThan,
                 [
                     &selected_match(100, 2),
-                    &OldMachineTerm::Variable(Variable(101)),
+                    &OldMachineTerm::var(Variable(101)),
                 ],
             );
             let root = crate::kernel::KernelTermImport::default().stored_condition(&source);
@@ -217,7 +217,7 @@ mod tests {
         let OldMachineTerm::AlgebraicMatch { arms, .. } = &mut different else {
             unreachable!()
         };
-        arms[1].body = OldMachineTerm::Variable(Variable(100));
+        arms[1].body = OldMachineTerm::var(Variable(100));
         assert_ne!(key(&left), key(&different));
 
         // A C binder must not capture an algebraic argument with the same ID.
@@ -249,7 +249,7 @@ mod tests {
         let OldMachineTerm::AlgebraicMatch { arms, .. } = &mut changed else {
             unreachable!()
         };
-        arms[1].body = OldMachineTerm::Variable(Variable(100));
+        arms[1].body = OldMachineTerm::var(Variable(100));
         for right in [selected_match(200, 2), changed] {
             let expected = key(&left).unwrap() == key(&right).unwrap();
             let a = KernelMatch::import_machine(

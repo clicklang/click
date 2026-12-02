@@ -253,7 +253,7 @@ mod tests {
         for pointer in [
             Address::symbolic(Variable(999101)),
             Address::null(),
-            Address::from_integer_address(OldMachineTerm::Variable(Variable(999102))),
+            Address::from_integer_address(OldMachineTerm::var(Variable(999102))),
             Address::new(
                 AddressBase::ExternalObject(Variable(999101)),
                 AddressOffset::constant(0),
@@ -265,7 +265,7 @@ mod tests {
             values.push(raw.clone().with_root_bounds());
             values.push(raw.clone().with_bounds(Some(SubobjectBounds::new(
                 Address::symbolic(Variable(999101)),
-                OldMachineTerm::Variable(Variable(999102)),
+                OldMachineTerm::var(Variable(999102)),
             ))));
             values.push(
                 raw.clone()
@@ -276,7 +276,7 @@ mod tests {
                     .with_address(raw.with_offset(AddressOffset::raw_add(
                         AddressOffset::constant(0),
                         AddressOffset::scaled_int32_node(
-                            OldMachineTerm::Variable(Variable(999102)),
+                            OldMachineTerm::var(Variable(999102)),
                             4,
                         ),
                     ))),
@@ -363,7 +363,7 @@ mod tests {
             (
                 pointer.clone(),
                 pointer.clone().with_address(Address::from_integer_address(
-                    OldMachineTerm::Variable(read),
+                    OldMachineTerm::var(read),
                 )),
             ),
         ] {

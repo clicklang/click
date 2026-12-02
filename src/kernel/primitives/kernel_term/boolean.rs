@@ -1040,7 +1040,7 @@ mod tests {
                         format,
                         relation,
                         [
-                            &OldMachineTerm::Variable(Variable(964_096)),
+                            &OldMachineTerm::var(Variable(964_096)),
                             &OldMachineTerm::machine_constant(
                                 MachineIntegerConstant::from_signed(format.format(), 1).unwrap(),
                             ),
@@ -1121,13 +1121,13 @@ mod tests {
         let accumulator = Variable(971_002);
         let fold = OldMachineTerm::RangeFold {
             start: Box::new(OldMachineTerm::constant(0)),
-            end: Box::new(OldMachineTerm::Variable(free)),
-            initial: Box::new(OldMachineTerm::Variable(accumulator)),
+            end: Box::new(OldMachineTerm::var(free)),
+            initial: Box::new(OldMachineTerm::var(accumulator)),
             accumulator,
             item: Variable(971_003),
             body: Box::new(OldMachineTerm::add(
-                OldMachineTerm::Variable(free),
-                OldMachineTerm::Variable(accumulator),
+                OldMachineTerm::var(free),
+                OldMachineTerm::var(accumulator),
             )),
         };
         let source = crate::kernel::StoredConditionTerm::boolean_if_raw(
@@ -1135,12 +1135,12 @@ mod tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                [&fold, &OldMachineTerm::Variable(Variable(971_004))],
+                [&fold, &OldMachineTerm::var(Variable(971_004))],
             ),
             crate::kernel::StoredConditionTerm::constant(false),
         );
         let root = source.kernel_operand();
-        let replacement = OldMachineTerm::Variable(accumulator);
+        let replacement = OldMachineTerm::var(accumulator);
         let expected =
             crate::kernel::reasoning::substitute_bitvector_variable(&fold, free, &replacement);
         let actual =
@@ -1250,7 +1250,7 @@ mod tests {
             MachineIntegerType::UInt32,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::Variable(Variable(964_090)),
+                &OldMachineTerm::var(Variable(964_090)),
                 &OldMachineTerm::constant(1),
             ],
         );
@@ -1382,7 +1382,7 @@ mod tests {
                 format,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::Variable(Variable(961_001)),
+                    &OldMachineTerm::var(Variable(961_001)),
                     &OldMachineTerm::constant(0),
                 ],
             )

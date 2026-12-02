@@ -508,12 +508,12 @@ mod tests {
         ];
         for width in [0, -8, 4] {
             values.push(AddressOffset::scaled_int32_node(
-                OldMachineTerm::Variable(Variable(994002)),
+                OldMachineTerm::var(Variable(994002)),
                 width,
             ));
             for unsigned in [false, true] {
                 values.push(AddressOffset::scaled_int64_node(
-                    OldMachineTerm::Variable(Variable(994003)),
+                    OldMachineTerm::var(Variable(994003)),
                     width,
                     unsigned,
                 ));
@@ -559,7 +559,7 @@ mod tests {
             MachineIntegerType::UInt64,
         ] {
             let value =
-                SharedMachineIntegerTerm::index(format, OldMachineTerm::Variable(Variable(994006)));
+                SharedMachineIntegerTerm::index(format, OldMachineTerm::var(Variable(994006)));
             let source = if format.format().bits() == 32 {
                 AddressOffset::int32_scaled(value.clone(), 4)
             } else {
@@ -601,7 +601,7 @@ mod tests {
         for id in [994103, 994104] {
             for width in [1, 4, -8] {
                 let index = |format| {
-                    SharedMachineIntegerTerm::index(format, OldMachineTerm::Variable(Variable(id)))
+                    SharedMachineIntegerTerm::index(format, OldMachineTerm::var(Variable(id)))
                 };
                 values.push(Reference::Int32Scaled {
                     value: index(MachineIntegerType::Int32),
@@ -794,7 +794,7 @@ mod tests {
             AddressOffset::scale_int32(OldMachineTerm::constant(u32::MAX), 8),
             AddressOffset::constant(-8)
         );
-        let index = OldMachineTerm::Variable(Variable(994109));
+        let index = OldMachineTerm::var(Variable(994109));
         assert_eq!(
             AddressOffset::scale_int32(index.clone(), 8),
             AddressOffset::scaled_int32_node(index, 8)
@@ -842,7 +842,7 @@ mod tests {
     fn offset_constructors_build_the_same_handle_in_both_views() {
         let _session = crate::kernel::VerificationSession::enter();
         let index = |format, id| {
-            SharedMachineIntegerTerm::index(format, OldMachineTerm::Variable(Variable(id)))
+            SharedMachineIntegerTerm::index(format, OldMachineTerm::var(Variable(id)))
         };
         let indices = [
             index(MachineIntegerType::Int32, 994201),
@@ -871,7 +871,7 @@ mod tests {
             values.push(written);
         }
         values.push(AddressOffset::scaled_int64_node(
-            OldMachineTerm::Variable(Variable(994204)),
+            OldMachineTerm::var(Variable(994204)),
             8,
             true,
         ));

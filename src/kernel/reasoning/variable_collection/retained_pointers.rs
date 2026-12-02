@@ -350,7 +350,7 @@ mod tests {
             Address::new(
                 AddressBase::Symbolic(Variable(1001001)),
                 AddressOffset::scaled_int64_node(
-                    OldMachineTerm::Variable(Variable(1001002)),
+                    OldMachineTerm::var(Variable(1001002)),
                     8,
                     true,
                 ),
@@ -440,7 +440,7 @@ mod tests {
         .with_bounds_owner(Some(Address::symbolic(Variable(1001012))))
         .with_bounds(Some(SubobjectBounds::new(
             Address::symbolic(Variable(1001013)),
-            OldMachineTerm::Variable(Variable(1001014)),
+            OldMachineTerm::var(Variable(1001014)),
         )));
         let shared = source.shared().clone();
         for mode in MODES {

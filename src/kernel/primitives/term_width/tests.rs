@@ -9,7 +9,7 @@ fn boxed(term: OldMachineTerm) -> Box<OldMachineTerm> {
 
 #[test]
 fn operator_families_imply_their_carrier() {
-    let x = OldMachineTerm::Variable(Variable(1));
+    let x = OldMachineTerm::var(Variable(1));
     assert_eq!(term_width(&x), Ok(None));
     assert_eq!(
         term_width(&binary_node!(
@@ -126,8 +126,8 @@ fn a_condition_reports_each_variable_at_the_width_it_is_used() {
         MachineIntegerType::UInt64,
         CompareRelation::LessThan,
         [
-            &boxed(OldMachineTerm::Variable(i)),
-            &OldMachineTerm::Variable(n),
+            &boxed(OldMachineTerm::var(i)),
+            &OldMachineTerm::var(n),
         ],
     );
     assert_eq!(
@@ -139,13 +139,13 @@ fn a_condition_reports_each_variable_at_the_width_it_is_used() {
         MachineIntegerType::Int32,
         CompareRelation::Equal,
         [
-            &OldMachineTerm::Variable(n),
+            &OldMachineTerm::var(n),
             &OldMachineTerm::legacy_cast(
                 MachineCastSpelling::UInt32From64,
                 boxed(OldMachineTerm::Binary {
                     format: MachineIntegerType::UInt64,
                     op: MachineBinaryOp::Add,
-                    left: boxed(OldMachineTerm::Variable(n)),
+                    left: boxed(OldMachineTerm::var(n)),
                     right: boxed(OldMachineTerm::uint64_constant(1)),
                 }),
             ),
@@ -166,7 +166,7 @@ fn a_condition_reports_each_variable_at_the_width_it_is_used() {
     should_panic(expected = "a variable used at another width")
 )]
 fn one_fact_context_keeps_a_variable_at_one_width() {
-    let n = OldMachineTerm::Variable(Variable(13));
+    let n = OldMachineTerm::var(Variable(13));
     let facts = PureFactContext::new().assume_condition_field(
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::UInt64,
@@ -191,7 +191,7 @@ fn one_fact_context_keeps_a_variable_at_one_width() {
 
 #[test]
 fn separate_fact_contexts_may_use_one_variable_number_at_different_widths() {
-    let n = OldMachineTerm::Variable(Variable(14));
+    let n = OldMachineTerm::var(Variable(14));
     let _wide = PureFactContext::new().assume_condition_field(
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::UInt64,
@@ -220,7 +220,7 @@ fn a_bool_constant_is_the_byte_zero_or_one() {
         ProgramValue::bool_constant(false),
         ProgramValue::bool_constant(true),
         // A symbolic `Bool` carrier is kept in range by rule C1.
-        ProgramValue::Bool(OldMachineTerm::Variable(Variable(15))),
+        ProgramValue::Bool(OldMachineTerm::var(Variable(15))),
     ] {
         assert_eq!(
             narrow_constant_out_of_range(&in_range),
@@ -265,7 +265,7 @@ fn order_chains_decide_alike_at_every_width() {
         ),
     ];
     for (base, (less, constant)) in widths.into_iter().enumerate() {
-        let v = |n: u64| OldMachineTerm::Variable(Variable(997_000 + 100 * base as u64 + n));
+        let v = |n: u64| OldMachineTerm::var(Variable(997_000 + 100 * base as u64 + n));
         let mut facts = PureFactContext::new();
         for i in 0..3 {
             facts = facts.assume_condition_field(less(v(i), v(i + 1)), true);
@@ -305,7 +305,7 @@ fn order_chains_decide_alike_at_every_width() {
 /// its operands.
 #[test]
 fn a_format_carrying_operator_at_a_format_without_such_nodes_is_refused() {
-    let x = boxed(OldMachineTerm::Variable(Variable(1)));
+    let x = boxed(OldMachineTerm::var(Variable(1)));
     // A narrow format has native sign-free operators (`narrow_tests`), but
     // no division; the 128-bit formats have no operators yet.
     for (format, op) in [

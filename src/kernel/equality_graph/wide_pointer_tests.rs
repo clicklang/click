@@ -4,7 +4,7 @@
 use super::*;
 
 pub(super) fn count(id: u64) -> OldMachineTerm {
-    OldMachineTerm::Variable(Variable(id))
+    OldMachineTerm::var(Variable(id))
 }
 pub(super) fn thin(id: u64) -> Pointer {
     Pointer::new(Address::symbolic(Variable(id)), ProgramType::UInt8Pointer)

@@ -1815,12 +1815,12 @@ mod monotone_forall_tests {
                 true,
             )
         };
-        let old_is_zero = equality(OldMachineTerm::Variable(outer), OldMachineTerm::constant(0));
+        let old_is_zero = equality(OldMachineTerm::var(outer), OldMachineTerm::constant(0));
         let old_equals_other = equality(
-            OldMachineTerm::Variable(outer),
-            OldMachineTerm::Variable(other),
+            OldMachineTerm::var(outer),
+            OldMachineTerm::var(other),
         );
-        let body = equality(OldMachineTerm::Variable(other), OldMachineTerm::constant(0));
+        let body = equality(OldMachineTerm::var(other), OldMachineTerm::constant(0));
         let goal = crate::kernel::quantifiers::test_forall(
             Default::default(),
             outer,
@@ -1998,7 +1998,7 @@ mod condition_premise_tests {
     }
 
     fn term(index: u64) -> OldMachineTerm {
-        OldMachineTerm::Variable(Variable(index))
+        OldMachineTerm::var(Variable(index))
     }
 
     fn order(left: u64, right: u64) -> crate::kernel::StoredConditionTerm {
@@ -2782,9 +2782,9 @@ mod atomic_reduction_tests {
     use super::*;
 
     fn selection(size: usize, middle: Variable) -> (PureFactContext, Proposition, u64) {
-        let left = OldMachineTerm::Variable(Variable(785_001));
-        let right = OldMachineTerm::Variable(Variable(785_002));
-        let middle = OldMachineTerm::Variable(middle);
+        let left = OldMachineTerm::var(Variable(785_001));
+        let right = OldMachineTerm::var(Variable(785_002));
+        let middle = OldMachineTerm::var(middle);
         let equal = |left, right| {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,

@@ -315,8 +315,8 @@ mod tests {
                 crate::kernel::KernelFloatType::Float32.written_binary(
                     operator,
                     [
-                        &OldMachineTerm::Variable(Variable(999990)),
-                        &OldMachineTerm::Variable(Variable(999991)),
+                        &OldMachineTerm::var(Variable(999990)),
+                        &OldMachineTerm::var(Variable(999991)),
                     ],
                 ),
             );
@@ -355,7 +355,7 @@ mod tests {
     #[test]
     fn conversion_index_fingerprints_preserve_integer_source_forms() {
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = OldMachineTerm::Variable(Variable(999986));
+        let variable = OldMachineTerm::var(Variable(999986));
         for (source, scoped) in [
             (variable.clone(), false),
             (
@@ -525,7 +525,7 @@ mod tests {
                         Box::new(pointer.clone()),
                         LoadKind::Float32,
                     ),
-                    &OldMachineTerm::Variable(Variable(999980)),
+                    &OldMachineTerm::var(Variable(999980)),
                 ],
             );
             let native = OldMachineTerm::opaque_conversion("c_float32_to_int32", source);

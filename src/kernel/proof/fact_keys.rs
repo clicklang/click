@@ -3498,7 +3498,7 @@ mod proposition_identity_tests {
                 memory: memory.clone(),
                 pointer: Address::new(
                     "local:defined-array".into(),
-                    AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(variable)), 1),
+                    AddressOffset::scale_int32(OldMachineTerm::var(Variable(variable)), 1),
                 ),
                 value_type: ProgramType::UInt8,
             },
@@ -3644,16 +3644,16 @@ mod proposition_identity_tests {
                 Sort::Bitvector32,
                 Proposition::And(
                     Box::new(equal(
-                        OldMachineTerm::Variable(Variable(1)),
-                        OldMachineTerm::Variable(Variable(2)),
+                        OldMachineTerm::var(Variable(1)),
+                        OldMachineTerm::var(Variable(2)),
                     )),
                     Box::new(Proposition::Or(
                         Box::new(equal(
-                            OldMachineTerm::Variable(Variable(2)),
-                            OldMachineTerm::Variable(Variable(1_000)),
+                            OldMachineTerm::var(Variable(2)),
+                            OldMachineTerm::var(Variable(1_000)),
                         )),
                         Box::new(Proposition::Not(Box::new(equal(
-                            OldMachineTerm::Variable(Variable(1)),
+                            OldMachineTerm::var(Variable(1)),
                             OldMachineTerm::constant(0),
                         )))),
                     )),
@@ -3668,16 +3668,16 @@ mod proposition_identity_tests {
                 Sort::Bitvector32,
                 Proposition::And(
                     Box::new(equal(
-                        OldMachineTerm::Variable(Variable(11)),
-                        OldMachineTerm::Variable(Variable(12)),
+                        OldMachineTerm::var(Variable(11)),
+                        OldMachineTerm::var(Variable(12)),
                     )),
                     Box::new(Proposition::Or(
                         Box::new(equal(
-                            OldMachineTerm::Variable(Variable(12)),
-                            OldMachineTerm::Variable(Variable(1_000)),
+                            OldMachineTerm::var(Variable(12)),
+                            OldMachineTerm::var(Variable(1_000)),
                         )),
                         Box::new(Proposition::Not(Box::new(equal(
-                            OldMachineTerm::Variable(Variable(11)),
+                            OldMachineTerm::var(Variable(11)),
                             OldMachineTerm::constant(0),
                         )))),
                     )),
@@ -3693,8 +3693,8 @@ mod proposition_identity_tests {
                 Variable(12),
                 Sort::Bitvector32,
                 equal(
-                    OldMachineTerm::Variable(Variable(11)),
-                    OldMachineTerm::Variable(Variable(1_001)),
+                    OldMachineTerm::var(Variable(11)),
+                    OldMachineTerm::var(Variable(1_001)),
                 ),
             ),
         );
@@ -3704,11 +3704,11 @@ mod proposition_identity_tests {
     #[test]
     fn alpha_identity_rejects_sort_quantifier_and_nonbinder_changes() {
         let body = equal(
-            OldMachineTerm::Variable(Variable(7)),
+            OldMachineTerm::var(Variable(7)),
             OldMachineTerm::constant(3),
         );
         let renamed = equal(
-            OldMachineTerm::Variable(Variable(8)),
+            OldMachineTerm::var(Variable(8)),
             OldMachineTerm::constant(3),
         );
         assert!(propositions_are_alpha_equal(
@@ -3764,7 +3764,7 @@ mod proposition_identity_tests {
                 outer,
                 Proposition::And(
                     Box::new(equal(
-                        OldMachineTerm::Variable(Variable(outer)),
+                        OldMachineTerm::var(Variable(outer)),
                         OldMachineTerm::constant(0),
                     )),
                     Box::new(Proposition::Or(
@@ -3774,17 +3774,17 @@ mod proposition_identity_tests {
                                 Variable(inner),
                                 Sort::Bitvector32,
                                 Proposition::Not(Box::new(equal(
-                                    OldMachineTerm::Variable(Variable(witness)),
+                                    OldMachineTerm::var(Variable(witness)),
                                     OldMachineTerm::constant(1),
                                 ))),
                             )),
                             Box::new(equal(
-                                OldMachineTerm::Variable(Variable(outer)),
+                                OldMachineTerm::var(Variable(outer)),
                                 OldMachineTerm::constant(2),
                             )),
                         )),
                         Box::new(Proposition::Not(Box::new(equal(
-                            OldMachineTerm::Variable(Variable(outer)),
+                            OldMachineTerm::var(Variable(outer)),
                             OldMachineTerm::constant(3),
                         )))),
                     )),
@@ -3859,7 +3859,7 @@ mod proposition_identity_tests {
                 OldMachineTerm::read_named(registered_point, registered_pointer, kind),
                 OldMachineTerm::constant(7),
             );
-            let named = equal(OldMachineTerm::Variable(load), OldMachineTerm::constant(7));
+            let named = equal(OldMachineTerm::var(load), OldMachineTerm::constant(7));
             (spelled, named)
         };
         let (spelled, named) = read_pair(&before.program_point());
@@ -4523,7 +4523,7 @@ mod integer_alpha_scaling_tests {
             OldMachineTerm::machine_integer_cast(
                 source,
                 destination,
-                OldMachineTerm::Variable(variable),
+                OldMachineTerm::var(variable),
             )
         };
         let key = |variable, source, destination| {
@@ -4668,7 +4668,7 @@ mod integer_alpha_scaling_tests {
             );
         }
         let endpoint =
-            SharedIntegerRangeEndpoint::intern(OldMachineTerm::Variable(Variable(997999)))
+            SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(Variable(997999)))
                 .with_shared_operand(root.with_machine_observation_type(MachineIntegerType::Int32))
                 .unwrap();
         assert!(!endpoint.machine_operand().has_boxed_operand());
@@ -4888,7 +4888,7 @@ mod memory_state_alpha_tests {
         ))
         .into();
         let registered_first: SharedIntegerTerm =
-            fold_with_body(OldMachineTerm::Variable(first_load)).into();
+            fold_with_body(OldMachineTerm::var(first_load)).into();
         let explicit_nested: SharedIntegerTerm = fold_with_body(OldMachineTerm::read_named(
             nested_point,
             Box::new(nested_registered_pointer),
@@ -4896,7 +4896,7 @@ mod memory_state_alpha_tests {
         ))
         .into();
         let registered_nested: SharedIntegerTerm =
-            fold_with_body(OldMachineTerm::Variable(nested_load)).into();
+            fold_with_body(OldMachineTerm::var(nested_load)).into();
 
         assert_eq!(
             integer_fold_alpha_key(&explicit_first),
@@ -5008,7 +5008,7 @@ mod memory_state_alpha_tests {
                 item,
                 IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
                     MachineIntegerType::Int32,
-                    OldMachineTerm::Variable(load),
+                    OldMachineTerm::var(load),
                 )),
             )
         };
@@ -5063,7 +5063,7 @@ mod memory_state_alpha_tests {
         let every_element_is_one = |base: Variable, binder: Variable| {
             let element = Address::new(
                 AddressBase::Symbolic(base),
-                AddressOffset::scale_int32(OldMachineTerm::Variable(binder), 4),
+                AddressOffset::scale_int32(OldMachineTerm::var(binder), 4),
             );
             let element_load = crate::kernel::load_variable_for_cell_with_origin(
                 &point,
@@ -5081,7 +5081,7 @@ mod memory_state_alpha_tests {
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
                         [
-                            &OldMachineTerm::Variable(element_load),
+                            &OldMachineTerm::var(element_load),
                             &OldMachineTerm::constant(1),
                         ],
                     ),
@@ -5109,15 +5109,15 @@ mod memory_state_alpha_tests {
         let make = |accumulator: Variable, item: Variable| {
             IntegerTerm::range_fold(
                 IntegerRangeFoldIndex::Int32 {
-                    start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::Variable(start)),
-                    end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::Variable(end)),
+                    start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(start)),
+                    end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(end)),
                 },
                 IntegerTerm::constant_i64(0),
                 accumulator,
                 item,
                 IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
                     MachineIntegerType::Int32,
-                    OldMachineTerm::Variable(payload),
+                    OldMachineTerm::var(payload),
                 )),
             )
         };
@@ -5280,7 +5280,7 @@ mod memory_state_alpha_tests {
             Variable(322_001),
             IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
                 MachineIntegerType::Int32,
-                OldMachineTerm::Variable(load),
+                OldMachineTerm::var(load),
             )),
         );
         let tactic = crate::instrumentation::TacticEvent {
@@ -5406,7 +5406,7 @@ fn count_alpha_keys_use_ordered_arguments_in_the_enclosing_binder_scope() {
     let _session = VerificationSession::enter();
     let key = |name: &str, outer: Variable, free: Variable, swap: bool| {
         let word = |variable| {
-            PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::Variable(variable)))
+            PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::var(variable)))
         };
         let mut arguments = vec![
             word(outer),
@@ -5475,16 +5475,16 @@ mod machine_quantifier_identity_tests {
                             format,
                             relation,
                             [
-                                &OldMachineTerm::Variable(Variable(981)),
-                                &OldMachineTerm::Variable(Variable(982)),
+                                &OldMachineTerm::var(Variable(981)),
+                                &OldMachineTerm::var(Variable(982)),
                             ],
                         );
                     let left =
-                        IntegerTerm::from_machine(format, OldMachineTerm::Variable(Variable(981)))
+                        IntegerTerm::from_machine(format, OldMachineTerm::var(Variable(981)))
                             .unwrap()
                             .into();
                     let right =
-                        IntegerTerm::from_machine(format, OldMachineTerm::Variable(Variable(982)))
+                        IntegerTerm::from_machine(format, OldMachineTerm::var(Variable(982)))
                             .unwrap()
                             .into();
                     let shared = operator.written(left, right);
@@ -5492,8 +5492,8 @@ mod machine_quantifier_identity_tests {
                         format,
                         relation,
                         [
-                            OldMachineTerm::Variable(Variable(981)),
-                            OldMachineTerm::Variable(Variable(982)),
+                            OldMachineTerm::var(Variable(981)),
+                            OldMachineTerm::var(Variable(982)),
                         ]
                         .each_ref()
                         .map(crate::kernel::MachineOperandView::Old),
@@ -5544,7 +5544,7 @@ mod machine_quantifier_identity_tests {
                             MachineIntegerType::Int64,
                             CompareRelation::Equal,
                             [
-                                &OldMachineTerm::Variable(Variable(variable)),
+                                &OldMachineTerm::var(Variable(variable)),
                                 &OldMachineTerm::int64_constant(bound),
                             ],
                         )
@@ -5553,7 +5553,7 @@ mod machine_quantifier_identity_tests {
                             MachineIntegerType::Int32,
                             CompareRelation::Equal,
                             [
-                                &OldMachineTerm::Variable(Variable(variable)),
+                                &OldMachineTerm::var(Variable(variable)),
                                 &OldMachineTerm::constant(bound as u32),
                             ],
                         )
@@ -5612,7 +5612,7 @@ mod float_condition_tests {
         for format in [MachineIntegerType::UInt32, MachineIntegerType::UInt64] {
             let negative_zero =
                 OldMachineTerm::narrow_constant(format, 1u128 << (format.format().bits() - 1));
-            let variable = OldMachineTerm::Variable(Variable(998654));
+            let variable = OldMachineTerm::var(Variable(998654));
             let compound = match format {
                 MachineIntegerType::UInt32 => {
                     crate::kernel::KernelFloatType::Float32.written_negate(&variable)
@@ -5784,7 +5784,7 @@ mod offset_condition_tests {
                     Box::new(AddressOffset::raw_add(
                         AddressOffset::constant(0),
                         AddressOffset::scaled_int64_node(
-                            OldMachineTerm::Variable(Variable(998600)),
+                            OldMachineTerm::var(Variable(998600)),
                             width,
                             unsigned,
                         ),
@@ -5821,7 +5821,7 @@ mod raw_pointer_condition_tests {
                 Box::new(Address::new(
                     block,
                     AddressOffset::scaled_int64_node(
-                        OldMachineTerm::Variable(Variable(998611)),
+                        OldMachineTerm::var(Variable(998611)),
                         8,
                         true,
                     ),
@@ -5884,7 +5884,7 @@ mod machine_condition_tests {
                     format,
                     relation,
                     [
-                        &OldMachineTerm::Variable(Variable(998632)),
+                        &OldMachineTerm::var(Variable(998632)),
                         &OldMachineTerm::narrow_constant(format, 1),
                     ],
                 );
@@ -5912,7 +5912,7 @@ mod machine_condition_tests {
                 crate::kernel::OverflowOperation::ShiftLeft,
             ] {
                 use crate::kernel::{MachineOperandView, StoredConditionTerm};
-                let words = [998630, 998631].map(|id| OldMachineTerm::Variable(Variable(id)));
+                let words = [998630, 998631].map(|id| OldMachineTerm::var(Variable(id)));
                 let stored = StoredConditionTerm::written_overflow(
                     format,
                     op,

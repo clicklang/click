@@ -340,7 +340,7 @@ mod construction_tests {
     fn domain_construction_retains_symbolic_truths_for_obligation_discharge() {
         let value = IntegerTerm::from_machine(
             MachineIntegerType::Int64,
-            OldMachineTerm::Variable(Variable(987000)),
+            OldMachineTerm::var(Variable(987000)),
         )
         .unwrap();
         // An already written symbolic bound stays a proposition. The domain
@@ -396,7 +396,7 @@ mod construction_tests {
             (Ty::Int32, Ty::UInt32, false),
         ] {
             let value =
-                IntegerTerm::from_machine(source, OldMachineTerm::Variable(Variable(987001)))
+                IntegerTerm::from_machine(source, OldMachineTerm::var(Variable(987001)))
                     .unwrap();
             let range = Proposition::arithmetic_result_range(destination, value);
             assert_eq!(range.literal_condition() == Some((true, true)), fits);
@@ -433,7 +433,7 @@ mod tests {
                 MachineBinaryOp::Multiply,
             ] {
                 for swapped in [false, true] {
-                    let other = OldMachineTerm::Variable(Variable(1_990_000));
+                    let other = OldMachineTerm::var(Variable(1_990_000));
                     let (left, right) = if swapped {
                         (
                             MachineOperandView::Old(&other),

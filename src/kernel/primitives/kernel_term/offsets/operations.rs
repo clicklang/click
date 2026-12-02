@@ -328,13 +328,13 @@ mod tests {
         for width in [0, -8, 4, 1 << 24, (1 << 24) + 1] {
             for bits in [
                 OldMachineTerm::constant(0),
-                OldMachineTerm::Variable(Variable(998002)),
+                OldMachineTerm::var(Variable(998002)),
             ] {
                 result.push(AddressOffset::scaled_int32_node(bits, width));
             }
             for unsigned in [false, true] {
                 result.push(AddressOffset::scaled_int64_node(
-                    OldMachineTerm::Variable(Variable(998003)),
+                    OldMachineTerm::var(Variable(998003)),
                     width,
                     unsigned,
                 ));
@@ -342,7 +342,7 @@ mod tests {
         }
         for n in [30, 31, 32, 33] {
             let mut offset =
-                AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(998002)), 4);
+                AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(998002)), 4);
             for _ in 0..n {
                 offset = AddressOffset::raw_add(offset, AddressOffset::constant(1));
             }
@@ -372,7 +372,7 @@ mod tests {
 
     #[test]
     fn offset_equality_refuses_residue_reduction_past_the_occurrence_limit() {
-        let index = OldMachineTerm::Variable(Variable(998004));
+        let index = OldMachineTerm::var(Variable(998004));
         let mut left = AddressOffset::scaled_int32_node(index, -4);
         let right = AddressOffset::constant(1);
         for _ in 0..31 {

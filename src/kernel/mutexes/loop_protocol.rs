@@ -231,7 +231,7 @@ mod tests {
         let address = mutex(0);
         let concrete = initialized(&address);
         let condition = StoredConditionTerm::signed_less_than(
-            OldMachineTerm::Variable(Variable(999)),
+            OldMachineTerm::var(Variable(999)),
             0u32.into(),
         );
         let head =

@@ -943,7 +943,7 @@ mod tests {
     #[test]
     fn exact_native_value_comparison_does_not_use_machine_storage_equivalence() {
         let _session = crate::kernel::VerificationSession::enter();
-        let argument = OldMachineTerm::Variable(Variable(998319));
+        let argument = OldMachineTerm::var(Variable(998319));
         let call = |argument| {
             ProgramValue::UInt32(OldMachineTerm::ClickFunctionApplication {
                 name: "payload_identity".into(),
@@ -987,7 +987,7 @@ mod tests {
         let term = OldMachineTerm::machine_binary(
             MachineIntegerType::UInt32,
             MachineBinaryOp::Multiply,
-            OldMachineTerm::Variable(Variable(998320)),
+            OldMachineTerm::var(Variable(998320)),
             OldMachineTerm::uint32_constant(3),
         );
         let native = ExecutionValue::from(ProgramValue::UInt32(term.clone()));

@@ -2087,7 +2087,7 @@ mod separated_range_frame_tests {
         PureFactContext,
         Vec<Proposition>,
     ) {
-        let word = |id| OldMachineTerm::Variable(Variable(id));
+        let word = |id| OldMachineTerm::var(Variable(id));
         let start = word(9_941_001);
         let loaded_start = word(9_941_002);
         let end = word(9_941_003);
@@ -2227,7 +2227,7 @@ mod unsigned_index_membership_tests {
     /// `base[k]` for an unsigned 64-bit `k`, one byte per element.
     fn byte_at(base: &Address, index: Variable) -> Address {
         base.with_offset(AddressOffset::scaled_int64_node(
-            OldMachineTerm::Variable(index),
+            OldMachineTerm::var(index),
             1,
             true,
         ))
@@ -2238,7 +2238,7 @@ mod unsigned_index_membership_tests {
             MachineIntegerType::UInt64,
             CompareRelation::LessThan,
             [
-                &OldMachineTerm::Variable(index),
+                &OldMachineTerm::var(index),
                 &OldMachineTerm::uint64_constant(end),
             ],
         )
@@ -2258,7 +2258,7 @@ mod unsigned_index_membership_tests {
         let (_, mut guards) = unsigned_index_in_range(&read, &range).unwrap();
         let upper = guards.next().unwrap();
         let root = upper.root().expect("unsigned range bound has a typed root");
-        let word = OldMachineTerm::Variable(k);
+        let word = OldMachineTerm::var(k);
         let end = OldMachineTerm::uint64_constant(4);
         let (format, relation, [left, right]) = upper.producer_view().comparison().unwrap();
         assert_eq!(
@@ -2286,7 +2286,7 @@ mod unsigned_index_membership_tests {
                 MachineIntegerType::UInt64,
                 CompareRelation::LessEqual,
                 [
-                    &OldMachineTerm::Variable(k),
+                    &OldMachineTerm::var(k),
                     &OldMachineTerm::uint64_constant(3),
                 ],
             ),
@@ -2307,7 +2307,7 @@ mod unsigned_index_membership_tests {
         let retained = PointerInRangeEvidence::UnsignedIndexed {
             index: SharedMachineIntegerTerm::index(
                 MachineIntegerType::UInt64,
-                OldMachineTerm::Variable(k),
+                OldMachineTerm::var(k),
             ),
             upper: below(k, 5).into(),
         };
@@ -2343,7 +2343,7 @@ mod unsigned_index_membership_tests {
         let range = bytes(&base, 4);
         let context = PureFactContext::new().assume_condition_field(below(k, 4), true);
         let signed = base.with_offset(AddressOffset::scaled_int64_node(
-            OldMachineTerm::Variable(k),
+            OldMachineTerm::var(k),
             1,
             false,
         ));
@@ -2351,7 +2351,7 @@ mod unsigned_index_membership_tests {
         // Four-byte elements of a one-byte range: the scale is not the
         // range's element width.
         let wide = base.with_offset(AddressOffset::scaled_int64_node(
-            OldMachineTerm::Variable(k),
+            OldMachineTerm::var(k),
             4,
             true,
         ));
@@ -2374,7 +2374,7 @@ mod empty_range_frame_tests {
     fn empty_frames_cover_every_access_width_but_not_nonempty_ranges() {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::symbolic(Variable(9_951_000));
-        let bound = OldMachineTerm::Variable(Variable(9_951_001));
+        let bound = OldMachineTerm::var(Variable(9_951_001));
         let context = PureFactContext::new();
         let ranges = [
             MemoryRange::new(base.clone(), bound.clone(), bound.clone()),

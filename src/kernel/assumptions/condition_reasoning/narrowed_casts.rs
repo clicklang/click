@@ -396,7 +396,7 @@ mod tests {
     #[test]
     fn byte_conversions_are_the_one_byte_one_name_terms() {
         let _session = crate::kernel::VerificationSession::enter();
-        let byte = OldMachineTerm::Variable(Variable(170_010));
+        let byte = OldMachineTerm::var(Variable(170_010));
         let signed = OldMachineTerm::machine_integer_cast(Ty::UInt8, Ty::Int8, byte.clone());
         assert_eq!(signed, OldMachineTerm::signed_byte(byte.clone()));
         assert_eq!(
@@ -408,7 +408,7 @@ mod tests {
     #[test]
     fn a_narrowed_cast_is_its_operand_only_when_the_context_proves_the_range() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(170_001));
+        let x = OldMachineTerm::var(Variable(170_001));
         // The narrowing's widening is its word.
         let byte = OldMachineTerm::machine_integer_cast(
             Ty::UInt8,
@@ -469,8 +469,8 @@ mod tests {
     #[test]
     fn an_equality_with_an_in_range_conversion_relates_its_operand() {
         let _session = crate::kernel::VerificationSession::enter();
-        let y = OldMachineTerm::Variable(Variable(170_020));
-        let result = OldMachineTerm::Variable(Variable(170_021));
+        let y = OldMachineTerm::var(Variable(170_020));
+        let result = OldMachineTerm::var(Variable(170_021));
         // The narrowing's widening is its word.
         let byte = OldMachineTerm::machine_integer_cast(
             Ty::UInt8,
@@ -539,7 +539,7 @@ mod tests {
     #[test]
     fn a_narrowed_cast_interval_moves_one_residue_class_or_covers_the_range() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(170_002));
+        let x = OldMachineTerm::var(Variable(170_002));
         let signed = OldMachineTerm::machine_integer_cast(Ty::Int32, Ty::Int8, x.clone());
         let within = |lower: i32, upper: i32| {
             PureFactContext::new()
@@ -570,7 +570,7 @@ mod tests {
     #[test]
     fn cited_bounds_reduce_a_narrowed_cast_and_missing_ones_do_not() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(170_003));
+        let x = OldMachineTerm::var(Variable(170_003));
         let short = OldMachineTerm::machine_integer_cast(
             Ty::Int16,
             Ty::Int32,

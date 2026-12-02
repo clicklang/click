@@ -1091,7 +1091,7 @@ mod tests {
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
                 [
-                    &OldMachineTerm::Variable(Variable(999983)),
+                    &OldMachineTerm::var(Variable(999983)),
                     &OldMachineTerm::constant(4),
                 ],
             ),
@@ -1119,7 +1119,7 @@ mod tests {
         ));
         cases.push((
             KernelTerm::variable(KernelType::Program(ProgramType::Bool), Variable(999983)),
-            A::Value(ProgramValue::Bool(OldMachineTerm::Variable(Variable(
+            A::Value(ProgramValue::Bool(OldMachineTerm::var(Variable(
                 999983,
             )))),
         ));
@@ -1171,7 +1171,7 @@ mod tests {
     #[test]
     fn retained_numeric_calls_keep_native_admission_without_argument_exports() {
         let _session = VerificationSession::enter();
-        let variable = OldMachineTerm::Variable(Variable(999984));
+        let variable = OldMachineTerm::var(Variable(999984));
         for argument in [
             A::Value(ProgramValue::Float32(variable.clone())),
             A::Value(ProgramValue::Float64(variable.clone())),
@@ -1202,7 +1202,7 @@ mod tests {
     #[test]
     fn retained_float_conversions_keep_native_certification_admission() {
         let _session = VerificationSession::enter();
-        let variable = OldMachineTerm::Variable(Variable(999985));
+        let variable = OldMachineTerm::var(Variable(999985));
         for source in [
             variable.clone(),
             OldMachineTerm::opaque_conversion("c_float64_to_float32", variable.clone()),
@@ -1443,7 +1443,7 @@ mod tests {
                 destination,
                 KernelTerm::retained_native_machine_operand(
                     source,
-                    &OldMachineTerm::Variable(crate::kernel::Variable(711)),
+                    &OldMachineTerm::var(crate::kernel::Variable(711)),
                 ),
             )
         };
@@ -1593,7 +1593,7 @@ mod float_call_tests {
     fn float_calls_keep_native_certification_admission_without_exports() {
         let _session = crate::kernel::VerificationSession::enter();
         for argument in [
-            A::Value(ProgramValue::Bool(OldMachineTerm::Variable(Variable(
+            A::Value(ProgramValue::Bool(OldMachineTerm::var(Variable(
                 1008213,
             )))),
             A::Value(ProgramValue::Bool(OldMachineTerm::literal_word(
@@ -1601,13 +1601,13 @@ mod float_call_tests {
                 1,
             ))),
             A::Value(ProgramValue::Bool(OldMachineTerm::uint32_constant(1))),
-            A::Value(ProgramValue::Float32(OldMachineTerm::Variable(Variable(
+            A::Value(ProgramValue::Float32(OldMachineTerm::var(Variable(
                 1008210,
             )))),
             A::Integer(crate::kernel::IntegerTerm::Variable(Variable(1008211)).into()),
             A::Value(ProgramValue::Float32(
                 crate::kernel::KernelFloatType::Float32
-                    .written_negate(&OldMachineTerm::Variable(Variable(1008212))),
+                    .written_negate(&OldMachineTerm::var(Variable(1008212))),
             )),
         ] {
             let native = OldMachineTerm::opaque_conversion(

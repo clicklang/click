@@ -1209,7 +1209,7 @@ fn candidate_conditional_composite_with_an_undecided_guard_still_needs_its_entry
     let (function, environment) = conditional_owner("candidate_guarded_symbolic_free");
     let symbolic = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(910_101)), 4),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(910_101)), 4),
     );
     let paths = execute_program_function_call_paths(
         &ExecutionState::new(),
@@ -1969,7 +1969,7 @@ fn candidate_keeps_separate_ranges_below_a_base_separate() {
 /// concrete, so the bounds comparison alone reports unproved separation.
 #[test]
 fn candidate_proves_adjacent_symbolic_ranges_separate() {
-    let count = OldMachineTerm::Variable(Variable(910));
+    let count = OldMachineTerm::var(Variable(910));
     let boundary = OldMachineTerm::add(count.clone(), OldMachineTerm::constant(u32::MAX));
     let viewed = symbolic_bounded_range(OldMachineTerm::constant(0), boundary.clone(), 4);
     let mutable = symbolic_bounded_range(boundary, count, 4);
@@ -1989,13 +1989,13 @@ fn candidate_proves_adjacent_symbolic_ranges_separate() {
 #[test]
 fn candidate_leaves_unrelated_symbolic_ranges_unproved() {
     let left = symbolic_bounded_range(
-        OldMachineTerm::Variable(Variable(911)),
-        OldMachineTerm::Variable(Variable(912)),
+        OldMachineTerm::var(Variable(911)),
+        OldMachineTerm::var(Variable(912)),
         4,
     );
     let right = symbolic_bounded_range(
-        OldMachineTerm::Variable(Variable(913)),
-        OldMachineTerm::Variable(Variable(914)),
+        OldMachineTerm::var(Variable(913)),
+        OldMachineTerm::var(Variable(914)),
         4,
     );
     assert_eq!(
@@ -2734,7 +2734,7 @@ fn nonnegative_quantity(quantity: Variable) -> PureFactContext {
             MachineIntegerType::Int32,
             CompareRelation::GreaterEqual,
             [
-                &OldMachineTerm::Variable(quantity),
+                &OldMachineTerm::var(quantity),
                 &OldMachineTerm::constant(0),
             ],
         ),

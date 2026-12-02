@@ -85,10 +85,10 @@ fn mixed_arithmetic_matches_native_terms_and_domains() {
                     budget.program_definedness = defined;
                     for case in 0..4 {
                         let term = |format: MachineIntegerType, id| match case {
-                            0 => OldMachineTerm::Variable(Variable(id)),
+                            0 => OldMachineTerm::var(Variable(id)),
                             1 => OldMachineTerm::opaque_conversion(
                                 "mixed_operand",
-                                OldMachineTerm::Variable(Variable(id)),
+                                OldMachineTerm::var(Variable(id)),
                             ),
                             2 => crate::kernel::machine_integer::range::constant_word(
                                 format,
@@ -173,7 +173,7 @@ fn mixed_arithmetic_evaluator_preserves_nested_results_and_refusals() {
         let leaf = |format, id| {
             Box::new(SpecExpression::value(native(
                 format,
-                OldMachineTerm::Variable(Variable(id)),
+                OldMachineTerm::var(Variable(id)),
             )))
         };
         let expression = SpecExpression::Add(
@@ -195,14 +195,14 @@ fn mixed_arithmetic_evaluator_preserves_nested_results_and_refusals() {
     }
     let mut execution = ExecutionBudget::new();
     let budget = SpecEvaluation::logical(&mut execution);
-    let left = SpecValue::Native(ProgramValue::Int32(OldMachineTerm::Variable(Variable(
+    let left = SpecValue::Native(ProgramValue::Int32(OldMachineTerm::var(Variable(
         995455,
     ))));
-    let right = SpecValue::Native(ProgramValue::UInt64(OldMachineTerm::Variable(Variable(
+    let right = SpecValue::Native(ProgramValue::UInt64(OldMachineTerm::var(Variable(
         995456,
     ))));
     assert!(apply_values(Some(MachineBinaryOp::ShiftLeft), &left, &right, &budget).is_some());
-    let wide = SpecValue::Native(ProgramValue::Int128(OldMachineTerm::Variable(Variable(
+    let wide = SpecValue::Native(ProgramValue::Int128(OldMachineTerm::var(Variable(
         995457,
     ))));
     assert!(apply_values(Some(MachineBinaryOp::Add), &wide, &right, &budget).is_none());

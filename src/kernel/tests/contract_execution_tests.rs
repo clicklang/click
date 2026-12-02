@@ -22,7 +22,7 @@ fn completed_candidate_forks_share_source_state_and_all_path_storage() {
                     .map(|index| {
                         ExecutionPureFact::new(Proposition::condition_is(
                             StoredConditionTerm::signed_less_than(
-                                OldMachineTerm::Variable(Variable(950_000 + index)),
+                                OldMachineTerm::var(Variable(950_000 + index)),
                                 OldMachineTerm::constant(0),
                             ),
                             true,
@@ -84,7 +84,7 @@ fn terminal_candidate_publications_retain_records_and_payloads() {
         );
         let proposition = Proposition::condition_is(
             StoredConditionTerm::int32_equal(
-                OldMachineTerm::Variable(Variable(970_000)),
+                OldMachineTerm::var(Variable(970_000)),
                 OldMachineTerm::constant(0),
             ),
             true,
@@ -151,7 +151,7 @@ fn extending_a_candidate_retains_payload_and_classifies_only_new_facts() {
     let state = ExecutionState::new();
     let public = ExecutionPureFact::certified(Proposition::condition_is(
         StoredConditionTerm::int32_equal(
-            OldMachineTerm::Variable(Variable(971_000)),
+            OldMachineTerm::var(Variable(971_000)),
             OldMachineTerm::constant(0),
         ),
         true,
@@ -190,7 +190,7 @@ fn extending_a_candidate_retains_payload_and_classifies_only_new_facts() {
     let source = &retained;
     let new_public = ExecutionPureFact::new(Proposition::condition_is(
         StoredConditionTerm::int32_equal(
-            OldMachineTerm::Variable(Variable(971_001)),
+            OldMachineTerm::var(Variable(971_001)),
             OldMachineTerm::constant(1),
         ),
         false,
@@ -882,8 +882,8 @@ fn symbolic_execution_stops_without_needed_overflow_fact() {
     let left = Variable(20);
     let right = Variable(21);
     let state = ExecutionState::new()
-        .with_local("left", int32(OldMachineTerm::Variable(left)))
-        .with_local("right", int32(OldMachineTerm::Variable(right)));
+        .with_local("left", int32(OldMachineTerm::var(left)))
+        .with_local("right", int32(OldMachineTerm::var(right)));
     let statement = program_return(crate::kernel::program_expression::add(
         crate::kernel::program_expression::variable("left"),
         crate::kernel::program_expression::variable("right"),
@@ -896,8 +896,8 @@ fn symbolic_execution_stops_without_needed_overflow_fact() {
 fn symbolic_execution_reports_branch_facts() {
     let a = Variable(24);
     let b = Variable(25);
-    let a_bits = OldMachineTerm::Variable(a);
-    let b_bits = OldMachineTerm::Variable(b);
+    let a_bits = OldMachineTerm::var(a);
+    let b_bits = OldMachineTerm::var(b);
     let condition = program_max_lt_condition(a_bits.clone(), b_bits.clone());
     let state = program_max_state(int32(a_bits), int32(b_bits));
     let execution = prove_symbolic_program_execution_paths(
@@ -958,8 +958,8 @@ fn symbolic_execution_reports_branch_facts() {
 fn symbolic_execution_reports_overflow_facts() {
     let left = Variable(26);
     let right = Variable(27);
-    let left_bits = OldMachineTerm::Variable(left);
-    let right_bits = OldMachineTerm::Variable(right);
+    let left_bits = OldMachineTerm::var(left);
+    let right_bits = OldMachineTerm::var(right);
     let state = ExecutionState::new()
         .with_local("left", int32(left_bits.clone()))
         .with_local("right", int32(right_bits.clone()));
@@ -1036,8 +1036,8 @@ fn symbolic_execution_reports_overflow_facts() {
 fn symbolic_execution_uses_no_overflow_fact() {
     let left = Variable(22);
     let right = Variable(23);
-    let left_bits = OldMachineTerm::Variable(left);
-    let right_bits = OldMachineTerm::Variable(right);
+    let left_bits = OldMachineTerm::var(left);
+    let right_bits = OldMachineTerm::var(right);
     let state = ExecutionState::new()
         .with_local("left", int32(left_bits.clone()))
         .with_local("right", int32(right_bits.clone()));
@@ -1077,8 +1077,8 @@ fn symbolic_execution_uses_no_overflow_fact() {
 fn symbolic_add_uses_exact_intervals_to_rule_out_overflow() {
     let left = Variable(24);
     let right = Variable(25);
-    let left_bits = OldMachineTerm::Variable(left);
-    let right_bits = OldMachineTerm::Variable(right);
+    let left_bits = OldMachineTerm::var(left);
+    let right_bits = OldMachineTerm::var(right);
     let state = ExecutionState::new()
         .with_local("left", int32(left_bits.clone()))
         .with_local("right", int32(right_bits.clone()));
@@ -1130,7 +1130,7 @@ fn symbolic_add_uses_exact_intervals_to_rule_out_overflow() {
 #[test]
 fn symbolic_increment_uses_int_max_bound_to_rule_out_overflow() {
     let x = Variable(65);
-    let x_bits = OldMachineTerm::Variable(x);
+    let x_bits = OldMachineTerm::var(x);
     let state = ExecutionState::new().with_local("x", int32(x_bits.clone()));
     let statement = program_return(crate::kernel::program_expression::add(
         crate::kernel::program_expression::variable("x"),
@@ -1168,8 +1168,8 @@ fn symbolic_increment_uses_int_max_bound_to_rule_out_overflow() {
 
 #[test]
 fn symbolic_increment_uses_any_strict_upper_bound_to_rule_out_overflow() {
-    let x_bits = OldMachineTerm::Variable(Variable(651));
-    let upper_bits = OldMachineTerm::Variable(Variable(652));
+    let x_bits = OldMachineTerm::var(Variable(651));
+    let upper_bits = OldMachineTerm::var(Variable(652));
     let assumption = StoredConditionTerm::signed_less_than(x_bits.clone(), upper_bits);
     let assumptions = PureFactContext::new().assume_condition_field(assumption, true);
 
@@ -1184,8 +1184,8 @@ fn symbolic_increment_uses_any_strict_upper_bound_to_rule_out_overflow() {
 
 #[test]
 fn signed_addition_uses_both_operand_intervals_to_rule_out_overflow() {
-    let left = OldMachineTerm::Variable(Variable(653));
-    let right = OldMachineTerm::Variable(Variable(654));
+    let left = OldMachineTerm::var(Variable(653));
+    let right = OldMachineTerm::var(Variable(654));
     let million = OldMachineTerm::constant(1_000_000);
     let assumptions = PureFactContext::new()
         .assume_condition_field(
@@ -1215,8 +1215,8 @@ fn signed_addition_uses_both_operand_intervals_to_rule_out_overflow() {
 
 #[test]
 fn signed_addition_uses_negative_operand_intervals_to_rule_out_overflow() {
-    let left = OldMachineTerm::Variable(Variable(655));
-    let right = OldMachineTerm::Variable(Variable(656));
+    let left = OldMachineTerm::var(Variable(655));
+    let right = OldMachineTerm::var(Variable(656));
     let negative_million = OldMachineTerm::constant((-1_000_000i32) as u32);
     let zero = OldMachineTerm::constant(0);
     let assumptions = PureFactContext::new()
@@ -1247,9 +1247,9 @@ fn signed_addition_uses_negative_operand_intervals_to_rule_out_overflow() {
 
 #[test]
 fn signed_addition_ranges_nested_additions_only_when_each_level_is_safe() {
-    let left = OldMachineTerm::Variable(Variable(657));
-    let middle = OldMachineTerm::Variable(Variable(658));
-    let right = OldMachineTerm::Variable(Variable(659));
+    let left = OldMachineTerm::var(Variable(657));
+    let middle = OldMachineTerm::var(Variable(658));
+    let right = OldMachineTerm::var(Variable(659));
     let upper = OldMachineTerm::constant(700_000_000);
     let mut assumptions = PureFactContext::new();
     for term in [&left, &middle, &right] {
@@ -1287,7 +1287,7 @@ fn signed_addition_ranges_nested_additions_only_when_each_level_is_safe() {
 fn signed_addition_matches_interval_facts_across_unchanged_states() {
     let cell = Address::new(
         "arg-memory".into(),
-        AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(660)), 4),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(660)), 4),
     );
     let before = SymbolicMemory::new();
     let after = before.clone().with_block("local:temporary", 4);
@@ -2409,7 +2409,7 @@ fn decision_memo_distinguishes_equal_shaped_fact_sets_by_content() {
     // entry, no matter how the objects are allocated or reused, and asking
     // one right after the other (in both orders) must not leak either
     // answer to the other.
-    let x = OldMachineTerm::Variable(Variable(1));
+    let x = OldMachineTerm::var(Variable(1));
     let below = StoredConditionTerm::signed_less_than(x.clone(), OldMachineTerm::constant(10));
     let assumes_true = PureFactContext::new().assume_condition_field(below.clone(), true);
     let assumes_false = PureFactContext::new().assume_condition_field(below.clone(), false);
@@ -2433,7 +2433,7 @@ fn decision_memo_distinguishes_equal_shaped_fact_sets_by_content() {
 #[test]
 fn assumptions_clones_share_facts_and_cache_keys_are_content_stable() {
     let condition = StoredConditionTerm::signed_less_than(
-        OldMachineTerm::Variable(Variable(9)),
+        OldMachineTerm::var(Variable(9)),
         OldMachineTerm::constant(10),
     );
     let first = PureFactContext::new().assume_condition_field(condition.clone(), true);
@@ -2772,7 +2772,7 @@ fn completion_accepts_a_case_arm_recorded_after_the_return() {
     let root = crate::kernel::proof::PureFactStore::default();
     let then_fact = Proposition::condition_is(
         StoredConditionTerm::int32_equal(
-            OldMachineTerm::Variable(Variable(1_000_050)),
+            OldMachineTerm::var(Variable(1_000_050)),
             OldMachineTerm::constant(5),
         ),
         true,
@@ -3504,8 +3504,8 @@ fn a_completed_proof_object_yields_its_checked_execution() {
 #[test]
 fn completion_key_folds_trivial_conditions_the_proof_lowering_folds() {
     use crate::kernel::api::completion_key;
-    let x = OldMachineTerm::Variable(Variable(1));
-    let y = OldMachineTerm::Variable(Variable(2));
+    let x = OldMachineTerm::var(Variable(1));
+    let y = OldMachineTerm::var(Variable(2));
     let truth = |value: bool| {
         Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(value), true)
     };
@@ -3654,7 +3654,7 @@ fn call_requirement_obligations_carry_their_lowering_record() {
         });
     let state = ExecutionState::new()
         .with_population_creation_tracking()
-        .with_local("n", int32(OldMachineTerm::Variable(Variable(31_000))));
+        .with_local("n", int32(OldMachineTerm::var(Variable(31_000))));
     let execution = prove_symbolic_program_execution_paths_with_environment(
         state,
         program_call_then_assign(
@@ -3688,7 +3688,7 @@ fn call_requirement_obligations_carry_their_lowering_record() {
     let domain = Proposition::signed_arithmetic_domain(
         MachineIntegerType::Int32,
         MachineBinaryOp::Add,
-        &OldMachineTerm::Variable(Variable(31_000)),
+        &OldMachineTerm::var(Variable(31_000)),
         &OldMachineTerm::constant(1),
     );
     assert!(
@@ -3747,7 +3747,7 @@ fn opaque_rule_environment(function: ProgramFunction) -> ExecutionEnvironment {
 fn symbolic_caller_state() -> ExecutionState {
     ExecutionState::new()
         .with_population_creation_tracking()
-        .with_local("n", int32(OldMachineTerm::Variable(Variable(31_000))))
+        .with_local("n", int32(OldMachineTerm::var(Variable(31_000))))
 }
 
 /// The entry `drain` is anchored at: its parameter bound to the same symbolic
@@ -4402,7 +4402,7 @@ fn certification_generalization_cannot_borrow_a_preexisting_witness_id() {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::Variable(would_be_witness),
+                &OldMachineTerm::var(would_be_witness),
                 &OldMachineTerm::constant(0),
             ],
         ),
@@ -4417,7 +4417,7 @@ fn certification_generalization_cannot_borrow_a_preexisting_witness_id() {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::Variable(binder),
+                    &OldMachineTerm::var(binder),
                     &OldMachineTerm::constant(0),
                 ],
             ),
@@ -4460,7 +4460,7 @@ fn conditional_path_universal(
             Sort::ProgramInt32,
             Proposition::condition_is(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(binder + 1)),
+                    OldMachineTerm::var(Variable(binder + 1)),
                     0.into(),
                 ),
                 true,

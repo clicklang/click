@@ -222,7 +222,7 @@ mod tests {
         Address::new(
             AddressBase::Heap(7),
             AddressOffset::scale_int32(
-                super::super::OldMachineTerm::Variable(super::super::Variable(variable)),
+                super::super::OldMachineTerm::var(super::super::Variable(variable)),
                 4,
             ),
         )

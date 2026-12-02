@@ -830,7 +830,7 @@ mod handle_tests {
     fn forwarded_handle_resolution_uses_equality_and_preserves_forks() {
         use super::super::Variable;
         let _session = super::super::VerificationSession::enter();
-        let alias = OldMachineTerm::Variable(Variable(1008891));
+        let alias = OldMachineTerm::var(Variable(1008891));
         let value = ProgramValue::UInt64(alias.clone());
         let equality = |handle| {
             Proposition::condition_is(
@@ -880,7 +880,7 @@ mod handle_tests {
         let substituted = super::super::reasoning::substitute_bitvector_variable_in_program_value(
             &value,
             super::super::Variable(42),
-            &super::super::OldMachineTerm::Variable(super::super::Variable(43)),
+            &super::super::OldMachineTerm::var(super::super::Variable(43)),
         );
         assert_eq!(substituted, value);
         assert_eq!(ThreadHandle::from_program_value(&substituted), Some(handle));

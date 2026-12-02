@@ -516,7 +516,7 @@ mod tests {
             let pointer = Address::new(block.into(), AddressOffset::constant(0));
             let raw = OldMachineTerm::read_named(point.clone(), pointer, LoadKind::Int32);
             let (variable, _) = crate::kernel::eval::load_variable_for_term(&raw).unwrap();
-            (OldMachineTerm::Variable(variable), raw)
+            (OldMachineTerm::var(variable), raw)
         };
         let (left_name, left_raw) = read("held-read-left");
         let (right_name, right_raw) = read("held-read-right");

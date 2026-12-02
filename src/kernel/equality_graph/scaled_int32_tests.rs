@@ -1,7 +1,7 @@
 use super::*;
 
 fn scalar(id: u64) -> OldMachineTerm {
-    OldMachineTerm::Variable(Variable(id))
+    OldMachineTerm::var(Variable(id))
 }
 fn offset(id: u64) -> AddressOffset {
     AddressOffset::variable(Variable(id))
@@ -228,7 +228,7 @@ fn affine_form_is_the_same_for_old_offsets_and_their_handles() {
     let mut values = vec![constant(-8), constant(0), constant(12), variable(994201)];
     for width in [1, 4, -8] {
         values.push(AddressOffset::scaled_int32_node(
-            OldMachineTerm::Variable(Variable(994202)),
+            OldMachineTerm::var(Variable(994202)),
             width,
         ));
         values.push(AddressOffset::scaled_int32_node(
@@ -237,7 +237,7 @@ fn affine_form_is_the_same_for_old_offsets_and_their_handles() {
         ));
         for unsigned in [false, true] {
             values.push(AddressOffset::scaled_int64_node(
-                OldMachineTerm::Variable(Variable(994203)),
+                OldMachineTerm::var(Variable(994203)),
                 width,
                 unsigned,
             ));

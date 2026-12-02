@@ -564,7 +564,7 @@ mod tests {
             LoadKind::UInt32,
         );
         let (name, descriptor) = crate::kernel::eval::load_variable_for_term(&raw).unwrap();
-        let named = OldMachineTerm::Variable(name);
+        let named = OldMachineTerm::var(name);
         let arithmetic = KernelTermImport::default()
             .machine_arithmetic(format, &named)
             .unwrap();
@@ -720,11 +720,11 @@ mod tests {
                 kind,
             );
             let (name, descriptor) = crate::kernel::eval::load_variable_for_term(&read).unwrap();
-            let written = SharedMachineIntegerTerm::intern(format, OldMachineTerm::Variable(name));
+            let written = SharedMachineIntegerTerm::intern(format, OldMachineTerm::var(name));
             assert!(matches!(written.value(), OldMachineTerm::Variable(_)));
             let mut facts = crate::kernel::ExecutionFacts::new();
             let index = crate::kernel::canonicalized_offset_index_term(
-                OldMachineTerm::Variable(name),
+                OldMachineTerm::var(name),
                 &mut facts,
             );
             assert_eq!(index, descriptor);

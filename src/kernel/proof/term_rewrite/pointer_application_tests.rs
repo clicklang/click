@@ -57,7 +57,7 @@ fn rewriting_an_exact_scalar_index_keeps_its_named_point() {
         expected
     );
 
-    let variable = OldMachineTerm::Variable(Variable(1008325));
+    let variable = OldMachineTerm::var(Variable(1008325));
     let replacement = OldMachineTerm::constant(4);
     let indexed = pointer.with_offset(AddressOffset::int32_scaled(
         SharedMachineIntegerTerm::index(MachineIntegerType::Int32, variable.clone()),
@@ -450,7 +450,7 @@ fn full_program_argument_pointer_rewrite_reaches_a_displaced_copy() {
         Pointer::new(
             Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(id)), 1),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 1),
             ),
             ProgramType::UInt8Pointer,
         )
@@ -543,7 +543,7 @@ fn displaced_program_argument_rewrite_inherits_known_replacement_bounds() {
         Pointer::new(
             Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(id)), 1),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 1),
             ),
             ProgramType::UInt8Pointer,
         )
@@ -633,7 +633,7 @@ fn displaced_copy_keeps_a_domain_not_named_by_the_full_equality() {
 
 #[test]
 fn rewriting_integer_address_zero_keeps_canonical_null_and_displacement() {
-    let word = OldMachineTerm::Variable(Variable(911));
+    let word = OldMachineTerm::var(Variable(911));
     let bits =
         OldMachineTerm::uint64_bitwise_and(word.clone(), OldMachineTerm::uint64_constant(!3));
     for value in [0, 1, 2, 3, 4, 5, u64::MAX] {
@@ -669,7 +669,7 @@ fn exact_displacement_replacement_keeps_the_retained_offset() {
     let _session = VerificationSession::enter();
     let index = SharedMachineIntegerTerm::index(
         MachineIntegerType::UInt64,
-        OldMachineTerm::Variable(Variable(1008337)),
+        OldMachineTerm::var(Variable(1008337)),
     );
     let from = AddressOffset::int64_scaled(index, 8, true);
     let to = AddressOffset::raw_add(from.clone(), AddressOffset::constant(16));

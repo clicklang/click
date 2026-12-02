@@ -4,7 +4,7 @@ use super::*;
 /// resolves every bound occurrence to the binder's variable; the kernel
 /// never binds a quantifier by its source spelling.
 fn bound(variable: Variable) -> SpecExpression {
-    SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(variable)))
+    SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(variable)))
 }
 
 fn positive(expression: SpecExpression) -> SpecProposition {
@@ -161,7 +161,7 @@ fn a_definedness_guard_under_an_existential_stays_under_its_binder() {
     let overflows = Proposition::signed_arithmetic_domain(
         crate::kernel::MachineIntegerType::Int32,
         crate::kernel::MachineBinaryOp::Add,
-        &OldMachineTerm::Variable(**var),
+        &OldMachineTerm::var(**var),
         &OldMachineTerm::constant(1),
     );
     // A guard restricts an existential's witness, so it is a conjunct of

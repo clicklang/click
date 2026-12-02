@@ -425,7 +425,7 @@ fn negated_loop_guard_keeps_its_written_equality_and_ledger_root() {
     let entry = entry().with_local("flag", int32(1));
     let head = entry
         .clone()
-        .with_local("flag", int32(OldMachineTerm::Variable(Variable(10998250))));
+        .with_local("flag", int32(OldMachineTerm::var(Variable(10998250))));
     let (state, mutex, _) = prepare_direct_loop_guard(
         &entry,
         &head,

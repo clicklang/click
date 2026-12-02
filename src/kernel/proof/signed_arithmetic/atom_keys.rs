@@ -420,7 +420,7 @@ mod tests {
     #[test]
     fn shared_atom_keys_preserve_native_cast_width_and_opaque_rules() {
         let _session = VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(1006400));
+        let x = OldMachineTerm::var(Variable(1006400));
         let cast = |source, destination, value| OldMachineTerm::Cast {
             spelling: MachineCastSpelling::Generic,
             from: source,
@@ -511,8 +511,8 @@ mod tests {
     #[test]
     fn native_pure_application_keys_retain_argument_order() {
         let _session = VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(1006400));
-        let y = OldMachineTerm::Variable(Variable(1006401));
+        let x = OldMachineTerm::var(Variable(1006400));
+        let y = OldMachineTerm::var(Variable(1006401));
         let call = |arguments| OldMachineTerm::PureFunctionApplication {
             name: "f".into(),
             arguments,

@@ -3034,7 +3034,7 @@ mod tests {
         use MachineBinaryOp as O;
         use MachineIntegerType as Ty;
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = |id| OldMachineTerm::Variable(Variable(id));
+        let variable = |id| OldMachineTerm::var(Variable(id));
         let binary = |format, op, left, right| OldMachineTerm::Binary {
             format,
             op,
@@ -3130,7 +3130,7 @@ mod tests {
         let value = OldMachineTerm::Binary {
             format: MachineIntegerType::Int64,
             op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::Variable(Variable(953000))),
+            left: Box::new(OldMachineTerm::var(Variable(953000))),
             right: Box::new(OldMachineTerm::int64_constant(1)),
         };
         let mut costs = Vec::new();
@@ -3413,8 +3413,8 @@ mod tests {
         let start = Variable(31_102);
         let end = Variable(31_103);
         let index = IntegerRangeFoldIndex::Int32 {
-            start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::Variable(start)),
-            end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::Variable(end)),
+            start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(start)),
+            end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(end)),
         };
         let initial = IntegerTerm::constant_i64(0);
         let body = IntegerTerm::var(accumulator);
@@ -3680,7 +3680,7 @@ mod tests {
                 IntegerTerm::var(accumulator),
                 IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
                     MachineIntegerType::Int32,
-                    OldMachineTerm::Variable(item),
+                    OldMachineTerm::var(item),
                 )),
             );
             let theorem = crate::kernel::prove_integer_range_fold_append(
@@ -3802,7 +3802,7 @@ mod tests {
 
     #[test]
     fn typed_machine_observations_are_canonical_but_signedness_is_distinct() {
-        let value = OldMachineTerm::Variable(Variable(77));
+        let value = OldMachineTerm::var(Variable(77));
         let signed = SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, value.clone());
         let signed_again =
             SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, value.clone());
@@ -4063,8 +4063,8 @@ mod explicit_input_after_lookup_tests {
         let native = OldMachineTerm::Binary {
             format: ty,
             op: MachineBinaryOp::Multiply,
-            left: Box::new(OldMachineTerm::Variable(Variable(993273))),
-            right: Box::new(OldMachineTerm::Variable(Variable(993274))),
+            left: Box::new(OldMachineTerm::var(Variable(993273))),
+            right: Box::new(OldMachineTerm::var(Variable(993274))),
         };
         let observation = SharedMachineIntegerTerm::index(ty, native.clone());
         let structural = observation.structural_value();
@@ -4082,8 +4082,8 @@ mod explicit_input_after_lookup_tests {
         let native = OldMachineTerm::Binary {
             format: ty,
             op: MachineBinaryOp::Multiply,
-            left: Box::new(OldMachineTerm::Variable(Variable(993271))),
-            right: Box::new(OldMachineTerm::Variable(Variable(993272))),
+            left: Box::new(OldMachineTerm::var(Variable(993271))),
+            right: Box::new(OldMachineTerm::var(Variable(993272))),
         };
         let root = KernelTermImport::default()
             .machine_arithmetic(ty, &native)

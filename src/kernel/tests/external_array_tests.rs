@@ -4,7 +4,7 @@ use super::*;
 fn external(id: u64) -> Address {
     Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(id)), 4),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
     )
 }
 fn copy(memory: SymbolicMemory, target: &Address, source: &Address, count: u32) -> SymbolicMemory {

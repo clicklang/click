@@ -275,7 +275,7 @@ mod tests {
             AddressOffset::raw_add(
                 AddressOffset::raw_add(
                     AddressOffset::scaled_int32_node(
-                        OldMachineTerm::Variable(Variable(1007020)),
+                        OldMachineTerm::var(Variable(1007020)),
                         4,
                     ),
                     AddressOffset::constant(2),
@@ -286,7 +286,7 @@ mod tests {
             AddressOffset::int64_scaled(
                 SharedMachineIntegerTerm::index(
                     MachineIntegerType::UInt64,
-                    OldMachineTerm::Variable(Variable(1007021)),
+                    OldMachineTerm::var(Variable(1007021)),
                 ),
                 8,
                 true,

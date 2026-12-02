@@ -52,7 +52,7 @@ fn identity_casts_preserve_exact_shared_roots_at_every_integer_width() {
     let _session = VerificationSession::enter();
     for format in FORMATS {
         let root = KernelTermImport::default()
-            .machine(format, &OldMachineTerm::Variable(Variable(995410)));
+            .machine(format, &OldMachineTerm::var(Variable(995410)));
         for count in [1, 3] {
             let exports = KernelTermExport::machine_export_count();
             let (path, _) = cast_chain(&root, format.program_type(), count);

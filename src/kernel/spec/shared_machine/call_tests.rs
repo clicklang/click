@@ -341,7 +341,7 @@ fn produced_paths(expression: &SpecExpression, legacy: bool) -> Vec<SpecExpressi
 #[test]
 fn actual_call_producers_keep_all_integer_types_and_nested_arguments() {
     let _session = VerificationSession::enter();
-    let input = SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(Variable(
+    let input = SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(Variable(
         995830,
     ))));
     for format in FORMATS
@@ -516,7 +516,7 @@ fn actual_call_comparisons_preserve_native_fact_forms() {
         let actual = produced_paths(&expression, false).pop().unwrap().value;
         let expected = produced_paths(&expression, true).pop().unwrap().value;
         let other =
-            SpecValue::Native(format.value_from_term(OldMachineTerm::Variable(Variable(995832))));
+            SpecValue::Native(format.value_from_term(OldMachineTerm::var(Variable(995832))));
         for op in [
             ComparisonOperator::Equal,
             ComparisonOperator::NotEqual,
@@ -820,7 +820,7 @@ fn boolean_composition_producers_preserve_casts_and_comparison_rules() {
     }
     for right in [
         right,
-        SpecValue::Native(ProgramValue::Bool(OldMachineTerm::Variable(Variable(
+        SpecValue::Native(ProgramValue::Bool(OldMachineTerm::var(Variable(
             999443,
         )))),
         SpecValue::Native(ProgramValue::Bool(OldMachineTerm::bool_literal_word(

@@ -4,7 +4,7 @@ use super::*;
 use crate::kernel::{CarrierWidth as W, MachineBinaryOp as Op, MachineIntegerType as Ty};
 
 fn var(id: u64) -> OldMachineTerm {
-    OldMachineTerm::Variable(Variable(id))
+    OldMachineTerm::var(Variable(id))
 }
 
 fn constant(format: Ty, bits: u128) -> OldMachineTerm {

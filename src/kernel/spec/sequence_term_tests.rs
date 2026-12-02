@@ -115,7 +115,7 @@ fn evaluated_sequence_keeps_the_existing_program_producer() {
 fn sequence_native_identity_order_hash_and_debug_are_unchanged() {
     use std::hash::{Hash, Hasher};
     let _session = VerificationSession::enter();
-    let word = OldMachineTerm::Variable(Variable(10993402));
+    let word = OldMachineTerm::var(Variable(10993402));
     let call = |argument| {
         ProgramValue::UInt32(OldMachineTerm::ClickFunctionApplication {
             name: "sequence_input".into(),

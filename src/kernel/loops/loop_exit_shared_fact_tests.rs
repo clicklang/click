@@ -8,7 +8,7 @@ fn fact(variable: u64, value: i64) -> Proposition {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::Variable(Variable(variable)),
+                &OldMachineTerm::var(Variable(variable)),
                 &OldMachineTerm::constant(value as _),
             ],
         ),
@@ -36,7 +36,7 @@ fn kept(exits: &[LoopExitFacts]) -> Vec<Proposition> {
 
 #[test]
 fn merged_exit_equations_are_private_to_otherwise() {
-    let fresh = ProgramValue::Int32(OldMachineTerm::Variable(Variable(100)));
+    let fresh = ProgramValue::Int32(OldMachineTerm::var(Variable(100)));
     let make = |value: u32, guard: i64| {
         let mut restatement = LoopExitRestatement::default();
         restatement.pin(

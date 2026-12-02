@@ -295,7 +295,7 @@ mod tests {
     use crate::kernel::Variable;
 
     fn var(id: u64) -> OldMachineTerm {
-        OldMachineTerm::Variable(Variable(id))
+        OldMachineTerm::var(Variable(id))
     }
 
     fn sigma(source: Ty, value: OldMachineTerm) -> OldMachineTerm {

@@ -284,7 +284,7 @@ mod tests {
         let second = bound(product(xy.clone(), variable(994702)), 8);
         let third = bound(product(xy.clone(), xy), 9);
         let native = StoredConditionTerm::signed_less_equal(
-            OldMachineTerm::Variable(Variable(994700)),
+            OldMachineTerm::var(Variable(994700)),
             OldMachineTerm::constant(10),
         );
         let parent = PureFactContext::new().assume_condition_field(first.clone(), true);
@@ -356,7 +356,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = Variable(994799);
         let condition = StoredConditionTerm::signed_less_equal(
-            OldMachineTerm::Variable(variable),
+            OldMachineTerm::var(variable),
             OldMachineTerm::constant(10),
         );
         for stored in [
@@ -365,7 +365,7 @@ mod tests {
                 MachineIntegerType::Int32,
                 CompareRelation::LessEqual,
                 [
-                    &OldMachineTerm::Variable(variable),
+                    &OldMachineTerm::var(variable),
                     &OldMachineTerm::constant(10),
                 ],
             ),
@@ -399,8 +399,8 @@ mod tests {
             4,
         );
         let condition = StoredConditionTerm::int32_equal(
-            OldMachineTerm::Variable(load),
-            OldMachineTerm::Variable(Variable(994811)),
+            OldMachineTerm::var(load),
+            OldMachineTerm::var(Variable(994811)),
         );
         for stored in [
             condition.clone(),
@@ -408,8 +408,8 @@ mod tests {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::Variable(load),
-                    &OldMachineTerm::Variable(Variable(994811)),
+                    &OldMachineTerm::var(load),
+                    &OldMachineTerm::var(Variable(994811)),
                 ],
             ),
         ] {

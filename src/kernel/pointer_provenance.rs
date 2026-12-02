@@ -136,8 +136,8 @@ mod tests {
     }
     #[test]
     fn only_true_full_pointer_equalities_supply_numeric_index_equalities() {
-        let a = OldMachineTerm::Variable(Variable(809_998));
-        let b = OldMachineTerm::Variable(Variable(809_999));
+        let a = OldMachineTerm::var(Variable(809_998));
+        let b = OldMachineTerm::var(Variable(809_999));
         let pointer = |index| {
             Pointer::new(
                 Address::new(
@@ -349,7 +349,7 @@ mod tests {
     fn pointer_value_equality_combines_with_a_scalar_offset_equality() {
         let a = value(830_001);
         let b = value(830_002);
-        let offset = OldMachineTerm::Variable(Variable(830_003));
+        let offset = OldMachineTerm::var(Variable(830_003));
         let facts = [
             equality(&a, &b),
             Proposition::condition_is(

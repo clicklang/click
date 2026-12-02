@@ -1011,7 +1011,7 @@ fn comparison_binary_uncached(
 #[cfg(test)]
 fn comparison_read_fixture(value: OldMachineTerm) -> (Variable, Variable) {
     let ty = MachineIntegerType::Int32;
-    let index = OldMachineTerm::Variable(Variable(992201));
+    let index = OldMachineTerm::var(Variable(992201));
     let pointer = |value| {
         Address::new(
             AddressBase::Concrete("opaque-comparison".into()),
@@ -1096,7 +1096,7 @@ mod tests {
     #[test]
     fn retained_float_to_integer_rewrite_matches_native_normalization_and_refusal() {
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = OldMachineTerm::Variable(Variable(999976));
+        let variable = OldMachineTerm::var(Variable(999976));
         for source in [ProgramType::Float32, ProgramType::Float64] {
             let replacements = if source == ProgramType::Float32 {
                 vec![
@@ -1150,8 +1150,8 @@ mod tests {
             let n = OldMachineTerm::Binary {
                 format,
                 op: MachineBinaryOp::Add,
-                left: OldMachineTerm::Variable(Variable(985001)).into(),
-                right: OldMachineTerm::Variable(Variable(985002)).into(),
+                left: OldMachineTerm::var(Variable(985001)).into(),
+                right: OldMachineTerm::var(Variable(985002)).into(),
             };
             let constant = |number| {
                 crate::kernel::machine_integer::range::constant_word(
@@ -1205,8 +1205,8 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         use MachineIntegerType as T;
         let n = OldMachineTerm::uint64_add(
-            OldMachineTerm::Variable(Variable(985021)),
-            OldMachineTerm::Variable(Variable(985022)),
+            OldMachineTerm::var(Variable(985021)),
+            OldMachineTerm::var(Variable(985022)),
         );
         let d = OldMachineTerm::uint64_constant(5);
         let multiple =
@@ -1246,11 +1246,11 @@ mod tests {
                     OldMachineTerm::Binary {
                         format: source,
                         op: MachineBinaryOp::Add,
-                        left: OldMachineTerm::Variable(Variable(985011)).into(),
-                        right: OldMachineTerm::Variable(Variable(985012)).into(),
+                        left: OldMachineTerm::var(Variable(985011)).into(),
+                        right: OldMachineTerm::var(Variable(985012)).into(),
                     }
                 } else {
-                    OldMachineTerm::Variable(Variable(985011))
+                    OldMachineTerm::var(Variable(985011))
                 };
                 let Some((bounds, _)) =
                     crate::kernel::assumptions::narrowed_cast_identity(&value, source, destination)
@@ -1287,7 +1287,7 @@ mod tests {
             from: format,
             to: format,
             value: Box::new(OldMachineTerm::add(
-                OldMachineTerm::Variable(Variable(992400)),
+                OldMachineTerm::var(Variable(992400)),
                 1u32.into(),
             )),
         };
@@ -1412,8 +1412,8 @@ mod tests {
     fn compound_machine_replacement_is_exact_and_does_not_rewrite_its_replacement() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let a = OldMachineTerm::Variable(Variable(992402));
-        let b = OldMachineTerm::Variable(Variable(992403));
+        let a = OldMachineTerm::var(Variable(992402));
+        let b = OldMachineTerm::var(Variable(992403));
         let source = OldMachineTerm::add(a.clone(), b.clone());
         let replacement = OldMachineTerm::add(source.clone(), a.clone());
         for native in [
@@ -1505,7 +1505,7 @@ mod tests {
             format,
             op: MachineBinaryOp::Multiply,
             left: Box::new(source),
-            right: Box::new(OldMachineTerm::Variable(variable)),
+            right: Box::new(OldMachineTerm::var(variable)),
         };
         let root = imported(format, native.clone());
         let empty = BTreeMap::new();
@@ -1539,7 +1539,7 @@ mod tests {
     #[test]
     fn variable_substitution_preserves_shared_arithmetic_and_is_query_local() {
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = OldMachineTerm::Variable(Variable(992301));
+        let variable = OldMachineTerm::var(Variable(992301));
         let formats = [
             MachineIntegerType::Int32,
             MachineIntegerType::UInt32,
@@ -1588,7 +1588,7 @@ mod tests {
     fn signed_observation_retains_a_substituted_unsigned_carrier() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int64;
-        let source = OldMachineTerm::Variable(Variable(992303));
+        let source = OldMachineTerm::var(Variable(992303));
         let replacement = OldMachineTerm::uint64_constant(u64::MAX);
         let input = IntegerTerm::Machine(
             SharedMachineIntegerTerm::from_shared(format, imported(format, source.clone()))
@@ -1610,7 +1610,7 @@ mod tests {
     #[test]
     fn variable_substitution_preserves_shared_cast_rules() {
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = OldMachineTerm::Variable(Variable(992302));
+        let variable = OldMachineTerm::var(Variable(992302));
         let formats = [
             MachineIntegerType::Int8,
             MachineIntegerType::UInt8,
@@ -1662,10 +1662,10 @@ mod tests {
         };
         let (load, _) = comparison_read_fixture(opaque.clone());
         let rewritten =
-            TermRewrite::for_arithmetic_comparison().bits(&OldMachineTerm::Variable(load));
+            TermRewrite::for_arithmetic_comparison().bits(&OldMachineTerm::var(load));
         assert_eq!(rewritten, opaque);
 
-        let mut root = imported(ty, OldMachineTerm::Variable(load));
+        let mut root = imported(ty, OldMachineTerm::var(load));
         for _ in 0..4 {
             root = KernelTerm::machine_binary_shared(
                 ty,
@@ -1695,7 +1695,7 @@ mod tests {
             value: IntegerTerm::Variable(Variable(992202)).into(),
             destination: MachineIntegerType::Int32,
         });
-        let var = OldMachineTerm::Variable;
+        let var = OldMachineTerm::var;
         for (left, right, expected) in [
             (var(seven), var(canonical_seven), Some(true)),
             (var(seven), 7u32.into(), Some(true)),
@@ -1726,7 +1726,7 @@ mod tests {
     fn comparison_preserves_stored_value_premise_matching() {
         let _session = crate::kernel::VerificationSession::enter();
         let (read, _) = comparison_read_fixture(7u32.into());
-        let bound = OldMachineTerm::Variable(Variable(992203));
+        let bound = OldMachineTerm::var(Variable(992203));
         let claim = |value| {
             Proposition::condition_is(
                 StoredConditionTerm::signed_less_than(value, bound.clone()),
@@ -1760,13 +1760,13 @@ mod tests {
                             IntegerTerm::Variable(integer).into(),
                             IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
                                 format,
-                                OldMachineTerm::Variable(a),
+                                OldMachineTerm::var(a),
                             ))
                             .into(),
                         )
                         .into(),
                     }),
-                    right: Box::new(OldMachineTerm::Variable(c)),
+                    right: Box::new(OldMachineTerm::var(c)),
                 },
             )
         };
@@ -1823,7 +1823,7 @@ mod tests {
         for source in formats {
             for destination in formats {
                 for inner in [
-                    OldMachineTerm::Variable(Variable(992100)),
+                    OldMachineTerm::var(Variable(992100)),
                     crate::kernel::machine_integer::range::constant_word(source, &1.into())
                         .unwrap(),
                 ] {
@@ -1843,7 +1843,7 @@ mod tests {
                                 spelling: MachineCastSpelling::Generic,
                                 from: destination,
                                 to: source,
-                                value: Box::new(OldMachineTerm::Variable(Variable(992101))),
+                                value: Box::new(OldMachineTerm::var(Variable(992101))),
                             }),
                         },
                     ] {
@@ -1870,8 +1870,8 @@ mod tests {
             MachineIntegerType::Int64,
             MachineIntegerType::UInt64,
         ] {
-            let x = OldMachineTerm::Variable(Variable(992001));
-            let y = OldMachineTerm::Variable(Variable(992002));
+            let x = OldMachineTerm::var(Variable(992001));
+            let y = OldMachineTerm::var(Variable(992002));
             let zero =
                 crate::kernel::machine_integer::range::constant_word(format, &0.into()).unwrap();
             let one =
@@ -1943,7 +1943,7 @@ mod call_tests {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let ty = KernelType::Program(ProgramType::Int32);
-        let from = OldMachineTerm::Variable(Variable(995853));
+        let from = OldMachineTerm::var(Variable(995853));
         let float =
             KernelTerm::variable(KernelType::Program(ProgramType::Float32), Variable(995853));
         let conversion =
@@ -1956,7 +1956,7 @@ mod call_tests {
             vec![sibling.clone(), conversion],
         );
         for to in [
-            OldMachineTerm::Variable(Variable(995854)),
+            OldMachineTerm::var(Variable(995854)),
             OldMachineTerm::constant(0x3fc0_0000),
             OldMachineTerm::constant(0x7fc0_1234),
         ] {
@@ -1986,9 +1986,9 @@ mod call_tests {
     #[test]
     fn common_calls_rewrite_arguments_and_keep_exact_noop_roots() {
         let _session = VerificationSession::enter();
-        let from = OldMachineTerm::Variable(Variable(995860));
-        let to = OldMachineTerm::Variable(Variable(995861));
-        let missing = OldMachineTerm::Variable(Variable(995862));
+        let from = OldMachineTerm::var(Variable(995860));
+        let to = OldMachineTerm::var(Variable(995861));
+        let missing = OldMachineTerm::var(Variable(995862));
         for format in crate::kernel::machine_integer::FORMATS {
             let argument =
                 KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(995860));
@@ -2025,8 +2025,8 @@ mod call_tests {
     #[test]
     fn common_call_substitution_preserves_capture_avoidance_inside_arguments() {
         let _session = VerificationSession::enter();
-        let from = OldMachineTerm::Variable(Variable(995890));
-        let to = OldMachineTerm::Variable(Variable(995891));
+        let from = OldMachineTerm::var(Variable(995890));
+        let to = OldMachineTerm::var(Variable(995891));
         let fold = OldMachineTerm::RangeFold {
             start: Box::new(OldMachineTerm::constant(0)),
             end: Box::new(OldMachineTerm::constant(3)),

@@ -5,7 +5,7 @@ use super::*;
 use crate::kernel::VerificationSession;
 
 fn count(id: u64) -> OldMachineTerm {
-    OldMachineTerm::Variable(Variable(id))
+    OldMachineTerm::var(Variable(id))
 }
 
 fn thin(id: u64) -> Pointer {

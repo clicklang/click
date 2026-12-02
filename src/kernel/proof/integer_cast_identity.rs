@@ -143,7 +143,7 @@ mod tests {
         )
     }
     fn inputs(source: Ty, destination: Ty) -> (Vec<Proposition>, Proposition) {
-        let value = OldMachineTerm::Variable(Variable(168_001));
+        let value = OldMachineTerm::var(Variable(168_001));
         let original = IntegerTerm::from_machine(source, value.clone()).unwrap();
         let cast = OldMachineTerm::machine_integer_cast(source, destination, value);
         let observed = IntegerTerm::from_machine(destination, cast).unwrap();
@@ -216,7 +216,7 @@ mod tests {
 
     #[test]
     fn integer_cast_identity_checks_normalized_nested_conversions() {
-        let variable = OldMachineTerm::Variable(Variable(168_001));
+        let variable = OldMachineTerm::var(Variable(168_001));
         for (source, intermediate, destination) in [
             (Ty::Int32, Ty::UInt32, Ty::UInt16),
             (Ty::UInt32, Ty::Int32, Ty::UInt16),
@@ -281,7 +281,7 @@ mod tests {
 
     #[test]
     fn integer_cast_identity_checks_unsigned_byte_readback_masks() {
-        let value = OldMachineTerm::Variable(Variable(168_001));
+        let value = OldMachineTerm::var(Variable(168_001));
         let original = IntegerTerm::from_machine(Ty::UInt32, value.clone()).unwrap();
         for destination in [Ty::UInt8, Ty::UInt16] {
             let mask = (1u32 << destination.format().bits()) - 1;
@@ -352,7 +352,7 @@ mod tests {
             assert!(check_rule(bounds, &goal, &premises).is_err());
         }
         let original =
-            IntegerTerm::from_machine(Ty::Int128, OldMachineTerm::Variable(Variable(168_001)))
+            IntegerTerm::from_machine(Ty::Int128, OldMachineTerm::var(Variable(168_001)))
                 .unwrap();
         let (lo, hi) = Ty::Int64.format().bounds();
         for altered in [
@@ -400,14 +400,14 @@ mod tests {
         use crate::kernel::SharedMachineIntegerTerm;
         let (premises, _) = inputs(Ty::Int128, Ty::Int64);
         let original =
-            IntegerTerm::from_machine(Ty::Int128, OldMachineTerm::Variable(Variable(168_001)))
+            IntegerTerm::from_machine(Ty::Int128, OldMachineTerm::var(Variable(168_001)))
                 .unwrap();
         for (ty, source, destination, value) in [
             (
                 Ty::Int32,
                 Ty::Int128,
                 Ty::Int64,
-                OldMachineTerm::Variable(Variable(168_001)),
+                OldMachineTerm::var(Variable(168_001)),
             ),
             (
                 Ty::Int64,

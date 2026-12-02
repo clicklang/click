@@ -6,7 +6,7 @@ fn access(budget: &mut ExecutionBudget, kind: VolatileAccessKind) -> ExecutionPu
         kind,
         Address::symbolic(Variable(800_001)),
         ProgramType::Int32,
-        ProgramValue::Int32(OldMachineTerm::Variable(Variable(800_002))),
+        ProgramValue::Int32(OldMachineTerm::var(Variable(800_002))),
     )
     .unwrap()
 }

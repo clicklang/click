@@ -21,7 +21,7 @@ fn retained_narrowing_casts_match_native_terms_at_every_supported_width() {
             if source.format().bits() <= destination.format().bits() {
                 continue;
             }
-            let variable = OldMachineTerm::Variable(Variable(995440));
+            let variable = OldMachineTerm::var(Variable(995440));
             let one =
                 crate::kernel::machine_integer::range::constant_word(source, &1.into()).unwrap();
             let high = num_bigint::BigInt::from(1u8)
@@ -70,7 +70,7 @@ fn retained_narrowing_casts_match_native_terms_at_every_supported_width() {
 #[test]
 fn narrowing_producer_keeps_other_boundaries_outside_its_slice() {
     let _session = VerificationSession::enter();
-    let native = SpecValue::Native(ProgramValue::Int32(OldMachineTerm::Variable(Variable(
+    let native = SpecValue::Native(ProgramValue::Int32(OldMachineTerm::var(Variable(
         995441,
     ))));
     let converted = shared_machine::cast_narrowing(&native, ProgramType::Int8).unwrap();
@@ -82,7 +82,7 @@ fn narrowing_producer_keeps_other_boundaries_outside_its_slice() {
     assert_eq!(SpecValue::Shared(converted).into_native(), expected);
     let root = KernelTermImport::default().machine(
         MachineIntegerType::Int32,
-        &OldMachineTerm::Variable(Variable(995441)),
+        &OldMachineTerm::var(Variable(995441)),
     );
     for target in [
         ProgramType::Int64,
@@ -98,7 +98,7 @@ fn narrowing_producer_keeps_other_boundaries_outside_its_slice() {
         MachineIntegerType::Int32,
         &OldMachineTerm::opaque_conversion(
             "unmigrated_narrow",
-            OldMachineTerm::Variable(Variable(995441)),
+            OldMachineTerm::var(Variable(995441)),
         ),
     );
     assert!(shared_machine::cast_narrowing(&SpecValue::Shared(call), ProgramType::Int8).is_none());

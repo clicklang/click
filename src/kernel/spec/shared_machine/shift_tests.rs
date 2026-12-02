@@ -188,7 +188,7 @@ fn check_shift_parity(rust: bool) {
 fn program_shift_evaluator_retains_wide_count_refusals() {
     for op in OPS {
         let left = Box::new(SpecExpression::value(ProgramValue::Int32(
-            OldMachineTerm::Variable(Variable(995475)),
+            OldMachineTerm::var(Variable(995475)),
         )));
         let right = Box::new(SpecExpression::value(ProgramValue::UInt64(
             OldMachineTerm::uint64_constant(1 << 32),
@@ -233,7 +233,7 @@ fn rust_shift_evaluator_retains_narrow_result_and_count_refusals() {
     for format in FORMATS {
         for op in OPS {
             let leaf = SpecExpression::value(
-                format.value_from_term(OldMachineTerm::Variable(Variable(995490))),
+                format.value_from_term(OldMachineTerm::var(Variable(995490))),
             );
             let count = || {
                 Box::new(SpecExpression::value(ProgramValue::UInt64(
@@ -264,7 +264,7 @@ fn rust_shift_evaluator_retains_narrow_result_and_count_refusals() {
             assert_eq!(paths[0].value.program_type(), format.program_type());
             assert_eq!(native_results(paths), evaluate(&expression, true));
             let value = format
-                .value_from_term(OldMachineTerm::Variable(Variable(995491)))
+                .value_from_term(OldMachineTerm::var(Variable(995491)))
                 .into();
             let count = ProgramValue::UInt64(OldMachineTerm::uint64_constant(u64::from(
                 format.format().bits(),
@@ -279,7 +279,7 @@ fn rust_shift_evaluator_retains_narrow_result_and_count_refusals() {
             );
         }
     }
-    let wide = ProgramValue::Int128(OldMachineTerm::Variable(Variable(995492))).into();
+    let wide = ProgramValue::Int128(OldMachineTerm::var(Variable(995492))).into();
     let word = ProgramValue::Int32(OldMachineTerm::constant(1)).into();
     assert!(shifts::rust(MachineBinaryOp::ShiftLeft, &wide, &word).is_none());
     assert!(shifts::rust(MachineBinaryOp::ShiftLeft, &word, &wide).is_none());

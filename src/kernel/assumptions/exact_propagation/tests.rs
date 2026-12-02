@@ -171,11 +171,11 @@ fn exact_propagation_does_not_match_different_memory_states_or_types() {
         .with_block("propagation-cell", 4)
         .store(
             pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::Variable(Variable(781_000))),
+            ProgramValue::Int32(OldMachineTerm::var(Variable(781_000))),
         );
     let after = before.clone().store(
         pointer.clone(),
-        ProgramValue::Int32(OldMachineTerm::Variable(Variable(781_001))),
+        ProgramValue::Int32(OldMachineTerm::var(Variable(781_001))),
     );
     let read = |memory| {
         Proposition::condition_is(
@@ -333,8 +333,8 @@ fn exact_propagation_records_conflicts_without_contaminating_siblings() {
 #[test]
 fn exact_propagation_does_not_use_equality_derived_guards() {
     use crate::kernel::*;
-    let a = OldMachineTerm::Variable(Variable(782_000));
-    let b = OldMachineTerm::Variable(Variable(782_001));
+    let a = OldMachineTerm::var(Variable(782_000));
+    let b = OldMachineTerm::var(Variable(782_001));
     let guard = StoredConditionTerm::int32_equal(b.clone(), OldMachineTerm::constant(0));
     let result = atom("result");
     let ctx = PureFactContext::new()
@@ -361,7 +361,7 @@ fn exact_propagation_does_not_use_equality_derived_guards() {
 #[test]
 fn exact_propagation_uses_only_intrinsic_literal_and_reflexive_truths() {
     use crate::kernel::*;
-    let x = OldMachineTerm::Variable(Variable(782_010));
+    let x = OldMachineTerm::var(Variable(782_010));
     let result = atom("result");
     for guard in [
         StoredConditionTerm::int32_equal(x.clone(), x.clone()),
@@ -392,7 +392,7 @@ fn exact_propagation_uses_only_intrinsic_literal_and_reflexive_truths() {
 #[test]
 fn exact_propagation_matches_native_observation_guards_at_both_polarities() {
     use crate::kernel::*;
-    let x = OldMachineTerm::Variable(Variable(782_020));
+    let x = OldMachineTerm::var(Variable(782_020));
     let observed = IntegerTerm::from_machine(MachineIntegerType::Int32, x.clone()).unwrap();
     let integer = crate::kernel::IntegerComparisonOperator::LessEqual
         .condition(IntegerTerm::constant_i64(0), observed.clone());
@@ -434,8 +434,8 @@ fn exact_propagation_matches_native_observation_guards_at_both_polarities() {
 fn exact_propagation_matches_value_preserving_observation_conversions() {
     use crate::kernel::*;
     use MachineIntegerType as M;
-    let x = OldMachineTerm::Variable(Variable(782_030));
-    let y = OldMachineTerm::Variable(Variable(782_031));
+    let x = OldMachineTerm::var(Variable(782_030));
+    let y = OldMachineTerm::var(Variable(782_031));
     let widened = OldMachineTerm::machine_integer_cast(M::Int32, M::Int64, x.clone());
     let guard = Proposition::condition_is(
         crate::kernel::IntegerComparisonOperator::LessThan.condition(
@@ -466,7 +466,7 @@ fn exact_propagation_matches_retained_and_native_arithmetic_operands() {
     use crate::kernel::*;
     use MachineIntegerType as M;
     let _session = VerificationSession::enter();
-    let variable = |id| OldMachineTerm::Variable(Variable(id));
+    let variable = |id| OldMachineTerm::var(Variable(id));
     let root = |id| KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id));
     let subtract = KernelTerm::machine_binary_shared(
         M::Int32,

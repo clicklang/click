@@ -61,7 +61,7 @@ fn checked_context_construction_attaches_address_candidates() {
 #[test]
 fn publication_in_one_branch_keeps_sibling_input_pairing() {
     for scaled in [false, true] {
-        let scalar = |id: u64| OldMachineTerm::Variable(Variable(859_100 + id));
+        let scalar = |id: u64| OldMachineTerm::var(Variable(859_100 + id));
         let at = |id: u64| {
             Address::new(
                 AddressBase::ExternalArgument,
@@ -405,7 +405,7 @@ fn whole_cell_hits_remain_indexed_beside_other_read_shapes() {
             MemoryRange::new_with_element_width(
                 at(3),
                 0u32.into(),
-                OldMachineTerm::Variable(Variable(857_100)),
+                OldMachineTerm::var(Variable(857_100)),
                 1,
             ),
         ));
@@ -563,8 +563,8 @@ fn interval_candidates_ignore_unrelated_scalar_equalities() {
     let base = Address::symbolic(Variable(895_000));
     let facts = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::int32_equal(
-            OldMachineTerm::Variable(Variable(895_001)),
-            OldMachineTerm::Variable(Variable(895_002)),
+            OldMachineTerm::var(Variable(895_001)),
+            OldMachineTerm::var(Variable(895_002)),
         ),
         true,
     );
@@ -757,8 +757,8 @@ fn unpublished_loaded_intervals_do_not_claim_complete_supplier_coverage() {
 fn sole_symbolic_write_owner_preserves_bounds_authority_and_forks() {
     let base = Address::symbolic(Variable(961_100));
     let alias = Address::symbolic(Variable(961_101));
-    let i = OldMachineTerm::Variable(Variable(961_102));
-    let n = OldMachineTerm::Variable(Variable(961_103));
+    let i = OldMachineTerm::var(Variable(961_102));
+    let n = OldMachineTerm::var(Variable(961_103));
     let empty = PureFactContext::new();
     let bounds = empty
         .clone()
@@ -1094,7 +1094,7 @@ fn typed_read_congruence_publishes_late_ownership_class_updates() {
 #[test]
 fn symbolic_owned_suffix_start_checks_bounds_and_retained_authority() {
     let base = Address::symbolic(Variable(989_000));
-    let split = OldMachineTerm::Variable(Variable(989_001));
+    let split = OldMachineTerm::var(Variable(989_001));
     let empty = PureFactContext::new();
     let facts = empty.clone().assume_condition_field(
         StoredConditionTerm::uint64_less_than(split.clone(), OldMachineTerm::uint64_constant(32)),
@@ -1379,7 +1379,7 @@ fn ownership_queries_preserve_authority_checks_and_branches(symbolic: bool) {
                 }
             };
             let end = if symbolic {
-                OldMachineTerm::Variable(Variable(991_011))
+                OldMachineTerm::var(Variable(991_011))
             } else {
                 c(8)
             };

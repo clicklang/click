@@ -1010,7 +1010,7 @@ mod shared_operand_tests {
                     spelling: MachineCastSpelling::Generic,
                     from: source,
                     to: source,
-                    value: Box::new(OldMachineTerm::Variable(Variable(982105))),
+                    value: Box::new(OldMachineTerm::var(Variable(982105))),
                 });
             }
             for destination in super::super::FORMATS {
@@ -1070,7 +1070,7 @@ mod shared_operand_tests {
                         words.push(OldMachineTerm::Binary {
                             format: source,
                             op,
-                            left: Box::new(OldMachineTerm::Variable(Variable(982104))),
+                            left: Box::new(OldMachineTerm::var(Variable(982104))),
                             right: Box::new(
                                 source
                                     .constant_term(
@@ -1099,7 +1099,7 @@ mod shared_operand_tests {
                     format: source,
                     op: MachineBinaryOp::Add,
                     left: Box::new(OldMachineTerm::uint64_constant(7)),
-                    right: Box::new(OldMachineTerm::Variable(Variable(982104))),
+                    right: Box::new(OldMachineTerm::var(Variable(982104))),
                 });
             }
             for destination in super::super::FORMATS {
@@ -1133,10 +1133,10 @@ mod shared_operand_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let source = MachineIntegerType::Int8;
         let destination = MachineIntegerType::Int32;
-        let word = OldMachineTerm::Variable(Variable(982102));
+        let word = OldMachineTerm::var(Variable(982102));
         let original = IntegerTerm::from_machine(source, word.clone()).unwrap();
         let other =
-            IntegerTerm::from_machine(source, OldMachineTerm::Variable(Variable(982103))).unwrap();
+            IntegerTerm::from_machine(source, OldMachineTerm::var(Variable(982103))).unwrap();
         let widened = OldMachineTerm::Cast {
             spelling: MachineCastSpelling::Generic,
             from: source,

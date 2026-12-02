@@ -18,7 +18,7 @@ fn check(proposition: SpecProposition) -> LoopInvariantCheck {
 fn head_refusal_names_the_invariant_that_contradicts_the_ones_before_it() {
     let state = ExecutionState::new().with_local(
         "i",
-        ProgramValue::Int32(OldMachineTerm::Variable(Variable(7))),
+        ProgramValue::Int32(OldMachineTerm::var(Variable(7))),
     );
     let checks = [
         check(nonnegative_i()),

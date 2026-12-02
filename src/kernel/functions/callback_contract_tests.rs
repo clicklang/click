@@ -657,7 +657,7 @@ fn named_contract_application_discards_template_body_and_storage() {
         ProgramExpression::Variable("p".into()),
     )));
     let body_with_variable = ProgramStatement::Return(ProgramExpression::value(
-        ProgramValue::Int32(OldMachineTerm::Variable(body_variable)),
+        ProgramValue::Int32(OldMachineTerm::var(body_variable)),
     ));
     let with_body_and_storage = program_function(
         ProgramType::Void,

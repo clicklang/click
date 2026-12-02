@@ -35,7 +35,7 @@ fn shared_let_values_keep_identity_shadowing_and_state_scope() {
     let _session = VerificationSession::enter();
     let state = ExecutionState::new().with_local(
         "x",
-        ProgramValue::UInt64(OldMachineTerm::Variable(Variable(992400))),
+        ProgramValue::UInt64(OldMachineTerm::var(Variable(992400))),
     );
     let old = ExecutionState::new().with_local(
         "v",
@@ -81,7 +81,7 @@ fn unused_shared_binding_keeps_its_shift_domain() {
     let _session = VerificationSession::enter();
     let state = ExecutionState::new().with_local(
         "x",
-        ProgramValue::UInt64(OldMachineTerm::Variable(Variable(992401))),
+        ProgramValue::UInt64(OldMachineTerm::var(Variable(992401))),
     );
     let scope = SpecScope::unbound(&state, None);
     for count in [word(3), word(64), name("x")] {
@@ -107,7 +107,7 @@ fn native_expression_reads_only_selected_shared_bindings() {
     let _session = VerificationSession::enter();
     let state = ExecutionState::new().with_local(
         "x",
-        ProgramValue::UInt64(OldMachineTerm::Variable(Variable(992402))),
+        ProgramValue::UInt64(OldMachineTerm::var(Variable(992402))),
     );
     let scope = SpecScope::unbound(&state, None);
     let body = SpecExpression::ProgramExpression(ProgramExpression::Add(
@@ -125,7 +125,7 @@ fn native_expression_reads_only_selected_shared_bindings() {
 fn native_fold_binders_shadow_shared_let_bindings() {
     let _session = VerificationSession::enter();
     let state =
-        ExecutionState::new().with_local("x", int32(OldMachineTerm::Variable(Variable(992403))));
+        ExecutionState::new().with_local("x", int32(OldMachineTerm::var(Variable(992403))));
     let fold = SpecExpression::RangeFold {
         start: Box::new(SpecExpression::value(int32(0))),
         end: Box::new(SpecExpression::value(int32(2))),

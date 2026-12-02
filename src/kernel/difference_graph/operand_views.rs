@@ -963,9 +963,9 @@ mod tests {
             LoadKind::Int32,
         );
         let read = crate::kernel::eval::registered_load_term_for_variable(&name).unwrap();
-        let named = OldMachineTerm::Variable(name);
-        let lower = OldMachineTerm::Variable(Variable(998_302));
-        let upper = OldMachineTerm::Variable(Variable(998_303));
+        let named = OldMachineTerm::var(name);
+        let lower = OldMachineTerm::var(Variable(998_302));
+        let upper = OldMachineTerm::var(Variable(998_303));
         let equal = StoredConditionTerm::int32_equal(named.clone(), lower.clone());
         let bound = StoredConditionTerm::signed_less_than(lower.clone(), upper.clone());
         for facts in [
@@ -1033,8 +1033,8 @@ mod tests {
                     OldMachineTerm::int64_constant(value)
                 }
             };
-            let x = OldMachineTerm::Variable(Variable(997801));
-            let n = OldMachineTerm::Variable(Variable(997802));
+            let x = OldMachineTerm::var(Variable(997801));
+            let n = OldMachineTerm::var(Variable(997802));
             let native = |op, left, right| OldMachineTerm::Binary {
                 format: ty,
                 op,
@@ -1108,7 +1108,7 @@ mod tests {
         use crate::kernel::KernelTerm;
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
-        let x = OldMachineTerm::Variable(Variable(997803));
+        let x = OldMachineTerm::var(Variable(997803));
         let product = OldMachineTerm::multiply(x, OldMachineTerm::constant(2));
         let mut import = KernelTermImport::default();
         let guard = KernelTerm::boolean_overflow_raw(
@@ -1143,7 +1143,7 @@ mod tests {
     #[test]
     fn graph_interval_views_match_native_operations_and_casts() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(997811));
+        let x = OldMachineTerm::var(Variable(997811));
         let mut graph = DifferenceGraph::new();
         graph.assume_stored_condition(
             &StoredConditionTerm::signed_less_equal(2.into(), x.clone()),
@@ -1211,8 +1211,8 @@ mod tests {
     fn graph_overflow_views_reuse_original_compound_nodes_in_one_branch() {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
-        let x = OldMachineTerm::Variable(Variable(997821));
-        let y = OldMachineTerm::Variable(Variable(997822));
+        let x = OldMachineTerm::var(Variable(997821));
+        let y = OldMachineTerm::var(Variable(997822));
         let product = OldMachineTerm::multiply(x, y.clone());
         let mut import = KernelTermImport::default();
         let roots = [&product, &y].map(|term| import.machine_arithmetic(ty, term).unwrap());
@@ -1274,10 +1274,10 @@ mod tests {
             let left = OldMachineTerm::Binary {
                 format: ty,
                 op: MachineBinaryOp::Add,
-                left: Box::new(OldMachineTerm::Variable(Variable(997851))),
+                left: Box::new(OldMachineTerm::var(Variable(997851))),
                 right: Box::new(two),
             };
-            let right = OldMachineTerm::Variable(Variable(997852));
+            let right = OldMachineTerm::var(Variable(997852));
             let mut graph = DifferenceGraph::new();
             graph.assume_stored_condition(
                 &StoredConditionTerm::machine_compare(
@@ -1354,10 +1354,10 @@ mod tests {
             let native_left = OldMachineTerm::Binary {
                 format: ty,
                 op: MachineBinaryOp::Multiply,
-                left: Box::new(OldMachineTerm::Variable(Variable(997861))),
+                left: Box::new(OldMachineTerm::var(Variable(997861))),
                 right: Box::new(word(3)),
             };
-            let native_right = OldMachineTerm::Variable(Variable(997862));
+            let native_right = OldMachineTerm::var(Variable(997862));
             let left = KernelTermImport::default()
                 .machine_arithmetic(ty, &native_left)
                 .unwrap();

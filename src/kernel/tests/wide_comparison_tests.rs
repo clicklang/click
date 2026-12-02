@@ -28,8 +28,8 @@ fn compare(
 }
 
 fn condition(operator: ComparisonOperator, ty: MachineIntegerType) -> StoredConditionTerm {
-    let a = IntegerTerm::from_machine(ty, OldMachineTerm::Variable(LEFT)).unwrap();
-    let b = IntegerTerm::from_machine(ty, OldMachineTerm::Variable(RIGHT)).unwrap();
+    let a = IntegerTerm::from_machine(ty, OldMachineTerm::var(LEFT)).unwrap();
+    let b = IntegerTerm::from_machine(ty, OldMachineTerm::var(RIGHT)).unwrap();
     match operator {
         ComparisonOperator::Equal => {
             crate::kernel::IntegerComparisonOperator::Equal.condition(a, b)
@@ -66,9 +66,9 @@ fn complement(operator: ComparisonOperator) -> ComparisonOperator {
 fn symbolic(operator: ComparisonOperator, ty: MachineIntegerType) -> ProgramExpression {
     let value = |variable| {
         ProgramExpression::value(match ty {
-            MachineIntegerType::Int128 => ProgramValue::Int128(OldMachineTerm::Variable(variable)),
+            MachineIntegerType::Int128 => ProgramValue::Int128(OldMachineTerm::var(variable)),
             MachineIntegerType::UInt128 => {
-                ProgramValue::UInt128(OldMachineTerm::Variable(variable))
+                ProgramValue::UInt128(OldMachineTerm::var(variable))
             }
             _ => unreachable!(),
         })

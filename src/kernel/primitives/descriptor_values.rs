@@ -188,7 +188,7 @@ mod tests {
             initial: Box::new(7u32.into()),
             accumulator: Variable(10994021),
             item: Variable(10994022),
-            body: Box::new(OldMachineTerm::Variable(Variable(10994021))),
+            body: Box::new(OldMachineTerm::var(Variable(10994021))),
         };
         let matched = OldMachineTerm::AlgebraicMatch {
             scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
@@ -269,7 +269,7 @@ mod tests {
             h.finish()
         }
         let format = MachineIntegerType::Int32;
-        let variable = OldMachineTerm::Variable(Variable(10994061));
+        let variable = OldMachineTerm::var(Variable(10994061));
         let literal = OldMachineTerm::uint32_constant(u32::MAX);
         for (left, right) in [(variable.clone(), literal.clone()), (literal, variable)] {
             let native = OldMachineTerm::Binary {
@@ -306,7 +306,7 @@ mod tests {
             OldMachineTerm::constant(7),
             OldMachineTerm::uint32_constant(7),
             OldMachineTerm::uint64_constant(7),
-            OldMachineTerm::Variable(Variable(10993613)),
+            OldMachineTerm::var(Variable(10993613)),
         ];
         for ty in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
             for value in &values {
@@ -2021,9 +2021,9 @@ mod protocol_value_tests {
     #[test]
     fn retained_contract_offset_preserves_written_identity_after_input_drops() {
         let _session = crate::kernel::VerificationSession::enter();
-        let first = AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(998981)), 4);
+        let first = AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(998981)), 4);
         let second =
-            AddressOffset::scaled_int64_node(OldMachineTerm::Variable(Variable(998982)), 8, true);
+            AddressOffset::scaled_int64_node(OldMachineTerm::var(Variable(998982)), 8, true);
         let input = AddressOffset::raw_add(first, second);
         let expected_debug = format!("{input:?}");
         let stored = StoredPointerOffset::from(input);
@@ -2104,7 +2104,7 @@ mod protocol_value_tests {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::Variable(Variable(10993643)),
+                &OldMachineTerm::var(Variable(10993643)),
                 &OldMachineTerm::constant(1),
             ],
         );
@@ -2125,7 +2125,7 @@ mod protocol_value_tests {
                 MachineIntegerType::UInt32,
                 CompareRelation::LessThan,
                 [
-                    &OldMachineTerm::Variable(Variable(10993644)),
+                    &OldMachineTerm::var(Variable(10993644)),
                     &OldMachineTerm::uint32_constant(1),
                 ],
             ),
@@ -2256,7 +2256,7 @@ mod protocol_value_tests {
     #[test]
     fn exact_membership_reads_shared_comparison_identity() {
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = OldMachineTerm::Variable(Variable(982869));
+        let variable = OldMachineTerm::var(Variable(982869));
         let comparison = |format, left, right| {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
@@ -2293,7 +2293,7 @@ mod protocol_value_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let op = OverflowOperation::Subtract;
-        let word = OldMachineTerm::Variable(Variable(982870));
+        let word = OldMachineTerm::var(Variable(982870));
         let mask = OldMachineTerm::Unary {
             format: MachineIntegerType::UInt32,
             op: MachineUnaryOp::BitwiseNot,
@@ -2447,7 +2447,7 @@ mod protocol_value_tests {
     #[test]
     fn nested_overflow_keys_follow_the_written_format_operation_and_operands() {
         let _session = crate::kernel::VerificationSession::enter();
-        let [a, b] = [Variable(10994010), Variable(10994011)].map(OldMachineTerm::Variable);
+        let [a, b] = [Variable(10994010), Variable(10994011)].map(OldMachineTerm::var);
         let fields = [
             (MachineIntegerType::Int32, OverflowOperation::Add, &a, &b),
             (MachineIntegerType::Int32, OverflowOperation::Add, &b, &a),
@@ -2502,7 +2502,7 @@ mod protocol_value_tests {
     #[test]
     fn nested_boolean_comparison_keeps_the_overflow_operands() {
         let _session = crate::kernel::VerificationSession::enter();
-        let value = OldMachineTerm::Variable(Variable(10994006));
+        let value = OldMachineTerm::var(Variable(10994006));
         let cast = OldMachineTerm::cast_node(
             MachineCastSpelling::Generic,
             MachineIntegerType::UInt8,
@@ -2592,12 +2592,12 @@ mod protocol_value_tests {
                         format: unsigned,
                         op: MachineBinaryOp::ShiftRight,
                         left: Box::new(operand),
-                        right: Box::new(OldMachineTerm::Variable(Variable(10993900 + index))),
+                        right: Box::new(OldMachineTerm::var(Variable(10993900 + index))),
                     }),
                 };
             }
 
-            let variable = OldMachineTerm::Variable(Variable(10993999));
+            let variable = OldMachineTerm::var(Variable(10993999));
             for (relation, left, right) in [
                 (CompareRelation::GreaterThan, &atom, &operand),
                 (CompareRelation::Equal, &variable, &operand),
@@ -2639,7 +2639,7 @@ mod protocol_value_tests {
                 spelling,
                 from,
                 to,
-                OldMachineTerm::Variable(Variable(10994005)),
+                OldMachineTerm::var(Variable(10994005)),
             );
             let condition = |value| {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
@@ -2702,14 +2702,14 @@ mod protocol_value_tests {
                 left: Box::new(OldMachineTerm::Unary {
                     format,
                     op: MachineUnaryOp::BitwiseNot,
-                    operand: Box::new(OldMachineTerm::Variable(name)),
+                    operand: Box::new(OldMachineTerm::var(name)),
                 }),
                 right: Box::new(one),
             };
             let written = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
                 CompareRelation::Equal,
-                [&operand, &OldMachineTerm::Variable(Variable(10994001))],
+                [&operand, &OldMachineTerm::var(Variable(10994001))],
             );
             let stored = StoredConditionTerm::from(written.clone());
             let root = stored.root().expect("shared equality");
@@ -2738,7 +2738,7 @@ mod protocol_value_tests {
                 OldMachineTerm::Binary {
                     format: MachineIntegerType::UInt32,
                     op: MachineBinaryOp::Divide,
-                    left: Box::new(OldMachineTerm::Variable(Variable(10993895))),
+                    left: Box::new(OldMachineTerm::var(Variable(10993895))),
                     right: Box::new(signed.clone()),
                 },
             ),
@@ -2746,19 +2746,19 @@ mod protocol_value_tests {
                 MachineIntegerType::UInt32,
                 CompareRelation::Equal,
                 unsigned.clone(),
-                OldMachineTerm::Variable(Variable(10993893)),
+                OldMachineTerm::var(Variable(10993893)),
             ),
             (
                 MachineIntegerType::UInt64,
                 CompareRelation::GreaterThan,
-                OldMachineTerm::Variable(Variable(10993894)),
+                OldMachineTerm::var(Variable(10993894)),
                 wide.clone(),
             ),
             (
                 MachineIntegerType::UInt64,
                 CompareRelation::LessEqual,
-                OldMachineTerm::Variable(Variable(10993892)),
-                OldMachineTerm::Variable(Variable(10993891)),
+                OldMachineTerm::var(Variable(10993892)),
+                OldMachineTerm::var(Variable(10993891)),
             ),
             (
                 MachineIntegerType::UInt64,
@@ -2807,7 +2807,7 @@ mod protocol_value_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let value = OldMachineTerm::if_then_else_stored(
             crate::kernel::StoredConditionTerm::variable(Variable(10993740)),
-            OldMachineTerm::Variable(Variable(10993741)),
+            OldMachineTerm::var(Variable(10993741)),
             OldMachineTerm::constant(3),
         );
         let native = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
@@ -2834,7 +2834,7 @@ mod protocol_value_tests {
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
                 [
-                    &OldMachineTerm::Variable(Variable(10993712)),
+                    &OldMachineTerm::var(Variable(10993712)),
                     &OldMachineTerm::constant(9),
                 ],
             ),
@@ -2869,7 +2869,7 @@ mod protocol_value_tests {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::Variable(variable),
+                &OldMachineTerm::var(variable),
                 &OldMachineTerm::constant(3),
             ],
         );
@@ -2902,7 +2902,7 @@ mod protocol_value_tests {
             assert_eq!(actual, expected);
             assert!(actual.contains(&variable));
         }
-        let replacement = OldMachineTerm::Variable(Variable(10993714));
+        let replacement = OldMachineTerm::var(Variable(10993714));
         let expected = crate::kernel::reasoning::substitute_bitvector_variable_in_proposition(
             &native,
             variable,
@@ -2975,7 +2975,7 @@ mod loadable_count_tests {
                 OldMachineTerm::constant(7),
                 OldMachineTerm::uint32_constant(7),
                 OldMachineTerm::uint64_constant(7),
-                OldMachineTerm::Variable(Variable(10993681)),
+                OldMachineTerm::var(Variable(10993681)),
             ] {
                 let stored = StoredMachineTerm::new(
                     if wide {
@@ -3133,8 +3133,8 @@ mod term_payload_contract_tests {
             let native = OldMachineTerm::Binary {
                 format,
                 op: MachineBinaryOp::Add,
-                left: Box::new(OldMachineTerm::Variable(variables[0])),
-                right: Box::new(OldMachineTerm::Variable(variables[1])),
+                left: Box::new(OldMachineTerm::var(variables[0])),
+                right: Box::new(OldMachineTerm::var(variables[1])),
             };
             let input = StoredMachineTerm::from(native.clone());
             assert_eq!(stored.old_form(), &native);

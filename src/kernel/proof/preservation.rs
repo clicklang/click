@@ -466,7 +466,7 @@ mod tests {
         use crate::kernel::{IntegerComparisonOperator, KernelTermNode, MachineIntegerConstant};
         let _session = crate::kernel::VerificationSession::enter();
         for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
-            let word = OldMachineTerm::Variable(Variable(983424));
+            let word = OldMachineTerm::var(Variable(983424));
             let symbolic = integer_equality(format, word.clone(), word.clone()).unwrap();
             let root = symbolic.root().unwrap();
             assert!(!root.has_cached_native_argument());
@@ -503,7 +503,7 @@ mod tests {
             OldMachineTerm::machine_integer_cast(
                 source,
                 T::Int32,
-                OldMachineTerm::Variable(variable),
+                OldMachineTerm::var(variable),
             )
         };
         for (right_type, expected) in [
@@ -744,8 +744,8 @@ mod tests {
         resource_fixture_with_values(
             size,
             MachineIntegerType::Int32,
-            OldMachineTerm::Variable(Variable(8_390_901)),
-            OldMachineTerm::Variable(Variable(8_390_902)),
+            OldMachineTerm::var(Variable(8_390_901)),
+            OldMachineTerm::var(Variable(8_390_902)),
         )
     }
 
@@ -776,7 +776,7 @@ mod tests {
             resources =
                 resources.unchecked_with_fact(ResourceFact::own(Resource::Instance(instance(
                     9_000_000 + i,
-                    OldMachineTerm::Variable(Variable(10_000_000 + i)),
+                    OldMachineTerm::var(Variable(10_000_000 + i)),
                 ))));
         }
         let before = ExecutionState::new().with_resource_context(
@@ -826,7 +826,7 @@ mod tests {
     fn wide_resource_field_equalities_retain_their_selected_endpoints() {
         for format in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
             let _session = crate::kernel::VerificationSession::enter();
-            let variable = OldMachineTerm::Variable(Variable(8_390_901));
+            let variable = OldMachineTerm::var(Variable(8_390_901));
             let literal = if format == MachineIntegerType::Int64 {
                 OldMachineTerm::int64_constant(7)
             } else {
@@ -837,7 +837,7 @@ mod tests {
                 (literal.clone(), literal.clone()),
                 (
                     variable.clone(),
-                    OldMachineTerm::Variable(Variable(8_390_902)),
+                    OldMachineTerm::var(Variable(8_390_902)),
                 ),
                 (literal, variable),
             ] {
@@ -853,7 +853,7 @@ mod tests {
                 let changed = StoredConditionTerm::from_written_machine_comparison(
                     written_format,
                     relation,
-                    [&OldMachineTerm::Variable(Variable(8_390_999)), right],
+                    [&OldMachineTerm::var(Variable(8_390_999)), right],
                 );
                 preservation.result = Proposition::condition_is(changed, truth);
                 assert!(preservation.apply(|p| p == &separation).is_err());
@@ -918,7 +918,7 @@ mod tests {
         let result = &mut preservation.result;
         *result = Proposition::condition_is(
             StoredConditionTerm::int32_equal(
-                OldMachineTerm::Variable(Variable(8_390_902)),
+                OldMachineTerm::var(Variable(8_390_902)),
                 99u32.into(),
             ),
             true,
@@ -1059,7 +1059,7 @@ mod tests {
             unreachable!()
         };
         let address = Address::symbolic(Variable(983421));
-        let word = OldMachineTerm::Variable(Variable(983422));
+        let word = OldMachineTerm::var(Variable(983422));
         let cast = OldMachineTerm::bool_cast_stored(
             MachineIntegerType::UInt8,
             crate::kernel::StoredConditionTerm::variable(Variable(983423)),

@@ -494,8 +494,8 @@ mod mixed_observation_tests {
                 OldMachineTerm::Binary {
                     format: ty,
                     op: MachineBinaryOp::Add,
-                    left: OldMachineTerm::Variable(Variable(1007003)).into(),
-                    right: OldMachineTerm::Variable(Variable(1007004)).into(),
+                    left: OldMachineTerm::var(Variable(1007003)).into(),
+                    right: OldMachineTerm::var(Variable(1007004)).into(),
                 },
             ] {
                 let shared = SharedMachineIntegerTerm::from_shared(
@@ -558,7 +558,7 @@ mod mixed_observation_tests {
         .unwrap();
         for native in [
             opaque(),
-            OldMachineTerm::add(opaque(), OldMachineTerm::Variable(Variable(1007011))),
+            OldMachineTerm::add(opaque(), OldMachineTerm::var(Variable(1007011))),
         ] {
             let legacy = SharedMachineIntegerTerm::intern(ty, native);
             let exact = Operation::Add.exact(

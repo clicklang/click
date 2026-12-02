@@ -11,7 +11,7 @@ pub(super) fn binder(id: u64) -> StoredConditionTerm {
 }
 
 pub(super) fn word(id: u64) -> OldMachineTerm {
-    OldMachineTerm::Variable(Variable(id))
+    OldMachineTerm::var(Variable(id))
 }
 
 /// `x > 0` over the `int32` word `x`.

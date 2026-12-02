@@ -4601,7 +4601,7 @@ pub(crate) fn registered_load_origin_for_variable(
     variable: &Variable,
 ) -> Option<(SharedMemory, Address)> {
     let read = scalar_read_observation(crate::kernel::MachineOperandView::Old(
-        &OldMachineTerm::Variable(*variable),
+        &OldMachineTerm::var(*variable),
     ))?;
     Some((read.origin?.into_shared_memory(), read.pointer))
 }
@@ -5954,7 +5954,7 @@ pub(crate) mod load_variable_fact_census {
         );
         let native = Proposition::condition_is(
             StoredConditionTerm::signed_less_than(
-                OldMachineTerm::Variable(variable),
+                OldMachineTerm::var(variable),
                 OldMachineTerm::constant(5),
             ),
             true,
@@ -5963,7 +5963,7 @@ pub(crate) mod load_variable_fact_census {
             crate::kernel::IntegerComparisonOperator::LessThan.condition(
                 crate::kernel::IntegerTerm::from_machine(
                     MachineIntegerType::Int32,
-                    OldMachineTerm::Variable(variable),
+                    OldMachineTerm::var(variable),
                 )
                 .unwrap(),
                 crate::kernel::IntegerTerm::constant(5.into()),
@@ -8058,7 +8058,7 @@ mod tests {
         );
         let address = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(955_002)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(955_002)), 4),
         );
         let alias = Address::symbolic(Variable(955_003));
         let current = base.clone().materialize_named_cell(
@@ -8460,7 +8460,7 @@ mod tests {
         let pointer = Address::new(
             AddressBase::ExternalArgument,
             AddressOffset::raw_add(
-                AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(944_021)), 4),
+                AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(944_021)), 4),
                 AddressOffset::constant(16),
             ),
         );
@@ -8577,7 +8577,7 @@ mod tests {
 
     #[test]
     fn indexed_load_uses_proven_alias_without_inventing_initialization() {
-        let index = OldMachineTerm::Variable(Variable(839));
+        let index = OldMachineTerm::var(Variable(839));
         let base = Address::new("local:indexed".into(), AddressOffset::constant(0));
         let pointer = base.with_offset(AddressOffset::add(
             AddressOffset::constant(4),
@@ -8655,9 +8655,9 @@ mod tests {
 
     #[test]
     fn ancestor_named_load_does_not_cross_into_an_aliasing_fact_context() {
-        let retained_index = OldMachineTerm::Variable(Variable(812));
-        let written_index = OldMachineTerm::Variable(Variable(813));
-        let read_index = OldMachineTerm::Variable(Variable(814));
+        let retained_index = OldMachineTerm::var(Variable(812));
+        let written_index = OldMachineTerm::var(Variable(813));
+        let read_index = OldMachineTerm::var(Variable(814));
         let at = |index| {
             Address::new(
                 AddressBase::ExternalArgument,
@@ -8913,7 +8913,7 @@ mod tests {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
                     CompareRelation::Equal,
-                    [&OldMachineTerm::Variable(variable), &descriptor],
+                    [&OldMachineTerm::var(variable), &descriptor],
                 ),
                 true,
             );
@@ -8962,8 +8962,8 @@ mod tests {
             let other = load_variable_for_term(&raw(pointer, kind)).unwrap().0;
             let changed = Proposition::condition_is(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(variable),
-                    OldMachineTerm::Variable(other),
+                    OldMachineTerm::var(variable),
+                    OldMachineTerm::var(other),
                 ),
                 true,
             );
@@ -8982,7 +8982,7 @@ mod tests {
         // it with an equal-content descriptor from this new arena does not.
         let replacement = Proposition::condition_is(
             StoredConditionTerm::int32_equal(
-                OldMachineTerm::Variable(variable),
+                OldMachineTerm::var(variable),
                 crate::kernel::OldMachineTerm::read_named(
                     ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
                     Address::symbolic(Variable(299_201)),
@@ -9056,7 +9056,7 @@ mod tests {
         // Exercise the raw descriptor form too: a proposition carried into a
         // new epoch must not carry producer authority.
         let fact = ExecutionPureFact::certified(Proposition::condition_is(
-            StoredConditionTerm::int32_equal(OldMachineTerm::Variable(variable), first_load),
+            StoredConditionTerm::int32_equal(OldMachineTerm::var(variable), first_load),
             true,
         ))
         .with_generated_load_binding(produced.generated_load_binding().unwrap().clone())
@@ -9077,7 +9077,7 @@ mod tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&OldMachineTerm::Variable(variable), &second_load],
+                [&OldMachineTerm::var(variable), &second_load],
             ),
             true,
         );
@@ -9113,7 +9113,7 @@ mod tests {
                 }
                 let pointer = Address::new(
                     block,
-                    AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(841)), 4),
+                    AddressOffset::scale_int32(OldMachineTerm::var(Variable(841)), 4),
                 );
                 evaluate_memory_load_paths(
                     &memory,
@@ -9179,7 +9179,7 @@ mod tests {
     fn logical_pointer_field_alias_keeps_loaded_supplier_base_after_call() {
         let _session = crate::kernel::VerificationSession::enter();
         let owner = Address::symbolic(Variable(955_920))
-            .offset_by_elements(OldMachineTerm::Variable(Variable(955_921)), 4);
+            .offset_by_elements(OldMachineTerm::var(Variable(955_921)), 4);
         let alias = Address::symbolic(Variable(955_922));
         let target = Address::symbolic(Variable(955_923));
         let right = owner.offset_by_bytes(8);
@@ -9300,14 +9300,14 @@ mod tests {
             .expect("compact constant cells");
         let indexed = owner.with_offset(AddressOffset::add(
             owner.offset.clone(),
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(95_011)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(95_011)), 4),
         ));
         let alias = owner.with_offset(AddressOffset::variable(Variable(95_012)));
         let context = PureFactContext::new()
             .allow_symbolic_contract_loads()
             .assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(95_011)),
+                    OldMachineTerm::var(Variable(95_011)),
                     OldMachineTerm::constant(3),
                 ),
                 true,
@@ -9342,7 +9342,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let owner = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(95_000)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(95_000)), 4),
         );
         let alias = Address::symbolic(Variable(95_001));
         let memory = SymbolicMemory::new();
@@ -10022,7 +10022,7 @@ mod tests {
         let table = Address::new("global:callback-table".into(), AddressOffset::constant(0));
         let argument = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(210_510)), 4),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(210_510)), 4),
         );
         let target = Address::function("callback");
         let replacement = Address::function("replacement");
@@ -10177,7 +10177,7 @@ mod tests {
         let (variable, _) = load_variable_for_term(&source_word).unwrap();
         let cached = base.store(
             destination.clone(),
-            ProgramValue::Int32(OldMachineTerm::Variable(variable)),
+            ProgramValue::Int32(OldMachineTerm::var(variable)),
         );
         let ProgramValue::Pointer(prefix) =
             cached.symbolic_pointer_load_here(&destination, ProgramType::Int32Pointer)
@@ -10251,7 +10251,7 @@ mod tests {
             LoadKind::Int32,
             8,
         );
-        let cached = ProgramValue::Int32(OldMachineTerm::Variable(variable));
+        let cached = ProgramValue::Int32(OldMachineTerm::var(variable));
         let own = |pointer| {
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 pointer,
@@ -10324,7 +10324,7 @@ mod tests {
             LoadKind::Int32,
         );
         let variable = load_variable_for_term(&read).unwrap().0;
-        let value = ProgramValue::Int32(OldMachineTerm::Variable(variable));
+        let value = ProgramValue::Int32(OldMachineTerm::var(variable));
         let empty = PureFactContext::new();
         let facts = empty.clone().assume_condition_field(
             OldConditionTerm::address_equal(source, destination.clone()),
@@ -10403,11 +10403,11 @@ mod tests {
         let origin = intern_memory_ref(&base);
         let a = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(940_091)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(940_091)), 4),
         );
         let b = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(940_092)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(940_092)), 4),
         );
         let field_a = a.clone().offset_by_bytes(8);
         let field_b = b.clone().offset_by_bytes(8);
@@ -10592,7 +10592,7 @@ mod tests {
             let ProgramValue::Pointer(result) = canonicalized_pointer_value_from_int_cell(
                 &memory,
                 &slot,
-                &ProgramValue::Int32(OldMachineTerm::Variable(variable)),
+                &ProgramValue::Int32(OldMachineTerm::var(variable)),
                 ProgramType::Int64Pointer,
                 &mut facts,
                 &context,
@@ -10695,7 +10695,7 @@ mod tests {
         let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
             &retained_state,
             &address,
-            &ProgramValue::Int32(OldMachineTerm::Variable(variable)),
+            &ProgramValue::Int32(OldMachineTerm::var(variable)),
             ProgramType::Int64Pointer,
             &mut facts,
             &context,
@@ -10753,7 +10753,7 @@ mod tests {
             LoadKind::Int32,
         ))
         .unwrap();
-        let cached = ProgramValue::Int32(OldMachineTerm::Variable(variable));
+        let cached = ProgramValue::Int32(OldMachineTerm::var(variable));
         let read = |memory: &SymbolicMemory, context: &PureFactContext| {
             let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
                 memory,
@@ -10831,7 +10831,7 @@ mod tests {
         let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
             &retained_state,
             &address,
-            &ProgramValue::Int32(OldMachineTerm::Variable(variable)),
+            &ProgramValue::Int32(OldMachineTerm::var(variable)),
             ProgramType::Int64Pointer,
             &mut facts,
             &context,
@@ -11380,7 +11380,7 @@ mod pointer_read_value_definition_tests {
 fn arithmetic_comparison_normalizes_selected_read_addresses_without_changing_terms() {
     use crate::kernel::{MachineBinaryOp, MachineIntegerType};
     let _session = crate::kernel::VerificationSession::enter();
-    let index = OldMachineTerm::Variable(Variable(989_784));
+    let index = OldMachineTerm::var(Variable(989_784));
     let written = OldMachineTerm::logical_machine_binary(
         MachineIntegerType::UInt64,
         MachineBinaryOp::Add,
@@ -11622,7 +11622,7 @@ mod structural_read_connective_tests {
             let kind = format.load_kind();
             let name = load_variable_for_cell(&entry.program_point(), &address, kind);
             let prior = registered_load_term_for_variable(&name).unwrap();
-            let named = OldMachineTerm::Variable(name);
+            let named = OldMachineTerm::var(name);
             let current = scalar_read_for_exact_cell_at(
                 &later.program_point(),
                 &address,
@@ -11730,7 +11730,7 @@ mod structural_read_connective_tests {
             LoadKind::Int32,
         );
         let read = registered_load_term_for_variable(&name).unwrap();
-        let named = OldMachineTerm::Variable(name);
+        let named = OldMachineTerm::var(name);
         let comparison = crate::kernel::StoredConditionTerm::signed_int32_at_least(
             &named,
             &OldMachineTerm::constant(3),
@@ -11803,7 +11803,7 @@ mod float_conversion_load_tests {
         );
         for (source, mentions_load) in [
             (read, true),
-            (OldMachineTerm::Variable(Variable(999978)), false),
+            (OldMachineTerm::var(Variable(999978)), false),
         ] {
             let expression = OldMachineTerm::add(
                 OldMachineTerm::PureFunctionApplication {
@@ -11930,7 +11930,7 @@ mod float_memory_handoff_tests {
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
             let value_type = format.program_type();
             let bytes = value_type.byte_width();
-            let index = OldMachineTerm::Variable(Variable(986_234));
+            let index = OldMachineTerm::var(Variable(986_234));
             let pointer =
                 base.with_offset(AddressOffset::scale_int32(index.clone(), i64::from(bytes)));
             let assumptions = PureFactContext::new().assume_condition_field(

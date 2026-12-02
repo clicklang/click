@@ -14,7 +14,7 @@ fn is_zero(id: u64) -> crate::kernel::StoredConditionTerm {
         MachineIntegerType::Int32,
         CompareRelation::Equal,
         [
-            &OldMachineTerm::Variable(Variable(id)),
+            &OldMachineTerm::var(Variable(id)),
             &OldMachineTerm::constant(0),
         ],
     )
@@ -133,7 +133,7 @@ fn integer_conditional_is_built_only_when_undecided_with_distinct_arms() {
 #[test]
 fn integer_conditional_is_one_arm_once_a_rewrite_decides_its_condition() {
     let conditional = IntegerTerm::if_then_else_stored(is_zero(7), successor(1), integer(2));
-    let variable = OldMachineTerm::Variable(Variable(7));
+    let variable = OldMachineTerm::var(Variable(7));
     let (zero, one) = (OldMachineTerm::constant(0), OldMachineTerm::constant(1));
     assert_eq!(
         TermRewrite::for_bits(&variable, &zero).integer(&conditional),

@@ -98,7 +98,7 @@ mod tests {
             OldMachineTerm::bool_literal_word(MachineIntegerType::UInt8, true),
             OldMachineTerm::literal_word(MachineIntegerType::UInt8, 255),
             OldMachineTerm::constant(1),
-            OldMachineTerm::Variable(Variable(999421)),
+            OldMachineTerm::var(Variable(999421)),
             OldMachineTerm::bool_cast_stored(
                 MachineIntegerType::Int64,
                 crate::kernel::StoredConditionTerm::variable(Variable(999421)),

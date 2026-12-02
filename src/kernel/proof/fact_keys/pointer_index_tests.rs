@@ -65,14 +65,14 @@ fn bindings() -> AlphaBindings {
 #[test]
 fn pointer_index_keys_match_native_arithmetic_and_opaque_binders() {
     let _session = VerificationSession::enter();
-    let x = OldMachineTerm::Variable(Variable(1019001));
+    let x = OldMachineTerm::var(Variable(1019001));
     let fold = OldMachineTerm::RangeFold {
         start: OldMachineTerm::constant(0).into(),
         end: OldMachineTerm::constant(2).into(),
         initial: x.clone().into(),
         accumulator: Variable(1019002),
         item: Variable(1019003),
-        body: OldMachineTerm::Variable(Variable(1019002)).into(),
+        body: OldMachineTerm::var(Variable(1019002)).into(),
     };
     for ty in [
         MachineIntegerType::Int32,
@@ -143,8 +143,8 @@ fn pointer_index_keys_preserve_quantifiers_free_variables_and_stride() {
         let term = OldMachineTerm::Binary {
             format: ty,
             op: MachineBinaryOp::Add,
-            left: OldMachineTerm::Variable(Variable(bound)).into(),
-            right: OldMachineTerm::Variable(Variable(free)).into(),
+            left: OldMachineTerm::var(Variable(bound)).into(),
+            right: OldMachineTerm::var(Variable(free)).into(),
         };
         quantified(
             Variable(bound),
@@ -226,14 +226,14 @@ fn pointer_index_fold_keys_restore_shadowed_binders_and_keep_free_variables() {
         let fold = OldMachineTerm::RangeFold {
             start: OldMachineTerm::constant(0).into(),
             end: OldMachineTerm::constant(2).into(),
-            initial: OldMachineTerm::Variable(Variable(bound)).into(),
+            initial: OldMachineTerm::var(Variable(bound)).into(),
             accumulator: Variable(bound),
             item: Variable(item),
             body: OldMachineTerm::Binary {
                 format: ty,
                 op: MachineBinaryOp::Add,
-                left: OldMachineTerm::Variable(Variable(bound)).into(),
-                right: OldMachineTerm::Variable(Variable(free)).into(),
+                left: OldMachineTerm::var(Variable(bound)).into(),
+                right: OldMachineTerm::var(Variable(free)).into(),
             }
             .into(),
         };

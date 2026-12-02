@@ -918,8 +918,8 @@ mod tests {
         )
     }
     fn operation(ty: MachineIntegerType, op: Operation) -> Option<(IntegerTerm, IntegerTerm)> {
-        let a = OldMachineTerm::Variable(Variable(995701));
-        let b = OldMachineTerm::Variable(Variable(995702));
+        let a = OldMachineTerm::var(Variable(995701));
+        let b = OldMachineTerm::var(Variable(995702));
         let native =
             representation::operation_word(ty, op, Box::new(a.clone()), Box::new(b.clone()))?;
         Some((
@@ -942,8 +942,8 @@ mod tests {
     fn known_signed_quotient_observation_checks_operands_and_domain() {
         let _session = VerificationSession::enter();
         for ty in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
-            let x = OldMachineTerm::Variable(Variable(995701));
-            let y = OldMachineTerm::Variable(Variable(995702));
+            let x = OldMachineTerm::var(Variable(995701));
+            let y = OldMachineTerm::var(Variable(995702));
             let quotient = OldMachineTerm::Binary {
                 format: ty,
                 op: MachineBinaryOp::Divide,
@@ -1064,7 +1064,7 @@ mod tests {
     fn adjacent_footprint_needs_order_and_the_exact_boundary() {
         let _session = VerificationSession::enter();
         let base = Address::symbolic(Variable(997400));
-        let endpoint = OldMachineTerm::Variable(Variable(997401));
+        let endpoint = OldMachineTerm::var(Variable(997401));
         let memory = |base, end| {
             Resource::Memory(MemoryRange::new_with_element_width(
                 base,
@@ -1108,7 +1108,7 @@ mod tests {
                     Proposition::condition_is(
                         StoredConditionTerm::signed_less_equal(
                             0u32.into(),
-                            OldMachineTerm::Variable(Variable(997500 + i)),
+                            OldMachineTerm::var(Variable(997500 + i)),
                         ),
                         true,
                     )
@@ -1241,7 +1241,7 @@ mod tests {
             OldMachineTerm::Binary {
                 format: ty,
                 op,
-                left: Box::new(OldMachineTerm::Variable(Variable(995710))),
+                left: Box::new(OldMachineTerm::var(Variable(995710))),
                 right: Box::new(OldMachineTerm::constant(count as u32)),
             },
         ))
@@ -1251,7 +1251,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
         let source =
-            IntegerTerm::from_machine(ty, OldMachineTerm::Variable(Variable(995710))).unwrap();
+            IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(995710))).unwrap();
         for count in [0, 1, 2, 31] {
             let exact = IntegerTerm::Multiply(
                 source.clone().into(),

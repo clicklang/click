@@ -338,7 +338,7 @@ mod tests {
     fn cited_machine_conditional_retains_its_written_guard_root() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let [left, right] = [Variable(992183), Variable(992184)].map(OldMachineTerm::Variable);
+        let [left, right] = [Variable(992183), Variable(992184)].map(OldMachineTerm::var);
         let overflow = StoredConditionTerm::written_overflow(
             format,
             OverflowOperation::Add,
@@ -381,7 +381,7 @@ mod tests {
                         .map(OldMachineTerm::uint64_constant)
                 }
             };
-            let subject = OldMachineTerm::Variable(Variable(992188));
+            let subject = OldMachineTerm::var(Variable(992188));
             let operand = |term| KernelTermImport::for_exact_field_inputs().float(format, term);
             let compare = |left, right| {
                 KernelTerm::float_compare(
@@ -502,8 +502,8 @@ mod tests {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let operands = [
-            OldMachineTerm::Variable(Variable(992180)),
-            OldMachineTerm::Variable(Variable(992181)),
+            OldMachineTerm::var(Variable(992180)),
+            OldMachineTerm::var(Variable(992181)),
         ];
         let field = StoredConditionTerm::written_overflow(
             format,
@@ -818,7 +818,7 @@ mod tests {
         for replacement in [
             OldMachineTerm::constant(0),
             OldMachineTerm::constant(1),
-            OldMachineTerm::Variable(Variable(992121)),
+            OldMachineTerm::var(Variable(992121)),
         ] {
             let program = BTreeMap::from([(
                 Variable(992120),

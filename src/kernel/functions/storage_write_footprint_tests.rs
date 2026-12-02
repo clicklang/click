@@ -34,8 +34,8 @@ fn write_span_must_fit_inside_owned_byte_footprint() {
 #[test]
 fn a_symbolic_index_write_is_placed_by_its_element_bounds() {
     let base = Address::new("global:owned".into(), AddressOffset::constant(0));
-    let j = OldMachineTerm::Variable(Variable(99_001));
-    let n = OldMachineTerm::Variable(Variable(99_002));
+    let j = OldMachineTerm::var(Variable(99_001));
+    let n = OldMachineTerm::var(Variable(99_002));
     let owned = |end: OldMachineTerm| {
         vec![MemoryRange::new_with_element_width(
             base.clone(),

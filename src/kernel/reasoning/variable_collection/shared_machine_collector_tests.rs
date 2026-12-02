@@ -30,7 +30,7 @@ fn shared_machine_collectors_preserve_carriers_binders_and_loads() {
                 IntegerTerm::var(accumulator).into(),
                 IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
                     MachineIntegerType::Int32,
-                    OldMachineTerm::Variable(accumulator),
+                    OldMachineTerm::var(accumulator),
                 ))
                 .into(),
             ),
@@ -53,7 +53,7 @@ fn shared_machine_collectors_preserve_carriers_binders_and_loads() {
             let native = OldMachineTerm::Binary {
                 format,
                 op: MachineBinaryOp::Add,
-                left: OldMachineTerm::Variable(machine_variable).into(),
+                left: OldMachineTerm::var(machine_variable).into(),
                 right: leaf.into(),
             };
             let machine = shared(&native, format);
@@ -181,7 +181,7 @@ fn conditional_conversion_capture_and_scope_use_written_operands() {
         condition: StoredConditionTerm::variable(guard),
         then_term: convert(IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
             MachineIntegerType::Int32,
-            OldMachineTerm::Variable(machine_variable),
+            OldMachineTerm::var(machine_variable),
         ))),
         else_term: convert(IntegerTerm::var(integer_variable)),
     };
@@ -217,13 +217,13 @@ fn a_conditional_index_and_comparison_capture_the_guard_and_both_scoped_arms() {
         condition: StoredConditionTerm::variable(guard),
         then_term: Box::new(OldMachineTerm::RangeFold {
             start: OldMachineTerm::constant(0).into(),
-            end: OldMachineTerm::Variable(limit).into(),
+            end: OldMachineTerm::var(limit).into(),
             initial: OldMachineTerm::constant(0).into(),
             accumulator,
             item,
-            body: OldMachineTerm::Variable(item).into(),
+            body: OldMachineTerm::var(item).into(),
         }),
-        else_term: OldMachineTerm::Variable(otherwise).into(),
+        else_term: OldMachineTerm::var(otherwise).into(),
     };
     let machine = shared(&word, format);
     let comparison = KernelTerm::boolean_comparison_raw(
@@ -262,8 +262,8 @@ fn shared_fold_endpoint_collectors_keep_outer_variables_and_inner_binders() {
     let native = OldMachineTerm::Binary {
         format,
         op: MachineBinaryOp::Add,
-        left: OldMachineTerm::Variable(outer).into(),
-        right: OldMachineTerm::Variable(item).into(),
+        left: OldMachineTerm::var(outer).into(),
+        right: OldMachineTerm::var(item).into(),
     };
     let machine = shared(&native, format);
     let endpoint = SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0))
@@ -279,7 +279,7 @@ fn shared_fold_endpoint_collectors_keep_outer_variables_and_inner_binders() {
         item,
         IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
             format,
-            OldMachineTerm::Variable(item),
+            OldMachineTerm::var(item),
         )),
     );
     let exports = KernelTermExport::machine_export_count();
@@ -451,7 +451,7 @@ fn cell_variable_counts_and_deltas_traverse_the_retained_value() {
     let [x, y] = [Variable(989_980), Variable(989_981)];
     let format = MachineIntegerType::Int32;
     let [a, b] = [x, y].map(|variable| {
-        KernelTermImport::default().machine(format, &OldMachineTerm::Variable(variable))
+        KernelTermImport::default().machine(format, &OldMachineTerm::var(variable))
     });
     let root = KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [a, b]);
     let cell = crate::kernel::StoredMemoryValue::from(ExecutionValue::Shared(root));

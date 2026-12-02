@@ -256,7 +256,7 @@ mod tests {
             spelling: MachineCastSpelling::Generic,
             from: format,
             to: format,
-            value: Box::new(OldMachineTerm::Variable(Variable(995879))),
+            value: Box::new(OldMachineTerm::var(Variable(995879))),
         };
         assert_ne!(crate::kernel::canonical_term(&written), written);
         let operand = SharedMachineIntegerTerm::from_shared(

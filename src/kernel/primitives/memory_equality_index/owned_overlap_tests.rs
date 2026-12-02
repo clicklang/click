@@ -114,7 +114,7 @@ fn a_query_read_definition_is_registered_in_the_paired_namespace() {
         C_POINTER_BYTE_WIDTH,
         &crate::kernel::ProgramPoint::starting_at((&retained_state).memory()),
     );
-    let read = Address::loaded(&OldMachineTerm::Variable(variable)).unwrap();
+    let read = Address::loaded(&OldMachineTerm::var(variable)).unwrap();
     facts.register_pointer_read(&read, &retained_state, &field);
     let _operation = crate::kernel::search::FastOperationScope::enter(
         "ownership through a newly registered read",
@@ -133,7 +133,7 @@ fn incomplete_indexes_refuse_but_cold_maintained_coordinates_decide() {
     let symbolic = ResourceFact::own_memory(MemoryRange::new_with_element_width(
         p.clone(),
         0u32.into(),
-        OldMachineTerm::Variable(Variable(8_760_000)),
+        OldMachineTerm::var(Variable(8_760_000)),
         1,
     ));
     let resources = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(symbolic);
@@ -220,7 +220,7 @@ fn cold_ownership_uses_produced_intervals_without_preparing_a_graph() {
 #[test]
 fn symbolic_boundary_uses_direct_bounds_and_does_not_invent_an_overlap() {
     let p = at(30);
-    let x = OldMachineTerm::Variable(Variable(8_760_030));
+    let x = OldMachineTerm::var(Variable(8_760_030));
     let empty = PureFactContext::new();
     let parent = ResourceContext::new().unchecked_with_fact(owner(p.clone(), 8, 12));
     let query = ResourceFact::own_memory(MemoryRange::new_with_element_width(

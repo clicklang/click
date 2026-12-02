@@ -91,7 +91,7 @@ mod tests {
         for pointer in base {
             values.push(pointer.with_offset(AddressOffset::raw_add(
                 AddressOffset::constant(0),
-                AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(999002)), 4),
+                AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(999002)), 4),
             )));
         }
         values

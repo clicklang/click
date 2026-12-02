@@ -30,7 +30,7 @@ fn consistent_context_retains_its_symbolic_premise() {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::Variable(Variable(777)),
+                &OldMachineTerm::var(Variable(777)),
                 &OldMachineTerm::constant(0),
             ],
         ),
@@ -102,7 +102,7 @@ fn retained_premises_ignore_unrelated_ambient_context_at_scale() {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::Variable(Variable(777)),
+                &OldMachineTerm::var(Variable(777)),
                 &OldMachineTerm::constant(0),
             ],
         ),
