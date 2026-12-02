@@ -884,11 +884,11 @@ impl KernelTerm {
                 format,
                 operator,
                 operand,
-            } => Some(OldMachineTerm::Unary {
-                format: *format,
-                op: *operator,
-                operand: Box::new(atom(operand)?),
-            }),
+            } => Some(OldMachineTerm::written_unary(
+                *format,
+                *operator,
+                atom(operand)?,
+            )),
             KernelTermNode::MachineBinary {
                 format,
                 operator,

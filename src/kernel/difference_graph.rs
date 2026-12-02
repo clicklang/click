@@ -1984,14 +1984,10 @@ fn word_domain(term: &OldMachineTerm) -> Domain {
                 | MachineBinaryOp::BitwiseXor,
             ..
         }
-        | T::Unary {
-            format: MachineIntegerType::UInt64,
-            op: MachineUnaryOp::BitwiseNot,
-            ..
-        }
         | cast_term!(UInt64From32, _)
         | cast_term!(UInt64FromInt32, _)
         | cast_term!(UInt64FromInt64, _) => Domain::UInt64,
+        T::RetainedUnary(unary) if unary.parts().0 == MachineIntegerType::UInt64 => Domain::UInt64,
         _ => Domain::Int64,
     }
 }

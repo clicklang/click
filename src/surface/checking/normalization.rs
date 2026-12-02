@@ -2,11 +2,11 @@ mod machine;
 use super::*;
 use crate::kernel::MachineIntegerType;
 use crate::kernel::binary_node;
+use crate::kernel::binary_term;
 use crate::kernel::{
     BitvectorComparisonOp, BooleanOperandView, CompareRelation, IntegerComparisonOperator,
     KernelTerm, KernelTermNode, MachineOperandView, StoredConditionTerm, StoredMachineTerm,
 };
-use crate::kernel::{binary_term, unary_term};
 #[cfg(test)]
 #[cfg(not(feature = "fast-gate"))]
 use crate::surface::planning::solve::plan_explicit_equality_rewrites_from;
@@ -361,7 +361,6 @@ pub(in crate::surface) fn evaluate_bitvector_constant(term: &OldMachineTerm) -> 
 
         OldMachineTerm::RetainedVariable(_)
         | crate::kernel::binary_wide_term!(..)
-        | crate::kernel::unary_wide_term!(..)
         | OldMachineTerm::RangeFold { .. }
         | OldMachineTerm::PureFunctionApplication { .. }
         | OldMachineTerm::ClickFunctionApplication { .. }
@@ -434,7 +433,13 @@ pub(in crate::surface) fn evaluate_bitvector_constant(term: &OldMachineTerm) -> 
         binary_term!(Bits32, BitwiseXor, left, right) => {
             Some(evaluate_bitvector_constant(left)? ^ evaluate_bitvector_constant(right)?)
         }
-        unary_term!(Bits32, BitwiseNot, value) => Some(!evaluate_bitvector_constant(value)?),
+        OldMachineTerm::RetainedUnary(unary) => {
+            let (format, _, _) = unary.parts();
+            if format.format().bits() != 32 {
+                return None;
+            }
+            Some(!evaluate_bitvector_constant(unary.written_child())?)
+        }
         OldMachineTerm::If {
             condition,
             then_term,
@@ -501,7 +506,12 @@ pub(in crate::surface) fn normalize_bitvector(term: &OldMachineTerm) -> OldMachi
         binary_term!(Int32, BitwiseXor, left, right) => {
             bitvector32_xor(normalize_bitvector(left), normalize_bitvector(right))
         }
-        unary_term!(Int32, BitwiseNot, value) => bitvector32_not(normalize_bitvector(value)),
+        crate::kernel::OldMachineTerm::RetainedUnary(unary)
+            if unary.parts().0 == crate::kernel::MachineIntegerType::Int32 =>
+        {
+            let value = unary.written_child();
+            bitvector32_not(normalize_bitvector(value))
+        }
         OldMachineTerm::If {
             condition,
             then_term,

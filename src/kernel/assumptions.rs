@@ -2802,14 +2802,11 @@ fn hash_memory_blind_bitvector<H: std::hash::Hasher>(term: &OldMachineTerm, hash
         | cast_term!(UInt32From64, value)
         | cast_term!(UInt64FromInt32, value)
         | cast_term!(UInt64FromInt64, value) => hash_memory_blind_bitvector(value, hasher),
-        OldMachineTerm::Unary {
-            format,
-            op,
-            operand,
-        } => {
-            std::hash::Hash::hash(format, hasher);
-            std::hash::Hash::hash(op, hasher);
-            hash_memory_blind_bitvector(operand, hasher)
+        OldMachineTerm::RetainedUnary(unary) => {
+            let (format, op, _) = unary.parts();
+            std::hash::Hash::hash(&format, hasher);
+            std::hash::Hash::hash(&op, hasher);
+            hash_memory_blind_bitvector(unary.written_child(), hasher)
         }
         OldMachineTerm::Binary {
             format,
@@ -3449,8 +3446,18 @@ fn collect_bitvector_memory_loads_with_width(
         | cast_term!(UInt64From32, value)
         | cast_term!(UInt32From64, value)
         | cast_term!(UInt64FromInt32, value)
-        | cast_term!(UInt64FromInt64, value)
-        | OldMachineTerm::Unary { operand: value, .. } => {
+        | cast_term!(UInt64FromInt64, value) => {
+            let child_width = width;
+            collect_bitvector_memory_loads_with_width(
+                value,
+                current_memory,
+                loads,
+                child_width,
+                seen_integers,
+            )
+        }
+        OldMachineTerm::RetainedUnary(unary) => {
+            let value = unary.written_child();
             let child_width = width;
             collect_bitvector_memory_loads_with_width(
                 value,

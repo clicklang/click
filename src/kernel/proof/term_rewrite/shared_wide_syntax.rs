@@ -363,11 +363,8 @@ mod tests {
                     OldMachineTerm::int64_constant(0),
                     OldMachineTerm::uint64_constant(1),
                 ] {
-                    let native = OldMachineTerm::Unary {
-                        format,
-                        op: MachineUnaryOp::BitwiseNot,
-                        operand: value.into(),
-                    };
+                    let native =
+                        OldMachineTerm::written_unary(format, MachineUnaryOp::BitwiseNot, value);
                     let root = imported(observed, native.clone());
                     let expected =
                         PureFactContext::new().simplify_bitvector_under_assumptions(&native);

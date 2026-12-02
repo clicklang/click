@@ -1,7 +1,6 @@
 use super::*;
 #[cfg(test)]
 use crate::kernel::binary_node;
-use crate::kernel::unary_term;
 use crate::kernel::{CompareRelation, SharedAddress, SharedAddressOffset, WrittenPointerEquality};
 use crate::kernel::{MachineCastSpelling, cast_term};
 
@@ -4292,7 +4291,10 @@ fn collect_bitvector_bound_variables(term: &OldMachineTerm, variables: &mut BTre
                 collect_bitvector_bound_variables(operand, variables);
             }
         }
-        unary_term!(Int32, BitwiseNot, value) => {
+        crate::kernel::OldMachineTerm::RetainedUnary(unary)
+            if unary.parts().0 == crate::kernel::MachineIntegerType::Int32 =>
+        {
+            let value = unary.written_child();
             collect_bitvector_bound_variables(value, variables);
         }
         OldMachineTerm::BoolCast { value, .. } => {
@@ -4366,8 +4368,9 @@ fn collect_bitvector_bound_variables(term: &OldMachineTerm, variables: &mut BTre
         | cast_term!(UInt32From64, value)
         | cast_term!(Int64FromUInt32, value)
         | cast_term!(UInt64FromInt32, value)
-        | cast_term!(UInt64FromInt64, value)
-        | OldMachineTerm::Unary { operand: value, .. } => {
+        | cast_term!(UInt64FromInt64, value) => collect_bitvector_bound_variables(value, variables),
+        OldMachineTerm::RetainedUnary(unary) => {
+            let value = unary.written_child();
             collect_bitvector_bound_variables(value, variables)
         }
         crate::kernel::binary_wide_term!(left, right) => {

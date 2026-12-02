@@ -1277,13 +1277,8 @@ pub enum OldMachineTerm {
         left: Box<OldMachineTerm>,
         right: Box<OldMachineTerm>,
     },
-    /// `op operand`, the operand read at `format`, under the same format
-    /// restriction as [`Self::Binary`]: the 32-bit complement is at `int32`.
-    Unary {
-        format: MachineIntegerType,
-        op: MachineUnaryOp,
-        operand: Box<OldMachineTerm>,
-    },
+    /// The typed unary producer held by a native word field.
+    RetainedUnary(kernel_term::StoredMachineUnary),
     If {
         condition: StoredConditionTerm,
         then_term: Box<OldMachineTerm>,
@@ -1416,16 +1411,7 @@ impl std::fmt::Debug for OldMachineTerm {
                 .field("left", left)
                 .field("right", right)
                 .finish(),
-            Self::Unary {
-                format,
-                op,
-                operand,
-            } => f
-                .debug_struct("Unary")
-                .field("format", format)
-                .field("op", op)
-                .field("operand", operand)
-                .finish(),
+            Self::RetainedUnary(unary) => unary.fmt(f),
             Self::If {
                 condition,
                 then_term,
@@ -1526,7 +1512,7 @@ pub enum MachineBinaryOp {
     BitwiseXor,
 }
 
-/// The operator of a machine unary term ([`OldMachineTerm::Unary`]).
+/// The operator of a machine unary term ([`OldMachineTerm::RetainedUnary`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum MachineUnaryOp {
     BitwiseNot,
@@ -1984,65 +1970,6 @@ macro_rules! binary_node {
 }
 pub(crate) use binary_node;
 
-/// Matches the machine operation `op $operand` at one format, as
-/// `unary_term!(Int32, BitwiseNot, operand)`; `Bits32` (and `Bits32 @ f`)
-/// as for [`binary_term`].
-macro_rules! unary_term {
-    (Bits32, $op:ident, ..) => {
-        $crate::kernel::OldMachineTerm::Unary {
-            format: $crate::kernel::MachineIntegerType::Int32
-                | $crate::kernel::MachineIntegerType::UInt32,
-            op: $crate::kernel::MachineUnaryOp::$op,
-            ..
-        }
-    };
-    (Bits32, $op:ident, $operand:pat) => {
-        $crate::kernel::OldMachineTerm::Unary {
-            format: $crate::kernel::MachineIntegerType::Int32
-                | $crate::kernel::MachineIntegerType::UInt32,
-            op: $crate::kernel::MachineUnaryOp::$op,
-            operand: $operand,
-        }
-    };
-    (Bits32 @ $bound:ident, $op:ident, $operand:pat) => {
-        $crate::kernel::OldMachineTerm::Unary {
-            format:
-                $bound @ ($crate::kernel::MachineIntegerType::Int32
-                | $crate::kernel::MachineIntegerType::UInt32),
-            op: $crate::kernel::MachineUnaryOp::$op,
-            operand: $operand,
-        }
-    };
-    ($format:ident, $op:ident, ..) => {
-        $crate::kernel::OldMachineTerm::Unary {
-            format: $crate::kernel::MachineIntegerType::$format,
-            op: $crate::kernel::MachineUnaryOp::$op,
-            ..
-        }
-    };
-    ($format:ident, $op:ident, $operand:pat) => {
-        $crate::kernel::OldMachineTerm::Unary {
-            format: $crate::kernel::MachineIntegerType::$format,
-            op: $crate::kernel::MachineUnaryOp::$op,
-            operand: $operand,
-        }
-    };
-}
-pub(crate) use unary_term;
-
-/// Builds the bare machine node `op $operand` at one format from a boxed
-/// operand: `unary_node!(Int32, BitwiseNot, operand)`.
-macro_rules! unary_node {
-    ($format:ident, $op:ident, $operand:expr $(,)?) => {
-        $crate::kernel::OldMachineTerm::Unary {
-            format: $crate::kernel::MachineIntegerType::$format,
-            op: $crate::kernel::MachineUnaryOp::$op,
-            operand: $operand,
-        }
-    };
-}
-pub(crate) use unary_node;
-
 /// The low 32 bits of a written word.
 pub(crate) const fn constant_u32(bits: u128) -> u32 {
     bits as u32
@@ -2108,40 +2035,6 @@ macro_rules! binary_wide_term {
     };
 }
 pub(crate) use binary_wide_term;
-
-/// Matches every one-operand machine operator node ([`OldMachineTerm::Unary`]) that is not at a
-/// 32-bit format, binding its operand to `$operand`. Only the 64-bit complements are built there;
-/// with `unary_term!(Bits32, BitwiseNot, ..)` it matches every `Unary` node.
-macro_rules! unary_wide_term {
-    (..) => {
-        $crate::kernel::OldMachineTerm::Unary {
-            format: $crate::kernel::MachineIntegerType::Int64
-                | $crate::kernel::MachineIntegerType::UInt64
-                | $crate::kernel::MachineIntegerType::Int8
-                | $crate::kernel::MachineIntegerType::Int16
-                | $crate::kernel::MachineIntegerType::UInt8
-                | $crate::kernel::MachineIntegerType::UInt16
-                | $crate::kernel::MachineIntegerType::Int128
-                | $crate::kernel::MachineIntegerType::UInt128,
-            ..
-        }
-    };
-    ($operand:pat) => {
-        $crate::kernel::OldMachineTerm::Unary {
-            format: $crate::kernel::MachineIntegerType::Int64
-                | $crate::kernel::MachineIntegerType::UInt64
-                | $crate::kernel::MachineIntegerType::Int8
-                | $crate::kernel::MachineIntegerType::Int16
-                | $crate::kernel::MachineIntegerType::UInt8
-                | $crate::kernel::MachineIntegerType::UInt16
-                | $crate::kernel::MachineIntegerType::Int128
-                | $crate::kernel::MachineIntegerType::UInt128,
-            operand: $operand,
-            ..
-        }
-    };
-}
-pub(crate) use unary_wide_term;
 
 /// Matches every two-operand [`OldMachineTerm`] operation of any width, binding the operands to
 /// `$left` and `$right`.
@@ -2402,16 +2295,6 @@ macro_rules! cast_op {
     };
 }
 pub(crate) use cast_op;
-
-/// Matches a machine integer unary operation or conversion, binding its operand to
-/// `$term`.
-macro_rules! unary_machine_term {
-    ($term:pat) => {
-        $crate::kernel::OldMachineTerm::Unary { operand: $term, .. }
-            | $crate::kernel::OldMachineTerm::Cast { value: $term, .. }
-    };
-}
-pub(crate) use unary_machine_term;
 
 /// Which decodings of one pointer cell's bytes are one pointer value
 /// (`design/loads.md`, "Pointers"). Every object-pointer type decodes the

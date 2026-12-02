@@ -1732,7 +1732,9 @@ fn collect_memory_load_work_with<'a>(
                         work.push(MemoryLoadFootprintWork::Term(left, depth + 1));
                         work.push(MemoryLoadFootprintWork::Term(right, depth + 1));
                     }
-                    crate::kernel::unary_machine_term!(value) => {
+                    term @ (crate::kernel::OldMachineTerm::Cast { .. }
+                    | crate::kernel::OldMachineTerm::RetainedUnary(_)) => {
+                        let (_, value) = term.as_unary().expect("unary word operand");
                         work.push(MemoryLoadFootprintWork::Term(value, depth + 1));
                     }
                     OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {}

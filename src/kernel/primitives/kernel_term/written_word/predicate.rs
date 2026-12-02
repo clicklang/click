@@ -42,7 +42,7 @@ enum WordTokens<'a> {
 
 enum WordToken<'a> {
     Binary(MachineBinaryOp, MachineIntegerType),
-    Unary(MachineIntegerType, MachineUnaryOp),
+    Unary(&'a StoredMachineUnary),
     Leaf(Cow<'a, OldMachineTerm>),
 }
 
@@ -54,7 +54,7 @@ impl<'a> Iterator for WordTokens<'a> {
         Some(match self {
             Self::Retained(parts) => match parts.next()? {
                 Part::Binary(operator, format) => WordToken::Binary(*operator, *format),
-                Part::Unary(format, operator) => WordToken::Unary(*format, *operator),
+                Part::Unary(unary) => WordToken::Unary(unary),
                 Part::Atom(leaf) => WordToken::Leaf(Cow::Owned(leaf.word())),
                 _ => unreachable!("leaf arithmetic token"),
             },
@@ -68,14 +68,7 @@ impl<'a> Iterator for WordTokens<'a> {
                     pending.extend([right.as_ref(), left.as_ref()]);
                     WordToken::Binary(*op, *format)
                 }
-                OldMachineTerm::Unary {
-                    format,
-                    op,
-                    operand,
-                } => {
-                    pending.push(operand);
-                    WordToken::Unary(*format, *op)
-                }
+                OldMachineTerm::RetainedUnary(unary) => WordToken::Unary(unary),
                 leaf => WordToken::Leaf(Cow::Borrowed(leaf)),
             },
         })
@@ -87,7 +80,7 @@ impl WordToken<'_> {
         use WordToken::*;
         match (self, other) {
             (Binary(op_a, fmt_a), Binary(op_b, fmt_b)) => (op_a, fmt_a).cmp(&(op_b, fmt_b)),
-            (Unary(fmt_a, op_a), Unary(fmt_b, op_b)) => (fmt_a, op_a).cmp(&(fmt_b, op_b)),
+            (Unary(a), Unary(b)) => a.cmp(b),
             (Leaf(a), Leaf(b)) => a.cmp(b),
             _ => self.rank().cmp(&other.rank()),
         }
@@ -154,10 +147,9 @@ impl Hash for PredicateWord<'_> {
                     operator.hash(state);
                     format.hash(state);
                 }
-                WordToken::Unary(format, operator) => {
+                WordToken::Unary(unary) => {
                     3isize.hash(state);
-                    format.hash(state);
-                    operator.hash(state);
+                    unary.hash(state);
                 }
                 WordToken::Leaf(word) => word.hash(state),
             }
@@ -195,6 +187,12 @@ mod tests {
             binary(Add, UInt32, nested(), Word::constant(1)),
             binary(Add, Int32, nested(), Word::constant(2)),
             binary(Subtract, Int32, nested(), Word::constant(1)),
+            binary(
+                Add,
+                Int32,
+                Word::written_unary(Int32, MachineUnaryOp::BitwiseNot, nested()),
+                Word::constant(1),
+            ),
         ];
         let roots = samples
             .each_ref()

@@ -1427,11 +1427,7 @@ mod tests {
             let zero = KernelTermExport::machine(&constant(ty, 0)).unwrap();
             terms.push((
                 ty,
-                OldMachineTerm::Unary {
-                    format: ty,
-                    op: MachineUnaryOp::BitwiseNot,
-                    operand: Box::new(x.clone()),
-                },
+                OldMachineTerm::written_unary(ty, MachineUnaryOp::BitwiseNot, x.clone()),
                 zero.clone(),
             ));
             for destination in [T::Int8, T::UInt16, T::Int32, T::UInt32, T::Int64, T::UInt64] {

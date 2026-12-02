@@ -106,8 +106,11 @@ fn collect_offset_load_variables_from_term(
         | cast_term!(UInt32From64, value)
         | cast_term!(Int64FromUInt32, value)
         | cast_term!(UInt64FromInt32, value)
-        | cast_term!(UInt64FromInt64, value)
-        | OldMachineTerm::Unary { operand: value, .. } => {
+        | cast_term!(UInt64FromInt64, value) => {
+            collect_offset_load_variables_from_term(value, load_variables);
+        }
+        OldMachineTerm::RetainedUnary(unary) => {
+            let value = unary.written_child();
             collect_offset_load_variables_from_term(value, load_variables);
         }
         crate::kernel::binary_wide_term!(left, right) => {
@@ -185,8 +188,11 @@ fn assert_scaled_index_free_of_raw_loads(
         | cast_term!(UInt32From64, value)
         | cast_term!(Int64FromUInt32, value)
         | cast_term!(UInt64FromInt32, value)
-        | cast_term!(UInt64FromInt64, value)
-        | OldMachineTerm::Unary { operand: value, .. } => {
+        | cast_term!(UInt64FromInt64, value) => {
+            assert_scaled_index_free_of_raw_loads(value, load_variables);
+        }
+        OldMachineTerm::RetainedUnary(unary) => {
+            let value = unary.written_child();
             assert_scaled_index_free_of_raw_loads(value, load_variables);
         }
         crate::kernel::binary_wide_term!(left, right) => {
@@ -361,11 +367,7 @@ fn canonical_term_is_idempotent_for_every_term_shape() {
     }
     macro_rules! machine_unary {
         ($format:ident, $op:ident, $value:expr) => {
-            OldMachineTerm::Unary {
-                format: MachineIntegerType::$format,
-                op: MachineUnaryOp::$op,
-                operand: Box::new($value),
-            }
+            OldMachineTerm::written_unary(MachineIntegerType::$format, MachineUnaryOp::$op, $value)
         };
     }
     macro_rules! unary {

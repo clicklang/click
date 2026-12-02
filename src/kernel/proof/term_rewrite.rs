@@ -975,7 +975,11 @@ fn collect_written_compound_carriers(
     }
     let children = match part {
         Part::Binary(..) => 2,
-        Part::Unary(..) | Part::Cast(..) => 1,
+        Part::Unary(unary) => {
+            collect_numeric_program_carriers(unary.parts().2, variables);
+            return;
+        }
+        Part::Cast(..) => 1,
         Part::Choice(condition) => {
             collect_stored_condition_carriers(condition, variables);
             2
@@ -1524,7 +1528,11 @@ fn collect_bitvector_carriers(term: &OldMachineTerm, variables: &mut CarrierVari
             }
             collect_bitvector_carriers(right, variables);
         }
-        crate::kernel::unary_machine_term!(value) => collect_bitvector_carriers(value, variables),
+        term @ (crate::kernel::OldMachineTerm::Cast { .. }
+        | crate::kernel::OldMachineTerm::RetainedUnary(_)) => {
+            let (_, value) = term.as_unary().expect("unary word operand");
+            collect_bitvector_carriers(value, variables)
+        }
         OldMachineTerm::BoolCast { value, .. } => {
             collect_stored_condition_carriers(value, variables)
         }

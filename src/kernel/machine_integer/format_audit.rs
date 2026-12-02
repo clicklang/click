@@ -68,10 +68,10 @@ pub(crate) fn is_sign_free_word_operator(term: &crate::kernel::OldMachineTerm) -
                 | Op::BitwiseOr
                 | Op::BitwiseXor,
             ..
-        } | crate::kernel::OldMachineTerm::Unary {
-            format: Ty::Int32,
-            ..
         }
+    ) || matches!(
+        crate::kernel::MachineOperandView::from(term).unary(),
+        Some((Ty::Int32, _, _))
     )
 }
 

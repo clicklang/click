@@ -4,6 +4,7 @@
 use super::*;
 use crate::kernel::MachineIntegerType;
 use crate::kernel::WrittenPointerEquality;
+use crate::kernel::binary_term;
 use crate::kernel::machine_integer::comparison::integer_comparison_field;
 use crate::kernel::machine_integer::representation;
 use crate::kernel::{
@@ -13,7 +14,6 @@ use crate::kernel::{
 use crate::kernel::{CompareRelation, OverflowOperation};
 use crate::kernel::{IntegerComparisonOperator, MachineBinaryOp, SharedIntegerTerm};
 use crate::kernel::{MachineCastSpelling, cast_op};
-use crate::kernel::{binary_term, unary_term};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum ArgumentTag {
@@ -1081,8 +1081,12 @@ impl TermClasses {
                     if width == W::Bits32 {
                         // A complement reads a word; a conversion reads its
                         // operand at the source's width.
-                        let unary = if let unary_term!(Bits32, BitwiseNot, value) = term {
-                            Some((Int32Unary::Not, value.as_ref(), false, W::Bits32))
+                        let unary = if let crate::kernel::OldMachineTerm::RetainedUnary(unary) =
+                            term
+                            && unary.parts().0.format().bits() == 32
+                        {
+                            let value = unary.written_child();
+                            Some((Int32Unary::Not, value, false, W::Bits32))
                         } else {
                             constants::word_cast_operand(term).map(
                                 |(value, source, destination)| {
