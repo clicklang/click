@@ -1079,6 +1079,10 @@ impl AnnotationLowerer<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 self.lower_resource_count(name, arguments, environment)
             }
+            // As the Syntax lowering reads a C name the program binds.
+            SurfaceTerm::ProgramBinding { name, .. } => {
+                self.lower_program_binding_to_spec(name, environment)
+            }
             // As the Syntax lowering reads a resource's scalar field.
             SurfaceTerm::ResourceField { access } => {
                 self.lower_native_resource_field(access, environment)
@@ -1387,6 +1391,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::Field { .. }
             | SurfaceTerm::ResourceField { .. }
             | SurfaceTerm::ResourceCount { .. }
+            | SurfaceTerm::ProgramBinding { .. }
             | SurfaceTerm::Program { .. }
             | SurfaceTerm::AlgebraicConstructor { .. }
             | SurfaceTerm::AlgebraicApply { .. }
@@ -2608,6 +2613,18 @@ impl Elaborator<'_> {
                 SurfaceTerm::Negate {
                     kind: ArithmeticKind::Native,
                     operand: Box::new(self.native_surface_term(*operand, typing)),
+                }
+            }
+            // A C name the program binds, at the type its declaration
+            // gives it; one with no known type stays `Untyped`.
+            SyntaxTerm::ProgramBinding(name)
+                if let Some(interface_type) = typing
+                    .program_binding_click_type(name.as_str())
+                    .and_then(|click_type| click_type.interface_type()) =>
+            {
+                SurfaceTerm::ProgramBinding {
+                    name,
+                    ty: interface_type.to_kernel_type(),
                 }
             }
             // A Click binder read as a C value is read as the C name of its
