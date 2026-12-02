@@ -524,6 +524,10 @@ fn retained_values_equal_for_memory_resolution(
     right: &crate::kernel::ExecutionValue,
     assumptions: &PureFactContext,
 ) -> bool {
+    use crate::kernel::FloatOperandView;
+    if left.float().map(FloatOperandView::format) != right.float().map(FloatOperandView::format) {
+        return false;
+    }
     if left.same_written_value(right) {
         return true;
     }
@@ -3401,6 +3405,45 @@ mod materialized_function_load_tests {
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert!(!first.has_cached_machine_leaf());
             assert!(!other.has_cached_machine_leaf());
+        }
+    }
+
+    #[test]
+    fn float_outcome_resolution_refuses_other_domains_without_export() {
+        use crate::kernel::{
+            ExecutionValue, KernelFloatType, KernelTermExport, VerificationSession,
+        };
+
+        let _session = VerificationSession::enter();
+        let facts = PureFactContext::new();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+        let cell = Address::symbolic(Variable(999_184));
+        let read = |format| KernelTerm::float_read(format, point.clone(), cell.shared().clone());
+        let single = read(KernelFloatType::Float32);
+        let double = read(KernelFloatType::Float64);
+        let single_value = ExecutionValue::Shared(single.clone());
+        let double_value = ExecutionValue::Shared(double.clone());
+        let void = ExecutionValue::Native(ProgramValue::Void);
+        let exports = KernelTermExport::float_export_count();
+        for (operand, other) in [
+            (&single_value, &double_value),
+            (&single_value, &void),
+            (&double_value, &void),
+        ] {
+            assert!(retained_values_equal_for_memory_resolution(
+                operand, operand, &facts
+            ));
+            assert!(!retained_values_equal_for_memory_resolution(
+                operand, other, &facts
+            ));
+            assert!(!retained_values_equal_for_memory_resolution(
+                other, operand, &facts
+            ));
+        }
+        assert_eq!(KernelTermExport::float_export_count(), exports);
+        for root in [single, double] {
+            assert!(!root.has_cached_native_argument());
+            assert!(!root.has_cached_machine_leaf());
         }
     }
 
