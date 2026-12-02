@@ -2524,6 +2524,24 @@ fn try_check_structural_function_proof_inner<'a>(
                     ));
                     advanced = next.leave_call_outcome_arm(&owner);
                 }
+                let returned_exit = advanced.arm_at_function_exit(&record, true);
+                let threw_exit = advanced.arm_at_function_exit(&record, false);
+                let mixed = returned_exit != threw_exit;
+                if mixed {
+                    // The arm that has left the function owes its own exit
+                    // claims. Run the following proof on the sole continuing
+                    // arm, where its facts remain available.
+                    let continuing = advanced.focus_split_arm(&record, !returned_exit)?;
+                    advanced = driven!(advance_focused_execution_region(
+                        continuing,
+                        None,
+                        continuation,
+                        staged_expansion_capture.as_mut(),
+                        proof_site.as_ref(),
+                        owning_source_index,
+                        1,
+                    ));
+                }
                 if !advanced.is_at_function_exit() {
                     return decline();
                 }
@@ -2531,7 +2549,7 @@ fn try_check_structural_function_proof_inner<'a>(
                     .join_focused_call_outcomes_terminal(&record)?
                     .restore_execution_tactic_attribution(&owner)?;
                 saw_structure = true;
-                current = continuation;
+                current = if mixed { &DONE_PROOF } else { continuation };
             }
             InternalProofNode::If {
                 index,
@@ -4109,7 +4127,7 @@ fn advance_execution_match<'a>(
     owning_source_index: usize,
     depth: usize,
 ) -> Driven<Proof<'a>> {
-    let proof = proof.prepare_execution_match(true, source_index)?;
+    let proof = proof.prepare_execution_match(source.ensuring.is_some(), source_index)?;
     advance_prepared_execution_match(
         proof,
         source,

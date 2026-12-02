@@ -1327,11 +1327,12 @@ At a maybe-throwing call, `outcomes` executes the call and starts each arm
 at its checked successor. Inside a `try`/`catch (int name)` the `threw` arm
 follows the caught exceptional edge into the handler.
 
-Outside any `try` the `threw` arm ends at function exit with that throw, while
-the `returned` arm continues with the rest of the function and may hold the next
-call's own nested `outcomes`. The implicit tail splits every maybe-throwing call this
-way, inside a C `if` arm as well as at top level, and expansion writes the split
-it took.
+Outside any `try` the `threw` arm ends at function exit with that throw.
+In a function's outer proof block, tactics after a split with one continuing
+outcome run on that outcome with its facts. The exiting outcome proves its
+claims in its own arm (`mdtests/outcomes_one_arm_continues.md`). The implicit
+tail also handles maybe-throwing calls inside a C branch, and expansion
+retains the split it took.
 
 Write `returned(value)` to name the checked value of a call whose result the
 program uses. Write `threw(error)` to name the thrown payload. Each name is a
