@@ -675,6 +675,9 @@ pub(crate) struct MachineMatchArmView<'a> {
 
 impl<'a> MachineOperandView<'a> {
     pub(crate) fn written_leaf(self) -> Option<WrittenMachineLeaf> {
+        if PredicateWord::from_view(self).is_some() {
+            return None;
+        }
         use WrittenMachineLeaf as Leaf;
         let written = match self {
             Self::Shared(root) => match root.node() {
@@ -1103,6 +1106,12 @@ impl<'a> MachineOperandView<'a> {
     pub(crate) fn written_read_point(self) -> Option<(&'a ProgramPoint, Address, LoadKind)> {
         match self {
             Self::Shared(root) => {
+                if let Some(slot) = root.node().written_word_slot() {
+                    return slot.written_read_point();
+                }
+                if root.node().written_word_slots().is_some() {
+                    return None;
+                }
                 if let Some(input) = root
                     .written_machine_input()
                     .or_else(|| root.retained_machine_input())
@@ -1222,6 +1231,9 @@ impl<'a> MachineOperandView<'a> {
         MachineIntegerType,
         Self,
     )> {
+        if PredicateWord::from_view(self).is_some() {
+            return None;
+        }
         if let Some(value) = self.retained_native_input() {
             return Self::Old(value).cast();
         }

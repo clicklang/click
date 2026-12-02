@@ -1,7 +1,7 @@
 //! Scalar storage identity follows the native variant and field order.
 //! Shared arithmetic projects each selected DAG node once.
 use super::*;
-use crate::kernel::primitives::WrittenWordSlot;
+use crate::kernel::primitives::{WrittenCompoundPart, WrittenWordSlot};
 use crate::kernel::{MachineCastSpelling, MachineUnaryOp};
 
 #[derive(Clone, Debug)]
@@ -247,6 +247,7 @@ impl ScalarStorageKey {
                 let (name, slots) = call.parts();
                 Self::new(Self::written_call_shape(name, slots))
             }
+            WrittenWordSlot::MixedCall(call) => Self::native(call),
             WrittenWordSlot::SharedLeaf(leaf, _) => Self::written_leaf(leaf.written()),
             WrittenWordSlot::Count(application, _) => {
                 Self::from_atom(ScalarAtom::ApplicationCount(application.identity()))
@@ -264,8 +265,12 @@ impl ScalarStorageKey {
             }
             WrittenWordSlot::FloatArithmetic(operation, _) => operation.storage_key().clone(),
             WrittenWordSlot::Binary(operation, _) => operation.key(),
+            WrittenWordSlot::Compound(operation) => Self::written_compound(operation.parts()),
+            WrittenWordSlot::BoolCast(to, value, _) => Self::new(ScalarShape::BoolCast(
+                *to,
+                ConditionStorageKey::stored(value),
+            )),
             WrittenWordSlot::Produced(producer) => producer.storage_key().clone(),
-            WrittenWordSlot::Other(word) => Self::native(word),
         }
     }
 
@@ -289,6 +294,70 @@ impl ScalarStorageKey {
             _ => unreachable!("float arithmetic"),
         };
         Self::new(shape)
+    }
+
+    fn written_compound(parts: &[WrittenCompoundPart]) -> Self {
+        use WrittenCompoundPart as Part;
+
+        let mut keys = Vec::new();
+        for part in parts.iter().rev() {
+            let key = match part {
+                Part::Binary(op, format) => Self::new(ScalarShape::WordBinary(
+                    *op,
+                    *format,
+                    [
+                        keys.pop().expect("left operand"),
+                        keys.pop().expect("right operand"),
+                    ],
+                )),
+                Part::Unary(format, op) => Self::new(ScalarShape::WordUnary(
+                    *format,
+                    *op,
+                    keys.pop().expect("unary operand"),
+                )),
+                Part::Cast(spelling, from, to) => Self::new(ScalarShape::Cast(
+                    *spelling,
+                    keys.pop().expect("cast operand"),
+                    *from,
+                    *to,
+                )),
+                Part::Choice(condition) => Self::new(ScalarShape::If(
+                    ConditionStorageKey::stored(condition),
+                    [
+                        keys.pop().expect("then branch"),
+                        keys.pop().expect("else branch"),
+                    ],
+                )),
+                Part::Fold(accumulator, item) => Self::new(ScalarShape::Fold(
+                    [
+                        keys.pop().expect("fold start"),
+                        keys.pop().expect("fold end"),
+                        keys.pop().expect("fold initial value"),
+                        keys.pop().expect("fold body"),
+                    ],
+                    *accumulator,
+                    *item,
+                )),
+                Part::Match(scrutinee, declarations) => {
+                    let arms = declarations
+                        .iter()
+                        .map(|arm| MatchArmKey {
+                            variant: arm.variant.clone(),
+                            bindings: arm.bindings.iter().map(|binding| binding.key()).collect(),
+                            body: keys.pop().expect("match arm"),
+                        })
+                        .collect();
+                    let scrutinee = scrutinee.root().map_or_else(
+                        || AlgebraicStorageKey::native(scrutinee.old_form()),
+                        algebraic_for_root,
+                    );
+                    Self::new(ScalarShape::Match(scrutinee, arms))
+                }
+                Part::Leaf(slot) => Self::for_written_slot(slot),
+            };
+            keys.push(key);
+        }
+        keys.pop().expect("written compound key")
     }
 
     pub(in crate::kernel) fn word_binary_leaves(

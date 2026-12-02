@@ -3,6 +3,12 @@ use super::*;
 use crate::kernel::execution_value::WrittenLeafBinary;
 use std::sync::OnceLock;
 
+mod compound;
+mod predicate;
+use compound::WrittenCompound;
+pub(crate) use compound::WrittenCompoundPart;
+pub(in crate::kernel) use predicate::PredicateWord;
+
 #[derive(Debug)]
 pub(super) enum WrittenWordInput {
     Word(WrittenWordSlot),
@@ -77,6 +83,7 @@ pub(crate) enum WrittenWordSlot {
     /// A call builder already owns this argument and knows its result carrier.
     Produced(StoredMachineTerm),
     Call(WrittenWordCall),
+    MixedCall(Box<OldMachineTerm>),
     Variable(Variable, OnceLock<OldMachineTerm>),
     SharedLeaf(SharedMachineLeaf, OnceLock<OldMachineTerm>),
     Count(SharedPureApplication, OnceLock<OldMachineTerm>),
@@ -89,7 +96,12 @@ pub(crate) enum WrittenWordSlot {
     ),
     FloatArithmetic(StoredFloatArithmetic, OnceLock<OldMachineTerm>),
     Binary(WrittenLeafBinary, OnceLock<OldMachineTerm>),
-    Other(OldMachineTerm),
+    Compound(WrittenCompound),
+    BoolCast(
+        MachineIntegerType,
+        StoredConditionTerm,
+        OnceLock<OldMachineTerm>,
+    ),
 }
 
 impl From<StoredMachineTerm> for WrittenWordSlot {
@@ -117,15 +129,24 @@ impl From<OldMachineTerm> for WrittenWordSlot {
             }
             word @ OldMachineTerm::Binary { .. } => match WrittenLeafBinary::from_word(&word) {
                 Some(operation) => Self::Binary(operation, OnceLock::new()),
-                None => Self::Other(word),
+                None => Self::Compound(WrittenCompound::new(word)),
             },
+            word @ (OldMachineTerm::Unary { .. }
+            | OldMachineTerm::Cast { .. }
+            | OldMachineTerm::If { .. }
+            | OldMachineTerm::RangeFold { .. }
+            | OldMachineTerm::AlgebraicMatch { .. }) => Self::Compound(WrittenCompound::new(word)),
+            OldMachineTerm::BoolCast { to, value } => Self::BoolCast(to, value, OnceLock::new()),
             OldMachineTerm::PureFunctionApplication { name, arguments } => {
                 Self::untyped_call(name, arguments.into_iter().map(Self::from))
             }
-            other => match WrittenMachineRead::from_word(other) {
-                Ok(read) => Self::Read(read, OnceLock::new()),
-                Err(other) => Self::Other(other),
-            },
+            call @ OldMachineTerm::ClickFunctionApplication { .. } => {
+                Self::MixedCall(Box::new(call))
+            }
+            read @ OldMachineTerm::MemoryLoad(..) => Self::Read(
+                WrittenMachineRead::from_word(read).expect("matched read"),
+                OnceLock::new(),
+            ),
         }
     }
 }
@@ -150,6 +171,19 @@ impl WrittenWordSlot {
         }
     }
 
+    pub(in crate::kernel) fn written_read_point(
+        &self,
+    ) -> Option<(&ProgramPoint, Address, LoadKind)> {
+        match self {
+            Self::Read(read, _) => {
+                let (point, address, kind) = read.written_read_parts();
+                Some((point, address.clone(), kind))
+            }
+            Self::Produced(producer) => producer.operand_view().written_read_point(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn word(&self) -> &OldMachineTerm {
         crate::instrumentation::record_deterministic_work(1);
         self.written()
@@ -159,6 +193,7 @@ impl WrittenWordSlot {
         match self {
             Self::Produced(producer) => producer.old_form(),
             Self::Call(call) => call.word(),
+            Self::MixedCall(call) => call,
             Self::SharedLeaf(leaf, word) => word.get_or_init(|| {
                 leaf.root()
                     .retained_machine_leaf()
@@ -184,7 +219,11 @@ impl WrittenWordSlot {
                 word.get_or_init(|| OldMachineTerm::FloatArithmetic(operation.clone()))
             }
             Self::Binary(operation, word) => word.get_or_init(|| operation.word()),
-            Self::Other(word) => word,
+            Self::Compound(operation) => operation.word(),
+            Self::BoolCast(to, value, word) => word.get_or_init(|| OldMachineTerm::BoolCast {
+                to: *to,
+                value: value.clone(),
+            }),
         }
     }
 }
@@ -259,6 +298,159 @@ mod tests {
                 };
                 assert!(output.get().is_none());
                 assert_eq!(selected.class(), Some(CAccessClass::Scalar(class)));
+            }
+        }
+    }
+
+    #[test]
+    fn unsized_match_slots_keep_selected_binders_fold_bounds_and_choice_arms() {
+        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+
+        for exact_first in [false, true] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let point = ExecutionState::new()
+                .begin_function_entry_memory()
+                .program_point();
+            let address = Address::symbolic(Variable(997555));
+            let binder = Variable(997556);
+            let scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Integer]);
+            let selection = |exact| {
+                if exact {
+                    (point.clone().for_exact_read(), "index", CScalarClass::Int)
+                } else {
+                    (
+                        point.clone().for_indexed_cell_read(),
+                        "position",
+                        CScalarClass::Char,
+                    )
+                }
+            };
+            let roots = [exact_first, !exact_first].map(|exact| {
+                let (point, name, class) = selection(exact);
+                let word = OldMachineTerm::AlgebraicMatch {
+                    scrutinee: Box::new(scrutinee.clone()),
+                    arms: vec![AlgebraicBitvectorMatchArm {
+                        variant: "Arm".into(),
+                        bindings: vec![AlgebraicValue::Integer(IntegerTerm::Variable(binder))],
+                        binding_names: BindingNames::written(&[name.into()]),
+                        body: OldMachineTerm::RangeFold {
+                            start: Box::new(OldMachineTerm::read_named(
+                                point,
+                                address.clone(),
+                                LoadKind::Int32,
+                            )),
+                            end: Box::new(OldMachineTerm::constant(1)),
+                            initial: Box::new(OldMachineTerm::constant(0)),
+                            accumulator: Variable(997557),
+                            item: Variable(997558),
+                            body: Box::new(OldMachineTerm::If {
+                                condition: StoredConditionTerm::variable(Variable(997559)),
+                                then_term: Box::new(OldMachineTerm::IntegerAddress(
+                                    Box::new(address.clone()),
+                                    AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
+                                )),
+                                else_term: Box::new(OldMachineTerm::Variable(binder)),
+                            }),
+                        },
+                    }],
+                };
+                let expected = ScalarStorageKey::native(&word);
+                let root =
+                    KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt64, word);
+                assert_eq!(root.scalar_storage_key(), expected);
+                let Some(WrittenWordSlot::Compound(compound)) = root.node().written_word_slot()
+                else {
+                    panic!("stored match");
+                };
+                assert!(!compound.has_native_output());
+                root
+            });
+            assert_eq!(roots[0].scalar_storage_key(), roots[1].scalar_storage_key());
+            for (root, exact) in [(&roots[1], !exact_first), (&roots[0], exact_first)] {
+                let (_, name, class) = selection(exact);
+                let Some(OldMachineTerm::AlgebraicMatch {
+                    scrutinee: selected,
+                    arms,
+                }) = root.retained_machine_input()
+                else {
+                    panic!("written match");
+                };
+                assert_eq!(selected.as_ref(), &scrutinee);
+                assert_eq!(arms[0].binding_names.get(0), Some(name));
+                let OldMachineTerm::RangeFold {
+                    start, item, body, ..
+                } = &arms[0].body
+                else {
+                    panic!("written fold");
+                };
+                assert_eq!(*item, Variable(997558));
+                let OldMachineTerm::MemoryLoad(point, _, _) = start.as_ref() else {
+                    panic!("written bound read");
+                };
+                assert_eq!(point.is_exact_read(), exact);
+                let OldMachineTerm::If { then_term, .. } = body.as_ref() else {
+                    panic!("written choice");
+                };
+                let OldMachineTerm::IntegerAddress(_, declaration) = then_term.as_ref() else {
+                    panic!("written address");
+                };
+                assert_eq!(declaration.class(), Some(CAccessClass::Scalar(class)));
+            }
+        }
+    }
+
+    #[test]
+    fn unsized_arithmetic_slots_keep_written_reads_inside_casts_and_unary_nodes() {
+        for exact_first in [false, true] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let point = ExecutionState::new()
+                .begin_function_entry_memory()
+                .program_point();
+            let address = Address::symbolic(Variable(997554));
+            let roots = [exact_first, !exact_first].map(|exact| {
+                let point = if exact {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone().for_indexed_cell_read()
+                };
+                let word = OldMachineTerm::Cast {
+                    spelling: MachineCastSpelling::Generic,
+                    from: MachineIntegerType::Int32,
+                    to: MachineIntegerType::UInt64,
+                    value: Box::new(OldMachineTerm::Unary {
+                        format: MachineIntegerType::Int32,
+                        op: MachineUnaryOp::BitwiseNot,
+                        operand: Box::new(OldMachineTerm::read_named(
+                            point,
+                            address.clone(),
+                            LoadKind::Int32,
+                        )),
+                    }),
+                };
+                let key = ScalarStorageKey::native(&word);
+                let root =
+                    KernelTerm::owned_written_machine_operand(MachineIntegerType::Int128, word);
+                let Some(WrittenWordSlot::Compound(operation)) = root.node().written_word_slot()
+                else {
+                    panic!("written compound operand");
+                };
+                assert_eq!(root.scalar_storage_key(), key);
+                assert!(!operation.has_native_output());
+                root
+            });
+            assert_eq!(roots[0].scalar_storage_key(), roots[1].scalar_storage_key());
+            for (root, exact) in [(&roots[1], !exact_first), (&roots[0], exact_first)] {
+                let Some(OldMachineTerm::Cast { value, .. }) = root.retained_machine_input() else {
+                    panic!("written cast");
+                };
+                let OldMachineTerm::Unary { operand, .. } = value.as_ref() else {
+                    panic!("written complement");
+                };
+                let OldMachineTerm::MemoryLoad(point, cell, _) = operand.as_ref() else {
+                    panic!("written read");
+                };
+                assert_eq!(cell.as_ref(), &address);
+                assert_eq!(point.is_exact_read(), exact);
             }
         }
     }

@@ -45,6 +45,18 @@ impl AlgebraicStorageKey {
     fn tag(value: u8) -> Self {
         Self::atom(Atom::Tag(value))
     }
+    fn program_payload(value: ProgramStorageKey) -> Self {
+        match value {
+            ProgramStorageKey::Algebraic(key) => Self::list(vec![Self::tag(16), key]),
+            value => Self::list(vec![
+                Self::tag(value.rank()),
+                Self::atom(Atom::Program(value)),
+            ]),
+        }
+    }
+    pub(in crate::kernel) fn stored_program_field(key: &ProgramStorageKey) -> Self {
+        Self::list(vec![Self::tag(0), Self::program_payload(key.clone())])
+    }
     fn argument(root: &KernelTerm, carrier: Option<&SharedMachineIntegerTerm>) -> Self {
         use super::scalar::ArgumentKey;
 
@@ -64,16 +76,7 @@ impl AlgebraicStorageKey {
             ]);
         }
         let (rank, payload) = match ArgumentKey::shared(root) {
-            ArgumentKey::Program(value) => {
-                let key = match value {
-                    ProgramStorageKey::Algebraic(key) => Self::list(vec![Self::tag(16), key]),
-                    value => Self::list(vec![
-                        Self::tag(value.rank()),
-                        Self::atom(Atom::Program(value)),
-                    ]),
-                };
-                (0, key)
-            }
+            ArgumentKey::Program(value) => (0, Self::program_payload(value)),
             value @ ArgumentKey::SharedMachine(_) => (1, Self::atom(Atom::Argument(value))),
             value @ ArgumentKey::Integer(_) => (2, Self::atom(Atom::Argument(value))),
             value @ ArgumentKey::Array(..) => (4, Self::atom(Atom::Argument(value))),
@@ -81,10 +84,10 @@ impl AlgebraicStorageKey {
         };
         Self::list(vec![Self::tag(rank), payload])
     }
-    pub(super) fn native_field(value: &AlgebraicValue) -> Self {
+    pub(in crate::kernel) fn native_field(value: &AlgebraicValue) -> Self {
         Self::field(&KernelTermImport::for_exact_field_inputs().match_field(value))
     }
-    pub(super) fn field(root: &KernelTerm) -> Self {
+    pub(in crate::kernel) fn field(root: &KernelTerm) -> Self {
         // AlgebraicValue has Program / Integer / Algebraic order; call arguments
         // have an extra SharedMachine arm, whose original carrier is retained.
         let argument = Self::argument(root, None);

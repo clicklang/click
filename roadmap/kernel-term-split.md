@@ -1188,6 +1188,11 @@ producer's written read point and address declaration. Both memo layers
 share the same prepared key. Read-free arithmetic keeps its written form
 without running canonicalization.
 
+Unsized compound word slots retain the written arithmetic, choice, fold, and
+match producers. The selected metadata includes bound names, declarations,
+and read points. Leaf arithmetic comparisons read the typed operands, and a
+store citation selects its left read directly.
+
 Step 21 remains open for the remaining compound word slots, observation inputs
 and machine-keyed maps.
 

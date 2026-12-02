@@ -206,7 +206,9 @@ pub(crate) use kernel_term::{
     BooleanOperandView, FloatOperandView, KernelConstructor, KernelFold, KernelFoldIndex,
     KernelMatch, KernelTermExport, KernelTermImport,
 };
-pub(in crate::kernel) use kernel_term::{WrittenWordSlot, wrap_exact_machine_value};
+pub(in crate::kernel) use kernel_term::{
+    PredicateWord, WrittenCompoundPart, WrittenWordSlot, wrap_exact_machine_value,
+};
 // Prepared rewrite interface for the following scoped consumers.
 pub use kernel_term::{
     Address, AddressOffset, AddressParts, KernelCallArgument, KernelFloatType,
@@ -1512,14 +1514,14 @@ enum ConditionIdentity<'a> {
     Compare {
         format: MachineIntegerType,
         relation: CompareRelation,
-        left: ComparisonSide<'a>,
-        right: ComparisonSide<'a>,
+        left: PredicateSide<'a>,
+        right: PredicateSide<'a>,
     },
     Overflows {
         format: MachineIntegerType,
         op: OverflowOperation,
-        left: &'a OldMachineTerm,
-        right: &'a OldMachineTerm,
+        left: PredicateWord<'a>,
+        right: PredicateWord<'a>,
     },
     Float32(FloatCondition<&'a crate::kernel::execution_value::storage_keys::ScalarStorageKey>),
     Float64(FloatCondition<&'a crate::kernel::execution_value::storage_keys::ScalarStorageKey>),
@@ -1629,17 +1631,17 @@ impl<'a> ConditionIdentity<'a> {
 
     fn machine_predicate(
         operator: BitvectorComparisonOp,
-        [left, right]: [&'a OldMachineTerm; 2],
+        operands: [&'a OldMachineTerm; 2],
     ) -> Self {
         match operator {
             BitvectorComparisonOp::Compare(format, relation) => {
-                Self::comparison(format, relation, left, right)
+                Self::comparison(format, relation, operands[0], operands[1])
             }
             BitvectorComparisonOp::Overflows(format, op) => Self::Overflows {
                 format,
                 op,
-                left,
-                right,
+                left: PredicateWord::Native(operands[0]),
+                right: PredicateWord::Native(operands[1]),
             },
         }
     }
@@ -1654,8 +1656,49 @@ impl<'a> ConditionIdentity<'a> {
         Self::Compare {
             format,
             relation,
-            left,
-            right,
+            left: left.into(),
+            right: right.into(),
+        }
+    }
+
+    fn retained_machine_predicate(
+        operator: BitvectorComparisonOp,
+        operands: [MachineOperandView<'a>; 2],
+    ) -> Self {
+        use crate::kernel::machine_integer::comparison::{FactOperand, fact_operand_identity_with};
+
+        let word = |operand| match operand {
+            MachineOperandView::Old(word) => PredicateWord::Native(word),
+            shared => PredicateWord::from_view(shared).expect("retained predicate operand"),
+        };
+        match operator {
+            BitvectorComparisonOp::Compare(format, relation) => {
+                let (format, sides) = fact_operand_identity_with(
+                    format,
+                    relation,
+                    operands,
+                    MachineOperandView::written_word32,
+                );
+                let [left, right] = sides.map(|side| match side {
+                    FactOperand::Term(operand) => PredicateSide::Term(word(operand)),
+                    FactOperand::Value(value) => PredicateSide::Value(value),
+                });
+                Self::Compare {
+                    format,
+                    relation,
+                    left,
+                    right,
+                }
+            }
+            BitvectorComparisonOp::Overflows(format, op) => {
+                let [left, right] = operands.map(word);
+                Self::Overflows {
+                    format,
+                    op,
+                    left,
+                    right,
+                }
+            }
         }
     }
 }
@@ -1668,6 +1711,21 @@ impl<'a> ConditionIdentity<'a> {
 pub(crate) enum ComparisonSide<'a> {
     Term(&'a OldMachineTerm),
     Value(i128),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum PredicateSide<'a> {
+    Term(PredicateWord<'a>),
+    Value(i128),
+}
+
+impl<'a> From<ComparisonSide<'a>> for PredicateSide<'a> {
+    fn from(side: ComparisonSide<'a>) -> Self {
+        match side {
+            ComparisonSide::Term(word) => Self::Term(PredicateWord::Native(word)),
+            ComparisonSide::Value(value) => Self::Value(value),
+        }
+    }
 }
 
 impl<'a> ComparisonSide<'a> {

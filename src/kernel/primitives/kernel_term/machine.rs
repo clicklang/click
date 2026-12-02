@@ -139,7 +139,11 @@ impl KernelTerm {
     pub(in crate::kernel) fn machine_literal(&self) -> Option<KernelMachineLiteral> {
         match self.node() {
             KernelTermNode::MachineLiteral(_) => MachineOperandView::Shared(self).written_literal(),
-            node if node.written_word_slots().is_some() => None,
+            node if node.written_word_slots().is_some()
+                || PredicateWord::from_view(MachineOperandView::Shared(self)).is_some() =>
+            {
+                None
+            }
             _ => {
                 let word = self
                     .retained_machine_input()

@@ -29,6 +29,12 @@ impl WrittenMachineRead {
         }
     }
 
+    pub(in crate::kernel) fn written_read_parts(
+        &self,
+    ) -> (&super::ProgramPoint, &super::Address, super::LoadKind) {
+        (self.point.point(), self.cell.address(), self.kind)
+    }
+
     pub(crate) fn identity(&self) -> (super::Load, super::LoadKind) {
         (self.cell.load().clone(), self.kind)
     }

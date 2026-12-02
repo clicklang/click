@@ -1,0 +1,211 @@
+//! Borrow the written identity of a predicate operand without exporting it.
+use super::*;
+use std::cmp::Ordering;
+use std::hash::{Hash, Hasher};
+
+#[derive(Clone, Copy)]
+pub(in crate::kernel) enum PredicateWord<'a> {
+    Native(&'a OldMachineTerm),
+    Arithmetic(&'a WrittenCompound),
+}
+
+impl<'a> PredicateWord<'a> {
+    pub(in crate::kernel) fn from_view(view: MachineOperandView<'a>) -> Option<Self> {
+        let MachineOperandView::Shared(root) = view else {
+            return None;
+        };
+        let Some(WrittenWordSlot::Compound(compound)) = root.node().written_word_slot() else {
+            return None;
+        };
+        compound
+            .is_leaf_arithmetic()
+            .then_some(Self::Arithmetic(compound))
+    }
+
+    fn tokens(self) -> WordTokens<'a> {
+        match self {
+            Self::Arithmetic(compound) => WordTokens::Retained(compound.parts().iter()),
+            Self::Native(word) => WordTokens::Native(vec![word]),
+        }
+    }
+}
+
+enum WordTokens<'a> {
+    Retained(std::slice::Iter<'a, WrittenCompoundPart>),
+    Native(Vec<&'a OldMachineTerm>),
+}
+
+enum WordToken<'a> {
+    Binary(MachineBinaryOp, MachineIntegerType),
+    Unary(MachineIntegerType, MachineUnaryOp),
+    Leaf(&'a OldMachineTerm),
+}
+
+impl<'a> Iterator for WordTokens<'a> {
+    type Item = WordToken<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        use WrittenCompoundPart as Part;
+        Some(match self {
+            Self::Retained(parts) => match parts.next()? {
+                Part::Binary(operator, format) => WordToken::Binary(*operator, *format),
+                Part::Unary(format, operator) => WordToken::Unary(*format, *operator),
+                Part::Leaf(slot) => WordToken::Leaf(slot.written()),
+                _ => unreachable!("leaf arithmetic token"),
+            },
+            Self::Native(pending) => match pending.pop()? {
+                OldMachineTerm::Binary {
+                    op,
+                    format,
+                    left,
+                    right,
+                } => {
+                    pending.extend([right.as_ref(), left.as_ref()]);
+                    WordToken::Binary(*op, *format)
+                }
+                OldMachineTerm::Unary {
+                    format,
+                    op,
+                    operand,
+                } => {
+                    pending.push(operand);
+                    WordToken::Unary(*format, *op)
+                }
+                leaf => WordToken::Leaf(leaf),
+            },
+        })
+    }
+}
+
+impl WordToken<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        use WordToken::*;
+        match (self, other) {
+            (Binary(op_a, fmt_a), Binary(op_b, fmt_b)) => (op_a, fmt_a).cmp(&(op_b, fmt_b)),
+            (Unary(fmt_a, op_a), Unary(fmt_b, op_b)) => (fmt_a, op_a).cmp(&(fmt_b, op_b)),
+            (Leaf(a), Leaf(b)) => a.cmp(b),
+            _ => self.rank().cmp(&other.rank()),
+        }
+    }
+
+    // The non-arithmetic variants lie on either side of Binary and Unary in
+    // the written word order. Their relative order comes from the leaf cmp.
+    fn rank(&self) -> u8 {
+        match self {
+            Self::Leaf(OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_)) => 0,
+            Self::Binary(..) => 1,
+            Self::Unary(..) => 2,
+            Self::Leaf(_) => 3,
+        }
+    }
+}
+
+impl Ord for PredicateWord<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (*self, *other) {
+            (Self::Native(a), Self::Native(b)) => a.cmp(b),
+            (Self::Arithmetic(a), Self::Arithmetic(b)) if std::ptr::eq(a, b) => Ordering::Equal,
+            (a, b) => {
+                for (left, right) in a.tokens().zip(b.tokens()) {
+                    let order = left.cmp(&right);
+                    if !order.is_eq() {
+                        return order;
+                    }
+                }
+                Ordering::Equal
+            }
+        }
+    }
+}
+impl PartialOrd for PredicateWord<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Eq for PredicateWord<'_> {}
+impl PartialEq for PredicateWord<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Hash for PredicateWord<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        if let Self::Native(word) = self {
+            word.hash(state);
+            return;
+        }
+        for token in self.tokens() {
+            match token {
+                WordToken::Binary(operator, format) => {
+                    2isize.hash(state);
+                    operator.hash(state);
+                    format.hash(state);
+                }
+                WordToken::Unary(format, operator) => {
+                    3isize.hash(state);
+                    format.hash(state);
+                    operator.hash(state);
+                }
+                WordToken::Leaf(word) => word.hash(state),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retained_predicate_arithmetic_matches_written_order_and_hash() {
+        use MachineBinaryOp::{Add, Multiply, Subtract};
+        use MachineIntegerType::{Int32, UInt32};
+        use OldMachineTerm as Word;
+        use std::hash::DefaultHasher;
+
+        let binary = |op, format, left, right| Word::Binary {
+            op,
+            format,
+            left: Box::new(left),
+            right: Box::new(right),
+        };
+        let nested = || {
+            binary(
+                Multiply,
+                Int32,
+                Word::Variable(Variable(99171)),
+                Word::constant(3),
+            )
+        };
+        let samples = [
+            binary(Add, Int32, nested(), Word::constant(1)),
+            binary(Add, UInt32, nested(), Word::constant(1)),
+            binary(Add, Int32, nested(), Word::constant(2)),
+            binary(Subtract, Int32, nested(), Word::constant(1)),
+        ];
+        let roots = samples
+            .each_ref()
+            .map(|word| KernelTerm::written_machine_operand(Int32, word));
+        let hash = |operand: PredicateWord<'_>| {
+            let mut state = DefaultHasher::new();
+            operand.hash(&mut state);
+            state.finish()
+        };
+        for (i, sample) in samples.iter().enumerate() {
+            let retained = PredicateWord::from_view(MachineOperandView::Shared(&roots[i]))
+                .expect("retained arithmetic");
+            assert_eq!(hash(retained), hash(PredicateWord::Native(sample)));
+            for other in &samples {
+                assert_eq!(
+                    retained.cmp(&PredicateWord::Native(other)),
+                    sample.cmp(other)
+                );
+            }
+            let PredicateWord::Arithmetic(compound) = retained else {
+                unreachable!()
+            };
+            assert!(!compound.has_native_output());
+        }
+    }
+}
