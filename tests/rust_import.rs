@@ -4605,7 +4605,8 @@ fn charon_box_fields_take_and_assign_through_self() {
 
 // A proof names a call of a library function as a diagnostic prints it,
 // `call(Box::new<box_fields::Cell>, 0)`, type arguments included, with or
-// without a turbofish; the path alone names no instance the function calls.
+// without a turbofish. The path alone names no call; its refusal lists the
+// instances the function calls, spelled as a selector writes them.
 // `rust_syntax::call_selector_tests` keeps the spelling in the gate.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -4637,7 +4638,12 @@ fn charon_a_library_call_is_selected_as_a_diagnostic_prints_it() {
             "Box::new<box_fields::Cell>, 1",
             "calls `Box::new<box_fields::Cell>` 1 time(s)",
         ),
-        ("Box::drop, 0", "calls `Box::drop` 0 time(s)"),
+        (
+            "Box::drop, 0",
+            "calls `Box::drop` 0 time(s), so it has no `call(Box::drop, 0)`; it calls \
+             `Box::drop<box_fields::Cell>`: a generic function's call is named with its type \
+             arguments, `call(Box::drop<box_fields::Cell>, 0)`",
+        ),
     ] {
         let error = verify_rust_proof_after(&proof(selector), &prepared, "fn put(")
             .expect_err("a call the function does not make is refused");
