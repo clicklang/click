@@ -1314,13 +1314,10 @@ fn deferred_region_with_bindings(
                 continuation,
                 ..
             } => {
-                if ensuring.is_none() && !ends_after_split(continuation) {
-                    return Err(Decline::TerminalIfContinuation(*source_index));
-                }
-                if let Some(assertions) = ensuring.as_deref()
-                    && let Some(join) =
-                        return_if_fact_join(condition, Some(assertions), then_branch, else_branch)
+                if let Some(join) =
+                    return_if_fact_join(condition, ensuring.as_deref(), then_branch, else_branch)
                 {
+                    let assertions = ensuring.as_deref().unwrap_or_default();
                     push_deferred_return_interface(
                         &mut deferred,
                         *index,
@@ -1331,6 +1328,9 @@ fn deferred_region_with_bindings(
                     );
                     node = continuation;
                     continue;
+                }
+                if ensuring.is_none() && !ends_after_split(continuation) {
+                    return Err(Decline::TerminalIfContinuation(*source_index));
                 }
                 let tactic = PostExecutionTactic::If {
                     condition: condition.clone(),
@@ -1370,17 +1370,13 @@ fn deferred_region_with_bindings(
                 else_branch,
                 continuation,
             } => {
-                if ensuring.is_none() && !ends_after_split(continuation) {
-                    return Err(Decline::TerminalCasesContinuation(*source_index));
-                }
-                if let Some(assertions) = ensuring.as_deref() {
-                    let join = return_cases_fact_join(
-                        disjunction,
-                        Some(assertions),
-                        then_branch,
-                        else_branch,
-                    )
-                    .ok_or(Decline::Shape)?;
+                if let Some(join) = return_cases_fact_join(
+                    disjunction,
+                    ensuring.as_deref(),
+                    then_branch,
+                    else_branch,
+                ) {
+                    let assertions = ensuring.as_deref().unwrap_or_default();
                     push_deferred_return_interface(
                         &mut deferred,
                         *index,
@@ -1391,6 +1387,12 @@ fn deferred_region_with_bindings(
                     );
                     node = continuation;
                     continue;
+                }
+                if ensuring.is_some() {
+                    return Err(Decline::Shape);
+                }
+                if !ends_after_split(continuation) {
+                    return Err(Decline::TerminalCasesContinuation(*source_index));
                 }
                 deferred.push(DeferredPostExecutionTactic {
                     lexical_bindings: None,
@@ -1423,12 +1425,8 @@ fn deferred_region_with_bindings(
                 arms,
                 continuation,
             } => {
-                if proof_match.ensuring.is_none() && !ends_after_split(continuation) {
-                    return Err(Decline::TerminalMatchContinuation(*source_index));
-                }
-                if let Some(assertions) = proof_match.ensuring.as_deref()
-                    && let Some(join) = return_match_fact_join(proof_match, arms)
-                {
+                if let Some(join) = return_match_fact_join(proof_match, arms) {
+                    let assertions = proof_match.ensuring.as_deref().unwrap_or_default();
                     push_deferred_return_interface(
                         &mut deferred,
                         *index,
@@ -1439,6 +1437,9 @@ fn deferred_region_with_bindings(
                     );
                     node = continuation;
                     continue;
+                }
+                if proof_match.ensuring.is_none() && !ends_after_split(continuation) {
+                    return Err(Decline::TerminalMatchContinuation(*source_index));
                 }
                 deferred.push(deferred_post_execution_match(
                     *index,

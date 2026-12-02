@@ -3099,8 +3099,10 @@ interface when its arms leave resources unchanged. A match that partitions
 existing return paths goes outside the post-return scope. Before function
 exit, bare proof `if`, `cases`, and `match` can rejoin inside the scope
 when their arms reach a shared program point. The continuation runs before
-the resource is restored. See
-`mdtests/bare_logical_arms_rejoin_inside_with.md`.
+the resource is restored. After function return, arms that prove facts over
+the shared returned state can rejoin inside the scope as well. See
+`mdtests/bare_logical_arms_rejoin_inside_with.md` and
+`mdtests/bare_logical_arms_rejoin_inside_with_after_return.md`.
 
 **Failure, checking, and tools:**
 
