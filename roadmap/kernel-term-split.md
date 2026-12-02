@@ -1175,6 +1175,10 @@ Framing results key the selected written read points. Order bounds keep each
 selected operand with its admitted premise so replay can recover the point
 that supplied the bound.
 
+Integer observations of addresses share a key by numeric address and keep the
+selected object declaration. A sibling memory store can advance without changing
+the address or written read point recovered from another branch.
+
 Step 21 remains open for the remaining compound word slots, observation inputs
 and machine-keyed maps.
 
