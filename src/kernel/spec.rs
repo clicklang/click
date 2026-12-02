@@ -7063,7 +7063,10 @@ fn evaluate_resource_count_paths(
                     let delta = symbolic.combined_delta();
                     let Some((produce, quantity)) = delta else {
                         return Ok(SpecExpressionPath {
-                            value: symbolic.entry_count.into_value(),
+                            value: symbolic.entry_count.producer_root().map_or_else(
+                                || symbolic.entry_count.into_value(),
+                                ExecutionValue::Shared,
+                            ),
                             facts,
                             obligations,
                         });

@@ -198,9 +198,17 @@ impl SymbolicPopulationCount {
     pub(in crate::kernel) fn entry_lower_bound(&self) -> crate::kernel::Proposition {
         let numerical = StoredMachineTerm::from(self.entry_owned_members);
         let owned = self.entry_symbolic_members.as_ref().unwrap_or(&numerical);
+        let entry_root = self.entry_count.producer_root();
+        let owned_root = owned.producer_root();
         let bound = crate::kernel::StoredConditionTerm::signed_int32_at_least_views(
-            self.entry_count.operand_view(),
-            owned.operand_view(),
+            entry_root.as_ref().map_or_else(
+                || self.entry_count.operand_view(),
+                crate::kernel::MachineOperandView::Shared,
+            ),
+            owned_root.as_ref().map_or_else(
+                || owned.operand_view(),
+                crate::kernel::MachineOperandView::Shared,
+            ),
         );
         crate::kernel::Proposition::condition_is(bound, true)
     }
@@ -251,6 +259,15 @@ impl OpaqueImport {
 
     fn entry_word(&self) -> Option<&OldMachineTerm> {
         self.entry_count.as_ref().map(StoredMachineTerm::old_form)
+    }
+
+    fn matches_entry_count(&self, entry: Option<&OldMachineTerm>) -> bool {
+        match (self.entry_count.as_ref(), entry) {
+            (Some(stored), Some(word @ OldMachineTerm::MemoryLoad(..))) => {
+                stored.storage_key().matches_native(word)
+            }
+            _ => self.entry_word() == entry,
+        }
     }
 
     fn entry_count_variable(&self) -> Option<Variable> {
@@ -954,7 +971,7 @@ impl CreationEvents {
         }
         if let Some(existing) = self.0.opaque_imports.get(description) {
             if existing.owned_members == owned_members
-                && existing.entry_word() == entry_count.as_ref()
+                && existing.matches_entry_count(entry_count.as_ref())
                 && existing
                     .entry_symbolic_members
                     .as_ref()

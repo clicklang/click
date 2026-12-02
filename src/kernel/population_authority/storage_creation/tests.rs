@@ -2080,8 +2080,9 @@ fn opaque_import_retains_the_first_entry_count_read_in_each_branch() {
                 .observe_symbolic(&description)
                 .unwrap()
                 .into_current_count();
-            assert!(selected.root().is_some());
-            let view = selected.operand_view();
+            assert!(!selected.has_written_output());
+            let root = selected.producer_root().expect("retained population read");
+            let view = crate::kernel::MachineOperandView::Shared(&root);
             let (point, selected_address, kind) = view.read_point().unwrap();
             let written = crate::kernel::MachineOperandView::from(order[index]);
             let (expected, _, _) = written.read_point().unwrap();
