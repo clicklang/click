@@ -7,6 +7,7 @@ use crate::kernel::execution_value::storage_keys::AlgebraicStorageKey;
 pub(crate) struct WrittenCompound {
     parts: Box<[WrittenCompoundPart]>,
     leaf_arithmetic: bool,
+    has_written_source: bool,
     native: OnceLock<OldMachineTerm>,
 }
 
@@ -149,11 +150,21 @@ impl WrittenCompound {
                     | Part::Leaf(WrittenWordSlot::Variable(..) | WrittenWordSlot::SharedLeaf(..))
             )
         });
+        let has_written_source = parts.iter().any(|part| match part {
+            Part::Choice(_) | Part::Fold(..) | Part::Match(..) => true,
+            Part::Leaf(slot) => slot.has_written_source(),
+            Part::Binary(..) | Part::Unary(..) | Part::Cast(..) => false,
+        });
         Self {
             parts: parts.into_boxed_slice(),
             leaf_arithmetic,
+            has_written_source,
             native: OnceLock::new(),
         }
+    }
+
+    pub(super) fn has_written_source(&self) -> bool {
+        self.has_written_source
     }
 
     pub(super) fn is_leaf_arithmetic(&self) -> bool {

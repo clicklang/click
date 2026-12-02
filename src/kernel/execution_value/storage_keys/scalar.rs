@@ -241,7 +241,7 @@ impl ScalarStorageKey {
         )
     }
 
-    fn for_written_slot(slot: &WrittenWordSlot) -> Self {
+    pub(in crate::kernel) fn for_written_slot(slot: &WrittenWordSlot) -> Self {
         match slot {
             WrittenWordSlot::Call(call) => {
                 let (name, slots) = call.parts();
