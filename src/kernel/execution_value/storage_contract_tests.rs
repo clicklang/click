@@ -491,6 +491,75 @@ fn stored_range_folds_keep_each_bounds_read_point_and_body_declaration() {
 }
 
 #[test]
+fn equal_memory_keys_keep_each_branch_read_and_address_declaration() {
+    use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+
+    for exact_first in [false, true] {
+        let _session = VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let read_address = Address::symbolic(Variable(998956));
+        let address_cell = Address::symbolic(Variable(998957));
+        let read_cell = Address::symbolic(Variable(998958));
+        let unrelated_cell = Address::symbolic(Variable(998959));
+        let class = |exact| {
+            CAccessClass::Scalar(if exact {
+                CScalarClass::Int
+            } else {
+                CScalarClass::Char
+            })
+        };
+        let base = SymbolicMemory::new();
+        let [first, second] = [exact_first, !exact_first].map(|exact| {
+            let selected = if exact {
+                point.clone().for_exact_read()
+            } else {
+                point.clone().for_indexed_cell_read()
+            };
+            base.clone()
+                .store(
+                    read_cell.clone(),
+                    ProgramValue::UInt64(OldMachineTerm::read_named(
+                        selected,
+                        read_address.clone(),
+                        LoadKind::Bits64,
+                    )),
+                )
+                .store(
+                    address_cell.clone(),
+                    ProgramValue::UInt64(OldMachineTerm::IntegerAddress(
+                        Box::new(read_address.clone()),
+                        AddressObjectClass::new(Some(class(exact))),
+                    )),
+                )
+        });
+        assert_eq!(first, second);
+        let second = second.store(
+            unrelated_cell.clone(),
+            ProgramValue::UInt32(OldMachineTerm::uint32_constant(1)),
+        );
+        for (branch, exact) in [(&second, !exact_first), (&first, exact_first)] {
+            let point = ProgramPoint::starting_at(branch);
+            let Some(ProgramValue::UInt64(OldMachineTerm::MemoryLoad(producer, _, _))) =
+                point.memory().indexed_stored_value(&read_cell)
+            else {
+                panic!("written read");
+            };
+            assert_eq!(producer.is_exact_read(), exact);
+            let Some(ProgramValue::UInt64(OldMachineTerm::IntegerAddress(address, declaration))) =
+                point.memory().indexed_stored_value(&address_cell)
+            else {
+                panic!("written address");
+            };
+            assert_eq!(address.as_ref(), &read_address);
+            assert_eq!(declaration.class(), Some(class(exact)));
+        }
+        assert!(first.known_value(&unrelated_cell).is_none());
+    }
+}
+
+#[test]
 fn stored_reads_keep_the_selected_point_when_their_keys_agree() {
     for exact_first in [false, true] {
         let _session = VerificationSession::enter();

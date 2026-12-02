@@ -9194,8 +9194,8 @@ pub struct SymbolicMemory {
     /// the interning key, and never kept in the arena: it follows the value
     /// a path executes, not the content.
     pub(super) pending_steps: Option<Arc<program_point::StepLog>>,
-    /// A stored match can have the same numeric identity as a sibling
-    /// with a different written binding. Keep this path's storage roots.
+    /// A cell can share a numeric identity with a sibling's cell while
+    /// retaining a different written producer. Keep this path's storage roots.
     pub(super) retains_written_cells: bool,
     pub(super) blocks: std::sync::Arc<MemoryBlocks>,
     pub(super) cells: std::sync::Arc<CellStore>,
