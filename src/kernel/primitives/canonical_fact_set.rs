@@ -264,6 +264,16 @@ impl CanonicalFactSet {
     }
 
     pub(in crate::kernel) fn with_memory_range(&self, range: &super::MemoryRange) -> Self {
+        let next = self.with_memory_range_unprepared(range);
+        next.prepare_footprint();
+        next
+    }
+
+    /// Defer footprint preparation until the caller publishes the batch.
+    pub(in crate::kernel) fn with_memory_range_unprepared(
+        &self,
+        range: &super::MemoryRange,
+    ) -> Self {
         let fact = ResourceFact::own_memory(range.clone());
         self.with_inserted(
             &fact,
@@ -272,6 +282,16 @@ impl CanonicalFactSet {
     }
 
     pub(in crate::kernel) fn without_memory_range(&self, range: &super::MemoryRange) -> Self {
+        let next = self.without_memory_range_unprepared(range);
+        next.prepare_footprint();
+        next
+    }
+
+    /// Defer footprint preparation until the caller publishes the batch.
+    pub(in crate::kernel) fn without_memory_range_unprepared(
+        &self,
+        range: &super::MemoryRange,
+    ) -> Self {
         let fact = ResourceFact::own_memory(range.clone());
         self.without_one(
             &fact,

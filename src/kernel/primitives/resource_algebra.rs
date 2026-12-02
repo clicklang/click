@@ -710,11 +710,14 @@ impl ResourceContextIndex {
                     && fact.owned_quantity_term() == Some(&OldMachineTerm::constant(1))
                 {
                     result.boundary_memory = result.canonical.clone();
-                } else {
+                    if prepare_footprint {
+                        result.boundary_memory.prepare_footprint();
+                    }
+                } else if prepare_footprint {
                     result.boundary_memory = result.boundary_memory.with_memory_range(range);
-                }
-                if prepare_footprint {
-                    result.boundary_memory.prepare_footprint();
+                } else {
+                    result.boundary_memory =
+                        result.boundary_memory.with_memory_range_unprepared(range);
                 }
             }
         }
@@ -1145,11 +1148,15 @@ impl ResourceContextIndex {
                     && fact.owned_quantity_term() == Some(&OldMachineTerm::constant(1))
                 {
                     result.boundary_memory = result.canonical.clone();
-                } else {
+                    if prepare_footprint {
+                        result.boundary_memory.prepare_footprint();
+                    }
+                } else if prepare_footprint {
                     result.boundary_memory = result.boundary_memory.without_memory_range(range);
-                }
-                if prepare_footprint {
-                    result.boundary_memory.prepare_footprint();
+                } else {
+                    result.boundary_memory = result
+                        .boundary_memory
+                        .without_memory_range_unprepared(range);
                 }
             }
         }
