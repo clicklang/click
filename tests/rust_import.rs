@@ -5133,6 +5133,12 @@ fn charon_owned_generics_move_what_a_value_owns() {
             ),
         )
     };
+    fs::write(p.root.join("borrow.click"), OWNED_GENERICS_SIDECAR).unwrap();
+    ProgramVerificationSession::new_program_prepared(
+        OWNED_GENERICS_SIDECAR,
+        &p.prepared().unwrap(),
+    )
+    .unwrap_or_else(|error| panic!("{error:?}"));
     let (verified, output) = verify(OWNED_GENERICS_SIDECAR);
     assert!(verified, "{output}");
     let produced = "    produces Box<T>(result);\n";

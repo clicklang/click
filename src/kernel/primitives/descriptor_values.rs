@@ -60,6 +60,9 @@ impl StoredMachineTerm {
             }
         }
     }
+    pub(in crate::kernel) fn format(&self) -> MachineIntegerType {
+        MachineIntegerType::from_program_type(self.0.program_type()).expect("machine descriptor")
+    }
     pub(crate) fn as_const(&self) -> Option<u32> {
         match self.0.written_machine_leaf() {
             Some(WrittenMachineLeaf::Literal(
@@ -74,11 +77,7 @@ impl StoredMachineTerm {
         &self,
         rewrite: impl FnOnce(&OldMachineTerm) -> OldMachineTerm,
     ) -> Self {
-        Self::new(
-            MachineIntegerType::from_program_type(self.0.program_type())
-                .expect("machine descriptor"),
-            rewrite(self.old_form()),
-        )
+        Self::new(self.format(), rewrite(self.old_form()))
     }
     pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
         match self.root() {
@@ -92,7 +91,9 @@ impl StoredMachineTerm {
     pub(crate) fn root(&self) -> Option<&KernelTerm> {
         self.0.root()
     }
-    fn storage_key(&self) -> &crate::kernel::execution_value::storage_keys::ScalarStorageKey {
+    pub(in crate::kernel) fn storage_key(
+        &self,
+    ) -> &crate::kernel::execution_value::storage_keys::ScalarStorageKey {
         use crate::kernel::execution_value::storage_keys::ProgramStorageKey;
         let ProgramStorageKey::Scalar(_, key) = self.0.storage_key() else {
             unreachable!("machine descriptor");

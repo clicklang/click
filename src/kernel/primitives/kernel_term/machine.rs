@@ -784,18 +784,14 @@ impl KernelTermImport {
         let arguments = words
             .iter()
             .map(|word| {
-                let format = match word {
-                    OldMachineTerm::SharedLeaf(leaf) => return Some(leaf.root().clone()),
-                    OldMachineTerm::PureApplicationCount(application) => {
-                        return Some(KernelTerm::application_count(application));
-                    }
-                    OldMachineTerm::Constant { format, .. }
-                    | OldMachineTerm::Unary { format, .. }
-                    | OldMachineTerm::Binary { format, .. } => *format,
-                    OldMachineTerm::Cast { to, .. } | OldMachineTerm::BoolCast { to, .. } => *to,
-                    OldMachineTerm::IntegerToMachine { destination, .. } => *destination,
-                    _ => return None,
-                };
+                let (format, operand) = MachineOperandView::from(word).word_argument();
+                if let MachineOperandView::Shared(root) = operand {
+                    return Some(root.clone());
+                }
+                if let OldMachineTerm::PureApplicationCount(application) = word {
+                    return Some(KernelTerm::application_count(application));
+                }
+                let format = format?;
                 // Certification of opaque pointer indices distinguishes unsupported
                 // conversions, including those nested inside a word argument.
                 self.machine_arithmetic(format, word)

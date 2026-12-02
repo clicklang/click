@@ -28,6 +28,8 @@ pub(super) enum Input {
 pub(super) struct MachineEquality {
     pub(super) format: MachineIntegerType,
     operands: [StoredMachineTerm; 2],
+    /// Exact compound producers whose generic child slots needed different graph coordinates.
+    cited: Option<Box<[Option<crate::kernel::KernelTerm>; 2]>>,
     pub(super) may_have_pointer: bool,
 }
 
@@ -39,30 +41,57 @@ impl MachineEquality {
         // Selecting a read may consult its graph. Do this before locking, and
         // replay the selected inputs directly in a derived checkpoint.
         let mut may_have_pointer = false;
-        let operands = with_graph_machine_operands(operands, |operands| {
-            operands.map(|view| match view {
-                MachineOperandView::Old(term) => StoredMachineTerm::new(
-                    format,
-                    prepare_machine_equality_input(term, &mut may_have_pointer),
-                ),
-                MachineOperandView::Shared(root) => {
-                    if is_scalar_read(view)
-                        && let Some(term) = view.read_source()
-                    {
-                        return StoredMachineTerm::new(
-                            format,
-                            prepare_machine_equality_input(&term, &mut may_have_pointer),
-                        );
+        let mut cited = [None, None];
+        let operands = std::array::from_fn(|i| {
+            let view = operands[i];
+            let input = match view {
+                MachineOperandView::Old(word) => Some(word),
+                MachineOperandView::Shared(root) if !root.is_shared_machine_operand() => {
+                    if let Some(word) = root.written_machine_input() {
+                        Some(word)
+                    } else {
+                        // Prepare a generic slot's selected reads now. A fork
+                        // reuses this coordinate and cites the original expression.
+                        may_have_pointer = true;
+                        let coordinate =
+                            super::machine_inputs::graph_root(root, |carrier, word| {
+                                let selected =
+                                    prepare_machine_equality_input(word, &mut may_have_pointer);
+                                crate::kernel::KernelTerm::retained_native_machine_operand(
+                                    carrier, &selected,
+                                )
+                            });
+                        cited[i] = Some(root.clone());
+                        return StoredMachineTerm::from_root(coordinate)
+                            .expect("prepared machine graph operand");
                     }
-                    may_have_pointer = true;
-                    StoredMachineTerm::from_value(root.clone().into())
-                        .expect("machine graph operand")
                 }
-            })
+                MachineOperandView::Shared(_) => None,
+            };
+            if let Some(word) = input {
+                return StoredMachineTerm::new(
+                    format,
+                    prepare_machine_equality_input(word, &mut may_have_pointer),
+                );
+            }
+            if is_scalar_read(view)
+                && let Some(word) = view.read_source()
+            {
+                return StoredMachineTerm::new(
+                    format,
+                    prepare_machine_equality_input(&word, &mut may_have_pointer),
+                );
+            }
+            let MachineOperandView::Shared(root) = view else {
+                unreachable!()
+            };
+            may_have_pointer = true;
+            StoredMachineTerm::from_root(root.clone()).expect("machine graph operand")
         });
         Self {
             format,
             operands,
+            cited: cited.iter().any(Option::is_some).then(|| Box::new(cited)),
             may_have_pointer,
         }
     }
@@ -78,6 +107,15 @@ impl MachineEquality {
         if !operands.into_iter().any(is_scalar_read) {
             return None;
         }
+        let operands = match &self.cited {
+            Some(cited) => std::array::from_fn(|i| {
+                cited[i]
+                    .as_ref()
+                    .map(MachineOperandView::Shared)
+                    .unwrap_or(operands[i])
+            }),
+            None => operands,
+        };
         Some(match operands {
             [
                 MachineOperandView::Old(left),
