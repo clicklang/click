@@ -946,6 +946,7 @@ mod shared_operand_tests {
             assert!(
                 matches!(widened_narrow_word(&observed), Some(MachineOperandView::Shared(operand)) if operand == &root)
             );
+            let mut results = Vec::new();
             for destination in super::super::FORMATS {
                 let candidate = root.checking_machine_cast(source, destination);
                 let converted = IntegerTerm::Machine(
@@ -956,9 +957,14 @@ mod shared_operand_tests {
                     !root.has_cached_machine_leaf(),
                     "{source:?} to {destination:?}"
                 );
+                results.push((destination, converted, result));
+            }
+            // The reference reads native words and can fill their caches. Run it
+            // after checking every destination through the stored proof rules.
+            for (destination, converted, result) in results {
                 assert_eq!(
                     result,
-                    Some(destination.format()),
+                    legacy_cast_reference(&converted, &observed),
                     "{source:?} to {destination:?}"
                 );
             }
