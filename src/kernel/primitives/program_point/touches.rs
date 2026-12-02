@@ -301,8 +301,13 @@ impl TouchIndex {
             .insert(bucket.clone(), TouchObject::stamped(touch));
     }
 
-    /// Note a change in `bucket` at `touch`.
+    /// Note a change in `bucket` at `touch`. A local whose address the
+    /// program never takes is memory no pointer value designates, so a read
+    /// through an unknown pointer cannot see the change.
     fn touched(&mut self, bucket: &AddressBase, touch: &Touch) {
+        if crate::kernel::primitives::memory_state::block_is_never_address_taken_local(bucket) {
+            return;
+        }
         self.latest = touch.clone();
         if caller_visible(bucket) {
             self.visible_latest = touch.clone();
