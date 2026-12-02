@@ -1363,11 +1363,58 @@ enum WrittenMachineProducer {
 }
 
 /// An exact binary spelling whose two selected operands are machine leaves.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct WrittenLeafBinary {
     op: MachineBinaryOp,
     format: MachineIntegerType,
-    operands: [WrittenMachineLeaf; 2],
+    operands: [WrittenBinaryLeaf; 2],
+}
+
+#[derive(Clone, Debug)]
+enum WrittenBinaryLeaf {
+    Variable(Variable),
+    Literal(SharedMachineLeaf),
+    Shared(SharedMachineLeaf),
+}
+
+impl WrittenBinaryLeaf {
+    fn from_word(word: &OldMachineTerm) -> Option<Self> {
+        Some(match word {
+            OldMachineTerm::Variable(variable) => Self::Variable(*variable),
+            OldMachineTerm::RetainedLiteral(leaf) => Self::Literal(leaf.clone()),
+            OldMachineTerm::SharedLeaf(leaf) => Self::Shared(leaf.clone()),
+            _ => return None,
+        })
+    }
+
+    fn leaf(&self) -> WrittenMachineLeaf {
+        match self {
+            Self::Variable(variable) => WrittenMachineLeaf::Variable(*variable),
+            Self::Literal(leaf) | Self::Shared(leaf) => leaf.written(),
+        }
+    }
+
+    fn word(&self) -> OldMachineTerm {
+        match self {
+            Self::Variable(variable) => OldMachineTerm::Variable(*variable),
+            Self::Literal(leaf) => OldMachineTerm::RetainedLiteral(leaf.clone()),
+            Self::Shared(leaf) => OldMachineTerm::SharedLeaf(leaf.clone()),
+        }
+    }
+
+    fn word32_constant(&self) -> Option<u32> {
+        let Self::Literal(leaf) = self else {
+            return None;
+        };
+        let WrittenMachineLeaf::Literal(
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+            bits,
+        ) = leaf.written()
+        else {
+            return None;
+        };
+        Some(bits as u32)
+    }
 }
 
 impl WrittenLeafBinary {
@@ -1381,24 +1428,26 @@ impl WrittenLeafBinary {
         else {
             return None;
         };
-        let [Some(left), Some(right)] = [left.as_ref(), right.as_ref()]
-            .map(|value| MachineOperandView::from(value).written_leaf())
-        else {
-            return None;
-        };
         Some(Self {
             op: *op,
             format: *format,
-            operands: [left, right],
+            operands: [
+                WrittenBinaryLeaf::from_word(left)?,
+                WrittenBinaryLeaf::from_word(right)?,
+            ],
         })
     }
 
     pub(in crate::kernel) fn key(&self) -> storage_keys::ScalarStorageKey {
-        storage_keys::ScalarStorageKey::word_binary_leaves(self.op, self.format, self.operands)
+        storage_keys::ScalarStorageKey::word_binary_leaves(
+            self.op,
+            self.format,
+            self.operands.each_ref().map(WrittenBinaryLeaf::leaf),
+        )
     }
 
     pub(in crate::kernel) fn word(&self) -> OldMachineTerm {
-        let [left, right] = self.operands.map(written_storage_leaf);
+        let [left, right] = self.operands.each_ref().map(WrittenBinaryLeaf::word);
         OldMachineTerm::Binary {
             op: self.op,
             format: self.format,
@@ -1407,23 +1456,28 @@ impl WrittenLeafBinary {
         }
     }
 
+    pub(in crate::kernel) fn word32_constant(&self) -> Option<u32> {
+        if !matches!(
+            self.format,
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32
+        ) {
+            return None;
+        }
+        let [left, right] = &self.operands;
+        self.op.evaluate_word32(
+            self.format,
+            left.word32_constant()?,
+            right.word32_constant()?,
+        )
+    }
+
     fn hash_native(&self, state: &mut impl std::hash::Hasher) {
         storage_keys::ScalarStorageKey::hash_written_binary(
             self.op,
             self.format,
-            self.operands,
+            self.operands.each_ref().map(WrittenBinaryLeaf::leaf),
             state,
         );
-    }
-}
-
-fn written_storage_leaf(leaf: WrittenMachineLeaf) -> OldMachineTerm {
-    match leaf {
-        WrittenMachineLeaf::Literal(format, bits) => OldMachineTerm::literal_word(format, bits),
-        WrittenMachineLeaf::Variable(variable) => OldMachineTerm::var(variable),
-        WrittenMachineLeaf::ThreadHandle(id) => KernelTerm::thread_handle(id)
-            .retained_machine_leaf()
-            .expect("thread handle"),
     }
 }
 
@@ -1660,6 +1714,17 @@ impl From<ExecutionValue> for RetainedProgramValue {
     }
 }
 impl RetainedProgramValue {
+    pub(in crate::kernel) fn written_leaf_binary(&self) -> Option<&WrittenLeafBinary> {
+        let StoredProgramPayload::Machine {
+            written: WrittenMachineProducer::Binary(operation),
+            ..
+        } = &self.0.value
+        else {
+            return None;
+        };
+        Some(operation)
+    }
+
     pub(crate) fn value(&self) -> &ExecutionValue {
         self.0.value.value()
     }
