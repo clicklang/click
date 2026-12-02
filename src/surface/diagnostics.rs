@@ -9354,6 +9354,10 @@ fn describe_float_diagnostic_operand(
         return read;
     }
     if let FloatOperandView::Shared(root) = operand {
+        if let crate::kernel::KernelTermNode::FloatCall(call) = root.node() {
+            // This diagnostic names the call without spelling its arguments.
+            return format!("{}(<typed Click arguments>)", call.name);
+        }
         if let Some((carrier, bits)) = operand.literal() {
             return describe_written_machine_literal(carrier, bits);
         }
@@ -9369,8 +9373,8 @@ fn describe_float_diagnostic_operand(
 mod float_diagnostic_tests {
     use super::*;
     use crate::kernel::{
-        FloatBinaryOperator, FloatClassification, KernelFloatType, KernelTerm, KernelTermImport,
-        ProgramPoint, StoredConditionTerm, SymbolicMemory,
+        FloatBinaryOperator, FloatClassification, KernelFloatType, KernelTerm, KernelTermExport,
+        KernelTermImport, ProgramPoint, StoredConditionTerm, SymbolicMemory,
     };
 
     #[test]
@@ -9451,7 +9455,21 @@ mod float_diagnostic_tests {
                     expected
                 );
             }
-            for root in [read, literal, variable, negate, sum] {
+            let call = KernelTerm::float_call(
+                format,
+                "selected_float".to_owned(),
+                vec![(read.clone(), None), (variable.clone(), None)],
+            );
+            let exports = KernelTermExport::float_export_count();
+            assert_eq!(
+                describe_execution_value(
+                    &crate::kernel::ExecutionValue::Shared(call.clone()),
+                    names,
+                ),
+                "selected_float(<typed Click arguments>)"
+            );
+            assert_eq!(KernelTermExport::float_export_count(), exports);
+            for root in [read, literal, variable, negate, sum, call] {
                 assert!(!root.has_cached_native_argument());
             }
         }
