@@ -2625,26 +2625,29 @@ fn synthesize_boolean_cell_read(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    let (MachineIntegerType::UInt8, CompareRelation::Equal, [left, right]) =
-        zero_test.comparison()?
+    let crate::kernel::BooleanOperandView::Shared(root) = zero_test;
+    let crate::kernel::KernelTermNode::BoolCompare {
+        format: MachineIntegerType::UInt8,
+        relation: CompareRelation::Equal,
+        arguments,
+    } = root.node()
     else {
         return None;
     };
+    let [left, right] = arguments.each_ref().map(MachineOperandView::Shared);
     if right.written_leaf()?
         != crate::kernel::WrittenMachineLeaf::Literal(MachineIntegerType::UInt8, 0)
     {
         return None;
     }
-    let read = left.read_source()?;
-    let OldMachineTerm::MemoryLoad(point, address, crate::kernel::LoadKind::UInt8) = read.as_ref()
-    else {
+    let (point, address, crate::kernel::LoadKind::UInt8) = left.written_read_point()? else {
         return None;
     };
     if point.read_version_id().is_some() {
-        if point.memory().has_boolean_cell_type(address) {
+        if point.memory().has_boolean_cell_type(&address) {
             return synthesize_point_read(
                 point,
-                address,
+                &address,
                 ProgramType::Bool,
                 parameter_binding,
                 state,
@@ -2653,7 +2656,7 @@ fn synthesize_boolean_cell_read(
         }
         return None;
     }
-    if !point.memory().has_boolean_cell_type(address) {
+    if !point.memory().has_boolean_cell_type(&address) {
         return None;
     }
     // A snapshot read can use a typed Boolean spelling only where lowering
@@ -2666,7 +2669,7 @@ fn synthesize_boolean_cell_read(
     let expression = |state: &ExecutionState| {
         Some(synthesize_typed_load(
             synthesize_surface_pointer_expression(
-                address,
+                &address,
                 parameter_binding,
                 state,
                 bound_variables,
@@ -2825,6 +2828,47 @@ fn names_bool_local(expression: &SyntaxTerm, state: &ExecutionState) -> bool {
     }
 }
 
+fn raise_narrow_literal_comparison(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    [left, right]: [MachineOperandView<'_>; 2],
+    truth: bool,
+) -> Option<SyntaxProposition> {
+    if !matches!(format.format().bits(), 8 | 16) {
+        return None;
+    }
+    let operand = |term: MachineOperandView<'_>| {
+        // Narrow suffixes require a Rust sidecar. An int32 literal under
+        // this explicit cast preserves the carrier in all sidecars.
+        let value: i32 = term
+            .written_literal()?
+            .constant_at(format)?
+            .to_integer()
+            .try_into()
+            .expect("a narrow value fits int32");
+        synthesize_observation_operand(
+            SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(value as u32))),
+            format.program_type(),
+        )
+    };
+    let comparison = SyntaxProposition::Comparison {
+        left: operand(left)?,
+        operator: match relation {
+            CompareRelation::Equal => ComparisonOperator::Equal,
+            CompareRelation::LessThan => ComparisonOperator::LessThan,
+            CompareRelation::LessEqual => ComparisonOperator::LessEqual,
+            CompareRelation::GreaterThan => ComparisonOperator::GreaterThan,
+            CompareRelation::GreaterEqual => ComparisonOperator::GreaterEqual,
+        },
+        right: operand(right)?,
+    };
+    Some(if truth {
+        comparison
+    } else {
+        SyntaxProposition::Not(Box::new(comparison))
+    })
+}
+
 fn synthesize_surface_atomic_proposition(
     proposition: &Proposition,
     parameter_binding: ParameterBinding<'_>,
@@ -2888,6 +2932,20 @@ fn synthesize_surface_atomic_proposition(
                 operator: equality,
                 right: bool_literal(right),
             });
+        }
+        if let crate::kernel::KernelTermNode::BoolCompare {
+            format,
+            relation,
+            arguments,
+        } = operand.root().node()
+            && let Some(comparison) = raise_narrow_literal_comparison(
+                *format,
+                *relation,
+                arguments.each_ref().map(MachineOperandView::Shared),
+                *value,
+            )
+        {
+            return Some(comparison);
         }
         if operand.variable().is_some() || operand.is_bool_value_form() {
             let term =
@@ -3411,53 +3469,34 @@ fn synthesize_surface_atomic_proposition(
             | MachineIntegerType::Int16
             | MachineIntegerType::UInt16
     ) {
-        // Symbolic observations retain their established Integer spelling.
-        // A literal beside one such observation is recovered at that format.
-        if format.constant_from_term(left).is_none() || format.constant_from_term(right).is_none() {
-            let observe = |term: &OldMachineTerm| -> Option<crate::kernel::SharedIntegerTerm> {
-                crate::kernel::IntegerTerm::from_machine(format, term.clone()).map(Into::into)
-            };
-            use crate::kernel::IntegerComparisonOperator as Op;
-            let operator = match relation {
-                CompareRelation::LessThan => Op::LessThan,
-                CompareRelation::LessEqual => Op::LessEqual,
-                CompareRelation::GreaterThan => Op::GreaterThan,
-                CompareRelation::GreaterEqual => Op::GreaterEqual,
-                CompareRelation::Equal => Op::Equal,
-            };
-            return raise_integer_comparison(
-                operator,
-                &[observe(left)?, observe(right)?],
-                *value,
-                parameter_binding,
-                state,
-                bound_variables,
-            );
+        if let Some(comparison) = raise_narrow_literal_comparison(
+            format,
+            relation,
+            operands.map(MachineOperandView::Old),
+            *value,
+        ) {
+            return Some(comparison);
         }
-        let operand = |term: &OldMachineTerm| {
-            // Narrow suffixes such as `9u8` require a Rust sidecar. Every
-            // narrow value fits an ordinary int32 literal under this cast.
-            let value: i32 = format
-                .constant_from_term(term)
-                .expect("both narrow operands are literal")
-                .to_integer()
-                .try_into()
-                .expect("a narrow value fits int32");
-            synthesize_observation_operand(
-                SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(value as u32))),
-                format.program_type(),
-            )
+        // Symbolic observations retain their established Integer spelling.
+        let observe = |term: &OldMachineTerm| -> Option<crate::kernel::SharedIntegerTerm> {
+            crate::kernel::IntegerTerm::from_machine(format, term.clone()).map(Into::into)
         };
-        let comparison = SyntaxProposition::Comparison {
-            left: operand(left)?,
+        use crate::kernel::IntegerComparisonOperator as Op;
+        let operator = match relation {
+            CompareRelation::LessThan => Op::LessThan,
+            CompareRelation::LessEqual => Op::LessEqual,
+            CompareRelation::GreaterThan => Op::GreaterThan,
+            CompareRelation::GreaterEqual => Op::GreaterEqual,
+            CompareRelation::Equal => Op::Equal,
+        };
+        return raise_integer_comparison(
             operator,
-            right: operand(right)?,
-        };
-        return Some(if *value {
-            comparison
-        } else {
-            SyntaxProposition::Not(Box::new(comparison))
-        });
+            &[observe(left)?, observe(right)?],
+            *value,
+            parameter_binding,
+            state,
+            bound_variables,
+        );
     }
     let direct_format = if relation == CompareRelation::Equal {
         matches!(
@@ -5092,9 +5131,16 @@ fn raise_kernel_term_dispatch(
         }
         Node::WrittenMachine(input) => {
             if input.format().format().bits() < 32 {
-                return None;
+                let (destination, guard) = term.node().written_word_boolean_cast()?;
+                synthesize_observation_operand(recurse(guard.root()?)?, destination.program_type())?
+            } else {
+                synthesize_surface_bitvector(
+                    input.value(),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?
             }
-            synthesize_surface_bitvector(input.value(), parameter_binding, state, bound_variables)?
         }
         Node::MachineObservationInput {
             format,

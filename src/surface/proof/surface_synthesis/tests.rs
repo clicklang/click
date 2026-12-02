@@ -7990,6 +7990,59 @@ fn machine_comparison_used_as_a_boolean_word_raises_without_exporting_the_guard(
 }
 
 #[test]
+fn a_written_narrow_boolean_cast_raises_its_selected_guard() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let declaration = Variable(992733);
+    let guard = StoredConditionTerm::variable(declaration);
+    let format = MachineIntegerType::UInt8;
+    let cast = OldMachineTerm::bool_cast_stored(format, guard.clone());
+    let zero = OldMachineTerm::literal_word(format, 0);
+    let field = StoredConditionTerm::written_machine_comparison(
+        format,
+        CompareRelation::Equal,
+        [&cast, &zero].map(MachineOperandView::Old),
+    );
+    let crate::kernel::KernelTermNode::BoolCompare {
+        arguments: [word, _],
+        ..
+    } = field.root().unwrap().node()
+    else {
+        panic!("a retained written comparison");
+    };
+    assert!(matches!(
+        word.node(),
+        crate::kernel::KernelTermNode::WrittenMachine(_)
+    ));
+    let names = BTreeMap::from([
+        (declaration, SurfaceBinder::from("selected")),
+        (Variable(992734), SurfaceBinder::from("other")),
+    ]);
+    let state = ExecutionState::new();
+    assert!(
+        synthesize_boolean_cell_read(
+            field.operand_view(),
+            ParameterBinding::default(),
+            &state,
+            &names,
+        )
+        .is_none()
+    );
+    assert!(!word.node().written_boolean_cast_has_native_output());
+    let Some(SyntaxTerm::CUnary {
+        operand,
+        lowered: ProgramExpression::Cast { target_type, .. },
+    }) = raise_kernel_term(word, ParameterBinding::default(), &state, &names)
+    else {
+        panic!("the written cast and its guard");
+    };
+    assert_eq!(target_type, ProgramType::UInt8);
+    assert_eq!(*operand, SyntaxTerm::Binding("selected".into()));
+    assert!(!guard.root().unwrap().has_cached_native_argument());
+    assert!(!word.has_cached_machine_leaf());
+    assert!(!word.node().written_boolean_cast_has_native_output());
+}
+
+#[test]
 fn shared_pointer_comparisons_preserve_native_spelling() {
     use crate::kernel::Pointer;
     let _session = crate::kernel::VerificationSession::enter();
@@ -8544,6 +8597,58 @@ fn narrow_comparison_literals_preserve_format_polarity_and_builtin_truth() {
                     );
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn retained_narrow_literal_comparisons_raise_without_filing_native_operands() {
+    use crate::kernel::{
+        KernelTerm, KernelTermImport, MachineIntegerType as T, StoredConditionTerm,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new();
+    for format in [T::Int8, T::UInt8, T::Int16, T::UInt16] {
+        let mut import = KernelTermImport::for_exact_field_inputs();
+        let operands = [format.format().mask(), 0]
+            .map(|bits| import.machine(format, &OldMachineTerm::literal_word(format, bits)));
+        let root = KernelTerm::boolean_comparison_raw(
+            format,
+            CompareRelation::LessEqual,
+            operands.clone(),
+        );
+        let cases = [false, true].map(|truth| {
+            let proposition = Proposition::condition_is(
+                StoredConditionTerm::from_root(root.clone()).unwrap(),
+                truth,
+            );
+            let raised =
+                synthesize_surface_proposition(&proposition, ParameterBinding::default(), &state)
+                    .expect("a typed narrow literal comparison");
+            assert!(!root.has_cached_machine_leaf());
+            assert!(
+                operands
+                    .iter()
+                    .all(|operand| !operand.has_cached_machine_leaf())
+            );
+            (proposition, raised)
+        });
+        for (proposition, raised) in cases {
+            let text = crate::surface::printing::source_click_proposition(&raised);
+            let file = parser::parse(&format!(
+                "theorem probe() {{ requires {text}; ensures true; }}"
+            ))
+            .unwrap();
+            let Requirement::Proposition(written) = &file.theorem_definitions()[0].requires()[0]
+            else {
+                panic!("a narrow comparison requirement");
+            };
+            assert_eq!(
+                relower_written_proposition(written, &state).unwrap(),
+                proposition,
+                "{text}"
+            );
         }
     }
 }
