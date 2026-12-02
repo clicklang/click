@@ -265,6 +265,34 @@ fn stored_reads_keep_the_selected_point_when_their_keys_agree() {
             let StoredProgramPayload::Machine { output, .. } = &cell.0.value else {
                 panic!("stored read")
             };
+            let source =
+                RetainedProgramValue::from(ProgramValue::UInt64(OldMachineTerm::read_named(
+                    if expected {
+                        point.clone().for_exact_read()
+                    } else {
+                        point.clone().for_indexed_cell_read()
+                    },
+                    address.clone(),
+                    LoadKind::Bits64,
+                )));
+            let exports = KernelTermExport::machine_export_count();
+            let root = source.producer_root().unwrap();
+            let (written, cell, kind) = MachineOperandView::Shared(&root)
+                .written_read_parts()
+                .unwrap();
+            assert_eq!(
+                (written.is_exact_read(), cell, kind),
+                (expected, &address, LoadKind::Bits64)
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            let StoredProgramPayload::Machine {
+                output: source_output,
+                ..
+            } = &source.0.value
+            else {
+                panic!("stored source read")
+            };
+            assert!(source_output.get().is_none());
             assert!(output.get().is_none());
             let ProgramValue::UInt64(OldMachineTerm::MemoryLoad(selected, cell, LoadKind::Bits64)) =
                 cell.native()

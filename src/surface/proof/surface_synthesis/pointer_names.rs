@@ -36,7 +36,9 @@ pub(super) fn shared_name(value: &SharedPointer) -> Option<SurfaceBinder> {
 }
 
 pub(super) fn stored_name(value: &crate::kernel::StoredProgramValue) -> Option<SurfaceBinder> {
-    if let Some(pointer) = value.value().pointer() {
+    if crate::kernel::MachineIntegerType::from_program_type(value.program_type()).is_none()
+        && let Some(pointer) = value.value().pointer()
+    {
         return shared_name(pointer.shared());
     }
     PROOF_LOCAL_VALUE_NAMES.with(|names| {
