@@ -1024,6 +1024,10 @@ impl AnnotationLowerer<'_> {
                 *target_type,
                 *integer_mode,
             )),
+            // As the Syntax lowering reads a resource's scalar field.
+            SurfaceTerm::ResourceField { access } => {
+                self.lower_native_resource_field(access, environment)
+            }
             // As the Syntax lowering reads a resolved C expression.
             SurfaceTerm::Program { expression } => {
                 self.lower_program_expression_to_spec(expression, environment)
@@ -1326,6 +1330,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::PointerStep { .. }
             | SurfaceTerm::Element { .. }
             | SurfaceTerm::Field { .. }
+            | SurfaceTerm::ResourceField { .. }
             | SurfaceTerm::Program { .. }
             | SurfaceTerm::AlgebraicConstructor { .. }
             | SurfaceTerm::AlgebraicApply { .. }
@@ -2582,6 +2587,13 @@ impl Elaborator<'_> {
                 SurfaceTerm::Program {
                     expression: ProgramExpression::Variable(name),
                 }
+            }
+            // A resource's scalar field carries the type the parser
+            // resolved for it.
+            SyntaxTerm::ResourceField(access)
+                if matches!(access.click_type, Some(ClickType::Program(_))) =>
+            {
+                SurfaceTerm::ResourceField { access }
             }
             // C types an unsuffixed decimal constant by its value. One too
             // large for `uint64` stays `Untyped`: lowering refuses it.

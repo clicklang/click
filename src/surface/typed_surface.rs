@@ -143,6 +143,9 @@ pub(crate) enum SurfaceTerm {
     /// A resource's field whose declared type is algebraic: the access the
     /// parser resolved, which carries that type.
     AlgebraicResourceField { access: super::ResourceFieldAccess },
+    /// A resource's field whose declared type is a C scalar: the access the
+    /// parser resolved, which carries that type, read as a native value.
+    ResourceField { access: super::ResourceFieldAccess },
     /// `to_nat(operand)`: the natural number of an Integer operand.
     ToNat { operand: Box<SurfaceTerm> },
     /// `let name = value in body` of an algebraic body: the value an
