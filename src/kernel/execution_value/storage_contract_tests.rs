@@ -9,6 +9,73 @@ fn hash(value: &impl Hash) -> u64 {
 }
 
 #[test]
+fn captured_machine_call_keys_leave_each_complete_written_output_cold() {
+    for exact_first in [false, true] {
+        let _session = VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let pointer = ProgramValue::Pointer(Pointer::new(
+            Address::symbolic(Variable(998915)),
+            ProgramType::Int32Pointer,
+        ));
+        let keys = [exact_first, !exact_first].map(|exact| {
+            let point = if exact {
+                point.clone().for_exact_read()
+            } else {
+                point.clone().for_indexed_cell_read()
+            };
+            let arguments = vec![
+                PureFunctionArgument::Value(ProgramValue::Float64(
+                    OldMachineTerm::uint64_constant(0x7ff8_0000_0000_0021),
+                )),
+                PureFunctionArgument::ArrayRef {
+                    point: Some(point.clone()),
+                    pointer: pointer.clone(),
+                    element_type: ProgramType::Int32,
+                },
+            ];
+            let application =
+                SharedPureApplication::intern("stored_capture".into(), arguments.clone());
+            let root =
+                KernelTermImport::default().machine_call(MachineIntegerType::Int32, &application);
+            assert_eq!(
+                root.captured_machine_application().unwrap().payload_id(),
+                application.payload_id()
+            );
+            let key = storage_keys::ProgramStorageKey::for_value(&ExecutionValue::from(root));
+            let expected = storage_keys::ProgramStorageKey::native(&ProgramValue::Int32(
+                OldMachineTerm::ClickFunctionApplication {
+                    name: "stored_capture".into(),
+                    arguments,
+                },
+            ));
+            assert_eq!(key.cmp(&expected), std::cmp::Ordering::Equal);
+            assert_eq!(hash(&key), hash(&expected));
+            let (output, work) =
+                crate::instrumentation::measure_deterministic_work(|| application.native_call());
+            assert!(
+                work > 0,
+                "construct the complete output only on explicit request"
+            );
+            let OldMachineTerm::ClickFunctionApplication { arguments, .. } = output else {
+                panic!("written machine call");
+            };
+            let PureFunctionArgument::ArrayRef {
+                point: Some(selected),
+                ..
+            } = &arguments[1]
+            else {
+                panic!("selected array read");
+            };
+            assert!(selected.written_read_key() == point.written_read_key());
+            key
+        });
+        assert_eq!(keys[0], keys[1]);
+    }
+}
+
+#[test]
 fn stored_float_words_keep_exact_literal_bits_and_the_selected_operation() {
     let _session = VerificationSession::enter();
     for (format, carrier, bits) in [
