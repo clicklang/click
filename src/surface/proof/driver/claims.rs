@@ -2812,6 +2812,67 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
     let acts_on = |claim_index: usize| implicit_closer || Some(claim_index) == main_claim;
     let capturing_this_tactic =
         path_capture.is_some_and(|capture| capture.tactic_index == *tactic_index);
+    // A scalar result claim can have a counterexample in the retained exit
+    // facts before any resource work. Only the single untouched claim is
+    // eligible here, so a refusal has no preceding claim steps to retain.
+    if restricted_premises.is_none()
+        && !*resource_transition_applied
+        && matches!(outcome, FunctionOutcome::Return { .. })
+        && !function.contract_effect_claim_required()
+        && function.resource_requires().is_empty()
+        && function.resource_ensures().is_empty()
+        && opened_claim.is_none()
+        && claims.len() == 1
+        && acts_on(0)
+        && !closures[0].is_closed()
+        && rewrite_claim_equalities[0].is_empty()
+        && rewritten_claim_proofs[0].is_none()
+        && let Ensure::Proposition(surface_goal @ SyntaxProposition::Comparison { left, right, .. }) =
+            claims[0].clause().ensure()
+        && [left, right].into_iter().any(|term| {
+            matches!(
+                term,
+                SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..) | SyntaxTerm::Multiply(..)
+            )
+        })
+        && let Some(root) = outcome_proof.as_ref()
+        && root.focused_outcome_data().is_some_and(|data| {
+            data.core.state.resources().is_empty() && data.core.effect_facts.is_empty()
+        })
+        && let Ok(goal) = contract_closing_goal(
+            function,
+            proof_context
+                .constants
+                .entry_context
+                .as_ref()
+                .map(|entry| entry.cases.closing_entry()),
+            root.claim_goals()
+                .and_then(|goals| goals.target(&claims[0].key())),
+            pre_state,
+            arguments,
+            outcome,
+            root.facts().assumptions(),
+            &mut None,
+        )
+        && let Ok(proof) = focus_claim_goal(root, goal, &claims[0].key(), surface_goal)
+        && let Some(goal) = proof.goal()
+        && let Some(value) =
+            crate::kernel::search::proposition_search::shared_signed_value_counterexample(
+                proof.facts().assumptions(),
+                goal,
+            )
+    {
+        let surface = describe_click_proposition(surface_goal);
+        let claim_label = function_claim_label(function_block, &claims[0]);
+        let error = proof.step_error(format!(
+            "`ensures {surface}` failed for `{claim_label}` path {path_index}: the goal is false when the signed variables are {value}"
+        ))
+        .with_proof_refusal(crate::surface::ProofRefusal::UnsuccessfulSearch)
+        .with_failing_path(path_index);
+        return Err(error.with_context(format!(
+            "`{proof_label}` path {path_index}, tactic {tactic_index}: checked outcome `{closer_name}` did not retain a complete transition for every pending claim"
+        )));
+    }
     // Written and implicit unrestricted solves prepare resource outputs.
     // A refused construction or fold leaves ownership unchanged, so the
     // claim check can report the missing resource.

@@ -2305,6 +2305,74 @@ pub(crate) fn connected_facts(
     )
 }
 
+/// Try a single signed value for the variables of a unary affine order.
+/// Only exact scalar premises and the byte-order fact are in this model.
+/// A hit refutes a search goal. A miss leaves the ordinary search in place.
+pub(crate) fn shared_signed_value_counterexample(
+    context: &PureFactContext,
+    goal: &Proposition,
+) -> Option<i32> {
+    use crate::kernel::proof::integer_arithmetic::{
+        IntegerAffineAtom, IntegerAffineRelation, integer_affine_claim,
+    };
+    use num_traits::{Signed, ToPrimitive};
+
+    let claim = integer_affine_claim(goal)?;
+    if claim.relation != IntegerAffineRelation::LessEqual || claim.terms.len() != 1 {
+        return None;
+    }
+    let (IntegerAffineAtom::Machine(word), coefficient) = claim.terms.first_key_value()? else {
+        return None;
+    };
+    let is_plain_variable = |operand: MachineOperandView<'_>| {
+        operand
+            .variable()
+            .is_some_and(|variable| !is_load_variable(variable))
+    };
+    if word.ty() != MachineIntegerType::Int32 || !is_plain_variable(word.operand_view()) {
+        return None;
+    }
+    let candidate = (-&claim.constant / coefficient + coefficient.signum()).to_i32()?;
+    if !(&claim.constant + coefficient * candidate).is_positive() {
+        return None;
+    }
+    let permission = SearchPermission::new();
+    // The iterators already charge each inspected fact. Honor interruption
+    // without charging a second unit for visiting that same fact.
+    for fact in context.prop_facts.scan_for_search(&permission) {
+        if crate::instrumentation::deadline_exceeded_with_work(0)
+            || !matches!(fact, Proposition::Predicate { name, arguments }
+                if name == LITTLE_ENDIAN_PREDICATE_NAME && arguments.is_empty())
+        {
+            return None;
+        }
+    }
+    let evaluate = |operand: MachineOperandView<'_>| {
+        if is_plain_variable(operand) {
+            Some(candidate)
+        } else {
+            let (format, bits) = operand.written_literal_bits()?;
+            (format == MachineIntegerType::Int32).then_some(bits as i32)
+        }
+    };
+    for (condition, truth) in context.condition_facts.scan_stored_for_search(&permission) {
+        if crate::instrumentation::deadline_exceeded_with_work(0) {
+            return None;
+        }
+        let view = condition.producer_view();
+        if view.constant() == Some(*truth) {
+            continue;
+        }
+        let (MachineIntegerType::Int32, relation, [left, right]) = view.comparison()? else {
+            return None;
+        };
+        if relation.holds(evaluate(left)?, evaluate(right)?) != *truth {
+            return None;
+        }
+    }
+    Some(candidate)
+}
+
 /// Walk syntax adjacency, never rebuilding an index of the ambient context.
 /// A wider smart fallback follows recent havoc bounds and general facts;
 /// its result still has to pass the restricted kernel query.
