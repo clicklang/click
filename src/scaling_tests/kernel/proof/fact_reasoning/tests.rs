@@ -137,12 +137,11 @@ fn machine_affine_equality_work_is_linear_in_the_sum() {
         let forward = sum(&mut (0..size));
         let backward = sum(&mut (0..size).rev());
         let goal = Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left: Box::new(forward),
-                right: Box::new(backward),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int64,
+                CompareRelation::Equal,
+                [&forward, &backward],
+            ),
             true,
         );
         let (proved, work) =

@@ -1,5 +1,4 @@
-// Above the library's trait-solver depth: the audit threads' `Send`/`Sync` checks
-// walk the recursive shared proof types (`OrdSet<KernelProposition>`) deeper.
+// Match the library trait-solver depth for its recursive shared proof types.
 #![recursion_limit = "512"]
 
 use std::env;

@@ -213,9 +213,10 @@ fn full_pointer_alias_queries_do_not_walk_unrelated_conditions() {
             unreachable!()
         };
         let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
-            context
-                .equality_graph
-                .knows_condition(condition.old_form(), value)
+            condition
+                .pointer_equality()
+                .expect("pointer goal")
+                .with_written(|pair| context.equality_graph.knows_pointer_equation(pair, value))
         });
         assert!(proved);
         costs.push(work);

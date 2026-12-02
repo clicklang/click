@@ -1,17 +1,19 @@
 // Scaling tests of the return join in src/surface/proof/driver/scripts.rs.
 use super::*;
-use crate::kernel::{CompareRelation, MachineIntegerType, OldConditionTerm, OldMachineTerm};
+use crate::kernel::{CompareRelation, MachineIntegerType, OldMachineTerm, StoredConditionTerm};
 
 #[test]
 fn return_join_visits_fact_suffixes() {
     fn fact(id: u64) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::var(Variable(id))),
-                right: Box::new(OldMachineTerm::constant(0)),
-            },
+            StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    &OldMachineTerm::var(Variable(id)),
+                    &OldMachineTerm::constant(0),
+                ],
+            ),
             true,
         )
     }

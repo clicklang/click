@@ -3236,13 +3236,12 @@ fn symbolic_declared_resource_quantity_splits_without_materializing_units() {
     };
     let symbolic = ResourceFact::own_quantity(resource.clone(), quantity.clone());
     let unit = ResourceFact::own(resource.clone());
-    let assumptions = PureFactContext::new().assume_condition(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::GreaterEqual,
-            left: Box::new(quantity.clone()),
-            right: Box::new(OldMachineTerm::constant(1)),
-        },
+    let assumptions = PureFactContext::new().assume_condition_field(
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::GreaterEqual,
+            [&quantity, &OldMachineTerm::constant(1)],
+        ),
         true,
     );
 
@@ -3278,13 +3277,12 @@ fn declared_resource_quantity_work_ignores_the_numeric_coefficient() {
     ]
     .into_iter()
     .map(|(label, quantity)| {
-        let assumptions = PureFactContext::new().assume_condition(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterEqual,
-                left: Box::new(quantity.clone()),
-                right: Box::new(OldMachineTerm::constant(1)),
-            },
+        let assumptions = PureFactContext::new().assume_condition_field(
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::GreaterEqual,
+                [&quantity, &OldMachineTerm::constant(1)],
+            ),
             true,
         );
         let assumptions = assumptions.assume_condition_field(
@@ -5758,13 +5756,12 @@ mod constant_range_containment {
             OldMachineTerm::constant(1),
         );
         let pinned = |value: i32| {
-            PureFactContext::new().assume_condition(
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::Equal,
-                    left: Box::new(index.clone()),
-                    right: Box::new(OldMachineTerm::constant(value as u32)),
-                },
+            PureFactContext::new().assume_condition_field(
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [&index, &OldMachineTerm::constant(value as u32)],
+                ),
                 true,
             )
         };

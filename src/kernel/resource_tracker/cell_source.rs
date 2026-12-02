@@ -2233,13 +2233,15 @@ mod unsigned_index_membership_tests {
         ))
     }
 
-    fn below(index: Variable, end: u64) -> OldConditionTerm {
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::LessThan,
-            left: Box::new(OldMachineTerm::Variable(index)),
-            right: Box::new(OldMachineTerm::uint64_constant(end)),
-        }
+    fn below(index: Variable, end: u64) -> crate::kernel::StoredConditionTerm {
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::UInt64,
+            CompareRelation::LessThan,
+            [
+                &OldMachineTerm::Variable(index),
+                &OldMachineTerm::uint64_constant(end),
+            ],
+        )
     }
 
     fn bytes(base: &Address, end: u32) -> MemoryRange {
@@ -2267,7 +2269,7 @@ mod unsigned_index_membership_tests {
         assert_eq!(right.written_predicate_operand().as_ref(), &end);
         assert!(root.cached_condition_output().is_none());
 
-        let context = PureFactContext::new().assume_condition(below(k, 4), true);
+        let context = PureFactContext::new().assume_condition_field(below(k, 4), true);
         let membership = PointerInRangeEvidence::for_pointer(&read, &range, &context)
             .expect("k < 4 places base[k] in base[0..4]");
         assert!(matches!(
@@ -2279,13 +2281,15 @@ mod unsigned_index_membership_tests {
         // The evidence is the exact fact: without it, checking refuses.
         assert!(!membership.checks(&read, &range, &PureFactContext::new()));
         // `k <= 3` is the same bound written inclusively.
-        let inclusive = PureFactContext::new().assume_condition(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::UInt64,
-                relation: CompareRelation::LessEqual,
-                left: Box::new(OldMachineTerm::Variable(k)),
-                right: Box::new(OldMachineTerm::uint64_constant(3)),
-            },
+        let inclusive = PureFactContext::new().assume_condition_field(
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::UInt64,
+                CompareRelation::LessEqual,
+                [
+                    &OldMachineTerm::Variable(k),
+                    &OldMachineTerm::uint64_constant(3),
+                ],
+            ),
             true,
         );
         assert!(PointerInRangeEvidence::for_pointer(&read, &range, &inclusive).is_some());
@@ -2298,7 +2302,7 @@ mod unsigned_index_membership_tests {
         let read = byte_at(&base, k);
         let range = bytes(&base, 4);
         // `k < 5` allows `k == 4`, one past the range.
-        let context = PureFactContext::new().assume_condition(below(k, 5), true);
+        let context = PureFactContext::new().assume_condition_field(below(k, 5), true);
         assert!(PointerInRangeEvidence::for_pointer(&read, &range, &context).is_none());
         let retained = PointerInRangeEvidence::UnsignedIndexed {
             index: SharedMachineIntegerTerm::index(
@@ -2316,7 +2320,7 @@ mod unsigned_index_membership_tests {
         let other = Address::symbolic(Variable(984_421));
         let k = Variable(984_422);
         let range = bytes(&base, 4);
-        let context = PureFactContext::new().assume_condition(below(k, 4), true);
+        let context = PureFactContext::new().assume_condition_field(below(k, 4), true);
         // `other[k]` is not `base[k]` however `k` is bounded.
         let elsewhere = byte_at(&other, k);
         assert!(PointerInRangeEvidence::for_pointer(&elsewhere, &range, &context).is_none());
@@ -2337,7 +2341,7 @@ mod unsigned_index_membership_tests {
         let base = Address::symbolic(Variable(984_430));
         let k = Variable(984_431);
         let range = bytes(&base, 4);
-        let context = PureFactContext::new().assume_condition(below(k, 4), true);
+        let context = PureFactContext::new().assume_condition_field(below(k, 4), true);
         let signed = base.with_offset(AddressOffset::scaled_int64_node(
             OldMachineTerm::Variable(k),
             1,

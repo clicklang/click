@@ -179,7 +179,7 @@ fn bounded(proposition: &Proposition) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{OldConditionTerm, OldMachineTerm, Variable};
+    use crate::kernel::{OldMachineTerm, Variable};
 
     #[test]
     #[cfg(not(feature = "fast-gate"))]
@@ -247,12 +247,14 @@ int32 id(int32 x) {
         let decided =
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         let written = Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::Variable(Variable(7))),
-                right: Box::new(OldMachineTerm::constant(0)),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    &OldMachineTerm::Variable(Variable(7)),
+                    &OldMachineTerm::constant(0),
+                ],
+            ),
             true,
         );
         let lines = capture(|| {

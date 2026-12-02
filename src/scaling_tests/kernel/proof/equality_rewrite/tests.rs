@@ -42,27 +42,28 @@ fn pointer_rewrite_integer_reads_preserves_state_kind_and_scales() {
                     IntegerTerm::constant_i64(index as i64),
                 ));
             }
-            let read = |memory: &SymbolicMemory, pointer: &Address, kind| {
+            let defining = crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new());
+            let observed = crate::kernel::ProgramPoint::starting_at(&memory);
+            let read = |point: &crate::kernel::ProgramPoint, pointer: &Address, kind| {
                 OldMachineTerm::var(crate::kernel::eval::load_variable_for_exact_cell(
-                    &crate::kernel::ProgramPoint::starting_at(memory),
-                    pointer,
-                    kind,
-                    1,
+                    point, pointer, kind, 1,
                 ))
             };
-            // The read identity preserves only its original cell. The observed
-            // origin is needed when the equality exposes the alias address.
+            // Only the original cell has a value defined at the earlier point.
+            // After rewriting the address, select its version at the observation.
             let source = OldMachineTerm::var(crate::kernel::load_variable_for_cell_with_origin(
-                &crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
+                &defining,
                 &p,
                 LoadKind::UInt8,
                 1,
-                &crate::kernel::ProgramPoint::starting_at(&memory),
+                &observed,
             ));
-            let target = read(&memory, &q, LoadKind::UInt8);
-            let later = memory.clone().store(q.clone(), crate::kernel::uint8(99));
+            let target = read(&observed, &q, LoadKind::UInt8);
+            let later = crate::kernel::ProgramPoint::starting_at(
+                &memory.clone().store(q.clone(), crate::kernel::uint8(99)),
+            );
             let other_memory_state = read(&later, &q, LoadKind::UInt8);
-            let other_kind = read(&memory, &q, LoadKind::Int8);
+            let other_kind = read(&observed, &q, LoadKind::Int8);
             let mut work = 0;
             for ty in [
                 MachineIntegerType::Int32,
@@ -249,12 +250,11 @@ fn native_equality_rewrite_preserves_wide_order_and_truth_value() {
     let x = OldMachineTerm::var(Variable(193_020));
     let y = OldMachineTerm::var(Variable(193_021));
     let cited = Proposition::condition_is(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left: Box::new(x.clone()),
-            right: Box::new(y.clone()),
-        },
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int64,
+            CompareRelation::Equal,
+            [&x, &y],
+        ),
         true,
     );
     // The same immutable ambient sets exercise every order/truth case.
@@ -278,11 +278,8 @@ fn native_equality_rewrite_preserves_wide_order_and_truth_value() {
         [LessThan, LessEqual, GreaterThan, GreaterEqual].map(|relation| (format, relation))
     });
     for (format, relation) in comparisons {
-        let make = |left, right| OldConditionTerm::Compare {
-            format,
-            relation,
-            left,
-            right,
+        let make = |left: &OldMachineTerm, right: &OldMachineTerm| {
+            StoredConditionTerm::from_written_machine_comparison(format, relation, [left, right])
         };
         let signed_min = OldMachineTerm::int64_constant(i64::MIN);
         let unsigned_max = OldMachineTerm::uint64_constant(u64::MAX);
@@ -300,16 +297,13 @@ fn native_equality_rewrite_preserves_wide_order_and_truth_value() {
                 (UInt64, GreaterThan) if bound == unsigned_max => Some(false),
                 _ => None,
             };
-            let written = make(Box::new(y.clone()), Box::new(bound.clone()));
+            let written = make(&y, &bound);
             let rewritten = match literal {
                 Some(value) => StoredConditionTerm::constant(value),
-                None => written.clone().into(),
+                None => written.clone(),
             };
             for truth in [false, true] {
-                let goal = Proposition::condition_is(
-                    make(Box::new(x.clone()), Box::new(bound.clone())),
-                    truth,
-                );
+                let goal = Proposition::condition_is(make(&x, &bound), truth);
                 let expected = Proposition::condition_is(rewritten.clone(), truth);
                 assert!(
                     PureFactStore::default()
@@ -767,16 +761,18 @@ fn rewrite_capture_collection_does_not_visit_state_contents() {
             );
         }
         let equality = Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::var(free)),
-                right: Box::new(OldMachineTerm::read_named(
-                    ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
-                    Box::new(Address::symbolic(address)),
-                    crate::kernel::LoadKind::Int32,
-                )),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    &OldMachineTerm::var(free),
+                    &OldMachineTerm::read_named(
+                        ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
+                        Box::new(Address::symbolic(address)),
+                        crate::kernel::LoadKind::Int32,
+                    ),
+                ],
+            ),
             true,
         );
         let (variables, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -1151,12 +1147,13 @@ fn machine_readings_of_selected_integer_facts_ignore_ambient_facts() {
                 let Proposition::ConditionIs(condition, truth) = &goal else {
                     unreachable!()
                 };
-                let shared_goal = crate::kernel::machine_integer::comparison::comparison_view(
-                    condition.old_form(),
-                    *truth,
-                )
-                .unwrap()
-                .integer_condition();
+                let shared_goal =
+                    crate::kernel::machine_integer::comparison::comparison_field_view(
+                        condition.producer_view(),
+                        *truth,
+                    )
+                    .unwrap()
+                    .integer_condition();
                 assert_eq!(
                     facts.shared_operation_reading(&bound),
                     Some(Proposition::condition_is(shared_goal, true))
@@ -1330,12 +1327,14 @@ fn retained_pointer_index_rewrite_scales_with_distinct_nodes() {
 fn selected_rewrite_premises_never_rebuild_a_context() {
     let eq = |a: u64, b: u64| {
         Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::var(Variable(a))),
-                right: Box::new(OldMachineTerm::var(Variable(b))),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    &OldMachineTerm::var(Variable(a)),
+                    &OldMachineTerm::var(Variable(b)),
+                ],
+            ),
             true,
         )
     };
@@ -1382,12 +1381,11 @@ fn selected_rewrite_does_not_discover_a_load_equality_chain() {
     );
     let eq = |a: OldMachineTerm, b: OldMachineTerm| {
         Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(a),
-                right: Box::new(b),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [&a, &b],
+            ),
             true,
         )
     };

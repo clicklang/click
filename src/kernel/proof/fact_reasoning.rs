@@ -1165,10 +1165,10 @@ fn polarity_forms_by(proposition: &Proposition, families: OrderFamilies) -> Vec<
         if let Some(forms) = integer_polarity_forms(source, value, families) {
             return forms;
         }
-        if let Some((format, relation, [left, right])) = source.written_comparison_operands()
-            && let Some(operator) = OrderOperator::from_relation(relation)
-        {
-            if families.includes(format) {
+        if let Some((format, relation, [left, right])) = source.written_comparison_operands() {
+            if families.includes(format)
+                && let Some(operator) = OrderOperator::from_relation(relation)
+            {
                 return canonical_order(
                     operator,
                     OrderOperands::Machine(format, left, right),
@@ -2750,7 +2750,7 @@ mod tests {
             OldMachineTerm::constant(2),
         );
         let native = StoredConditionTerm::int32_equal(remainder, OldMachineTerm::constant(0));
-        let shared = retained_arithmetic_comparison(native.old_form()).unwrap();
+        let shared = retained_arithmetic_comparison(native.producer_view()).unwrap();
         let written = Proposition::condition_is(native, false);
         let retained = Proposition::condition_is(shared.clone(), false);
         assert!(!exact_fact_is_available(
@@ -2920,12 +2920,14 @@ mod tests {
 
     #[test]
     fn context_free_normalization_checks_uint64_constant_disequality() {
-        let equality = OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left: Box::new(OldMachineTerm::uint64_constant(1)),
-            right: Box::new(OldMachineTerm::uint64_constant(0)),
-        };
+        let equality = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int64,
+            CompareRelation::Equal,
+            [
+                &OldMachineTerm::uint64_constant(1),
+                &OldMachineTerm::uint64_constant(0),
+            ],
+        );
         assert!(normalizes_context_free_leaf(&Proposition::condition_is(
             equality.clone(),
             false,
@@ -2934,22 +2936,26 @@ mod tests {
             equality, true,
         )));
 
-        let same_bits = OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left: Box::new(OldMachineTerm::uint64_constant(u64::MAX)),
-            right: Box::new(OldMachineTerm::int64_constant(-1)),
-        };
+        let same_bits = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int64,
+            CompareRelation::Equal,
+            [
+                &OldMachineTerm::uint64_constant(u64::MAX),
+                &OldMachineTerm::int64_constant(-1),
+            ],
+        );
         assert!(normalizes_context_free_leaf(&Proposition::condition_is(
             same_bits, true,
         )));
 
-        let symbolic = OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left: Box::new(OldMachineTerm::Variable(Variable(90_000))),
-            right: Box::new(OldMachineTerm::uint64_constant(0)),
-        };
+        let symbolic = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int64,
+            CompareRelation::Equal,
+            [
+                &OldMachineTerm::Variable(Variable(90_000)),
+                &OldMachineTerm::uint64_constant(0),
+            ],
+        );
         assert!(!normalizes_context_free_leaf(&Proposition::condition_is(
             symbolic, false,
         )));
@@ -3100,16 +3106,18 @@ mod tests {
                 Variable(binder),
                 Sort::ProgramInt32,
                 Proposition::condition_is(
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessEqual,
-                        left: Box::new(crate::kernel::OldMachineTerm::read_named(
-                            crate::kernel::ProgramPoint::of_memory(&memory),
-                            pointer.clone(),
-                            crate::kernel::LoadKind::Int32,
-                        )),
-                        right: Box::new(OldMachineTerm::Variable(Variable(binder))),
-                    },
+                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::LessEqual,
+                        [
+                            &crate::kernel::OldMachineTerm::read_named(
+                                crate::kernel::ProgramPoint::of_memory(&memory),
+                                pointer.clone(),
+                                crate::kernel::LoadKind::Int32,
+                            ),
+                            &OldMachineTerm::Variable(Variable(binder)),
+                        ],
+                    ),
                     true,
                 ),
             )
@@ -3226,12 +3234,14 @@ mod tests {
                 Sort::ProgramInt32,
                 Proposition::And(
                     Box::new(Proposition::condition_is(
-                        OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int32,
-                            relation: CompareRelation::Equal,
-                            left: Box::new(OldMachineTerm::Variable(outer)),
-                            right: Box::new(OldMachineTerm::Variable(free)),
-                        },
+                        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                            MachineIntegerType::Int32,
+                            CompareRelation::Equal,
+                            [
+                                &OldMachineTerm::Variable(outer),
+                                &OldMachineTerm::Variable(free),
+                            ],
+                        ),
                         true,
                     )),
                     Box::new(crate::kernel::quantifiers::test_exists(
@@ -3239,12 +3249,14 @@ mod tests {
                         inner,
                         Sort::ProgramInt32,
                         Proposition::condition_is(
-                            OldConditionTerm::Compare {
-                                format: MachineIntegerType::Int32,
-                                relation: CompareRelation::Equal,
-                                left: Box::new(OldMachineTerm::Variable(inner)),
-                                right: Box::new(OldMachineTerm::Variable(outer)),
-                            },
+                            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                                MachineIntegerType::Int32,
+                                CompareRelation::Equal,
+                                [
+                                    &OldMachineTerm::Variable(inner),
+                                    &OldMachineTerm::Variable(outer),
+                                ],
+                            ),
                             true,
                         ),
                     )),
@@ -3287,12 +3299,14 @@ mod tests {
     fn guarded_quantifier_matches_its_alpha_variant_only() {
         let guard = |value: u32| {
             Proposition::condition_is(
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::Equal,
-                    left: Box::new(OldMachineTerm::Variable(Variable(1))),
-                    right: Box::new(OldMachineTerm::constant(value)),
-                },
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [
+                        &OldMachineTerm::Variable(Variable(1)),
+                        &OldMachineTerm::constant(value),
+                    ],
+                ),
                 true,
             )
         };
@@ -3304,12 +3318,14 @@ mod tests {
                     binder,
                     Sort::ProgramInt32,
                     Proposition::condition_is(
-                        OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int32,
-                            relation: CompareRelation::LessThan,
-                            left: Box::new(OldMachineTerm::Variable(binder)),
-                            right: Box::new(OldMachineTerm::Variable(bound)),
-                        },
+                        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                            MachineIntegerType::Int32,
+                            CompareRelation::LessThan,
+                            [
+                                &OldMachineTerm::Variable(binder),
+                                &OldMachineTerm::Variable(bound),
+                            ],
+                        ),
                         true,
                     ),
                 )),
@@ -3411,12 +3427,11 @@ mod tests {
                 index,
                 Sort::ProgramInt32,
                 Proposition::condition_is(
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::Equal,
-                        left: Box::new(term),
-                        right: Box::new(OldMachineTerm::Variable(index)),
-                    },
+                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::Equal,
+                        [&term, &OldMachineTerm::Variable(index)],
+                    ),
                     true,
                 ),
             )
@@ -4571,21 +4586,19 @@ mod integer_reflexivity_tests {
         let right = OldMachineTerm::Variable(Variable(95_303));
         for value in [true, false] {
             let premise = Proposition::condition_is(
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::Equal,
-                    left: Box::new(left.clone()),
-                    right: Box::new(right.clone()),
-                },
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [&left, &right],
+                ),
                 value,
             );
             let goal = Proposition::condition_is(
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::Equal,
-                    left: Box::new(right.clone()),
-                    right: Box::new(left.clone()),
-                },
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [&right, &left],
+                ),
                 value,
             );
             let facts =
@@ -4659,7 +4672,7 @@ mod integer_reflexivity_tests {
 #[cfg(test)]
 mod uint64_loop_tests {
     use super::*;
-    use crate::kernel::{OldConditionTerm, OldMachineTerm, Proposition, Variable};
+    use crate::kernel::{OldMachineTerm, Proposition, Variable};
 
     #[test]
     fn uint64_equality_certificate_requires_both_order_premises() {
@@ -4918,9 +4931,7 @@ mod annotated_address_condition_tests {
                     Some(value)
                 );
                 assert_eq!(
-                    branch
-                        .selected_for_test()
-                        .decide_selected_condition(queried.old_form()),
+                    branch.selected_for_test().decide_selected_field(&queried),
                     Some(value)
                 );
                 for context in [parent, branch.restricted_to_facts(&[], &[])] {
@@ -4929,9 +4940,7 @@ mod annotated_address_condition_tests {
                         None
                     );
                     assert_eq!(
-                        context
-                            .selected_for_test()
-                            .decide_selected_condition(queried.old_form()),
+                        context.selected_for_test().decide_selected_field(&queried),
                         None
                     );
                 }

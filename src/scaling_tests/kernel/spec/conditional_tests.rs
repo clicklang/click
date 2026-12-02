@@ -214,16 +214,15 @@ fn symbolic_comparisons_ignore_ambient_guard_facts() {
             let value =
                 |n| SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(n)));
             let guard_value = OldMachineTerm::var(Variable(999750));
-            let guard = OldConditionTerm::Compare {
-                format: if relation == CompareRelation::Equal {
+            let guard = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                if relation == CompareRelation::Equal {
                     MachineIntegerType::Int64
                 } else {
                     MachineIntegerType::UInt64
                 },
                 relation,
-                left: Box::new(guard_value.clone()),
-                right: Box::new(OldMachineTerm::uint64_constant(8)),
-            };
+                [&guard_value, &OldMachineTerm::uint64_constant(8)],
+            );
             let proposition = SpecProposition::Comparison {
                 left: SpecExpression::If {
                     condition: Box::new(SpecProposition::Comparison {
@@ -265,7 +264,7 @@ fn symbolic_comparisons_ignore_ambient_guard_facts() {
                 assert_eq!(paths.len(), 1);
                 let actual = &paths[0].proposition;
                 assert!(
-                    matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare { left, .. }, _)) if (matches!(left.as_ref(), OldMachineTerm::If { .. }))))
+                    matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.written_machine_comparison(), Some((_, _, [left, _], _)) if (matches!(left, OldMachineTerm::If { .. }))))
                 );
                 assert_eq!(actual, expected.get_or_insert_with(|| actual.clone()));
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -329,7 +328,7 @@ fn boolean_guard_comparisons_ignore_ambient_flag_facts() {
             assert_eq!(paths.len(), 1);
             let actual = &paths[0].proposition;
             assert!(
-                matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare { left, .. }, _)) if (matches!(left.as_ref(), OldMachineTerm::If { condition, .. } if condition == &guard))))
+                matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.written_machine_comparison(), Some((_, _, [left, _], _)) if (matches!(left, OldMachineTerm::If { condition, .. } if condition == &guard))))
             );
             assert_eq!(actual, expected.get_or_insert_with(|| actual.clone()));
             assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -378,13 +377,12 @@ fn reflexive_conditionals_ignore_unrelated_facts_and_value_aliases() {
             for alias in [false, true] {
                 let mut branch_facts = facts.clone();
                 if alias {
-                    branch_facts = branch_facts.assume_condition(
-                        OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int64,
-                            relation: CompareRelation::Equal,
-                            left: Box::new(variable.clone()),
-                            right: Box::new(OldMachineTerm::uint64_constant(3)),
-                        },
+                    branch_facts = branch_facts.assume_condition_field(
+                        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                            MachineIntegerType::Int64,
+                            CompareRelation::Equal,
+                            [&variable, &OldMachineTerm::uint64_constant(3)],
+                        ),
                         true,
                     );
                 }
@@ -403,7 +401,7 @@ fn reflexive_conditionals_ignore_unrelated_facts_and_value_aliases() {
                 assert_eq!(paths.len(), 1);
                 let actual = &paths[0].proposition;
                 assert!(
-                    matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare { left, .. }, _)) if (matches!(left.as_ref(), OldMachineTerm::If { .. }))))
+                    matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.written_machine_comparison(), Some((_, _, [left, _], _)) if (matches!(left, OldMachineTerm::If { .. }))))
                 );
                 assert_eq!(actual, expected.get_or_insert_with(|| actual.clone()));
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -536,23 +534,23 @@ fn bitwise_arm_comparisons_ignore_ambient_flag_and_operand_facts() {
                             ));
                         }
                         if alias {
-                            selected = selected.assume_condition(
-                                OldConditionTerm::Compare {
-                                    format: if format.format().bits() == 64 {
+                            selected = selected.assume_condition_field(
+                                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                                    if format.format().bits() == 64 {
                                         MachineIntegerType::Int64
                                     } else {
                                         format
                                     },
-                                    relation: CompareRelation::Equal,
-                                    left: Box::new(OldMachineTerm::var(Variable(1_010_000))),
-                                    right: Box::new(
-                                        crate::kernel::machine_integer::range::constant_word(
+                                    CompareRelation::Equal,
+                                    [
+                                        &OldMachineTerm::var(Variable(1_010_000)),
+                                        &crate::kernel::machine_integer::range::constant_word(
                                             format,
                                             &0.into(),
                                         )
                                         .unwrap(),
-                                    ),
-                                },
+                                    ],
+                                ),
                                 true,
                             );
                         }
@@ -571,7 +569,7 @@ fn bitwise_arm_comparisons_ignore_ambient_flag_and_operand_facts() {
                         assert_eq!(paths.len(), 1);
                         let actual = &paths[0].proposition;
                         assert!(
-                            matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare { left, .. }, _)) if (matches!(left.as_ref(), OldMachineTerm::If { then_term, .. } if matches!(then_term.as_ref(), OldMachineTerm::Binary { .. })))))
+                            matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.written_machine_comparison(), Some((_, _, [left, _], _)) if (matches!(left, OldMachineTerm::If { then_term, .. } if matches!(then_term.as_ref(), OldMachineTerm::Binary { .. })))))
                         );
                         assert_eq!(actual, expected.get_or_insert_with(|| actual.clone()));
                         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -615,7 +613,7 @@ fn bitwise_arm_comparison_work_scales_with_explicit_source() {
                 )
                 .unwrap();
                 assert!(matches!(
-                    &paths[0].proposition, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare { .. }, _)))));
+                    &paths[0].proposition, condition_source_0 @ Proposition::ConditionIs(_, true) if condition_source_0.written_machine_comparison().is_some()));
             }
         });
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -690,12 +688,12 @@ fn bitwise_guard_comparisons_ignore_ambient_truth_and_operand_aliases() {
                     &mut SpecEvaluation::logical(&mut execution),
                 )
                 .unwrap();
-                let Some((OldConditionTerm::Compare { left, .. }, true)) =
-                    original[0].proposition.old_condition()
+                let Some((_, _, [left, _], true)) =
+                    original[0].proposition.written_machine_comparison()
                 else {
                     panic!("native comparison");
                 };
-                let OldMachineTerm::If { condition, .. } = left.as_ref() else {
+                let OldMachineTerm::If { condition, .. } = left else {
                     panic!("retained conditional");
                 };
                 let guard = condition.clone();
@@ -713,23 +711,23 @@ fn bitwise_guard_comparisons_ignore_ambient_truth_and_operand_aliases() {
                             selected = selected.assume_condition_field(guard.clone(), truth);
                         }
                         if alias {
-                            selected = selected.assume_condition(
-                                OldConditionTerm::Compare {
-                                    format: if format.format().bits() == 64 {
+                            selected = selected.assume_condition_field(
+                                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                                    if format.format().bits() == 64 {
                                         MachineIntegerType::Int64
                                     } else {
                                         format
                                     },
-                                    relation: CompareRelation::Equal,
-                                    left: Box::new(OldMachineTerm::var(Variable(1_010_000))),
-                                    right: Box::new(
-                                        crate::kernel::machine_integer::range::constant_word(
+                                    CompareRelation::Equal,
+                                    [
+                                        &OldMachineTerm::var(Variable(1_010_000)),
+                                        &crate::kernel::machine_integer::range::constant_word(
                                             format,
                                             &0.into(),
                                         )
                                         .unwrap(),
-                                    ),
-                                },
+                                    ],
+                                ),
                                 true,
                             );
                         }
@@ -748,7 +746,7 @@ fn bitwise_guard_comparisons_ignore_ambient_truth_and_operand_aliases() {
                         assert_eq!(paths.len(), 1);
                         let actual = &paths[0].proposition;
                         assert!(
-                            matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_,true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare { left, .. }, _)) if (matches!(left.as_ref(),OldMachineTerm::If { condition, .. } if condition.producer_view().comparison().is_some()))))
+                            matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_,true) if matches!(condition_source_0.written_machine_comparison(), Some((_, _, [left, _], _)) if (matches!(left,OldMachineTerm::If { condition, .. } if condition.producer_view().comparison().is_some()))))
                         );
                         assert_eq!(actual, expected.get_or_insert_with(|| actual.clone()));
                         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -794,7 +792,7 @@ fn bitwise_guard_comparison_work_scales_with_written_source() {
                 )
                 .unwrap();
                 assert!(matches!(
-                    &paths[0].proposition, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare { .. }, _)))));
+                    &paths[0].proposition, condition_source_0 @ Proposition::ConditionIs(_, true) if condition_source_0.written_machine_comparison().is_some()));
             }
         });
         assert_eq!(KernelTermExport::machine_export_count(), exports);

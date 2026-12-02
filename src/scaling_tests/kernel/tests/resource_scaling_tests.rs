@@ -860,13 +860,15 @@ fn variable_range(base: Address, start: OldMachineTerm, end: OldMachineTerm) -> 
     ResourceFact::own_memory(MemoryRange::new(base, start, end))
 }
 
-fn int32_equal(left: u64, right: u64) -> OldConditionTerm {
-    OldConditionTerm::Compare {
-        format: MachineIntegerType::Int32,
-        relation: CompareRelation::Equal,
-        left: Box::new(OldMachineTerm::Variable(Variable(left))),
-        right: Box::new(OldMachineTerm::Variable(Variable(right))),
-    }
+fn int32_equal(left: u64, right: u64) -> crate::kernel::StoredConditionTerm {
+    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        MachineIntegerType::Int32,
+        CompareRelation::Equal,
+        [
+            &OldMachineTerm::Variable(Variable(left)),
+            &OldMachineTerm::Variable(Variable(right)),
+        ],
+    )
 }
 
 /// Two held ranges that abut only by a proved endpoint equality merge in
@@ -890,9 +892,9 @@ fn joining_ranges_by_a_proved_endpoint_ignores_unrelated_equalities() {
             ),
         ]);
         let assumptions = (0..size as u64).fold(
-            PureFactContext::new().assume_condition(int32_equal(end, start), true),
+            PureFactContext::new().assume_condition_field(int32_equal(end, start), true),
             |facts, index| {
-                facts.assume_condition(
+                facts.assume_condition_field(
                     int32_equal(4 * TARGET_HEAP + 2 * index, 4 * TARGET_HEAP + 2 * index + 1),
                     true,
                 )

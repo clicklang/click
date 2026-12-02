@@ -2369,12 +2369,7 @@ impl EqualityGraph {
         condition: &OldConditionTerm,
     ) {
         if let Some(pair) = WrittenPointerEquality::from_condition(condition) {
-            return self.prepare_pointer_equation(state, pair);
-        }
-        if let Some((format, relation, operands)) = condition.written_comparison_operands()
-            && BitvectorComparisonOp::Compare(format, relation).registers_pointer_operands()
-        {
-            self.register_expression_operands(state, operands.map(MachineOperandView::Old), [], []);
+            self.prepare_pointer_equation(state, pair);
         }
     }
 
@@ -2620,14 +2615,6 @@ impl EqualityGraph {
         // nodes. A miss must not register an unrelated condition application.
         if let Some(pair) = WrittenPointerEquality::from_condition(condition) {
             return self.knows_pointer_equation(pair, value);
-        }
-        if let Some((format, relation, operands)) = condition.written_comparison_operands() {
-            return self.knows_machine_comparison(
-                format,
-                relation,
-                operands.map(MachineOperandView::Old),
-                value,
-            );
         }
         if let Some(operands) =
             crate::kernel::BooleanOperandView::Native(condition).written_algebraic_equality()

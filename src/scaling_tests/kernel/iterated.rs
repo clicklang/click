@@ -143,12 +143,11 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                                 Box::new(Proposition::condition_is(upper, true)),
                             )),
                             Box::new(Proposition::condition_is(
-                                OldConditionTerm::Compare {
-                                    format: MachineIntegerType::Int32,
-                                    relation: CompareRelation::Equal,
-                                    left: Box::new(value),
-                                    right: Box::new(0u32.into()),
-                                },
+                                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                                    MachineIntegerType::Int32,
+                                    CompareRelation::Equal,
+                                    [&value, &0u32.into()],
+                                ),
                                 true,
                             )),
                         ),

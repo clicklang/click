@@ -60,15 +60,18 @@ fn wide_condition_index_construction_charges_its_variable_entries() {
                 })
                 .collect();
         }
-        let condition = OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(terms.pop().unwrap()),
-            right: Box::new(OldMachineTerm::constant(0)),
-        };
+        // Keep the expression as a written input. The measured charge here is
+        // filing its variable entries, independently of shared arithmetic traversal.
+        let sum = terms.pop().unwrap();
+        let condition =
+            crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [&sum, &OldMachineTerm::constant(0)].map(crate::kernel::MachineOperandView::Old),
+            );
         let ((context, work), events) = crate::instrumentation::collect(|| {
             crate::instrumentation::measure_deterministic_work(|| {
-                PureFactContext::new().assume_condition(condition, true)
+                PureFactContext::new().assume_condition_field(condition, true)
             })
         });
         assert_eq!(
@@ -110,20 +113,22 @@ fn state_condition_index_builds_once_and_survives_scalar_updates() {
         let (mut context, goal) = chain(8, 0);
         let memory = intern_memory(SymbolicMemory::new().with_block("other", size as u32 * 4));
         for index in 0..size {
-            let condition = OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(term(20_000 + index as u64)),
-                right: Box::new(OldMachineTerm::read_named(
-                    ProgramPoint::at(&memory),
-                    Box::new(Address::new(
-                        "other".into(),
-                        AddressOffset::constant(index as i64 * 4),
-                    )),
-                    crate::kernel::LoadKind::Int32,
-                )),
-            };
-            context = context.assume_condition(condition, true);
+            let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    &term(20_000 + index as u64),
+                    &OldMachineTerm::read_named(
+                        ProgramPoint::at(&memory),
+                        Box::new(Address::new(
+                            "other".into(),
+                            AddressOffset::constant(index as i64 * 4),
+                        )),
+                        crate::kernel::LoadKind::Int32,
+                    ),
+                ],
+            );
+            context = context.assume_condition_field(condition, true);
         }
         let (selected, cold) = crate::instrumentation::measure_deterministic_work(|| {
             connected_condition_premises(&context, &goal, false).unwrap()
@@ -140,7 +145,7 @@ fn state_condition_index_builds_once_and_survives_scalar_updates() {
         warm_samples.push(warm);
         let scalar_branch = context
             .clone()
-            .assume_condition(order(30_000, 30_001), true);
+            .assume_condition_field(order(30_000, 30_001), true);
         let (_, branch_work) = crate::instrumentation::measure_deterministic_work(|| {
             connected_condition_premises(&scalar_branch, &goal, false).unwrap()
         });
@@ -148,17 +153,19 @@ fn state_condition_index_builds_once_and_survives_scalar_updates() {
             branch_work, warm,
             "scalar insertion must share the completed state index"
         );
-        let extra = OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(term(90_000)),
-            right: Box::new(OldMachineTerm::read_named(
-                ProgramPoint::at(&memory),
-                Box::new(Address::new("other".into(), AddressOffset::constant(0))),
-                crate::kernel::LoadKind::Int32,
-            )),
-        };
-        let extended = scalar_branch.assume_condition(extra, true);
+        let extra = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [
+                &term(90_000),
+                &OldMachineTerm::read_named(
+                    ProgramPoint::at(&memory),
+                    Box::new(Address::new("other".into(), AddressOffset::constant(0))),
+                    crate::kernel::LoadKind::Int32,
+                ),
+            ],
+        );
+        let extended = scalar_branch.assume_condition_field(extra, true);
         let (selected, extended_work) = crate::instrumentation::measure_deterministic_work(|| {
             connected_condition_premises(&extended, &goal, false).unwrap()
         });
@@ -216,7 +223,7 @@ fn connected_condition_selection_scales_linearly_in_chain_and_context() {
                     let weakened = (1..=length as u64)
                         .filter(|link| *link != index)
                         .fold(PureFactContext::new(), |weakened, link| {
-                            weakened.assume_condition(chain_fact(link), true)
+                            weakened.assume_condition_field(chain_fact(link), true)
                         });
                     assert!(!proof.check(&weakened));
                     if index == length as u64 / 2 {
@@ -282,13 +289,12 @@ fn covering_loadability_avoids_unrelated_adjacency_search() {
                 bytes: 16.into(),
                 wide: false,
             });
-            context = context.assume_condition(
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left: Box::new(term(10_000 + index)),
-                    right: Box::new(1000.into()),
-                },
+            context = context.assume_condition_field(
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessThan,
+                    [&term(10_000 + index), &1000.into()],
+                ),
                 true,
             );
         }
@@ -331,13 +337,12 @@ fn arithmetic_candidates_omit_registered_read_definitions() {
                 LoadKind::Int32,
             );
             let (variable, load) = load_variable_for_term(&read).unwrap();
-            context = context.assume_condition(
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::Equal,
-                    left: Box::new(OldMachineTerm::var(variable)),
-                    right: Box::new(load.clone()),
-                },
+            context = context.assume_condition_field(
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [&OldMachineTerm::var(variable), &load],
+                ),
                 true,
             );
             reads.push((variable, load));
@@ -345,12 +350,11 @@ fn arithmetic_candidates_omit_registered_read_definitions() {
         // An equation between different reads is useful, even when its left
         // operand is a reserved load name. It must remain a candidate.
         let alias = Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::var(reads[0].0)),
-                right: Box::new(reads[1].1.clone()),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [&OldMachineTerm::var(reads[0].0), &reads[1].1.clone()],
+            ),
             true,
         );
         context = context.assume_proposition(alias.clone());
@@ -363,12 +367,11 @@ fn arithmetic_candidates_omit_registered_read_definitions() {
             )
         });
         let goal = Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(sum),
-                right: Box::new(7.into()),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [&sum, &7.into()],
+            ),
             true,
         );
         let ((equalities, premises), work) =

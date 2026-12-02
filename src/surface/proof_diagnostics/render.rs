@@ -2414,7 +2414,6 @@ impl Renderer<'_> {
                 self.push(" = ");
                 self.pointer(b);
             }
-            _ => self.push("condition(<bounded operation>)"),
         }
     }
     /// A predicate may carry an explicit machine argument whose program wrapper

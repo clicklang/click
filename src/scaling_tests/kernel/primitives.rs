@@ -28,7 +28,7 @@ fn deep_uint8_value(depth: u64) -> OldMachineTerm {
 #[test]
 fn narrow_comparison_identity_is_constant_in_operand_size() {
     use std::hash::{Hash, Hasher};
-    let hash = |condition: &OldConditionTerm| {
+    let hash = |condition: &StoredConditionTerm| {
         let mut state = std::collections::hash_map::DefaultHasher::new();
         condition.hash(&mut state);
         state.finish()
@@ -39,36 +39,31 @@ fn narrow_comparison_identity_is_constant_in_operand_size() {
     );
     let mut counts = Vec::new();
     for depth in [16, 64, 256, 1024] {
-        let native = OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt8,
-            relation: CompareRelation::LessThan,
-            left: Box::new(deep_uint8_value(depth)),
-            right: Box::new(seven.clone()),
-        };
+        let native = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::UInt8,
+            CompareRelation::LessThan,
+            [&deep_uint8_value(depth), &seven],
+        );
         let promoted = crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(
-            (&native).into(),
+            native.producer_view(),
         )
         .expect("a native narrow comparison has a promoted spelling");
-        let promoted = promoted.old_form();
         assert!(
             matches!(
-                promoted,
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    ..
-                }
+                promoted.producer_view().comparison(),
+                Some((MachineIntegerType::Int32, _, _))
             ),
             "depth={depth}: {promoted:?}"
         );
         COMPARISON_IDENTITY_VISITS.with(|visits| visits.set(0));
-        assert_eq!(&native, promoted, "depth={depth}");
+        assert_eq!(native, promoted, "depth={depth}");
         assert_eq!(
-            native.cmp(promoted),
+            native.cmp(&promoted),
             std::cmp::Ordering::Equal,
             "depth={depth}"
         );
         let visits = COMPARISON_IDENTITY_VISITS.with(std::cell::Cell::get);
-        assert_eq!(hash(&native), hash(promoted), "depth={depth}");
+        assert_eq!(hash(&native), hash(&promoted), "depth={depth}");
         let (native_operator, native_left, native_right) =
             native.as_fact_comparison().expect("a comparison");
         let (promoted_operator, promoted_left, promoted_right) =

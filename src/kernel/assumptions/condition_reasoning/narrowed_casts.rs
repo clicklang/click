@@ -586,19 +586,19 @@ mod tests {
             StoredConditionTerm::signed_less_equal(x.clone(), OldMachineTerm::constant(32767));
         let guards = crate::kernel::proof::term_rewrite::TermRewrite::conditional_guards(&goal);
         assert!(guards.contains(&lower) && guards.contains(&upper));
-        let rewrite = |conditions: &std::collections::HashMap<OldConditionTerm, bool>| {
-            crate::kernel::proof::term_rewrite::TermRewrite::for_conditions(conditions)
-                .proposition(&goal)
+        let rewrite = |conditions: &crate::kernel::ConditionFacts| {
+            crate::kernel::proof::term_rewrite::TermRewrite::for_conditions(
+                &std::collections::HashMap::new(),
+            )
+            .with_machine_citations(conditions)
+            .proposition(&goal)
         };
-        let both = std::collections::HashMap::from([
-            (lower.old_form().clone(), true),
-            (upper.old_form().clone(), true),
-        ]);
+        let one = crate::kernel::ConditionFacts::default().with_inserted(lower, true);
+        let both = one.with_inserted(upper, true);
         assert_eq!(
             rewrite(&both),
             Proposition::condition_is(StoredConditionTerm::int32_equal(x.clone(), x.clone()), true)
         );
-        let one = std::collections::HashMap::from([(lower.old_form().clone(), true)]);
         assert_eq!(rewrite(&one), goal);
     }
 

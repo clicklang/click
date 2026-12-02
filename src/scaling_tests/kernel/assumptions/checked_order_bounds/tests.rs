@@ -119,14 +119,13 @@ fn native_order_premises_select_retained_promoted_call_bounds() {
             } else {
                 OldMachineTerm::constant(48)
             };
-            let fact = OldConditionTerm::Compare {
+            let fact = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
-                relation: CompareRelation::LessEqual,
-                left: Box::new(literal),
-                right: Box::new(endpoint.clone()),
-            };
+                CompareRelation::LessEqual,
+                [&literal, &endpoint],
+            );
             let mut index = CheckedOrderBounds::default();
-            index.adjust(&StoredConditionTerm::from_native_input(fact.clone()), truth);
+            index.adjust(&fact.clone(), truth);
             let root = KernelTerm::retained_native_machine_operand(format, &endpoint);
             let exports = KernelTermExport::machine_export_count();
             let native = if format == MachineIntegerType::Int64 {

@@ -46,12 +46,11 @@ fn exact_rewrite_keeps_cold_and_growing_shared_goals() {
                         )
                     };
                     let equality = Proposition::condition_is(
-                        OldConditionTerm::Compare {
-                            format: if ty == T::Int32 { T::Int32 } else { T::Int64 },
-                            relation: CompareRelation::Equal,
-                            left: Box::new(OldMachineTerm::var(x)),
-                            right: Box::new(OldMachineTerm::var(y)),
-                        },
+                        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                            if ty == T::Int32 { T::Int32 } else { T::Int64 },
+                            CompareRelation::Equal,
+                            [&OldMachineTerm::var(x), &OldMachineTerm::var(y)],
+                        ),
                         true,
                     );
                     let exports = KernelTermExport::machine_export_count();

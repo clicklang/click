@@ -1755,14 +1755,14 @@ pub(crate) fn loop_binder_state_components_match_at_back_edge(
 fn check_loop_guard_custody(
     state: &ExecutionState,
     mutex: &Address,
-    held: &OldConditionTerm,
+    held: &StoredConditionTerm,
     assumptions: &PureFactContext,
 ) -> Result<(), String> {
     let ledger = state
         .mutex_ledger
         .as_ref()
         .ok_or("Requires an initialized loop mutex")?;
-    let expected = condition_is_decided(assumptions, held)
+    let expected = stored_condition_is_decided(assumptions, held)
         .ok_or("Requires the loop resource condition to determine guard ownership")?;
     if stored_condition_is_decided(assumptions, &ledger.held_condition(mutex)) != Some(expected) {
         return Err("loop resource guard ownership does not match the mutex acquisition".into());
@@ -1897,6 +1897,12 @@ pub(super) fn stored_condition_is_decided(
             .or_else(|| PureFactContext::decide_intrinsic_operand(view))
             .or_else(|| assumptions.fast_overflow_decision(view));
     }
+    if view.comparison().is_some() {
+        return assumptions
+            .exact_stored_condition_value(condition)
+            .or_else(|| PureFactContext::decide_intrinsic_operand(view))
+            .or_else(|| assumptions.stored_difference_decision(condition));
+    }
     if let Some(native) = condition.try_old_form() {
         return condition_is_decided(assumptions, native);
     }
@@ -1919,53 +1925,29 @@ fn condition_value_is_proven(
 ) -> bool {
     stored_condition_is_decided(assumptions, condition) == Some(value)
         || (!value
-            && condition.producer_view().overflow().is_none()
-            && condition
-                .try_old_form()
-                .and_then(condition_complement)
+            && condition_complement(condition)
                 .is_some_and(|complement| condition_is_decided_true(assumptions, &complement)))
 }
 
-fn condition_complement(condition: &OldConditionTerm) -> Option<StoredConditionTerm> {
-    match condition {
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessThan,
-            left,
-            right,
-        } => Some(StoredConditionTerm::signed_greater_equal(
-            left.as_ref().clone(),
-            right.as_ref().clone(),
-        )),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessEqual,
-            left,
-            right,
-        } => Some(StoredConditionTerm::signed_greater_than(
-            left.as_ref().clone(),
-            right.as_ref().clone(),
-        )),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::GreaterThan,
-            left,
-            right,
-        } => Some(StoredConditionTerm::signed_less_equal(
-            left.as_ref().clone(),
-            right.as_ref().clone(),
-        )),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::GreaterEqual,
-            left,
-            right,
-        } => Some(StoredConditionTerm::signed_less_than(
-            left.as_ref().clone(),
-            right.as_ref().clone(),
-        )),
-        _ => None,
-    }
+fn condition_complement(condition: &StoredConditionTerm) -> Option<StoredConditionTerm> {
+    let (MachineIntegerType::Int32, relation, [left, right]) =
+        condition.written_comparison_operands()?
+    else {
+        return None;
+    };
+    let complement = match relation {
+        CompareRelation::LessThan => CompareRelation::GreaterEqual,
+        CompareRelation::LessEqual => CompareRelation::GreaterThan,
+        CompareRelation::GreaterThan => CompareRelation::LessEqual,
+        CompareRelation::GreaterEqual => CompareRelation::LessThan,
+        CompareRelation::Equal => return None,
+    };
+    Some(StoredConditionTerm::machine_compare(
+        MachineIntegerType::Int32,
+        complement,
+        left.clone(),
+        right.clone(),
+    ))
 }
 
 fn loop_state_components_match_at_back_edge_inner(

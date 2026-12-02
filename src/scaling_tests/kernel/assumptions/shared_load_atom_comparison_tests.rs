@@ -23,20 +23,20 @@ fn growing_shared_state_comparisons_reuse_syntax_but_recheck_loads() {
                 let zero = crate::kernel::KernelTermImport::default()
                     .machine(ty, &OldMachineTerm::constant(0));
                 let guard = |read, variable| {
-                    crate::kernel::KernelTermImport::default().condition(
-                        &OldConditionTerm::Compare {
-                            format: ty,
-                            relation: CompareRelation::GreaterThan,
-                            left: Box::new(if structural {
-                                read
-                            } else {
-                                OldMachineTerm::var(variable)
-                            }),
-                            right: Box::new(OldMachineTerm::constant(0)),
-                        },
+                    let operand = if structural {
+                        leaf(read, variable)
+                    } else {
+                        // Import the named read exactly as the original guard input.
+                        crate::kernel::KernelTermImport::default()
+                            .machine(ty, &OldMachineTerm::var(variable))
+                    };
+                    KernelTerm::boolean_comparison_raw(
+                        ty,
+                        CompareRelation::GreaterThan,
+                        [operand, zero.clone()],
                     )
                 };
-                let guards = [guard(left_read.clone(), a), guard(right_read.clone(), b)];
+                let guards = [guard(&left_read, a), guard(&right_read, b)];
                 if conditional {
                     left = zero.clone();
                     right = zero.clone();

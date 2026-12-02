@@ -457,13 +457,12 @@ fn a_sixty_four_bit_index_is_an_element_index_only_where_it_is_pinned() {
     );
 
     let pinned = |constant: OldMachineTerm| {
-        PureFactContext::new().assume_condition(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left: Box::new(value.clone()),
-                right: Box::new(constant),
-            },
+        PureFactContext::new().assume_condition_field(
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int64,
+                CompareRelation::Equal,
+                [&value, &constant],
+            ),
             true,
         )
     };
@@ -547,10 +546,7 @@ fn wide_offset_branches_publish_full_width_index_facts() {
                     assert!(!facts.iter().any(|fact| matches!(&fact.proposition(), condition_source_0 @ Proposition::ConditionIs(
                             _,
                             _
-                        ) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare {
-                                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                                ..
-                            }, _))))));
+                        ) if matches!(condition_source_0.written_machine_comparison(), Some((MachineIntegerType::Int32 | MachineIntegerType::UInt32, _, [_, _], _))))));
                 }
             }
         }
@@ -569,7 +565,7 @@ fn wide_offset_branches_publish_full_width_index_facts() {
             AddressOffset::constant(target),
             false,
         );
-        assert!(!facts.iter().any(|fact| matches!(&fact.proposition(), condition_source_0 @ Proposition::ConditionIs(_, _) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare { .. }, _))))));
+        assert!(!facts.iter().any(|fact| matches!(&fact.proposition(), condition_source_0 @ Proposition::ConditionIs(_, _) if matches!(condition_source_0.written_machine_comparison(), Some((_, _, [_, _], _))))));
     }
 }
 
@@ -698,13 +694,12 @@ fn a_sixty_four_bit_displacement_is_exact_only_where_a_fact_pins_it() {
     assert_eq!(decide(&low_word_is_minus_one, false, -8), None);
 
     let pinned = |constant: i64| {
-        PureFactContext::new().assume_condition(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left: Box::new(value.clone()),
-                right: Box::new(OldMachineTerm::int64_constant(constant)),
-            },
+        PureFactContext::new().assume_condition_field(
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int64,
+                CompareRelation::Equal,
+                [&value, &OldMachineTerm::int64_constant(constant)],
+            ),
             true,
         )
     };
@@ -5523,13 +5518,12 @@ mod wrapped_assumed_span_is_refused {
         );
         let symbolic_assumptions = assumptions
             .clone()
-            .assume_condition(
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::Equal,
-                    left: Box::new(symbolic_bytes.clone()),
-                    right: Box::new(OldMachineTerm::constant(0x6000_0000)),
-                },
+            .assume_condition_field(
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [&symbolic_bytes, &OldMachineTerm::constant(0x6000_0000)],
+                ),
                 true,
             )
             .assume_condition_field(
@@ -5822,7 +5816,7 @@ mod stated_range_guard_derivation {
     /// the bare `int32` word under an unsigned comparison.
     #[test]
     fn a_symbolic_range_fits_guard_compares_sigma_of_its_count() {
-        use crate::kernel::{MachineIntegerType, MemoryRangeSpan, OldConditionTerm};
+        use crate::kernel::{MachineIntegerType, MemoryRangeSpan};
         let start = OldMachineTerm::Variable(Variable(9_200_020));
         let end = OldMachineTerm::Variable(Variable(9_200_021));
         let MemoryRangeSpan::Guards(guards) =
@@ -5840,7 +5834,7 @@ mod stated_range_guard_derivation {
             OldMachineTerm::constant(1_073_741_823),
         );
         assert!(
-            matches!(fits.old_form(), OldConditionTerm::Compare { left, .. } if left.sign_cast32_operand().is_some()),
+            matches!(fits.written_comparison_operands(), Some((_, _, [left, _])) if left.sign_cast32_operand().is_some()),
             "{fits:?}"
         );
         assert_eq!(guards[1], Proposition::condition_is(fits, true));

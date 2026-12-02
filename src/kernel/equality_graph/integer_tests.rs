@@ -166,7 +166,6 @@ fn graph_admits_shared_order_and_overflow_without_exporting_their_operands() {
     let operands = [term, b];
     let order = KernelTerm::boolean_comparison_raw(ty, CompareRelation::LessThan, operands.clone());
     let overflow = KernelTerm::boolean_overflow_raw(ty, OverflowOperation::Add, operands.clone());
-    let written_order = KernelTermExport::condition(&order).unwrap();
     let views = operands.each_ref().map(MachineOperandView::Shared);
     let before = KernelTermExport::machine_export_count();
     for truth in [true, false] {
@@ -176,8 +175,8 @@ fn graph_admits_shared_order_and_overflow_without_exporting_their_operands() {
             assert!(graph.add_condition(&field, truth));
             assert!(root.cached_condition_output().is_none());
         }
-        assert!(graph.knows_condition(&written_order, truth));
-        assert!(!graph.knows_condition(&written_order, !truth));
+        assert!(graph.knows_machine_comparison(ty, CompareRelation::LessThan, views, truth));
+        assert!(!graph.knows_machine_comparison(ty, CompareRelation::LessThan, views, !truth));
         assert!(graph.knows_int32_add_overflow_views(views, truth));
         assert!(!graph.knows_int32_add_overflow_views(views, !truth));
     }
@@ -471,14 +470,14 @@ fn narrow_call_bounds_preserve_retained_argument_observation_identity() {
         "native narrow authority"
     );
     assert_eq!(
-        selected.decide(widened.old_form()),
+        selected.decide_boolean_operand(widened.producer_view()),
         Some(true),
         "widened authority"
     );
     let mut graph = EqualityGraph::default();
     graph.add_condition(&premise, true);
     assert!(
-        graph.knows_condition(widened.old_form(), true),
+        graph.knows_bool_value(widened.producer_view(), true),
         "widened graph authority"
     );
 }

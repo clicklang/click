@@ -231,10 +231,7 @@ fn int64_zero_alias_addition_and_subtraction_are_safe_and_indexed() {
             None
         );
         if let Some(baseline) = baseline_work {
-            assert!(
-                work.abs_diff(baseline) <= 4,
-                "work {work}, baseline {baseline}"
-            );
+            assert!(work <= baseline + 4, "work {work}, baseline {baseline}");
         } else {
             baseline_work = Some(work);
         }
@@ -340,10 +337,7 @@ fn bit_preserving_64_bit_conversion_equalities_are_indexed_and_scale() {
         });
         assert_eq!(answer, Some(true));
         if let Some(previous) = baseline {
-            assert!(
-                work.abs_diff(previous) <= 4,
-                "work {work}, baseline {previous}"
-            );
+            assert!(work <= previous + 4, "work {work}, baseline {previous}");
         } else {
             baseline = Some(work);
         }

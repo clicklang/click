@@ -452,7 +452,7 @@ fn closed_order_lowering_ignores_unrelated_state_and_facts() {
                 .unwrap()
             });
             assert!(
-                matches!(&lowered.0, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare { .. }, _))))
+                matches!(&lowered.0, condition_source_0 @ Proposition::ConditionIs(_, true) if condition_source_0.written_machine_comparison().is_some())
             );
             assert!(work > 0);
             let expected = *baseline.get_or_insert(work);

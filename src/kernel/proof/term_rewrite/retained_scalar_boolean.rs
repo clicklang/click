@@ -145,7 +145,10 @@ mod tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!root.has_cached_native_argument());
         assert!(!result.has_cached_native_argument());
-        if BooleanOperandView::Shared(root).overflow().is_some() {
+        if BooleanOperandView::Shared(root)
+            .machine_predicate()
+            .is_some()
+        {
             assert_eq!(
                 format!("{:?}", BooleanOperandView::Shared(result)),
                 format!("{:?}", expected.producer_view()),
@@ -188,14 +191,13 @@ mod tests {
                 CompareRelation::GreaterThan,
                 CompareRelation::GreaterEqual,
             ] {
-                inputs.push(StoredConditionTerm::from_native_input(
-                    OldConditionTerm::Compare {
+                inputs.push(
+                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         format,
                         relation,
-                        left: Box::new(source.clone()),
-                        right: Box::new(literal(1)),
-                    },
-                ));
+                        [&source, &literal(1)],
+                    ),
+                );
             }
             for op in [
                 OverflowOperation::Add,
@@ -309,18 +311,18 @@ mod tests {
             let zero = OldMachineTerm::machine_constant(
                 MachineIntegerConstant::from_signed(format.format(), 0).unwrap(),
             );
-            let predicate = OldConditionTerm::Compare {
+            let predicate = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::Variable(from)),
-                right: Box::new(zero.clone()),
-            };
+                CompareRelation::Equal,
+                [&OldMachineTerm::Variable(from), &zero],
+            );
             let conditional = IntegerTerm::If {
-                condition: StoredConditionTerm::from_native_input(predicate.clone()),
+                condition: predicate.clone(),
                 then_term: IntegerTerm::constant_i64(3).into(),
                 else_term: IntegerTerm::constant_i64(4).into(),
             };
-            let predicate_root = KernelTermImport::for_exact_field_inputs().condition(&predicate);
+            let predicate_root =
+                KernelTermImport::for_exact_field_inputs().stored_condition(&predicate);
             let conditional_root =
                 KernelTermImport::for_exact_field_inputs().integer(&conditional.clone().into());
             let source = OldMachineTerm::Variable(from);
@@ -334,7 +336,7 @@ mod tests {
                 } {
                     let exports = KernelTermExport::machine_export_count();
                     if raw {
-                        let expected = baseline.condition(&predicate);
+                        let expected = baseline.rewrite_written_field(&predicate);
                         let actual = rewrite.shared_boolean_operand(&predicate_root).unwrap();
                         assert_output(&predicate_root, &actual, &expected, exports);
                     } else {
@@ -366,23 +368,19 @@ mod tests {
         let large = IntegerTerm::Constant(num_bigint::BigInt::from(1) << 1024usize);
         let predicates = [
             (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::Equal,
-                    left: Box::new(word.clone()),
-                    right: Box::new(OldMachineTerm::constant(0)),
-                }
-                .into(),
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [&word, &OldMachineTerm::constant(0)],
+                ),
                 true,
             ),
             (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int64,
-                    relation: CompareRelation::Equal,
-                    left: Box::new(word.clone()),
-                    right: Box::new(OldMachineTerm::int64_constant(0)),
-                }
-                .into(),
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int64,
+                    CompareRelation::Equal,
+                    [&word, &OldMachineTerm::int64_constant(0)],
+                ),
                 false,
             ),
             (
@@ -454,15 +452,23 @@ mod tests {
     #[test]
     fn scalar_predicates_keep_contextual_lookup_and_other_leaf_boundaries_explicit() {
         let _session = VerificationSession::enter();
-        let input = OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(OldMachineTerm::Variable(Variable(998180))),
-            right: Box::new(OldMachineTerm::constant(0)),
-        };
-        let root = KernelTermImport::for_exact_field_inputs().condition(&input);
-        let facts = HashMap::from([(input.clone(), true), (input.flipped(), false)]);
-        let mut rewrite = TermRewrite::for_conditions(&facts);
+        let input = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [
+                &OldMachineTerm::Variable(Variable(998180)),
+                &OldMachineTerm::constant(0),
+            ],
+        );
+        let root = KernelTermImport::for_exact_field_inputs().stored_condition(&input);
+        let (format, relation, [left, right]) = input.written_comparison_operands().unwrap();
+        let reversed =
+            StoredConditionTerm::from_written_machine_comparison(format, relation, [right, left]);
+        let facts = ConditionFacts::default()
+            .with_inserted(input.clone(), true)
+            .with_inserted(reversed, false);
+        let empty = HashMap::new();
+        let mut rewrite = TermRewrite::for_conditions(&empty).with_machine_citations(&facts);
         assert!(rewrite.shared_boolean_operand(&root).is_none());
         assert!(rewrite.refusal().is_none());
         let field = StoredConditionTerm::from_root(root.clone()).unwrap();

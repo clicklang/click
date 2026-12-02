@@ -395,17 +395,18 @@ mod tests {
                 accumulator: Variable(991512),
                 item: Variable(991513),
                 body: IntegerTerm::If {
-                    condition: OldConditionTerm::Compare {
+                    condition: crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         format,
-                        relation: CompareRelation::LessThan,
-                        left: Box::new(OldMachineTerm::read_named(
-                            ProgramPoint::at(&(crate::kernel::intern_memory_ref(&current))),
-                            Box::new(pointer.clone()),
-                            LoadKind::Int32,
-                        )),
-                        right: Box::new(OldMachineTerm::constant(0)),
-                    }
-                    .into(),
+                        CompareRelation::LessThan,
+                        [
+                            &OldMachineTerm::read_named(
+                                ProgramPoint::at(&(crate::kernel::intern_memory_ref(&current))),
+                                Box::new(pointer.clone()),
+                                LoadKind::Int32,
+                            ),
+                            &OldMachineTerm::constant(0),
+                        ],
+                    ),
                     then_term: IntegerTerm::constant_i64(1).into(),
                     else_term: IntegerTerm::constant_i64(2).into(),
                 }
@@ -577,13 +578,13 @@ mod boolean_read_tests {
             crate::kernel::eval::scalar_read_for_exact_cell(&memory, &address, LoadKind::UInt8, 1);
         let source = crate::kernel::StoredConditionTerm::nonzero_bool_word(&byte);
         let root = source.kernel_operand();
-        let guard = source.operand_view().conditional().unwrap()[0].stored_field();
         let mut expected = Vec::new();
         let mut actual = Vec::new();
-        collect_condition_operand_memory_loads(
-            BooleanOperandView::Native(guard.old_form()),
+        collect_bitvector_memory_loads(
+            &byte,
             &current,
             &mut expected,
+            Some(1),
             &mut BTreeSet::new(),
         )
         .unwrap();

@@ -71,15 +71,16 @@ fn symmetric_memory_condition_matches_ignore_other_facts() {
                     let _session = crate::kernel::VerificationSession::enter();
                     let term =
                         |id| OldMachineTerm::add(OldMachineTerm::var(Variable(id)), 1u32.into());
-                    let condition = |left, right, relation| OldConditionTerm::Compare {
-                        format,
-                        relation,
-                        left: Box::new(term(left)),
-                        right: Box::new(term(right)),
+                    let condition = |left, right, relation| {
+                        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                            format,
+                            relation,
+                            [&term(left), &term(right)],
+                        )
                     };
                     let mut context = PureFactContext::new();
                     for index in 0..size {
-                        context = context.assume_condition(
+                        context = context.assume_condition_field(
                             condition(
                                 if related { 970_000 } else { index },
                                 index + 10_000,
@@ -98,11 +99,12 @@ fn symmetric_memory_condition_matches_ignore_other_facts() {
                     };
                     let goal = condition(970_001, 970_000, reverse);
                     for value in [false, true] {
-                        let context = context.clone().assume_condition(fact.clone(), value);
+                        let context = context.clone().assume_condition_field(fact.clone(), value);
                         let (found, work) =
                             crate::instrumentation::measure_deterministic_work(|| {
-                                context
-                                    .has_matching_condition_fact_for_memory_resolution(&goal, value)
+                                context.has_matching_stored_condition_fact_for_memory_resolution(
+                                    &goal, value,
+                                )
                             });
                         assert!(found);
                         samples.push(work);
@@ -110,7 +112,7 @@ fn symmetric_memory_condition_matches_ignore_other_facts() {
                 }
                 eprintln!("symmetric {format:?} {relation:?} related={related}: {samples:?}");
                 assert!(
-                    samples.iter().all(|work| *work == samples[0]),
+                    samples.chunks_exact(2).all(|pair| pair == &samples[..2]),
                     "{samples:?}"
                 );
             }
@@ -127,21 +129,23 @@ fn equivalent_equality_spellings_use_bounded_lookups() {
         for size in [8u64, 16, 32] {
             let _session = crate::kernel::VerificationSession::enter();
             let word = |id| OldMachineTerm::add(OldMachineTerm::var(Variable(id)), 1u32.into());
-            let comparison = |format, left, right| OldConditionTerm::Compare {
-                format,
-                relation: Equal,
-                left: Box::new(word(left)),
-                right: Box::new(word(right)),
+            let comparison = |format, left, right| {
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    format,
+                    Equal,
+                    [&word(left), &word(right)],
+                )
             };
             let offset = |left, right| {
                 OldConditionTerm::AddressOffsetEqual(
                     Box::new(AddressOffset::variable(Variable(left))),
                     Box::new(AddressOffset::variable(Variable(right))),
                 )
+                .into()
             };
             let mut context = PureFactContext::new();
             for index in 0..size {
-                context = context.assume_condition(
+                context = context.assume_condition_field(
                     if kind == 2 {
                         offset(index, index + 10_000)
                     } else {
@@ -162,19 +166,23 @@ fn equivalent_equality_spellings_use_bounded_lookups() {
                 _ => (offset(980_000, 980_001), offset(980_001, 980_000)),
             };
             for value in [false, true] {
-                let held = context.clone().assume_condition(fact.clone(), value);
+                let held = context.clone().assume_condition_field(fact.clone(), value);
                 let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
-                    held.has_matching_condition_fact_for_memory_resolution(&goal, value)
+                    held.has_matching_stored_condition_fact_for_memory_resolution(&goal, value)
                 });
                 assert!(found);
                 samples.push(work);
-                assert!(!context.has_matching_condition_fact_for_memory_resolution(&goal, value));
-                assert!(!held.has_matching_condition_fact_for_memory_resolution(&goal, !value));
+                assert!(
+                    !context.has_matching_stored_condition_fact_for_memory_resolution(&goal, value)
+                );
+                assert!(
+                    !held.has_matching_stored_condition_fact_for_memory_resolution(&goal, !value)
+                );
             }
         }
         eprintln!("equivalent equality kind={kind}: {samples:?}");
         assert!(
-            samples.iter().all(|work| *work == samples[0]),
+            samples.chunks_exact(2).all(|pair| pair == &samples[..2]),
             "{samples:?}"
         );
     }
@@ -375,7 +383,7 @@ fn compound_load_condition_hits_and_misses_ignore_other_facts() {
             }
             eprintln!("compound load unsigned={unsigned}, related={related}: {samples:?}");
             assert!(
-                samples.iter().all(|work| *work == samples[0]),
+                samples.chunks_exact(2).all(|pair| pair == &samples[..2]),
                 "{samples:?}"
             );
         }

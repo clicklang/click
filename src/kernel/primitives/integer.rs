@@ -2791,12 +2791,11 @@ mod tests {
             LoadKind::Int32,
         );
         let zero = OldMachineTerm::constant(0);
-        let native = StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
+        let native = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             format,
-            relation: CompareRelation::Equal,
-            left: Box::new(read.clone()),
-            right: Box::new(zero.clone()),
-        });
+            CompareRelation::Equal,
+            [&read, &zero],
+        );
         let stored = StoredConditionTerm::written_machine_comparison(
             format,
             CompareRelation::Equal,
@@ -3427,12 +3426,7 @@ mod tests {
             matches!(&ordering.as_ref(), condition_source_0 @ Proposition::ConditionIs(
                 _,
                 true
-            ) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left: _,
-                    right: _
-                }, _))))
+            ) if matches!(condition_source_0.written_machine_comparison(), Some((MachineIntegerType::Int32, CompareRelation::LessEqual, [_, _], _))))
         );
         let Some((IntegerComparisonOperator::Equal, [left, right], true)) =
             conclusion.written_integer_comparison()

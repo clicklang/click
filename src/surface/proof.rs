@@ -822,6 +822,7 @@ enum InternalProofNode {
     CallOutcomes {
         index: usize,
         source_index: usize,
+        ensuring: Option<Vec<ProofAssertion>>,
         payload_bindings: [Option<String>; 2],
         returned_branch: Box<InternalProofNode>,
         threw_branch: Box<InternalProofNode>,
@@ -1157,6 +1158,7 @@ impl Clone for InternalProofNode {
                 InternalProofNode::CallOutcomes {
                     index,
                     source_index,
+                    ensuring,
                     payload_bindings,
                     returned_branch,
                     threw_branch,
@@ -1165,6 +1167,7 @@ impl Clone for InternalProofNode {
                     InternalProofNode::CallOutcomes {
                         index: *index,
                         source_index: *source_index,
+                        ensuring: ensuring.clone(),
                         payload_bindings: payload_bindings.clone(),
                         returned_branch: returned_branch.clone(),
                         threw_branch: threw_branch.clone(),
@@ -1333,6 +1336,7 @@ fn build_internal_proof_at(
                 InternalProofNode::CallOutcomes {
                     index,
                     source_index,
+                    ensuring: outcomes.ensuring.clone(),
                     payload_bindings: outcomes.payload_bindings.clone(),
                     returned_branch: Box::new(build_internal_proof_at(
                         &outcomes.returned_tactics,

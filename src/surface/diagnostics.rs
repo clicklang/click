@@ -4,7 +4,6 @@ use crate::kernel::constant_u32;
 use crate::kernel::{
     BooleanOperandView, CompareRelation, MachineIntegerType, MachineOperandView, OverflowOperation,
 };
-use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{OffsetTree as _, OffsetView};
 use crate::kernel::{binary_term, unary_term};
 use crate::surface::proof_diagnostics::render::{
@@ -884,7 +883,6 @@ pub(super) fn condition_kind(view: crate::kernel::BooleanOperandView<'_>) -> &'s
         OldConditionTerm::PointerEqual(_, _) => "pointer value equality",
         OldConditionTerm::AddressOffsetEqual(_, _) => "pointer-offset equality",
         OldConditionTerm::AddressEqual(_, _) => "pointer equality",
-        _ => unreachable!("machine predicates are classified above"),
     }
 }
 
@@ -2892,13 +2890,12 @@ fn describe_indexed_base_range(
         }
         _ => return None,
     };
-    let index = index.structural_value();
     let root = range.base().with_offset(rest.clone());
     let base = describe_pointer(&root, parameter_binding);
     if base.contains("the pointer value at this program point") || base.contains('…') {
         return None;
     }
-    let index = describe_bitvector_with_context(index, parameter_binding);
+    let index = describe_machine_operand(index.operand_view_preserving_casts(), parameter_binding);
     let bounds = range.int32_bounds()?;
     match (bounds.0.as_const(), bounds.1.as_const()) {
         (Some(0), Some(1)) => Some(format!("{base}[{index}]")),
@@ -5386,13 +5383,13 @@ thread_local! {
 /// load again, and one address can be reached from itself that way; past a
 /// small nesting the index is spelled without the tables, which ends it.
 fn describe_address_index(
-    index: &OldMachineTerm,
+    index: MachineOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
 ) -> String {
     const NESTING_LIMIT: u32 = 2;
     let depth = NESTED_ADDRESS_SPELLINGS.with(std::cell::Cell::get);
     if depth >= NESTING_LIMIT {
-        return describe_bitvector(index);
+        return describe_machine_operand(index, ParameterBinding::default());
     }
     struct Leave(u32);
     impl Drop for Leave {
@@ -5402,7 +5399,7 @@ fn describe_address_index(
     }
     NESTED_ADDRESS_SPELLINGS.with(|nested| nested.set(depth + 1));
     let _leave = Leave(depth);
-    describe_bitvector_with_context(index, parameter_binding)
+    describe_machine_operand(index, parameter_binding)
 }
 
 pub(in crate::surface) fn describe_pointer(
@@ -5488,7 +5485,7 @@ pub(in crate::surface) fn describe_pointer(
                 format!(
                     "{}[{}]",
                     crate::surface::surface_parameter_binding(parameter.binding_name()),
-                    describe_address_index(&index, parameter_binding)
+                    describe_address_index((&index).into(), parameter_binding)
                 )
             };
             if best.as_ref().is_none_or(|best| spelled.len() < best.len()) {
@@ -5603,12 +5600,11 @@ fn describe_parameter_struct_field_pointer(
             else {
                 return None;
             };
-            let loaded_at = match value.structural_value() {
-                OldMachineTerm::MemoryLoad(_, loaded_at, _) => loaded_at.as_ref().clone(),
-                OldMachineTerm::Variable(variable) => {
-                    crate::kernel::registered_load_for_variable(variable)?.1
-                }
-                _ => return None,
+            let operand = value.operand_view_preserving_casts();
+            let loaded_at = if let Some((_, address, _)) = operand.written_read_parts() {
+                address.clone()
+            } else {
+                crate::kernel::registered_load_for_variable(operand.variable()?)?.1
             };
             if pointer.base != base.base {
                 return None;
@@ -5705,7 +5701,9 @@ fn describe_struct_member_from(
             _ => return None,
         }
     }
-    let element = element.as_ref().map(|index| index.structural_value());
+    let element = element
+        .as_ref()
+        .map(|index| index.operand_view_preserving_casts());
     // A constant past the first struct selects a later element.
     let (whole, inside) = (constant.div_euclid(size), constant.rem_euclid(size));
     let selected = match (element, whole) {
@@ -5980,14 +5978,22 @@ pub(super) fn diagnostic_element_index_from_pointer_offset(
             index: value,
             byte_width: actual_width,
             ..
-        } if actual_width == byte_width => Some(match value.structural_value() {
-            // These widenings keep the value, so the element is named by
-            // the narrow index, as a signed 32-bit index names it.
-            cast_term!(Int64From32, narrow)
-            | cast_term!(UInt64From32, narrow)
-            | cast_term!(Int64FromUInt32, narrow) => narrow.as_ref().clone(),
-            wide => wide.clone(),
-        }),
+        } if actual_width == byte_width => {
+            use crate::kernel::MachineCastSpelling as S;
+            // Only these written widenings name their narrow source index.
+            if let Some((S::Int64From32 | S::UInt64From32 | S::Int64FromUInt32, _, _, narrow)) =
+                value.operand_view_preserving_casts().cast()
+            {
+                return Some(match narrow {
+                    MachineOperandView::Old(word) => word.clone(),
+                    MachineOperandView::Shared(root) => {
+                        crate::kernel::KernelTermExport::machine(root)
+                            .expect("structural output of the source index")
+                    }
+                });
+            }
+            Some(value.structural_value().clone())
+        }
         OffsetView::Add(left, right) if matches!(left.view(), OffsetView::Constant(0)) => {
             diagnostic_element_index_from_pointer_offset(right, byte_width)
         }
@@ -7127,15 +7133,12 @@ fn loaded_pointer_split(address: &Address) -> Option<(Address, OldMachineTerm)> 
         }
     }
     let loaded = |summand: &AddressOffset| match summand.view() {
-        OffsetView::Int32Scaled { index: value, .. } => match value.structural_value() {
-            OldMachineTerm::Variable(variable)
-                if crate::kernel::is_load_variable(variable)
-                    && crate::kernel::registered_load_for_variable(variable).is_some() =>
-            {
-                Some(*variable)
-            }
-            _ => None,
-        },
+        OffsetView::Int32Scaled { index, .. } => {
+            let variable = index.operand_view_preserving_casts().variable()?;
+            (crate::kernel::is_load_variable(variable)
+                && crate::kernel::registered_load_for_variable(variable).is_some())
+            .then_some(*variable)
+        }
         _ => None,
     };
     let mut variables = summands.iter().filter_map(|summand| loaded(summand));
@@ -7232,7 +7235,7 @@ fn describe_loaded_pointer_range(
         return is_place_spelling(&name).then(|| {
             format!(
                 "{name}[{}]",
-                describe_bitvector_with_context(value.structural_value(), parameter_binding)
+                describe_machine_operand(value.operand_view_preserving_casts(), parameter_binding)
             )
         });
     }
@@ -8679,40 +8682,75 @@ fn describe_machine_cell(
     })
 }
 
-fn describe_machine_operand(
-    operand: MachineOperandView<'_>,
-    binding: ParameterBinding<'_>,
-) -> String {
-    describe_machine_cell(operand, binding).unwrap_or_else(|| {
-        describe_bitvector_with_context(&operand.written_predicate_operand(), binding)
-    })
-}
-
 pub(super) fn describe_bitvector_with_context(
     term: &OldMachineTerm,
     parameter_binding: ParameterBinding<'_>,
 ) -> String {
-    if let Some(cell) = describe_machine_cell(MachineOperandView::Old(term), parameter_binding) {
+    describe_machine_operand(MachineOperandView::Old(term), parameter_binding)
+}
+
+fn describe_machine_operand(
+    operand: MachineOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+) -> String {
+    if let Some(cell) = describe_machine_cell(operand, parameter_binding) {
         return cell;
     }
-    if let Some(name) = describe_parameter_bitvector(term, parameter_binding) {
+    if let Some((format, bits)) = operand.written_literal_bits() {
+        return describe_written_machine_literal(format, bits);
+    }
+    if let Some(name) = describe_parameter_machine_operand(operand, parameter_binding) {
         return name;
     }
-    match term {
-        OldMachineTerm::SharedLeaf(_) => format!("{term:?}"),
-        OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            value,
-            to: destination,
-            ..
-        } => format!(
+    if let Some((guard, [yes, no])) = operand.conditional_view() {
+        return format!(
+            "(if {} {{ {} }} else {{ {} }})",
+            describe_condition_with_context(guard, parameter_binding),
+            describe_machine_operand(yes, parameter_binding),
+            describe_machine_operand(no, parameter_binding)
+        );
+    }
+    if let Some((spelling, _, written_to, child)) = operand.cast() {
+        let destination = spelling.legacy_formats().map_or(written_to, |(_, to)| to);
+        return format!(
             "({})",
             click_cast(
-                &describe_bitvector_with_context(value, parameter_binding),
+                &describe_machine_operand(child, parameter_binding),
                 &format!("{destination:?}").to_ascii_lowercase()
             )
-        ),
-
+        );
+    }
+    if let Some((destination, integer)) = operand.stored_integer_conversion() {
+        return format!(
+            "to_{}({})",
+            format!("{destination:?}").to_ascii_lowercase(),
+            describe_integer_term(&integer)
+        );
+    }
+    if let Some((to, guard)) = operand.boolean_conversion() {
+        let condition = describe_condition_with_context(guard.producer_view(), parameter_binding);
+        return if to == MachineIntegerType::UInt8 {
+            condition
+        } else {
+            format!(
+                "({})",
+                click_cast(
+                    &format!("({condition})"),
+                    &format!("{to:?}").to_ascii_lowercase()
+                )
+            )
+        };
+    }
+    let written;
+    let term = match operand {
+        MachineOperandView::Old(term) => term,
+        MachineOperandView::Shared(_) => {
+            written = operand.written_predicate_operand();
+            &written
+        }
+    };
+    match term {
+        OldMachineTerm::SharedLeaf(_) => format!("{term:?}"),
         OldMachineTerm::RetainedLiteral(leaf) => {
             let (format, bits) = leaf.literal_bits();
             describe_written_machine_literal(format, bits)
@@ -8750,45 +8788,12 @@ pub(super) fn describe_bitvector_with_context(
                 describe_bitvector_with_context(value, parameter_binding)
             )
         }
-        cast_term!(Int64From32, value) | cast_term!(Int64FromUInt32, value) => format!(
-            "({})",
-            click_cast(
-                &describe_bitvector_with_context(value, parameter_binding),
-                "int64"
-            )
-        ),
-        cast_term!(UInt64From32, value)
-        | cast_term!(UInt64FromInt32, value)
-        | cast_term!(UInt64FromInt64, value) => format!(
-            "({})",
-            click_cast(
-                &describe_bitvector_with_context(value, parameter_binding),
-                "uint64"
-            )
-        ),
-        cast_term!(UInt32From64, value) => format!(
-            "({})",
-            click_cast(
-                &describe_bitvector_with_context(value, parameter_binding),
-                "uint32"
-            )
-        ),
         OldMachineTerm::Unary { operand: value, .. } => {
             format!(
                 "~{}",
                 describe_bitvector_with_context(value, parameter_binding)
             )
         }
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => format!(
-            "(if {} {{ {} }} else {{ {} }})",
-            describe_condition_with_context(condition.producer_view(), parameter_binding),
-            describe_bitvector_with_context(then_term, parameter_binding),
-            describe_bitvector_with_context(else_term, parameter_binding)
-        ),
         // A fold body is an arbitrary term over its own binders, so it has no
         // shorter source spelling; render it through the bounded proposition
         // printer rather than dumping the developer structure.
@@ -8839,27 +8844,13 @@ pub(super) fn describe_bitvector_with_context(
         OldMachineTerm::MemoryLoad(..) | OldMachineTerm::IntegerAddress(..) => {
             unreachable!("described from the cell above")
         }
-        OldMachineTerm::IntegerToMachine { value, destination } => format!(
-            "to_{}({})",
-            format!("{destination:?}").to_ascii_lowercase(),
-            describe_integer_term(value)
-        ),
-        // Rule C1: a specification `Bool` travels as its cast to `uint8`,
-        // which reads as the `Bool` itself; any other format is the cast.
-        OldMachineTerm::BoolCast { to, value } => {
-            let condition =
-                describe_condition_with_context(value.producer_view(), parameter_binding);
-            if *to == crate::kernel::MachineIntegerType::UInt8 {
-                condition
-            } else {
-                format!(
-                    "({})",
-                    click_cast(
-                        &format!("({condition})"),
-                        &format!("{to:?}").to_ascii_lowercase()
-                    )
-                )
-            }
+        // A generic input can lend a written conversion even when its root has
+        // no dedicated machine operator.
+        OldMachineTerm::Cast { .. }
+        | OldMachineTerm::If { .. }
+        | OldMachineTerm::IntegerToMachine { .. }
+        | OldMachineTerm::BoolCast { .. } => {
+            describe_machine_operand(MachineOperandView::Old(term), parameter_binding)
         }
         term => {
             let (operator, left, right) = term
@@ -8879,6 +8870,13 @@ pub(super) fn describe_parameter_bitvector(
     term: &OldMachineTerm,
     parameter_binding: ParameterBinding<'_>,
 ) -> Option<String> {
+    describe_parameter_machine_operand(term.into(), parameter_binding)
+}
+
+fn describe_parameter_machine_operand(
+    term: MachineOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+) -> Option<String> {
     // A constant is its literal. A local that happens to hold the same
     // value does not name it: `b->content[0u64..n]` is not
     // `b->content[skipped..n]`.
@@ -8886,7 +8884,7 @@ pub(super) fn describe_parameter_bitvector(
         return None;
     }
     describe_matching_parameter(parameter_binding, |value| {
-        value.same_predicate_operand(term.into())
+        value.same_predicate_operand(term)
     })
 }
 
@@ -8945,7 +8943,7 @@ fn describe_pointer_offset_with_context(
             byte_width,
         } => format!(
             "{} * {byte_width}",
-            describe_bitvector_with_context(value.structural_value(), parameter_binding)
+            describe_machine_operand(value.operand_view_preserving_casts(), parameter_binding)
         ),
         OffsetView::Int64Scaled {
             index: value,
@@ -8955,10 +8953,11 @@ fn describe_pointer_offset_with_context(
             let signedness = if unsigned { "uint64" } else { "int64" };
             format!(
                 "{signedness}({}) * {byte_width}",
-                describe_bitvector_with_context(value.structural_value(), parameter_binding)
+                describe_machine_operand(value.operand_view_preserving_casts(), parameter_binding)
             )
         }
-        OffsetView::Constant(_) | OffsetView::Variable(_) => describe_pointer_offset(offset),
+        OffsetView::Constant(value) => value.to_string(),
+        OffsetView::Variable(variable) => lowering_only_variable("off", variable.0),
     }
 }
 
@@ -9009,35 +9008,7 @@ fn describe_storage_write_outside_footprint(
 }
 
 pub(super) fn describe_pointer_offset(offset: &AddressOffset) -> String {
-    match offset.view() {
-        OffsetView::Constant(value) => value.to_string(),
-        OffsetView::Variable(variable) => lowering_only_variable("off", variable.0),
-        OffsetView::Add(left, right) => format!(
-            "({} + {})",
-            describe_pointer_offset(left),
-            describe_pointer_offset(right)
-        ),
-        OffsetView::Int32Scaled {
-            index: value,
-            byte_width,
-        } => {
-            format!(
-                "{} * {byte_width}",
-                describe_bitvector(value.structural_value())
-            )
-        }
-        OffsetView::Int64Scaled {
-            index: value,
-            byte_width,
-            unsigned,
-        } => {
-            let signedness = if unsigned { "uint64" } else { "int64" };
-            format!(
-                "{signedness}({}) * {byte_width}",
-                describe_bitvector(value.structural_value())
-            )
-        }
-    }
+    describe_pointer_offset_with_context(offset, ParameterBinding::default())
 }
 
 /// Renders an exact-arithmetic comparison through the bounded term printer.
@@ -9156,7 +9127,6 @@ fn describe_condition_with_context(
             describe_pointer(left, parameter_binding),
             describe_pointer(right, parameter_binding)
         ),
-        _ => unreachable!("machine comparisons are described above"),
     }
 }
 
@@ -9362,6 +9332,93 @@ mod assembly_fact_tests {
 #[cfg(test)]
 mod wide_pointer_description_tests {
     use super::*;
+
+    #[test]
+    fn wide_element_index_only_removes_value_preserving_legacy_casts() {
+        use crate::kernel::{
+            KernelTerm, KernelTermExport, KernelType, MachineCastSpelling as S,
+            MachineIntegerType as M, SharedMachineIntegerTerm,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        for (spelling, source, destination, peel) in [
+            (S::Int64From32, M::Int32, M::Int64, true),
+            (S::UInt64From32, M::UInt32, M::UInt64, true),
+            (S::Int64FromUInt32, M::UInt32, M::Int64, true),
+            (S::UInt64FromInt32, M::Int32, M::UInt64, false),
+            (S::Generic, M::Int32, M::Int64, false),
+            (S::Generic, M::UInt32, M::UInt64, false),
+        ] {
+            let input = KernelTerm::variable(
+                KernelType::Program(source.program_type()),
+                Variable(1_008_363),
+            );
+            let cast =
+                KernelTerm::machine_cast_shared(spelling, source, destination, input.clone());
+            let expected = KernelTermExport::machine(if peel { &input } else { &cast }).unwrap();
+            let observed = SharedMachineIntegerTerm::from_shared(destination, cast).unwrap();
+            let offset = AddressOffset::int64_scaled(observed.clone(), 4, destination == M::UInt64);
+            assert_eq!(
+                diagnostic_element_index_from_pointer_offset(&offset, 8),
+                None
+            );
+            assert!(!observed.has_boxed_operand());
+            assert_eq!(
+                diagnostic_element_index_from_pointer_offset(&offset, 4),
+                Some(expected)
+            );
+            if peel {
+                assert!(!observed.has_boxed_operand(), "{spelling:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_conditional_address_index_keeps_its_cast_spelling_and_narrow_literals() {
+        use crate::kernel::{
+            KernelTerm, KernelTermExport, KernelTermImport, MachineCastSpelling,
+            MachineIntegerType as M,
+        };
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let narrow = KernelTermImport::for_exact_field_inputs()
+            .machine(M::Int8, &OldMachineTerm::literal_word(M::Int8, 0x81));
+        let extended = KernelTerm::machine_cast_shared(
+            MachineCastSpelling::Generic,
+            M::Int8,
+            M::Int32,
+            narrow,
+        );
+        let boolean = KernelTerm::bool_cast(M::Int32, KernelTerm::boolean_literal(false)).unwrap();
+        let converted =
+            KernelTerm::integer_to_machine(M::Int32, KernelTerm::integer_literal(9.into()))
+                .unwrap();
+        let guard = KernelTerm::boolean_literal(true);
+        let nested = KernelTerm::machine_if_shared(M::Int32, [guard.clone(), converted, boolean]);
+        let root = KernelTerm::machine_if_shared(M::Int32, [guard, extended, nested]);
+        let native = KernelTermExport::machine(&root).unwrap();
+        let expected = describe_address_index(
+            MachineOperandView::Old(&native),
+            ParameterBinding::default(),
+        );
+        assert!(
+            expected.contains("-127")
+                && expected.contains("to_int32(9)")
+                && expected.contains("false"),
+            "{expected}"
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let actual = describe_address_index(
+            MachineOperandView::Shared(&root),
+            ParameterBinding::default(),
+        );
+        assert_eq!(actual, expected);
+        let observed =
+            crate::kernel::SharedMachineIntegerTerm::from_shared(M::Int32, root).unwrap();
+        let offset = AddressOffset::int32_scaled(observed.clone(), 4);
+        assert_eq!(describe_pointer_offset(&offset), format!("{expected} * 4"));
+        assert!(!observed.has_boxed_operand());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     #[test]
     fn typed_read_and_integer_address_diagnostics_name_the_written_local() {

@@ -14,8 +14,6 @@
 //! caller already reached.
 
 use super::*;
-#[cfg(test)]
-use crate::kernel::binary_node;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::surface::proof_diagnostics::render;
 

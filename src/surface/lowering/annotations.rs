@@ -5756,6 +5756,58 @@ impl AnnotationLowerer<'_> {
         })
     }
 
+    /// Apply an elaborated user predicate whose parameters are C values, as
+    /// the Syntax lowering applies one: an array argument at its point,
+    /// cast to the parameter's element pointer when viewed, and a value
+    /// argument converted to its parameter's type.
+    pub(super) fn lower_user_predicate(
+        &mut self,
+        definition: &PredicateDefinition,
+        arguments: &[crate::surface::SurfaceArgument],
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecProposition, String> {
+        let mut lowered_arguments = Vec::with_capacity(arguments.len());
+        for (parameter, argument) in definition.parameters().iter().zip(arguments) {
+            lowered_arguments.push(match argument {
+                crate::surface::SurfaceArgument::ArrayRef { array, view } => {
+                    let array_ref = self.lower_surface_array_ref(array, environment)?;
+                    let pointer = match view.and_then(|view| view.pointer_to()) {
+                        Some(pointer_type) => {
+                            SpecExpression::Cast(Box::new(array_ref.pointer), pointer_type)
+                        }
+                        None => array_ref.pointer,
+                    };
+                    SpecPredicateArgument::ArrayRef {
+                        point: array_ref.point,
+                        pointer,
+                    }
+                }
+                crate::surface::SurfaceArgument::Native(term) => {
+                    let value = self.lower_surface_native(term, environment)?;
+                    SpecPredicateArgument::Value(
+                        match pure_function_parameter_conversion(parameter) {
+                            Some((target, crate::kernel::IntegerCastMode::PointerCoercion)) => {
+                                SpecExpression::PointerCoercion(Box::new(value), target)
+                            }
+                            Some((target, _)) => SpecExpression::Cast(Box::new(value), target),
+                            None => value,
+                        },
+                    )
+                }
+                _ => unreachable!("a user predicate elaborates only array and native arguments"),
+            });
+        }
+        Ok(SpecProposition::Predicate {
+            resource_state_dependent: self
+                .spec_definitions
+                .predicates
+                .resource_state_dependent
+                .contains(definition.name()),
+            name: definition.name().to_string(),
+            arguments: lowered_arguments,
+        })
+    }
+
     #[inline(never)]
     fn lower_predicate_call_proposition_to_spec(
         &mut self,
@@ -8591,31 +8643,13 @@ impl AnnotationLowerer<'_> {
         arguments: &[SyntaxTerm],
         environment: &SpecElaborationContext,
     ) -> Result<PredicateDefinition, String> {
-        if definition.type_parameters().is_empty() {
-            return Ok(definition.clone());
-        }
-        let argument_types = definition
-            .parameters()
-            .iter()
-            .zip(arguments)
-            .map(|(parameter, argument)| {
-                self.infer_call_argument_type(parameter.click_type(), argument, environment)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let substitution = generics::infer_type_substitution(
-            "predicate",
-            definition.name(),
-            definition.type_parameters(),
-            definition
-                .parameters()
-                .iter()
-                .map(|parameter| parameter.click_type().clone()),
-            argument_types,
-        )
-        .inspect_err(|message| {
-            self.type_inference_failure = Some(message.clone());
-        })?;
-        generics::instantiate_predicate(definition, &substitution)
+        self.with_elaborator(|elaborator| {
+            elaborator.instantiate_predicate_for_call(
+                definition,
+                arguments,
+                &TypingEnvironment::of(environment),
+            )
+        })
     }
 
     fn infer_call_argument_type(

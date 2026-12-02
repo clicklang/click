@@ -755,7 +755,6 @@ mod handle_tests {
     fn handle_is_a_shared_opaque_word_without_numeric_or_join_authority() {
         use super::super::{
             KernelTermExport, KernelTermImport, KernelTermNode, MachineIntegerType,
-            OldConditionTerm,
         };
         let _session = super::super::VerificationSession::enter();
         let id = ThreadHandle(42);
@@ -829,7 +828,7 @@ mod handle_tests {
 
     #[test]
     fn forwarded_handle_resolution_uses_equality_and_preserves_forks() {
-        use super::super::{OldConditionTerm, Variable};
+        use super::super::Variable;
         let _session = super::super::VerificationSession::enter();
         let alias = OldMachineTerm::Variable(Variable(1008891));
         let value = ProgramValue::UInt64(alias.clone());

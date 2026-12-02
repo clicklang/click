@@ -244,7 +244,7 @@ fn cancelled_compound_lookup_ignores_unrelated_facts_without_exports() {
                 StoredConditionTerm::int32_equal(sum.clone(), OldMachineTerm::constant(bound));
             Proposition::condition_is(
                 if shared {
-                    retained_arithmetic_comparison(native.old_form()).unwrap()
+                    retained_arithmetic_comparison(native.producer_view()).unwrap()
                 } else {
                     native
                 },

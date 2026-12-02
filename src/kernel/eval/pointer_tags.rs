@@ -207,6 +207,31 @@ impl PureFactContext {
                 used.cite(Proposition::condition_is(condition.clone(), value));
                 return Some(value);
             }
+        } else if let Some((format, relation, [left, right])) =
+            condition.written_comparison_operands()
+        {
+            let lookup = |a, b| {
+                self.condition_facts
+                    .written_comparison_fact(format, relation, a, b)
+            };
+            if let Some((source, truth)) = lookup(left, right).or_else(|| {
+                (relation == crate::kernel::CompareRelation::Equal
+                    && matches!(
+                        format,
+                        MachineIntegerType::Int32 | MachineIntegerType::Int64
+                    ))
+                .then(|| lookup(right, left))
+                .flatten()
+            }) {
+                used.cite(Proposition::condition_is(source.clone(), truth));
+                return Some(truth);
+            }
+            for truth in [true, false] {
+                if let Some(source) = self.selected_comparison_source(view, truth) {
+                    used.cite(source.clone());
+                    return Some(truth);
+                }
+            }
         } else if let Some(reversed) = condition.mirrored_pointer_equality() {
             if let Some((producer, truth)) = self
                 .condition_facts
@@ -215,13 +240,6 @@ impl PureFactContext {
             {
                 used.cite(Proposition::condition_is(producer.clone(), truth));
                 return Some(truth);
-            }
-        } else if let Some(written) = condition.try_old_form() {
-            for stored in [written.clone(), written.flipped_machine_comparison()] {
-                if let Some(value) = self.condition_facts.get(&stored).copied() {
-                    used.cite(Proposition::condition_is(stored, value));
-                    return Some(value);
-                }
             }
         } else {
             return None;
@@ -263,9 +281,13 @@ impl PureFactContext {
             }
         }
         let decided = if used.fast_only {
-            condition
-                .try_old_form()
-                .and_then(|condition| self.fast_leaf_decision(condition, &[]))
+            if view.comparison().is_some() {
+                self.stored_difference_decision(condition)
+            } else {
+                condition
+                    .try_old_form()
+                    .and_then(|condition| self.fast_leaf_decision(condition, &[]))
+            }
         } else {
             self.decide_boolean_operand(view)
         };
@@ -1343,22 +1365,20 @@ mod exact_word_address_tests {
                     )
                     .unwrap()
                 };
-                let mut lower = StoredConditionTerm::machine_compare(
-                    format,
-                    CompareRelation::LessEqual,
-                    constant(0),
-                    value.clone(),
-                );
-                let mut upper = StoredConditionTerm::machine_compare(
-                    format,
-                    CompareRelation::LessEqual,
-                    value.clone(),
-                    constant(3),
-                );
-                if mirrored {
-                    lower = lower.old_form().flipped().into();
-                    upper = upper.old_form().flipped().into();
-                }
+                let bound = |left, right| {
+                    let (relation, operands) = if mirrored {
+                        (CompareRelation::GreaterEqual, [right, left])
+                    } else {
+                        (CompareRelation::LessEqual, [left, right])
+                    };
+                    StoredConditionTerm::from_written_machine_comparison(
+                        format,
+                        relation,
+                        operands.each_ref(),
+                    )
+                };
+                let lower = bound(constant(0), value.clone());
+                let upper = bound(value.clone(), constant(3));
                 let converted = OldMachineTerm::legacy_cast(encoding, value.into());
                 let shared = KernelTermImport::default()
                     .machine_arithmetic(T::UInt64, &converted)

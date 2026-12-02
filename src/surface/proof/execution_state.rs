@@ -1329,10 +1329,12 @@ pub(super) fn surface_branch_skeleton(steps: &[ProofStep]) -> Vec<ProofStep> {
             else_proof: arm(else_proof),
         },
         ProofStep::CallOutcomes {
+            ensuring,
             payload_bindings,
             returned_proof,
             threw_proof,
         } => ProofStep::CallOutcomes {
+            ensuring: ensuring.clone(),
             payload_bindings: payload_bindings.clone(),
             returned_proof: arm(returned_proof),
             threw_proof: arm(threw_proof),
@@ -2063,6 +2065,7 @@ mod proof_fact_store_tests {
     #[test]
     fn call_outcome_closers_keep_independent_certificates() {
         let mut steps = vec![ProofStep::CallOutcomes {
+            ensuring: None,
             payload_bindings: [None, None],
             returned_proof: Box::new(ProofCertificate::from_steps(Vec::new()).unwrap()),
             threw_proof: Box::new(ProofCertificate::from_steps(Vec::new()).unwrap()),

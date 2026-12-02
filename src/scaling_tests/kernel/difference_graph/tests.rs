@@ -231,23 +231,21 @@ fn a_bound_on_a_shared_value_costs_the_same_beside_any_number_of_dependents() {
 #[ignore = "nightly: 1.4s multi-domain high-degree bound scaling"]
 fn written_order_queries_are_flat_beside_a_high_degree_bound() {
     let order = |domain, strict, left: &OldMachineTerm, right: &OldMachineTerm| {
-        let (left, right) = (Box::new(left.clone()), Box::new(right.clone()));
-        OldConditionTerm::Compare {
-            format: match domain {
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            match domain {
                 Domain::Int32 => MachineIntegerType::Int32,
                 Domain::Int64 => MachineIntegerType::Int64,
                 Domain::UInt64 => MachineIntegerType::UInt64,
                 Domain::UInt32 => MachineIntegerType::UInt32,
                 Domain::Narrow(format) => format,
             },
-            relation: if strict {
+            if strict {
                 CompareRelation::LessThan
             } else {
                 CompareRelation::LessEqual
             },
-            left,
-            right,
-        }
+            [left, right],
+        )
     };
     for domain in [Domain::Int32, Domain::Int64, Domain::UInt64, Domain::UInt32] {
         for strict in [false, true] {
@@ -256,7 +254,7 @@ fn written_order_queries_are_flat_beside_a_high_degree_bound() {
                 let length = variable(0);
                 let mut graph = DifferenceGraph::new();
                 for index in 0..size {
-                    graph.assume_condition(
+                    graph.assume_stored_condition(
                         &order(domain, strict, &variable(1 + index), &length),
                         true,
                     );
@@ -265,16 +263,17 @@ fn written_order_queries_are_flat_beside_a_high_degree_bound() {
                 for index in [0, size / 2, size - 1] {
                     let index = variable(1 + index);
                     let (answer, cost) =
-                        graph_work(|| graph.decide(&order(domain, strict, &index, &length)));
+                        graph_work(|| graph.decide_stored(&order(domain, strict, &index, &length)));
                     assert_eq!(answer, Some(true), "{domain:?}, {strict}, {size}");
                     work.push(cost);
-                    let (answer, cost) =
-                        graph_work(|| graph.decide(&order(domain, !strict, &length, &index)));
+                    let (answer, cost) = graph_work(|| {
+                        graph.decide_stored(&order(domain, !strict, &length, &index))
+                    });
                     assert_eq!(answer, Some(false), "{domain:?}, {strict}, {size}");
                     work.push(cost);
                     if !strict {
                         assert_eq!(
-                            graph.decide(&order(domain, true, &index, &length)),
+                            graph.decide_stored(&order(domain, true, &index, &length)),
                             None,
                             "a non-strict premise cannot establish a strict bound"
                         );
@@ -298,11 +297,12 @@ fn written_order_queries_are_flat_beside_a_high_degree_bound() {
 fn an_order_of_a_sign_cast_costs_what_the_order_of_its_word_costs() {
     let (i, n) = (variable(0), variable(1));
     let cast = |source, destination| OldMachineTerm::sign_cast32(source, destination, i.clone());
-    let order = |format, left: OldMachineTerm| OldConditionTerm::Compare {
-        format,
-        relation: CompareRelation::LessEqual,
-        left: Box::new(left),
-        right: Box::new(n.clone()),
+    let order = |format, left: OldMachineTerm| {
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            format,
+            CompareRelation::LessEqual,
+            [&left, &n],
+        )
     };
     let mut samples = Vec::new();
     for size in [16, 64, 256, 1024] {
@@ -327,9 +327,13 @@ fn an_order_of_a_sign_cast_costs_what_the_order_of_its_word_costs() {
                 MachineIntegerType::UInt32,
             ),
         ] {
-            let (plain, plain_work) = graph_work(|| graph.decide(&order(format, i.clone())));
-            let (cast, cast_work) =
-                graph_work(|| graph.decide(&order(format, cast(source, destination))));
+            let plain_order = order(format, i.clone());
+            let cast_order = order(format, cast(source, destination));
+            // Both spellings start with the same retained operand cache.
+            let plain_graph = graph.clone();
+            let cast_graph = graph.clone();
+            let (plain, plain_work) = graph_work(|| plain_graph.decide_stored(&plain_order));
+            let (cast, cast_work) = graph_work(|| cast_graph.decide_stored(&cast_order));
             assert_eq!(plain, Some(true), "{format:?}, {size}");
             assert_eq!(cast, plain, "{format:?}, {size}");
             assert_eq!(cast_work, plain_work, "{format:?}, {size}");
@@ -349,11 +353,12 @@ fn an_order_of_a_sign_cast_costs_what_the_order_of_its_word_costs() {
 #[test]
 fn an_order_against_a_uint32_constant_costs_what_its_word_costs() {
     let i = variable(0);
-    let order = |format, right: OldMachineTerm| OldConditionTerm::Compare {
-        format,
-        relation: CompareRelation::LessThan,
-        left: Box::new(i.clone()),
-        right: Box::new(right),
+    let order = |format, right: OldMachineTerm| {
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            format,
+            CompareRelation::LessThan,
+            [&i, &right],
+        )
     };
     let mut samples = Vec::new();
     for size in [16, 64, 256, 1024] {
@@ -368,11 +373,14 @@ fn an_order_against_a_uint32_constant_costs_what_its_word_costs() {
         let mut work = Vec::new();
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
             for bits in [8u32, 4_000_000_000] {
-                let (word, word_work) =
-                    graph_work(|| graph.decide(&order(format, OldMachineTerm::constant(bits))));
-                let (formatted, formatted_work) = graph_work(|| {
-                    graph.decide(&order(format, OldMachineTerm::uint32_constant(bits)))
-                });
+                let word_order = order(format, OldMachineTerm::constant(bits));
+                let formatted_order = order(format, OldMachineTerm::uint32_constant(bits));
+                // Both spellings start with the same retained operand cache.
+                let word_graph = graph.clone();
+                let formatted_graph = graph.clone();
+                let (word, word_work) = graph_work(|| word_graph.decide_stored(&word_order));
+                let (formatted, formatted_work) =
+                    graph_work(|| formatted_graph.decide_stored(&formatted_order));
                 assert_eq!(formatted, word, "{format:?} {bits}, {size}");
                 assert_eq!(formatted_work, word_work, "{format:?} {bits}, {size}");
                 work.push(formatted_work);
@@ -459,9 +467,9 @@ fn retained_conditional_sum_bounds_preserve_native_intervals() {
             )
         };
         let native = bound(size);
-        let retained = retained_arithmetic_comparison(native.old_form()).unwrap();
-        let too_tight = retained_arithmetic_comparison(bound(size - 1).old_form()).unwrap();
-        let zero = retained_arithmetic_comparison(bound(0).old_form()).unwrap();
+        let retained = retained_arithmetic_comparison(native.producer_view()).unwrap();
+        let too_tight = retained_arithmetic_comparison(bound(size - 1).producer_view()).unwrap();
+        let zero = retained_arithmetic_comparison(bound(0).producer_view()).unwrap();
         let parent = DifferenceGraph::new();
         assert_eq!(parent.decide_stored(&native), Some(true));
         let exports = KernelTermExport::machine_export_count();

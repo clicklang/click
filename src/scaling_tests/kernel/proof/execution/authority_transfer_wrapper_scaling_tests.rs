@@ -62,12 +62,14 @@ fn ordinary_authority_wrapper_checks_only_its_delta() {
                 1.into(),
             )));
             facts = facts.with_fact(Proposition::condition_is(
-                crate::kernel::OldConditionTerm::Compare {
-                    format: crate::kernel::MachineIntegerType::Int32,
-                    relation: crate::kernel::CompareRelation::Equal,
-                    left: Box::new(OldMachineTerm::var(Variable(index as u64 + 100))),
-                    right: Box::new(OldMachineTerm::constant(index as u32)),
-                },
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    crate::kernel::MachineIntegerType::Int32,
+                    crate::kernel::CompareRelation::Equal,
+                    [
+                        &OldMachineTerm::var(Variable(index as u64 + 100)),
+                        &OldMachineTerm::constant(index as u32),
+                    ],
+                ),
                 true,
             ));
         }

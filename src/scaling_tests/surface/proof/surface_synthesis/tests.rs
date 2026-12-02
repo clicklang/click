@@ -1052,3 +1052,58 @@ fn pthread_handle_names_ignore_unrelated_live_and_recorded_handles() {
         "{samples:?}"
     );
 }
+
+#[test]
+fn scaled_index_depth_checks_both_cast_arms_once_per_shared_word() {
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelType, SharedMachineIntegerTerm};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let guard = KernelTerm::variable(KernelType::Bool, Variable(1_008_331));
+    let leaf = KernelTerm::bool_cast(format, guard.clone()).unwrap();
+    for cast_first in [false, true] {
+        for levels in [4, 8, 16] {
+            let mut word = leaf.clone();
+            for _ in 0..levels {
+                let cast = KernelTerm::machine_cast_shared(
+                    MachineCastSpelling::Generic,
+                    format,
+                    format,
+                    word.clone(),
+                );
+                let arms = if cast_first {
+                    [cast, word]
+                } else {
+                    [word, cast]
+                };
+                let [yes, no] = arms;
+                word = KernelTerm::machine_if_shared(format, [guard.clone(), yes, no]);
+            }
+            let word = SharedMachineIntegerTerm::from_shared(format, word).unwrap();
+            let address = Address::new(
+                AddressBase::ExternalArgument,
+                AddressOffset::int32_scaled(word.clone(), 4),
+            );
+            let load = OldMachineTerm::integer_address(address);
+            let exports = KernelTermExport::machine_export_count();
+            let (height, work) = crate::instrumentation::measure_deterministic_work(|| {
+                BitvectorDepth::default().written_depth(&load, 0)
+            });
+            assert_eq!(height, Some(1 + 2 * levels));
+            assert!(work <= 12 * levels + 32, "levels={levels}, work={work}");
+            let last = SURFACE_SYNTHESIS_DEPTH_LIMIT - 2;
+            let start = last - height.unwrap();
+            assert_eq!(
+                BitvectorDepth::default().written_depth(&load, start),
+                Some(last)
+            );
+            assert!(
+                BitvectorDepth::default()
+                    .written_depth(&load, start + 1)
+                    .is_none()
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(!word.has_boxed_operand());
+        }
+    }
+}

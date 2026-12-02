@@ -28,7 +28,7 @@ int32 caller(int32 x) throws int32 {
     step();
     outcomes {
         returned => { }
-        threw => { close(); }
+        threw => { finish(); close(); }
     }
     step();
     step();

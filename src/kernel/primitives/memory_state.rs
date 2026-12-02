@@ -274,12 +274,12 @@ fn havoc_range_identity(range: &MemoryRange) -> String {
 
 /// The structural key of one condition premise, in the havoc identity
 /// encoding.
-fn havoc_condition_identity(condition: &OldConditionTerm, value: bool) -> String {
+fn havoc_condition_identity(condition: &StoredConditionTerm, value: bool) -> String {
     write_havoc_identity(
         format!("condition{value}("),
         vec![
             HavocIdentityTask::Text(")"),
-            HavocIdentityTask::Condition(condition.clone()),
+            HavocIdentityTask::SharedCondition(condition.kernel_operand()),
         ],
     )
 }
@@ -640,16 +640,10 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         "beq(",
                         arguments.clone().map(HavocIdentityTask::SharedCondition),
                     );
-                } else if let Some((format, operation, operands)) = view.overflow() {
+                } else if let Some((operator, operands)) = view.machine_predicate() {
                     let [left, right] =
                         operands.map(|operand| operand.written_predicate_operand().into_owned());
-                    push_havoc_comparison(
-                        &mut identity,
-                        &mut tasks,
-                        BitvectorComparisonOp::Overflows(format, operation),
-                        left,
-                        right,
-                    );
+                    push_havoc_comparison(&mut identity, &mut tasks, operator, left, right);
                 } else if let Some([left, right]) = view.written_algebraic_equality() {
                     let _ = write!(identity, "aeq({left:?},{right:?});");
                 } else if let Some(condition) = view.float_predicate() {
@@ -701,19 +695,6 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                     OldConditionTerm::PointerEqual(left, right) => {
                         let _ = write!(identity, "pveq({left:?},{right:?});");
                     }
-
-                    OldConditionTerm::Compare {
-                        format,
-                        relation,
-                        left,
-                        right,
-                    } => push_havoc_comparison(
-                        &mut identity,
-                        &mut tasks,
-                        BitvectorComparisonOp::Compare(format, relation),
-                        *left,
-                        *right,
-                    ),
 
                     OldConditionTerm::AddressOffsetEqual(left, right) => {
                         identity.push_str("coe(");
@@ -3032,7 +3013,7 @@ pub struct CallKeptRanges {
     ranges: ResourceContext,
     residual: Option<ResourceContext>,
     identity: std::sync::Arc<KeptRangeSet>,
-    premises: Vec<(OldConditionTerm, bool)>,
+    premises: Vec<(StoredConditionTerm, bool)>,
     /// Shared definitions, sorted by name. A query first selects a residual
     /// composite by address, then looks up its definition to open an
     /// argument-direct body ([`Self::range_holding`]).
@@ -3188,7 +3169,7 @@ impl CallKeptRanges {
 
     pub(in crate::kernel) fn new(
         ranges: ResourceContext,
-        premises: Vec<(OldConditionTerm, bool)>,
+        premises: Vec<(StoredConditionTerm, bool)>,
         direct: Option<std::sync::Arc<[CompositeResourceDefinition]>>,
     ) -> Self {
         let identity = intern_kept_range_set(
@@ -3299,7 +3280,7 @@ impl CallKeptRanges {
     }
 
     /// Recorded placement premises, for state diagnostics.
-    pub(crate) fn diagnostic_premises(&self) -> &[(OldConditionTerm, bool)] {
+    pub(crate) fn diagnostic_premises(&self) -> &[(StoredConditionTerm, bool)] {
         &self.premises
     }
 

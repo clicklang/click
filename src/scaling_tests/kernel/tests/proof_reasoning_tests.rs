@@ -364,22 +364,20 @@ fn exact_signed_constant_is_a_keyed_lookup_among_unrelated_facts() {
                 StoredConditionTerm::int32_equal(pinned.clone(), OldMachineTerm::constant(7)),
                 true,
             )
-            .assume_condition(
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::Equal,
-                    left: Box::new(OldMachineTerm::constant(-3_i32 as u32)),
-                    right: Box::new(reversed.clone()),
-                },
+            .assume_condition_field(
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [&OldMachineTerm::constant(-3_i32 as u32), &reversed],
+                ),
                 true,
             )
-            .assume_condition(
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int64,
-                    relation: CompareRelation::Equal,
-                    left: Box::new(wide.clone()),
-                    right: Box::new(OldMachineTerm::int64_constant(1 << 40)),
-                },
+            .assume_condition_field(
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int64,
+                    CompareRelation::Equal,
+                    [&wide, &OldMachineTerm::int64_constant(1 << 40)],
+                ),
                 true,
             );
         PureFactContext::reset_exact_constant_fact_visits();
@@ -1175,7 +1173,7 @@ fn guarded_implication_lookup_is_keyed_by_consequent_operands() {
                             binary_node!(Int32, Add, Box::new(old), Box::new(delta)),
                         );
                         if shared {
-                            crate::kernel::machine_integer::comparison::retained_arithmetic_comparison(condition.old_form()).unwrap()
+                            crate::kernel::machine_integer::comparison::retained_arithmetic_comparison(condition.producer_view()).unwrap()
                         } else {
                             condition
                         }
@@ -1265,12 +1263,11 @@ fn uint64_arithmetic_constant_queries_ignore_unrelated_context() {
     let x = OldMachineTerm::var(Variable(990_000));
     let y = OldMachineTerm::var(Variable(990_001));
     let low_word_only = PureFactContext::new().assume_proposition(Proposition::condition_is(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(x.clone()),
-            right: Box::new(OldMachineTerm::constant(1)),
-        },
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [&x, &OldMachineTerm::constant(1)],
+        ),
         true,
     ));
     assert_eq!(
@@ -1859,10 +1856,7 @@ fn call_input_retention_does_not_derive_memory_or_scan_unrelated_facts() {
         let Proposition::ConditionIs(condition, _) = &missing else {
             unreachable!()
         };
-        assert_eq!(
-            assumptions.difference_decision(condition.old_form(), &[]),
-            None
-        );
+        assert_eq!(assumptions.stored_difference_decision(condition), None);
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             let retain = |goal| {
                 crate::kernel::reasoning::path_facts::call_input_fact_is_already_known(

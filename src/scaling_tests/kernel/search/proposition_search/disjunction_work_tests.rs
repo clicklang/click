@@ -10,12 +10,14 @@ use crate::kernel::{CompareRelation, MachineIntegerType};
 #[test]
 fn false_disjunct_does_not_scan_unrelated_context_before_available_bound() {
     let bound = Proposition::condition_is(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessEqual,
-            left: Box::new(OldMachineTerm::var(Variable(950_000))),
-            right: Box::new(OldMachineTerm::constant(20)),
-        },
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::LessEqual,
+            [
+                &OldMachineTerm::var(Variable(950_000)),
+                &OldMachineTerm::constant(20),
+            ],
+        ),
         true,
     );
     let goal = Proposition::Or(
@@ -29,13 +31,15 @@ fn false_disjunct_does_not_scan_unrelated_context_before_available_bound() {
     for size in [32, 128, 512] {
         let mut context = PureFactContext::new().assume_proposition(bound.clone());
         for index in 0..size {
-            context = context.assume_condition(
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left: Box::new(OldMachineTerm::var(Variable(960_000 + index))),
-                    right: Box::new(OldMachineTerm::constant(100)),
-                },
+            context = context.assume_condition_field(
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessEqual,
+                    [
+                        &OldMachineTerm::var(Variable(960_000 + index)),
+                        &OldMachineTerm::constant(100),
+                    ],
+                ),
                 true,
             );
         }

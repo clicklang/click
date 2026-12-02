@@ -536,7 +536,16 @@ pub(in crate::kernel) fn condition_syntax_execution_variable_ceiling(
     condition: &StoredConditionTerm,
 ) -> (Option<Variable>, bool) {
     execution_variable_ceiling(Some(false), |variables| {
-        collect_boolean_bitvector_variables(condition.variable_collection_view(), variables)
+        if let Some((_, operands)) = condition
+            .root()
+            .and_then(KernelTerm::cached_predicate_operands)
+        {
+            for operand in operands {
+                collect_bitvector_variables(operand, variables);
+            }
+        } else {
+            collect_boolean_bitvector_variables(condition.variable_collection_view(), variables);
+        }
     })
 }
 
@@ -2699,11 +2708,6 @@ fn collect_predicate_bitvector_variables(
             }
         }
 
-        crate::kernel::binary_bitvector_condition!(left, right) => {
-            collect_bitvector_variables(left.as_ref(), variables);
-            collect_bitvector_variables(right.as_ref(), variables);
-        }
-
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             collect_pointer_offset_bitvector_variables(left, variables);
             collect_pointer_offset_bitvector_variables(right, variables);
@@ -4259,17 +4263,6 @@ fn collect_predicate_capture_variables(
             }
         }
 
-        crate::kernel::binary_bitvector_condition!(left, right) => {
-            collect_machine_predicate_capture_variables(
-                [
-                    MachineOperandView::Old(left),
-                    MachineOperandView::Old(right),
-                ],
-                variables,
-                integer_seen,
-            )
-        }
-
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             collect_pointer_offset_capture_variables(left, variables, integer_seen);
             if crate::instrumentation::checked_collection_exhausted() {
@@ -5498,16 +5491,6 @@ fn collect_predicate_scope_summary(
             summary
         }
 
-        crate::kernel::binary_bitvector_condition!(left, right) => {
-            collect_machine_predicate_scope_summary(
-                [
-                    MachineOperandView::Old(left),
-                    MachineOperandView::Old(right),
-                ],
-                summaries,
-            )
-        }
-
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             let mut summary = collect_pointer_offset_scope_summary(left, summaries);
             if crate::instrumentation::checked_collection_exhausted() {
@@ -6262,18 +6245,6 @@ fn collect_predicate_binder_variables(
                     integer_seen,
                 );
             }
-        }
-
-        crate::kernel::binary_bitvector_condition!(left, right) => {
-            collect_machine_predicate_binder_variables(
-                [
-                    MachineOperandView::Old(left),
-                    MachineOperandView::Old(right),
-                ],
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
         }
 
         OldConditionTerm::AddressOffsetEqual(left, right) => {

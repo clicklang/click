@@ -1043,22 +1043,20 @@ fn symbolic_fragment_support_follows_indexed_endpoint_successors() {
     let middle = OldMachineTerm::var(Variable(977_003));
     let next = OldMachineTerm::add(i.clone(), 1u32.into());
     let facts = PureFactContext::new()
-        .assume_condition(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(n.clone()),
-                right: Box::new(4u32.into()),
-            },
+        .assume_condition_field(
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [&n, &4u32.into()],
+            ),
             true,
         )
-        .assume_condition(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(i.clone()),
-                right: Box::new(middle.clone()),
-            },
+        .assume_condition_field(
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [&i, &middle],
+            ),
             true,
         )
         .assume_condition_field(

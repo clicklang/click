@@ -374,12 +374,14 @@ fn boolean_variable_guards_in_integer_folds_select_retained_arms() {
 #[test]
 fn literal_machine_guards_in_integer_folds_keep_retained_arms() {
     let guards = [
-        StoredConditionTerm::from(OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessThan,
-            left: Box::new(OldMachineTerm::constant(u32::MAX)),
-            right: Box::new(OldMachineTerm::constant(0)),
-        }),
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::LessThan,
+            [
+                &OldMachineTerm::constant(u32::MAX),
+                &OldMachineTerm::constant(0),
+            ],
+        ),
         StoredConditionTerm::written_overflow(
             MachineIntegerType::Int32,
             OverflowOperation::Add,

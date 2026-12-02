@@ -229,7 +229,7 @@ format enums:
 
 ```rust
 pub enum ComparisonKind {
-    Machine(MachineIntegerType), // OldConditionTerm::Compare at a format
+    Machine(MachineIntegerType), // KernelTermNode::BoolCompare at a format
     Integer,                     // IntegerLessThan .. IntegerNotEqual
     Pointer,                     // PointerEqual
     Address,                     // AddressEqual: address(p) == address(q)
@@ -261,7 +261,7 @@ to the same term, which Surface-to-Kernel's many-to-one direction allows.
 - **Lower** reads the kind: a `Machine` comparison or operation lowers its
   operands as machine words at that format, an `Integer` one as Integers. No
   operand inspection, no caller-dependent path.
-- **Raise** copies the kind from the kernel term: `OldConditionTerm::Compare
+- **Raise** copies the kind from the kernel term: `KernelTermNode::BoolCompare
   { format, .. }` gives `Machine(format)`, `IntegerEqual` gives `Integer`,
   `OldMachineTerm::Binary { format, .. }` gives `Machine(format)`, an
   `IntegerTerm` operation gives `Integer`.
@@ -415,8 +415,12 @@ elaborate to `SurfaceProposition::MutexHeld`, `LittleEndian` and
 `SurfaceProposition::ContractPredicate`: a written function resolved to its
 execution's address at the contract's signature type
 (`SurfaceContractFunction`), or any other native function pointer, and its
-value parameters' native arguments. A user
-predicate, and a call lowering refuses stay `Untyped`. A termination atom in
+value parameters' native arguments. A user predicate whose parameters are
+all C values elaborates to `SurfaceProposition::UserPredicate`, instantiated
+for its arguments: each an array reference, viewed as the parameter's own
+elements when its elements are of the other signedness, or a native value.
+A user predicate with any other parameter, which lowering inlines into its
+body, and a call lowering refuses stay `Untyped`. A termination atom in
 a `termination by` proof elaborates to `SurfaceProposition::TerminationAtom`,
 resolved in the proof's termination scope to the predicate it names.
 `separate(a, b)`, `contains(a, b)` and `viewable(r)` elaborate to

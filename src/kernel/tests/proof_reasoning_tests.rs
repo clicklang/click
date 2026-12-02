@@ -1313,7 +1313,7 @@ fn signed_order_derivation_retains_its_exact_edge_path() {
         let Proposition::ConditionIs(condition, value) = step.premise() else {
             panic!("order source")
         };
-        condition_as_order_fact(condition.old_form(), *value).unwrap()
+        condition_as_order_fact(condition.producer_view(), *value).unwrap()
     };
     assert_eq!(path.len(), 2);
     assert_eq!(edge(&path[0]).0, left);
@@ -1351,7 +1351,7 @@ fn signed_order_derivation_retains_the_exact_negative_polarity_premise() {
         let Proposition::ConditionIs(condition, value) = step.premise() else {
             panic!("order source")
         };
-        condition_as_order_fact(condition.old_form(), *value).unwrap()
+        condition_as_order_fact(condition.producer_view(), *value).unwrap()
     };
     assert_eq!(path.len(), 1);
     assert_eq!(edge(&path[0]).0, right);
@@ -4404,8 +4404,8 @@ fn forall_int32_instantiation_avoids_capturing_the_argument_variable() {
         matches!(&body.as_ref(), condition_source_0 @ Proposition::ConditionIs(
             _,
             true
-        ) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare { format: MachineIntegerType::Int32, relation: CompareRelation::Equal, left, right }, _)) if (left.as_ref() == &OldMachineTerm::Variable(inner)
-            && right.as_ref() == &OldMachineTerm::Variable(*renamed))))
+        ) if matches!(condition_source_0.written_machine_comparison(), Some((MachineIntegerType::Int32, CompareRelation::Equal, [left, right], _)) if (left == &OldMachineTerm::Variable(inner)
+            && right == &OldMachineTerm::Variable(*renamed))))
     );
 }
 
@@ -5585,12 +5585,11 @@ fn symbolic_max_lt_branch_is_native_theorem() {
     let a = Variable(10);
     let b = Variable(11);
     let theorem = prove_program_max_lt_returns_right(a, b).expect("lt branch should prove");
-    let condition = OldConditionTerm::Compare {
-        format: MachineIntegerType::Int32,
-        relation: CompareRelation::LessThan,
-        left: Box::new(OldMachineTerm::Variable(a)),
-        right: Box::new(OldMachineTerm::Variable(b)),
-    };
+    let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        MachineIntegerType::Int32,
+        CompareRelation::LessThan,
+        [&OldMachineTerm::Variable(a), &OldMachineTerm::Variable(b)],
+    );
     let state = program_max_state(
         int32(OldMachineTerm::Variable(a)),
         int32(OldMachineTerm::Variable(b)),
@@ -5623,12 +5622,11 @@ fn symbolic_max_not_lt_branch_is_native_theorem() {
     let a = Variable(12);
     let b = Variable(13);
     let theorem = prove_program_max_not_lt_returns_left(a, b).expect("false branch should prove");
-    let condition = OldConditionTerm::Compare {
-        format: MachineIntegerType::Int32,
-        relation: CompareRelation::LessThan,
-        left: Box::new(OldMachineTerm::Variable(a)),
-        right: Box::new(OldMachineTerm::Variable(b)),
-    };
+    let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        MachineIntegerType::Int32,
+        CompareRelation::LessThan,
+        [&OldMachineTerm::Variable(a), &OldMachineTerm::Variable(b)],
+    );
     let state = program_max_state(
         int32(OldMachineTerm::Variable(a)),
         int32(OldMachineTerm::Variable(b)),
@@ -6591,13 +6589,12 @@ fn direct_constant_index_requires_written_premises_and_preserves_forks() {
             (a.clone(), 0xffff_ffffu32.into()),
             (0xffff_ffffu32.into(), a.clone()),
         ] {
-            let fact = OldConditionTerm::Compare {
+            let fact = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
-                relation: CompareRelation::Equal,
-                left: Box::new(left),
-                right: Box::new(right),
-            };
-            let facts = PureFactContext::new().assume_condition(fact, true);
+                CompareRelation::Equal,
+                [&left, &right],
+            );
+            let facts = PureFactContext::new().assume_condition_field(fact, true);
             assert_eq!(
                 facts.bitvector_constant_from_direct_equalities(&a),
                 Some(u32::MAX)
@@ -6704,7 +6701,7 @@ fn reflexive_comparisons_decide_without_facts_and_strict_ones_are_false() {
             condition
                 .producer_view()
                 .constant()
-                .or_else(|| condition.old_form().reflexive_value()),
+                .or_else(|| condition.producer_view().reflexive_machine_comparison()),
             Some(value),
             "{condition:?}"
         );
@@ -6722,7 +6719,10 @@ fn reflexive_comparisons_decide_without_facts_and_strict_ones_are_false() {
     }
     // Distinct operands are not reflexive: nothing is decided without facts.
     let distinct = StoredConditionTerm::signed_less_equal(n, m);
-    assert_eq!(distinct.old_form().reflexive_value(), None);
+    assert_eq!(
+        distinct.producer_view().reflexive_machine_comparison(),
+        None
+    );
     assert_eq!(empty.decide_boolean_operand(distinct.producer_view()), None);
     assert!(!crate::kernel::proposition_holds_without_facts(
         &Proposition::condition_is(distinct, true)
@@ -7355,30 +7355,27 @@ fn mirrored_order_spellings_are_one_order_claim_in_every_order_family() {
     let left = Box::new(OldMachineTerm::Variable(Variable(93_002)));
     let right = Box::new(OldMachineTerm::Variable(Variable(93_003)));
     let signed_below = fact(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::LessThan,
-            left: left.clone(),
-            right: right.clone(),
-        },
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int64,
+            CompareRelation::LessThan,
+            [&left, &right],
+        ),
         true,
     );
     let signed_above_mirrored = fact(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::GreaterThan,
-            left: right.clone(),
-            right: left.clone(),
-        },
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int64,
+            CompareRelation::GreaterThan,
+            [&right, &left],
+        ),
         true,
     );
     let signed_not_at_least = fact(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::GreaterEqual,
-            left: left.clone(),
-            right: right.clone(),
-        },
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int64,
+            CompareRelation::GreaterEqual,
+            [&left, &right],
+        ),
         false,
     );
     assert!(order_claim_equivalent(
@@ -7392,12 +7389,11 @@ fn mirrored_order_spellings_are_one_order_claim_in_every_order_family() {
         &signed_above_mirrored
     ));
     let unsigned_above_mirrored = fact(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::GreaterThan,
-            left: right.clone(),
-            right: left.clone(),
-        },
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::UInt64,
+            CompareRelation::GreaterThan,
+            [&right, &left],
+        ),
         true,
     );
     assert!(!order_claim_equivalent(
@@ -7405,12 +7401,11 @@ fn mirrored_order_spellings_are_one_order_claim_in_every_order_family() {
         &unsigned_above_mirrored
     ));
     let unsigned_below = fact(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::LessThan,
-            left: left.clone(),
-            right: right.clone(),
-        },
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::UInt64,
+            CompareRelation::LessThan,
+            [&left, &right],
+        ),
         true,
     );
     assert!(order_claim_equivalent(
@@ -7420,21 +7415,19 @@ fn mirrored_order_spellings_are_one_order_claim_in_every_order_family() {
 
     // Over the 32-bit signed order both judgments agree, as before.
     let below = fact(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessThan,
-            left: left.clone(),
-            right: right.clone(),
-        },
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::LessThan,
+            [&left, &right],
+        ),
         true,
     );
     let above_mirrored = fact(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::GreaterThan,
-            left: right,
-            right: left,
-        },
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::GreaterThan,
+            [&right, &left],
+        ),
         true,
     );
     assert!(condition_polarity_equivalent(&below, &above_mirrored));
@@ -8200,13 +8193,12 @@ fn uint32_unpacking_rules_retain_bounds_and_recover_all_word_bits() {
                     panic!("word identity missing")
                 };
                 let identity_holds = condition.producer_view().constant().unwrap_or_else(|| {
-                    match condition.old_form() {
-                        OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int32,
-                            relation: CompareRelation::Equal,
-                            left: extracted,
-                            right: original,
-                        } => evaluate(extracted) == evaluate(original),
+                    match condition.written_comparison_operands() {
+                        Some((
+                            MachineIntegerType::Int32,
+                            CompareRelation::Equal,
+                            [extracted, original],
+                        )) => evaluate(extracted) == evaluate(original),
                         _ => panic!("unexpected word identity"),
                     }
                 });

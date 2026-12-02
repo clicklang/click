@@ -224,7 +224,7 @@ fn assert_load_variables_have_defining_facts(
     for load_variable in load_variables {
         let defined = facts.fact_iter().any(|fact| {
             crate::kernel::is_load_variable_defining_fact(&fact.proposition)
-                && matches!(&fact.proposition(), condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare { format: MachineIntegerType::Int32, relation: CompareRelation::Equal, left, right: _ }, _)) if (matches!(left.as_ref(), OldMachineTerm::Variable(variable) if variable == load_variable))))
+                && matches!(&fact.proposition(), condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.written_machine_comparison(), Some((MachineIntegerType::Int32, CompareRelation::Equal, [left, _], _)) if (matches!(left, OldMachineTerm::Variable(variable) if variable == load_variable))))
         });
         assert!(
             defined,
@@ -397,13 +397,10 @@ fn canonical_term_is_idempotent_for_every_term_shape() {
         machine_binary!(Int32, BitwiseXor, load.clone(), u32_value.clone()),
         machine_unary!(Int32, BitwiseNot, load.clone()),
         OldMachineTerm::If {
-            condition: crate::kernel::StoredConditionTerm::from_native_input(
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::Equal,
-                    left: Box::new(load.clone()),
-                    right: Box::new(u32_value.clone()),
-                },
+            condition: crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [&load, &u32_value],
             ),
             then_term: Box::new(load.clone()),
             else_term: Box::new(u32_value.clone()),
@@ -471,13 +468,10 @@ fn canonical_term_is_idempotent_at_multiple_term_depths() {
                 Int32,
                 Add,
                 Box::new(OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from_native_input(
-                        OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int32,
-                            relation: CompareRelation::Equal,
-                            left: Box::new(term),
-                            right: Box::new(OldMachineTerm::constant(depth as u32)),
-                        }
+                    condition: crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::Equal,
+                        [&term, &OldMachineTerm::constant(depth as u32)]
                     ),
                     then_term: Box::new(unresolved_canonicalization_test_load()),
                     else_term: Box::new(OldMachineTerm::constant(depth as u32 + 1)),
@@ -509,22 +503,20 @@ fn canonical_term_is_idempotent_at_multiple_term_depths() {
 fn canonical_term_is_independent_of_contextual_equalities() {
     let term = OldMachineTerm::Variable(Variable(30_004));
     let canonical = crate::kernel::eval::canonical_term(&term);
-    let equal_to_one = PureFactContext::new().assume_condition(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(term.clone()),
-            right: Box::new(OldMachineTerm::constant(1)),
-        },
+    let equal_to_one = PureFactContext::new().assume_condition_field(
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [&term, &OldMachineTerm::constant(1)],
+        ),
         true,
     );
-    let equal_to_two = PureFactContext::new().assume_condition(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(term.clone()),
-            right: Box::new(OldMachineTerm::constant(2)),
-        },
+    let equal_to_two = PureFactContext::new().assume_condition_field(
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [&term, &OldMachineTerm::constant(2)],
+        ),
         true,
     );
 
