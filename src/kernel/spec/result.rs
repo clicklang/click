@@ -248,8 +248,8 @@ impl SpecValue {
                     | MachineIntegerType::UInt8
                     | MachineIntegerType::Int16
                     | MachineIntegerType::UInt16
-            ) && left.literal().is_some()
-                && right.literal().is_some()))
+            ) && left.written_literal_bits().is_some()
+                && right.written_literal_bits().is_some()))
         {
             let relation = match op {
                 ComparisonOperator::Equal | ComparisonOperator::NotEqual => CompareRelation::Equal,

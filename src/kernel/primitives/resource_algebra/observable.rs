@@ -155,6 +155,7 @@ impl ResourceContext {
         &mut self,
         previous: &std::sync::Arc<ResourceContextStorage>,
         entry: ResourceEntryId,
+        prepare_footprint: bool,
     ) {
         let fact = self.fact(entry);
         let private = fact.is_own()
@@ -191,20 +192,35 @@ impl ResourceContext {
                     .cloned(),
                 Some(source.occurrence(entry)),
                 entry,
+                prepare_footprint,
             );
         });
+    }
+
+    /// Publish the final owned footprint after all checked occurrence deltas.
+    pub(super) fn prepare_boundary_footprints(&self) {
+        self.storage.index.boundary_memory.prepare_footprint();
+        if let Some(view) = self
+            .observable_projection
+            .lock()
+            .expect("observable resource projection")
+            .as_ref()
+        {
+            view.storage.index.boundary_memory.prepare_footprint();
+        }
     }
 
     pub(super) fn advance_observable_removal(
         &mut self,
         previous: &std::sync::Arc<ResourceContextStorage>,
         entry: ResourceEntryId,
+        prepare_footprint: bool,
     ) {
         self.advance_observable_projection(previous, false, |_, composition| {
             // The source removes descendants first. Mirror each exact entry
             // delta, without discovering a second support-descendant closure.
             if composition.storage.facts.contains_key(&entry) {
-                composition.remove_entry_only(entry);
+                composition.remove_entry_only_preparing_footprint(entry, prepare_footprint);
             }
         });
     }
@@ -313,6 +329,44 @@ mod tests {
             h.finish()
         };
         assert_eq!(hash(&observed), hash(&reference));
+    }
+
+    #[test]
+    fn exact_memory_batch_keeps_the_filtered_boundary_prepared() {
+        let _session = crate::kernel::VerificationSession::enter();
+        crate::kernel::set_never_address_taken_locals(BTreeSet::from(["hidden".into()]));
+        let hidden = owner("hidden");
+        let removed = [owner("first"), owner("second")];
+        let kept = owner("kept");
+        let absent = owner("absent");
+        let facts = PureFactContext::new();
+        let mut context = ResourceContext::new()
+            .install_established_partition(
+                [
+                    hidden.clone(),
+                    removed[0].clone(),
+                    removed[1].clone(),
+                    kept.clone(),
+                ],
+                &facts,
+            )
+            .unwrap()
+            .0;
+        let observable = context.observable_composition();
+        assert!(!observable.contains_exact_representation(&hidden));
+        let before = context.facts().to_vec();
+        assert!(
+            !context.try_consume_exact_memory_members([&removed[0], &absent].into_iter(), &facts)
+        );
+        assert_eq!(context.facts(), before);
+        assert!(context.try_consume_exact_memory_members(removed.iter(), &facts));
+        assert!(context.contains_exact_representation(&hidden));
+        let observable = context.observable_composition();
+        assert_eq!(observable.facts(), std::slice::from_ref(&kept));
+        assert_eq!(
+            observable.storage.index.boundary_memory.footprint(),
+            kept.resource().clone(),
+        );
     }
 
     #[test]

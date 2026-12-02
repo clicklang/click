@@ -602,6 +602,15 @@ impl ScalarStorageKey {
                     slots
                         .iter()
                         .map(|slot| match slot {
+                            WrittenWordSlot::Literal(format, bits, _) => {
+                                Self::written_leaf(WrittenMachineLeaf::Literal(*format, *bits))
+                            }
+                            WrittenWordSlot::SharedLeaf(leaf, _) => {
+                                Self::written_leaf(leaf.written())
+                            }
+                            WrittenWordSlot::Count(application, _) => Self::from_atom(
+                                ScalarAtom::ApplicationCount(application.identity()),
+                            ),
                             WrittenWordSlot::Variable(id, _) => {
                                 Self::written_leaf(WrittenMachineLeaf::Variable(*id))
                             }

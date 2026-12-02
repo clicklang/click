@@ -138,10 +138,7 @@ impl Check {
         if ty.format().bits() > 64 || crate::instrumentation::deadline_exceeded_with_work(1) {
             return None;
         }
-        if let Some(literal) = value.literal() {
-            let OldMachineTerm::Constant { format, bits } = literal else {
-                return None;
-            };
+        if let Some((format, bits)) = value.written_literal_bits() {
             if format.format().bits() != ty.format().bits() {
                 return None;
             }

@@ -113,6 +113,9 @@ impl ReadIntervals {
         while let Some(node) = current {
             record_persistent_work(1);
             crate::instrumentation::record_deterministic_work(1);
+            if node.max_end.as_ref() <= start {
+                return None;
+            }
             if &node.key.0 < end && node.value.as_ref() > start {
                 return Some(node.key.1);
             }

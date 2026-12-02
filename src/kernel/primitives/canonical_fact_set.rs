@@ -264,23 +264,39 @@ impl CanonicalFactSet {
     }
 
     pub(in crate::kernel) fn with_memory_range(&self, range: &super::MemoryRange) -> Self {
-        let fact = ResourceFact::own_memory(range.clone());
-        let next = self.with_inserted(
-            &fact,
-            super::resource_algebra::resource_fact_content_hash(&fact),
-        );
+        let next = self.with_memory_range_unprepared(range);
         next.prepare_footprint();
         next
     }
 
-    pub(in crate::kernel) fn without_memory_range(&self, range: &super::MemoryRange) -> Self {
+    /// Defer footprint preparation until the caller publishes the batch.
+    pub(in crate::kernel) fn with_memory_range_unprepared(
+        &self,
+        range: &super::MemoryRange,
+    ) -> Self {
         let fact = ResourceFact::own_memory(range.clone());
-        let next = self.without_one(
+        self.with_inserted(
             &fact,
             super::resource_algebra::resource_fact_content_hash(&fact),
-        );
+        )
+    }
+
+    pub(in crate::kernel) fn without_memory_range(&self, range: &super::MemoryRange) -> Self {
+        let next = self.without_memory_range_unprepared(range);
         next.prepare_footprint();
         next
+    }
+
+    /// Defer footprint preparation until the caller publishes the batch.
+    pub(in crate::kernel) fn without_memory_range_unprepared(
+        &self,
+        range: &super::MemoryRange,
+    ) -> Self {
+        let fact = ResourceFact::own_memory(range.clone());
+        self.without_one(
+            &fact,
+            super::resource_algebra::resource_fact_content_hash(&fact),
+        )
     }
 
     /// One more occurrence of `fact`, whose content hash is `hash`.

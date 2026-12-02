@@ -465,6 +465,11 @@ pub(crate) enum MachineOperandView<'a> {
 }
 
 impl OldMachineTerm {
+    /// The exact literal format and payload in a still-native word field.
+    pub(crate) fn written_literal_bits(&self) -> Option<(MachineIntegerType, u128)> {
+        MachineOperandView::from(self).written_literal_bits()
+    }
+
     /// Borrow a binder or a registered read name from a written word slot.
     pub(crate) fn written_variable(&self) -> Option<&Variable> {
         MachineOperandView::from(self).variable()
@@ -1256,6 +1261,14 @@ impl<'a> MachineOperandView<'a> {
         Some((left, constant_u32(value)))
     }
 
+    /// Read the exact written bits, independently of the observation's type.
+    pub(crate) fn written_literal_bits(self) -> Option<(MachineIntegerType, u128)> {
+        match self.written_leaf()? {
+            WrittenMachineLeaf::Literal(format, bits) => Some((format, bits)),
+            _ => None,
+        }
+    }
+
     /// The literal at this root, keeping its written width and signedness.
     pub(crate) fn written_literal(self) -> Option<KernelMachineLiteral> {
         if let Self::Shared(root) = self
@@ -1263,9 +1276,7 @@ impl<'a> MachineOperandView<'a> {
         {
             return Some(literal.clone());
         }
-        let WrittenMachineLeaf::Literal(format, bits) = self.written_leaf()? else {
-            return None;
-        };
+        let (format, bits) = self.written_literal_bits()?;
         (bits <= format.format().mask()).then(|| KernelMachineLiteral::from_term_bits(format, bits))
     }
 
@@ -1291,11 +1302,8 @@ impl<'a> MachineOperandView<'a> {
     /// The two written 32-bit literal forms. Constant-valued operations retain
     /// their own roots and are read separately by `word32_constant`.
     pub(crate) fn written_word32(self) -> Option<u32> {
-        match self.written_leaf()? {
-            WrittenMachineLeaf::Literal(
-                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                bits,
-            ) => Some(bits as u32),
+        match self.written_literal_bits()? {
+            (MachineIntegerType::Int32 | MachineIntegerType::UInt32, bits) => Some(bits as u32),
             _ => None,
         }
     }
@@ -1535,6 +1543,7 @@ mod tests {
                 format: source,
                 bits,
             };
+            assert_eq!(native.written_literal_bits(), Some((source, bits)));
             let typed = KernelTerm::machine_word(source, bits);
             let before = KernelTermExport::machine_export_count();
             for view in [

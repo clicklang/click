@@ -1591,7 +1591,7 @@ pub(in crate::kernel) fn positive_decrement_base_of_operands(
             .is_eq()
             .then_some(base)
     } else {
-        (other.literal() == Some(OldMachineTerm::constant(0))).then_some(base)
+        (other.written_literal_bits() == Some((MachineIntegerType::Int32, 0))).then_some(base)
     }
 }
 

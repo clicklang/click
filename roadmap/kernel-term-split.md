@@ -208,6 +208,14 @@ producer or introduce its written leaf directly from the descriptor.
 format. Its `constant_at(carrier)` method checks whether that spelling
 admits the requested numeric observation.
 
+[PR 4985](https://github.com/clicklang/click/pull/4985) merged at
+`0084ce2502`. Machine descriptors retain written leaves on their typed
+roots. A captured value keeps its selected producer. A substitution that
+leaves a declared variable untouched keeps that variable's root. Opening
+a binder with a written leaf also renames its occurrences in a read's
+stored state. Fold capture and read summaries use the same written-literal
+readers on master at `e3039a9a04` in [PR 4995](https://github.com/clicklang/click/pull/4995).
+
 The step 4a deletion probe at `cb12c0a370` removed only the enum arm and ran
 `cargo check --all-targets --features fast-gate`. The compiler reported the
 missing arm at 70 distinct lines across 38 files, including tests. Two
@@ -1060,6 +1068,11 @@ Step 22 consumes the selected operand and premise together.
 A pending thread creation keeps its selected status word through memory deltas
 and substitution. Its zero and nonzero outcomes select the existing success
 and failure states. [Substitution interface](https://github.com/clicklang/click/pull/4981#issuecomment-7331176601)
+
+The [retained status and citation indexes](https://github.com/clicklang/click/pull/4966)
+are on master. A word-only call with an unsized argument also stores the
+written literal bits, thread leaf or counted application in its selected slot.
+Looking up the call identity leaves those slots’ compatibility outputs cold.
 
 Step 21 remains open for stored compound values, observation inputs and the
 remaining machine-keyed maps.

@@ -3721,7 +3721,7 @@ fn collect_shared_machine_root_memory_loads(
             seen_integers,
         );
     }
-    if operand.literal().is_some() {
+    if operand.written_literal_bits().is_some() {
         return Ok(());
     }
     collect_shared_read_memory_loads(root, current_memory, loads, width, seen_integers)?;

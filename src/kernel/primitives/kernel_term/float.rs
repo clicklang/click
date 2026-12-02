@@ -89,7 +89,7 @@ impl<'a> FloatOperandView<'a> {
     }
     pub(crate) fn literal(self) -> Option<(MachineIntegerType, u128)> {
         match self {
-            Self::Native(_, OldMachineTerm::Constant { format, bits }) => Some((*format, *bits)),
+            Self::Native(_, word) => word.written_literal_bits(),
             Self::Shared(root) => match root.node() {
                 KernelTermNode::FloatLiteral { carrier, bits } => Some((*carrier, *bits)),
                 KernelTermNode::ImportedScalar(input) => {
@@ -104,7 +104,6 @@ impl<'a> FloatOperandView<'a> {
                 }
                 _ => None,
             },
-            _ => None,
         }
     }
     /// Read a literal operand without evaluating a compound float expression.
