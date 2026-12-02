@@ -1355,7 +1355,9 @@ impl SharedMachineIntegerTerm {
     ) {
         let shared = Self::from_shared(ty, root).expect("typed arithmetic root");
         if !arithmetic_imports::Probe::new(value).is_some_and(|probe| probe.remember(&shared)) {
-            shared.remember_explicit_import(MachineIntegerKey::native(ty, value));
+            let key = MachineIntegerKey::indexed_native(ty, value)
+                .unwrap_or_else(|| MachineIntegerKey::native(ty, value));
+            shared.remember_explicit_import(key);
         }
     }
 
@@ -1426,7 +1428,9 @@ impl SharedMachineIntegerTerm {
         if let OldMachineTerm::IntegerAddress(address, class) = value {
             return Self::address_identity(ty, address.shared(), class);
         }
-        Self::intern_written(MachineIntegerKey::native(ty, value), || value.clone())
+        let key = MachineIntegerKey::indexed_native(ty, value)
+            .unwrap_or_else(|| MachineIntegerKey::native(ty, value));
+        Self::intern_written(key, || value.clone())
     }
 
     fn intern_written(key: MachineIntegerKey, word: impl FnOnce() -> OldMachineTerm) -> Self {
