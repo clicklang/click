@@ -1364,7 +1364,7 @@ enum WrittenMachineProducer {
 
 /// An exact binary spelling whose two selected operands are machine leaves.
 #[derive(Clone, Copy, Debug)]
-pub(in crate::kernel) struct WrittenLeafBinary {
+pub(crate) struct WrittenLeafBinary {
     op: MachineBinaryOp,
     format: MachineIntegerType,
     operands: [WrittenMachineLeaf; 2],
