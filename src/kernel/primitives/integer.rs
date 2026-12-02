@@ -3015,6 +3015,60 @@ mod tests {
     }
 
     #[test]
+    fn typed_algebraic_argument_keys_keep_each_written_read() {
+        for exact_first in [true, false] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let point = ExecutionState::new()
+                .begin_function_entry_memory()
+                .program_point();
+            let points = [exact_first, !exact_first].map(|exact| {
+                if exact {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone().for_indexed_cell_read()
+                }
+            });
+            let address = Address::symbolic(Variable(993281));
+            let algebraic_type =
+                KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)])
+                    .algebraic_type;
+            let calls = points.each_ref().map(|point| {
+                let argument = PureFunctionArgument::Algebraic(AlgebraicTerm {
+                    algebraic_type: algebraic_type.clone(),
+                    node: AlgebraicTermNode::Constructor {
+                        variant: "Arm".into(),
+                        fields: vec![AlgebraicValue::Program(ProgramValue::Int32(
+                            OldMachineTerm::read_named(
+                                point.clone(),
+                                address.clone(),
+                                LoadKind::Int32,
+                            ),
+                        ))],
+                    },
+                });
+                SharedPureApplication::intern("selected_read_argument".into(), vec![argument])
+            });
+            assert_eq!(calls[0].identity(), calls[1].identity());
+            for (call, point) in calls.iter().zip(&points).rev() {
+                let PureFunctionArgument::Algebraic(AlgebraicTerm {
+                    node: AlgebraicTermNode::Constructor { fields, .. },
+                    ..
+                }) = call.argument(0)
+                else {
+                    panic!("retained constructor");
+                };
+                let [AlgebraicValue::Program(ProgramValue::Int32(word))] = fields.as_slice() else {
+                    panic!("retained read field");
+                };
+                let (selected, _, _) = MachineOperandView::Old(word)
+                    .written_read_point()
+                    .expect("selected read");
+                assert_eq!(selected.written_read_key(), point.written_read_key());
+            }
+        }
+    }
+
+    #[test]
     fn float_argument_keys_distinguish_written_carriers_and_keep_each_reads_point() {
         for exact_first in [true, false] {
             let _session = crate::kernel::VerificationSession::enter();
