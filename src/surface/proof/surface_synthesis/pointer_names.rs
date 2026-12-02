@@ -177,10 +177,14 @@ mod tests {
                     BTreeMap::new(),
                 )
                 .unwrap();
-                let (value, _) = crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-                    &state, &spec, Some(&state), &PureFactContext::new(),
-                ).unwrap();
-                let ProgramValue::Pointer(restored) = value else {
+                let (value, _) = crate::kernel::evaluate_checked_resource_value(
+                    &state,
+                    &spec,
+                    Some(&state),
+                    &PureFactContext::new(),
+                )
+                .unwrap();
+                let Some(restored) = value.pointer() else {
                     panic!("pointer name")
                 };
                 assert!(retained.same_source_payload(restored.shared()));
@@ -275,15 +279,14 @@ mod tests {
                 BTreeMap::new(),
             )
             .unwrap();
-            let (restored, _) =
-                crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-                    &state,
-                    &spec,
-                    Some(&state),
-                    &PureFactContext::new(),
-                )
-                .unwrap();
-            assert_eq!(restored, value, "{format:?}: {expression:?}");
+            let (restored, _) = crate::kernel::evaluate_checked_resource_value(
+                &state,
+                &spec,
+                Some(&state),
+                &PureFactContext::new(),
+            )
+            .unwrap();
+            assert_eq!(restored.into_native(), value, "{format:?}: {expression:?}");
         }
     }
 

@@ -5294,15 +5294,14 @@ fn check_common_machine_call_formats(formats: &[(MachineIntegerType, &str)]) {
                     diagnostics::describe_contract_expression(expression)
                 )
             });
-            let (value, _) =
-                crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-                    &state,
-                    &spec,
-                    Some(&state),
-                    &PureFactContext::new(),
-                )
-                .unwrap();
-            KernelTermImport::default().argument(&PureFunctionArgument::Value(value))
+            let (value, _) = crate::kernel::evaluate_checked_resource_value(
+                &state,
+                &spec,
+                Some(&state),
+                &PureFactContext::new(),
+            )
+            .unwrap();
+            value.shared().expect("machine call producer").clone()
         };
         let mut expressions = vec![
             ("outer(x)", spelling),
@@ -5558,7 +5557,7 @@ fn common_pointer_calls_round_trip_nested_source_calls() {
             BTreeMap::new(),
         )
         .unwrap();
-        crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
+        crate::kernel::evaluate_checked_resource_value(
             &state,
             &spec,
             Some(&state),
@@ -5579,7 +5578,7 @@ fn common_pointer_calls_round_trip_nested_source_calls() {
             .body()
             .unwrap();
         let expected = lower(expression);
-        let ProgramValue::Pointer(pointer) = &expected else {
+        let Some(pointer) = expected.pointer() else {
             panic!("pointer")
         };
         // Reconstruct the same nested common roots that the producer test
@@ -5760,14 +5759,14 @@ fn float_bit_literals_round_trip_exact_native_values() {
                 BTreeMap::new(),
             )
             .unwrap();
-            let (restored, obligations) =
-                crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-                    &state,
-                    &spec,
-                    Some(&state),
-                    &PureFactContext::new(),
-                )
-                .unwrap();
+            let (restored, obligations) = crate::kernel::evaluate_checked_resource_value(
+                &state,
+                &spec,
+                Some(&state),
+                &PureFactContext::new(),
+            )
+            .unwrap();
+            let restored = restored.into_native();
             assert_eq!(restored, value, "{text}, rust={rust}");
             assert!(obligations.is_empty());
         }
@@ -5874,14 +5873,14 @@ fn common_float_atoms_round_trip_printed_surface_bits() {
                 BTreeMap::new(),
             )
             .unwrap();
-            let (restored, obligations) =
-                crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-                    &state,
-                    &spec,
-                    Some(&state),
-                    &PureFactContext::new(),
-                )
-                .unwrap();
+            let (restored, obligations) = crate::kernel::evaluate_checked_resource_value(
+                &state,
+                &spec,
+                Some(&state),
+                &PureFactContext::new(),
+            )
+            .unwrap();
+            let restored = restored.into_native();
             assert_eq!(restored, value, "{text}, rust={rust}");
             assert_eq!(
                 crate::kernel::KernelTermImport::default()
@@ -5964,14 +5963,14 @@ fn float_pointer_casts_round_trip_native_load_spelling() {
                 BTreeMap::new(),
             )
             .unwrap();
-            let (value, _) =
-                crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-                    &state,
-                    &spec,
-                    Some(&state),
-                    &PureFactContext::new(),
-                )
-                .unwrap();
+            let (value, _) = crate::kernel::evaluate_checked_resource_value(
+                &state,
+                &spec,
+                Some(&state),
+                &PureFactContext::new(),
+            )
+            .unwrap();
+            let value = value.into_native();
             assert_eq!(value.program_type(), value_type, "{text}");
             let (ProgramValue::Float32(read) | ProgramValue::Float64(read)) = value else {
                 panic!("{text}: expected a float value");
@@ -6035,14 +6034,14 @@ fn a_boolean_cell_read_round_trips_as_a_typed_load() {
         value_type: ProgramType::Bool,
         exact: false,
     };
-    let (value, _) =
-        crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-            &state,
-            &read,
-            Some(&state),
-            &PureFactContext::new(),
-        )
-        .unwrap();
+    let (value, _) = crate::kernel::evaluate_checked_resource_value(
+        &state,
+        &read,
+        Some(&state),
+        &PureFactContext::new(),
+    )
+    .unwrap();
+    let value = value.into_native();
     let ProgramValue::Bool(word) = value else {
         panic!("the typed source read is a Boolean");
     };
@@ -6071,14 +6070,14 @@ fn a_boolean_cell_read_round_trips_as_a_typed_load() {
         BTreeMap::new(),
     )
     .unwrap();
-    let (value, _) =
-        crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-            &state,
-            &spec,
-            Some(&state),
-            &PureFactContext::new(),
-        )
-        .unwrap();
+    let (value, _) = crate::kernel::evaluate_checked_resource_value(
+        &state,
+        &spec,
+        Some(&state),
+        &PureFactContext::new(),
+    )
+    .unwrap();
+    let value = value.into_native();
     assert_eq!(value, ProgramValue::of_stored_bool(condition.clone()));
     for truth in [false, true] {
         let goal = condition.operand_view().truth_claim(truth);
@@ -6149,14 +6148,14 @@ fn evaluate_float_cell_read(
         value_type: ty,
         exact,
     };
-    let (value, _) =
-        crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-            state,
-            &expression,
-            None,
-            &PureFactContext::new(),
-        )
-        .unwrap();
+    let (value, _) = crate::kernel::evaluate_checked_resource_value(
+        state,
+        &expression,
+        None,
+        &PureFactContext::new(),
+    )
+    .unwrap();
+    let value = value.into_native();
     assert_eq!(value.program_type(), ty);
     let (ProgramValue::Float32(read) | ProgramValue::Float64(read)) = value else {
         panic!("expected a float value");
@@ -6219,14 +6218,14 @@ fn common_float_reads_round_trip_existing_cast_dereference_syntax() {
             BTreeMap::new(),
         )
         .unwrap();
-        let (value, _) =
-            crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-                &state,
-                &spec,
-                Some(&state),
-                &PureFactContext::new(),
-            )
-            .unwrap();
+        let (value, _) = crate::kernel::evaluate_checked_resource_value(
+            &state,
+            &spec,
+            Some(&state),
+            &PureFactContext::new(),
+        )
+        .unwrap();
+        let value = value.into_native();
         assert_eq!(value, format.value(read), "{text}");
     }
 }
@@ -6366,14 +6365,14 @@ fn click_float_unary_negation_preserves_positive_zero_sign() {
             BTreeMap::new(),
         )
         .unwrap();
-        let (value, _) =
-            crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-                &state,
-                &spec,
-                Some(&state),
-                &PureFactContext::new(),
-            )
-            .unwrap();
+        let (value, _) = crate::kernel::evaluate_checked_resource_value(
+            &state,
+            &spec,
+            Some(&state),
+            &PureFactContext::new(),
+        )
+        .unwrap();
+        let value = value.into_native();
         actual.push(value);
     }
     assert_eq!(
@@ -6453,10 +6452,14 @@ fn click_float_unary_negation_preserves_bits_and_symbolic_operands() {
             )
             .unwrap();
             for expression in [spec, SpecExpression::ProgramExpression(program.clone())] {
-                let (actual, obligations) =
-                    crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-                        &state, &expression, Some(&state), &PureFactContext::new(),
-                    ).unwrap();
+                let (actual, obligations) = crate::kernel::evaluate_checked_resource_value(
+                    &state,
+                    &expression,
+                    Some(&state),
+                    &PureFactContext::new(),
+                )
+                .unwrap();
+                let actual = actual.into_native();
                 assert_eq!(actual, expected);
                 assert!(obligations.is_empty());
             }
@@ -6496,7 +6499,7 @@ fn click_integer_unary_negation_keeps_subtraction_semantics() {
             )),
         ];
         let evaluate = |expression: &SpecExpression| {
-            crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
+            crate::kernel::evaluate_checked_resource_value(
                 &state,
                 expression,
                 Some(&state),
@@ -6569,14 +6572,14 @@ fn common_float_arithmetic_round_trips_existing_operators() {
                 BTreeMap::new(),
             )
             .unwrap();
-            let (value, _) =
-                crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-                    &state,
-                    &spec,
-                    Some(&state),
-                    &PureFactContext::new(),
-                )
-                .unwrap();
+            let (value, _) = crate::kernel::evaluate_checked_resource_value(
+                &state,
+                &spec,
+                Some(&state),
+                &PureFactContext::new(),
+            )
+            .unwrap();
+            let value = value.into_native();
             assert_eq!(value, format.value(source), "{text}");
         }
     }
@@ -6703,13 +6706,12 @@ fn numeric_float_cast_spellings_match_native_conversions_and_round_trip() {
                 pointee_constant: false,
                 explicit_qualification: false,
             };
-            let expected =
-                crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-                    &state,
-                    &SpecExpression::ProgramExpression(native),
-                    Some(&state),
-                    &PureFactContext::new(),
-                );
+            let expected = crate::kernel::evaluate_checked_resource_value(
+                &state,
+                &SpecExpression::ProgramExpression(native),
+                Some(&state),
+                &PureFactContext::new(),
+            );
             let mut text = format!("x as {target_name}");
             for _ in 0..2 {
                 let parsed = parser::parse(&format!(
@@ -6733,13 +6735,12 @@ fn numeric_float_cast_spellings_match_native_conversions_and_round_trip() {
                     BTreeMap::new(),
                 )
                 .unwrap();
-                let actual =
-                    crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-                        &state,
-                        &spec,
-                        Some(&state),
-                        &PureFactContext::new(),
-                    );
+                let actual = crate::kernel::evaluate_checked_resource_value(
+                    &state,
+                    &spec,
+                    Some(&state),
+                    &PureFactContext::new(),
+                );
                 match (&actual, &expected) {
                     (Ok(actual), Ok(expected)) => {
                         assert_eq!(actual, expected, "{source_name}: {text}")
@@ -6785,14 +6786,14 @@ fn numeric_float_casts_read_historical_and_current_operands() {
         BTreeMap::new(),
     )
     .unwrap();
-    let (value, obligations) =
-        crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-            &state,
-            &spec,
-            Some(&state),
-            &PureFactContext::new(),
-        )
-        .unwrap();
+    let (value, obligations) = crate::kernel::evaluate_checked_resource_value(
+        &state,
+        &spec,
+        Some(&state),
+        &PureFactContext::new(),
+    )
+    .unwrap();
+    let value = value.into_native();
     assert_eq!(
         value,
         ProgramValue::Float64(OldMachineTerm::uint64_constant(0x4010000000000000))
@@ -6893,14 +6894,14 @@ fn common_float_conversions_round_trip_existing_casts() {
                     BTreeMap::new(),
                 )
                 .unwrap();
-                let (value, _) =
-                crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
+                let (value, _) = crate::kernel::evaluate_checked_resource_value(
                     &state,
                     &spec,
                     Some(&state),
                     &PureFactContext::new(),
                 )
                 .unwrap();
+                let value = value.into_native();
                 assert_eq!(value, expected, "{text}");
             }
         }
@@ -6974,14 +6975,14 @@ fn common_float_to_integer_conversions_round_trip_with_definedness() {
                     BTreeMap::new(),
                 )
                 .unwrap();
-                let (value, obligations) =
-                crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
+                let (value, obligations) = crate::kernel::evaluate_checked_resource_value(
                     &state,
                     &spec,
                     Some(&state),
                     &PureFactContext::new(),
                 )
                 .unwrap();
+                let value = value.into_native();
                 assert_eq!(value, expected, "{text}");
                 assert!(
                     !obligations.is_empty(),
@@ -7062,14 +7063,14 @@ fn common_float_predicates_round_trip_existing_spelling() {
                 BTreeMap::new(),
             )
             .unwrap();
-            let (value, obligations) =
-                crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-                    &state,
-                    &spec,
-                    Some(&state),
-                    &PureFactContext::new(),
-                )
-                .unwrap();
+            let (value, obligations) = crate::kernel::evaluate_checked_resource_value(
+                &state,
+                &spec,
+                Some(&state),
+                &PureFactContext::new(),
+            )
+            .unwrap();
+            let value = value.into_native();
             assert_eq!(
                 value,
                 ProgramValue::of_stored_bool(condition.into()),
@@ -7130,14 +7131,14 @@ fn common_float_calls_round_trip_existing_function_syntax() {
             BTreeMap::new(),
         )
         .unwrap();
-        let (value, obligations) =
-            crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-                &state,
-                &spec,
-                Some(&state),
-                &PureFactContext::new(),
-            )
-            .unwrap();
+        let (value, obligations) = crate::kernel::evaluate_checked_resource_value(
+            &state,
+            &spec,
+            Some(&state),
+            &PureFactContext::new(),
+        )
+        .unwrap();
+        let value = value.into_native();
         assert_eq!(value, format.value(source), "{text}");
         assert!(obligations.is_empty());
     }
@@ -7204,14 +7205,14 @@ fn mixed_float_boolean_calls_round_trip_existing_surface_syntax() {
         BTreeMap::new(),
     )
     .unwrap();
-    let (value, obligations) =
-        crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-            &state,
-            &spec,
-            Some(&state),
-            &PureFactContext::new(),
-        )
-        .unwrap();
+    let (value, obligations) = crate::kernel::evaluate_checked_resource_value(
+        &state,
+        &spec,
+        Some(&state),
+        &PureFactContext::new(),
+    )
+    .unwrap();
+    let value = value.into_native();
     assert_eq!(value, ProgramValue::Float64(source), "{text}");
     assert!(obligations.is_empty());
 }

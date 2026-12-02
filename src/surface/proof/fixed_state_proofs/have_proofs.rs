@@ -1073,6 +1073,7 @@ pub(in crate::surface) fn evaluate_program_expression_through_kernel(
         false,
         None,
     )
+    .map(crate::kernel::ExecutionValue::into_native)
     .map_err(expression_evaluation_error_message)
 }
 
@@ -1084,7 +1085,7 @@ pub(in crate::surface) fn evaluate_resource_fragment_through_kernel(
     contract_environment: ContractEnvironment<'_>,
     state: &ExecutionState,
     result: Option<FixedStateResult<'_>>,
-) -> Result<ProgramValue, String> {
+) -> Result<crate::kernel::ExecutionValue, String> {
     evaluate_program_expression_with_binding_policy(
         expression,
         assumptions,
@@ -1104,7 +1105,7 @@ pub(in crate::surface) fn evaluate_resource_argument_through_kernel(
     contract_environment: ContractEnvironment<'_>,
     state: &ExecutionState,
     result: Option<FixedStateResult<'_>>,
-) -> Result<ProgramValue, ClickError> {
+) -> Result<crate::kernel::ExecutionValue, ClickError> {
     // Most resource fragments already carry their resolved C spelling.
     // Retain the source expression only where its `program::result` distinction
     // matters, and keep the typed null supplied by parameter lowering.
@@ -1139,7 +1140,7 @@ fn evaluate_program_expression_with_binding_policy(
     result: Option<FixedStateResult<'_>>,
     logical_arguments: bool,
     original: Option<&SyntaxTerm>,
-) -> Result<ProgramValue, ClickError> {
+) -> Result<crate::kernel::ExecutionValue, ClickError> {
     let fragment = SyntaxTerm::ProgramExpression(expression.clone());
     let elaborated = original.unwrap_or(&fragment);
     // Bind only the names the fragment reads: a contract evaluates one
@@ -1174,14 +1175,13 @@ fn evaluate_program_expression_with_binding_policy(
         BTreeMap::new(),
     )
     .map_err(ClickError::new)?;
-    let (value, obligations) =
-        crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-            &states.lowering_state,
-            &spec,
-            Some(&states.entry_state),
-            assumptions,
-        )
-        .map_err(ClickError::new)?;
+    let (value, obligations) = crate::kernel::evaluate_checked_resource_value(
+        &states.lowering_state,
+        &spec,
+        Some(&states.entry_state),
+        assumptions,
+    )
+    .map_err(ClickError::new)?;
     refuse_unproved_conversion_bounds(
         &obligations,
         assumptions,

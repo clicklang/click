@@ -3872,12 +3872,12 @@ fn evaluate_speprogram_expression_path(
     Ok(paths.into_iter().next().expect("one evaluation path"))
 }
 
-pub(crate) fn program_evaluate_speresource_expression_with_checked_obligations(
+pub(crate) fn evaluate_checked_resource_value(
     state: &ExecutionState,
     expression: &SpecExpression,
     entry_state: Option<&ExecutionState>,
     assumptions: &PureFactContext,
-) -> Result<(ProgramValue, Vec<ProofObligation>), String> {
+) -> Result<(crate::kernel::ExecutionValue, Vec<ProofObligation>), String> {
     let lowering_assumptions = assumptions
         .clone()
         .allow_symbolic_contract_loads()
@@ -3892,10 +3892,11 @@ pub(crate) fn program_evaluate_speresource_expression_with_checked_obligations(
         &mut budget,
     )
     .map_err(|limit| describe_spec_lowering_limit("evaluation", limit))?;
-    let [path] = paths.as_slice() else {
+    if paths.len() != 1 {
         return Err(no_single_path_message("evaluation", &paths, &budget));
-    };
-    Ok((path.value.clone().into_native(), path.obligations.clone()))
+    }
+    let path = paths.into_iter().next().expect("one checked resource path");
+    Ok((path.value, path.obligations))
 }
 
 /// Freeze protocols before evaluating an independent contract's assumed guard
@@ -9142,6 +9143,11 @@ mod retained_lowering_result_tests {
             );
             assert_eq!(retained.facts, native.facts);
             assert_eq!(retained.obligations, native.obligations);
+            let (resource_value, obligations) =
+                evaluate_checked_resource_value(&state, expression, None, &assumptions).unwrap();
+            assert_eq!(resource_value.shared(), Some(&retained.value));
+            assert_eq!(obligations, native.obligations);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
             if index == 1 {
                 assert!(
                     !retained.obligations.is_empty(),

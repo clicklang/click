@@ -2688,6 +2688,7 @@ fn evaluate_resource_argument_with_state(
         state,
         result,
     )
+    .map(crate::kernel::ExecutionValue::into_native)
 }
 
 fn lower_resource_clause_facts_with_values(
@@ -3098,7 +3099,7 @@ fn lower_resource_segment_with_values(
             super::super::diagnostics::describe_contract_segment(segment)
         ))
     })?;
-    let ProgramValue::Pointer(base) = base else {
+    let Some(base) = base.pointer().cloned() else {
         return Err(ClickError::new(format!(
             "could not lower `{resource_name}` resource: segment base did not evaluate to a pointer"
         )));
@@ -3125,10 +3126,7 @@ fn lower_resource_segment_with_values(
     // refused here by name; the kernel decides the rest when it checks
     // the step.
     let refuse_past_bounds = |range: MemoryRange| {
-        let (start, end) = match range.wide_bounds() {
-            Some(bounds) => bounds,
-            None => (range.start(), range.end()),
-        };
+        let (start, end) = range.retained_bounds();
         if start.as_const().is_none() || end.as_const().is_none() {
             return Ok(range);
         }
@@ -3166,17 +3164,25 @@ fn lower_resource_segment_with_values(
     if let Some(ProgramType::Parameter(parameter)) = base_value.program_type().pointee_type()
         && parameter.has_abstract_size()
     {
-        let index = |value: &ProgramValue| match value.numeric_value() {
-            ProgramValue::Int32(term) | ProgramValue::Int64(term) => term.as_const(),
-            ProgramValue::UInt64(term) => term
-                .uint64_as_const()
-                .and_then(|value| u32::try_from(value).ok())
-                .or_else(|| term.as_const()),
-            _ => None,
+        let index = |value: &crate::kernel::ExecutionValue| {
+            let (format, word) = value.written_machine()?;
+            match format {
+                crate::kernel::MachineIntegerType::Int32
+                | crate::kernel::MachineIntegerType::Int64 => {
+                    word.written_input_view().written_word32()
+                }
+                crate::kernel::MachineIntegerType::UInt64 => {
+                    let word = word.written_input_view();
+                    word.uint64_constant()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .or_else(|| word.written_word32())
+                }
+                _ => None,
+            }
         };
-        // One value, `[0, 1)`, or its bytes, `[0, sizeof(T))`.
         let whole_object = index(&end_value) == Some(1)
-            || matches!(end_value.numeric_value(), ProgramValue::UInt64(term) if *term == parameter.size_term());
+            || matches!(end_value.written_machine(), Some((crate::kernel::MachineIntegerType::UInt64, word))
+                if crate::kernel::TypeParameterName::of_size_operand(word) == Some(parameter));
         if index(&start_value) != Some(0) || !whole_object {
             return Err(ClickError::new(format!(
                 "could not lower `{resource_name}` resource: a range of more than one value of the abstract type `{}` is not supported; own each value as `*p`",
@@ -3188,6 +3194,30 @@ fn lower_resource_segment_with_values(
             ProgramType::Parameter(parameter),
         ));
     }
+    if let Some(range) = MemoryRange::from_retained_bounds(
+        &base_value,
+        start_value.clone(),
+        end_value.clone(),
+        element_width,
+    ) {
+        if range.kind() == crate::kernel::RangeIndexKind::Int32 {
+            let (start, end) = range.retained_bounds();
+            if let Some(crate::kernel::WrittenMachineLeaf::Literal(
+                crate::kernel::MachineIntegerType::Int32,
+                start,
+            )) = start.operand_view().written_leaf()
+                && let Some(end) = end.as_const()
+                && end < start as u32
+            {
+                return Err(ClickError::new(format!(
+                    "`{resource_name}` segment has an end before its start: {start}..{end}"
+                )));
+            }
+        }
+        return refuse_past_bounds(range);
+    }
+    let start_value = start_value.into_native();
+    let end_value = end_value.into_native();
     // The same rule as the kernel's resource and proposition lowering.
     if let Some((start, end)) = crate::kernel::wide_range_bounds(&start_value, &end_value) {
         return refuse_past_bounds(MemoryRange::from_pointer_value_wide(
