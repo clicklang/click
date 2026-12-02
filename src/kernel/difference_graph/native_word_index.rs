@@ -80,3 +80,29 @@ fn typed_and_written_variables_share_one_lookup_in_each_branch() {
         assert_eq!(sibling.get(second, &word), Some(&7));
     }
 }
+
+#[cfg(test)]
+#[test]
+fn a_fingerprint_match_still_checks_the_written_operand() {
+    use crate::kernel::{MachineBinaryOp, MachineIntegerType, Variable};
+    let word = |operation| OldMachineTerm::Binary {
+        op: operation,
+        format: MachineIntegerType::Int32,
+        left: Box::new(OldMachineTerm::Variable(Variable(9167))),
+        right: Box::new(OldMachineTerm::constant(3)),
+    };
+    let sum = word(MachineBinaryOp::Add);
+    let product = word(MachineBinaryOp::Multiply);
+    let mut index = NativeWordIndex::default();
+    index.buckets.insert(
+        ((), fingerprint(&sum)),
+        vec![(ScalarLookupKey::from_native(&product), 13)],
+    );
+    assert_eq!(index.get((), &sum), None);
+    index.insert((), &sum, 17);
+    assert_eq!(index.get((), &sum), Some(&17));
+    assert_eq!(
+        index.buckets.get(&((), fingerprint(&sum))).unwrap().len(),
+        2
+    );
+}
