@@ -1411,6 +1411,29 @@ impl StoredProgramPayload {
             return Self::Value(native.into());
         };
         let carrier = MachineIntegerType::from_program_type(program_type).expect("machine carrier");
+        if let OldMachineTerm::Binary {
+            op,
+            format,
+            left,
+            right,
+        } = &word
+        {
+            let leaf = |operand: &OldMachineTerm| match operand {
+                OldMachineTerm::Constant {
+                    format: literal_format,
+                    bits,
+                } => Some(
+                    KernelTerm::written_machine_literal(*literal_format, *bits)
+                        .with_machine_observation_type(*format),
+                ),
+                operand => KernelTerm::from_written_machine_leaf(*format, operand),
+            };
+            if let [Some(left), Some(right)] = [left, right].map(|operand| leaf(operand)) {
+                let root =
+                    KernelTerm::machine_binary_shared_as(carrier, *format, *op, [left, right]);
+                return Self::Value(root.into());
+            }
+        }
         let written = match word {
             OldMachineTerm::RetainedLiteral(leaf) | OldMachineTerm::SharedLeaf(leaf) => {
                 return Self::Value(leaf.root().with_machine_observation_type(carrier).into());

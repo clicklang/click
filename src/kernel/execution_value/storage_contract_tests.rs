@@ -83,6 +83,39 @@ fn stored_integer_conversion_keeps_its_operand_destination_and_outer_carrier() {
     assert_ne!(signed.storage_key(), unsigned.storage_key());
 }
 
+#[test]
+fn stored_binary_values_keep_the_operation_format_and_the_written_bits_of_each_leaf() {
+    let _session = VerificationSession::enter();
+    let literal = OldMachineTerm::Constant {
+        format: MachineIntegerType::UInt8,
+        bits: 0x101,
+    };
+    let variable = OldMachineTerm::Variable(Variable(997551));
+    for [left, right] in [[literal.clone(), variable.clone()], [variable, literal]] {
+        let word = OldMachineTerm::Binary {
+            op: crate::kernel::MachineBinaryOp::Subtract,
+            format: MachineIntegerType::Int32,
+            left: Box::new(left),
+            right: Box::new(right),
+        };
+        let original = ProgramValue::UInt32(word);
+        let stored = RetainedProgramValue::from(original.clone());
+        let root = stored.root().expect("stored binary");
+        assert!(matches!(
+            root.node(),
+            KernelTermNode::MachineBinary {
+                format: MachineIntegerType::Int32,
+                ..
+            }
+        ));
+        assert_eq!(root.ty(), &KernelType::Program(ProgramType::UInt32));
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(stored.storage_key(), &ProgramStorageKey::native(&original));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(stored.old_form(), &original);
+    }
+}
+
 fn memory_matrix(values: &[ProgramValue]) {
     let native: Vec<_> = values
         .iter()
