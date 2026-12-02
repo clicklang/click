@@ -2368,8 +2368,7 @@ pub(crate) fn program_expression_has_bool_type(
 pub fn composite_resource_witness_values(
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
-    memory: &SymbolicMemory,
-    resources: &ResourceContext,
+    source: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Option<Vec<ProgramValue>> {
     let Resource::Composite { name, arguments } = composite.resource() else {
@@ -2381,7 +2380,9 @@ pub fn composite_resource_witness_values(
     if definition.parameters().len() != arguments.len() {
         return None;
     }
-    let mut state = ExecutionState::new().with_memory(memory.clone());
+    // The witnesses are read at `source`'s point, as the unfold that binds
+    // them reads them, so the two name the same reads.
+    let mut state = ExecutionState::new().with_memory_of(source);
     for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
         let argument = argument.as_program_value()?;
         state.locals.set_typed(
@@ -2398,7 +2399,7 @@ pub fn composite_resource_witness_values(
         definition,
         &(arguments).native_values(),
         &mut state,
-        resources,
+        source.resources(),
         &assumptions,
     )
 }

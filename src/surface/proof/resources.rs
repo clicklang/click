@@ -620,8 +620,7 @@ fn name_folded_composite_resource_cells(
         let substitutions = resource_value_substitutions_with_witnesses(
             definition,
             &(resource_arguments).native_values(),
-            state.memory(),
-            state.resources(),
+            state,
             assumptions,
             resource_environment,
             spec_definitions,
@@ -1160,8 +1159,7 @@ pub(super) fn project_initial_composite_resource_cores(
         let substitutions = resource_value_substitutions_with_witnesses(
             definition,
             &resource_arguments.native_values(),
-            state.memory(),
-            state.resources(),
+            &state,
             &assumptions,
             resource_environment,
             spec_definitions,
@@ -2417,8 +2415,7 @@ fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
     let substitutions = resource_value_substitutions_with_witnesses(
         definition,
         resource_arguments,
-        state.memory(),
-        state.resources(),
+        &state,
         available_pure_facts.assumptions(),
         resource_environment,
         spec_definitions,
@@ -2928,13 +2925,12 @@ fn resource_value_substitutions(
 }
 
 /// Value substitutions for a held composite resource fact, with its
-/// existential witnesses bound to the values the kernel binds them to under
-/// `memory` and `assumptions`.
+/// existential witnesses bound to the values the kernel binds them to at
+/// `state` under `assumptions`.
 fn resource_value_substitutions_with_witnesses(
     definition: &ResourceDefinition,
     arguments: &[AlgebraicValue],
-    memory: &SymbolicMemory,
-    resources: &ResourceContext,
+    state: &ExecutionState,
     assumptions: &PureFactContext,
     resource_environment: &ResourceEnvironment,
     spec_definitions: SpecDefinitions<'_>,
@@ -2962,19 +2958,14 @@ fn resource_value_substitutions_with_witnesses(
         name: definition.name().to_string(),
         arguments: arguments.to_vec().into(),
     });
-    let values = crate::kernel::composite_resource_witness_values(
-        &fact,
-        definitions,
-        memory,
-        resources,
-        assumptions,
-    )
-    .ok_or_else(|| {
-        format!(
-            "could not bind the witnesses of resource `{}`",
-            definition.name()
-        )
-    })?;
+    let values =
+        crate::kernel::composite_resource_witness_values(&fact, definitions, state, assumptions)
+            .ok_or_else(|| {
+                format!(
+                    "could not bind the witnesses of resource `{}`",
+                    definition.name()
+                )
+            })?;
     for (witness, value) in body.witnesses().iter().zip(values) {
         substitutions.insert(
             witness.name().to_string(),
@@ -5290,19 +5281,14 @@ fn extend_substitutions_with_witnesses(
         )?;
         &owned_definitions
     };
-    let values = crate::kernel::composite_resource_witness_values(
-        &fact,
-        definitions,
-        state.memory(),
-        state.resources(),
-        assumptions,
-    )
-    .ok_or_else(|| {
-        ClickError::new(format!(
-            "could not bind the witnesses of resource `{}`",
-            definition.name()
-        ))
-    })?;
+    let values =
+        crate::kernel::composite_resource_witness_values(&fact, definitions, state, assumptions)
+            .ok_or_else(|| {
+                ClickError::new(format!(
+                    "could not bind the witnesses of resource `{}`",
+                    definition.name()
+                ))
+            })?;
     for (witness, value) in body.witnesses().iter().zip(values) {
         substitutions.insert(
             witness.name().to_string(),

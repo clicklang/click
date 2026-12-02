@@ -46,10 +46,6 @@ const QUARANTINED: &[(&str, &str)] = &[
         "point-named reads: proof needs an explicit step the memory walk supplied",
     ),
     (
-        "c_decreases_resource_witness_child.md",
-        "point-named reads: proof needs an explicit step the memory walk supplied",
-    ),
-    (
         "loop_break_exit_contract_call_joins_another_call.md",
         "point-named reads: break exits through a contract call no longer join",
     ),
