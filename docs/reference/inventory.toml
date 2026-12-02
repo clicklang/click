@@ -1294,6 +1294,10 @@ id = "tactic.branch"
 path = "reference/tactics/index.md#execution"
 
 [[item]]
+id = "tactic.finish"
+path = "reference/tactics/index.md#source-branches"
+
+[[item]]
 id = "tactic.loop"
 path = "reference/tactics/index.md#execution"
 

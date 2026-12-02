@@ -764,7 +764,7 @@ direct C branch arm once it reaches the branch's shared continuation. The
 remaining proof in that arm can step through the shared code using the arm's
 facts and prove the function's postconditions. Only an arm that rejoins
 owes the branch's `ensuring` facts. Put any common proof after the branch
-only if an arm reaches that continuation.
+only if an arm reaches that continuation (see `mdtests/branch_arm_finish.md`).
 
 A comparison with `at(mark, ...)` freezes only that marked expression; the
 current side is checked in both arms and the joined state.
