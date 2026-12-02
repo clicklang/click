@@ -417,6 +417,7 @@ fn merge_path_aligned_certificates_with_match_policy(
                 scrutinee: header.scrutinee.clone(),
                 ensuring: header.ensuring.clone(),
                 arms,
+                continuation: None,
             });
         } else {
             let (mut then_paths, mut else_paths) = (Vec::new(), Vec::new());

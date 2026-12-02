@@ -7618,6 +7618,7 @@ impl ProofMatch {
         ProofStep::Match {
             scrutinee: self.scrutinee.clone(),
             ensuring,
+            continuation: None,
             arms: self
                 .arms
                 .iter()
