@@ -3184,7 +3184,7 @@ thread_local! {
         std::collections::HashMap<(Load, LoadKind), (ScalarReadComparisonIdentity, bool)>,
     > = Default::default();
     static TERM_CACHE: std::cell::RefCell<
-        std::collections::HashMap<OldMachineTerm, OldMachineTerm>,
+        std::collections::HashMap<crate::kernel::memory_history::CanonicalWordKey, OldMachineTerm>,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
     #[cfg(test)]
     static LOAD_SUBSTITUTION_TERM_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -4746,8 +4746,10 @@ pub(crate) const LOAD_VARIABLE_RANGE: std::ops::Range<u64> =
 ///
 /// [`canonicalize_atomic_loads`]: crate::kernel::memory_history::canonicalize_atomic_loads
 pub(crate) fn canonical_term(term: &OldMachineTerm) -> OldMachineTerm {
-    let cacheable = crate::kernel::memory_history::term_is_shallow_structural_cache_key(term);
-    if cacheable && let Some(hit) = TERM_CACHE.with(|cache| cache.borrow().get(term).cloned()) {
+    let key = crate::kernel::memory_history::canonical_word_key(term);
+    if let Some(key) = &key
+        && let Some(hit) = TERM_CACHE.with(|cache| cache.borrow().get(key).cloned())
+    {
         return hit;
     }
     let structural = crate::kernel::memory_history::canonicalize_atomic_loads(term);
@@ -4759,13 +4761,13 @@ pub(crate) fn canonical_term(term: &OldMachineTerm) -> OldMachineTerm {
         canonical_scalar_read(term);
     }
     let result = select_scalar_reads(&structural);
-    if cacheable {
+    if let Some(key) = key {
         TERM_CACHE.with(|cache| {
             let mut cache = cache.borrow_mut();
             if cache.len() >= 100_000 {
                 cache.clear();
             }
-            cache.insert(term.clone(), result.clone());
+            cache.insert(key, result.clone());
         });
     }
     result

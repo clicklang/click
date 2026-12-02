@@ -487,6 +487,11 @@ impl SharedAddress {
         unsafe { &*(self as *const SharedAddress as *const Address) }
     }
 
+    /// An identity for producer-sensitive caches that retain this handle.
+    pub(in crate::kernel) fn written_handle_id(&self) -> usize {
+        Arc::as_ptr(&self.0) as usize
+    }
+
     /// Whether both are one handle.
     pub(crate) fn same_handle(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
