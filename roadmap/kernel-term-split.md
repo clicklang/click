@@ -1345,7 +1345,7 @@ arguments retain their recorded point when the specification selects the
 array block. The floating read regressions cover both widths, selected
 points sharing a memory, load kind and cold native output.
 [Proof outcomes](https://github.com/clicklang/click/pull/5047),
-[combined floating-read checks](https://github.com/clicklang/click/pull/5039#issuecomment-7337373198)
+[combined floating-read checks](https://github.com/clicklang/click/pull/5039#issuecomment-7338310444)
 
 A recorded population count takes its value from the evaluation at the named
 state after checking the path's obligations. A function-pointer load trace takes
@@ -1353,6 +1353,12 @@ the produced local from the accepted step and retains the address evaluated in
 its entry state. Specification subobjects retain a selected pointer read while
 replacing the bounds. Wide pointer arithmetic reports its thin-pointer
 requirement before reading the slice count.
+[Recorded specification inputs](https://github.com/clicklang/click/pull/5082)
+
+Surface raising uses the declaration chosen for an equal read in its
+branch. Scaled pointer diagnostics retain the written casts in the index and
+the signedness of a wide displacement.
+[Selected indices and declarations](https://github.com/clicklang/click/pull/5077)
 
 Accepted index arithmetic in `evaluate_spec_pointer_offset_paths_in` still
 passes the index to `eval::pointer_index_term`, which promotes it into a
@@ -1389,8 +1395,9 @@ Its remaining arithmetic compatibility call is in the child visit in
 `field.old_form()` to `normalize_bitvector` for the native operator rules.
 
 The graph and comparison interfaces still constrain three callers.
-Different floating outcomes in `retained_values_equal_for_memory_resolution`
-reach `bitvector_terms_proven_equal_for_memory_resolution`, whose memo key
+Floating outcomes with different widths are refused before native output.
+Different outcomes at the same floating width in
+`retained_values_equal_for_memory_resolution` reach `bitvector_terms_proven_equal_for_memory_resolution`, whose memo key
 takes two native words. `materialized_load_is_unchanged` reaches
 `checked_atomic_load_equality` with two written read leaves. The checked
 sequence predicates in `sequence_member_comparisons` and
@@ -1408,6 +1415,16 @@ census at `88b15397d5` reported 13,636 failures in 172,866 checks and 54
 unexpected proof-container outcomes. Its `unraised` count fell from 5,048 to
 5,029 compared with the reference run. The counts for differences, polarity
 and failed lowering stayed the same.
+
+On upstream revisions `1ad3ea992a` and `7c6b09027c`, the regular audit of
+[`proof_match_payload_identity_rejects_overwrite.md`](../mdtests/proof_match_payload_identity_rejects_overwrite.md)
+reported seven differences in 746 lowerings. They first appeared during the
+post-store proof of `(other->tag & 1) == 1`. Its separate raise/lower census
+reported two unraised facts and ten differing goals in 32 checks. The ten
+goals arose during smart rewrites. A stored 64-bit word equality over two
+bitwise expressions raised to a comparison whose lowering compared their
+Integer observations. The original post-store claim still received its
+expected refusal.
 
 ## Validation for closure
 
