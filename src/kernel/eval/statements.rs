@@ -2951,7 +2951,7 @@ fn execute_program_realloc_result_paths(
                     .heap
                     .zeroed_prefix_allocations
                     .get(&old_pointer)
-                    .map(|prefix| AllocationSize::int32(prefix.clone()))
+                    .map(|&prefix| AllocationSize::int32(prefix))
             };
             let zeroed_prefix = match zeroed_source {
                 None => None,
@@ -2966,7 +2966,7 @@ fn execute_program_realloc_result_paths(
                         ));
                         continue;
                     };
-                    Some(OldMachineTerm::constant(prefix))
+                    Some(prefix)
                 }
             };
 
@@ -3056,6 +3056,7 @@ fn execute_program_realloc_result_paths(
                 .memory()
                 .clone()
                 .cells
+                .logical()
                 .iter()
                 .filter(|(pointer, _)| pointer.base == old_pointer.base)
                 .map(|(pointer, value)| (pointer.offset.clone(), value.clone()))

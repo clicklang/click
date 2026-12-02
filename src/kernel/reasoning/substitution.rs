@@ -7777,7 +7777,7 @@ fn substitute_bitvector_variable_in_memory_contents<'r>(
                 .heap
                 .zeroed_prefix_allocations
                 .iter()
-                .map(|(base, prefix)| (substitution.pointer(base), substitution.bitvector(prefix)))
+                .map(|(base, &prefix)| (substitution.pointer(base), prefix))
                 .collect(),
             zeroed_pending_allocations: memory
                 .heap
@@ -7795,10 +7795,7 @@ fn substitute_bitvector_variable_in_memory_contents<'r>(
                         PendingReallocation {
                             old_pointer: substitution.pointer(&pending.old_pointer),
                             old_bytes: substitution.allocation_size(&pending.old_bytes),
-                            zeroed_prefix: pending
-                                .zeroed_prefix
-                                .as_ref()
-                                .map(|prefix| substitution.bitvector(prefix)),
+                            zeroed_prefix: pending.zeroed_prefix,
                             retirement_separation: pending.retirement_separation.as_ref().map(
                                 |goal| {
                                     std::sync::Arc::new(
@@ -7821,7 +7818,7 @@ fn substitute_bitvector_variable_in_memory_contents<'r>(
                                             from,
                                             substitution.operand(),
                                         ),
-                                        substitution.program_value(value),
+                                        substitution.stored_program_value(value.value()).into(),
                                     )
                                 })
                                 .collect(),
@@ -8440,7 +8437,7 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                 .map(|(base, prefix)| {
                     (
                         substitute_pointer_variable_in_pointer(base, from, to),
-                        prefix.clone(),
+                        *prefix,
                     )
                 })
                 .collect(),
@@ -8464,7 +8461,7 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                                 to,
                             ),
                             old_bytes: pending.old_bytes.clone(),
-                            zeroed_prefix: pending.zeroed_prefix.clone(),
+                            zeroed_prefix: pending.zeroed_prefix,
                             retirement_separation: pending.retirement_separation.as_ref().map(
                                 |goal| {
                                     std::sync::Arc::new(substitute_pointer_variable_in_proposition(
@@ -8479,8 +8476,12 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                                 .map(|(offset, value)| {
                                     (
                                         offset.clone(),
-                                        substitute_pointer_variable_in_program_value(
-                                            value, from, to,
+                                        value.with_native_value(
+                                            substitute_pointer_variable_in_program_value(
+                                                value.native(),
+                                                from,
+                                                to,
+                                            ),
                                         ),
                                     )
                                 })

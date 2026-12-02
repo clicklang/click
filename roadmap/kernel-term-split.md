@@ -1238,6 +1238,10 @@ Local-name indexing and execution-variable reservation read the selected type,
 fingerprint and literal directly. Native and typed observations share the local
 key while explicit output keeps the original word.
 
+A pending reallocation keeps each selected copied cell in retained memory
+storage. Concrete zeroed prefixes use byte counts. Resolving a successful
+resize writes the selected cells, and a failed resize preserves the old block.
+
 Step 21 remains open for the remaining compound word slots, observation inputs
 and machine-keyed maps.
 

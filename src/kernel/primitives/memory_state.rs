@@ -4483,8 +4483,7 @@ impl SymbolicMemory {
             let Some(end) = offset.checked_add(byte_width) else {
                 return false;
             };
-            heap_allocation_may_contain_pointer(base, pointer, assumptions)
-                && prefix.as_const().is_some_and(|prefix| end > prefix)
+            heap_allocation_may_contain_pointer(base, pointer, assumptions) && end > *prefix
         })
     }
 
@@ -4625,8 +4624,7 @@ impl SymbolicMemory {
             let Some(end) = offset.checked_add(byte_width) else {
                 return false;
             };
-            heap_allocation_may_contain_pointer(base, pointer, assumptions)
-                && prefix.as_const().is_some_and(|prefix| end <= prefix)
+            heap_allocation_may_contain_pointer(base, pointer, assumptions) && end <= *prefix
         })
     }
 
@@ -4860,6 +4858,10 @@ impl SymbolicMemory {
             ProgramValue::pointer(pending.old_pointer.clone()),
             pending.old_bytes.token_value(),
         ];
+        self.retains_written_cells |= pending
+            .copied_cells
+            .iter()
+            .any(|(_, cell)| cell.keeps_written_machine_producer());
         std::sync::Arc::make_mut(&mut self.heap)
             .pending_reallocations
             .insert(base, pending);
@@ -5073,22 +5075,18 @@ impl SymbolicMemory {
             self.resolve_pending_heap_allocation(base, false)?
         };
         if succeeds {
-            if let Some(zeroed_prefix) = &pending.zeroed_prefix {
+            if let Some(zeroed_prefix) = pending.zeroed_prefix {
                 std::sync::Arc::make_mut(&mut memory.heap)
                     .uninitialized_allocations
                     .remove(&resolved_base);
-                if zeroed_prefix
-                    .as_const()
-                    .zip(bytes.bytes().as_const())
-                    .is_some_and(|(prefix, bytes)| prefix == bytes)
-                {
+                if bytes.bytes().as_const() == Some(zeroed_prefix) {
                     std::sync::Arc::make_mut(&mut memory.heap)
                         .zeroed_allocations
                         .insert(resolved_base.clone());
                 } else {
                     std::sync::Arc::make_mut(&mut memory.heap)
                         .zeroed_prefix_allocations
-                        .insert(resolved_base.clone(), zeroed_prefix.clone());
+                        .insert(resolved_base.clone(), zeroed_prefix);
                 }
             }
             memory.record_diagnostic_transform(
@@ -5097,7 +5095,14 @@ impl SymbolicMemory {
                 vec![ProgramValue::pointer(resolved_base.clone())],
             );
             for (offset, value) in &pending.copied_cells {
-                memory = memory.store(resolved_base.with_offset(offset.clone()), value.clone());
+                memory = memory.store_with_effective_type(
+                    resolved_base.with_offset(offset.clone()),
+                    value.clone().with_observed(false),
+                    &PureFactContext::new(),
+                    None,
+                    false,
+                    None,
+                );
             }
             // Bytes the old block had initialized keep that, in the new
             // block, where no cached cell carried their value across.
@@ -5511,20 +5516,13 @@ impl SymbolicMemory {
                             .heap
                             .live_allocations
                             .get(base)
-                            .map(AllocationSize::bytes)
+                            .and_then(|size| size.bytes().as_const())
                     } else {
-                        memory.heap.zeroed_prefix_allocations.get(base)
+                        memory.heap.zeroed_prefix_allocations.get(base).copied()
                     }
                 })
                 .collect::<Option<Vec<_>>>();
             let Some(prefixes) = prefixes else {
-                continue;
-            };
-            let Some(prefixes) = prefixes
-                .into_iter()
-                .map(OldMachineTerm::as_const)
-                .collect::<Option<Vec<_>>>()
-            else {
                 continue;
             };
             if sibling_memories
@@ -5534,9 +5532,7 @@ impl SymbolicMemory {
                 zeroed_allocations.remove(base);
                 zeroed_prefix_allocations.insert(
                     base.clone(),
-                    OldMachineTerm::constant(
-                        prefixes.into_iter().min().expect("nonempty interface arms"),
-                    ),
+                    prefixes.into_iter().min().expect("nonempty interface arms"),
                 );
             }
         }
