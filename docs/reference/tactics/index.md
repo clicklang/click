@@ -3026,8 +3026,8 @@ also close their claims separately
 
 **Failure, checking, and tools:**
 
-A direct function-proof arm can use `finish()` before function exit to
-prove the function's own claims and leave the join. In a proposition proof,
+A direct function-proof arm can use `finish()` to prove the function's
+own claims and leave the join, including after C execution returns. In a proposition proof,
 `finish()` makes the arm prove the enclosing proposition. An explicit
 interface still applies to the arms that rejoin. Expansion retains the
 routing, and profiling reports smart descendants.
@@ -3059,7 +3059,9 @@ can prove facts over the shared returned state, as with `if ... ensuring`.
 In a function proof, bare `cases` also rejoins when its arms reach the same
 live program point. A returning arm can leave the join while its siblings
 establish an interface and continue. After return, proof-only arms can rejoin over the shared
-returned state (`mdtests/cases_after_execution_rejoins.md`). In `maintain`,
+returned state (`mdtests/cases_after_execution_rejoins.md`). A finishing
+arm can leave this join to prove the function's own claims. See
+`mdtests/a_finishing_arm_skips_the_return_state_join.md`. In `maintain`,
 a bare `cases` can rejoin arms that take ordinary steps to the same program
 point. A direct finishing arm can prove the iteration separately.
 

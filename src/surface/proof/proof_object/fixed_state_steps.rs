@@ -62,6 +62,14 @@ fn outcome_case_region_in_scope<'a>(
     nodes: &mut Vec<OutcomeNode<'a>>,
     scope: Option<usize>,
 ) -> Option<usize> {
+    if tactics
+        .iter()
+        .any(|entry| matches!(entry.tactic, PostExecutionTactic::Leaf(ProofTactic::Finish)))
+    {
+        // A finishing arm keeps its private operations and leaves the
+        // enclosing continuation out of its outcome partition.
+        next = None;
+    }
     for tactic in tactics.iter().rev() {
         if tactic.reads_deferred_binding {
             continue;

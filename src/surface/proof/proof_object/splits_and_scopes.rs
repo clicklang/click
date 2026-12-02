@@ -828,7 +828,7 @@ impl<'a> Proof<'a> {
                         .path_choices
                         .push(SurfacePathChoice {
                             occurrence,
-                            selector: SurfacePathSelector::Disjunction(disjunction.clone()),
+                            selector: SurfacePathSelector::Disjunction(disjunction.clone(), None),
                             value,
                             tactic_offset: self.path_step_count()?,
                             scope_end: None,

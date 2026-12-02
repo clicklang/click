@@ -521,6 +521,8 @@ pub(super) struct SurfaceScopeEnd {
     pub(super) step_offset: usize,
     pub(super) nested_choices: usize,
     pub(super) binds_locals: bool,
+    /// This path left the join to prove the enclosing goal.
+    pub(super) finishes: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -529,7 +531,7 @@ pub(super) enum SurfacePathSelector {
     IfEnsuring(SyntaxProposition, Arc<[ProofAssertion]>),
     /// The arm of a `cases` split on this disjunction: `true` is its left
     /// side.
-    Disjunction(SyntaxProposition),
+    Disjunction(SyntaxProposition, Option<Arc<[ProofAssertion]>>),
     CallOutcome,
     /// The arm of a constructor `match`, by its index in the written arms.
     /// The choice's `value` is unused.
@@ -1513,11 +1515,14 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
     // Retain the splits that bind names used by the arm's tactics.
     if paths.len() == 1
         && !paths[0].choices().iter().any(|choice| {
-            choice.scope_end.is_some_and(|end| end.binds_locals)
+            choice
+                .scope_end
+                .is_some_and(|end| end.binds_locals || end.finishes)
                 || matches!(
                     &choice.selector,
                     SurfacePathSelector::MatchArm(..)
                         | SurfacePathSelector::IfEnsuring(..)
+                        | SurfacePathSelector::Disjunction(_, Some(_))
                         | SurfacePathSelector::Open(..)
                 )
         })
@@ -1610,7 +1615,7 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
     let mut prefix = prefix.to_vec();
 
     if let SurfacePathSelector::Open(resource) = &first_choice.selector {
-        let (body, continuations) = synthesize_scoped_body(then_paths)?;
+        let (body, continuations) = synthesize_scoped_body(then_paths, false)?;
         prefix.push(ProofStep::Open {
             resource: (**resource).clone(),
             proof: body,
@@ -1631,7 +1636,7 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
                 if paths.is_empty() {
                     Ok(ProofCertificate::pruned_execution_arm())
                 } else if scoped {
-                    let (body, rest) = synthesize_scoped_body(paths)?;
+                    let (body, rest) = synthesize_scoped_body(paths, false)?;
                     continuations.extend(rest);
                     Ok(*body)
                 } else {
@@ -1650,23 +1655,51 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
         return Ok(steps);
     }
 
-    if let SurfacePathSelector::IfEnsuring(condition, assertions) = &first_choice.selector {
-        return synthesize_scoped_if(
-            prefix,
-            condition,
-            Some(assertions.to_vec()),
-            then_paths,
-            else_paths,
-        );
-    }
-    if let SurfacePathSelector::Proposition(condition) = &first_choice.selector
-        && then_paths.iter().chain(&else_paths).any(|path| {
-            path.choices[path.choice - 1]
-                .scope_end
-                .is_some_and(|end| end.binds_locals)
-        })
+    // A preceding checked execution split may already isolate an arm
+    // that leaves its join. Its enclosing certificate will close this path
+    // separately, including resource restoration before the contract close.
+    if matches!(
+        &first_choice.selector,
+        SurfacePathSelector::Proposition(_) | SurfacePathSelector::IfEnsuring(..)
+    ) && (then_paths.is_empty() || else_paths.is_empty())
     {
-        return synthesize_scoped_if(prefix, condition, None, then_paths, else_paths);
+        let chosen = if then_paths.is_empty() {
+            &else_paths
+        } else {
+            &then_paths
+        };
+        if chosen.len() == 1
+            && chosen[0].choices[chosen[0].choice - 1]
+                .scope_end
+                .is_some_and(|end| end.finishes && !end.binds_locals)
+        {
+            let mut arm = synthesize_surface_cursors(chosen.clone())?;
+            if let Some(marker) = arm
+                .iter()
+                .position(|step| matches!(step, ProofStep::Finish))
+            {
+                arm.remove(marker);
+                prefix.extend(arm);
+                return Ok(prefix);
+            }
+        }
+    }
+
+    let needs_scope = then_paths.iter().chain(&else_paths).any(|path| {
+        path.choices[path.choice - 1]
+            .scope_end
+            .is_some_and(|end| end.binds_locals || end.finishes)
+    });
+    if matches!(
+        first_choice.selector,
+        SurfacePathSelector::IfEnsuring(..) | SurfacePathSelector::Disjunction(_, Some(_))
+    ) || needs_scope
+        && matches!(
+            first_choice.selector,
+            SurfacePathSelector::Proposition(_) | SurfacePathSelector::Disjunction(..)
+        )
+    {
+        return synthesize_scoped_split(prefix, &first_choice.selector, then_paths, else_paths);
     }
 
     if then_paths.is_empty() {
@@ -1700,7 +1733,7 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
             then_proof,
             else_proof,
         },
-        SurfacePathSelector::Disjunction(disjunction) => ProofStep::Cases {
+        SurfacePathSelector::Disjunction(disjunction, None) => ProofStep::Cases {
             disjunction,
             ensuring: None,
             left_proof: then_proof,
@@ -1711,6 +1744,7 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
         }
         SurfacePathSelector::MatchArm(..)
         | SurfacePathSelector::IfEnsuring(..)
+        | SurfacePathSelector::Disjunction(_, Some(_))
         | SurfacePathSelector::Open(..) => {
             unreachable!("scoped splits synthesize above")
         }
@@ -1720,16 +1754,32 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
 
 /// Keep bindings local to their arm and emit the checked continuation after
 /// the source scope, including when different outcomes select different arms.
-fn synthesize_scoped_if<'p>(
+fn synthesize_scoped_split<'p>(
     mut prefix: Vec<ProofStep>,
-    condition: &SyntaxProposition,
-    ensuring: Option<Vec<ProofAssertion>>,
+    selector: &SurfacePathSelector,
     then_paths: Vec<SurfacePathCursor<'p>>,
     else_paths: Vec<SurfacePathCursor<'p>>,
 ) -> Result<Vec<ProofStep>, String> {
-    let (then_proof, mut continuations) = synthesize_scoped_body(then_paths)?;
-    let (else_proof, else_continuations) = synthesize_scoped_body(else_paths)?;
+    let (then_proof, mut continuations) = synthesize_scoped_body(then_paths, true)?;
+    let (else_proof, else_continuations) = synthesize_scoped_body(else_paths, true)?;
     continuations.extend(else_continuations);
+    let (condition, ensuring) = match selector {
+        SurfacePathSelector::Proposition(condition) => (condition, None),
+        SurfacePathSelector::IfEnsuring(condition, assertions) => {
+            (condition, Some(assertions.to_vec()))
+        }
+        SurfacePathSelector::Disjunction(disjunction, assertions) => {
+            prefix.push(ProofStep::Cases {
+                disjunction: disjunction.clone(),
+                ensuring: assertions.as_ref().map(|assertions| assertions.to_vec()),
+                left_proof: then_proof,
+                right_proof: else_proof,
+            });
+            prefix.extend(synthesize_surface_cursors(continuations)?);
+            return Ok(prefix);
+        }
+        _ => unreachable!("a scoped split requires a proposition"),
+    };
     prefix.push(ProofStep::If {
         ensuring,
         condition: condition.clone(),
@@ -1743,6 +1793,7 @@ fn synthesize_scoped_if<'p>(
 /// Split each path at the checked end of this lexical scope.
 fn synthesize_scoped_body(
     paths: Vec<SurfacePathCursor<'_>>,
+    retain_finishing_suffix: bool,
 ) -> Result<(Box<ProofCertificate>, Vec<SurfacePathCursor<'_>>), String> {
     let mut bodies = Vec::with_capacity(paths.len());
     let mut continuations = Vec::with_capacity(paths.len());
@@ -1750,6 +1801,11 @@ fn synthesize_scoped_body(
         let end = path.choices[path.choice - 1]
             .scope_end
             .ok_or_else(|| "a retained proof scope has no checked end".to_string())?;
+        if retain_finishing_suffix && end.finishes {
+            // Its contract closer belongs to the private arm.
+            bodies.push(path);
+            continue;
+        }
         let choice_end = path.choice + end.nested_choices;
         bodies.push(SurfacePathCursor {
             steps: &path.steps[..end.step_offset],

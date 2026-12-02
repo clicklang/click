@@ -324,6 +324,9 @@ fn defer_post_execution_case_split<'a>(
     continuation: &InternalProofNode,
     expansion_capture: Option<&mut ExpansionCapture>,
 ) -> Driven<Proof<'a>> {
+    let has_finishing_arm = [then_branch, else_branch]
+        .into_iter()
+        .any(|arm| direct_finish_position(arm).is_some());
     if ensuring.is_none() {
         let join = if disjunction {
             return_cases_fact_join(condition, None, then_branch, else_branch)
@@ -341,14 +344,19 @@ fn defer_post_execution_case_split<'a>(
             )?));
         }
     }
-    check_proposition_split_continuation(
-        &proof,
-        source_index,
-        ensuring,
-        continuation,
-        disjunction,
-    )?;
-    if disjunction && let Some(assertions) = ensuring {
+    if !has_finishing_arm {
+        check_proposition_split_continuation(
+            &proof,
+            source_index,
+            ensuring,
+            continuation,
+            disjunction,
+        )?;
+    }
+    if disjunction
+        && !has_finishing_arm
+        && let Some(assertions) = ensuring
+    {
         let join = return_cases_fact_join(condition, Some(assertions), then_branch, else_branch)
             .ok_or_else(cases_ensuring_after_exit_error)?;
         return Ok(Ok(defer_return_interface_join(
@@ -413,7 +421,8 @@ fn defer_post_execution_case_split<'a>(
     let before = outcome_path_count(&proof);
     let split = needs_split.then(|| proof.driver().split_outcome_paths(&deferred));
     let forks_instead_of_joining = |split: &Proof<'_>| {
-        outcome_path_count(split) > before
+        !has_finishing_arm
+            && outcome_path_count(split) > before
             && (!ends_after_split(continuation) || (!disjunction && ensuring.is_some()))
     };
     let needs_join = deferred.reads_deferred_binding
@@ -655,12 +664,6 @@ pub(in crate::surface::proof) fn internal_proof_first_index(
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum CheckedExecutionRegionEnd {
-    SharedContinuation,
-    FunctionExit,
-}
-
 // The source interpreter applies the same bound below. The direct structural
 // driver enforces it before recursive descent so nested explicit branches do
 // not reserve an unbounded Rust stack either.
@@ -685,179 +688,29 @@ pub(in crate::surface::proof) const MAX_CHECKED_PROOF_REGION_RECURSION: usize =
 /// the proof's regions nest.
 const MAX_CHECKED_EXECUTION_SPLIT_DEPTH: usize = 12;
 
-fn checked_execution_arm_tactics_end(
-    tactics: &[IndexedTactic],
-    initial: CheckedExecutionRegionEnd,
-) -> Option<CheckedExecutionRegionEnd> {
-    let mut at_function_exit = initial == CheckedExecutionRegionEnd::FunctionExit;
-    // A `step()` may execute a `return`; a post-execution tactic after one
-    // classifies the arm as reaching function exit. The driver checks the
-    // actual frontier.
-    let mut may_exit = false;
-    let mut finishes = false;
-    for indexed in tactics {
-        if matches!(indexed.tactic, ProofTactic::Finish) {
-            finishes = true;
-            continue;
-        }
-        if at_function_exit {
-            flat_post_execution_tactic(&indexed.tactic)?;
-            continue;
-        }
-        // A step written with its obligation proofs classifies as the step
-        // it proves.
-        let tactic = match &indexed.tactic {
-            ProofTactic::StepProved { step, .. } => step.as_ref(),
-            tactic => tactic,
-        };
-        if matches!(
-            tactic,
-            ProofTactic::SmartExecute | ProofTactic::ExecuteUntil(ExecutionPoint::FUNCTION_EXIT)
-        ) {
-            at_function_exit = true;
-            continue;
-        }
-        // `step_until` to a statement stops before it, or at the exit a
-        // `return` on the way reaches, so it classifies like a `step()`.
-        if matches!(tactic, ProofTactic::ExecuteUntil(_)) {
-            may_exit = true;
-            continue;
-        }
-        // A `loop` summarizes the C loop at the frontier and lands on its exit
-        // successor. When the loop is the last statement of the function body
-        // that successor is function exit, so a `loop` classifies like a
-        // `step()`: it may exit, and the driver checks the actual frontier.
-        if matches!(
-            tactic,
-            ProofTactic::Step
-                | ProofTactic::StepContract(_)
-                | ProofTactic::StepBind(_)
-                | ProofTactic::StepCall(_)
-                | ProofTactic::Loop(_)
-        ) {
-            may_exit = true;
-            continue;
-        }
-        if SourceContext::ExecutionFrontier.leaf_step(tactic).is_none()
-            && !closes_loop_invariants(tactic)
-            && !matches!(
-                tactic,
-                ProofTactic::ApplyFact(_)
-                    | ProofTactic::ApplyTheorem(_)
-                    | ProofTactic::Have(_)
-                    | ProofTactic::LetSatisfy(_)
-            )
-        {
-            if may_exit && flat_post_execution_tactic(&indexed.tactic).is_some() {
-                at_function_exit = true;
-                continue;
-            }
-            return None;
-        }
-    }
-    Some(if at_function_exit || finishes {
-        CheckedExecutionRegionEnd::FunctionExit
-    } else {
-        CheckedExecutionRegionEnd::SharedContinuation
-    })
-}
-
-/// Classifies the supported execution-region grammar used inside a checked
-/// branch arm. Linear prefixes and nested execution branches are accepted;
-/// sibling branches share a frontier, while a call-outcomes pair may mix a
-/// continuing normal arm with a terminal caught arm.
-fn checked_execution_region_end(
-    node: &InternalProofNode,
-) -> Result<CheckedExecutionRegionEnd, Decline> {
-    checked_execution_region_end_at(node, 0, CheckedExecutionRegionEnd::SharedContinuation)
-}
-
-/// Nested regions (`match` arms, `branch` and proof `if` cases, call
-/// outcomes, a `with` body) are one level deeper. A node's continuation is
-/// the rest of the region the node sits in, so it keeps `depth` and is walked
-/// iteratively: a long run of sibling regions neither charges the nesting
-/// bound nor reserves Rust stack.
-fn checked_execution_region_end_at(
-    node: &InternalProofNode,
-    depth: usize,
-    initial: CheckedExecutionRegionEnd,
-) -> Result<CheckedExecutionRegionEnd, Decline> {
+/// Bound recursion through written arms, including arms lowered for deferred
+/// post-return checking. The checked cursor determines each region's endpoint.
+fn check_execution_region_depth(mut node: &InternalProofNode, depth: usize) -> Result<(), Decline> {
     if depth >= MAX_CHECKED_EXECUTION_REGION_DEPTH {
         return Err(Decline::RegionDepth);
     }
-    let mut node = node;
-    let mut initial = initial;
     loop {
-        match node {
-            InternalProofNode::Match {
-                arms, continuation, ..
-            } => {
-                if arms.is_empty() || !matches!(continuation.as_ref(), InternalProofNode::Done) {
-                    return Err(Decline::Shape);
-                }
-                for arm in arms {
-                    if checked_execution_region_end_at(arm, depth + 1, initial)?
-                        != CheckedExecutionRegionEnd::FunctionExit
-                    {
-                        return Err(Decline::Shape);
-                    }
-                }
-                return Ok(CheckedExecutionRegionEnd::FunctionExit);
-            }
-            InternalProofNode::Done => return Ok(initial),
-            InternalProofNode::CallOutcomes {
-                returned_branch,
-                threw_branch,
-                continuation,
-                ..
-            } => {
-                if initial == CheckedExecutionRegionEnd::FunctionExit {
-                    return Err(Decline::OutcomesAfterExit);
-                }
-                let returned_end =
-                    checked_execution_region_end_at(returned_branch, depth + 1, initial)?;
-                let threw_end = checked_execution_region_end_at(threw_branch, depth + 1, initial)?;
-                if returned_end == threw_end {
-                    initial = returned_end;
-                    node = continuation;
-                    continue;
-                }
-                return matches!(continuation.as_ref(), InternalProofNode::Done)
-                    .then_some(CheckedExecutionRegionEnd::FunctionExit)
-                    .ok_or(Decline::Shape);
-            }
-            // A linear run continues the region it is in, and so does the
-            // control node it ends at; only that node's arms nest.
-            InternalProofNode::Linear {
-                tactics,
-                continuation,
-            } => {
-                initial =
-                    checked_execution_arm_tactics_end(tactics, initial).ok_or(Decline::Shape)?;
-                node = continuation;
-            }
-            InternalProofNode::Branch {
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            } => {
-                if initial == CheckedExecutionRegionEnd::FunctionExit {
-                    return Err(Decline::Shape);
-                }
-                let then_end = checked_execution_region_end_at(then_branch, depth + 1, initial)?;
-                let else_end = checked_execution_region_end_at(else_branch, depth + 1, initial)?;
-                if then_end != else_end {
-                    return Err(Decline::Shape);
-                }
-                initial = then_end;
-                node = continuation;
-            }
+        node = match node {
+            InternalProofNode::Done => return Ok(()),
+            InternalProofNode::Linear { continuation, .. } => continuation,
             InternalProofNode::Open {
                 body, continuation, ..
             } => {
-                initial = checked_execution_region_end_at(body, depth + 1, initial)?;
-                node = continuation;
+                check_execution_region_depth(body, depth + 1)?;
+                continuation
+            }
+            InternalProofNode::Match {
+                arms, continuation, ..
+            } => {
+                for arm in arms {
+                    check_execution_region_depth(arm, depth + 1)?;
+                }
+                continuation
             }
             InternalProofNode::If {
                 then_branch,
@@ -870,53 +723,25 @@ fn checked_execution_region_end_at(
                 else_branch,
                 continuation,
                 ..
-            } => {
-                let then_end = checked_execution_region_end_at(then_branch, depth + 1, initial)?;
-                let else_end = checked_execution_region_end_at(else_branch, depth + 1, initial)?;
-                // A proof `if` whose cases both reach the shared continuation
-                // rejoins where they end, as a nested `branch` does.
-                if matches!(node, InternalProofNode::If { .. })
-                    && initial == CheckedExecutionRegionEnd::SharedContinuation
-                    && then_end == CheckedExecutionRegionEnd::SharedContinuation
-                    && else_end == CheckedExecutionRegionEnd::SharedContinuation
-                {
-                    node = continuation;
-                    continue;
-                }
-                return (then_end == CheckedExecutionRegionEnd::FunctionExit
-                    && else_end == CheckedExecutionRegionEnd::FunctionExit
-                    && matches!(continuation.as_ref(), InternalProofNode::Done))
-                .then_some(CheckedExecutionRegionEnd::FunctionExit)
-                .ok_or(Decline::Shape);
             }
-        }
+            | InternalProofNode::Branch {
+                then_branch,
+                else_branch,
+                continuation,
+                ..
+            }
+            | InternalProofNode::CallOutcomes {
+                returned_branch: then_branch,
+                threw_branch: else_branch,
+                continuation,
+                ..
+            } => {
+                check_execution_region_depth(then_branch, depth + 1)?;
+                check_execution_region_depth(else_branch, depth + 1)?;
+                continuation
+            }
+        };
     }
-}
-
-fn checked_execution_region_pair(
-    then_branch: &InternalProofNode,
-    else_branch: &InternalProofNode,
-) -> Result<CheckedExecutionRegionEnd, Decline> {
-    let then_end = checked_execution_region_end(then_branch)?;
-    (checked_execution_region_end(else_branch)? == then_end)
-        .then_some(then_end)
-        .ok_or(Decline::Shape)
-}
-
-/// A `branch` whose arms end differently: one returns, the other reaches
-/// the shared continuation. The driver runs the continuation inside the
-/// continuing arm and joins both arms terminally.
-fn checked_execution_region_pair_is_mixed(
-    then_branch: &InternalProofNode,
-    else_branch: &InternalProofNode,
-) -> bool {
-    matches!(
-        (
-            checked_execution_region_end(then_branch),
-            checked_execution_region_end(else_branch),
-        ),
-        (Ok(then_end), Ok(else_end)) if then_end != else_end
-    )
 }
 
 fn checked_execution_region_is_empty(node: &InternalProofNode) -> bool {
@@ -1043,7 +868,7 @@ fn note_dropped_execution_region(
 }
 
 /// Walks nested regions one level deeper and continuations at the same
-/// level, iteratively, exactly as `checked_execution_region_end_at` does.
+/// level, iteratively, exactly as `check_execution_region_depth` does.
 fn checked_execution_region_contains_source_at(
     node: &InternalProofNode,
     source_index: usize,
@@ -1248,7 +1073,7 @@ fn flat_post_execution_tactic(tactic: &ProofTactic) -> Option<PostExecutionTacti
             Some(PostExecutionTactic::Apply(application.clone()))
         }
         ProofTactic::Have(have) => Some(PostExecutionTactic::Have(have.clone())),
-        ProofTactic::IntroBlock { .. } | ProofTactic::Close => {
+        ProofTactic::IntroBlock { .. } | ProofTactic::Close | ProofTactic::Finish => {
             Some(PostExecutionTactic::Leaf(tactic.clone()))
         }
         ProofTactic::Both(_) | ProofTactic::All(_) => {
@@ -1329,7 +1154,12 @@ fn deferred_region_with_bindings(
                     node = continuation;
                     continue;
                 }
-                if ensuring.is_none() && !ends_after_split(continuation) {
+                if ensuring.is_none()
+                    && !ends_after_split(continuation)
+                    && [then_branch.as_ref(), else_branch.as_ref()]
+                        .into_iter()
+                        .all(|arm| direct_finish_position(arm).is_none())
+                {
                     return Err(Decline::TerminalIfContinuation(*source_index));
                 }
                 let tactic = PostExecutionTactic::If {
@@ -1388,10 +1218,13 @@ fn deferred_region_with_bindings(
                     node = continuation;
                     continue;
                 }
-                if ensuring.is_some() {
+                let has_finishing_arm = [then_branch.as_ref(), else_branch.as_ref()]
+                    .into_iter()
+                    .any(|arm| direct_finish_position(arm).is_some());
+                if !has_finishing_arm && ensuring.is_some() {
                     return Err(Decline::Shape);
                 }
-                if !ends_after_split(continuation) {
+                if !has_finishing_arm && !ends_after_split(continuation) {
                     return Err(Decline::TerminalCasesContinuation(*source_index));
                 }
                 deferred.push(DeferredPostExecutionTactic {
@@ -1403,7 +1236,10 @@ fn deferred_region_with_bindings(
                         condition: disjunction.clone(),
                         disjunction: true,
                         execution_route: None,
-                        ensuring: None,
+                        ensuring: DeferredPostExecutionTactic::interface_check(
+                            ensuring.as_deref(),
+                            *index,
+                        ),
                         then_tactics: deferred_region_with_bindings(
                             then_branch,
                             &bindings,
@@ -1599,17 +1435,6 @@ fn deferred_post_execution_if_is_explicit_path_cursor(
     proof_case_is_stable_program_point_condition(condition)
         && explicit_tree(then_tactics, 0)
         && explicit_tree(else_tactics, 0)
-}
-
-fn checked_structural_execution_branch_supported(
-    then_branch: &InternalProofNode,
-    else_branch: &InternalProofNode,
-) -> Result<(), Decline> {
-    match checked_execution_region_pair(then_branch, else_branch) {
-        Ok(_) => Ok(()),
-        Err(_) if checked_execution_region_pair_is_mixed(then_branch, else_branch) => Ok(()),
-        Err(decline) => Err(decline),
-    }
 }
 
 /// Applies one written tactic at an execution frontier that has not reached
@@ -2667,8 +2492,8 @@ fn try_check_structural_function_proof_inner<'a>(
                 }) {
                     return decline();
                 }
-                if let Err(decline) =
-                    checked_structural_execution_branch_supported(then_branch, else_branch)
+                if let Err(decline) = check_execution_region_depth(then_branch, 0)
+                    .and_then(|()| check_execution_region_depth(else_branch, 0))
                 {
                     return Ok(Err(decline));
                 }
@@ -7309,42 +7134,6 @@ mod tests {
         }
     }
 
-    fn proof_if(
-        then_branch: InternalProofNode,
-        else_branch: InternalProofNode,
-    ) -> InternalProofNode {
-        InternalProofNode::If {
-            index: 0,
-            source_index: 0,
-            condition: SyntaxProposition::Comparison {
-                left: SyntaxTerm::IntegerLiteral("1".into()),
-                operator: ComparisonOperator::Equal,
-                right: SyntaxTerm::IntegerLiteral("0".into()),
-            },
-            ensuring: None,
-            then_branch: Box::new(then_branch),
-            else_branch: Box::new(else_branch),
-            continuation: Box::new(InternalProofNode::Done),
-        }
-    }
-
-    /// A proof `if` whose cases both end short of the function exit, as in a
-    /// `branch` arm, reaches the shared continuation: its cases rejoin there.
-    #[test]
-    fn a_proof_if_whose_cases_continue_reaches_the_shared_continuation() {
-        let region = linear(
-            1,
-            proof_if(
-                linear(1, InternalProofNode::Done),
-                linear(1, InternalProofNode::Done),
-            ),
-        );
-        assert!(
-            checked_execution_region_end(&region)
-                == Ok(CheckedExecutionRegionEnd::SharedContinuation)
-        );
-    }
-
     /// The structural predicates walk a continuation at its region's depth:
     /// a run of sibling `branch`es far longer than the nesting bound is one
     /// level, and a source tactic at its end is still found.
@@ -7355,10 +7144,7 @@ mod tests {
         for source_index in (1000..1000 + count).rev() {
             region = linear(1, branch(source_index, region));
         }
-        assert!(
-            checked_execution_region_end(&region)
-                == Ok(CheckedExecutionRegionEnd::SharedContinuation)
-        );
+        assert!(check_execution_region_depth(&region, 0).is_ok());
         assert!(checked_execution_region_contains_source(
             &region,
             1000 + count - 1

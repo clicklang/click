@@ -282,6 +282,25 @@ fn a_finishing_with_arm_replays_with_the_resource_restored() {
 }
 
 #[test]
+fn a_finishing_arm_replays_at_the_return_state_join() {
+    let (source, program) =
+        mdtest_sources("mdtests/a_finishing_arm_skips_the_return_state_join.md");
+    let program = crate::cli::source_refs(&program);
+    for claim in [
+        "pick.contract",
+        "pick_cases.contract",
+        "pick_scoped.contract",
+    ] {
+        let expanded = expand_c_claim_source_by_label(&source, &program, claim)
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+        without_implicit_solve_for_claim(claim, || {
+            verify_c_sources(&expanded, &program).map_err(|error| error.report())
+        })
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+    }
+}
+
+#[test]
 fn with_started_at_return_replays_in_its_written_scope() {
     let (source, program) = mdtest_sources("mdtests/with_starts_at_return.md");
     let program = crate::cli::source_refs(&program);
