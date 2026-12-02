@@ -338,15 +338,7 @@ impl<'a> ProofScope<'a> {
     ) -> Driven<Self> {
         self.advance_execution_join(
             self.body.clone(),
-            |step| {
-                matches!(
-                    step,
-                    ProofStep::Cases {
-                        ensuring: Some(_),
-                        ..
-                    }
-                )
-            },
+            |step| matches!(step, ProofStep::Cases { .. }),
             advance,
         )
     }

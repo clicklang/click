@@ -3001,8 +3001,9 @@ program point rejoin. Their common facts survive, and Click checks the
 continuation once. With `ensuring { ... } then`, each joining arm also
 establishes the interface.
 
-Arms that reach different destinations can still finish separately
-(`mdtests/proof_if_one_arm_returns_and_the_other_continues.md`). In
+A returning arm can prove the function's postconditions while a sibling
+continues. Only the continuing arm owes the interface. See
+`mdtests/a_returning_proof_arm_leaves_its_interface.md`. In
 `maintain`, arms can rejoin after taking ordinary steps to the same program
 point. A direct `finish()` arm can prove the enclosing iteration separately.
 
@@ -3056,7 +3057,8 @@ requests a join with zero additional assertions. After function exit, a join
 can prove facts over the shared returned state, as with `if ... ensuring`.
 
 In a function proof, bare `cases` also rejoins when its arms reach the same
-live program point. After return, proof-only arms can rejoin over the shared
+live program point. A returning arm can leave the join while its siblings
+establish an interface and continue. After return, proof-only arms can rejoin over the shared
 returned state (`mdtests/cases_after_execution_rejoins.md`). In `maintain`,
 a bare `cases` can rejoin arms that take ordinary steps to the same program
 point. A direct finishing arm can prove the iteration separately.
@@ -3095,8 +3097,10 @@ change resources, and Click checks its `ensuring` interface if it has one.
 A match with several live arms can prove facts through an `ensuring`
 interface when its arms leave resources unchanged. A match that partitions
 existing return paths goes outside the post-return scope. Before function
-exit, arms can change resources and rejoin, or return separately with each
-arm restoring the resource.
+exit, bare proof `if`, `cases`, and `match` can rejoin inside the scope
+when their arms reach a shared program point. The continuation runs before
+the resource is restored. See
+`mdtests/bare_logical_arms_rejoin_inside_with.md`.
 
 **Failure, checking, and tools:**
 

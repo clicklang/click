@@ -560,15 +560,6 @@ pub(in crate::surface::proof) fn terminal_cases_continuation_error() -> ClickErr
     .with_proof_refusal(ProofRefusal::Tactic)
 }
 
-fn check_if_continuation(
-    proof: &Proof<'_>,
-    source_index: usize,
-    ensuring: Option<&[ProofAssertion]>,
-    continuation: &InternalProofNode,
-) -> Result<(), ClickError> {
-    check_proposition_split_continuation(proof, source_index, ensuring, continuation, false)
-}
-
 fn check_proposition_split_continuation(
     proof: &Proof<'_>,
     source_index: usize,
@@ -2229,6 +2220,7 @@ fn advance_case_split_arms<'a>(
         }
     }
 
+    let parent = split.clone();
     let mut advanced = split;
     let mut first_arm = None;
     for ((take_then, branch), finish) in [(true, then_branch), (false, else_branch)]
@@ -2289,16 +2281,17 @@ fn advance_case_split_arms<'a>(
         // It cannot be consumed by a second frontier join.
         return decline();
     }
-    if finishes != [None; 2] {
-        let continuation = function_continuation.expect("a finishing arm has a goal continuation");
-        let then_exit = first_arm.is_at_function_exit();
-        let else_exit = advanced.is_at_function_exit();
+    let then_exit = first_arm.is_at_function_exit();
+    let else_exit = advanced.is_at_function_exit();
+    if let Some(continuation) = function_continuation
+        && (finishes != [None; 2] || then_exit != else_exit)
+    {
         if then_exit != else_exit {
-            let continuing = advanced.focus_execution_if_arm(record, !then_exit)?;
-            if let Some(assertions) = ensuring
-                && !continuing.interface_facts_established(assertions)?
-            {
-                return decline();
+            let mut continuing = advanced
+                .focus_execution_if_arm(record, !then_exit)?
+                .restore_branch_local_scope_from(&parent);
+            if let Some(assertions) = ensuring {
+                continuing = continuing.check_sole_arm_interface(assertions)?;
             }
             advanced = driven!(advance_focused_execution_region(
                 continuing,
@@ -6323,7 +6316,6 @@ fn advance_checked_open_scope<'a>(
         ..
     } = body
     {
-        check_match_continuation(scope.body(), proof_match, *source_index, continuation)?;
         let scope = scope.with_execution_tactic_index(*index)?;
         let scope = driven!(scope.try_execution_match(
             proof_match.ensuring.is_some(),
@@ -6355,15 +6347,16 @@ fn advance_checked_open_scope<'a>(
         index,
         source_index,
         disjunction,
-        ensuring: Some(assertions),
+        ensuring,
         then_branch,
         else_branch,
         continuation,
     } = body
     {
         let scope = if scope.is_at_function_exit() {
+            let assertions = ensuring.as_deref().unwrap_or_default();
             let join =
-                return_cases_fact_join(disjunction, Some(assertions), then_branch, else_branch)
+                return_cases_fact_join(disjunction, ensuring.as_deref(), then_branch, else_branch)
                     .ok_or_else(cases_ensuring_after_exit_error)?;
             let scope = scope.defer_post_execution_source_tactic(
                 *index,
@@ -6381,7 +6374,7 @@ fn advance_checked_open_scope<'a>(
                 index: *index,
                 source_index: *source_index,
                 disjunction: disjunction.clone(),
-                ensuring: Some(assertions.clone()),
+                ensuring: ensuring.clone(),
                 then_branch: then_branch.clone(),
                 else_branch: else_branch.clone(),
                 continuation: Box::new(InternalProofNode::Done),
@@ -6475,7 +6468,6 @@ fn advance_checked_open_scope<'a>(
     }
     if let InternalProofNode::If {
         index,
-        source_index,
         condition,
         ensuring,
         then_branch,
@@ -6484,18 +6476,13 @@ fn advance_checked_open_scope<'a>(
         ..
     } = body
     {
-        check_if_continuation(
-            scope.body(),
-            *source_index,
-            ensuring.as_deref(),
-            continuation,
-        )?;
         let mut scope = scope.with_execution_tactic_index(*index)?;
         if ensuring.is_some() {
             scope = scope.prepare_entry_interface()?;
         }
         let (split, record) = scope.split_execution_if(condition.clone())?;
         let mut advanced = split;
+        let mut first_arm = None;
         for (take_then, branch) in [(true, then_branch.as_ref()), (false, else_branch.as_ref())] {
             let focused = advanced.focus_execution_if_arm(&record, take_then)?;
             let next = driven!(advance_focused_execution_region(
@@ -6507,16 +6494,31 @@ fn advance_checked_open_scope<'a>(
                 owning_source_index,
                 1,
             ));
-            if ensuring.is_some() && next.is_at_function_exit() {
+            if take_then {
+                first_arm = Some(next.clone());
+            }
+            advanced = next;
+        }
+        let first_arm = first_arm.expect("a scoped split checks its first arm");
+        let interface = ensuring
+            .clone()
+            .or_else(|| same_live_execution_point(&first_arm, &advanced).then(Vec::new));
+        if interface.is_some() {
+            if first_arm.is_at_function_exit() || advanced.is_at_function_exit() {
                 return Err(if_ensuring_arm_did_not_end());
             }
-            advanced = if ensuring.is_none() {
-                driven!(finish_terminal_if_arm(next))
-            } else {
-                next
-            };
+        } else {
+            for (take_then, at_exit) in [
+                (true, first_arm.is_at_function_exit()),
+                (false, advanced.is_at_function_exit()),
+            ] {
+                if !at_exit {
+                    let focused = advanced.focus_execution_if_arm(&record, take_then)?;
+                    advanced = driven!(finish_terminal_if_arm(focused));
+                }
+            }
         }
-        let scope = scope.join_execution_if(&advanced, &record, ensuring.clone())?;
+        let scope = scope.join_execution_if(&advanced, &record, interface)?;
         return advance_checked_open_scope(
             scope,
             continuation,
