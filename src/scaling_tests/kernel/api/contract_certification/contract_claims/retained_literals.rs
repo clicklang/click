@@ -40,3 +40,67 @@ fn retained_literal_completion_keys_keep_exact_literals_and_skip_compound_prefix
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
+
+#[test]
+fn completion_literal_keys_keep_the_carrier_bits_and_complete_pointer_tag() {
+    use std::hash::BuildHasher;
+
+    let state = || Box::new(ExecutionState::new());
+    let returned = |value: ProgramValue| FunctionOutcome::Return {
+        value: value.into(),
+        state: state(),
+    };
+    let literal = ProgramValue::UInt32(OldMachineTerm::uint32_constant(7));
+    let native = literal_completion_key(&returned(literal.clone())).unwrap();
+    let retained = literal_completion_key(&FunctionOutcome::Return {
+        value: ExecutionValue::from(KernelTerm::written_machine_literal(
+            MachineIntegerType::UInt32,
+            7,
+        ))
+        .into(),
+        state: state(),
+    })
+    .unwrap();
+    let hashes = std::hash::RandomState::new();
+    assert_eq!(native.cmp(&retained), std::cmp::Ordering::Equal);
+    assert_eq!(hashes.hash_one(&native), hashes.hash_one(&retained));
+    assert_ne!(
+        Some(&native),
+        literal_completion_key(&returned(ProgramValue::Int32(OldMachineTerm::constant(7))))
+            .as_ref(),
+    );
+    assert_ne!(
+        Some(&native),
+        literal_completion_key(&returned(ProgramValue::UInt32(
+            OldMachineTerm::uint32_constant(8)
+        )))
+        .as_ref(),
+    );
+    assert_ne!(
+        Some(&native),
+        literal_completion_key(&FunctionOutcome::Throw {
+            value: literal.into(),
+            state: state(),
+        })
+        .as_ref(),
+    );
+
+    let pointer = Box::new(Pointer::new(
+        Address::symbolic(Variable(998909)),
+        ProgramType::Int32Pointer,
+    ));
+    let key = |kind| {
+        literal_completion_key(&returned(ProgramValue::PointerInteger(
+            PointerIntegerValue {
+                numeric: Box::new(ProgramValue::UInt64(OldMachineTerm::uint64_constant(7))),
+                pointer: pointer.clone(),
+                kind,
+            },
+        )))
+        .unwrap()
+    };
+    assert_ne!(
+        key(PointerIntegerKind::Exact),
+        key(PointerIntegerKind::Tagged)
+    );
+}

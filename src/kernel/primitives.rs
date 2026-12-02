@@ -1577,7 +1577,7 @@ pub(in crate::kernel) enum AtomicConditionKey {
     AddressEquality([Address; 2]),
     OffsetEquality([AddressOffset; 2]),
     PointerEquality([Pointer; 2]),
-    MachinePredicate(BitvectorComparisonOp, Box<[OldMachineTerm; 2]>),
+    MachinePredicate(BitvectorComparisonOp, Box<[KernelTerm; 2]>),
     FloatPredicate(
         KernelFloatType,
         FloatCondition<crate::kernel::execution_value::storage_keys::ScalarStorageKey>,
@@ -1606,7 +1606,10 @@ impl AtomicConditionKey {
                 }
             }
             Self::MachinePredicate(operator, operands) => {
-                ConditionIdentity::machine_predicate(*operator, operands.each_ref())
+                ConditionIdentity::retained_machine_predicate(
+                    *operator,
+                    operands.each_ref().map(MachineOperandView::Shared),
+                )
             }
             Self::IntegerComparison(operator, [left, right]) => {
                 ConditionIdentity::integer_comparison(*operator, left, right)
@@ -1706,7 +1709,9 @@ impl<'a> ConditionIdentity<'a> {
 
         let word = |operand| match operand {
             MachineOperandView::Old(word) => PredicateWord::Native(word),
-            shared => PredicateWord::from_view(shared).expect("retained predicate operand"),
+            MachineOperandView::Shared(root) => {
+                PredicateWord::from_view(operand).unwrap_or(PredicateWord::Root(root))
+            }
         };
         match operator {
             BitvectorComparisonOp::Compare(format, relation) => {

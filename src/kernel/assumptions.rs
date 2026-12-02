@@ -10,7 +10,7 @@ mod retained_folds;
 mod retained_matches;
 use super::execution_facts::ContextFactKey;
 use super::prelude::*;
-use super::primitives::{AtomicConditionKey, BitvectorComparisonOp, WrittenConditionKey};
+use super::primitives::{BitvectorComparisonOp, WrittenConditionKey};
 #[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
@@ -1743,21 +1743,44 @@ fn solve_fact_reasoning_guard_refuses_reentry_and_keeps_the_outer_proof() {
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
 enum ConditionDecisionKey {
     Pointer(StoredConditionTerm),
-    Comparison(std::sync::Arc<AtomicConditionKey>),
+    Comparison(
+        MachineIntegerType,
+        CompareRelation,
+        std::sync::Arc<[ComparisonDecisionOperand; 2]>,
+    ),
     Overflow(MachineIntegerType, OverflowOperation, [NumericWordKey; 2]),
     SharedBoolean(u64),
+}
+
+#[derive(Eq, PartialEq, Ord, PartialOrd, Hash)]
+enum ComparisonDecisionOperand {
+    Term(NumericWordKey),
+    Value(i128),
 }
 
 impl ConditionDecisionKey {
     fn from_written_comparison(
         format: MachineIntegerType,
         relation: CompareRelation,
-        operands: [OldMachineTerm; 2],
+        operands: [&OldMachineTerm; 2],
     ) -> Self {
-        Self::Comparison(std::sync::Arc::new(AtomicConditionKey::MachinePredicate(
-            BitvectorComparisonOp::Compare(format, relation),
-            Box::new(operands),
-        )))
+        use crate::kernel::machine_integer::comparison::{FactOperand, fact_operand_identity_with};
+        let (format, operands) = fact_operand_identity_with(
+            format,
+            relation,
+            operands.map(MachineOperandView::Old),
+            MachineOperandView::written_word32,
+        );
+        let operands = operands.map(|operand| match operand {
+            FactOperand::Term(MachineOperandView::Old(word)) => {
+                ComparisonDecisionOperand::Term(NumericWordKey::written(word))
+            }
+            FactOperand::Value(value) => ComparisonDecisionOperand::Value(value),
+            FactOperand::Term(MachineOperandView::Shared(_)) => {
+                unreachable!("written comparison has written operands")
+            }
+        });
+        Self::Comparison(format, relation, std::sync::Arc::new(operands))
     }
 }
 
@@ -1770,25 +1793,15 @@ impl ConditionDecisionGuard {
     // whose pointer arithmetic re-enters the original order query. Repeating
     // an in-progress query cannot add evidence, so stop that branch
     // conservatively instead of recursing through the Rust stack.
-    fn enter_key(condition: &ConditionDecisionKey) -> Option<Self> {
+    fn enter_key(
+        condition: &ConditionDecisionKey,
+        format: Option<MachineIntegerType>,
+    ) -> Option<Self> {
         // Fact identity equates a narrow comparison with its promoted
         // spelling. Decision dispatch must still visit that wider carrier:
         // its indexed order authority lives there. Retain the written format
         // in the cycle key, while repeated queries at either format remain
         // blocked, including a wider query that returns to the narrow one.
-        let format = match condition {
-            ConditionDecisionKey::Comparison(comparison) => {
-                let AtomicConditionKey::MachinePredicate(
-                    BitvectorComparisonOp::Compare(format, _),
-                    _,
-                ) = comparison.as_ref()
-                else {
-                    unreachable!("comparison decision key")
-                };
-                Some(*format)
-            }
-            _ => None,
-        };
         let key = (format, condition.clone());
         CONDITION_DECISIONS_IN_PROGRESS.with(|in_progress| {
             let mut in_progress = in_progress.borrow_mut();
@@ -2077,10 +2090,12 @@ fn condition_decision_cycle_guard_allows_promotion_but_blocks_reentry() {
     );
     let key = |field: &StoredConditionTerm| {
         let (format, relation, pair) = field.written_comparison_operands().unwrap();
-        ConditionDecisionKey::from_written_comparison(format, relation, pair.map(Clone::clone))
+        (
+            format,
+            ConditionDecisionKey::from_written_comparison(format, relation, pair),
+        )
     };
-    let retained_key = key(&narrow);
-
+    let (narrow_format, retained_key) = key(&narrow);
     let wide =
         crate::kernel::machine_integer::comparison::narrow_fact_widening(narrow.producer_view())
             .expect("narrow comparison");
@@ -2089,11 +2104,11 @@ fn condition_decision_cycle_guard_allows_promotion_but_blocks_reentry() {
         MachineIntegerType::UInt8,
         CompareRelation::LessEqual,
         [
-            OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 48),
-            OldMachineTerm::var(Variable(982899)),
+            &OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 48),
+            &OldMachineTerm::var(Variable(982899)),
         ],
     );
-    let wide_key = key(&wide);
+    let (wide_format, wide_key) = key(&wide);
     assert!(
         narrow_key == wide_key,
         "both spellings share the decision memo"
@@ -2105,14 +2120,16 @@ fn condition_decision_cycle_guard_allows_promotion_but_blocks_reentry() {
     let hashes = std::hash::RandomState::new();
     assert_eq!(hashes.hash_one(&retained_key), hashes.hash_one(&narrow_key));
     assert_eq!(hashes.hash_one(&narrow_key), hashes.hash_one(&wide_key));
-    let outer = ConditionDecisionGuard::enter_key(&narrow_key).unwrap();
-    let promoted = ConditionDecisionGuard::enter_key(&wide_key).unwrap();
-    assert!(ConditionDecisionGuard::enter_key(&wide_key).is_none());
-    assert!(ConditionDecisionGuard::enter_key(&narrow_key).is_none());
+    let enter_narrow = || ConditionDecisionGuard::enter_key(&narrow_key, Some(narrow_format));
+    let enter_wide = || ConditionDecisionGuard::enter_key(&wide_key, Some(wide_format));
+    let outer = enter_narrow().unwrap();
+    let promoted = enter_wide().unwrap();
+    assert!(enter_wide().is_none());
+    assert!(enter_narrow().is_none());
     drop(promoted);
-    assert!(ConditionDecisionGuard::enter_key(&wide_key).is_some());
+    assert!(enter_wide().is_some());
     drop(outer);
-    assert!(ConditionDecisionGuard::enter_key(&narrow_key).is_some());
+    assert!(enter_narrow().is_some());
 }
 
 /// Pointer-offset equality up to exact materialization: two forms of one

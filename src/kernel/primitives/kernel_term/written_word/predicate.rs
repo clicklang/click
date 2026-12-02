@@ -1,6 +1,6 @@
 //! Borrow the structural identity of a written predicate operand.
 use super::*;
-use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
+use crate::kernel::execution_value::storage_keys::{ScalarAtom, ScalarStorageKey};
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 
@@ -8,6 +8,7 @@ use std::hash::{Hash, Hasher};
 pub(in crate::kernel) enum PredicateWord<'a> {
     Native(&'a OldMachineTerm),
     Arithmetic(&'a KernelTerm),
+    Root(&'a KernelTerm),
 }
 
 impl<'a> PredicateWord<'a> {
@@ -66,6 +67,15 @@ impl Ord for PredicateWord<'_> {
     fn cmp(&self, other: &Self) -> Ordering {
         match (*self, *other) {
             (Self::Native(a), Self::Native(b)) => a.cmp(b),
+            (Self::Root(left), Self::Root(right)) if left == right => Ordering::Equal,
+            (Self::Root(root), right) => {
+                let word = MachineOperandView::Shared(root).written_predicate_operand();
+                PredicateWord::Native(&word).cmp(&right)
+            }
+            (left, Self::Root(root)) => {
+                let word = MachineOperandView::Shared(root).written_predicate_operand();
+                left.cmp(&PredicateWord::Native(&word))
+            }
             (Self::Arithmetic(a), Self::Arithmetic(b)) if a == b => Ordering::Equal,
             (Self::Arithmetic(a), Self::Arithmetic(b)) => {
                 a.scalar_storage_key().cmp(&b.scalar_storage_key())
@@ -91,6 +101,15 @@ impl Hash for PredicateWord<'_> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         match *self {
             Self::Native(word) => word.hash(state),
+            Self::Root(root) => {
+                let operand = MachineOperandView::Shared(root);
+                if let Some(leaf) = operand.written_leaf() {
+                    ScalarAtom::written(leaf).hash(state);
+                } else if !root.hash_leaf_binary_as_word(state) {
+                    operand.written_predicate_operand().hash(state);
+                }
+            }
+
             Self::Arithmetic(root) => match root.node() {
                 KernelTermNode::MachineBinary {
                     format,
@@ -102,8 +121,7 @@ impl Hash for PredicateWord<'_> {
                     format.hash(state);
                     for child in arguments {
                         if let Some(leaf) = MachineOperandView::Shared(child).written_leaf() {
-                            crate::kernel::execution_value::storage_keys::ScalarAtom::written(leaf)
-                                .hash(state);
+                            ScalarAtom::written(leaf).hash(state);
                         } else {
                             ScalarStorageKey::written_arithmetic_child(child)
                                 .hash_word_operand(state);
