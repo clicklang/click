@@ -1098,7 +1098,7 @@ impl<'a> Proof<'a> {
             .clone()
             .with_selected_call_binders(callee, parameters.len(), bindings);
         let before = outcome.map_or(&*execution.core.state, |goal| &*goal.data.core.state);
-        let result = outcome.map(|goal| goal.data.core.result.native());
+        let result = outcome.map(|goal| FixedStateResult::Retained(&goal.data.core.result));
         let pre_state = context.old_reference_state(&execution.core.frontier, before);
         let values = parameter_values(context.parameter_binding())?;
         let array_refs = array_refs_for_parameters(
@@ -1130,7 +1130,7 @@ impl<'a> Proof<'a> {
                     .with_parameters(context.parameter_binding()),
                 pre_state,
                 before,
-                result.as_deref(),
+                result,
                 &execution.presentation.recorded_states,
                 context.spec_definitions,
             )
@@ -1149,10 +1149,15 @@ impl<'a> Proof<'a> {
                     .with_unresolved_requirement(&obligation),
                 )?;
             }
-            let crate::kernel::AlgebraicValue::Program(value) = value else {
-                unreachable!("a C parameter captures a C value")
-            };
-            arguments.push(value);
+            arguments.push(match value {
+                crate::kernel::StoredResourceField::Program(value) => {
+                    ProgramExpression::value(value)
+                }
+                crate::kernel::StoredResourceField::Input(
+                    crate::kernel::AlgebraicValue::Program(value),
+                ) => ProgramExpression::value(value),
+                _ => unreachable!("a C parameter captures a C value"),
+            });
         }
         let (state, facts, obligations) = execution
             .core
