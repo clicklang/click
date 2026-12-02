@@ -23,6 +23,7 @@ int32 pick(int32* p, int32 flag) {
     ensures result == 5 or result == 7;
 } by {
     with(r) {
+        have flag == flag by close();
         if flag == 0 ensuring { fact flag != 0; } then {
             finish();
             step();

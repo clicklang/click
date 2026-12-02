@@ -916,9 +916,6 @@ impl<'a> ProofScope<'a> {
         record: &ExecutionProofCaseSplit<'a>,
         terminal: Proof<'a>,
     ) -> Result<Proof<'a>, ClickError> {
-        let ProofScopeStructure::Open { resource, .. } = self.structure.as_ref() else {
-            return Err(self.root.step_error("expected a resource scope"));
-        };
         let [left, right] =
             terminal.partition_steps_since(&record.marker, record.split, record.arm_branches)?;
         let scope_step = record.case_condition.step(
@@ -930,12 +927,36 @@ impl<'a> ProofScope<'a> {
         let mut body = entry.certificate().into_steps();
         body.push(scope_step);
         let closed = terminal.join_focused_execution_if_terminal(record)?;
+        self.finish_open_terminal_split(closed, ProofCertificate::from_steps(body)?)
+    }
+
+    /// Checks the C split on the scope body's lineage and retains the full
+    /// body with the checked arm restorations.
+    pub(in crate::surface::proof) fn finish_open_execution_split(
+        &self,
+        record: &ExecutionSplit<'a>,
+        terminal: Proof<'a>,
+    ) -> Result<Proof<'a>, ClickError> {
+        let closed = terminal.join_focused_execution_split(record, false, None)?;
+        closed.certificate_since(&self.body.checkpoint())?;
+        let body = closed.certificate();
+        self.finish_open_terminal_split(closed, body)
+    }
+
+    fn finish_open_terminal_split(
+        &self,
+        closed: Proof<'a>,
+        body: ProofCertificate,
+    ) -> Result<Proof<'a>, ClickError> {
+        let ProofScopeStructure::Open { resource, .. } = self.structure.as_ref() else {
+            return Err(self.root.step_error("expected a resource scope"));
+        };
         let node = ProofNode::step_child(
             &self.root.node,
             closed.focused_branch_id(),
             Arc::new(ProofStep::Open {
                 resource: resource.clone(),
-                proof: Box::new(ProofCertificate::from_steps(body)?),
+                proof: Box::new(body),
                 deferred_tail: None,
             }),
         );

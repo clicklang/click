@@ -6225,6 +6225,27 @@ fn prove_execution_disjunction<'a>(
     proof.driver().prove_cases_disjunction(disjunction)
 }
 
+enum ScopedFinishSplit<'a> {
+    Proposition(ExecutionProofCaseSplit<'a>),
+    Branch(ExecutionSplit<'a>),
+}
+
+impl<'a> ScopedFinishSplit<'a> {
+    fn focus(&self, proof: &Proof<'a>, take_then: bool) -> Result<Proof<'a>, ClickError> {
+        match self {
+            Self::Proposition(record) => proof.focus_execution_if_arm(record, take_then),
+            Self::Branch(record) => proof.focus_split_arm(record, take_then),
+        }
+    }
+
+    fn execution_branch(&self) -> Option<&ExecutionSplit<'a>> {
+        match self {
+            Self::Proposition(_) => None,
+            Self::Branch(record) => Some(record),
+        }
+    }
+}
+
 /// A direct split in a function's resource scope can finish one arm
 /// while its sibling restores the instance and takes the outer continuation.
 #[allow(clippy::too_many_arguments)]
@@ -6239,26 +6260,55 @@ fn try_finish_through_open_scope<'a>(
     if !scope.has_named_restoration() {
         return Ok(Ok(None));
     }
-    let (InternalProofNode::If {
-        index,
-        condition,
-        ensuring,
-        then_branch,
-        else_branch,
-        continuation,
-        ..
-    }
-    | InternalProofNode::Cases {
-        index,
-        disjunction: condition,
-        ensuring,
-        then_branch,
-        else_branch,
-        continuation,
-        ..
-    }) = body
-    else {
-        return Ok(Ok(None));
+    let (prefix, split_node) = match body {
+        InternalProofNode::Linear {
+            tactics,
+            continuation,
+        } => (tactics.as_slice(), continuation.as_ref()),
+        _ => (&[][..], body),
+    };
+    let (index, condition, ensuring, then_branch, else_branch, continuation) = match split_node {
+        InternalProofNode::If {
+            index,
+            condition,
+            ensuring,
+            then_branch,
+            else_branch,
+            continuation,
+            ..
+        }
+        | InternalProofNode::Cases {
+            index,
+            disjunction: condition,
+            ensuring,
+            then_branch,
+            else_branch,
+            continuation,
+            ..
+        } => (
+            index,
+            Some(condition),
+            ensuring,
+            then_branch,
+            else_branch,
+            continuation,
+        ),
+        InternalProofNode::Branch {
+            index,
+            ensuring,
+            then_branch,
+            else_branch,
+            continuation,
+            ..
+        } => (
+            index,
+            None,
+            ensuring,
+            then_branch,
+            else_branch,
+            continuation,
+        ),
+        _ => return Ok(Ok(None)),
     };
     let arms = [then_branch.as_ref(), else_branch.as_ref()];
     let (finishing_then, site) = match arms.map(direct_finish_site) {
@@ -6267,24 +6317,55 @@ fn try_finish_through_open_scope<'a>(
         _ => return Ok(Ok(None)),
     };
     let mut capture = expansion_capture.as_deref().cloned();
+    let scope = driven!(advance_linear_open_scope(
+        scope.clone(),
+        prefix,
+        capture.as_mut(),
+        proof_site,
+        owning_source_index,
+    ));
+    if scope.is_at_function_exit() {
+        return Ok(Ok(None));
+    }
     let scope = scope.with_execution_tactic_index(*index)?;
-    let disjunction = matches!(body, InternalProofNode::Cases { .. });
+    let disjunction = matches!(split_node, InternalProofNode::Cases { .. });
     let scope = if ensuring.is_some() || disjunction {
         scope.prepare_entry_interface()?
     } else {
         scope
     };
-    let (entry, split, record) = if disjunction {
-        let entry = prove_execution_disjunction(scope.body(), condition)?;
-        let (split, record) = entry.split_focused_execution_disjunction(condition.clone())?;
-        (entry, split, record)
-    } else {
-        let (split, record) = scope.split_execution_if(condition.clone())?;
-        (scope.body().clone(), split, record)
+    let (entry, split, record) = match condition {
+        Some(condition) if disjunction => {
+            let entry = prove_execution_disjunction(scope.body(), condition)?;
+            let (split, record) = entry.split_focused_execution_disjunction(condition.clone())?;
+            (entry, split, ScopedFinishSplit::Proposition(record))
+        }
+        Some(condition) => {
+            let (split, record) = scope.split_execution_if(condition.clone())?;
+            (
+                scope.body().clone(),
+                split,
+                ScopedFinishSplit::Proposition(record),
+            )
+        }
+        None => {
+            let (split, record) = scope.split_execution_branch()?;
+            if record.sole_feasible_arm().is_some()
+                || ensuring.is_some() && !record.supports_interface_branch()
+            {
+                return Ok(Ok(None));
+            }
+            (
+                scope.body().clone(),
+                split,
+                ScopedFinishSplit::Branch(record),
+            )
+        }
     };
+    let branch = record.execution_branch();
     let private = driven!(advance_finishing_function_arm(
-        split.focus_execution_if_arm(&record, finishing_then)?,
-        None,
+        record.focus(&split, finishing_then)?,
+        branch,
         arms[usize::from(!finishing_then)],
         site,
         0,
@@ -6295,8 +6376,8 @@ fn try_finish_through_open_scope<'a>(
     ));
     let private = scope.restore_open_split_arm(private, false)?;
     let continuing = driven!(advance_focused_execution_region(
-        private.focus_execution_if_arm(&record, !finishing_then)?,
-        None,
+        record.focus(&private, !finishing_then)?,
+        branch,
         arms[usize::from(finishing_then)],
         capture.as_mut(),
         proof_site,
@@ -6305,6 +6386,14 @@ fn try_finish_through_open_scope<'a>(
     ));
     let continuing = if let Some(assertions) = ensuring {
         continuing.check_sole_arm_interface(assertions)?
+    } else {
+        continuing
+    };
+    if continuing.is_at_function_exit() {
+        return Ok(Ok(None));
+    }
+    let continuing = if let Some(branch) = branch {
+        continuing.continue_arm_into_parent_frontier(branch)?
     } else {
         continuing
     };
@@ -6331,7 +6420,14 @@ fn try_finish_through_open_scope<'a>(
         0,
     ));
     let terminal = driven!(finish_terminal_if_arm(continuing));
-    let closed = scope.finish_open_split(&entry, &record, terminal)?;
+    let closed = match record {
+        ScopedFinishSplit::Proposition(record) => {
+            scope.finish_open_split(&entry, &record, terminal)?
+        }
+        ScopedFinishSplit::Branch(record) => {
+            scope.finish_open_execution_split(&record, terminal)?
+        }
+    };
     if let (Some(destination), Some(capture)) = (expansion_capture, capture) {
         *destination = capture;
     }
