@@ -54,10 +54,6 @@ const QUARANTINED: &[(&str, &str)] = &[
         "point-named reads: proof needs an explicit step the memory walk supplied",
     ),
     (
-        "marked-linked-list",
-        "point-named reads: proof needs an explicit step the memory walk supplied",
-    ),
-    (
         "owned-string",
         "point-named reads: proof needs an explicit step the memory walk supplied",
     ),
