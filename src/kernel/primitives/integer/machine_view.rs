@@ -548,7 +548,7 @@ impl SharedMachineIntegerTerm {
                 if matches!(
                     term.node(),
                     KernelTermNode::Call { .. } | KernelTermNode::ApplicationCount(_)
-                ) =>
+                ) || term.node().written_word_slots().is_some() =>
             {
                 MachineOperandView::Shared(term)
             }
@@ -563,6 +563,7 @@ impl SharedMachineIntegerTerm {
 }
 
 pub(crate) enum MachineCallWords<'a> {
+    Written(&'a [WrittenWordSlot]),
     Native(&'a [OldMachineTerm]),
     Shared(&'a [KernelTerm]),
 }
@@ -570,18 +571,25 @@ pub(crate) enum MachineCallWords<'a> {
 impl<'a> MachineCallWords<'a> {
     pub(crate) fn len(&self) -> usize {
         match self {
+            Self::Written(slots) => slots.len(),
             Self::Native(items) => items.len(),
             Self::Shared(items) => items.len(),
+        }
+    }
+
+    /// Borrow one written argument without preparing any sibling.
+    pub(crate) fn get(&self, index: usize) -> Option<MachineOperandView<'a>> {
+        match self {
+            Self::Written(slots) => Some(MachineOperandView::Old(slots.get(index)?.word())),
+            Self::Native(words) => words.get(index).map(MachineOperandView::Old),
+            Self::Shared(words) => words.get(index).map(MachineOperandView::Shared),
         }
     }
 
     pub(crate) fn iter(
         &self,
     ) -> impl ExactSizeIterator<Item = MachineOperandView<'a>> + DoubleEndedIterator + '_ {
-        (0..self.len()).map(|i| match self {
-            Self::Native(words) => MachineOperandView::Old(&words[i]),
-            Self::Shared(words) => MachineOperandView::Shared(&words[i]),
-        })
+        (0..self.len()).map(|i| self.get(i).expect("index within call arity"))
     }
 }
 
@@ -606,6 +614,7 @@ impl<'a> MachineOperandView<'a> {
                     let (format, bits) = literal.written_bits();
                     return Some(Leaf::Literal(format, bits));
                 }
+                node if node.written_word_slots().is_some() => return None,
                 _ => root.retained_machine_input()?,
             },
             Self::Old(written) => written,
@@ -627,6 +636,9 @@ impl<'a> MachineOperandView<'a> {
 
     pub(crate) fn word_call(self) -> Option<(&'a str, MachineCallWords<'a>)> {
         match self {
+            Self::Shared(root) if let Some((name, slots)) = root.node().written_word_slots() => {
+                Some((name, MachineCallWords::Written(slots)))
+            }
             Self::Shared(root) => match root.node() {
                 KernelTermNode::MachineWordCall { name, arguments } => {
                     Some((name, MachineCallWords::Shared(arguments)))

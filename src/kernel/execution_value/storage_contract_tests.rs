@@ -276,40 +276,48 @@ fn word_call_storage_borrows_unsized_arguments_and_their_exact_read_points() {
             } else {
                 point.clone().for_indexed_cell_read()
             };
+            let read =
+                OldMachineTerm::read_named(selected.clone(), address.clone(), LoadKind::Bits64);
+            let OldMachineTerm::MemoryLoad(_, written_cell, _) = &read else {
+                unreachable!()
+            };
+            let load = written_cell.load().clone();
             let call = OldMachineTerm::PureFunctionApplication {
                 name: "word_source".into(),
-                arguments: vec![
-                    OldMachineTerm::Variable(variable),
-                    OldMachineTerm::read_named(selected, address.clone(), LoadKind::Bits64),
-                ],
+                arguments: vec![OldMachineTerm::Variable(variable), read],
             };
-            StoredMemoryValue::from(ProgramValue::UInt8(call))
+            (
+                StoredMemoryValue::from(ProgramValue::UInt8(call)),
+                selected,
+                load,
+            )
         };
         let first = cell(exact_first);
         let second = cell(!exact_first);
-        assert_eq!(first, second);
+        assert_eq!(first.0, second.0);
         let exports = KernelTermExport::machine_export_count();
-        for (cell, exact) in [(second, !exact_first), (first, exact_first)] {
+        for (cell, point, load) in [second, first] {
             let stored = StoredMachineTerm::from_value(cell.into_value()).unwrap();
             let root = stored.root().expect("retained call spelling");
             assert_eq!(root.ty(), &KernelType::Program(ProgramType::UInt8));
             let (name, slots) = stored.operand_view().word_call().unwrap();
             assert_eq!(name, "word_source");
-            let mut slots = slots.iter();
             assert!(
-                matches!(slots.next(), Some(MachineOperandView::Old(OldMachineTerm::Variable(v))) if *v == variable)
+                matches!(slots.get(0), Some(MachineOperandView::Old(OldMachineTerm::Variable(v))) if *v == variable)
             );
             let Some(MachineOperandView::Old(OldMachineTerm::MemoryLoad(
                 selected,
                 cell,
                 LoadKind::Bits64,
-            ))) = slots.next()
+            ))) = slots.get(1)
             else {
                 panic!("written read argument");
             };
-            assert_eq!(selected.is_exact_read(), exact);
+            assert_eq!(selected.is_exact_read(), point.is_exact_read());
+            assert_eq!(selected.read_version_id(), point.read_version_id());
+            assert_eq!(cell.load(), &load);
             assert_eq!(cell.address(), &address);
-            assert!(slots.next().is_none());
+            assert!(slots.get(2).is_none());
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }

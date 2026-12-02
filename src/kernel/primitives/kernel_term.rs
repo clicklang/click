@@ -20,8 +20,11 @@ pub(crate) use algebraic_call::KernelAlgebraicCall;
 mod algebraic_equality;
 mod float;
 mod machine;
+mod written_word;
 pub(crate) use float::FloatOperandView;
 pub use float::{KernelFloatCall, KernelFloatType, StoredFloatArithmetic};
+use written_word::WrittenWordInput;
+pub(crate) use written_word::WrittenWordSlot;
 mod matches;
 pub(crate) use matches::KernelMatchArm;
 pub(crate) use matches::{KernelConstructor, KernelMatch};
@@ -311,8 +314,8 @@ pub struct KernelImportedScalar {
 
 #[derive(Clone, Debug)]
 enum ImportedScalarSource {
-    Exact(Arc<OldMachineTerm>),
-    Observed(Arc<OldMachineTerm>),
+    Exact(Arc<WrittenWordInput>),
+    Observed(Arc<WrittenWordInput>),
     Call {
         argument: KernelCallArgument,
         observed: bool,
@@ -326,7 +329,9 @@ impl KernelImportedScalar {
 
     pub(crate) fn value(&self) -> &OldMachineTerm {
         match &self.source {
-            ImportedScalarSource::Exact(value) | ImportedScalarSource::Observed(value) => value,
+            ImportedScalarSource::Exact(value) | ImportedScalarSource::Observed(value) => {
+                value.value()
+            }
             ImportedScalarSource::Call { argument, .. } => {
                 Self::call_input(argument).expect("scalar call argument").1
             }
@@ -423,7 +428,7 @@ pub struct KernelWrittenMachine {
 enum WrittenMachineSource {
     Expression {
         identity: u64,
-        value: Arc<OldMachineTerm>,
+        value: Arc<WrittenWordInput>,
     },
     AddressIndex(SharedMachineIntegerTerm),
 }
@@ -445,7 +450,7 @@ impl KernelWrittenMachine {
             format,
             source: WrittenMachineSource::Expression {
                 identity,
-                value: Arc::new(value),
+                value: Arc::new(WrittenWordInput::new(value)),
             },
         }
     }
@@ -463,7 +468,7 @@ impl KernelWrittenMachine {
 
     pub(crate) fn value(&self) -> &OldMachineTerm {
         match &self.source {
-            WrittenMachineSource::Expression { value, .. } => value,
+            WrittenMachineSource::Expression { value, .. } => value.value(),
             WrittenMachineSource::AddressIndex(index) => index.structural_value(),
         }
     }
@@ -987,6 +992,7 @@ impl NodeKey {
         // Generic arguments can own a native tree. Read it only when this
         // descriptor is actually used as a machine operand.
         let machine_constant = match &node {
+            _ if node.written_word_slots().is_some() => OnceLock::from(None),
             KernelTermNode::ImportedScalar(_)
             | KernelTermNode::ObservedArgument(_)
             | KernelTermNode::CallArgument(_) => OnceLock::new(),
@@ -1848,7 +1854,7 @@ impl KernelTerm {
             KernelType::Program(ty),
             KernelTermNode::ImportedScalar(KernelImportedScalar {
                 carrier: ty,
-                source: ImportedScalarSource::Exact(Arc::new(value.clone())),
+                source: ImportedScalarSource::Exact(Arc::new(WrittenWordInput::new(value.clone()))),
             }),
         )
     }
