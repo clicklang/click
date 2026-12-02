@@ -3710,6 +3710,7 @@ pub(super) fn record_current_statement_entry(
     tactic_name: &str,
 ) -> Result<(), ClickError> {
     let current_state = match &frontier.position {
+        FrontierPosition::FunctionEntry if frontier.entry_member_prefix => state.clone(),
         FrontierPosition::FunctionEntry => program_function_entry_state(state, function, arguments)
             .ok_or_else(|| {
                 ClickError::new(format!(
