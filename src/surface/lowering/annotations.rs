@@ -318,7 +318,12 @@ impl SpecElaborationContext {
     ) -> Option<ProgramType> {
         self.values.get(name).and_then(|value| match value {
             SpecExpression::Value(value) => value.value().pointer()?.program_type().pointee_type(),
-            _ => None,
+            // Any other bound value reads at its own type's pointee, such as
+            // a generated binder bound to its cast to the declared pointer.
+            value => spec_expression_click_type(value)?
+                .interface_type()?
+                .to_kernel_type()
+                .pointee_type(),
         })
     }
 

@@ -291,11 +291,31 @@ impl StoredProgramValue {
     }
 
     pub(crate) fn program_type(&self) -> ProgramType {
-        self.value().program_type()
+        self.0.program_type()
     }
+
+    /// Preserve a captured producer or introduce the exact written leaf
+    /// directly from its descriptor, including a registered variable's name.
+    pub(crate) fn producer_root(&self) -> Option<KernelTerm> {
+        self.root().cloned().or_else(|| {
+            let leaf = self.0.written_machine_leaf()?;
+            let carrier = MachineIntegerType::from_program_type(self.program_type())?;
+            KernelTerm::from_written_leaf(carrier, leaf)
+        })
+    }
+
     pub(crate) fn machine_literal(&self) -> Option<MachineIntegerConstant> {
+        if let Some(leaf) = self.0.written_machine_leaf() {
+            let WrittenMachineLeaf::Literal(format, bits) = leaf else {
+                return None;
+            };
+            let carrier = MachineIntegerType::from_program_type(self.program_type())?;
+            return carrier.constant_from_term(&OldMachineTerm::Constant { format, bits });
+        }
         let (format, word) = self.value().written_machine()?;
-        format.constant_from_term(&word.written_input_view().literal()?)
+        word.written_input_view()
+            .written_literal()?
+            .constant_at(format)
     }
 
     pub(crate) fn int32_word(&self) -> Option<MachineOperandView<'_>> {

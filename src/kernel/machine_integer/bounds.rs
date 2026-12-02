@@ -19,21 +19,23 @@
 
 use super::representation::{self, Division};
 #[cfg(test)]
+use crate::kernel::OldMachineTerm;
+#[cfg(test)]
 use crate::kernel::binary_node;
-use crate::kernel::{IntegerTerm, OldMachineTerm, Proposition, SharedMachineIntegerTerm};
 use crate::kernel::{
-    bits32_constant, constant_i64, constant_u32, constant_u64, int64_constant, uint64_constant,
+    IntegerTerm, KernelMachineLiteral, MachineIntegerType, Proposition, SharedMachineIntegerTerm,
 };
 use num_bigint::BigInt;
 use num_traits::{One, Signed, ToPrimitive, Zero};
 
 /// The constant a machine word spells, read as unsigned bits: a shift
 /// amount is a count, whatever word carries it.
-fn unsigned_constant(term: &OldMachineTerm) -> Option<BigInt> {
-    match term {
-        bits32_constant!(value) => Some(BigInt::from(constant_u32(*value))),
-        int64_constant!(value) => Some(BigInt::from(constant_i64(*value))),
-        uint64_constant!(value) => Some(BigInt::from(constant_u64(*value))),
+fn unsigned_constant(literal: &KernelMachineLiteral) -> Option<BigInt> {
+    let (format, bits) = literal.written_bits();
+    match format {
+        MachineIntegerType::Int32 | MachineIntegerType::UInt32 => Some(BigInt::from(bits as u32)),
+        MachineIntegerType::Int64 => Some(BigInt::from(bits as i64)),
+        MachineIntegerType::UInt64 => Some(BigInt::from(bits as u64)),
         _ => None,
     }
 }
@@ -41,11 +43,9 @@ fn unsigned_constant(term: &OldMachineTerm) -> Option<BigInt> {
 /// A count literal keeps its own promoted type, which need not be the
 /// shifted operand's type (for example a uint64 shifted by an int32 literal).
 pub(crate) fn constant_shift_count(count: crate::kernel::MachineOperandView<'_>) -> Option<u32> {
-    let literal = count.literal()?;
-    let OldMachineTerm::Constant { format, .. } = &literal else {
-        return None;
-    };
-    format.constant_from_term(&literal)?.to_integer().to_u32()
+    let literal = count.written_literal()?;
+    let (format, _) = literal.written_bits();
+    literal.constant_at(format)?.to_integer().to_u32()
 }
 
 /// The positive literal divisor of a remainder at its own machine format.
@@ -56,7 +56,7 @@ pub(crate) fn positive_literal_remainder_divisor(
     let (Division::Remainder, [_, divisor]) = representation::view_division(ty, value)? else {
         return None;
     };
-    let divisor = ty.constant_from_term(&divisor.literal()?)?.to_integer();
+    let divisor = divisor.written_literal()?.constant_at(ty)?.to_integer();
     divisor.is_positive().then_some(divisor)
 }
 
@@ -74,11 +74,10 @@ pub(crate) fn operation_bound(
     let format = ty.format();
     let signed = format.is_signed();
     let (division, [operand, divisor]) = representation::view_division(ty, value.operand_view())?;
-    let divisor_word = divisor.literal()?;
-    let divisor = &divisor_word;
+    let divisor = divisor.written_literal()?;
     let divisor = match division {
         Division::ShiftRight => {
-            let amount = usize::try_from(unsigned_constant(divisor)?).ok()?;
+            let amount = usize::try_from(unsigned_constant(&divisor)?).ok()?;
             if amount >= usize::try_from(format.bits()).ok()? {
                 return None;
             }
@@ -86,10 +85,8 @@ pub(crate) fn operation_bound(
         }
         // A signed divisor is read at its format: the word `0xffffffff`
         // is `-1`, not a positive number.
-        Division::Quotient | Division::Remainder if signed => {
-            ty.constant_from_term(divisor)?.to_integer()
-        }
-        Division::Quotient | Division::Remainder => unsigned_constant(divisor)?,
+        Division::Quotient | Division::Remainder if signed => divisor.constant_at(ty)?.to_integer(),
+        Division::Quotient | Division::Remainder => unsigned_constant(&divisor)?,
     };
     if divisor <= BigInt::zero() {
         return None;

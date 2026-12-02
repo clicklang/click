@@ -308,15 +308,12 @@ impl IteratedMemory {
         }
     }
 
-    /// Every bitvector term the fact carries, pointers' offsets excluded.
-    pub(crate) fn terms(&self) -> impl Iterator<Item = &OldMachineTerm> {
-        [
-            self.lower.old_form(),
-            self.upper.old_form(),
-            self.guard.value.old_form(),
-        ]
-        .into_iter()
-        .chain(self.holes.iter().map(StoredMachineTerm::old_form))
+    /// Every machine operand the fact carries, excluding pointer offsets.
+    pub(crate) fn operands(&self) -> impl Iterator<Item = MachineOperandView<'_>> {
+        [&self.lower, &self.upper, &self.guard.value]
+            .into_iter()
+            .chain(self.holes.iter())
+            .map(StoredMachineTerm::operand_view)
     }
 
     /// Both pointers the fact carries.

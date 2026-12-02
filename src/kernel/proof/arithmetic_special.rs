@@ -2755,7 +2755,7 @@ fn shift_count_mask(
     [(left, right), (right, left)]
         .into_iter()
         .find_map(|(count, literal)| {
-            (width.constant_from_term(&literal.literal()?)?.to_integer() == mask.into())
+            (literal.written_literal()?.constant_at(width)?.to_integer() == mask.into())
                 .then_some(count)
         })
 }
@@ -2856,7 +2856,7 @@ fn signed_shift_bound_mask_identity_view(
         _ => i64::MAX,
     };
     if format != width
-        || width.constant_from_term(&maximum.literal()?)?.to_integer() != signed_max.into()
+        || maximum.written_literal()?.constant_at(width)?.to_integer() != signed_max.into()
     {
         return None;
     }
@@ -2889,7 +2889,7 @@ fn signed_max_shift(
         64 => (i64::MAX, MachineIntegerType::UInt64),
         _ => return None,
     };
-    if format.constant_from_term(&max.literal()?)?.to_integer() != max_value.into() {
+    if max.written_literal()?.constant_at(format)?.to_integer() != max_value.into() {
         return None;
     }
     Some((unsigned, count))
@@ -3359,7 +3359,7 @@ fn odd_product_operand_nonzero(
     [(left, right), (right, left)]
         .into_iter()
         .find_map(|(operand, multiplier)| {
-            let multiplier = format.constant_from_term(&multiplier.literal()?)?;
+            let multiplier = multiplier.written_literal()?.constant_at(format)?;
             if multiplier.bits() & 1 == 0 {
                 return None;
             }
@@ -3404,7 +3404,7 @@ pub(in crate::kernel) fn bitwise_divisor_excludes(
         return false;
     }
     crate::instrumentation::record_deterministic_work(1);
-    let constant = |operand: View<'_>| format.constant_from_term(&operand.literal()?);
+    let constant = |operand: View<'_>| operand.written_literal()?.constant_at(format);
     if !minus_one
         && operands
             .iter()
@@ -4170,7 +4170,10 @@ fn rounded_integer_float_endpoint(
         } else {
             (right, left)
         };
-        let literal = format.constant_from_term(&literal.operand_view().literal()?)?;
+        let literal = literal
+            .operand_view()
+            .written_literal()?
+            .constant_at(format)?;
         if MachineAtom::from_numeric_operand(format, named.operand_view())
             != MachineAtom::from_numeric_operand(format, operand)
         {

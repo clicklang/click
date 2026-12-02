@@ -1610,13 +1610,17 @@ pub(super) fn check_binder_body_elaboration(
 ) {
     crate::instrumentation::uncharged_debug_check(|| {
         let elaborator = lowerer.elaborator();
-        assert_eq!(
-            elaborator.elaborate_proposition(
-                body,
-                &TypingEnvironment::of(outer).with_declared(name, declared.clone()),
-            ),
-            elaborator.elaborate_proposition(body, &TypingEnvironment::of(body_environment)),
-            "binder `{name:?}` declared `{declared:?}`: its body elaborates differently from its lowered context"
+        // The declared binder may type what its lowered context leaves
+        // `Untyped`; where both type a node, they agree.
+        let declared_body = elaborator.elaborate_proposition(
+            body,
+            &TypingEnvironment::of(outer).with_declared(name, declared.clone()),
+        );
+        let context_body =
+            elaborator.elaborate_proposition(body, &TypingEnvironment::of(body_environment));
+        assert!(
+            declared_body.refines(&context_body),
+            "binder `{name:?}` declared `{declared:?}`: its body elaborates differently from its lowered context\n declared: {declared_body:?}\n  context: {context_body:?}"
         );
     });
 }

@@ -186,6 +186,13 @@ impl Declarations<'_> {
                 name.metadata_in(self.pointer_element_types.as_ref())
                     .copied()
             })
+            // A theorem's native pointer parameter reads at its declared
+            // type's pointee; a struct pointer's carrier is its element.
+            .or_else(|| {
+                name.metadata_in(self.click_parameter_types.as_ref())
+                    .and_then(ClickType::interface_type)
+                    .and_then(|ty| ty.to_kernel_type().pointee_type())
+            })
     }
 
     /// The declared C type of a parameter or local named in a clause, from

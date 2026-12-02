@@ -41,52 +41,22 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
             budget.check_path_width(paths.len())?;
             return Ok(paths);
         }
-        ProgramExpression::Value(value) if let Some(root) = value.root() => {
+        ProgramExpression::Value(value) if let Some(root) = value.producer_root() => {
             budget.consume_expression_step()?;
             budget.check_path_width(1)?;
+            let value = ExecutionValue::Shared(root);
             let mut facts = ExecutionFacts::new();
-            let outcome = if let Some((format, word)) = value.value().written_machine()
+            let outcome = if let Some((format, word)) = value.written_machine()
                 && format.format().bits() == 128
                 && !format.accepts_wide_operand(word.written_input_view())
             {
                 ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
             } else {
-                super::expression::add_retained_local_range_facts(
-                    &mut facts,
-                    assumptions,
-                    value.value(),
-                );
-                ExpressionOutcome::Value(root.clone().into())
+                super::expression::add_retained_local_range_facts(&mut facts, assumptions, &value);
+                ExpressionOutcome::Value(value)
             };
             return Ok(vec![ExecutionValuePath {
                 outcome,
-                facts,
-                obligations: vec![],
-            }]);
-        }
-        ProgramExpression::Value(value)
-            if let Some(native @ (crate::kernel::integer_c_value!(word))) =
-                value.value().native_payload()
-                && super::expression::valid_expression_carrier(native)
-                && let Some(format) =
-                    MachineIntegerType::from_program_type(native.program_type())
-                && let Some(root) = KernelTerm::from_written_machine_leaf(format, word) =>
-        {
-            budget.consume_expression_step()?;
-            budget.check_path_width(1)?;
-            crate::kernel::debug_assert_widths(
-                "an evaluated expression",
-                || crate::kernel::value_mismatch(native),
-                native,
-            );
-            let mut facts = ExecutionFacts::new();
-            super::expression::add_narrow_integer_range_execution_pure_facts(
-                &mut facts,
-                assumptions,
-                native,
-            );
-            return Ok(vec![ExecutionValuePath {
-                outcome: ExpressionOutcome::Value(root.into()),
                 facts,
                 obligations: vec![],
             }]);
