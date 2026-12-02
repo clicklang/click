@@ -134,6 +134,10 @@ impl TermRewrite<'_> {
                     && root.has_machine_conversions()
                     && (source.is_none()
                         || source.as_ref().is_some_and(KernelTerm::has_machine_matches)
+                        || (matches!(term.node(), KernelTermNode::IntegerToMachine { .. })
+                            && from.integer_conversion().is_some())
+                        || (matches!(term.node(), KernelTermNode::BoolCast { .. })
+                            && from.boolean_conversion().is_some())
                         || matches!(from, MachineOperandView::Shared(value) if value.has_machine_conversions()))
                 {
                     let Some(found) = opaque_sources
@@ -224,6 +228,19 @@ impl TermRewrite<'_> {
                 pending.push((term.clone(), true));
                 pending.extend(children.into_iter().rev().map(|child| (child, false)));
                 continue;
+            }
+            if !self.source_variables_reserved
+                && matches!(
+                    term.node(),
+                    KernelTermNode::IntegerToMachine { .. } | KernelTermNode::BoolCast { .. }
+                )
+            {
+                let mut variables = self.new_carrier_variables();
+                collect_machine_operand_carriers(MachineOperandView::Shared(&term), &mut variables);
+                self.reserve_source_variables(variables);
+                if self.checked_work_exhausted() {
+                    return None;
+                }
             }
             let value = match term.node() {
                 KernelTermNode::Match(matched) => self
@@ -336,9 +353,32 @@ impl TermRewrite<'_> {
                     let value = self.bits(original);
                     term.rewritten_machine_leaf(format, original, &value)
                 }
-                KernelTermNode::IntegerToMachine { .. } | KernelTermNode::BoolCast { .. } => {
-                    let value = self.bits(term.machine_conversion_leaf().expect("conversion leaf"));
-                    KernelTerm::retained_machine_operand(format, MachineOperandView::Old(&value))
+                KernelTermNode::IntegerToMachine {
+                    destination,
+                    operand,
+                } => {
+                    let view = MachineOperandView::Shared(&term);
+                    let (_, integer) = view.stored_integer_conversion()?;
+                    let rewritten: SharedIntegerTerm = self.integer_shared(&integer).into();
+                    let child = if rewritten == integer {
+                        operand.clone()
+                    } else {
+                        KernelTermImport::default().integer(&rewritten)
+                    };
+                    KernelTerm::integer_to_machine(*destination, child).ok()?
+                }
+                KernelTermNode::BoolCast { destination, .. } => {
+                    let view = MachineOperandView::Shared(&term);
+                    let (_, guard) = view.boolean_conversion()?;
+                    let (rewritten, fold_literal) = self.rewrite_bool_cast_operand(&guard);
+                    if fold_literal && let Some(literal) = rewritten.operand_view().constant() {
+                        imported(
+                            *destination,
+                            OldMachineTerm::bool_literal_word(*destination, literal),
+                        )
+                    } else {
+                        KernelTerm::bool_cast(*destination, rewritten.kernel_operand()).ok()?
+                    }
                 }
                 KernelTermNode::MachineBinary {
                     format: operation_format,
@@ -1205,6 +1245,40 @@ mod tests {
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(TermRewrite::empty().integer(&input), expected);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn rewrite_conditional_casts_without_caching_the_native_conversion() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt16;
+        let source: SharedIntegerTerm = IntegerTerm::var(Variable(1_006_641)).into();
+        let target: SharedIntegerTerm = IntegerTerm::constant_i64(7).into();
+        let guard = StoredConditionTerm::variable(Variable(1_006_642));
+        let convert = KernelTerm::integer_to_machine(format, source.root().clone()).unwrap();
+        let boolean = KernelTerm::bool_cast(format, KernelTerm::boolean_literal(true)).unwrap();
+        let original = KernelTerm::machine_if_shared(
+            format,
+            [guard.kernel_operand(), convert.clone(), boolean.clone()],
+        );
+        let native = KernelTermExport::machine(&original).unwrap();
+        for exact in [false, true] {
+            let rewrite = || {
+                if exact {
+                    TermRewrite::for_integer_exact(&source, &target)
+                } else {
+                    TermRewrite::for_arithmetic_comparison()
+                }
+            };
+            let expected = rewrite().bits(&native);
+            let machine_exports = KernelTermExport::machine_export_count();
+            let integer_exports = KernelTermExport::integer_export_count();
+            let actual = rewrite().shared_machine_operand(&original).unwrap();
+            assert!(!convert.has_cached_machine_leaf());
+            assert!(!boolean.has_cached_machine_leaf());
+            assert_eq!(KernelTermExport::machine_export_count(), machine_exports);
+            assert_eq!(KernelTermExport::integer_export_count(), integer_exports);
+            assert_eq!(KernelTermExport::machine(&actual).unwrap(), expected);
+        }
     }
 
     #[test]

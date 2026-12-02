@@ -13,6 +13,8 @@ enum Shape {
     Fold(Variable, Variable, [usize; 4]),
     Match(AlgebraicTerm, Vec<(String, Vec<AlgebraicValue>, usize)>),
     If(StoredConditionTerm, [usize; 2]),
+    BoolCast(MachineIntegerType, StoredConditionTerm),
+    IntegerToMachine(MachineIntegerType, SharedIntegerTerm),
     Native(OldMachineTerm),
     Application(std::sync::Arc<PureApplicationIdentity>),
     Binary(MachineIntegerType, MachineBinaryOp, [usize; 2]),
@@ -154,11 +156,20 @@ impl<'a> MachineSourceMatcher<'a> {
                     destination,
                     operand,
                 } => Shape::Cast(*encoding, *source, *destination, self.nodes[&operand.id()]),
+                _ if let Some((destination, value)) =
+                    MachineOperandView::Shared(term).boolean_conversion() =>
+                {
+                    Shape::BoolCast(destination, value)
+                }
+                _ if let Some((destination, value)) =
+                    MachineOperandView::Shared(term).stored_integer_conversion() =>
+                {
+                    Shape::IntegerToMachine(destination, value)
+                }
                 KernelTermNode::Call { .. } => Shape::Application(term.machine_call_identity()?),
                 KernelTermNode::MachineObservationInput { .. }
                 | KernelTermNode::ApplicationCount(_)
-                | KernelTermNode::WrittenMachine(_)
-                | KernelTermNode::BoolCast { .. } => {
+                | KernelTermNode::WrittenMachine(_) => {
                     let value = term
                         .machine_conversion_leaf()
                         .expect("retained native machine leaf");
@@ -248,13 +259,53 @@ mod tests {
         let root = KernelTermImport::default()
             .machine_arithmetic(MachineIntegerType::Int32, &values[1])
             .unwrap();
+        assert!(!root.has_cached_machine_leaf());
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(
             MachineSourceMatcher::new(MachineOperandView::Old(&values[0]))
                 .matches(MachineIntegerType::Int32, &root),
             Some(true)
         );
+        assert!(!root.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn integer_conversion_sources_preserve_the_written_operand_and_destination() {
+        let _session = VerificationSession::enter();
+        let variable = Variable(1_006_630);
+        let observation = MachineIntegerType::Int32;
+        let destination = MachineIntegerType::UInt16;
+        let operand: SharedIntegerTerm = IntegerTerm::var(variable).into();
+        let native = OldMachineTerm::IntegerToMachine {
+            destination,
+            value: operand.clone(),
+        };
+        let written = KernelTermImport::default()
+            .boolean_call_operand(PureFunctionArgument::Integer(operand.clone()));
+        let converted = |to, value| {
+            KernelTerm::integer_to_machine(to, value)
+                .unwrap()
+                .with_machine_observation_type(observation)
+        };
+        let mut matcher = MachineSourceMatcher::new(MachineOperandView::Old(&native));
+        let exports = KernelTermExport::integer_export_count();
+        for (candidate, expected) in [
+            (converted(destination, written.clone()), true),
+            (converted(destination, operand.root().clone()), true),
+            (converted(MachineIntegerType::Int16, written), false),
+            (
+                converted(
+                    destination,
+                    KernelTerm::variable(KernelType::Integer, Variable(variable.0 + 1)),
+                ),
+                false,
+            ),
+        ] {
+            assert_eq!(matcher.matches(observation, &candidate), Some(expected));
+            assert!(!candidate.has_cached_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::integer_export_count(), exports);
     }
 
     #[test]

@@ -7851,6 +7851,35 @@ impl<'a> TermRewrite<'a> {
         true
     }
 
+    /// Whether a decided rewritten guard becomes a word depends on the
+    /// rewrite rule. Exact Integer congruence can preserve a written cast of
+    /// a literal; ordinary substitution admits the C1 constant.
+    fn rewrite_bool_cast_operand(
+        &mut self,
+        guard: &StoredConditionTerm,
+    ) -> (StoredConditionTerm, bool) {
+        if let Some(value) = self.rewrite_boolean_field(guard) {
+            let fold_literal =
+                self.integer_exact.is_none() || guard.producer_view().constant().is_none();
+            return (value, fold_literal);
+        }
+        if let Some(conditions) = &mut self.collected_conditions
+            && guard.producer_view().constant().is_none()
+        {
+            conditions.push(guard.clone());
+        }
+        let value = self
+            .rewrite_float_predicate(guard.operand_view())
+            .or_else(|| self.rewrite_algebraic_equality(guard.operand_view()))
+            .or_else(|| self.rewrite_stored_overflow(guard.producer_view()))
+            .unwrap_or_else(|| self.condition(guard.old_form()));
+        if self.integer_exact.is_some() {
+            (value, false)
+        } else {
+            (folded_stored_machine_condition(value), true)
+        }
+    }
+
     pub(crate) fn bits(&mut self, v: &OldMachineTerm) -> OldMachineTerm {
         self.bits_with_match_reduction(v, !MATCH_REDUCTION_SUSPENDED.with(std::cell::Cell::get))
     }
@@ -8216,29 +8245,11 @@ impl<'a> TermRewrite<'a> {
             // Rule C1: the cast of the rewritten `Bool`, folded when the
             // rewrite decided it. The `Bool` guards its cast's value.
             OldMachineTerm::BoolCast { to, value } => {
-                if let Some(field) = self.rewrite_boolean_field(value) {
-                    if self.integer_exact.is_some() && value.producer_view().constant().is_some() {
-                        return OldMachineTerm::BoolCast {
-                            to: *to,
-                            value: field,
-                        };
-                    }
-                    return OldMachineTerm::bool_cast_stored(*to, field);
-                }
-                if let Some(conditions) = &mut self.collected_conditions
-                    && value.producer_view().constant().is_none()
-                {
-                    conditions.push(value.clone());
-                }
-                let value = self
-                    .rewrite_float_predicate(value.operand_view())
-                    .or_else(|| self.rewrite_algebraic_equality(value.operand_view()))
-                    .or_else(|| self.rewrite_stored_overflow(value.producer_view()))
-                    .unwrap_or_else(|| self.condition(value.old_form()));
-                if self.integer_exact.is_some() {
-                    OldMachineTerm::BoolCast { to: *to, value }
+                let (value, fold_literal) = self.rewrite_bool_cast_operand(value);
+                if fold_literal {
+                    OldMachineTerm::bool_cast_stored(*to, value)
                 } else {
-                    OldMachineTerm::bool_cast_stored(*to, folded_stored_machine_condition(value))
+                    OldMachineTerm::BoolCast { to: *to, value }
                 }
             }
             term => match (term.as_binary(), term.as_unary()) {
