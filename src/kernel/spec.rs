@@ -7381,13 +7381,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
         SpecExpression::Value(value) => vec![SpecExpressionPath {
             value: if budget.machine_result_production_disabled {
                 value.old_form().clone().into()
-            } else if let Some(root) = value.root() {
-                root.clone().into()
-            } else if let ExecutionValue::Native(native @ crate::kernel::integer_c_value!(word)) =
-                value.value()
-                && let Some(format) = MachineIntegerType::from_program_type(native.program_type())
-                && let Some(root) = KernelTerm::from_written_machine_leaf(format, word)
-            {
+            } else if let Some(root) = value.producer_root() {
                 root.into()
             } else {
                 value
@@ -10622,7 +10616,7 @@ fn evaluate_spec_range_fold_body_path_in(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Option<SpecExpressionPath>> {
-    let constant = |value: &SpecValue| value.machine()?.1.literal()?.as_const();
+    let constant = |value: &SpecValue| value.machine()?.1.written_word32();
     let endpoints = (constant(&start), constant(&end));
     let same_bound = || {
         int32_fold_operand(&start)

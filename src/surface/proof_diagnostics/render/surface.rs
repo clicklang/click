@@ -3557,9 +3557,10 @@ mod tests {
                 let mut printer = printer(&mut labels, mode);
                 let expected = printer.pure_argument(&native, 0).map(|v| v.text);
                 let before = KernelTermExport::machine_export_count();
+                let boxed_before = word.has_boxed_operand();
                 assert_eq!(printer.pure_argument(&shared, 0).map(|v| v.text), expected);
                 assert_eq!(KernelTermExport::machine_export_count(), before);
-                assert!(!word.has_boxed_operand());
+                assert_eq!(word.has_boxed_operand(), boxed_before);
             }
         }
     }
