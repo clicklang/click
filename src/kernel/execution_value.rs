@@ -1286,6 +1286,7 @@ enum WrittenMachineProducer {
     Leaf(WrittenMachineLeaf),
     Read(WrittenMachineRead),
     Address(Box<Address>, AddressObjectClass),
+    MixedCall(SharedPureApplication),
 }
 
 impl WrittenMachineProducer {
@@ -1301,6 +1302,7 @@ impl WrittenMachineProducer {
             Self::Leaf(WrittenMachineLeaf::ThreadHandle(id)) => KernelTerm::thread_handle(*id)
                 .retained_machine_leaf()
                 .expect("thread handle"),
+            Self::MixedCall(call) => call.native_call().clone(),
             Self::Read(read) => read.clone().into_word(),
             Self::Address(address, class) => {
                 OldMachineTerm::IntegerAddress(address.clone(), class.clone())
@@ -1318,6 +1320,7 @@ impl WrittenMachineProducer {
                 ScalarStorageKey::from_atom(ScalarAtom::Read(load, kind))
             }
             Self::Address(address, _) => ScalarStorageKey::integer_address(address),
+            Self::MixedCall(call) => ScalarStorageKey::mixed_call(call),
         }
     }
 }
@@ -1350,6 +1353,9 @@ impl StoredProgramPayload {
                 let root = KernelTerm::application_count(&application)
                     .with_machine_observation_type(carrier);
                 return Self::Value(root.into());
+            }
+            OldMachineTerm::ClickFunctionApplication { name, arguments } => {
+                WrittenMachineProducer::MixedCall(SharedPureApplication::intern(name, arguments))
             }
             read @ OldMachineTerm::MemoryLoad(..) => WrittenMachineProducer::Read(
                 WrittenMachineRead::from_word(read).expect("matched read"),
@@ -1496,6 +1502,9 @@ impl RetainedProgramValue {
                     KernelTerm::from_written_leaf(*carrier, *leaf)
                 }
                 WrittenMachineProducer::Read(read) => read.producer(*carrier),
+                // A common numeric call can erase the written value envelope.
+                // The selected application slots supply the exact output.
+                WrittenMachineProducer::MixedCall(_) => None,
                 WrittenMachineProducer::Address(address, class) => Some(
                     KernelTerm::numeric_address_term(*carrier, address, class.clone()),
                 ),
