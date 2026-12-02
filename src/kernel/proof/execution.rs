@@ -3875,7 +3875,7 @@ impl CheckedProofCaseArm {
 /// lands.
 #[derive(Clone)]
 pub(crate) struct CheckedProofCaseJoin {
-    partition: Arc<CheckedProofCasePartition>,
+    partition: Option<Arc<CheckedProofCasePartition>>,
     arms: Vec<CheckedProofCaseJoinArm>,
     start_state: ExecutionState,
     /// The source the arms were walked over from the split, and the source
@@ -3933,9 +3933,11 @@ fn case_join_arm_entry(
         CheckedExecutionEvent::ProofCase(entered) if entered.is_valid() => {
             Some((&entered.partition, vec![entered.arm_index], &entered.facts))
         }
-        CheckedExecutionEvent::ProofCaseJoin(inner) => {
-            Some((&inner.partition, inner.covered_cases(), &inner.joined_facts))
-        }
+        CheckedExecutionEvent::ProofCaseJoin(inner) => Some((
+            inner.partition.as_ref()?,
+            inner.covered_cases(),
+            &inner.joined_facts,
+        )),
         _ => None,
     }
 }
@@ -4089,7 +4091,7 @@ impl CheckedProofCaseJoin {
         }
         joined_state = joined_state.with_resource_context(resources);
         Ok(Self {
-            partition,
+            partition: Some(partition),
             arms: checked,
             start_state,
             start_source,
@@ -4109,6 +4111,7 @@ impl CheckedProofCaseJoin {
     fn construct_interface(
         parent: &ExecutionProofCore,
         root_facts: &PureFactStore,
+        call_split: Option<&CheckedCallOutcomeSplit>,
         arms: [(&ExecutionProofCore, &PureFactStore); 2],
         function: &ProgramFunction,
         arguments: &[ProgramExpression],
@@ -4119,23 +4122,92 @@ impl CheckedProofCaseJoin {
         successor_facts: &PureFactStore,
         old_reference: Option<&ExecutionState>,
     ) -> Result<Self, &'static str> {
-        let WalkedCaseArms {
-            partition,
-            arms: checked,
-            start_state,
-            start_source,
-            end_source,
-        } = Self::walk_arms(parent, &arms, function, arguments, false)?;
-        let exact_root = partition
-            .root_facts
-            .introduced_since(root_facts)
-            .is_some_and(|delta| delta.is_empty())
-            && root_facts
-                .introduced_since(&partition.root_facts)
-                .is_some_and(|delta| delta.is_empty());
-        if !exact_root {
-            return Err("the interface join does not start from its partition's root facts");
-        }
+        let (partition, checked, start_state, start_source, end_source) = if let Some(call) =
+            call_split
+        {
+            let [parent_trace] = parent.execution_evidence.as_slice() else {
+                return Err("the call join has no single parent trace");
+            };
+            let start_state = parent
+                .running_state(function, arguments)
+                .map_err(|_| "the call join has no running parent state")?
+                .into_owned();
+            let start_source = parent.current_source(function).cloned();
+            let (end_source, end_try_stack) = arms[0].0.call_join_cursor(function);
+            let (other_end, other_try_stack) = arms[1].0.call_join_cursor(function);
+            if end_source != other_end || end_try_stack != other_try_stack {
+                return Err("the call outcomes end at different program points");
+            }
+            let checked = [0, 1].map(|index| {
+                let (arm, facts) = arms[index];
+                let [trace] = arm.execution_evidence.as_slice() else {
+                    return Err("a call outcome has no single trace");
+                };
+                if arm.evidence_completed || facts.introduced_since(root_facts).is_none() {
+                    return Err("a call outcome no longer continues the checked call");
+                }
+                let events = trace
+                    .suffix_since(parent_trace)
+                    .ok_or("the call outcome does not descend from the checked parent")?;
+                Ok(CheckedProofCaseJoinArm {
+                    cases: vec![index],
+                    facts: facts.clone(),
+                    events,
+                })
+            });
+            let [returned, threw] = checked;
+            let checked = [returned?, threw?];
+            fn first_statement(arm: &CheckedProofCaseJoinArm) -> Result<&Theorem, &'static str> {
+                arm.events
+                    .iter()
+                    .find_map(|event| match event {
+                        CheckedExecutionEvent::Statement(theorem) => Some(theorem),
+                        _ => None,
+                    })
+                    .ok_or("the call outcome did not execute its call")
+            }
+            if !call.validates(
+                &call.state,
+                &call.statement,
+                root_facts,
+                first_statement(&checked[0])?,
+                first_statement(&checked[1])?,
+            ) {
+                return Err("the call outcomes do not cover the checked call");
+            }
+            (
+                None,
+                Vec::from(checked),
+                start_state,
+                start_source,
+                end_source,
+            )
+        } else {
+            let WalkedCaseArms {
+                partition,
+                arms: checked,
+                start_state,
+                start_source,
+                end_source,
+            } = Self::walk_arms(parent, &arms, function, arguments, false)?;
+            let exact_root = partition
+                .root_facts
+                .introduced_since(root_facts)
+                .is_some_and(|delta| delta.is_empty())
+                && root_facts
+                    .introduced_since(&partition.root_facts)
+                    .is_some_and(|delta| delta.is_empty());
+            if !exact_root {
+                return Err("the interface join does not start from its partition's root facts");
+            }
+            (
+                Some(partition),
+                checked,
+                start_state,
+                start_source,
+                end_source,
+            )
+        };
         let arm_cores = [arms[0].0, arms[1].0];
         let arm_facts = [arms[0].1, arms[1].1];
         if !arm_effect_deltas_are_exact(parent, arm_cores, arm_effect_facts) {
@@ -4311,7 +4383,7 @@ impl CheckedProofCaseJoin {
         let mut remaining: Option<Option<ProgramStatement>> = None;
         for arm in &self.arms {
             let (entered, cases, _) = case_join_arm_entry(&arm.events)?;
-            if !Arc::ptr_eq(entered, &self.partition) || cases != arm.cases {
+            if !Arc::ptr_eq(entered, self.partition.as_ref()?) || cases != arm.cases {
                 return None;
             }
             let progress =
@@ -8780,6 +8852,25 @@ impl ExecutionProofCore {
         }
     }
 
+    /// A normal try fallthrough can leave its empty evidence source just
+    /// before the saved tail. At a join, recognize that exact continuation
+    /// without consuming the next statement.
+    fn call_join_cursor(
+        &self,
+        function: &ProgramFunction,
+    ) -> (Option<ProgramStatement>, &[EvidenceTryFrame]) {
+        let source = self.current_source(function);
+        let stack = self.evidence_try_stack.as_slice();
+        if source.is_none()
+            && let FrontierPosition::StatementEntry { remaining } = &self.frontier.position
+            && let Some((frame, outer)) = stack.split_last()
+            && frame.tail_after_try.as_deref() == Some(remaining.as_ref())
+        {
+            return (Some(remaining.as_ref().clone()), outer);
+        }
+        (source.cloned(), stack)
+    }
+
     /// `current_source`, shared, for keeping it as it is.
     fn current_source_shared(&self, function: &ProgramFunction) -> Option<Arc<ProgramStatement>> {
         if self.evidence_state.is_some() {
@@ -9731,6 +9822,7 @@ impl ExecutionProofCore {
         &mut self,
         parent: &ExecutionProofCore,
         root_facts: &PureFactStore,
+        call_split: Option<&CheckedCallOutcomeSplit>,
         arms: [(&ExecutionProofCore, &PureFactStore); 2],
         function: &ProgramFunction,
         arguments: &[ProgramExpression],
@@ -9744,6 +9836,7 @@ impl ExecutionProofCore {
         let join = CheckedProofCaseJoin::construct_interface(
             parent,
             root_facts,
+            call_split,
             arms,
             function,
             arguments,
@@ -9766,6 +9859,7 @@ impl ExecutionProofCore {
         }
         let effect_facts = interface.effect_facts.clone();
         let joined_state = join.joined_state.clone();
+        let joined_source = join.end_source.clone();
         self.advance_kernel_variable_mark(interface.next_kernel_variable)?;
         let mut trace = parent.execution_evidence[0].clone();
         trace.push(CheckedExecutionEvent::ProofCaseJoin(Box::new(join)));
@@ -9775,8 +9869,11 @@ impl ExecutionProofCore {
         self.evidence_state = Some(joined_state);
         // An arm that ran no C has recorded no source of its own yet; what
         // remains for it is what its frontier says.
-        self.evidence_source = arms[0].0.current_source_shared(function);
-        self.evidence_try_stack = arms[0].0.evidence_try_stack.clone();
+        self.evidence_source = joined_source.map(Arc::new);
+        self.evidence_try_stack = match call_split {
+            Some(_) => arms[0].0.call_join_cursor(function).1.to_vec(),
+            None => arms[0].0.evidence_try_stack.clone(),
+        };
         self.evidence_completed = false;
         Ok(effect_facts)
     }

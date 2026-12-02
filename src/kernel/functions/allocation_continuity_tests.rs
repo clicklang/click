@@ -76,13 +76,12 @@ fn continuity_refuses_allocation_sizes_of_different_formats() {
         BitvectorComparisonOp::Compare(MachineIntegerType::UInt64, CompareRelation::Equal)
     ));
     assert_eq!(operands, [wide.bytes(), other_wide.bytes()]);
-    let unequal = assumptions.clone().assume_condition(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::Equal,
-            left: Box::new(wide.bytes().clone()),
-            right: Box::new(other_wide.bytes().clone()),
-        },
+    let unequal = assumptions.clone().assume_condition_field(
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::UInt64,
+            CompareRelation::Equal,
+            [&wide.bytes().clone(), &other_wide.bytes().clone()],
+        ),
         false,
     );
     assert_eq!(

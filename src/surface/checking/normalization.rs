@@ -914,12 +914,14 @@ mod tests {
                 [&left, &right].map(|operand| import.machine(format, operand)),
             );
             let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
-            let written = StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
+            let written = crate::kernel::StoredConditionTerm::written_machine_comparison(
                 format,
                 relation,
-                left: Box::new(left),
-                right: Box::new(right),
-            });
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
+            );
             assert_eq!(normalize_condition_without_assumptions(&stored), expected);
             assert_eq!(normalize_condition_without_assumptions(&written), expected);
             assert!(root.cached_condition_output().is_none());

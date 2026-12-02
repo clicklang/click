@@ -251,7 +251,7 @@ fn anchor_shift_is_small(anchor: &AddressOffset) -> bool {
 mod tests {
     use super::*;
     use crate::kernel::StoredConditionTerm;
-    use crate::kernel::{OffsetTree, OldConditionTerm, ProgramValue, SymbolicMemory, Variable};
+    use crate::kernel::{OffsetTree, ProgramValue, SymbolicMemory, Variable};
 
     fn variable(id: u64) -> OldMachineTerm {
         OldMachineTerm::Variable(Variable(id))

@@ -23,9 +23,8 @@ fn memory() -> SharedMemory {
 fn arithmetic_pointer_registration_keeps_named_reads_under_unary_and_binary_words() {
     use crate::kernel::{LoadKind, MachineBinaryOp, MachineUnaryOp, ProgramPoint};
     let _session = crate::kernel::VerificationSession::enter();
-    let memory = memory();
+    let point = ProgramPoint::starting_at(memory().memory());
     let pointer = address(830_151);
-    let point = ProgramPoint::starting_at(memory.memory());
     for (format, kind, bytes) in [
         (MachineIntegerType::Int32, LoadKind::Int32, 4),
         (MachineIntegerType::Int64, LoadKind::Bits64, 8),
@@ -55,6 +54,64 @@ fn arithmetic_pointer_registration_keeps_named_reads_under_unary_and_binary_word
 #[cfg(test)]
 mod scaling_tests {
     include!("../../scaling_tests/kernel/equality_graph/int32_load_tests.rs");
+}
+
+#[test]
+fn a_16_bit_constant_decides_the_other_read_of_its_cell() {
+    use crate::kernel::{CompareRelation, LoadKind as K, MachineIntegerType as M};
+    let _session = crate::kernel::VerificationSession::enter();
+    let point = crate::kernel::ProgramPoint::starting_at(memory().memory());
+    let read = |kind| {
+        OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
+            &point,
+            &address(1),
+            kind,
+            2,
+        ))
+    };
+    let (signed, unsigned) = (read(K::Int16), read(K::UInt16));
+    let equal = |format, left: &OldMachineTerm, value: i64| {
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            format,
+            CompareRelation::Equal,
+            [
+                &left,
+                &OldMachineTerm::narrow_constant(format, value as u16 as u128),
+            ],
+        )
+    };
+    for (signed_value, unsigned_value) in [
+        (0, 0),
+        (7, 7),
+        (32_767, 32_767),
+        (-32_768, 32_768),
+        (-1, 65_535),
+        (-200, 65_336),
+    ] {
+        let from_signed = PureFactContext::new()
+            .assume_condition_field(equal(M::Int16, &signed, signed_value), true);
+        assert_eq!(
+            from_signed.decide_boolean_operand(
+                equal(M::UInt16, &unsigned, unsigned_value).producer_view()
+            ),
+            Some(true),
+            "int16 read == {signed_value}"
+        );
+        assert_eq!(
+            from_signed.decide_boolean_operand(
+                equal(M::UInt16, &unsigned, (unsigned_value + 1) % 65_536).producer_view()
+            ),
+            Some(false)
+        );
+        let from_unsigned = PureFactContext::new()
+            .assume_condition_field(equal(M::UInt16, &unsigned, unsigned_value), true);
+        assert_eq!(
+            from_unsigned
+                .decide_boolean_operand(equal(M::Int16, &signed, signed_value).producer_view()),
+            Some(true),
+            "uint16 read == {unsigned_value}"
+        );
+    }
 }
 
 /// Rule K8 as a relation: a sum of the `int32` widenings of `n` narrow

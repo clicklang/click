@@ -32,6 +32,8 @@ use super::proposition_reasoning::normalized_contradiction_condition;
 use crate::kernel::CompareRelation;
 use crate::kernel::MachineIntegerType;
 use crate::kernel::MachineOperandView as V;
+#[cfg(test)]
+use crate::kernel::OldMachineTerm;
 use crate::kernel::equality_graph::offset_evidence_pair;
 use crate::kernel::machine_integer::{
     Relation,
@@ -41,8 +43,6 @@ use crate::kernel::machine_integer::{
     },
 };
 use crate::kernel::primitives::WrittenConditionKey;
-#[cfg(test)]
-use crate::kernel::{OldConditionTerm, OldMachineTerm};
 use crate::kernel::{StoredConditionTerm, Variable};
 use crate::persistent::{PersistentMap, PersistentSet};
 
@@ -551,48 +551,45 @@ mod tests {
                 _ => var(self.next() % 4),
             }
         }
-        fn fact(&mut self) -> (OldConditionTerm, bool) {
-            let (left, right) = (Box::new(self.term()), Box::new(self.term()));
+        fn fact(&mut self) -> (StoredConditionTerm, bool) {
+            let (left, right) = (self.term(), self.term());
             let value = !self.next().is_multiple_of(3);
             let condition = match self.next() % 12 {
-                0..=2 => OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left,
-                    right,
-                },
-                3..=5 => OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left,
-                    right,
-                },
-                6 | 7 => OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterThan,
-                    left,
-                    right,
-                },
-                8 => OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterEqual,
-                    left,
-                    right,
-                },
-                9 | 10 => OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::Equal,
-                    left,
-                    right,
-                },
-                _ => OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left: Box::new(OldMachineTerm::Variable(Variable(
-                        crate::kernel::eval::LOAD_VARIABLE_RANGE.start + self.next() % 2,
-                    ))),
-                    right,
-                },
+                0..=2 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessThan,
+                    [&left, &right],
+                ),
+                3..=5 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessEqual,
+                    [&left, &right],
+                ),
+                6 | 7 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::GreaterThan,
+                    [&left, &right],
+                ),
+                8 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::GreaterEqual,
+                    [&left, &right],
+                ),
+                9 | 10 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [&left, &right],
+                ),
+                _ => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessThan,
+                    [
+                        &OldMachineTerm::Variable(Variable(
+                            crate::kernel::eval::LOAD_VARIABLE_RANGE.start + self.next() % 2,
+                        )),
+                        &right,
+                    ],
+                ),
             };
             (condition, value)
         }
@@ -678,7 +675,7 @@ mod tests {
                     _ => latest,
                 };
                 let (condition, value) = facts.fact();
-                let context = base.assume_condition(condition, value);
+                let context = base.assume_condition_field(condition, value);
                 let facts_of = || {
                     context
                         .condition_facts
@@ -712,26 +709,24 @@ mod tests {
         );
     }
 
-    fn less(left: OldMachineTerm, right: OldMachineTerm) -> (OldConditionTerm, bool) {
+    fn less(left: OldMachineTerm, right: OldMachineTerm) -> (StoredConditionTerm, bool) {
         (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left: Box::new(left),
-                right: Box::new(right),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                [&left, &right],
+            ),
             true,
         )
     }
 
-    fn equal(left: OldMachineTerm, right: OldMachineTerm) -> (OldConditionTerm, bool) {
+    fn equal(left: OldMachineTerm, right: OldMachineTerm) -> (StoredConditionTerm, bool) {
         (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(left),
-                right: Box::new(right),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [&left, &right],
+            ),
             true,
         )
     }
@@ -763,10 +758,10 @@ mod tests {
                 let (last, prefix) = ordered.split_last().expect("a closing fact");
                 let mut context = PureFactContext::new();
                 for (condition, value) in prefix {
-                    context = context.assume_condition(condition.clone(), *value);
+                    context = context.assume_condition_field(condition.clone(), *value);
                     assert!(!context.is_inconsistent(), "{ordered:?}");
                 }
-                let closed = context.assume_condition(last.0.clone(), last.1);
+                let closed = context.assume_condition_field(last.0.clone(), last.1);
                 assert!(closed.is_inconsistent(), "{ordered:?}");
             }
         }
@@ -783,34 +778,31 @@ mod tests {
         let work_at = |size: u64| {
             let mut context = PureFactContext::new();
             for index in 0..size {
-                context = context.assume_condition(
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessEqual,
-                        left: Box::new(var(index)),
-                        right: Box::new(var(index + 1)),
-                    },
+                context = context.assume_condition_field(
+                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::LessEqual,
+                        [&var(index), &var(index + 1)],
+                    ),
                     true,
                 );
-                context = context.assume_condition(
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::Equal,
-                        left: Box::new(var(10_000 + index)),
-                        right: Box::new(var(10_001 + index)),
-                    },
+                context = context.assume_condition_field(
+                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::Equal,
+                        [&var(10_000 + index), &var(10_001 + index)],
+                    ),
                     true,
                 );
             }
             assert!(!context.is_inconsistent());
             let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
-                let next = context.assume_condition(
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessThan,
-                        left: Box::new(var(size + 1)),
-                        right: Box::new(OldMachineTerm::constant(7)),
-                    },
+                let next = context.assume_condition_field(
+                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::LessThan,
+                        [&var(size + 1), &OldMachineTerm::constant(7)],
+                    ),
                     true,
                 );
                 assert!(!next.is_inconsistent());

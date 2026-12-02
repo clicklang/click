@@ -343,13 +343,13 @@ mod tests {
             );
         assert_eq!(
             context.decide_from_variable_chain(
-                StoredConditionTerm::signed_less_than(variable(1), variable(2)).old_form()
+                StoredConditionTerm::signed_less_than(variable(1), variable(2)).producer_view()
             ),
             None
         );
         assert_eq!(
             context.decide_from_variable_chain(
-                StoredConditionTerm::signed_less_than(variable(2), variable(1)).old_form()
+                StoredConditionTerm::signed_less_than(variable(2), variable(1)).producer_view()
             ),
             None
         );

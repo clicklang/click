@@ -196,7 +196,7 @@ fn retained_conditional_sums_normalize_from_selected_conditions() {
             sum = OldMachineTerm::uint64_add(sum, term);
         }
         let native = StoredConditionTerm::uint64_equal(sum, OldMachineTerm::uint64_constant(high));
-        let retained = retained_arithmetic_comparison(native.old_form()).unwrap();
+        let retained = retained_arithmetic_comparison(native.producer_view()).unwrap();
         let facts = PureFactStore::from_ordered(std::slice::from_ref(&guard));
         let goal = Proposition::condition_is(retained, true);
         let exports = KernelTermExport::machine_export_count();

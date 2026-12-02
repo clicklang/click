@@ -2523,18 +2523,18 @@ fn named_pointer_bases<'a>(
 /// current-state value, while this equation must retain its memory version.
 fn synthesize_load_defining_equation(
     variable: &Variable,
-    memory: &crate::kernel::SharedMemory,
+    point: &crate::kernel::ProgramPoint,
     pointer: &Address,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxProposition> {
-    let (registered_memory, registered_pointer) =
-        crate::kernel::registered_load_for_variable(variable)?;
+    let (registered_point, registered_pointer) =
+        crate::kernel::registered_load_point_for_variable(variable)?;
     // The defining equation carries the canonical state that was recorded
     // with this variable. A merely equivalent load from another memory would
     // erase the epoch the equation is required to preserve.
-    if registered_memory != *memory || registered_pointer != *pointer {
+    if registered_point != *point || registered_pointer != *pointer {
         return None;
     }
 
@@ -2957,7 +2957,7 @@ fn synthesize_surface_atomic_proposition(
     {
         return synthesize_load_defining_equation(
             variable,
-            memory.shared_memory(),
+            memory,
             pointer,
             parameter_binding,
             state,
@@ -6233,8 +6233,14 @@ fn synthesize_spelled_point_read(
 }
 
 fn scalar_read_in_state(read: &OldMachineTerm, state: &ExecutionState) -> Option<OldMachineTerm> {
-    let (_, pointer, kind) = crate::kernel::MachineOperandView::Old(read).written_read_parts()?;
+    let (point, pointer, kind) =
+        crate::kernel::MachineOperandView::Old(read).written_read_parts()?;
     let site = state.program_point();
+    if point.read_version_id().is_some()
+        && site.unchanged_since(pointer, kind.byte_width()).as_ref() == Some(point)
+    {
+        return Some(read.clone());
+    }
     let selected = crate::kernel::canonical_form_of_load_at(&site, pointer.clone(), kind);
     (selected == *read).then(|| {
         crate::kernel::KernelMemoryRead::at(

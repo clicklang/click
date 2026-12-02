@@ -3110,10 +3110,9 @@ pub(crate) fn propositions_alpha_equivalent(left: &Proposition, right: &Proposit
                     .producer_view()
                     .syntax_equal(right_condition.producer_view());
             }
-            let (left, right) = (left_condition.old_form(), right_condition.old_form());
-            retained_syntax::conditions_equal(left, right)
-                || condition_with_canonicalized_loads(left)
-                    .zip(condition_with_canonicalized_loads(right))
+            retained_syntax::conditions_equal(left_condition, right_condition)
+                || condition_with_canonicalized_loads(left_condition)
+                    .zip(condition_with_canonicalized_loads(right_condition))
                     .is_some_and(|(left, right)| left == right)
         }
         (
@@ -3245,7 +3244,7 @@ fn pointer_offsets_equal_with_resolved_atoms(
 /// The instantiation is read off the condition; nothing is searched for.
 pub(crate) fn condition_holds_by_instantiated_fact(
     assumptions: &PureFactContext,
-    condition: &OldConditionTerm,
+    condition: &StoredConditionTerm,
     value: bool,
     premise_holds: &dyn Fn(&Proposition) -> bool,
 ) -> bool {
@@ -3260,12 +3259,12 @@ pub(crate) fn condition_holds_by_instantiated_fact(
             assumptions
                 .universals_concluding(
                     crate::kernel::assumptions::UniversalConclusionKey::of_condition(
-                        crate::kernel::BooleanOperandView::Native(condition),
+                        condition.producer_view(),
                     ),
                 )
                 .any(|fact| {
                     assumptions
-                        .forall_instantiations_for_condition(fact, condition)
+                        .forall_instantiations_for_condition_view(fact, condition.producer_view())
                         .into_iter()
                         .any(|instance| {
                             let mut body = &instance;
@@ -3295,57 +3294,45 @@ pub(crate) fn condition_holds_by_instantiated_fact(
 /// bounded order prover derives it. This is what `transport` checks.
 pub(crate) fn condition_holds_by_memory_resolution(
     assumptions: &PureFactContext,
-    condition: &OldConditionTerm,
+    condition: &StoredConditionTerm,
     value: bool,
 ) -> bool {
-    match (condition, value) {
-        (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            },
-            true,
-        ) => {
-            names_of_one_cell_framed(left, right, assumptions)
-                || int32_values_proven_equal_for_memory_resolution(left, right, assumptions)
-                || assumptions
-                    .has_anchored_bitvector_equality_fact_for_memory_resolution(left, right)
-                || assumptions.proves_stored_order_condition_for_memory_resolution(
-                    &StoredConditionTerm::signed_less_equal(
-                        left.as_ref().clone(),
-                        right.as_ref().clone(),
-                    ),
-                    true,
-                ) && assumptions.proves_stored_order_condition_for_memory_resolution(
-                    &StoredConditionTerm::signed_less_equal(
-                        right.as_ref().clone(),
-                        left.as_ref().clone(),
-                    ),
-                    true,
-                )
+    if let Some((format, relation, [left, right])) = condition.written_comparison_operands() {
+        if relation == CompareRelation::Equal && value {
+            match format {
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
+                    return names_of_one_cell_framed(left, right, assumptions)
+                        || int32_values_proven_equal_for_memory_resolution(
+                            left,
+                            right,
+                            assumptions,
+                        )
+                        || assumptions.has_anchored_bitvector_equality_fact_for_memory_resolution(
+                            left, right,
+                        )
+                        || assumptions.proves_stored_order_condition_for_memory_resolution(
+                            &StoredConditionTerm::signed_less_equal(left.clone(), right.clone()),
+                            true,
+                        ) && assumptions.proves_stored_order_condition_for_memory_resolution(
+                            &StoredConditionTerm::signed_less_equal(right.clone(), left.clone()),
+                            true,
+                        );
+                }
+                MachineIntegerType::Int64 if names_of_one_cell_framed(left, right, assumptions) => {
+                    return true;
+                }
+                _ => {}
+            }
         }
-        // A 64-bit read (an `unsigned long` word) is framed the way a 32-bit
-        // one is: the recorded history shows one version of the cell. The
-        // remaining 32-bit routes read the int32 graph and stay 32-bit only.
-        (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            },
-            true,
-        ) => {
-            names_of_one_cell_framed(left, right, assumptions)
-                || assumptions.proves_order_condition_for_memory_resolution(condition, value)
-                || assumptions.has_matching_condition_fact_for_memory_resolution(condition, value)
-        }
+        return assumptions.proves_stored_order_condition_for_memory_resolution(condition, value)
+            || assumptions
+                .has_matching_stored_condition_fact_for_memory_resolution(condition, value);
+    }
+    match (condition.try_old_form(), value) {
         // Two complete reads of one cell carry one value even where each spells
         // its coordinate from its own base (`n + 8` and `old(n) + 8`), as the
         // state-modulo condition matchers already accept.
-        (OldConditionTerm::PointerEqual(left, right), true) => assumptions
+        (Some(OldConditionTerm::PointerEqual(left, right)), true) => assumptions
             .contains_known(&Proposition::condition_is(condition.clone(), true))
             || (assumptions.pointer_provenance_match(left, right)
                 && (pointers_proven_equal_for_memory_resolution(
@@ -3357,18 +3344,19 @@ pub(crate) fn condition_holds_by_memory_resolution(
                     right.address(),
                     assumptions,
                 ))),
-        (OldConditionTerm::AddressEqual(left, right), true) => {
+        (Some(OldConditionTerm::AddressEqual(left, right)), true) => {
             pointers_proven_equal_for_memory_resolution(left, right, assumptions)
                 || assumptions.pointers_known_equal(left, right)
                 || pointer_read_has_recorded_value(left, right, assumptions)
         }
-        (OldConditionTerm::AddressOffsetEqual(left, right), true) => {
+        (Some(OldConditionTerm::AddressOffsetEqual(left, right)), true) => {
             pointer_offsets_proven_equal_for_memory_resolution(left, right, assumptions)
                 || pointer_offsets_equal_with_resolved_atoms(left, right, assumptions)
         }
         _ => {
-            assumptions.proves_order_condition_for_memory_resolution(condition, value)
-                || assumptions.has_matching_condition_fact_for_memory_resolution(condition, value)
+            assumptions.proves_stored_order_condition_for_memory_resolution(condition, value)
+                || assumptions
+                    .has_matching_stored_condition_fact_for_memory_resolution(condition, value)
         }
     }
 }

@@ -1,7 +1,7 @@
 //! Exact source evidence owned by the service, distinct from closure queries.
 use super::*;
 use crate::kernel::assumptions::equality_graph_term_key;
-use crate::kernel::{BitvectorEqualityDerivationStep, OldConditionTerm, Proposition};
+use crate::kernel::{BitvectorEqualityDerivationStep, Proposition};
 use crate::kernel::{
     CompareRelation, MachineIntegerType, MachineOperandView, SharedMachineIntegerTerm,
 };

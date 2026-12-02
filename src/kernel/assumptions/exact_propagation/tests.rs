@@ -524,12 +524,14 @@ fn exact_propagation_computes_substituted_word_equality_guards() {
     use crate::kernel::*;
     let result = atom("result");
     for (right, equal) in [(0, false), (1, true), (2, false)] {
-        let comparison = OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left: Box::new(OldMachineTerm::uint64_constant(1)),
-            right: Box::new(OldMachineTerm::int64_constant(right)),
-        };
+        let comparison = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int64,
+            CompareRelation::Equal,
+            [
+                &OldMachineTerm::uint64_constant(1),
+                &OldMachineTerm::int64_constant(right),
+            ],
+        );
         for truth in [true, false] {
             let guard = Proposition::condition_is(comparison.clone(), truth);
             let facts = context(vec![implies(guard, result.clone())]);
@@ -537,16 +539,16 @@ fn exact_propagation_computes_substituted_word_equality_guards() {
         }
     }
     // A width mismatch is not an intrinsic equality, even for equal bits.
-    let mismatched = OldConditionTerm::Compare {
-        format: MachineIntegerType::Int64,
-        relation: CompareRelation::Equal,
-        left: Box::new(OldMachineTerm::constant(1)),
-        right: Box::new(OldMachineTerm::int64_constant(1)),
-    };
+    let mismatched = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        MachineIntegerType::Int64,
+        CompareRelation::Equal,
+        [
+            &OldMachineTerm::constant(1),
+            &OldMachineTerm::int64_constant(1),
+        ],
+    );
     assert_eq!(
-        crate::kernel::proof::fact_reasoning::trivial_condition_value(
-            &crate::kernel::StoredConditionTerm::from_native_input(mismatched)
-        ),
+        crate::kernel::proof::fact_reasoning::trivial_condition_value(&mismatched),
         None
     );
 }

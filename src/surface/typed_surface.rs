@@ -604,6 +604,14 @@ pub(crate) enum SurfaceProposition<'s> {
         function: SurfaceContractFunction,
         values: Vec<SurfaceTerm>,
     },
+    /// A user predicate whose parameters are all C values, instantiated for
+    /// its arguments: each an array reference, viewed as the parameter's
+    /// own elements when its elements are of the other signedness, or a
+    /// native value.
+    UserPredicate {
+        definition: Box<super::PredicateDefinition>,
+        arguments: Vec<SurfaceArgument>,
+    },
     /// `held(mutex)` of a native mutex pointer.
     MutexHeld {
         mutex: SurfaceTerm,
@@ -813,6 +821,15 @@ impl<'s> SurfaceProposition<'s> {
                         predicate,
                         function,
                         values,
+                    });
+                }
+                Frame::Visit(SurfaceProposition::UserPredicate {
+                    definition,
+                    arguments,
+                }) => {
+                    built.push(SurfaceProposition::UserPredicate {
+                        definition,
+                        arguments,
                     });
                 }
                 Frame::Visit(SurfaceProposition::LittleEndian) => {
@@ -1073,6 +1090,20 @@ impl<'s> SurfaceProposition<'s> {
                     terms.extend(values.iter().zip(context_values));
                 }
                 (
+                    SurfaceProposition::UserPredicate {
+                        definition,
+                        arguments,
+                    },
+                    SurfaceProposition::UserPredicate {
+                        definition: context_definition,
+                        arguments: context_arguments,
+                    },
+                ) if definition == context_definition => {
+                    if !arguments_refine(arguments, context_arguments, &mut terms) {
+                        return false;
+                    }
+                }
+                (
                     SurfaceProposition::SameAllocation { left, right },
                     SurfaceProposition::SameAllocation {
                         left: context_left,
@@ -1299,6 +1330,39 @@ mod scaling_tests {
 
 /// Whether a stored array reference refines the lowering context's: the
 /// same form and element type, its terms queued on `terms`.
+/// Whether each of an application's elaborated arguments refines its
+/// context's, pairing the terms they hold.
+fn arguments_refine<'a>(
+    arguments: &'a [SurfaceArgument],
+    context_arguments: &'a [SurfaceArgument],
+    terms: &mut Vec<(&'a SurfaceTerm, &'a SurfaceTerm)>,
+) -> bool {
+    arguments.len() == context_arguments.len()
+        && arguments
+            .iter()
+            .zip(context_arguments)
+            .all(
+                |(argument, context_argument)| match (argument, context_argument) {
+                    (_, SurfaceArgument::Untyped(_)) => true,
+                    (SurfaceArgument::Integer(argument), SurfaceArgument::Integer(context))
+                    | (SurfaceArgument::Algebraic(argument), SurfaceArgument::Algebraic(context))
+                    | (SurfaceArgument::Native(argument), SurfaceArgument::Native(context)) => {
+                        terms.push((argument, context));
+                        true
+                    }
+                    (SurfaceArgument::NullPointer, SurfaceArgument::NullPointer) => true,
+                    (
+                        SurfaceArgument::ArrayRef { array, view },
+                        SurfaceArgument::ArrayRef {
+                            array: context_array,
+                            view: context_view,
+                        },
+                    ) => view == context_view && array_ref_refines(array, context_array, terms),
+                    _ => false,
+                },
+            )
+}
+
 fn array_ref_refines<'a>(
     stored: &'a SurfaceArrayRef,
     context: &'a SurfaceArrayRef,
@@ -1738,29 +1802,9 @@ where
                 definition: context_definition,
                 arguments: context_arguments,
             },
-        ) if definition == context_definition && arguments.len() == context_arguments.len() => {
-            for (argument, context_argument) in arguments.iter().zip(context_arguments) {
-                match (argument, context_argument) {
-                    (_, SurfaceArgument::Untyped(_)) => {}
-                    (SurfaceArgument::Integer(argument), SurfaceArgument::Integer(context))
-                    | (SurfaceArgument::Algebraic(argument), SurfaceArgument::Algebraic(context))
-                    | (SurfaceArgument::Native(argument), SurfaceArgument::Native(context)) => {
-                        terms.push((argument, context))
-                    }
-                    (SurfaceArgument::NullPointer, SurfaceArgument::NullPointer) => {}
-                    (
-                        SurfaceArgument::ArrayRef { array, view },
-                        SurfaceArgument::ArrayRef {
-                            array: context_array,
-                            view: context_view,
-                        },
-                    ) if view == context_view => {
-                        if !array_ref_refines(array, context_array, terms) {
-                            return false;
-                        }
-                    }
-                    _ => return false,
-                }
+        ) if definition == context_definition => {
+            if !arguments_refine(arguments, context_arguments, terms) {
+                return false;
             }
         }
         (

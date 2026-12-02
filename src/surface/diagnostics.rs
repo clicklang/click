@@ -883,7 +883,6 @@ pub(super) fn condition_kind(view: crate::kernel::BooleanOperandView<'_>) -> &'s
         OldConditionTerm::PointerEqual(_, _) => "pointer value equality",
         OldConditionTerm::AddressOffsetEqual(_, _) => "pointer-offset equality",
         OldConditionTerm::AddressEqual(_, _) => "pointer equality",
-        _ => unreachable!("machine predicates are classified above"),
     }
 }
 
@@ -9128,7 +9127,6 @@ fn describe_condition_with_context(
             describe_pointer(left, parameter_binding),
             describe_pointer(right, parameter_binding)
         ),
-        _ => unreachable!("machine comparisons are described above"),
     }
 }
 

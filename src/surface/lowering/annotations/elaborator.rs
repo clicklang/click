@@ -1071,6 +1071,39 @@ impl Elaborator<'_> {
         generics::instantiate_function(definition, &substitution)
     }
 
+    /// `definition` instantiated for its arguments, as a generic function
+    /// is ([`Self::instantiate_click_function_for_call`]).
+    pub(super) fn instantiate_predicate_for_call(
+        &self,
+        definition: &PredicateDefinition,
+        arguments: &[SyntaxTerm],
+        typing: &TypingEnvironment<'_>,
+    ) -> Result<PredicateDefinition, String> {
+        if definition.type_parameters().is_empty() {
+            return Ok(definition.clone());
+        }
+        let argument_types = definition
+            .parameters()
+            .iter()
+            .zip(arguments)
+            .map(|(parameter, argument)| {
+                self.infer_call_argument_type(parameter.click_type(), argument, typing)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let substitution = generics::infer_type_substitution(
+            "predicate",
+            definition.name(),
+            definition.type_parameters(),
+            definition
+                .parameters()
+                .iter()
+                .map(|parameter| parameter.click_type().clone()),
+            argument_types,
+        )
+        .inspect_err(|message| self.record_type_inference_failure(message))?;
+        generics::instantiate_predicate(definition, &substitution)
+    }
+
     pub(super) fn infer_call_argument_type(
         &self,
         expected: &ClickType,

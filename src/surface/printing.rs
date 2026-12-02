@@ -1232,7 +1232,13 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
         }
         ProofTactic::CallOutcomes(outcomes) => {
             let arm_prefix = "    ".repeat(indent + 1);
-            line(output, &prefix, "outcomes {");
+            if let Some(assertions) = &outcomes.ensuring {
+                line(output, &prefix, "outcomes ensuring {");
+                write_join_interface(output, assertions, indent + 1);
+                line(output, &prefix, "} {");
+            } else {
+                line(output, &prefix, "outcomes {");
+            }
             for ((label, tactics), binding) in [
                 ("returned", &outcomes.returned_tactics),
                 ("threw", &outcomes.threw_tactics),
@@ -1251,22 +1257,23 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
             line(output, &prefix, "}");
         }
         ProofTactic::Loop(loop_clause) => {
-            line(
-                output,
-                &prefix,
-                &format!(
-                    "loop{}{} {{",
-                    loop_clause
-                        .label()
-                        .map(|label| format!(" {label}"))
-                        .unwrap_or_default(),
-                    if loop_clause.diverges() {
-                        " diverges"
-                    } else {
-                        ""
-                    }
-                ),
-            );
+            let label = loop_clause
+                .label()
+                .map(|label| format!(" {label}"))
+                .unwrap_or_default();
+            let diverges = if loop_clause.diverges() {
+                " diverges"
+            } else {
+                ""
+            };
+            let head = format!("loop{label}{diverges}");
+            if let Some(assertions) = &loop_clause.ensuring {
+                line(output, &prefix, &format!("{head} ensuring {{"));
+                write_join_interface(output, assertions, indent + 1);
+                line(output, &prefix, "} {");
+            } else {
+                line(output, &prefix, &format!("{head} {{"));
+            }
             let body_prefix = "    ".repeat(indent + 1);
             if let Some(decreases) = loop_clause.decreases() {
                 let components = decreases

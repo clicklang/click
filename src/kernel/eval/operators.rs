@@ -1698,12 +1698,14 @@ fn word_low_bits_clear(word: &OldMachineTerm, mask: u64, assumptions: &PureFactC
         return true;
     }
     crate::instrumentation::record_deterministic_work(1);
-    clear.try_old_form().is_some_and(|written| {
-        assumptions
-            .condition_facts
-            .get(&written.flipped_machine_comparison())
-            == Some(&true)
-    })
+    clear
+        .written_comparison_operands()
+        .is_some_and(|(format, relation, [left, right])| {
+            assumptions
+                .condition_facts
+                .written_comparison_fact(format, relation, right, left)
+                .is_some_and(|(_, truth)| truth)
+        })
 }
 
 /// Derive a tag-clearing equality for the graph; never rewrite the evaluated word.
@@ -5717,9 +5719,8 @@ fn indexed_condition_value(
     if let Some(value) = condition.producer_view().constant() {
         return Some(value);
     }
-    condition
-        .try_old_form()
-        .and_then(|native| assumptions.known_condition_value(native))
+    assumptions
+        .known_stored_condition_value(condition)
         .or_else(|| {
             [true, false].into_iter().find(|truth| {
                 facts.contains_indexed_proposition(&Proposition::condition_is(

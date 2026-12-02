@@ -219,14 +219,13 @@ mod storage_tests {
                     call.clone(),
                 ))],
             }),
-            ProgramValue::Bool(OldMachineTerm::bool_cast_raw(
+            ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
                 MachineIntegerType::UInt8,
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::UInt32,
-                    relation: CompareRelation::Equal,
-                    left: Box::new(call),
-                    right: Box::new(OldMachineTerm::uint32_constant(7)),
-                },
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::UInt32,
+                    CompareRelation::Equal,
+                    [&call, &OldMachineTerm::uint32_constant(7)],
+                ),
             )),
         ];
         for value in values {

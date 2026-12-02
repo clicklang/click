@@ -326,10 +326,13 @@ search for additional facts or scan of the inherited memory or facts.
 
 Bare `if`, `cases`, and `match` in function proofs rejoin when their
 arms meet at a live program point. They can also join proof-only arms on
-the shared returned state. `finish()` currently handles a direct C
-branch arm at its shared continuation. Loop exits already retain their
-common facts. Extending goal routing and the written interface across
-loop and call outcomes as well as pure proofs remains part of this design.
+the shared returned state. Live call outcomes can rejoin after a catch.
+Loop interfaces apply to ordinary exits, including breaks. Function
+returns from the loop have their own goals. `finish()` is supported for
+direct C branch arms at their boundary, direct arms of function-proof
+`if`, `cases`, and `outcomes`, and logical arms in proposition proofs.
+Routing mixed constructor arms and loop preservation arms to their
+nearest goal boundary remains part of this design.
 See [the current tactic reference](../reference/tactics/index.md#what-facts-survive-a-join).
 
 ## Observable facts

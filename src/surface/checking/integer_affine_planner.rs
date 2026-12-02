@@ -1495,7 +1495,7 @@ fn claim_is_integer_trivial(claim: &IntegerAffineClaim) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{IntegerTerm, OldConditionTerm, Variable};
+    use crate::kernel::{IntegerTerm, Variable};
 
     fn proposition(condition: impl Into<crate::kernel::StoredConditionTerm>) -> Proposition {
         Proposition::condition_is(condition, true)

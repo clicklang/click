@@ -411,7 +411,7 @@ Done 2026-10-24, for every gap that needs no new node. What changed:
 
 Done 2026-10-24. What changed:
 
-- `OldConditionTerm` has `Compare { format, relation, left, right }` and
+- This stage introduced `OldConditionTerm::Compare { format, relation, left, right }` and
   `Overflows { format, op, left, right }` (`CompareRelation`,
   `OverflowOperation`) in place of its 24 per-width variants. The format
   is a `MachineIntegerType`, `Copy` and part of the derived order and hash.
@@ -420,8 +420,8 @@ Done 2026-10-24. What changed:
   compare exactly. So every fact keeps one spelling.
 - The per-width constructors originally built the two nodes directly.
   The current format-based entry points are `StoredConditionTerm::machine_compare`
-  and `StoredConditionTerm::machine_overflows`. `as_bitvector_comparison` reports the format with the relation
-  or operation. Readers were rewritten to the new nodes; traversals that
+  and `StoredConditionTerm::machine_overflows`. Their stored Boolean operand
+  views report the written format, relation or operation, and ordered operands. Readers were rewritten to the new nodes; traversals that
   listed every variant (substitution, variable and load collection, the
   havoc identity, reflexivity, the width checker) read one arm per node at
   any format, and `machine_integer/representation.rs` maps formats to the

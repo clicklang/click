@@ -158,7 +158,7 @@ impl BooleanOperandView<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::OldConditionTerm as C;
+
     use crate::kernel::{IntegerTerm, KernelTermExport, SharedMachineIntegerTerm, Variable};
 
     fn guards(c: BooleanOperandView<'_>) -> Vec<Option<Vec<StoredConditionTerm>>> {
@@ -200,13 +200,12 @@ mod tests {
         let mut exercised = [false; 5];
         for (a, b, expected_rule) in cases {
             for relation in [R::LessThan, R::LessEqual] {
-                let native = C::Compare {
-                    format: T::UInt64,
+                let native = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    T::UInt64,
                     relation,
-                    left: Box::new(a.clone()),
-                    right: Box::new(b.clone()),
-                };
-                let expected = guards(BooleanOperandView::Native(&native));
+                    [&a, &b],
+                );
+                let expected = guards(native.producer_view());
                 if expected_rule < 5 && expected[expected_rule].is_some() {
                     exercised[expected_rule] = true;
                 }
@@ -273,17 +272,12 @@ mod tests {
             }
         }
         assert!(exercised.into_iter().all(|hit| hit));
-        let reversed = C::Compare {
-            format: T::UInt64,
-            relation: R::GreaterEqual,
-            left: Box::new(n),
-            right: Box::new(k),
-        };
-        assert!(
-            guards(BooleanOperandView::Native(&reversed))
-                .iter()
-                .all(Option::is_none)
+        let reversed = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            T::UInt64,
+            R::GreaterEqual,
+            [&n, &k],
         );
+        assert!(guards(reversed.producer_view()).iter().all(Option::is_none));
     }
 }
 
