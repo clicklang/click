@@ -4858,6 +4858,10 @@ impl SymbolicMemory {
             ProgramValue::pointer(pending.old_pointer.clone()),
             pending.old_bytes.token_value(),
         ];
+        self.retains_written_cells |= pending
+            .copied_cells
+            .iter()
+            .any(|(_, cell)| cell.keeps_written_machine_producer());
         std::sync::Arc::make_mut(&mut self.heap)
             .pending_reallocations
             .insert(base, pending);

@@ -528,6 +528,60 @@ fn zeroed_heap_allocation_reads_zero_until_a_store() {
 }
 
 #[test]
+fn pending_reallocation_keeps_each_branch_copied_read() {
+    for exact_first in [false, true] {
+        let _session = VerificationSession::enter();
+        let memory = SymbolicMemory::new();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let old = Address::symbolic(Variable(945_100));
+        let destination = Address::symbolic(Variable(945_101));
+        let lookup = Address::symbolic(Variable(945_102));
+        let inputs = [exact_first, !exact_first].map(|exact| {
+            let point = if exact {
+                point.clone().for_exact_read()
+            } else {
+                point.clone().for_indexed_cell_read()
+            };
+            let cell = ProgramValue::Int32(OldMachineTerm::read_named(
+                point,
+                lookup.clone(),
+                LoadKind::Int32,
+            ));
+            memory.clone().with_pending_heap_reallocation(
+                destination.clone(),
+                crate::kernel::primitives::PendingReallocation {
+                    old_pointer: old.clone(),
+                    old_bytes: AllocationSize::int32(4),
+                    retirement_separation: None,
+                    zeroed_prefix: None,
+                    copied_cells: vec![(AddressOffset::constant(0), cell.into())],
+                    initialized_prefix: Vec::new(),
+                },
+            )
+        });
+        assert_eq!(inputs[0], inputs[1]);
+        let [first, second] = inputs.each_ref().map(crate::kernel::intern_memory_ref);
+        assert_eq!(first, second);
+        for (branch, exact) in [(&second, !exact_first), (&first, exact_first)] {
+            let pending = branch
+                .memory()
+                .heap
+                .pending_reallocations
+                .get(&destination)
+                .expect("selected pending reallocation");
+            let ProgramValue::Int32(OldMachineTerm::MemoryLoad(point, _, _)) =
+                pending.copied_cells[0].1.native()
+            else {
+                panic!("copied read");
+            };
+            assert_eq!(point.is_exact_read(), exact);
+        }
+    }
+}
+
+#[test]
 fn realloc_preserves_zeroed_prefix_and_leaves_growth_uninitialized() {
     let state = ExecutionState::new()
         .with_local("p", ProgramValue::pointer(Address::null()))
