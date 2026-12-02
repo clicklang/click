@@ -536,6 +536,20 @@ impl SharedMachineIntegerTerm {
         }
     }
 
+    /// Keep the stored Integer or Boolean input for readers that traverse
+    /// conversions directly. Other leaves use their existing operand view.
+    pub(crate) fn operand_view_preserving_casts(&self) -> MachineOperandView<'_> {
+        if let Some(root) = self.shared_operand()
+            && matches!(
+                root.node(),
+                KernelTermNode::IntegerToMachine { .. } | KernelTermNode::BoolCast { .. }
+            )
+        {
+            return MachineOperandView::Shared(root);
+        }
+        self.operand_view()
+    }
+
     pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
         match &self.0.operand {
             MachineIntegerOperand::ExactShared { producer, .. } => MachineOperandView::Shared(

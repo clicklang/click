@@ -128,6 +128,43 @@ fn shared_machine_collectors_preserve_carriers_binders_and_loads() {
 }
 
 #[test]
+fn root_cast_capture_and_scope_keep_the_stored_operand() {
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let variable = Variable(1_006_690);
+    for native in [
+        OldMachineTerm::IntegerToMachine {
+            destination: format,
+            value: IntegerTerm::var(variable).into(),
+        },
+        OldMachineTerm::BoolCast {
+            to: format,
+            value: StoredConditionTerm::variable(variable),
+        },
+    ] {
+        let word = shared(&native, format);
+        let root = word.shared_operand().unwrap();
+        let mut expected = BTreeSet::new();
+        collect_bitvector_capture_variables_seen(&native, &mut expected, &mut SeenTerms::default());
+        let maximum = collect_bitvector_scope_summary(&native, &mut Default::default()).max;
+        let exports = KernelTermExport::integer_export_count();
+        let mut actual = BTreeSet::new();
+        collect_integer_bitvector_capture_variables(
+            &IntegerTerm::Machine(word.clone()),
+            &mut actual,
+            &mut SeenTerms::default(),
+        );
+        assert_eq!(actual, expected);
+        assert_eq!(
+            collect_machine_scope_summary(&word, &mut Default::default()).max,
+            maximum
+        );
+        assert_eq!(KernelTermExport::integer_export_count(), exports);
+        assert!(!root.has_cached_machine_leaf());
+    }
+}
+
+#[test]
 fn conditional_conversion_capture_and_scope_use_written_operands() {
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::UInt64;

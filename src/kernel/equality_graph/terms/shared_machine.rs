@@ -8,6 +8,26 @@ use crate::kernel::{
 };
 
 impl TermClasses {
+    fn intern_opaque_shared_machine(&mut self, term: &KernelTerm, width: W) -> u64 {
+        let format = match width {
+            W::Bits8 => MachineIntegerType::UInt8,
+            W::Bits16 => MachineIntegerType::UInt16,
+            W::Bits32 => MachineIntegerType::Int32,
+            W::Bits64 => MachineIntegerType::UInt64,
+            W::Bits128 => MachineIntegerType::UInt128,
+        };
+        let atom = MachineAtom::from_numeric_operand(
+            format,
+            crate::kernel::MachineOperandView::Shared(term),
+        );
+        self.intern_node(match width {
+            W::Bits8 | W::Bits16 => Node::MachineNarrow(atom),
+            W::Bits32 => Node::Int32(atom),
+            W::Bits64 => Node::UInt64(atom),
+            W::Bits128 => Node::Machine128(atom),
+        })
+    }
+
     pub(super) fn intern_shared_machine(&mut self, term: &KernelTerm, width: W) -> u64 {
         let mut pending = vec![(term, false)];
         while let Some((term, finish)) = pending.pop() {
@@ -83,23 +103,7 @@ impl TermClasses {
                         .unwrap()
                         .1
                 } else {
-                    let format = match width {
-                        W::Bits8 => MachineIntegerType::UInt8,
-                        W::Bits16 => MachineIntegerType::UInt16,
-                        W::Bits32 => MachineIntegerType::Int32,
-                        W::Bits64 => MachineIntegerType::UInt64,
-                        W::Bits128 => MachineIntegerType::UInt128,
-                    };
-                    let atom = MachineAtom::from_numeric_operand(
-                        format,
-                        crate::kernel::MachineOperandView::Shared(term),
-                    );
-                    self.intern_node(match width {
-                        W::Bits8 | W::Bits16 => Node::MachineNarrow(atom),
-                        W::Bits32 => Node::Int32(atom),
-                        W::Bits64 => Node::UInt64(atom),
-                        W::Bits128 => Node::Machine128(atom),
-                    })
+                    self.intern_opaque_shared_machine(term, width)
                 };
                 self.shared_machine_classes
                     .insert(key, (term.clone(), class));
@@ -110,25 +114,7 @@ impl TermClasses {
                 | N::Fold(_)
                 | N::Match(_)
                 | N::FloatConvert { .. }
-                | N::MachineWordCall { .. } => {
-                    let format = match width {
-                        W::Bits8 => MachineIntegerType::UInt8,
-                        W::Bits16 => MachineIntegerType::UInt16,
-                        W::Bits32 => MachineIntegerType::Int32,
-                        W::Bits64 => MachineIntegerType::UInt64,
-                        W::Bits128 => MachineIntegerType::UInt128,
-                    };
-                    let atom = MachineAtom::from_numeric_operand(
-                        format,
-                        crate::kernel::MachineOperandView::Shared(term),
-                    );
-                    self.intern_node(match width {
-                        W::Bits8 | W::Bits16 => Node::MachineNarrow(atom),
-                        W::Bits32 => Node::Int32(atom),
-                        W::Bits64 => Node::UInt64(atom),
-                        W::Bits128 => Node::Machine128(atom),
-                    })
-                }
+                | N::MachineWordCall { .. } => self.intern_opaque_shared_machine(term, width),
                 N::MachineBinary {
                     format,
                     operator,
@@ -377,44 +363,10 @@ impl TermClasses {
                             self.intern_node(Node::Apply(head, value))
                         }
                     } else {
-                        let format = match width {
-                            W::Bits8 => MachineIntegerType::UInt8,
-                            W::Bits16 => MachineIntegerType::UInt16,
-                            W::Bits32 => MachineIntegerType::Int32,
-                            W::Bits64 => MachineIntegerType::UInt64,
-                            W::Bits128 => MachineIntegerType::UInt128,
-                        };
-                        let atom = MachineAtom::from_numeric_operand(
-                            format,
-                            crate::kernel::MachineOperandView::Shared(term),
-                        );
-                        self.intern_node(match width {
-                            W::Bits8 | W::Bits16 => Node::MachineNarrow(atom),
-                            W::Bits32 => Node::Int32(atom),
-                            W::Bits64 => Node::UInt64(atom),
-                            W::Bits128 => Node::Machine128(atom),
-                        })
+                        self.intern_opaque_shared_machine(term, width)
                     }
                 }
-                N::MachineIf { .. } => {
-                    let format = match width {
-                        W::Bits8 => MachineIntegerType::UInt8,
-                        W::Bits16 => MachineIntegerType::UInt16,
-                        W::Bits32 => MachineIntegerType::Int32,
-                        W::Bits64 => MachineIntegerType::UInt64,
-                        W::Bits128 => MachineIntegerType::UInt128,
-                    };
-                    let atom = MachineAtom::from_numeric_operand(
-                        format,
-                        crate::kernel::MachineOperandView::Shared(term),
-                    );
-                    self.intern_node(match width {
-                        W::Bits8 | W::Bits16 => Node::MachineNarrow(atom),
-                        W::Bits32 => Node::Int32(atom),
-                        W::Bits64 => Node::UInt64(atom),
-                        W::Bits128 => Node::Machine128(atom),
-                    })
-                }
+                N::MachineIf { .. } => self.intern_opaque_shared_machine(term, width),
                 // Leaves retain load-name registration and literal normalization.
                 N::MemoryLoad { .. } => {
                     // Match native graph registration at the selected leaf;
@@ -503,12 +455,39 @@ impl TermClasses {
                         .1;
                     self.intern_observation_round_trip(*destination, word)
                 }
+                N::IntegerToMachine { destination, .. }
+                    if width == W::of_machine_type(*destination) =>
+                {
+                    let (_, value) = crate::kernel::MachineOperandView::Shared(term)
+                        .stored_integer_conversion()
+                        .expect("Integer conversion");
+                    if let crate::kernel::IntegerTerm::Machine(source) = value.as_ref()
+                        && source.ty() == *destination
+                    {
+                        let word = if let Some(root) = source.shared_operand() {
+                            self.intern_shared_machine(root, width)
+                        } else {
+                            self.intern_typed_machine(source.value(), width)
+                        };
+                        self.intern_observation_round_trip(*destination, word)
+                    } else {
+                        let head = self.intern_node(Node::IntegerToMachine(*destination));
+                        let integer = self.intern_integer(&value);
+                        self.intern_node(Node::Apply(head, integer))
+                    }
+                }
+                N::BoolCast { .. } => {
+                    let (destination, guard) = crate::kernel::MachineOperandView::Shared(term)
+                        .boolean_conversion()
+                        .expect("Boolean conversion");
+                    self.intern_bool_cast(destination, &guard, width)
+                        .unwrap_or_else(|| self.intern_opaque_shared_machine(term, width))
+                }
+                N::IntegerToMachine { .. } => self.intern_opaque_shared_machine(term, width),
                 N::ApplicationCount(count) if width == W::Bits64 => {
                     self.pure_application_count(&count.application)
                 }
                 N::ApplicationCount(_)
-                | N::IntegerToMachine { .. }
-                | N::BoolCast { .. }
                 | N::IntegerAddress { .. }
                 | N::MachineObservationInput { .. }
                 | N::WrittenMachine(_)
@@ -543,6 +522,42 @@ impl TermClasses {
 mod tests {
     use super::*;
     use crate::kernel::{IntegerTerm, KernelTermImport, SharedMachineIntegerTerm};
+
+    #[test]
+    fn stored_cast_classes_match_native_at_the_declared_and_observed_widths() {
+        use crate::kernel::{KernelTermExport, StoredConditionTerm};
+        for destination in crate::kernel::machine_integer::FORMATS {
+            for width in [W::Bits8, W::Bits16, W::Bits32, W::Bits64, W::Bits128] {
+                let _session = crate::kernel::VerificationSession::enter();
+                let variable = Variable(1_006_651);
+                for native in [
+                    T::BoolCast {
+                        to: destination,
+                        value: StoredConditionTerm::variable(variable),
+                    },
+                    T::IntegerToMachine {
+                        destination,
+                        value: IntegerTerm::var(variable).into(),
+                    },
+                ] {
+                    let root = KernelTermImport::default()
+                        .machine_arithmetic(destination, &native)
+                        .unwrap();
+                    let mut classes = TermClasses::default();
+                    let exports = KernelTermExport::integer_export_count();
+                    let actual = classes.intern_shared_machine(&root, width);
+                    assert_eq!(KernelTermExport::integer_export_count(), exports);
+                    assert!(!root.has_cached_machine_leaf());
+                    let expected = classes.intern_typed_machine(&native, width);
+                    assert_eq!(
+                        classes.root(actual),
+                        classes.root(expected),
+                        "{destination:?} at {width:?}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn common_float_conversion_registration_matches_native_classes_without_export() {

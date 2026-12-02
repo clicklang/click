@@ -94,3 +94,46 @@ fn match_scope_readers_merge_only_changed_binding_paths() {
         assert!(work <= 30 * size + 100, "size={size}, work={work}");
     }
 }
+
+#[test]
+fn freshening_conditional_arms_visits_each_shared_machine_match_once() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let ty = KernelType::Program(format.program_type());
+    let largest = Variable(1_006_679);
+    let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+    let guard = KernelTerm::variable(KernelType::Bool, Variable(1_006_677));
+    for depth in [4, 8, 12] {
+        let mut body = KernelTerm::variable(ty.clone(), largest);
+        for _ in 0..depth {
+            let arm = KernelMatchArm {
+                variant: "Arm".into(),
+                binding_names: Default::default(),
+                bindings: vec![],
+            };
+            body = KernelMatch::new(
+                ty.clone(),
+                scrutinee.clone(),
+                vec![(arm.clone(), body.clone()), (arm, body)],
+            )
+            .unwrap()
+            .into_term();
+        }
+        let root = KernelTerm::machine_if_shared(
+            format,
+            [
+                guard.clone(),
+                body,
+                KernelTerm::variable(ty.clone(), Variable(1_006_678)),
+            ],
+        );
+        let (summary, work) = crate::instrumentation::measure_deterministic_work(|| {
+            collect_machine_operand_scope_summary(
+                MachineOperandView::Shared(&root),
+                &mut Default::default(),
+            )
+        });
+        assert_eq!(summary.max, largest.0);
+        assert!(work <= 80 * depth + 100, "depth={depth}, work={work}");
+    }
+}

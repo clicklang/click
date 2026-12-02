@@ -168,11 +168,18 @@ pub(in crate::surface) fn normalize_term(term: &Term) -> Term {
         Term::ProgramValue(value) => {
             use crate::kernel::{ExecutionValue, ProgramType};
             if matches!(
-                value.value().program_type(),
+                value.program_type(),
                 ProgramType::Int32 | ProgramType::Int64 | ProgramType::UInt64
-            ) && let Some(root) = value.root().and_then(machine::normalize)
+            ) {
+                if let Some(root) = value.root().and_then(machine::normalize) {
+                    return Term::ProgramValue(ExecutionValue::Shared(root).into());
+                }
+            } else if value
+                .root()
+                .is_some_and(KernelTerm::is_shared_machine_operand)
             {
-                return Term::ProgramValue(ExecutionValue::Shared(root).into());
+                // Surface normalization preserves a program word in these carriers.
+                return term.clone();
             }
             match value.old_form() {
                 pointer @ ProgramValue::PointerInteger(_) => {
@@ -604,6 +611,46 @@ mod tests {
         assert_eq!(result.root(), Some(&expected));
         assert_eq!(read_normalized_word_constant(&result), None);
         assert_eq!(KernelTermExport::machine_export_count(), before);
+    }
+
+    #[test]
+    fn program_cast_and_conditional_keep_the_written_narrow_or_wide_result() {
+        use crate::kernel::{ExecutionValue, KernelTermExport, KernelType, MachineCastSpelling};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in crate::kernel::machine_integer::FORMATS {
+            if matches!(
+                format,
+                MachineIntegerType::Int32 | MachineIntegerType::Int64 | MachineIntegerType::UInt64
+            ) {
+                continue;
+            }
+            let guard = KernelTerm::boolean_literal(true);
+            let integer =
+                KernelTerm::integer_to_machine(format, KernelTerm::integer_literal(257.into()))
+                    .unwrap();
+            let boolean = KernelTerm::bool_cast(format, guard.clone()).unwrap();
+            let cast = KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                MachineIntegerType::Int32,
+                format,
+                KernelTerm::variable(
+                    KernelType::Program(MachineIntegerType::Int32.program_type()),
+                    Variable(1_006_680),
+                ),
+            );
+            let choice =
+                KernelTerm::machine_if_shared(format, [guard, cast.clone(), boolean.clone()]);
+            for root in [integer, boolean, cast, choice] {
+                let term = Term::ProgramValue(ExecutionValue::Shared(root.clone()).into());
+                let exports = KernelTermExport::machine_export_count();
+                let Term::ProgramValue(value) = normalize_term(&term) else {
+                    unreachable!()
+                };
+                assert_eq!(value.root(), Some(&root));
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+            }
+        }
     }
 
     #[test]
