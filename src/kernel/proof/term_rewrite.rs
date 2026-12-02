@@ -6751,8 +6751,8 @@ impl<'a> TermRewrite<'a> {
     pub(super) fn rewrite_call_guard(
         root: &KernelTerm,
         call: &SharedPureApplication,
-        from: &'a OldMachineTerm,
-        to: &'a OldMachineTerm,
+        from: MachineOperandView<'a>,
+        to: MachineOperandView<'a>,
     ) -> KernelTerm {
         let mut rewrite = Self::for_bits(from, to);
         let mut variables = rewrite.new_carrier_variables();
