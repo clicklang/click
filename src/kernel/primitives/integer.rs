@@ -1329,7 +1329,14 @@ impl SharedMachineIntegerTerm {
         if let Some(found) = key.as_ref().and_then(Self::retained_import_key) {
             return Some(found);
         }
-        let root = MachineIntegerKey::indexed_native(alternate, value)
+        let alternate_key = key
+            .as_ref()
+            .map(|key| MachineIntegerKey {
+                ty: alternate,
+                source: key.source.clone(),
+            })
+            .or_else(|| MachineIntegerKey::indexed_native(alternate, value));
+        let root = alternate_key
             .and_then(|key| Self::retained_import_key(&key))
             .and_then(|retained| {
                 retained
@@ -1673,7 +1680,7 @@ struct MachineIntegerKey {
     source: MachineIntegerSourceKey,
 }
 
-#[derive(Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
 enum MachineIntegerSourceKey {
     Shared(KernelTerm),
     Address {
