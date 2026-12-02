@@ -3150,15 +3150,6 @@ fn lower_resource_segment_with_values(
     let end_value = evaluate(&segment.end, surface_end).map_err(|error| {
         error.with_context(format!("could not lower `{resource_name}` resource"))
     })?;
-    let bound = |value: ProgramValue, which: &str| match value {
-        ProgramValue::Int32(term) => Ok(term),
-        value if crate::kernel::narrow_range_constant(&value).is_some() => {
-            Ok(crate::kernel::narrow_range_constant(&value).expect("checked above"))
-        }
-        _ => Err(ClickError::new(format!(
-            "could not lower `{resource_name}` resource: segment {which} did not evaluate to an integer index"
-        ))),
-    };
     // `*p` of a value of an abstract type is its whole object, `[p, p +
     // sizeof(T))`, whose size is the type's and no number Click knows.
     if let Some(ProgramType::Parameter(parameter)) = base_value.program_type().pointee_type()
@@ -3194,56 +3185,43 @@ fn lower_resource_segment_with_values(
             ProgramType::Parameter(parameter),
         ));
     }
-    if let Some(range) = MemoryRange::from_retained_bounds(
+    let range = match MemoryRange::from_retained_bounds(
         &base_value,
         start_value.clone(),
         end_value.clone(),
         element_width,
     ) {
-        if range.kind() == crate::kernel::RangeIndexKind::Int32 {
-            let (start, end) = range.retained_bounds();
-            if let Some(crate::kernel::WrittenMachineLeaf::Literal(
-                crate::kernel::MachineIntegerType::Int32,
-                start,
-            )) = start.operand_view().written_leaf()
-                && let Some(end) = end.as_const()
-                && end < start as u32
-            {
-                return Err(ClickError::new(format!(
-                    "`{resource_name}` segment has an end before its start: {start}..{end}"
-                )));
-            }
+        Some(range) => range,
+        None => {
+            let bound = |value: crate::kernel::ExecutionValue, which| {
+                value.narrow_range_index().ok_or_else(|| ClickError::new(format!(
+                "could not lower `{resource_name}` resource: segment {which} did not evaluate to an integer index"
+            )))
+            };
+            MemoryRange::from_retained_bounds(
+                &base_value,
+                bound(start_value, "start")?,
+                bound(end_value, "end")?,
+                element_width,
+            )
+            .expect("two narrow range indices")
         }
-        return refuse_past_bounds(range);
-    }
-    let start_value = start_value.into_native();
-    let end_value = end_value.into_native();
-    // The same rule as the kernel's resource and proposition lowering.
-    if let Some((start, end)) = crate::kernel::wide_range_bounds(&start_value, &end_value) {
-        return refuse_past_bounds(MemoryRange::from_pointer_value_wide(
-            &base_value,
+    };
+    if range.kind() == crate::kernel::RangeIndexKind::Int32 {
+        let (start, end) = range.retained_bounds();
+        if let Some(crate::kernel::WrittenMachineLeaf::Literal(
+            crate::kernel::MachineIntegerType::Int32,
             start,
-            end,
-            element_width,
-        ));
+        )) = start.operand_view().written_leaf()
+            && let Some(end) = end.as_const()
+            && end < start as u32
+        {
+            return Err(ClickError::new(format!(
+                "`{resource_name}` segment has an end before its start: {start}..{end}"
+            )));
+        }
     }
-    let start = bound(start_value, "start")?;
-    let end = bound(end_value, "end")?;
-    if let (int32_constant!(start), bits32_constant!(end)) = (&start, &end)
-        && constant_u32(*end) < constant_u32(*start)
-    {
-        return Err(ClickError::new(format!(
-            "`{resource_name}` segment has an end before its start: {start}..{end}",
-            start = constant_u32(*start),
-            end = constant_u32(*end)
-        )));
-    }
-    refuse_past_bounds(MemoryRange::from_pointer_value(
-        &base_value,
-        start,
-        end,
-        element_width,
-    ))
+    refuse_past_bounds(range)
 }
 
 fn loadable_requirement_props(

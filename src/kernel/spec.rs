@@ -5593,68 +5593,29 @@ fn evaluate_spec_resource_at_state_in(
             (
                 vec![base.clone(), start.clone(), end.clone()],
                 Box::new(move |values| {
-                    if let [base, start, end] = values.as_slice() {
-                        let base_value = base.clone().into_native();
-                        if let ProgramValue::Pointer(base) = &base_value
-                            && let Some(range) = MemoryRange::from_retained_bounds(
-                                base,
-                                start.clone(),
-                                end.clone(),
-                                element_width,
-                            )
-                        {
-                            return Some(Resource::Memory(range));
+                    let [base, start, end]: [ExecutionValue; 3] = values.try_into().ok()?;
+                    let pointer = base.pointer()?;
+                    let range = MemoryRange::from_retained_bounds(
+                        pointer,
+                        start.clone(),
+                        end.clone(),
+                        element_width,
+                    )
+                    .or_else(|| {
+                        // A small unsigned end is accepted in a narrow segment with an int32 start.
+                        match (start.written_machine()?, end.written_machine()?) {
+                            ((MachineIntegerType::Int32, _), (MachineIntegerType::UInt64, _)) => {
+                                MemoryRange::from_retained_bounds(
+                                    pointer,
+                                    start,
+                                    end.narrow_range_index()?,
+                                    element_width,
+                                )
+                            }
+                            _ => None,
                         }
-                    }
-                    // Mixed/signed-wide bounds retain their existing conversion
-                    // and narrow-constant policy at this explicit boundary.
-                    let values: Vec<_> = values
-                        .into_iter()
-                        .map(ExecutionValue::into_native)
-                        .collect();
-                    match values.as_slice() {
-                        // A range with an unsigned 64-bit bound is wide, here as
-                        // in a contract clause, so a `separate(...)` or
-                        // containment names the range the clause holds.
-                        [ProgramValue::Pointer(base), start, end]
-                            if crate::kernel::wide_range_bounds(start, end).is_some() =>
-                        {
-                            let (start, end) = crate::kernel::wide_range_bounds(start, end)?;
-                            Some(Resource::Memory(MemoryRange::from_pointer_value_wide(
-                                base,
-                                start,
-                                end,
-                                element_width,
-                            )))
-                        }
-                        [
-                            ProgramValue::Pointer(base),
-                            ProgramValue::Int32(start),
-                            ProgramValue::Int32(end),
-                        ] => Some(Resource::Memory(MemoryRange::from_pointer_value(
-                            base,
-                            start.clone(),
-                            end.clone(),
-                            element_width,
-                        ))),
-                        // A constant unsigned 64-bit end over a 32-bit start is the
-                        // same number as a 32-bit bound, as a clause's segment
-                        // reads it.
-                        [
-                            ProgramValue::Pointer(base),
-                            ProgramValue::Int32(start),
-                            ProgramValue::UInt64(end),
-                        ] => {
-                            let end = i32::try_from(end.uint64_as_const()?).ok()?;
-                            Some(Resource::Memory(MemoryRange::from_pointer_value(
-                                base,
-                                start.clone(),
-                                OldMachineTerm::constant(end as u32),
-                                element_width,
-                            )))
-                        }
-                        _ => None,
-                    }
+                    })?;
+                    Some(Resource::Memory(range))
                 }),
             )
         }
