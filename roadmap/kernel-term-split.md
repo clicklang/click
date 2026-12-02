@@ -1162,6 +1162,11 @@ binding names that another branch raises from an equal memory key.
 A native arithmetic lookup uses the retained typed import to check a
 fingerprint match. Signed and unsigned probes reuse the same written syntax
 within one verification session.
+[PR 5063](https://github.com/clicklang/click/pull/5063)
+
+Framing results key the selected written read points. Order bounds keep each
+selected operand with its admitted premise so replay can recover the point
+that supplied the bound.
 
 Step 21 remains open for the remaining compound word slots, observation inputs
 and machine-keyed maps.
