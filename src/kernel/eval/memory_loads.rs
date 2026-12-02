@@ -6358,6 +6358,15 @@ pub(in crate::kernel) fn canonical_scalar_read(bits: &OldMachineTerm) -> OldMach
 }
 
 fn canonical_scalar_cell(descriptor: ScalarReadDescriptor<'_>) -> crate::kernel::KernelMemoryRead {
+    // A read is named at the point the read site selects for its cell, as
+    // every read is, before any memory-history identity is consulted.
+    if descriptor.point().read_version_id().is_none()
+        && let Some(version) = descriptor
+            .point()
+            .point_for_read(descriptor.address(), descriptor.kind())
+    {
+        return crate::kernel::KernelMemoryRead::at(version, descriptor.address());
+    }
     let key = descriptor.lookup_key();
     if let Some((identity, typed)) =
         SCALAR_READ_IDENTITY_CACHE.with(|cache| cache.borrow().get(&key).cloned())

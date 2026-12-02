@@ -3105,7 +3105,6 @@ fn retained_condition_theorem_preserves_the_standalone_premises() {
 }
 
 #[test]
-#[ignore = "point-named reads: fails once every read term is named at a point; un-ignore when repaired"]
 fn resource_cell_naming_checks_the_recorded_integer_version_after_forgetting_a_name() {
     let _session = crate::kernel::VerificationSession::enter();
     let slot = Address::new(
