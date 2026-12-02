@@ -1242,6 +1242,11 @@ A pending reallocation keeps each selected copied cell in retained memory
 storage. Concrete zeroed prefixes use byte counts. Resolving a successful
 resize writes the selected cells, and a failed resize preserves the old block.
 
+Complete pointer-sized integers retain their numeric producer, pointer and
+tag in memory, locals, outcomes and application slots. Native and typed cells
+share a key and keep the historical memory hash. A selected argument or
+sibling memory branch raises its own numeric read point.
+
 Step 21 remains open for the remaining compound word slots, observation inputs
 and machine-keyed maps.
 

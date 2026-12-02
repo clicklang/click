@@ -84,6 +84,100 @@ fn stored_integer_conversion_keeps_its_operand_destination_and_outer_carrier() {
 }
 
 #[test]
+fn complete_pointer_words_keep_the_selected_numeric_read_and_native_hash() {
+    for exact_first in [false, true] {
+        let _session = VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let source = Address::symbolic(Variable(997569));
+        let identity = Address::symbolic(Variable(997570));
+        let target = Address::symbolic(Variable(997571));
+        let words = [exact_first, !exact_first].map(|exact| {
+            let point = if exact {
+                point.clone().for_exact_read()
+            } else {
+                point.clone().for_indexed_cell_read()
+            };
+            ProgramValue::UInt64(OldMachineTerm::read_named(
+                point,
+                source.clone(),
+                LoadKind::Bits64,
+            ))
+            .complete_word(identity.clone())
+        });
+        let cells = words.each_ref().map(|word| {
+            let cell = StoredMemoryValue::from(word.clone());
+            assert_eq!(cell.identity(), &ProgramStorageKey::native(word));
+            assert_eq!(hash(&cell), hash(word));
+            let mut locals = crate::kernel::LocalEnvironment::new();
+            locals.set("pointer_word", word.clone());
+            let local = locals.get("pointer_word").expect("selected local");
+            assert!(local.matches_native(word));
+            let StoredProgramPayload::PointerInteger { output, .. } = &local.0.value else {
+                panic!("retained complete local word");
+            };
+            assert!(output.get().is_none());
+            assert_eq!(local.native_payload(), Some(word));
+            let application = SharedPureApplication::intern(
+                "complete_pointer_argument".into(),
+                vec![PureFunctionArgument::Value(word.clone())],
+            );
+            let argument = application
+                .written_scalar_argument(0)
+                .expect("complete argument");
+            assert_eq!(argument.storage_key(), cell.identity());
+            assert!(application.written_machine_argument(0).is_none());
+            let PureFunctionArgument::Value(written) = application.argument(0) else {
+                panic!("complete written argument");
+            };
+            let (
+                ProgramValue::UInt64(OldMachineTerm::MemoryLoad(selected, _, _)),
+                ProgramValue::UInt64(OldMachineTerm::MemoryLoad(original, _, _)),
+            ) = (written.numeric_value(), word.numeric_value())
+            else {
+                panic!("numeric argument read");
+            };
+            assert!(selected.point().written_read_key() == original.point().written_read_key());
+            let StoredProgramPayload::PointerInteger { output, .. } = &cell.0.value else {
+                panic!("retained complete word");
+            };
+            assert!(output.get().is_none());
+            cell
+        });
+        assert_eq!(cells[0], cells[1]);
+        assert!(cells[0].cmp(&cells[1]).is_eq());
+        let other = words[0]
+            .numeric_value()
+            .clone()
+            .complete_word(source.clone());
+        assert_ne!(cells[0], StoredMemoryValue::from(other));
+
+        let base = SymbolicMemory::new();
+        let [first, second] = words.map(|word| base.clone().store(target.clone(), word));
+        assert_eq!(first, second);
+        let second = second.store(
+            source,
+            ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)),
+        );
+        for (branch, exact) in [(&second, !exact_first), (&first, exact_first)] {
+            let point = ProgramPoint::starting_at(branch);
+            let Some(value @ ProgramValue::PointerInteger(_)) =
+                point.memory().indexed_stored_value(&target)
+            else {
+                panic!("stored complete pointer word");
+            };
+            let ProgramValue::UInt64(OldMachineTerm::MemoryLoad(selected, _, LoadKind::Bits64)) =
+                value.numeric_value()
+            else {
+                panic!("selected numeric read");
+            };
+            assert_eq!(selected.is_exact_read(), exact);
+        }
+    }
+}
+
+#[test]
 fn compound_memory_words_keep_the_written_read_with_cold_keys() {
     for exact_first in [false, true] {
         let _session = VerificationSession::enter();
