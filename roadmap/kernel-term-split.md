@@ -1376,6 +1376,13 @@ The checked completion index files literal outcomes by their typed carrier,
 written format and bits. A complete pointer-sized word keeps its pointer and
 tag in the key. Compound results bypass the literal index.
 
+Specialized returned authority evidence keeps the selected population count
+in machine storage. A count without a delta keeps the original producer
+from the live ledger, including its exact read point. Two replay orders
+preserve the first admitted count in each sibling branch.
+The specification count observation also keeps the selected entry and member
+quantities in storage while checking the count bound.
+
 Step 21 remains open for the remaining compound word slots, observation inputs
 and machine-keyed maps.
 
