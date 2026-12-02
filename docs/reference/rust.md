@@ -1496,7 +1496,14 @@ call, `call(result_values::ok_if, 0).result`
 (`charon_a_nested_call_result_is_named_by_its_call`). A proof names a
 point by the statements as written, `statement(i)`, `S.statement(j)`,
 `S.call(f, j)` and the rest, as a C proof does; Click reads them from the
-source with `syn` (`src/languages/rust/source_statements.rs`). A source name
+source with `syn` (`src/languages/rust/source_statements.rs`). In
+`call(f, j)`, `f` is written as a diagnostic prints it: a crate function's
+path, or a library function's path with its type arguments,
+`call(Box::drop<box_fields::Cell>, 1)`, `call(str::as_bytes, 0)` or
+`call(Option::unwrap<u32>, 0)`; a turbofish, `Box::drop::<box_fields::Cell>`,
+names the same instance. `Box::drop` without its type arguments names no
+instance, so it selects none of the function's calls
+(`charon_a_library_call_is_selected_as_a_diagnostic_prints_it`). A source name
 bound more than once, as `word` in two `Some(word)` arms, `x` in two `match`
 arms, or a shadowing `let`, is one declaration per binding, as in C: each
 starts where rustc starts its storage and ends where rustc ends it, so a
