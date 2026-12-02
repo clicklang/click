@@ -1660,7 +1660,9 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
     // separately, including resource restoration before the contract close.
     if matches!(
         &first_choice.selector,
-        SurfacePathSelector::Proposition(_) | SurfacePathSelector::IfEnsuring(..)
+        SurfacePathSelector::Proposition(_)
+            | SurfacePathSelector::IfEnsuring(..)
+            | SurfacePathSelector::Disjunction(..)
     ) && (then_paths.is_empty() || else_paths.is_empty())
     {
         let chosen = if then_paths.is_empty() {

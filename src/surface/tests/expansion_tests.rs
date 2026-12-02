@@ -315,6 +315,20 @@ fn a_finishing_arm_replays_at_the_return_state_join() {
 }
 
 #[test]
+fn a_finishing_cases_arm_replays_in_a_returned_resource_scope() {
+    let (source, program) =
+        mdtest_sources("mdtests/a_finishing_cases_arm_replays_in_a_returned_resource_scope.md");
+    let program = crate::cli::source_refs(&program);
+    let claim = "pick_scoped.contract";
+    let expanded = expand_c_claim_source_by_label(&source, &program, claim)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    without_implicit_solve_for_claim(claim, || {
+        verify_c_sources(&expanded, &program).map_err(|error| error.report())
+    })
+    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
+#[test]
 fn a_finishing_match_arm_replays_at_the_return_state_join() {
     let (source, program) =
         mdtest_sources("mdtests/a_finishing_match_arm_can_leave_a_return_state_join.md");
