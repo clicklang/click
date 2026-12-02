@@ -1,5 +1,5 @@
 use super::*;
-use crate::kernel::{CompareRelation, StoredConditionTerm};
+use crate::kernel::{CompareRelation, MachineIntegerType, StoredConditionTerm};
 use crate::kernel::{binary_node, unary_node};
 use crate::kernel::{binary_term, unary_term};
 use MachineIntegerType::Int32;
