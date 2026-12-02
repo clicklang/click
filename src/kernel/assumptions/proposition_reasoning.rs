@@ -208,36 +208,14 @@ pub(super) fn normalized_contradiction_condition(
             _ => return None,
         });
     }
-    Some(match condition.try_old_form()? {
-        OldConditionTerm::AddressOffsetEqual(left, right) => {
-            let (left, right) = ordered(left.as_ref(), right.as_ref());
-            crate::kernel::WrittenPointerEquality::Offset([&left, &right])
-                .written_constant()
-                .map_or_else(
-                    || {
-                        StoredConditionTerm::from_native_input(
-                            OldConditionTerm::AddressOffsetEqual(left.into(), right.into()),
-                        )
-                    },
-                    StoredConditionTerm::constant,
-                )
-        }
-        OldConditionTerm::AddressEqual(left, right) => {
-            let (left, right) = ordered(left.as_ref(), right.as_ref());
-            crate::kernel::WrittenPointerEquality::Address([&left, &right])
-                .written_constant()
-                .map_or_else(
-                    || {
-                        StoredConditionTerm::from_native_input(OldConditionTerm::AddressEqual(
-                            left.into(),
-                            right.into(),
-                        ))
-                    },
-                    StoredConditionTerm::constant,
-                )
-        }
-        _ => return None,
-    })
+    let view = condition.operand_view();
+    if let Some([a, b]) = view.written_address_operands() {
+        let (a, b) = ordered(a, b);
+        return Some(StoredConditionTerm::address_equal(&a, &b));
+    }
+    let [a, b] = view.written_offset_operands()?;
+    let (a, b) = ordered(a, b);
+    Some(StoredConditionTerm::address_offset_equal(&a, &b))
 }
 
 #[cfg(test)]

@@ -41,6 +41,7 @@ impl EqualityGraph {
             Value(&'a ProgramValue),
             Pointer(&'a Pointer),
         }
+        let pointers;
         let mut pending = match proposition {
             Proposition::Equal(a, b) => vec![Work::Term(a), Work::Term(b)],
             Proposition::Predicate { arguments, .. } => arguments.iter().map(Work::Term).collect(),
@@ -49,11 +50,11 @@ impl EqualityGraph {
             {
                 vec![Work::Model(a), Work::Model(b)]
             }
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((OldConditionTerm::PointerEqual(a, b), _)) =
-                    condition_source_0.old_condition() =>
+            Proposition::ConditionIs(condition, true)
+                if let Some(pair) = condition.producer_view().written_pointer_values() =>
             {
-                vec![Work::Pointer(a), Work::Pointer(b)]
+                pointers = pair;
+                pointers.iter().map(Work::Pointer).collect()
             }
             _ => return BTreeSet::new(),
         };
@@ -275,11 +276,8 @@ impl EqualityGraph {
                                 && let Some(ProgramValue::Pointer(right)) =
                                     term_source_1.program_value_native() =>
                             {
-                                self.knows_condition(
-                                    &crate::kernel::OldConditionTerm::PointerEqual(
-                                        Box::new(left.clone()),
-                                        Box::new(right.clone()),
-                                    ),
+                                self.knows_pointer_equation(
+                                    WrittenPointerEquality::Pointer([left, right]),
                                     true,
                                 )
                             }

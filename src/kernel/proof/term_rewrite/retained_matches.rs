@@ -446,6 +446,24 @@ mod tests {
                 arguments[0].clone()
             });
             assert_eq!(actual, expected);
+
+            let value = ExecutionValue::Shared(matched.clone());
+            for term in [
+                Term::Bitvector32(StoredMachineTerm::from_value(value.clone()).unwrap()),
+                Term::ProgramValue(value.into()),
+            ] {
+                let exports = KernelTermExport::machine_export_count();
+                let mut rewrite = TermRewrite::empty();
+                let output = rewrite.term(&term);
+                assert_eq!(rewrite.refusal(), None);
+                let root = match &output {
+                    Term::Bitvector32(value) => value.root(),
+                    Term::ProgramValue(value) => value.root(),
+                    _ => panic!("machine result"),
+                };
+                assert_eq!(root, Some(expected.as_ref().unwrap_or(&matched)));
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+            }
         }
     }
 

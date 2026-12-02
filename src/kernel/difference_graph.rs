@@ -321,7 +321,7 @@ impl DifferenceGraph {
         if let OldConditionTerm::PointerEqual(a, b) = condition {
             if value {
                 self.assume_stored_condition(
-                    &OldConditionTerm::address_equal(a.address().clone(), b.address().clone()),
+                    &crate::kernel::StoredConditionTerm::address_equal(a.address(), b.address()),
                     true,
                 );
             }
@@ -1181,6 +1181,17 @@ impl DifferenceGraph {
         &self,
         field: &crate::kernel::StoredConditionTerm,
     ) -> Option<bool> {
+        let view = field.operand_view();
+        if let Some([a, b]) = view.written_address_operands() {
+            return self.decide_address_equality(a, b);
+        }
+        if let Some([a, b]) = view.written_offset_operands() {
+            return self.decide_offset_equality(a, b);
+        }
+        if view.pointer_values().is_some() {
+            // The difference graph has no full-pointer rule.
+            return None;
+        }
         if let Some((format, operation, operands)) = field.producer_view().overflow() {
             return self.decide_overflow_operands(format, operation, operands);
         }
@@ -1213,6 +1224,33 @@ impl DifferenceGraph {
             .or_else(|| self.decide(field.try_old_form()?))
     }
 
+    pub(in crate::kernel) fn decide_address_equality(
+        &self,
+        a: &Address,
+        b: &Address,
+    ) -> Option<bool> {
+        self.pointers.decide(a, b)
+    }
+
+    pub(in crate::kernel) fn decide_offset_equality<'a>(
+        &self,
+        mut a: &'a AddressOffset,
+        mut b: &'a AddressOffset,
+    ) -> Option<bool> {
+        loop {
+            if let Some(value) =
+                offset_mismatch(a, b).or_else(|| self.pointers.decide_offsets(a, b))
+            {
+                return Some(value);
+            }
+            let Some((base_a, base_b)) = same_field_bases(a, b) else {
+                break;
+            };
+            (a, b) = (base_a, base_b);
+        }
+        self.decide_stored(&scaled_offset_equality(a, b)?)
+    }
+
     pub(in crate::kernel) fn decide_overflow_operands(
         &self,
         format: MachineIntegerType,
@@ -1238,18 +1276,11 @@ impl DifferenceGraph {
                 [V::Old(left), V::Old(right)],
             );
         }
-        if let C::AddressOffsetEqual(a, b) = condition
-            && let Some(answer) = offset_mismatch(a, b)
-        {
-            return Some(answer);
-        }
         if let C::AddressEqual(a, b) = condition {
-            return self.pointers.decide(a, b);
+            return self.decide_address_equality(a, b);
         }
-        if let C::AddressOffsetEqual(a, b) = condition
-            && let Some(answer) = self.pointers.decide_offsets(a, b)
-        {
-            return Some(answer);
+        if let C::AddressOffsetEqual(a, b) = condition {
+            return self.decide_offset_equality(a, b);
         }
         if let Some(view) =
             crate::kernel::machine_integer::comparison::comparison_view(condition, true)
@@ -1274,20 +1305,6 @@ impl DifferenceGraph {
             return Some(
                 value == (view.relation == crate::kernel::machine_integer::Relation::Equal),
             );
-        }
-        // The same field of two bases is one cell exactly when the bases
-        // are, which a pointer equality (`this == &other`) may say rather
-        // than an integer one: the bases' own offset question is asked.
-        if let C::AddressOffsetEqual(a, b) = condition
-            && let Some((a, b)) = same_field_bases(a, b)
-        {
-            return self.decide(&C::AddressOffsetEqual(
-                Box::new(a.clone()),
-                Box::new(b.clone()),
-            ));
-        }
-        if let Some(equality) = offset_equality(condition) {
-            return self.decide_stored(&equality);
         }
         if self.contradictory {
             return None;
@@ -2094,13 +2111,15 @@ fn offset_equality(condition: &OldConditionTerm) -> Option<crate::kernel::Stored
     let OldConditionTerm::AddressOffsetEqual(a, b) = condition else {
         return None;
     };
-    // Field offsets from equal bases (`p->size`, `q->size`) are equal
-    // exactly when the bases are.
-    if let Some((a, b)) = same_field_bases(a, b) {
-        return offset_equality(&OldConditionTerm::AddressOffsetEqual(
-            Box::new(a.clone()),
-            Box::new(b.clone()),
-        ));
+    scaled_offset_equality(a, b)
+}
+
+fn scaled_offset_equality<'a>(
+    mut a: &'a AddressOffset,
+    mut b: &'a AddressOffset,
+) -> Option<crate::kernel::StoredConditionTerm> {
+    while let Some((base_a, base_b)) = same_field_bases(a, b) {
+        (a, b) = (base_a, base_b);
     }
     // Wide scaled offsets also denote exact products, so cancelling their
     // common nonzero stride preserves equality and disequality. Keep the

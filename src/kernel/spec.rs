@@ -8824,7 +8824,7 @@ pub(crate) fn refine_object_pointer_argument(
         assumptions,
         |facts, pointer| {
             facts.decide_boolean_operand(
-                OldConditionTerm::address_equal(pointer.clone(), Address::null()).producer_view(),
+                StoredConditionTerm::address_equal(&pointer, &Address::null()).producer_view(),
             ) == Some(true)
         },
     )
@@ -8844,9 +8844,9 @@ pub(crate) fn refine_object_pointer_argument_using_facts(
         memory,
         assumptions,
         |facts, pointer| {
-            facts.exact_written_condition_value(&OldConditionTerm::address_equal(
-                pointer.clone(),
-                Address::null(),
+            facts.exact_written_condition_value(&StoredConditionTerm::address_equal(
+                &pointer,
+                &Address::null(),
             )) == Some(true)
         },
     )

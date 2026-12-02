@@ -11322,10 +11322,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // every historical pointer fact about that object, even when
         // none mentions an offset operand of this comparison.
         let equality_candidates = match &goal {
-            condition_source_0 @ Proposition::ConditionIs(_, value)
-                if let Some((OldConditionTerm::AddressEqual(left, right), _)) =
-                    condition_source_0.old_condition()
-                    && (left.base == right.base) =>
+            Proposition::ConditionIs(field, value)
+                if let Some([left, right]) = field.operand_view().written_address_operands()
+                    && left.base == right.base =>
             {
                 // External arguments share a block and carry the
                 // actual base as an offset prefix: `(base + i) == base`
@@ -11343,10 +11342,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 proof
                     .facts()
                     .load_equalities_mentioning(&Proposition::condition_is(
-                        OldConditionTerm::AddressOffsetEqual(
-                            Box::new(left.clone()),
-                            Box::new(right.clone()),
-                        ),
+                        crate::kernel::StoredConditionTerm::written_offset_equal(left, right),
                         *value,
                     ))
             }

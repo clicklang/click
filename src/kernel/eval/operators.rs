@@ -1689,9 +1689,12 @@ fn word_low_bits_clear(word: &OldMachineTerm, mask: u64, assumptions: &PureFactC
         return true;
     }
     crate::instrumentation::record_deterministic_work(1);
-    clear
-        .try_old_form()
-        .is_some_and(|written| assumptions.condition_facts.get(&written.flipped()) == Some(&true))
+    clear.try_old_form().is_some_and(|written| {
+        assumptions
+            .condition_facts
+            .get(&written.flipped_machine_comparison())
+            == Some(&true)
+    })
 }
 
 /// Derive a tag-clearing equality for the graph; never rewrite the evaluated word.
@@ -2313,8 +2316,7 @@ fn apply_same_allocation_guard(
     if assumptions.knows_same_allocation(left, right) || facts.contains_proposition(&fact) {
         return apply(facts, obligations);
     }
-    let same =
-        OldConditionTerm::address_equal(left.provenance().clone(), right.provenance().clone());
+    let same = StoredConditionTerm::address_equal(&left.provenance(), &right.provenance());
     match decide_stored_with_facts(assumptions, &facts, &same) {
         Some(true) => apply(facts, obligations),
         Some(false) => vec![ExpressionPath {
@@ -2536,7 +2538,7 @@ pub(in crate::kernel) fn pointer_object_identity_condition(
     left: &Address,
     right: &Address,
 ) -> StoredConditionTerm {
-    OldConditionTerm::address_equal(left.object_identity(), right.object_identity())
+    StoredConditionTerm::address_equal(&left.object_identity(), &right.object_identity())
 }
 
 pub(in crate::kernel) fn pointer_object_is_null_condition(
@@ -6468,7 +6470,7 @@ pub(in crate::kernel) fn pointer_equality_condition(
     left: Address,
     right: Address,
 ) -> StoredConditionTerm {
-    OldConditionTerm::address_equal(left, right)
+    StoredConditionTerm::address_equal(&left, &right)
 }
 
 /// What a C `==` between two pointers establishes: their addresses are

@@ -3509,7 +3509,7 @@ fn execute_program_heap_free_paths(
             };
             if before != after {
                 facts.push(ExecutionPureFact::certified(Proposition::condition_is(
-                    OldConditionTerm::pointer_equal(before, after),
+                    StoredConditionTerm::reduced_pointer_equal(&before, &after),
                     true,
                 )));
             }

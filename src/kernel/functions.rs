@@ -10254,9 +10254,9 @@ fn allocation_continuity(
     } else if pointers_proven_distinct_for_memory_resolution(input_base, output_base, assumptions) {
         AllocationContinuity::Distinct
     } else {
-        AllocationContinuity::Undecided(OldConditionTerm::address_equal(
-            input_base.clone(),
-            output_base.clone(),
+        AllocationContinuity::Undecided(StoredConditionTerm::address_equal(
+            &input_base,
+            &output_base,
         ))
     }
 }
@@ -14805,8 +14805,7 @@ fn held_child_witness(
             own_pointers.iter().all(|own| {
                 own.base != pointer.base
                     || assumptions.decide_boolean_operand(
-                        OldConditionTerm::address_equal(pointer.clone(), own.clone())
-                            .producer_view(),
+                        StoredConditionTerm::address_equal(&pointer, &own).producer_view(),
                     ) == Some(false)
             })
         });

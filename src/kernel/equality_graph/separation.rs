@@ -76,17 +76,20 @@ impl EqualityGraph {
     /// inequality that could discard the numeric separation conclusion.
     pub(in crate::kernel) fn address_separation_source(
         &self,
-        condition: &OldConditionTerm,
+        condition: crate::kernel::BooleanOperandView<'_>,
     ) -> Option<Proposition> {
-        let (a, b) = match condition {
-            OldConditionTerm::AddressEqual(a, b) => (a.as_ref(), b.as_ref()),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left: a,
-                right: b,
-            } => (a.address_pointer()?, b.address_pointer()?),
-            _ => return None,
+        let [a, b] = if let Some(pair) = condition.written_address_operands() {
+            pair
+        } else {
+            let (MachineIntegerType::Int64, CompareRelation::Equal, [a, b]) =
+                condition.comparison()?
+            else {
+                return None;
+            };
+            [
+                a.integer_address()?.written().ok()?,
+                b.integer_address()?.written().ok()?,
+            ]
         };
         let numeric = StoredConditionTerm::uint64_equal(
             OldMachineTerm::integer_address(a.clone()),

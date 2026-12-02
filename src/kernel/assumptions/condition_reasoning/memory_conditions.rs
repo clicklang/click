@@ -33,6 +33,14 @@ impl PureFactContext {
         })
     }
 
+    pub(in crate::kernel) fn offsets_equal_modulo_proven_states(
+        &self,
+        a: &AddressOffset,
+        b: &AddressOffset,
+    ) -> bool {
+        offsets_equal_with_load_atoms(a, b, &|a, b| a == b || self.memory_loads_proven_equal(a, b))
+    }
+
     pub(in crate::kernel) fn stored_conditions_equal_modulo_proven_states(
         &self,
         left: &StoredConditionTerm,

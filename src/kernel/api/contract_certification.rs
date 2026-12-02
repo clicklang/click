@@ -751,7 +751,9 @@ fn collect_shallow_operand_variables(term: Operand<'_>, variables: &mut BTreeSet
             }
             old => old,
         };
-        if let Some((_, arms)) = term.conditional_view() {
+        if let Some((_, words)) = term.word_call() {
+            pending.extend(words.iter());
+        } else if let Some((_, arms)) = term.conditional_view() {
             pending.extend(arms);
         } else if let Some((_, _, children)) = term.fold() {
             pending.extend(children);
@@ -769,9 +771,6 @@ fn collect_shallow_operand_variables(term: Operand<'_>, variables: &mut BTreeSet
             match value {
                 OldMachineTerm::FloatArithmetic(operation) => {
                     pending.extend(operation.written_operands().map(Operand::Old));
-                }
-                OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-                    pending.extend(arguments.iter().map(Operand::Old));
                 }
                 _ => {}
             }
