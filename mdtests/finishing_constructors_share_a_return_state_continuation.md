@@ -25,10 +25,10 @@ int read(int* p) {
     step_until(function.exit);
     match old(c.model) ensuring { fact old(c.model) != Tri::Zero; } {
         Tri::Zero => { finish(); have old(c.model) == Tri::Zero by close(); },
-        Tri::One => { have old(c.model) != Tri::Zero by close(); },
-        Tri::Other(value) => { have old(c.model) != Tri::Zero by close(); },
+        Tri::One => {},
+        Tri::Other(value) => {},
         Tri::Variant3 => { finish(); have old(c.model) == Tri::Variant3 by close(); },
-        Tri::Variant4 => { have old(c.model) != Tri::Zero by close(); },
+        Tri::Variant4 => {},
     }
     have old(c.model) != Tri::Zero by close();
     close();

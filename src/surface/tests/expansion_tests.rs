@@ -333,6 +333,20 @@ fn a_finishing_cases_arm_replays_in_a_returned_resource_scope() {
 }
 
 #[test]
+fn finishing_wide_cases_replay_with_one_return_state_continuation() {
+    let (source, program) =
+        mdtest_sources("mdtests/finishing_cases_share_a_return_state_continuation.md");
+    let program = crate::cli::source_refs(&program);
+    let claim = "pick.contract";
+    let expanded = expand_c_claim_source_by_label(&source, &program, claim)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    without_implicit_solve_for_claim(claim, || {
+        verify_c_sources(&expanded, &program).map_err(|error| error.report())
+    })
+    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
+#[test]
 fn a_finishing_match_arm_replays_at_the_return_state_join() {
     for fixture in [
         "mdtests/a_finishing_match_arm_can_leave_a_return_state_join.md",

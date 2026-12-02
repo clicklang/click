@@ -314,6 +314,148 @@ fn return_match_fact_join(
 /// paths. Where its case is open on some path, the paths fork, one per arm;
 /// a fork with tactics written after the split is refused, since they would
 /// be checked once per arm.
+/// The ordinary closer proves the written interface in the actual arm.
+fn close_return_group_arm_interface(
+    arm: &InternalProofNode,
+    interface: Option<&[ProofAssertion]>,
+    index: usize,
+    source_index: usize,
+) -> InternalProofNode {
+    let Some(interface) = interface.filter(|assertions| {
+        assertions
+            .iter()
+            .any(|assertion| matches!(assertion, ProofAssertion::Fact(_)))
+    }) else {
+        return arm.clone();
+    };
+    let mut tactics = linear_execution_tactics(arm)
+        .expect("a continuing return arm has only fact tactics")
+        .to_vec();
+    if tactics
+        .last()
+        .is_some_and(|step| matches!(step.tactic, ProofTactic::Close | ProofTactic::Known))
+    {
+        return arm.clone();
+    }
+    tactics.push(IndexedTactic {
+        index,
+        source_index,
+        tactic: ProofTactic::Have(ProofHave {
+            proposition: return_interface_facts(interface),
+            proof: SourceProof::Script(vec![ProofTactic::Close]),
+        }),
+    });
+    InternalProofNode::Linear {
+        tactics,
+        continuation: Box::new(InternalProofNode::Done),
+    }
+}
+
+/// Preserve the alternatives of a wide written `cases` while routing the
+/// finishing group around the ordinary join. Cases can overlap, so the
+/// two groups keep disjunctive coverage even after being reordered.
+fn group_return_case_arms(
+    index: usize,
+    occurrence: usize,
+    condition: &SyntaxProposition,
+    ensuring: Option<&[ProofAssertion]>,
+    then_branch: &InternalProofNode,
+    else_branch: &InternalProofNode,
+) -> Option<(SyntaxProposition, InternalProofNode, InternalProofNode)> {
+    if occurrence >= SYNTHETIC_SOURCE_INDEX_BASE {
+        return None;
+    }
+    let synthetic_base = SYNTHETIC_CASES_SOURCE_INDEX_BASE
+        .checked_add(occurrence.checked_mul(MAX_SYNTHETIC_CASES_DEPTH)?)?;
+    synthetic_base.checked_add(MAX_SYNTHETIC_CASES_DEPTH)?;
+    let mut alternatives = Vec::new();
+    let (mut condition, mut then_branch, mut else_branch) = (condition, then_branch, else_branch);
+    loop {
+        let SyntaxProposition::Or(left, right) = condition else {
+            return None;
+        };
+        alternatives.push((right.as_ref(), else_branch));
+        if let InternalProofNode::Cases {
+            source_index,
+            disjunction,
+            then_branch: inner_left,
+            else_branch: inner_right,
+            continuation,
+            ..
+        } = then_branch
+            && *source_index >= SYNTHETIC_CASES_SOURCE_INDEX_BASE
+            && matches!(continuation.as_ref(), InternalProofNode::Done)
+        {
+            condition = disjunction;
+            then_branch = inner_left;
+            else_branch = inner_right;
+        } else {
+            alternatives.push((left.as_ref(), then_branch));
+            break;
+        }
+    }
+    if alternatives.len() <= 2 {
+        return None;
+    }
+    alternatives.reverse();
+    let (finishing, continuing): (Vec<_>, Vec<_>) = alternatives
+        .into_iter()
+        .enumerate()
+        .partition(|(_, (_, arm))| direct_finish_site(arm).is_some());
+    if finishing.is_empty()
+        || continuing.is_empty()
+        || continuing
+            .iter()
+            .any(|(_, (_, arm))| fact_interface_steps(arm, ensuring.is_some()).is_none())
+    {
+        return None;
+    }
+    let join_group = |arms: Vec<(usize, (&SyntaxProposition, &InternalProofNode))>,
+                      interface: Option<&[ProofAssertion]>| {
+        let mut arms = arms.into_iter();
+        let checked_arm = |position, body: &InternalProofNode| {
+            close_return_group_arm_interface(
+                body,
+                interface,
+                index,
+                SYNTHETIC_SOURCE_INDEX_BASE + occurrence + position,
+            )
+        };
+        let (position, (first, body)) = arms.next().expect("a case group is nonempty");
+        arms.fold(
+            (first.clone(), checked_arm(position, body)),
+            |(disjunction, left), (position, (right, body))| {
+                let disjunction =
+                    SyntaxProposition::Or(Box::new(disjunction), Box::new(right.clone()));
+                let branch = InternalProofNode::Cases {
+                    index,
+                    source_index: synthetic_base + position,
+                    disjunction: disjunction.clone(),
+                    ensuring: interface.map(<[_]>::to_vec),
+                    then_branch: Box::new(left),
+                    else_branch: Box::new(checked_arm(position, body)),
+                    continuation: Box::new(InternalProofNode::Done),
+                };
+                (disjunction, branch)
+            },
+        )
+    };
+    let (finishes, private) = join_group(finishing, None);
+    let (continues, shared) = join_group(continuing, ensuring);
+    Some((
+        SyntaxProposition::Or(Box::new(finishes), Box::new(continues)),
+        InternalProofNode::Linear {
+            tactics: vec![IndexedTactic {
+                index,
+                source_index: SYNTHETIC_SOURCE_INDEX_BASE + occurrence,
+                tactic: ProofTactic::Finish,
+            }],
+            continuation: Box::new(private),
+        },
+        shared,
+    ))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn defer_post_execution_case_split<'a>(
     proof: Proof<'a>,
@@ -327,6 +469,29 @@ fn defer_post_execution_case_split<'a>(
     continuation: &InternalProofNode,
     expansion_capture: Option<&mut ExpansionCapture>,
 ) -> Driven<Proof<'a>> {
+    if disjunction
+        && let Some((condition, finishing, continuing)) = group_return_case_arms(
+            index,
+            source_index,
+            condition,
+            ensuring,
+            then_branch,
+            else_branch,
+        )
+    {
+        return defer_post_execution_case_split(
+            proof,
+            index,
+            source_index,
+            &condition,
+            true,
+            Some(ensuring.unwrap_or_default()),
+            &finishing,
+            &continuing,
+            continuation,
+            expansion_capture,
+        );
+    }
     let has_finishing_arm = [then_branch, else_branch]
         .into_iter()
         .any(|arm| direct_finish_site(arm).is_some());
@@ -482,6 +647,9 @@ fn group_return_match_arms(
     source: &Arc<ProofMatch>,
     arms: &[InternalProofNode],
 ) -> Option<(SyntaxProposition, InternalProofNode, InternalProofNode)> {
+    if occurrence >= SYNTHETIC_SOURCE_INDEX_BASE {
+        return None;
+    }
     let finishes = arms
         .iter()
         .map(|arm| direct_finish_site(arm).is_some())
@@ -494,11 +662,9 @@ fn group_return_match_arms(
     if finishing.is_empty() || arms.len() - finishing.len() < 2 {
         return None;
     }
-    if arms
-        .iter()
-        .zip(&finishes)
-        .any(|(arm, finishes)| !finishes && fact_interface_steps(arm, false).is_none())
-    {
+    if arms.iter().zip(&finishes).any(|(arm, finishes)| {
+        !finishes && fact_interface_steps(arm, source.ensuring.is_some()).is_none()
+    }) {
         return None;
     }
     let plan = proof.plan_execution_match(source).ok()?;
@@ -541,14 +707,27 @@ fn group_return_match_arms(
     let group = |is_finishing_group| InternalProofNode::Match {
         index,
         source_index: occurrence,
-        proof_match: Arc::clone(&source_match),
+        proof_match: if is_finishing_group {
+            Arc::clone(&source_match)
+        } else {
+            Arc::clone(source)
+        },
         arms: arms
             .iter()
             .enumerate()
             .map(|(arm, body)| {
                 let finishes = finishes[arm];
                 if finishes == is_finishing_group {
-                    body.clone()
+                    if is_finishing_group {
+                        body.clone()
+                    } else {
+                        close_return_group_arm_interface(
+                            body,
+                            source.ensuring.as_deref(),
+                            index,
+                            SYNTHETIC_SOURCE_INDEX_BASE + occurrence + arm + 1,
+                        )
+                    }
                 } else {
                     let belongs = if finishes {
                         condition.clone()
