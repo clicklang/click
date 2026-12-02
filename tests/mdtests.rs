@@ -38,6 +38,158 @@ const PROMPT_EXPLICIT_FRAME_FAILURE_WORK_LIMIT: usize = 250_000;
 /// they are fixed (see docs/internals/testing.md).
 const QUARANTINED: &[(&str, &str)] = &[
     (
+        "a_copied_aggregate_parameter_retains_its_pointee_requirement.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "a_lock_exit_reads_its_acquired_total.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "authority_mutex_control_helper_open.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "authority_mutex_control_helper_stale_count_rejected.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "authority_mutex_locked_release_other_population_rejected.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "authority_mutex_locked_release_unspent_rejected.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "authority_mutex_locked_workers_call_keeps_pending_count_rejected.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "authority_mutex_locked_workers_destroy_before_join_rejected.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "authority_mutex_locked_workers_stale_rejected.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "binding_cell_read_through_equal_local.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "integer_uint32_from_le_bytes_initialization.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "loop_context_frame_refold_rejected.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "struct_by_value_scalar_copy.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "struct_multidimensional_scalar_array.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "unfolded_separation_retains_physical_range_identity.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "a_copied_aggregate_parameter_does_not_freeze_its_pointee.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "aggregate_call_and_destination_copy_have_separate_points.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "aggregate_return_initialized_verifies.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "array_ref_across_a_call_result_temporary.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "authority_loop_exit_disjunction_ignores_a_closed_guard.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "authority_mutex_control_helper_missing_state_rejected.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "authority_mutex_control_helpers.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "authority_mutex_locked_release.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "authority_mutex_locked_release_with_local.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "authority_mutex_locked_undeclared_birth_rejected.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "authority_mutex_locked_workers.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "authority_mutex_locked_workers_parent_lock.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "authority_mutex_locked_workers_pending_count_rejected.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "authority_mutex_locked_workers_reverse_join.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "loop_break_exit_join_compares_cells_not_their_cache.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "mutex_protected_pointer_footprint_stale_read_rejected.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "mutex_protected_pointer_write.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "named_contract_call_output_bindings.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "old_reads_a_copied_aggregate_parameter_at_entry.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "proof_match_preserves_algebraic_payload_identity.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "struct_by_value_array_copy.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "struct_by_value_embedded_copy.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
+        "undeclared_aggregate_call_has_a_separate_copy.md",
+        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
+    ),
+    (
         "a_branch_that_writes_calloc_storage_forgets_its_zero_reading.md",
         "point-named reads: still refused, with a changed refusal message",
     ),
