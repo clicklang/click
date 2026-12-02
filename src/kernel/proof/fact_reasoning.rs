@@ -115,12 +115,11 @@ fn normalizes_context_free_reduced(goal: &Proposition) -> bool {
             condition.producer_view(),
         )
         .or_else(|| {
-            computation::machine_affine_equality(
-                format,
-                relation,
-                operands,
-                crate::kernel::eval::canonical_term,
-            )
+            computation::machine_affine_equality(format, relation, operands, |term| {
+                crate::kernel::execution_value::storage_keys::ScalarStorageKey::native(
+                    &crate::kernel::eval::canonical_term(term),
+                )
+            })
         })
     {
         return value == *expected;

@@ -259,19 +259,22 @@ fn fixed_value_type_matches(ty: ProgramType, pointer: bool, interface_type: Inte
 /// pointer type used by the C caller. Its public declaration keeps the
 /// historical `int32*` spelling, but allocator contracts may name any
 /// modeled data pointer (including pointer-to-pointer storage).
-pub(in crate::surface) fn program_value_matches_allocation_pointer(value: &ProgramValue) -> bool {
-    matches!(
-        value,
-        ProgramValue::Pointer(pointer) if pointer.program_type().pointee_type().is_some()
-    )
+pub(in crate::surface) fn resource_value_matches_allocation_pointer(
+    value: &crate::kernel::ExecutionValue,
+) -> bool {
+    value
+        .pointer()
+        .is_some_and(|pointer| pointer.program_type().pointee_type().is_some())
 }
 
 /// An `allocation` byte count: an `int32` or a `uint64` allocation size
 /// (`design/heap-allocation-sizes.md`, D4).
-pub(in crate::surface) fn program_value_matches_allocation_size(value: &ProgramValue) -> bool {
+pub(in crate::surface) fn resource_value_matches_allocation_size(
+    value: &crate::kernel::ExecutionValue,
+) -> bool {
     matches!(
-        value.numeric_value(),
-        ProgramValue::Int32(_) | ProgramValue::UInt64(_)
+        value.program_type(),
+        ProgramType::Int32 | ProgramType::UInt64
     )
 }
 

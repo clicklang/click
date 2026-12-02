@@ -1106,8 +1106,13 @@ handle producers and slice counts. For a word-only call with an unsized
 argument, `StoredMachineTerm::operand_view().word_call()` returns the name
 and ordered slots. `slots.get(index)` borrows one independent written
 producer. A bare variable has no argument format, and a read retains the
-point and cell chosen by its producer. Whole-word compatibility output is
-built on demand.
+point and cell chosen by its producer. Call construction can mix a
+`StoredMachineTerm` with raw words through
+`KernelTerm::written_word_call`. Each `slots.argument(index)` borrows the
+selected operand and reports its own optional result format. For a raw
+nested call or conditional, `word_call()` and `conditional_view()` expose
+its written children even when its result format is unknown. Whole-word
+compatibility output is built on demand.
 
 Step 18 substitutes the application slots directly. Its
 [scope and alpha-key change](https://github.com/clicklang/click/pull/4968)

@@ -267,7 +267,15 @@ fn stored_reads_keep_the_selected_point_when_their_keys_agree() {
             };
             let source = RetainedProgramValue::from(word(expected));
             let exports = KernelTermExport::machine_export_count();
-            let root = source.producer_root().unwrap();
+            let root = source.numeric_value().producer_root().unwrap();
+            let StoredProgramPayload::Machine {
+                output: source_output,
+                ..
+            } = &source.0.value
+            else {
+                panic!("retained read")
+            };
+            assert!(source_output.get().is_none());
             let (written, source_cell, kind) = MachineOperandView::Shared(&root)
                 .written_read_parts()
                 .unwrap();

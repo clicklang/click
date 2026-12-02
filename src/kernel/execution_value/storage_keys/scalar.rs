@@ -602,9 +602,11 @@ impl ScalarStorageKey {
                     slots
                         .iter()
                         .map(|slot| match slot {
-                            WrittenWordSlot::Literal(format, bits, _) => {
-                                Self::written_leaf(WrittenMachineLeaf::Literal(*format, *bits))
-                            }
+                            WrittenWordSlot::Literal(root, _) => Self::written_leaf(
+                                crate::kernel::MachineOperandView::Shared(root)
+                                    .written_leaf()
+                                    .expect("literal slot"),
+                            ),
                             WrittenWordSlot::SharedLeaf(leaf, _) => {
                                 Self::written_leaf(leaf.written())
                             }
@@ -618,6 +620,7 @@ impl ScalarStorageKey {
                                 let (load, kind) = read.identity();
                                 Self::from_atom(ScalarAtom::Read(load, kind))
                             }
+                            WrittenWordSlot::Produced(producer) => producer.storage_key().clone(),
                             WrittenWordSlot::Other(word) => Self::native(word),
                         })
                         .collect(),

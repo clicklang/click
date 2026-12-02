@@ -442,7 +442,7 @@ enum WrittenMachineIdentity {
 }
 
 impl KernelWrittenMachine {
-    fn expression(format: MachineIntegerType, value: OldMachineTerm) -> Self {
+    fn expression(format: MachineIntegerType, value: WrittenWordInput) -> Self {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let identity = NEXT
@@ -452,7 +452,7 @@ impl KernelWrittenMachine {
             format,
             source: WrittenMachineSource::Expression {
                 identity,
-                value: Arc::new(WrittenWordInput::new(value)),
+                value: Arc::new(value),
             },
         }
     }
@@ -1768,6 +1768,26 @@ impl KernelTerm {
         if let Some(root) = Self::from_written_machine_leaf(format, &value) {
             return root;
         }
+        if let OldMachineTerm::PureFunctionApplication { name, arguments } = value {
+            return Self::written_word_call(
+                format,
+                name,
+                arguments.into_iter().map(WrittenWordSlot::from),
+            );
+        }
+        Self::from_written_word_input(format, WrittenWordInput::Word(value.into()))
+    }
+
+    /// The call result has its own format. Each slot brings its own producer or raw word.
+    pub(in crate::kernel) fn written_word_call(
+        format: MachineIntegerType,
+        name: String,
+        slots: impl IntoIterator<Item = WrittenWordSlot>,
+    ) -> Self {
+        Self::from_written_word_input(format, WrittenWordInput::from_call(name, slots))
+    }
+
+    fn from_written_word_input(format: MachineIntegerType, value: WrittenWordInput) -> Self {
         Self::intern(
             KernelType::Program(format.program_type()),
             KernelTermNode::WrittenMachine(KernelWrittenMachine::expression(format, value)),
@@ -2401,6 +2421,65 @@ mod tests {
                 .unwrap();
         assert!(!parent.is_shared_machine_operand());
         assert!(SharedMachineIntegerTerm::from_shared(format, parent).is_none());
+    }
+
+    #[test]
+    fn graph_admission_replays_a_compound_with_generic_machine_slots() {
+        use crate::kernel::{MachineOperandView as V, equality_graph::EqualityGraph};
+        let _session = crate::kernel::VerificationSession::enter();
+        for (format, kind) in [
+            (MachineIntegerType::Int32, LoadKind::Int32),
+            (MachineIntegerType::Int64, LoadKind::Bits64),
+        ] {
+            let word = OldMachineTerm::Variable(Variable(87654328));
+            let slot = KernelTerm::imported_scalar(format.program_type(), &word);
+            let binary = |op, a, b| KernelTerm::machine_binary_shared(format, op, [a, b]);
+            let native = |op, a, b| OldMachineTerm::Binary {
+                format,
+                op,
+                left: Box::new(a),
+                right: Box::new(b),
+            };
+            let pair = binary(MachineBinaryOp::Add, slot.clone(), slot.clone());
+            let root = binary(MachineBinaryOp::BitwiseXor, pair, slot);
+            let written_pair = native(MachineBinaryOp::Add, word.clone(), word.clone());
+            let written = native(MachineBinaryOp::BitwiseXor, written_pair, word);
+            assert!(!root.is_shared_machine_operand());
+            let read = OldMachineTerm::read_named(
+                ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new())),
+                Address::symbolic(Variable(87654329)),
+                kind,
+            );
+            let mut graph = EqualityGraph::default();
+            let checkpoint = graph.read_equality_checkpoint();
+            let mut replay = graph.input_root();
+            let sibling = replay.clone();
+            let exports = KernelTermExport::machine_export_count();
+            let equal = |graph: &EqualityGraph, operand| match kind {
+                LoadKind::Int32 => graph.are_int32_equal(operand, &read),
+                _ => graph.are_uint64_equal(operand, &read),
+            };
+            assert!(match kind {
+                LoadKind::Int32 => graph.add_int32_equality(V::Shared(&root), &read),
+                _ => graph.add_uint64_equality(V::Shared(&root), &read),
+            });
+            let facts = graph.read_equalities_since(&checkpoint);
+            let [Proposition::ConditionIs(condition, true)] = facts.equalities.as_slice() else {
+                panic!("expected the selected read equality");
+            };
+            let Some((_, CompareRelation::Equal, [V::Shared(cited), _])) =
+                condition.producer_view().comparison()
+            else {
+                panic!("expected retained equality operand");
+            };
+            assert_eq!(cited, &root);
+            assert!(replay.append_inputs_from(&graph));
+            for operand in [V::Shared(&root), V::Old(&written)] {
+                assert!(equal(&replay, operand));
+                assert!(!equal(&sibling, operand));
+            }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
     }
 
     #[test]

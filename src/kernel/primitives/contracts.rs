@@ -2647,10 +2647,30 @@ impl MemoryRange {
         end: crate::kernel::ExecutionValue,
         element_width: u32,
     ) -> Option<Self> {
-        let kind = match (start.program_type(), end.program_type()) {
-            (ProgramType::Int32, ProgramType::Int32) => RangeIndexKind::Int32,
-            (ProgramType::UInt64, ProgramType::UInt64) => RangeIndexKind::UInt64,
-            _ => return None,
+        let (start, end, kind) = if start.program_type() == ProgramType::Int32
+            && end.program_type() == ProgramType::Int32
+            && start.written_machine().is_some()
+            && end.written_machine().is_some()
+        {
+            (start, end, RangeIndexKind::Int32)
+        } else {
+            let start = start.range_numeric_value();
+            let end = end.range_numeric_value();
+            let both_unsigned = start.program_type() == ProgramType::UInt64
+                && end.program_type() == ProgramType::UInt64;
+            if !both_unsigned
+                && (start.narrow_range_bits().is_some() && end.narrow_range_bits().is_some()
+                    || ![&start, &end].iter().any(|v| {
+                        matches!(v.program_type(), ProgramType::Int64 | ProgramType::UInt64)
+                    }))
+            {
+                return None;
+            }
+            (
+                start.wide_range_word()?,
+                end.wide_range_word()?,
+                RangeIndexKind::UInt64,
+            )
         };
         Some(
             Self::from_bound_operands(
@@ -3787,6 +3807,81 @@ pub(crate) fn narrow_range_constant(value: &ProgramValue) -> Option<OldMachineTe
     };
     let constant = i32::try_from(constant).ok()?;
     Some(OldMachineTerm::constant(constant as u32))
+}
+
+impl ExecutionValue {
+    // A pointer-sized integer contributes the word it carries to a numeric range.
+    fn range_numeric_value(self) -> Self {
+        let input = match &self {
+            Self::Native(value) => Some(value),
+            Self::Shared(root) => match root.written_argument() {
+                Some(PureFunctionArgument::Value(value)) => Some(value),
+                _ => None,
+            },
+        };
+        match input {
+            Some(value @ ProgramValue::PointerInteger(_)) => value.numeric_value().clone().into(),
+            _ => self,
+        }
+    }
+
+    fn signed_range_constant(&self) -> Option<i64> {
+        let (format, operand) = self.written_machine()?;
+        let word = operand.written_input_view();
+        match format {
+            MachineIntegerType::Int32 => Some(i64::from(word.written_word32()? as i32)),
+            MachineIntegerType::Int64 => match word.written_leaf()? {
+                WrittenMachineLeaf::Literal(MachineIntegerType::Int64, bits) => {
+                    Some(bits as u64 as i64)
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn narrow_range_bits(&self) -> Option<i32> {
+        let (format, word) = self.written_machine()?;
+        if format == MachineIntegerType::UInt64 {
+            i32::try_from(word.written_input_view().uint64_constant()?).ok()
+        } else {
+            i32::try_from(self.signed_range_constant()?).ok()
+        }
+    }
+
+    pub(crate) fn narrow_range_index(self) -> Option<Self> {
+        if matches!(self.written_machine(), Some((MachineIntegerType::Int32, _))) {
+            return Some(self);
+        }
+        let bits = self.range_numeric_value().narrow_range_bits()?;
+        Some(KernelTerm::machine_word(MachineIntegerType::Int32, u128::from(bits as u32)).into())
+    }
+
+    fn wide_range_word(self) -> Option<Self> {
+        use MachineIntegerType as T;
+        let (source, operand) = self.written_machine()?;
+        let encoding = match source {
+            T::UInt64 => return Some(self),
+            T::Int32 => MachineCastSpelling::UInt64FromInt32,
+            T::Int64 => MachineCastSpelling::UInt64FromInt64,
+            _ => return None,
+        };
+        if let Some(value) = self.signed_range_constant() {
+            return Some(KernelTerm::machine_word(T::UInt64, u128::from(value as u64)).into());
+        }
+        let input = match self.shared() {
+            Some(root) => root.clone(),
+            None if let Some(leaf) = operand.written_leaf() => {
+                KernelTerm::from_written_leaf(source, leaf)?
+            }
+            None => KernelTerm::retained_machine_operand_in(
+                &mut KernelTermImport::for_exact_field_inputs(),
+                source,
+                operand,
+            ),
+        };
+        Some(KernelTerm::machine_cast_shared(encoding, source, T::UInt64, input).into())
+    }
 }
 
 pub(crate) fn wide_range_bounds(

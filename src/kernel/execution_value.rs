@@ -212,6 +212,15 @@ impl ExecutionValue {
         }
     }
 
+    pub(crate) fn resource_argument_at_type(self, expected: ProgramType) -> Self {
+        let actual = self.program_type();
+        if actual != expected && actual.is_pointer() && actual.pointer_types_compatible(expected) {
+            self.with_pointer_binding(expected)
+        } else {
+            self
+        }
+    }
+
     pub(in crate::kernel) fn with_pointer_binding(self, program_type: ProgramType) -> Self {
         if !self.program_type().is_pointer() {
             return self;
@@ -1337,6 +1346,11 @@ impl StoredProgramPayload {
                     .unwrap_or_else(|| KernelTerm::owned_written_machine_operand(carrier, word));
                 return Self::Value(root.into());
             }
+            OldMachineTerm::PureApplicationCount(application) => {
+                let root = KernelTerm::application_count(&application)
+                    .with_machine_observation_type(carrier);
+                return Self::Value(root.into());
+            }
             read @ OldMachineTerm::MemoryLoad(..) => WrittenMachineProducer::Read(
                 WrittenMachineRead::from_word(read).expect("matched read"),
             ),
@@ -1446,7 +1460,10 @@ impl RetainedProgramValue {
     /// Naming a pointer-sized integer uses its numeric word. Other values
     /// keep the producer selected by the declaration or recorded point.
     pub(crate) fn numeric_value(&self) -> Self {
-        let written = match self.value() {
+        let StoredProgramPayload::Value(value) = &self.0.value else {
+            return self.clone();
+        };
+        let written = match value {
             ExecutionValue::Native(value) => Some(value),
             ExecutionValue::Shared(root) => match root.written_argument() {
                 Some(PureFunctionArgument::Value(value)) => Some(value),

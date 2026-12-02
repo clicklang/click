@@ -639,10 +639,8 @@ impl OldMachineTerm {
         else {
             return None;
         };
-        Some(MachineIntegerConstant::from_term_bits(
-            format.format(),
-            bits,
-        ))
+        (bits <= format.format().mask())
+            .then(|| MachineIntegerConstant::from_term_bits(format.format(), bits))
     }
 }
 

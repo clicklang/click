@@ -2882,8 +2882,8 @@ fn synthesize_surface_atomic_proposition(
         ) {
             return None;
         }
-        let element = match element.root() {
-            Some(root) => raise_kernel_term(root, parameter_binding, state, bound_variables)?,
+        let element = match element.producer_root() {
+            Some(root) => raise_kernel_term(&root, parameter_binding, state, bound_variables)?,
             None => synthesize_surface_sequence_element(
                 element.old_form(),
                 parameter_binding,

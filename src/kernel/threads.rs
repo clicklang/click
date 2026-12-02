@@ -184,24 +184,6 @@ impl PendingCreateAuthority {
     }
 }
 
-/// A pending status can be mapped by the retained substitution walker or by
-/// an existing native input callback. Only the latter requests written output.
-pub(super) trait PendingStatusWord: Into<StoredMachineTerm> {
-    fn selected(status: &StoredMachineTerm) -> &Self;
-}
-
-impl PendingStatusWord for StoredMachineTerm {
-    fn selected(status: &StoredMachineTerm) -> &Self {
-        status
-    }
-}
-
-impl PendingStatusWord for OldMachineTerm {
-    fn selected(status: &StoredMachineTerm) -> &Self {
-        status.old_form()
-    }
-}
-
 struct PendingThreadCreateStorage {
     identity: u64,
     status: StoredMachineTerm,
@@ -298,9 +280,9 @@ impl PendingThreadCreate {
         }
     }
 
-    pub(super) fn map_terms<S: PendingStatusWord>(
+    pub(super) fn map_terms(
         &self,
-        status: impl Fn(&S) -> S,
+        status: impl FnOnce(&StoredMachineTerm) -> StoredMachineTerm,
         resources: impl Fn(&ResourceContext) -> ResourceContext,
         pointer: impl Fn(&Address) -> Address,
         value: impl Fn(&ProgramValue) -> ProgramValue,
@@ -341,7 +323,7 @@ impl PendingThreadCreate {
         Self {
             storage: Arc::new(PendingThreadCreateStorage {
                 identity: Self::fresh_identity(),
-                status: status(S::selected(&storage.status)).into(),
+                status: status(&storage.status),
                 handle_slot: pointer(&storage.handle_slot),
                 handle_value: storage.handle_value.clone(),
                 success_memory: success_memory.clone(),
