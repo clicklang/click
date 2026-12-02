@@ -599,6 +599,18 @@ impl AnnotationLowerer<'_> {
                     definition,
                     arguments,
                 } => lowered.push(self.lower_user_predicate(definition, arguments, environment)?),
+                // As the Syntax lowering inlines a predicate with an
+                // algebraic parameter.
+                SurfaceProposition::InlinedPredicate {
+                    definition,
+                    arguments,
+                    body,
+                } => lowered.push(self.lower_inlined_predicate(
+                    definition,
+                    arguments,
+                    body,
+                    environment,
+                )?),
                 // As the Syntax lowering reads a termination atom.
                 SurfaceProposition::TerminationAtom { predicate } => {
                     lowered.push(SpecProposition::Predicate {
@@ -3173,6 +3185,13 @@ impl Elaborator<'_> {
         let definition = self
             .instantiate_predicate_for_call(definition, arguments, typing)
             .ok()?;
+        if definition
+            .parameters()
+            .iter()
+            .any(|parameter| matches!(parameter.click_type(), ClickType::Algebraic(_)))
+        {
+            return self.inlined_predicate(definition, arguments, typing);
+        }
         let arguments = definition
             .parameters()
             .iter()
@@ -3202,6 +3221,52 @@ impl Elaborator<'_> {
         Some(SurfaceProposition::UserPredicate {
             definition: Box::new(definition),
             arguments,
+        })
+    }
+
+    /// A user predicate with an algebraic parameter, as lowering inlines
+    /// it: each argument an algebraic value, an array reference read as
+    /// written, or a native value, and the body elaborated in the scope of
+    /// the parameters alone. A parameter lowering refuses, of any other
+    /// kind, leaves the call `Untyped`.
+    fn inlined_predicate(
+        &self,
+        definition: PredicateDefinition,
+        arguments: &[SyntaxTerm],
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<SurfaceProposition<'static>> {
+        let arguments = definition
+            .parameters()
+            .iter()
+            .zip(arguments)
+            .map(|(parameter, argument)| match parameter.click_type() {
+                ClickType::Algebraic(_) => Some(crate::surface::SurfaceArgument::Algebraic(
+                    self.algebraic_surface_term(argument.clone(), typing),
+                )),
+                ClickType::Program(_) | ClickType::CObjectPointer { .. }
+                    if crate::surface::parameter_is_click_array_ref(parameter) =>
+                {
+                    Some(crate::surface::SurfaceArgument::ArrayRef {
+                        array: self.surface_array_ref(argument, typing)?,
+                        view: None,
+                    })
+                }
+                ClickType::Program(_) | ClickType::CObjectPointer { .. } => Some(
+                    crate::surface::SurfaceArgument::Native(self.native_operand(argument, typing)?),
+                ),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let scope = predicate_scope::PredicateScope {
+            parameters: definition.parameters(),
+        };
+        let body = self
+            .elaborate_clause(definition.body(), &TypingEnvironment::in_scope(&scope))
+            .into_owned();
+        Some(SurfaceProposition::InlinedPredicate {
+            definition: Box::new(definition),
+            arguments,
+            body: Box::new(body),
         })
     }
 

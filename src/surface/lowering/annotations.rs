@@ -236,6 +236,7 @@ mod comparison_elaboration;
 mod declarations;
 mod declared_scope;
 mod elaborator;
+mod predicate_scope;
 mod typing_environment;
 use declarations::Declarations;
 use elaborator::Elaborator;
@@ -5839,6 +5840,64 @@ impl AnnotationLowerer<'_> {
             name: definition.name().to_string(),
             arguments: lowered_arguments,
         })
+    }
+
+    /// Lower an elaborated inlined predicate as the Syntax lowering inlines
+    /// one: its body, elaborated in the parameters' scope, lowered where the
+    /// parameters are bound to their arguments and nothing else is.
+    pub(super) fn lower_inlined_predicate(
+        &mut self,
+        definition: &PredicateDefinition,
+        arguments: &[crate::surface::SurfaceArgument],
+        body: &crate::surface::SurfaceProposition<'_>,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecProposition, String> {
+        let mut predicate_environment =
+            SpecElaborationContext::with_current_point(environment.current_point.clone());
+        for (parameter, argument) in definition.parameters().iter().zip(arguments) {
+            let name = parameter.name().to_string();
+            match argument {
+                crate::surface::SurfaceArgument::Algebraic(term) => {
+                    let value = self.lower_surface_algebraic(term, environment)?;
+                    predicate_environment.algebraic_values.insert(name, value);
+                }
+                crate::surface::SurfaceArgument::ArrayRef { array, .. } => {
+                    let array_ref = self.lower_surface_array_ref(array, environment)?;
+                    predicate_environment.array_refs.insert(name, array_ref);
+                }
+                crate::surface::SurfaceArgument::Native(term) => {
+                    let value = self.lower_surface_native(term, environment)?;
+                    predicate_environment.values.insert(
+                        name,
+                        match pure_function_parameter_conversion(parameter) {
+                            Some((target, crate::kernel::IntegerCastMode::PointerCoercion)) => {
+                                SpecExpression::PointerCoercion(Box::new(value), target)
+                            }
+                            Some((target, _)) => SpecExpression::Cast(Box::new(value), target),
+                            None => value,
+                        },
+                    );
+                }
+                _ => unreachable!(
+                    "an inlined predicate elaborates only algebraic, array and native arguments"
+                ),
+            }
+        }
+        // Debug builds: the body elaborated from the declared parameters
+        // refines its elaboration from the values lowering bound them to.
+        #[cfg(debug_assertions)]
+        crate::instrumentation::uncharged_debug_check(|| {
+            let here = self.elaborator().elaborate_clause(
+                definition.body(),
+                &TypingEnvironment::of(&predicate_environment),
+            );
+            assert!(
+                body.refines(&here),
+                "predicate `{}`'s body elaborates from its parameters to what does not refine its lowering-context elaboration\n declared: {body:?}\n     here: {here:?}",
+                definition.name()
+            );
+        });
+        self.lower_surface_proposition(body, &predicate_environment)
     }
 
     #[inline(never)]
