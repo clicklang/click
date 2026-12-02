@@ -4483,8 +4483,7 @@ impl SymbolicMemory {
             let Some(end) = offset.checked_add(byte_width) else {
                 return false;
             };
-            heap_allocation_may_contain_pointer(base, pointer, assumptions)
-                && prefix.as_const().is_some_and(|prefix| end > prefix)
+            heap_allocation_may_contain_pointer(base, pointer, assumptions) && end > *prefix
         })
     }
 
@@ -4625,8 +4624,7 @@ impl SymbolicMemory {
             let Some(end) = offset.checked_add(byte_width) else {
                 return false;
             };
-            heap_allocation_may_contain_pointer(base, pointer, assumptions)
-                && prefix.as_const().is_some_and(|prefix| end <= prefix)
+            heap_allocation_may_contain_pointer(base, pointer, assumptions) && end <= *prefix
         })
     }
 
@@ -5073,22 +5071,18 @@ impl SymbolicMemory {
             self.resolve_pending_heap_allocation(base, false)?
         };
         if succeeds {
-            if let Some(zeroed_prefix) = &pending.zeroed_prefix {
+            if let Some(zeroed_prefix) = pending.zeroed_prefix {
                 std::sync::Arc::make_mut(&mut memory.heap)
                     .uninitialized_allocations
                     .remove(&resolved_base);
-                if zeroed_prefix
-                    .as_const()
-                    .zip(bytes.bytes().as_const())
-                    .is_some_and(|(prefix, bytes)| prefix == bytes)
-                {
+                if bytes.bytes().as_const() == Some(zeroed_prefix) {
                     std::sync::Arc::make_mut(&mut memory.heap)
                         .zeroed_allocations
                         .insert(resolved_base.clone());
                 } else {
                     std::sync::Arc::make_mut(&mut memory.heap)
                         .zeroed_prefix_allocations
-                        .insert(resolved_base.clone(), zeroed_prefix.clone());
+                        .insert(resolved_base.clone(), zeroed_prefix);
                 }
             }
             memory.record_diagnostic_transform(
@@ -5511,20 +5505,13 @@ impl SymbolicMemory {
                             .heap
                             .live_allocations
                             .get(base)
-                            .map(AllocationSize::bytes)
+                            .and_then(|size| size.bytes().as_const())
                     } else {
-                        memory.heap.zeroed_prefix_allocations.get(base)
+                        memory.heap.zeroed_prefix_allocations.get(base).copied()
                     }
                 })
                 .collect::<Option<Vec<_>>>();
             let Some(prefixes) = prefixes else {
-                continue;
-            };
-            let Some(prefixes) = prefixes
-                .into_iter()
-                .map(OldMachineTerm::as_const)
-                .collect::<Option<Vec<_>>>()
-            else {
                 continue;
             };
             if sibling_memories
@@ -5534,9 +5521,7 @@ impl SymbolicMemory {
                 zeroed_allocations.remove(base);
                 zeroed_prefix_allocations.insert(
                     base.clone(),
-                    OldMachineTerm::constant(
-                        prefixes.into_iter().min().expect("nonempty interface arms"),
-                    ),
+                    prefixes.into_iter().min().expect("nonempty interface arms"),
                 );
             }
         }

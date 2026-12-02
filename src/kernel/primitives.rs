@@ -9877,7 +9877,7 @@ pub(super) struct PendingReallocation {
     /// Bytes at the start of the new block that retain calloc's guaranteed
     /// zero value. A prefix equal to the new allocation size means the whole
     /// block is zeroed; a shorter prefix leaves the grown tail uninitialized.
-    pub(super) zeroed_prefix: Option<OldMachineTerm>,
+    pub(super) zeroed_prefix: Option<u32>,
     pub(super) copied_cells: Vec<(AddressOffset, ProgramValue)>,
     /// The runs of constant byte offsets of the old block that were
     /// initialized and lie in the new allocation, cut at its size: a
@@ -9926,7 +9926,7 @@ pub(super) struct HeapMemory {
     pub(super) zeroed_allocations: HashedOrdSet<Address>,
     /// Successful reallocations of zeroed storage may preserve only a prefix
     /// of the old block. The remainder of a grown block is uninitialized.
-    pub(super) zeroed_prefix_allocations: HashedOrdMap<Address, OldMachineTerm>,
+    pub(super) zeroed_prefix_allocations: HashedOrdMap<Address, u32>,
     /// Pending calloc results whose null/success outcome has not yet been
     /// refined.
     pub(super) zeroed_pending_allocations: HashedOrdSet<Address>,
