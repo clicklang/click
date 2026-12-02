@@ -13,7 +13,7 @@ mod operand_correspondence;
 #[cfg(test)]
 use crate::kernel::CompareRelation;
 pub(crate) use machine_view::{
-    MachineOperandView, WrittenMachineLeaf, clear_shared_machine_variable_cache,
+    MachineCallWords, MachineOperandView, WrittenMachineLeaf, clear_shared_machine_variable_cache,
     shared_machine_conversion_leaves, shared_machine_read_leaves, shared_machine_read_uses,
     shared_machine_syntax_variables,
 };

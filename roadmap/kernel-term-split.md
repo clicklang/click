@@ -1159,7 +1159,8 @@ its written children even when its result format is unknown. A call builder
 can supply an untyped nested call with `WrittenWordSlot::untyped_call`.
 `slots.nested_call(index)` lends its optional result format, name and
 ordered slots directly. Selecting a child leaves both calls’ whole-word
-outputs and the child’s siblings cold.
+outputs and the child’s siblings cold. Surface raising reads retained call
+slots directly for standalone and nested word calls.
 
 Step 18 substitutes the application slots directly. Its
 [scope and alpha-key change](https://github.com/clicklang/click/pull/4968)
