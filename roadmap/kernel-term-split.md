@@ -1270,6 +1270,11 @@ Memory-resolution equality memos and recursion guards share the prepared typed
 word keys for their selected operands. Guard reentry and incomplete-query
 handling stay within the same branch and proof scope.
 
+Machine condition-side indexes and overflow decisions use typed operand keys.
+When canonicalization preserves read-free arithmetic, the index reuses the
+retained arithmetic identity. A lookup still returns the admitted condition
+with its own spelling and producer.
+
 Step 21 remains open for the remaining compound word slots, observation inputs
 and machine-keyed maps.
 
