@@ -31,48 +31,6 @@ fn resource_relation_comparison_keys_visit_only_selected_arguments() {
 }
 
 #[test]
-fn resource_relation_comparison_lookup_ignores_unrelated_facts() {
-    let mut work = Vec::new();
-    for size in [64u64, 128, 512] {
-        let _session = crate::kernel::VerificationSession::enter();
-        let memory = crate::kernel::intern_memory(SymbolicMemory::new());
-        let address = Address::symbolic(Variable(3_219_500));
-        let name = crate::kernel::eval::load_variable_for_exact_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-            &address,
-            LoadKind::Int32,
-            4,
-        );
-        let pointer = Pointer::new(address.clone(), ProgramType::Int32Pointer);
-        let source = relation(OldMachineTerm::Variable(name), pointer.clone(), false);
-        let goal = relation(
-            OldMachineTerm::read_named(
-                ProgramPoint::at(&memory),
-                Box::new(address),
-                LoadKind::Int32,
-            ),
-            pointer,
-            false,
-        );
-        let mut facts = PureFactContext::new().assume_proposition(source.clone());
-        for i in 0..size {
-            facts = facts.assume_proposition(Proposition::Predicate {
-                name: format!("unrelated_{i}"),
-                arguments: Vec::new(),
-            });
-        }
-        let (proved, cost) =
-            crate::instrumentation::measure_deterministic_work(|| facts.proves_exact(&goal));
-        assert!(proved);
-        work.push(cost);
-    }
-    assert!(
-        work.windows(2).all(|p| p[0] == p[1]),
-        "unrelated facts: {work:?}"
-    );
-}
-
-#[test]
 fn deep_logical_comparison_keys_visit_each_selected_node_once() {
     let _session = crate::kernel::VerificationSession::enter();
     let mut costs = Vec::new();

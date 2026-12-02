@@ -2999,9 +2999,10 @@ mod tests {
             true,
         );
         let facts = PureFactStore::default().with_fact(cited.clone());
+        let point = crate::kernel::ProgramPoint::starting_at((&memory).memory());
         let read = |address: &Address| {
             Address::symbolic(crate::kernel::eval::load_variable_for_exact_cell(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &point,
                 address,
                 LoadKind::Int32,
                 4,

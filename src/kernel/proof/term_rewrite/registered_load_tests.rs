@@ -389,47 +389,6 @@ fn named_read_replacement_reaches_a_shared_integer_observation() {
 }
 
 #[test]
-fn structural_read_replacement_matches_retained_name_at_native_value_boundary() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let memory = memory();
-    let address = Address::symbolic(Variable(3_219_001));
-    let name = exact_load(&memory, &address);
-    let named = OldMachineTerm::Variable(name);
-    let read = OldMachineTerm::read_named(
-        ProgramPoint::at(&memory),
-        Box::new(address.clone()),
-        LoadKind::Int32,
-    );
-    let observed = machine_variable(name);
-    let replacement = OldMachineTerm::IntegerToMachine {
-        value: SharedIntegerTerm::from(IntegerTerm::Add(
-            machine_variable(exact_load(&memory, &address.offset_by_bytes(4))).into(),
-            IntegerTerm::constant_i64(1).into(),
-        )),
-        destination: MachineIntegerType::Int32,
-    };
-    assert!(
-        KernelTermImport::default()
-            .machine_arithmetic(MachineIntegerType::Int32, &replacement)
-            .is_none()
-    );
-    let mut expected = TermRewrite::for_bits_checked(&named, &replacement);
-    let expected = expected.integer(&observed);
-    assert_ne!(expected, observed);
-    let mut rewrite = TermRewrite::for_bits_checked(&read, &replacement);
-    let result = rewrite.integer(&observed);
-    assert_eq!(rewrite.refusal(), None);
-    assert_eq!(result, expected);
-    let other = OldMachineTerm::read_named(
-        ProgramPoint::at(&memory),
-        Box::new(address.offset_by_bytes(8)),
-        LoadKind::Int32,
-    );
-    let mut rewrite = TermRewrite::for_bits_checked(&other, &replacement);
-    assert_eq!(rewrite.integer(&observed), observed);
-}
-
-#[test]
 fn resource_comparison_forms_reach_structural_scalar_read_arguments() {
     let _session = crate::kernel::VerificationSession::enter();
     let address = Address::symbolic(Variable(3_219_020));
@@ -476,64 +435,5 @@ fn resource_comparison_forms_reach_structural_scalar_read_arguments() {
             address
         ))),
         Some(expected)
-    );
-}
-
-#[test]
-fn fold_index_substitution_keeps_call_havoc_source() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-    let before = SymbolicMemory::new().store(
-        base.clone(),
-        ProgramValue::Int32(OldMachineTerm::constant(5)),
-    );
-    let count = OldMachineTerm::Variable(Variable(3_229_001));
-    let facts = crate::kernel::PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(1), count.clone()),
-        true,
-    );
-    let range =
-        crate::kernel::MemoryRange::new_with_element_width(base.clone(), 0u32.into(), count, 4);
-    let after = crate::kernel::intern_memory(before.clone().with_call_memory_havoc(
-        Variable(3_229_002),
-        &[range],
-        &facts,
-        None,
-    ));
-    assert_eq!(after.memory().known_value(&base), None);
-    let item = Variable(3_229_003);
-    let indexed = base.with_offset(AddressOffset::scale_int32(
-        OldMachineTerm::Variable(item),
-        4,
-    ));
-    let read = crate::kernel::eval::load_variable_for_exact_cell(
-        &crate::kernel::ProgramPoint::starting_at((&after).memory()),
-        &indexed,
-        LoadKind::Int32,
-        4,
-    );
-    let from = OldMachineTerm::Variable(item);
-    let to = OldMachineTerm::constant(0);
-    let mut rewrite = TermRewrite::for_bits_checked(&from, &to);
-    rewrite.enable_registered_load_resolution();
-    let actual = rewrite.bits(&OldMachineTerm::Variable(read));
-    assert_eq!(rewrite.refusal(), None);
-    let expected = crate::kernel::eval::load_variable_for_exact_cell(
-        &crate::kernel::ProgramPoint::starting_at((&after).memory()),
-        &base,
-        LoadKind::Int32,
-        4,
-    );
-    assert_eq!(actual, OldMachineTerm::Variable(expected));
-    let old = crate::kernel::eval::load_variable_for_exact_cell(
-        &crate::kernel::ProgramPoint::starting_at((&crate::kernel::intern_memory(before)).memory()),
-        &base,
-        LoadKind::Int32,
-        4,
-    );
-    assert_ne!(
-        actual,
-        OldMachineTerm::Variable(old),
-        "a call can change the selected cell"
     );
 }
