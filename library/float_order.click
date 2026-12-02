@@ -439,6 +439,81 @@ axiom int32_to_float32_le(a: int32, b: int32) {
     ensures (a as float) <= (b as float);
 }
 
+axiom int8_to_float32_le(a: int8, b: int8) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as float) <= (b as float);
+}
+
+axiom int8_to_float64_le(a: int8, b: int8) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as double) <= (b as double);
+}
+
+axiom uint8_to_float32_le(a: uint8, b: uint8) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as float) <= (b as float);
+}
+
+axiom uint8_to_float64_le(a: uint8, b: uint8) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as double) <= (b as double);
+}
+
+axiom int16_to_float32_le(a: int16, b: int16) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as float) <= (b as float);
+}
+
+axiom int16_to_float64_le(a: int16, b: int16) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as double) <= (b as double);
+}
+
+axiom uint16_to_float32_le(a: uint16, b: uint16) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as float) <= (b as float);
+}
+
+axiom uint16_to_float64_le(a: uint16, b: uint16) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as double) <= (b as double);
+}
+
+axiom int32_to_float64_le(a: int32, b: int32) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as double) <= (b as double);
+}
+
+axiom uint32_to_float32_le(a: uint32, b: uint32) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as float) <= (b as float);
+}
+
+axiom uint32_to_float64_le(a: uint32, b: uint32) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as double) <= (b as double);
+}
+
+axiom int64_to_float32_le(a: int64, b: int64) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as float) <= (b as float);
+}
+
+axiom int64_to_float64_le(a: int64, b: int64) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as double) <= (b as double);
+}
+
+axiom uint64_to_float32_le(a: uint64, b: uint64) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as float) <= (b as float);
+}
+
+axiom uint64_to_float64_le(a: uint64, b: uint64) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as double) <= (b as double);
+}
+
 // Rounded division by a finite positive divisor preserves order. One true
 // numerator comparison already excludes NaN from both ordered operands.
 axiom float32_divide_positive_lower(divisor: float, x: float, bound: float) {

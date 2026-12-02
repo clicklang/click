@@ -123,7 +123,6 @@ pub enum ProofStep {
     },
     CheckTerminationCallbacks,
     Known,
-    CloseBounds(Vec<SyntaxProposition>),
     ArithmeticUsing(Vec<SyntaxProposition>),
 
     Intro,
@@ -819,7 +818,6 @@ impl ProofStep {
             },
             ProofTactic::Known => Self::Known,
             ProofTactic::CloseUnreachable => Self::CloseUnreachable,
-            ProofTactic::CloseBounds(premises) => Self::CloseBounds(premises.clone()),
             ProofTactic::ArithmeticUsing(premises) => Self::ArithmeticUsing(premises.clone()),
 
             ProofTactic::Intro => Self::Intro,
@@ -1000,7 +998,6 @@ impl ProofStep {
             },
             Self::Known => ProofTactic::Known,
             Self::CloseUnreachable => ProofTactic::CloseUnreachable,
-            Self::CloseBounds(premises) => ProofTactic::CloseBounds(premises.clone()),
             Self::ArithmeticUsing(premises) => ProofTactic::ArithmeticUsing(premises.clone()),
 
             Self::IntroBlock { binder, body } => ProofTactic::IntroBlock {
@@ -1246,9 +1243,7 @@ pub(super) fn certificate_step_class(step: &ProofStep) -> TacticClass {
         ProofStep::CheckTerminationLocal(_)
         | ProofStep::CheckTerminationComponent { .. }
         | ProofStep::CheckTerminationCallbacks => TacticClass::Simple(SimpleTactic::Termination),
-        ProofStep::Known | ProofStep::CloseUnreachable | ProofStep::CloseBounds(_) => {
-            TacticClass::Simple(SimpleTactic::Known)
-        }
+        ProofStep::Known | ProofStep::CloseUnreachable => TacticClass::Simple(SimpleTactic::Known),
         ProofStep::ArithmeticUsing(_) => TacticClass::smart(SmartTacticKind::Arithmetic),
 
         ProofStep::Preserve(_) => TacticClass::Simple(SimpleTactic::FactTransport),

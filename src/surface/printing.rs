@@ -1418,7 +1418,6 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
         ProofTactic::Close | ProofTactic::CloseUnreachable | ProofTactic::Known => {
             line(output, &prefix, CLOSE_CALL)
         }
-        ProofTactic::CloseBounds(premises) => write_selected_bounds(output, premises, indent),
         ProofTactic::ArithmeticUsing(premises) => {
             write_using_premises(output, "close()", premises, indent)
         }
@@ -1530,13 +1529,6 @@ fn write_proof(output: &mut String, proof: &SourceProof, indent: usize) {
     write_tactics(output, tactics, indent + 1);
     output.push_str(&"    ".repeat(indent));
     output.push('}');
-}
-
-fn write_selected_bounds(output: &mut String, premises: &[SyntaxProposition], indent: usize) {
-    let prefix = "    ".repeat(indent);
-    line(output, &prefix, "close() using bounds {");
-    write_premise_list(output, premises, indent + 1);
-    line(output, &prefix, "};");
 }
 
 fn write_using_premises(

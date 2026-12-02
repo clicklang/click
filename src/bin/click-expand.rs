@@ -1207,7 +1207,7 @@ theorem rounded_uint64_cast(x: uint64) {
 theorem unchecked_cast_bound(x: uint64) {
     requires x <= 2048u64;
     ensures (x as float) <= float32_from_bits(0x44800000) by {
-        close() using bounds { x <= 1024u64; };
+        apply(click::float_order::uint64_to_float32_le(x, 1024u64));
     }
 }
 "#,
@@ -1229,14 +1229,20 @@ theorem unchecked_cast_bound(x: uint64) {
         );
         let rounded = check(&infinity, "rounded_uint64_cast.ensures_0").unwrap();
         let (cast_proof, _) = rounded.split_once("theorem unchecked_cast_bound").unwrap();
-        assert!(cast_proof.contains("close() using bounds"), "{rounded}");
+        assert!(
+            cast_proof.contains("float_order::uint64_to_float32_le"),
+            "{rounded}"
+        );
         let returning =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("mdtests/close_with_checked_bounds.md");
         let expanded = check(&returning, "return_cast.ensures_0").unwrap();
         let (return_proof, _) = expanded.split_once("theorem rounded_upper").unwrap();
-        assert!(return_proof.contains("close() using bounds"), "{expanded}");
+        assert!(
+            return_proof.contains("float_order::uint64_to_float64_le"),
+            "{expanded}"
+        );
         let missing = check(&infinity, "unchecked_cast_bound.ensures_0").unwrap_err();
-        assert!(missing.contains("not exactly available"), "{missing}");
+        assert!(missing.contains("unproved obligation"), "{missing}");
 
         let range = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("mdtests/viewable_restrict_transport_expansion.md");

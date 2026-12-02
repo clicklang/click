@@ -7902,7 +7902,6 @@ pub(in crate::surface) fn validate_loop_initialization_tactics(
             | ProofTactic::Have(_)
             | ProofTactic::Known
             | ProofTactic::Close
-            | ProofTactic::CloseBounds(_)
             | ProofTactic::Rewrite(_)
             | ProofTactic::Solve => {}
             ProofTactic::If(proof_if) => {
