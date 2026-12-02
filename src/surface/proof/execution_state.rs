@@ -2066,6 +2066,7 @@ mod proof_fact_store_tests {
     #[test]
     fn call_outcome_closers_keep_independent_certificates() {
         let mut steps = vec![ProofStep::CallOutcomes {
+            ensuring: None,
             payload_bindings: [None, None],
             returned_proof: Box::new(ProofCertificate::from_steps(Vec::new()).unwrap()),
             threw_proof: Box::new(ProofCertificate::from_steps(Vec::new()).unwrap()),
