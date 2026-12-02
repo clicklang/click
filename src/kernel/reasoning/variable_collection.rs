@@ -2581,6 +2581,65 @@ fn collect_predicate_bitvector_variables(
     }
 }
 
+fn collect_application_integer_variables(
+    arguments: &[PureFunctionArgument],
+    variables: &mut BTreeSet<Variable>,
+    seen: &mut SeenTerms,
+) {
+    for argument in arguments {
+        if crate::instrumentation::checked_collection_exhausted() {
+            return;
+        }
+        collect_pure_argument_integer_variables(argument, variables, seen);
+    }
+}
+
+fn collect_application_capture_variables(
+    arguments: &[PureFunctionArgument],
+    variables: &mut BTreeSet<Variable>,
+    integer_seen: &mut SeenTerms,
+) {
+    for argument in arguments {
+        if crate::instrumentation::checked_collection_exhausted() {
+            return;
+        }
+        collect_capture_variables_in_pure_argument(argument, variables, integer_seen);
+    }
+}
+
+fn collect_application_scope_summary(
+    arguments: &[PureFunctionArgument],
+    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+) -> IntegerScopeSummary {
+    let mut summary = IntegerScopeSummary::default();
+    for argument in arguments {
+        if crate::instrumentation::checked_collection_exhausted() {
+            return IntegerScopeSummary::default();
+        }
+        summary.merge(collect_scope_summary_in_argument(argument, summaries));
+    }
+    summary
+}
+
+fn collect_application_binder_variables(
+    arguments: &[PureFunctionArgument],
+    integer_variables: &mut BTreeSet<Variable>,
+    bitvector_variables: &mut BTreeSet<Variable>,
+    integer_seen: &mut SeenTerms,
+) {
+    for argument in arguments {
+        if crate::instrumentation::checked_collection_exhausted() {
+            return;
+        }
+        collect_binder_variables_in_pure_argument(
+            argument,
+            integer_variables,
+            bitvector_variables,
+            integer_seen,
+        );
+    }
+}
+
 /// An application's arguments are not free bitvector variables of the
 /// term, but a fact about one of them is related to it.
 fn collect_application_connection_variables(
@@ -2855,17 +2914,11 @@ fn collect_bitvector_integer_variables_seen(
                 collect_bitvector_integer_variables_seen(argument, variables, seen);
             }
         }
-        // A slice application's count mentions what its application does.
         OldMachineTerm::PureApplicationCount(application) => {
-            collect_bitvector_integer_variables_seen(application.native_call(), variables, seen)
+            collect_application_integer_variables(application.arguments(), variables, seen)
         }
         OldMachineTerm::ClickFunctionApplication { arguments, .. } => {
-            for argument in arguments {
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-                collect_pure_argument_integer_variables(argument, variables, seen);
-            }
+            collect_application_integer_variables(arguments, variables, seen)
         }
         OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
             collect_algebraic_integer_variables(scrutinee, variables, seen);
@@ -3632,12 +3685,11 @@ pub(crate) fn collect_bitvector_variables(
                 collect_bitvector_variables(argument, variables);
             }
         }
-        // A slice application's count mentions what its application does.
         OldMachineTerm::PureApplicationCount(application) => {
-            collect_bitvector_variables(application.native_call(), variables)
+            collect_application_connection_variables(application.arguments(), variables)
         }
         OldMachineTerm::ClickFunctionApplication { arguments, .. } => {
-            collect_application_connection_variables(arguments, variables);
+            collect_application_connection_variables(arguments, variables)
         }
         OldMachineTerm::AlgebraicMatch {
             scrutinee, arms, ..
@@ -3783,21 +3835,11 @@ fn collect_bitvector_capture_variables_seen(
                 collect_bitvector_capture_variables_seen(argument, variables, integer_seen);
             }
         }
-        // A slice application's count mentions what its application does.
         OldMachineTerm::PureApplicationCount(application) => {
-            collect_bitvector_capture_variables_seen(
-                application.native_call(),
-                variables,
-                integer_seen,
-            )
+            collect_application_capture_variables(application.arguments(), variables, integer_seen)
         }
         OldMachineTerm::ClickFunctionApplication { arguments, .. } => {
-            for argument in arguments {
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-                collect_capture_variables_in_pure_argument(argument, variables, integer_seen);
-            }
+            collect_application_capture_variables(arguments, variables, integer_seen)
         }
         OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
             collect_capture_variables_in_algebraic_term(scrutinee, variables, integer_seen);
@@ -5041,19 +5083,11 @@ fn collect_bitvector_scope_summary(
             }
             summary
         }
-        // A slice application's count mentions what its application does.
         OldMachineTerm::PureApplicationCount(application) => {
-            collect_bitvector_scope_summary(application.native_call(), summaries)
+            collect_application_scope_summary(application.arguments(), summaries)
         }
         OldMachineTerm::ClickFunctionApplication { arguments, .. } => {
-            let mut summary = IntegerScopeSummary::default();
-            for argument in arguments {
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return IntegerScopeSummary::default();
-                }
-                summary.merge(collect_scope_summary_in_argument(argument, summaries));
-            }
-            summary
+            collect_application_scope_summary(arguments, summaries)
         }
         OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
             let mut summary = collect_algebraic_scope_summary(scrutinee, summaries);
@@ -5754,27 +5788,19 @@ fn collect_bitvector_binder_variables_seen(
                 );
             }
         }
-        // A slice application's count mentions what its application does.
-        OldMachineTerm::PureApplicationCount(application) => {
-            collect_bitvector_binder_variables_seen(
-                application.native_call(),
+        OldMachineTerm::PureApplicationCount(application) => collect_application_binder_variables(
+            application.arguments(),
+            integer_variables,
+            bitvector_variables,
+            integer_seen,
+        ),
+        OldMachineTerm::ClickFunctionApplication { arguments, .. } => {
+            collect_application_binder_variables(
+                arguments,
                 integer_variables,
                 bitvector_variables,
                 integer_seen,
             )
-        }
-        OldMachineTerm::ClickFunctionApplication { arguments, .. } => {
-            for argument in arguments {
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-                collect_binder_variables_in_pure_argument(
-                    argument,
-                    integer_variables,
-                    bitvector_variables,
-                    integer_seen,
-                );
-            }
         }
         OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
             collect_binder_variables_in_algebraic_term(
