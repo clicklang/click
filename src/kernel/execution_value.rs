@@ -63,6 +63,11 @@ impl ExecutionValue {
                 .old_pointer_value()
                 .or_else(|| root.old_boolean_value())
                 .or_else(|| {
+                    matches!(root.node(), KernelTermNode::ImportedScalar(_))
+                        .then(|| root.float_native_value())
+                        .flatten()
+                })
+                .or_else(|| {
                     matches!(root.node(), KernelTermNode::Variable(_))
                         .then(|| root.algebraic_native_value())
                         .flatten()
@@ -522,6 +527,11 @@ impl StoredMemoryValue {
                 root.retains_written_arithmetic_source()
                     || root.has_machine_reads()
                     || root.has_machine_control_terms()
+                    || matches!(
+                        root.node(),
+                        KernelTermNode::ImportedScalar(input)
+                            if KernelFloatType::from_program_type(input.carrier()).is_some()
+                    )
                     || matches!(
                         root.node(),
                         KernelTermNode::Match(_)
@@ -1768,7 +1778,12 @@ impl StoredProgramPayload {
                 {
                     KernelTermImport::for_exact_field_inputs().float(format, word)
                 }
-                _ => return Self::Value(native.into()),
+                _ => match native {
+                    ProgramValue::Float32(word) | ProgramValue::Float64(word) => {
+                        KernelTerm::owned_imported_scalar(format.program_type(), word)
+                    }
+                    _ => unreachable!("float program value"),
+                },
             };
             return Self::Value(root.into());
         }

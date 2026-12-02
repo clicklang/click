@@ -203,6 +203,45 @@ fn preservation_uses_selected_observations_without_scanning_the_registry() {
 }
 
 #[test]
+fn footprint_records_ownership_exchanges_but_ignores_cached_expansions() {
+    let sample = |ambient, refreshes| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let owner = ResourceFact::own_composite("owner".into(), vec![]);
+        let exchanged = ResourceFact::own_composite("exchanged".into(), vec![]);
+        let mut resources =
+            ResourceContext::new().unchecked_with_facts([owner.clone(), exchanged.clone()]);
+        for index in 0..ambient {
+            resources = resources
+                .unchecked_with_fact(ResourceFact::own_token(format!("other_{index}"), vec![]));
+        }
+        let entry = ExecutionState::new()
+            .begin_function_entry_memory()
+            .with_resource_context(resources.clone());
+        for _ in 0..refreshes {
+            resources = resources.with_cached_supported_expansion(&owner, vec![]);
+        }
+        resources = resources
+            .without_exact_representation(&exchanged)
+            .unwrap()
+            .unchecked_with_fact(exchanged.clone());
+        let exit = entry.clone().with_resource_context(resources);
+        let (footprint, work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::RegionFootprint::transition("call".into(), &entry, &exit)
+        });
+        assert!(footprint.complete);
+        assert_eq!(footprint.members.len(), 1);
+        assert_eq!(footprint.members.front(), Some(exchanged.resource()));
+        work
+    };
+    // One history step per cache refresh, independent of the ambient owners.
+    let baseline = sample(0, 0);
+    for size in [4, 16, 64, 256] {
+        assert_eq!(sample(size, 0), baseline);
+        assert_eq!(sample(size, size), baseline + size);
+    }
+}
+
+#[test]
 fn region_footprint_preservation_does_not_walk_prior_memory_history() {
     let costs = [4, 16, 64, 256].map(|history| {
         let _session = crate::kernel::VerificationSession::enter();

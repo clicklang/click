@@ -381,6 +381,11 @@ pub(crate) fn open_quantifier(
 ) -> Option<(Variable, Proposition)> {
     let witness = opening_witness()?;
     let opened = rename_quantified_variable(body, *binder, witness, sort)?;
+    // A bounded term traversal can stop with part of the body unchanged.
+    // Never hand a partially opened binder to a fact context.
+    if crate::instrumentation::deadline_exceeded_with_work(0) {
+        return None;
+    }
     Some((witness, opened))
 }
 

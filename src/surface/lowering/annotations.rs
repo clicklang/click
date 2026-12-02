@@ -928,6 +928,16 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
     }
 }
 
+/// Whether `count(R(arguments))` names a population lowering counts:
+/// `R(anchor)`, `R(anchor, _, ...)`, or an exact member.
+pub(super) fn resource_count_pattern_is_valid(arguments: &[SyntaxTerm]) -> bool {
+    let wildcard = |argument: &SyntaxTerm| matches!(argument, SyntaxTerm::ResourceWildcard);
+    let Some((anchor, rest)) = arguments.split_first() else {
+        return false;
+    };
+    !wildcard(anchor) && (rest.iter().all(wildcard) || !rest.iter().any(wildcard))
+}
+
 /// The declared types of a resource definition's C-valued parameters: what
 /// its condition and facts read each parameter name as, before anything
 /// binds it.
@@ -6903,6 +6913,43 @@ impl AnnotationLowerer<'_> {
         }
     }
 
+    /// `count(R(arguments))` of the declared resource `name`, each argument
+    /// lowered or `None` for a wildcard: the population's count here, in a
+    /// recorded state the environment reads, or at the function entry.
+    pub(super) fn lower_resource_count(
+        &mut self,
+        name: &str,
+        arguments: Vec<Option<SpecExpression>>,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecExpression, String> {
+        let count = SpecExpression::CountedResourceCount {
+            name: name.to_string(),
+            arguments,
+        };
+        // `at(point, count(R))` is the population's count in that
+        // recorded state, which holds its own ledger and authority.
+        // It is read there, as a field or instance under `at` is.
+        if let Some(state) = environment.reference_state.as_ref() {
+            let path = crate::kernel::evaluate_speprogram_expression_path(
+                state,
+                &count,
+                None,
+                &crate::kernel::PureFactContext::new(),
+            )?;
+            if !path.obligations.is_empty() {
+                return Err("`count(...)` at a recorded state must not owe obligations".to_string());
+            }
+            return Ok(SpecExpression::value(path.value));
+        }
+        // A count named at the function entry is the entry's
+        // population, which the kernel evaluates at the entry state.
+        Ok(if environment.at_function_entry {
+            SpecExpression::LoopEntryState(Box::new(count))
+        } else {
+            count
+        })
+    }
+
     /// A resource's scalar field read as a native value: its fixed value
     /// where the field is fixed here, or the projection of the instance.
     pub(super) fn lower_native_resource_field(
@@ -7357,17 +7404,7 @@ impl AnnotationLowerer<'_> {
                 else {
                     return Err("`count(...)` expects a declared resource".to_string());
                 };
-                if arguments.is_empty()
-                    || matches!(arguments[0], SyntaxTerm::ResourceWildcard)
-                    || (arguments
-                        .iter()
-                        .skip(1)
-                        .any(|argument| matches!(argument, SyntaxTerm::ResourceWildcard))
-                        && arguments
-                            .iter()
-                            .skip(1)
-                            .any(|argument| !matches!(argument, SyntaxTerm::ResourceWildcard)))
-                {
+                if !resource_count_pattern_is_valid(arguments) {
                     return Err(
                         "count requires R(anchor), R(anchor, _, ...), or an exact member"
                             .to_string(),
@@ -7382,34 +7419,7 @@ impl AnnotationLowerer<'_> {
                             .map(Some),
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                let count = SpecExpression::CountedResourceCount {
-                    name: name.clone(),
-                    arguments,
-                };
-                // `at(point, count(R))` is the population's count in that
-                // recorded state, which holds its own ledger and authority.
-                // It is read there, as a field or instance under `at` is.
-                if let Some(state) = environment.reference_state.as_ref() {
-                    let path = crate::kernel::evaluate_speprogram_expression_path(
-                        state,
-                        &count,
-                        None,
-                        &crate::kernel::PureFactContext::new(),
-                    )?;
-                    if !path.obligations.is_empty() {
-                        return Err(
-                            "`count(...)` at a recorded state must not owe obligations".to_string()
-                        );
-                    }
-                    return Ok(SpecExpression::value(path.value));
-                }
-                // A count named at the function entry is the entry's
-                // population, which the kernel evaluates at the entry state.
-                Ok(if environment.at_function_entry {
-                    SpecExpression::LoopEntryState(Box::new(count))
-                } else {
-                    count
-                })
+                self.lower_resource_count(name, arguments, environment)
             }
             SyntaxTerm::ResourceWildcard => {
                 Err("`_` is only valid inside a `count(...)` resource pattern".to_string())
@@ -8848,7 +8858,7 @@ impl AnnotationLowerer<'_> {
         }
     }
 
-    fn spec_segment_environment(
+    pub(super) fn spec_segment_environment(
         &self,
         segment: &ContractSegment,
         environment: &SpecElaborationContext,
@@ -8861,7 +8871,7 @@ impl AnnotationLowerer<'_> {
         }
     }
 
-    fn contract_segment_element_width(
+    pub(super) fn contract_segment_element_width(
         &self,
         segment: &ContractSegment,
         environment: &SpecElaborationContext,
@@ -8938,7 +8948,7 @@ impl AnnotationLowerer<'_> {
         }
     }
 
-    fn lower_contract_segment_base_to_spec(
+    pub(super) fn lower_contract_segment_base_to_spec(
         &self,
         expression: &ProgramExpression,
         environment: &SpecElaborationContext,

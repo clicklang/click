@@ -5715,8 +5715,8 @@ fn a_constant_view_costs_the_same_whatever_its_length() {
 /// A back-edge closure whose quantified invariant is not restated
 /// at the back edge closes it from the loop head's own universal, not by
 /// whole-bundle simplification. `search_terminates_by_unmarked_count.md`
-/// transports the quantified `next` bound explicitly before closing; the
-/// same proof without that transport must cost a small multiple of it.
+/// restores the quantified `next` bound explicitly before closing. The
+/// same proof without that restoration must cost a small multiple of it.
 /// Before the direct member pass, the variant's two closes spent about 300k
 /// units (whole-bundle simplification failed, then the member planner
 /// succeeded) against about 19k for the explicit proof.
@@ -5739,15 +5739,20 @@ fn the_back_edge_without_the_explicit_transport_costs_a_small_multiple() {
         .iter()
         .map(|(name, source)| (name.as_str(), source.as_str()))
         .collect::<Vec<_>>();
-    let transport = "            have forall (k: int32) {\n                0 <= k and k < n implies 0 <= next[k] and next[k] < n\n            } by {\n                transport(";
-    let start = explicit
-        .find(transport)
-        .expect("the fixture transports the quantified bound explicitly");
-    let end = start
-        + explicit[start..]
-            .find("            transport(\n                forall (k: int32) { 0 <= k and k < n implies at(iter, next[k]) == at(iter, next[k]) },")
-            .expect("the next explicit proof step follows the transport");
-    let implicit = format!("{}{}", &explicit[..start], &explicit[end..]);
+    // The per-element proof of next[cur]'s bound uses the loop-entry fact
+    // and preservation, so dropping this block changes only the back edge.
+    let bound_restoration = concat!(
+        "\n                have forall (k: int32) {\n",
+        "                    0 <= k and k < n implies 0 <= next[k] and next[k] < n\n",
+        "                } by {",
+    );
+    let (before_bound, restoration) = explicit
+        .split_once(bound_restoration)
+        .expect("the fixture explicitly restores the quantified bound");
+    let (_, after_bound) = restoration
+        .split_once("\n                }\n")
+        .expect("the quantified bound proof has a closing brace");
+    let implicit = format!("{before_bound}\n{after_bound}");
     let measure = |source: &str| {
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
             verify_c_sources(source, &c_sources)
@@ -5761,7 +5766,7 @@ fn the_back_edge_without_the_explicit_transport_costs_a_small_multiple() {
     let implicit_work = measure(&implicit);
     assert!(
         implicit_work <= explicit_work.saturating_mul(3) / 2,
-        "closing without the explicit transport costs {implicit_work} units against {explicit_work}"
+        "closing without the explicit bound proof costs {implicit_work} units against {explicit_work}"
     );
 }
 

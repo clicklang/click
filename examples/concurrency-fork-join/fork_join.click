@@ -355,20 +355,8 @@ int fill_parallel(int output[4]) {
     }
     step();
     unfold(filled_range(output, 2, 4, 22));
-    have range_filled(&second_job);
-    have forall (k: int32) {
-        second_job.begin <= k and k < second_job.end implies second_job.output[k] == second_job.value
-    } by { unfold(range_filled(&second_job)); close(); }
-    have second_job.output[2] == second_job.value by {
-        have second_job.begin <= 2 and 2 < second_job.end;
-        instantiate(forall (j: int32) { second_job.begin <= j and j < second_job.end implies second_job.output[j] == second_job.value }, 2);
-        close();
-    }
-    have second_job.output[3] == second_job.value by {
-        have second_job.begin <= 3 and 3 < second_job.end;
-        instantiate(forall (j: int32) { second_job.begin <= j and j < second_job.end implies second_job.output[j] == second_job.value }, 3);
-        close();
-    }
+    // The second join returns the worker's range in the caller's output buffer.
+    have forall (j: int32) { 2 <= j and j < 4 implies output[j] == 22 } by { close(); }
     have output[2] == 22 by {
         instantiate(forall (j: int32) { 2 <= j and j < 4 implies output[j] == 22 }, 2);
         close();

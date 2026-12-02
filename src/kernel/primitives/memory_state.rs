@@ -10018,7 +10018,7 @@ impl ExecutionState {
     pub(in crate::kernel) fn returned_authority_counts(
         &self,
         authorities: &[ResourceFact],
-    ) -> Result<Vec<OldMachineTerm>, String> {
+    ) -> Result<Vec<StoredMachineTerm>, String> {
         let descriptions = authorities
             .iter()
             .map(|fact| match fact.resource() {
@@ -10026,13 +10026,25 @@ impl ExecutionState {
                 _ => Err("expected an emitted authority".into()),
             })
             .collect::<Result<Vec<_>, String>>()?;
-        self.authority_counts_for_descriptions(descriptions)
+        self.retained_authority_counts(descriptions)
     }
 
     fn authority_counts_for_descriptions(
         &self,
         descriptions: Vec<ResourceDescription>,
     ) -> Result<Vec<OldMachineTerm>, String> {
+        self.retained_authority_counts(descriptions).map(|counts| {
+            counts
+                .into_iter()
+                .map(|count| count.old_form().clone())
+                .collect()
+        })
+    }
+
+    fn retained_authority_counts(
+        &self,
+        descriptions: Vec<ResourceDescription>,
+    ) -> Result<Vec<StoredMachineTerm>, String> {
         let mut counts = Vec::with_capacity(descriptions.len());
         for description in descriptions {
             let Some([crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))]) =
@@ -10053,30 +10065,13 @@ impl ExecutionState {
             let count = if !external && matches!(anchor.offset.view(), OffsetView::Constant(0)) {
                 events
                     .observe_term(&anchor.base, description.family())
+                    .map(StoredMachineTerm::from)
                     .map_err(|_| "Requires a current authority count")?
             } else {
-                let imported = events
+                events
                     .observe_symbolic(&description)
-                    .ok_or("Requires a current authority count")?;
-                if let Some((produce, quantity)) = imported.combined_delta() {
-                    if produce {
-                        OldMachineTerm::add(imported.entry_count, quantity)
-                    } else {
-                        OldMachineTerm::subtract(imported.entry_count, quantity)
-                    }
-                } else {
-                    match imported.delta.cmp(&0) {
-                        std::cmp::Ordering::Equal => imported.entry_count,
-                        std::cmp::Ordering::Greater => OldMachineTerm::add(
-                            imported.entry_count,
-                            OldMachineTerm::constant(imported.delta.unsigned_abs()),
-                        ),
-                        std::cmp::Ordering::Less => OldMachineTerm::subtract(
-                            imported.entry_count,
-                            OldMachineTerm::constant(imported.delta.unsigned_abs()),
-                        ),
-                    }
-                }
+                    .map(|count| count.into_current_count())
+                    .ok_or("Requires a current authority count")?
             };
             counts.push(count);
         }

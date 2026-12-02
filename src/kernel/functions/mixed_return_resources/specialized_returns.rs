@@ -17,7 +17,7 @@ pub(super) enum Family {
 pub(super) struct SpecializedReturnEvidence {
     pub(super) instance: Option<ResourceInstance>,
     pub(super) constructor: Option<AlgebraicTerm>,
-    pub(super) authorities: Vec<(ResourceOccurrenceId, OldMachineTerm)>,
+    pub(super) authorities: Vec<(ResourceOccurrenceId, crate::kernel::StoredMachineTerm)>,
 }
 
 fn flat(specs: &[ResourceSpec]) -> bool {
