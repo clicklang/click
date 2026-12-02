@@ -5823,9 +5823,10 @@ pub(crate) fn load_variable_for_cell_with_origin(
         },
         &at,
     )
-    .unwrap_or(at);
+    .unwrap_or_else(|| at.clone());
     #[cfg(test)]
     duplicate_read_names::observe(point.shared_memory(), pointer, kind);
+    let point = point.for_unchanged_cell(&at, pointer, kind.byte_width());
     mint_load_variable_at(&point, pointer, kind, &origin, bytes)
 }
 
