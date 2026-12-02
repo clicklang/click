@@ -77,10 +77,7 @@ fn visit_machine_operand_carrier_leaves_selected(
     if operand.literal().is_some() {
         return;
     }
-    if matches!(
-        root.node(),
-        KernelTermNode::Fold(_) | KernelTermNode::Match(_) | KernelTermNode::FloatConvert { .. }
-    ) {
+    if is_typed_carrier_leaf(root) {
         visit(operand);
         return;
     }
@@ -95,12 +92,7 @@ fn visit_machine_operand_carrier_leaves_selected(
             if checked_collection_checkpoint() {
                 return;
             }
-            if matches!(
-                leaf.node(),
-                KernelTermNode::Fold(_)
-                    | KernelTermNode::Match(_)
-                    | KernelTermNode::FloatConvert { .. }
-            ) {
+            if is_typed_carrier_leaf(leaf) {
                 visit(MachineOperandView::Shared(leaf));
             } else {
                 visit(MachineOperandView::Old(
@@ -157,6 +149,17 @@ fn visit_machine_operand_carrier_leaves_selected(
     }
 }
 
+fn is_typed_carrier_leaf(root: &KernelTerm) -> bool {
+    matches!(
+        root.node(),
+        KernelTermNode::Fold(_)
+            | KernelTermNode::Match(_)
+            | KernelTermNode::FloatConvert { .. }
+            | KernelTermNode::IntegerToMachine { .. }
+            | KernelTermNode::BoolCast { .. }
+    )
+}
+
 /// Existing native leaf collectors can inspect a selected read descriptor or
 /// opaque leaf without expanding the surrounding shared arithmetic DAG.
 /// Each collector retains its own registry, state and binder rules.
@@ -181,6 +184,16 @@ fn collect_operand_bitvector_variables(
     operand: MachineOperandView<'_>,
     variables: &mut BTreeSet<Variable>,
 ) {
+    if let MachineOperandView::Shared(_) = operand {
+        if let Some((_, integer)) = operand.stored_integer_conversion() {
+            collect_shared_integer_variables(&integer, variables, &mut SeenTerms::default());
+            return;
+        }
+        if let Some((_, guard)) = operand.boolean_conversion() {
+            collect_stored_condition_bitvector_variables(&guard, variables);
+            return;
+        }
+    }
     if let MachineOperandView::Shared(root) = operand
         && matches!(root.node(), KernelTermNode::FloatConvert { .. })
     {
@@ -231,6 +244,16 @@ fn collect_operand_integer_variables_seen(
     variables: &mut BTreeSet<Variable>,
     seen: &mut SeenTerms,
 ) {
+    if let MachineOperandView::Shared(_) = operand {
+        if let Some((_, integer)) = operand.stored_integer_conversion() {
+            collect_shared_integer_variables_seen(&integer, variables, seen);
+            return;
+        }
+        if let Some((_, guard)) = operand.boolean_conversion() {
+            collect_stored_condition_integer_variables(&guard, variables);
+            return;
+        }
+    }
     if let MachineOperandView::Shared(root) = operand
         && matches!(root.node(), KernelTermNode::FloatConvert { .. })
     {
@@ -305,6 +328,26 @@ fn collect_operand_binder_variables_seen(
     bitvector_variables: &mut BTreeSet<Variable>,
     seen: &mut SeenTerms,
 ) {
+    if let MachineOperandView::Shared(_) = operand {
+        if let Some((_, integer)) = operand.stored_integer_conversion() {
+            collect_integer_binder_variables_shared(
+                &integer,
+                integer_variables,
+                bitvector_variables,
+                seen,
+            );
+            return;
+        }
+        if let Some((_, guard)) = operand.boolean_conversion() {
+            collect_condition_binder_variables(
+                guard.variable_collection_view(),
+                integer_variables,
+                bitvector_variables,
+                seen,
+            );
+            return;
+        }
+    }
     if let MachineOperandView::Shared(root) = operand
         && matches!(root.node(), KernelTermNode::FloatConvert { .. })
     {
@@ -4191,23 +4234,96 @@ fn collect_pointer_offset_capture_variables(
             collect_pointer_offset_capture_variables(right, variables, integer_seen);
         }
         OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
-            collect_scaled_index_capture_variables(&index, variables, integer_seen);
+            collect_machine_operand_capture_variables(
+                index.operand_view(),
+                variables,
+                integer_seen,
+            );
         }
     }
 }
 
-fn collect_scaled_index_capture_variables(
-    index: &SharedMachineIntegerTerm,
+fn collect_machine_operand_capture_variables(
+    operand: MachineOperandView<'_>,
     variables: &mut BTreeSet<Variable>,
     integer_seen: &mut SeenTerms,
 ) {
-    visit_machine_carrier_leaves(index, |leaf| {
-        if let Some((_, pointer, _)) = leaf.read() {
-            collect_pointer_capture_variables(pointer, variables, integer_seen);
-        } else if let MachineOperandView::Old(term) = leaf {
-            collect_bitvector_capture_variables_seen(term, variables, integer_seen);
+    let root = match operand {
+        MachineOperandView::Old(word) => {
+            return collect_bitvector_capture_variables_seen(word, variables, integer_seen);
         }
-    });
+        MachineOperandView::Shared(root) => root,
+    };
+    if let Some(leaves) =
+        shared_machine_conversion_leaves(root, || !checked_collection_checkpoint())
+    {
+        for (_, leaf) in leaves.iter() {
+            let operand = MachineOperandView::Shared(leaf);
+            if let Some((_, integer)) = operand.stored_integer_conversion() {
+                collect_shared_integer_bitvector_capture_variables(
+                    &integer,
+                    variables,
+                    integer_seen,
+                );
+            } else if let Some((_, guard)) = operand.boolean_conversion() {
+                collect_condition_capture_variables(
+                    guard.variable_collection_view(),
+                    variables,
+                    integer_seen,
+                );
+            } else if let KernelTermNode::Match(fold) = leaf.node() {
+                retained_matches::collect_match_variables(
+                    fold,
+                    retained_folds::FoldVariableRead::MachineCapture,
+                    variables,
+                );
+            } else if let KernelTermNode::Fold(fold) = leaf.node() {
+                retained_folds::collect_fold_variables(
+                    fold,
+                    retained_folds::FoldVariableRead::MachineCapture,
+                    variables,
+                );
+            } else if matches!(leaf.node(), KernelTermNode::FloatConvert { .. }) {
+                variables.extend(
+                    retained_folds::common_variables(
+                        leaf,
+                        retained_folds::FoldVariableRead::MachineCapture,
+                        &mut Default::default(),
+                    )
+                    .iter()
+                    .copied(),
+                );
+            } else {
+                collect_bitvector_capture_variables_seen(
+                    leaf.machine_conversion_leaf().expect("conversion leaf"),
+                    variables,
+                    integer_seen,
+                );
+            }
+        }
+    }
+    if let Some(reads) = shared_machine_read_leaves(root, || !checked_collection_checkpoint()) {
+        for (_, read) in reads.iter() {
+            let (_, pointer, _) = MachineOperandView::Shared(read).read().expect("read leaf");
+            collect_pointer_capture_variables(pointer, variables, integer_seen);
+        }
+    }
+    if let Some(written) =
+        shared_machine_syntax_variables(root, || !checked_collection_checkpoint())
+    {
+        for variable in written.iter() {
+            if checked_collection_checkpoint() {
+                return;
+            }
+            // A registered load's pointer can capture the binder.
+            // Keep the ordinary leaf rule after traversing the DAG.
+            collect_bitvector_capture_variables_seen(
+                &OldMachineTerm::Variable(*variable),
+                variables,
+                integer_seen,
+            );
+        }
+    }
 }
 
 fn collect_address_base_capture_variables(
@@ -4476,86 +4592,9 @@ fn collect_integer_bitvector_capture_variables(
     }
     match term {
         IntegerTerm::Constant(_) | IntegerTerm::Variable(_) => {}
-        IntegerTerm::Machine(value) => match value.operand_view() {
-            MachineOperandView::Old(value) => {
-                collect_bitvector_capture_variables_seen(value, variables, integer_seen)
-            }
-            MachineOperandView::Shared(root) => {
-                if let Some(leaves) =
-                    shared_machine_conversion_leaves(root, || !checked_collection_checkpoint())
-                {
-                    for (_, leaf) in leaves.iter() {
-                        let operand = MachineOperandView::Shared(leaf);
-                        if let Some((_, integer)) = operand.stored_integer_conversion() {
-                            collect_shared_integer_bitvector_capture_variables(
-                                &integer,
-                                variables,
-                                integer_seen,
-                            );
-                        } else if let Some((_, guard)) = operand.boolean_conversion() {
-                            collect_condition_capture_variables(
-                                guard.variable_collection_view(),
-                                variables,
-                                integer_seen,
-                            );
-                        } else if let KernelTermNode::Match(fold) = leaf.node() {
-                            retained_matches::collect_match_variables(
-                                fold,
-                                retained_folds::FoldVariableRead::MachineCapture,
-                                variables,
-                            );
-                        } else if let KernelTermNode::Fold(fold) = leaf.node() {
-                            retained_folds::collect_fold_variables(
-                                fold,
-                                retained_folds::FoldVariableRead::MachineCapture,
-                                variables,
-                            );
-                        } else if matches!(leaf.node(), KernelTermNode::FloatConvert { .. }) {
-                            variables.extend(
-                                retained_folds::common_variables(
-                                    leaf,
-                                    retained_folds::FoldVariableRead::MachineCapture,
-                                    &mut Default::default(),
-                                )
-                                .iter()
-                                .copied(),
-                            );
-                        } else {
-                            collect_bitvector_capture_variables_seen(
-                                leaf.machine_conversion_leaf().expect("conversion leaf"),
-                                variables,
-                                integer_seen,
-                            );
-                        }
-                    }
-                }
-                if let Some(reads) =
-                    shared_machine_read_leaves(root, || !checked_collection_checkpoint())
-                {
-                    for (_, read) in reads.iter() {
-                        let (_, pointer, _) =
-                            MachineOperandView::Shared(read).read().expect("read leaf");
-                        collect_pointer_capture_variables(pointer, variables, integer_seen);
-                    }
-                }
-                if let Some(written) =
-                    shared_machine_syntax_variables(root, || !checked_collection_checkpoint())
-                {
-                    for variable in written.iter() {
-                        if checked_collection_checkpoint() {
-                            return;
-                        }
-                        // A registered load's pointer can capture the binder.
-                        // Keep the ordinary leaf rule after traversing the DAG.
-                        collect_bitvector_capture_variables_seen(
-                            &OldMachineTerm::Variable(*variable),
-                            variables,
-                            integer_seen,
-                        );
-                    }
-                }
-            }
-        },
+        IntegerTerm::Machine(value) => {
+            collect_machine_operand_capture_variables(value.operand_view(), variables, integer_seen)
+        }
         IntegerTerm::PureFunctionApplication(application) => {
             for argument in application.arguments() {
                 if crate::instrumentation::checked_collection_exhausted() {

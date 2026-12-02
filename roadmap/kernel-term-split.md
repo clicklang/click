@@ -973,7 +973,11 @@ the producing cast. Exact lookup reads its Boolean or Integer operand.
 For Step 14, specification evaluation builds the machine conditional over
 its stored guard and both written arms. Normalization selects a decided arm
 and memoizes both arms of an undecided choice. Raising, diagnostics, index
-certification and source-rewrite replay read those operands directly.
+certification and source-rewrite replay read those operands directly. [PR 4960](https://github.com/clicklang/click/pull/4960)
+
+Capture analysis and fresh-variable selection read the stored Integer or
+Boolean guard inside a conversion. Source-rewrite carrier collection and
+Surface diagnostics reuse the written Integer. [PR 4975](https://github.com/clicklang/click/pull/4975)
 
 Machine consumers can retain an exact result through
 `StoredMachineTerm::from_root` and `into_value`.
