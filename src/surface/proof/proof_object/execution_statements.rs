@@ -1116,10 +1116,13 @@ impl<'a> Proof<'a> {
             if parameter.program_type().is_pointer()
                 && matches!(&argument, SyntaxTerm::IntegerLiteral(text) if text == "0")
             {
-                arguments.push(ProgramValue::typed_pointer(
-                    crate::kernel::Address::null(),
-                    parameter.program_type(),
-                ));
+                arguments.push(
+                    ProgramValue::typed_pointer(
+                        crate::kernel::Address::null(),
+                        parameter.program_type(),
+                    )
+                    .into(),
+                );
                 continue;
             }
             let (value, obligations) = capture_resource_field_initializer(
