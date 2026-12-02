@@ -1193,6 +1193,10 @@ match producers. The selected metadata includes bound names, declarations,
 and read points. Leaf arithmetic comparisons read the typed operands, and a
 store citation selects its left read directly.
 
+Pure applications key algebraic and other descriptor arguments by typed
+identity. An equal constructor argument can share an application key while
+each call keeps the read point written in its own argument.
+
 Step 21 remains open for the remaining compound word slots, observation inputs
 and machine-keyed maps.
 

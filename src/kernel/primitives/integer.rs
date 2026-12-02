@@ -7,7 +7,7 @@
 use super::*;
 #[cfg(test)]
 use crate::kernel::constant_u32;
-use crate::kernel::execution_value::storage_keys::{AddressKey, ScalarAtom};
+use crate::kernel::execution_value::storage_keys::{AddressKey, ArgumentKey, ScalarAtom};
 use crate::kernel::{MachineCastSpelling, cast_term};
 mod arithmetic_imports;
 mod machine_view;
@@ -176,7 +176,8 @@ enum PureApplicationArgumentKey {
         ProgramType,
         crate::kernel::execution_value::storage_keys::ScalarStorageKey,
     ),
-    Other(PureFunctionArgument),
+    AlgebraicVariable(AlgebraicType, Variable),
+    Descriptor(ArgumentKey),
     BooleanCall(Arc<PureApplicationIdentity>),
     Array(crate::kernel::execution_value::storage_keys::ArrayArgumentKey),
 }
@@ -214,9 +215,16 @@ impl PureApplicationArgumentKey {
                 crate::kernel::execution_value::storage_keys::ScalarStorageKey::native(word),
             );
         }
+        if let PureFunctionArgument::Algebraic(AlgebraicTerm {
+            algebraic_type,
+            node: AlgebraicTermNode::Variable(variable),
+        }) = argument
+        {
+            return Self::AlgebraicVariable(algebraic_type.clone(), *variable);
+        }
         match argument.machine_identity() {
             Some(value) => Self::Machine(value),
-            None => Self::Other(argument.clone()),
+            None => Self::Descriptor(ArgumentKey::native(argument)),
         }
     }
 }
@@ -3004,6 +3012,60 @@ mod tests {
             .expect("conditional observation")
         };
         assert_eq!(observe(stored), observe(native));
+    }
+
+    #[test]
+    fn typed_algebraic_argument_keys_keep_each_written_read() {
+        for exact_first in [true, false] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let point = ExecutionState::new()
+                .begin_function_entry_memory()
+                .program_point();
+            let points = [exact_first, !exact_first].map(|exact| {
+                if exact {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone().for_indexed_cell_read()
+                }
+            });
+            let address = Address::symbolic(Variable(993281));
+            let algebraic_type =
+                KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)])
+                    .algebraic_type;
+            let calls = points.each_ref().map(|point| {
+                let argument = PureFunctionArgument::Algebraic(AlgebraicTerm {
+                    algebraic_type: algebraic_type.clone(),
+                    node: AlgebraicTermNode::Constructor {
+                        variant: "Arm".into(),
+                        fields: vec![AlgebraicValue::Program(ProgramValue::Int32(
+                            OldMachineTerm::read_named(
+                                point.clone(),
+                                address.clone(),
+                                LoadKind::Int32,
+                            ),
+                        ))],
+                    },
+                });
+                SharedPureApplication::intern("selected_read_argument".into(), vec![argument])
+            });
+            assert_eq!(calls[0].identity(), calls[1].identity());
+            for (call, point) in calls.iter().zip(&points).rev() {
+                let PureFunctionArgument::Algebraic(AlgebraicTerm {
+                    node: AlgebraicTermNode::Constructor { fields, .. },
+                    ..
+                }) = call.argument(0)
+                else {
+                    panic!("retained constructor");
+                };
+                let [AlgebraicValue::Program(ProgramValue::Int32(word))] = fields.as_slice() else {
+                    panic!("retained read field");
+                };
+                let (selected, _, _) = MachineOperandView::Old(word)
+                    .written_read_point()
+                    .expect("selected read");
+                assert!(selected.written_read_key() == point.written_read_key());
+            }
+        }
     }
 
     #[test]
