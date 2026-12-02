@@ -9493,10 +9493,11 @@ mod wide_pointer_description_tests {
             )];
             let parameters = ParameterBinding::new(signature.parameters(), &arguments);
             assert_eq!(describe_machine_word(view, format, parameters), "actual");
-            assert!(bitvector_is_source_spelled(
-                &OldMachineTerm::var(variable),
-                parameters
-            ));
+            // The load also depends on its address variable, which has no parameter.
+            assert_eq!(
+                bitvector_is_source_spelled(&OldMachineTerm::var(variable), parameters),
+                variable != load
+            );
             assert!(!root.has_cached_machine_leaf());
         }
     }
