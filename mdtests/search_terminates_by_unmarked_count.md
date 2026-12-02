@@ -249,9 +249,13 @@ int32 search(int32 *next, int32 *visited, int32 n, int32 from, int32 to) {
                     };
                 }
                 have 0 <= next[cur] and next[cur] < n by {
-                    instantiate(forall (k: int32) {
+                    instantiate(at(iter, forall (k: int32) {
                         0 <= k and k < n implies 0 <= next[k] and next[k] < n
+                    }), cur);
+                    instantiate(forall (k: int32) {
+                        0 <= k and k < n implies at(iter, next[k]) == next[k]
                     }, cur);
+                    rewrite(next[cur], at(iter, next[cur]));
                     close();
                 }
                 step();

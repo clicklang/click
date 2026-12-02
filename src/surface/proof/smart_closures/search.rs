@@ -5277,6 +5277,86 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Ok(Some(proof));
         }
+        // At a loop back edge, a bounded read can be restored from the
+        // iteration-entry bound and a separately proved pointwise equality.
+        // Construct only this certificate and let the ordinary driver check
+        // every introduction, instantiation, and rewrite.
+        if let Some(context) = search_input.execution_context()
+            && let Some(loop_context) = &context.constants.invariant_body_context
+            && let Some(selector) = &loop_context.iteration_entry_selector
+            && let Some(
+                surface_goal @ SyntaxProposition::ForAll {
+                    click_type,
+                    name,
+                    written_name,
+                    body,
+                },
+            ) = search_input.surface_goal()
+            && let SyntaxProposition::Implies(guard, bounded) = body.as_ref()
+            && let SyntaxProposition::And(lower, upper) = bounded.as_ref()
+            && let (
+                SyntaxProposition::Comparison {
+                    right: lower_read,
+                    operator: ComparisonOperator::LessEqual,
+                    ..
+                },
+                SyntaxProposition::Comparison {
+                    left: upper_read,
+                    operator: ComparisonOperator::LessThan,
+                    ..
+                },
+            ) = (lower.as_ref(), upper.as_ref())
+            && lower_read == upper_read
+        {
+            let old_read = SyntaxTerm::At {
+                selector: selector.clone(),
+                expression: Box::new(lower_read.clone()),
+            };
+            let quantified = |body| SyntaxProposition::ForAll {
+                click_type: click_type.clone(),
+                name: name.clone(),
+                written_name: written_name.clone(),
+                body: Box::new(body),
+            };
+            let entry_bound = SyntaxProposition::At {
+                selector: selector.clone(),
+                proposition: Box::new(surface_goal.clone()),
+            };
+            let same_read = quantified(SyntaxProposition::Implies(
+                guard.clone(),
+                Box::new(SyntaxProposition::Comparison {
+                    left: old_read.clone(),
+                    operator: ComparisonOperator::Equal,
+                    right: lower_read.clone(),
+                }),
+            ));
+            let argument =
+                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.clone().into()));
+            let plan = UniversalConclusionPlan {
+                tactics: vec![
+                    ProofTactic::Intro,
+                    ProofTactic::Intro,
+                    ProofTactic::Instantiate {
+                        quantified: entry_bound,
+                        arguments: vec![argument.clone()],
+                    },
+                    ProofTactic::Instantiate {
+                        quantified: same_read,
+                        arguments: vec![argument],
+                    },
+                    ProofTactic::Rewrite(SyntaxProposition::Comparison {
+                        left: lower_read.clone(),
+                        operator: ComparisonOperator::Equal,
+                        right: old_read,
+                    }),
+                    ProofTactic::Known,
+                ],
+                conclusion: None,
+            };
+            if let Some(proof) = Self::try_universal_steps_with_arithmetic(search_input, plan) {
+                return Ok(Some(proof));
+            }
+        }
         // A written conjunction is split before any whole-goal derivation,
         // rewrite, transport, or instantiation strategy below runs over it.
         // Each of those costs work in the ambient facts per attempt, and on
@@ -5291,7 +5371,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         )? {
             return Ok(Some(flat));
         }
-        let structural_conjunction_tried = if let Some(surface_goal) = search_input.surface_goal()
+        let structural_tried = if let Some(surface_goal) = search_input.surface_goal()
             && matches!(search_input.goal(), Some(Proposition::And(_, _)))
             && surface_logical_children(surface_goal, true).is_some()
         {
@@ -5667,9 +5747,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // has associated the surface name `x` with its fresh kernel variable.
         // The recursive structural call retains that checked `Intro` step and
         // then discovers applications in the now-focused body goal.
-        // A conjunction already missed the same structural closure above;
+        // An early structural candidate already tried the same closure;
         // no proof step has been applied since, so it would miss again.
-        if !structural_conjunction_tried
+        if !structural_tried
             && let Some(structural) = crate::instrumentation::measure_operation(
                 "surface",
                 "solve closure",
