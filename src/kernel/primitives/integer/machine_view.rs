@@ -563,6 +563,7 @@ impl SharedMachineIntegerTerm {
 
     pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
         match &self.0.operand {
+            MachineIntegerOperand::Read { identity, .. } => identity.operand_view(),
             MachineIntegerOperand::ExactShared { producer, .. } => MachineOperandView::Shared(
                 producer
                     .shared_operand()

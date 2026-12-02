@@ -4827,6 +4827,97 @@ fn shared_scalar_load_raises_and_relowers_to_the_same_read_node() {
 }
 
 #[test]
+fn equal_machine_reads_raise_and_replay_each_branches_local_declaration() {
+    use crate::kernel::{
+        LocalBindingId, LocalFunctionId, LocalStorageInstance, SharedMachineIntegerTerm,
+    };
+    let declarations = [
+        ("left_cell", "left_pointer"),
+        ("right_cell", "right_pointer"),
+    ];
+    for order in [[0, 1], [1, 0]] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new();
+        let point =
+            crate::kernel::ProgramPoint::at(&crate::kernel::intern_memory_ref(state.memory()));
+        let branches = order.map(|i| {
+            let (name, pointer_name) = declarations[i];
+            let binding = LocalBindingId::new(
+                LocalFunctionId::new(None, "machine_read".into()),
+                false,
+                0,
+                Some(name.into()),
+            );
+            binding.initialize_program_type(ProgramType::Int32);
+            let address = Address::new(
+                AddressBase::AutomaticLocal {
+                    binding,
+                    instance: LocalStorageInstance::Implicit,
+                },
+                AddressOffset::constant(0),
+            );
+            let branch = state.clone().with_local(
+                pointer_name,
+                ProgramValue::typed_pointer(address.clone(), ProgramType::Int32Pointer),
+            );
+            let read =
+                OldMachineTerm::read_named(point.clone(), address, crate::kernel::LoadKind::Int32);
+            (
+                SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, read),
+                branch,
+                name,
+            )
+        });
+        assert_eq!(branches[0].0, branches[1].0);
+        for (value, branch, name) in branches.into_iter().rev() {
+            let stored = crate::kernel::SharedIntegerTerm::intern(
+                crate::kernel::IntegerTerm::Machine(value),
+            );
+            let crate::kernel::KernelTermNode::MachineObservation { operand: root, .. } =
+                stored.root().node()
+            else {
+                panic!("stored Integer observation")
+            };
+            let assertion = |address: &Address, stage| {
+                let AddressBase::AutomaticLocal { binding, .. } = &address.base else {
+                    panic!("local declaration")
+                };
+                assert_eq!(binding.spelling(), Some(name), "{stage}");
+            };
+            let (_, address, _) = crate::kernel::MachineOperandView::Shared(root)
+                .written_read_point()
+                .expect("selected read");
+            assertion(&address, "original observation");
+            let surface =
+                raise_kernel_term(root, ParameterBinding::default(), &branch, &BTreeMap::new())
+                    .expect("raise branch read");
+            let claim = SyntaxProposition::Comparison {
+                left: surface,
+                operator: ComparisonOperator::LessEqual,
+                right: SyntaxTerm::IntegerLiteral("20".into()),
+            };
+            let lowered = relower_written_proposition(&claim, &branch).expect("replay branch read");
+            let Proposition::ConditionIs(condition, true) = &lowered else {
+                panic!("lowered comparison")
+            };
+            let (_, _, [left, _]) = condition
+                .producer_view()
+                .comparison()
+                .expect("retained comparison");
+            let (_, address, _) = left.written_read_point().expect("retained branch read");
+            assertion(&address, "retained replay operand");
+            let Some((_, _, [left, _], true)) = lowered.written_machine_comparison() else {
+                panic!("machine comparison")
+            };
+            let (_, address, _) = crate::kernel::MachineOperandView::Old(left)
+                .written_read_point()
+                .expect("lowered branch read");
+            assertion(&address, "written replay operand");
+        }
+    }
+}
+
+#[test]
 fn volatile_read_event_results_raise_and_lower_exactly() {
     let _session = crate::kernel::VerificationSession::enter();
     let state = ExecutionState::new();
