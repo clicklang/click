@@ -989,7 +989,9 @@ impl StoredConditionTerm {
     }
 
     pub(crate) fn from_native_input(value: OldConditionTerm) -> Self {
-        Self(KernelTermImport::for_exact_field_inputs().condition(&value))
+        WrittenPointerEquality::from_condition(&value)
+            .expect("native pointer-domain equality")
+            .stored()
     }
 
     pub(in crate::kernel) fn address_offset_equal(
