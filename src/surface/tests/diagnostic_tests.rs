@@ -2159,6 +2159,18 @@ fn address_mismatch_diagnostic_compares_selected_read_points() {
     let left = read(&first, 0);
     let right = read(&first, 4);
     let later = read(&second, 4);
+    assert!(super::diagnostics::same_cell_at_different_points(
+        &right, &later
+    ));
+    assert!(super::diagnostics::same_cell_at_different_points(
+        &later, &right
+    ));
+    assert!(!super::diagnostics::same_cell_at_different_points(
+        &left, &later
+    ));
+    assert!(!super::diagnostics::same_cell_at_different_points(
+        &right, &right
+    ));
     let (parameters, arguments) = super::diagnostics::local_naming_tables_with_source(&first, None);
     let binding = ParameterBinding::new(&parameters, &arguments);
     assert!(super::diagnostics::describe_read_address_mismatch(&left, &right, binding).is_some());

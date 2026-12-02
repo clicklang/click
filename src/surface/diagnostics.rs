@@ -3508,6 +3508,42 @@ fn unresolved_load(
     Some((read, kind))
 }
 
+fn same_read_version(
+    left: &crate::kernel::ScalarReadObservation,
+    right: &crate::kernel::ScalarReadObservation,
+) -> bool {
+    if left.point.read_version_id().is_some() && right.point.read_version_id().is_some() {
+        left.point == right.point
+    } else {
+        left.origin
+            .as_ref()
+            .unwrap_or(&left.point)
+            .shared_memory()
+            .read_identity()
+            == right
+                .origin
+                .as_ref()
+                .unwrap_or(&right.point)
+                .shared_memory()
+                .read_identity()
+    }
+}
+
+pub(super) fn same_cell_at_different_points(
+    left: &StoredProgramValue,
+    right: &StoredProgramValue,
+) -> bool {
+    let (Some((left, left_kind)), Some((right, right_kind))) =
+        (unresolved_load(left), unresolved_load(right))
+    else {
+        return false;
+    };
+    left_kind.is_some()
+        && left_kind == right_kind
+        && left.pointer == right.pointer
+        && !same_read_version(&left, &right)
+}
+
 /// The model field a comparison side stands for, if that side is exactly one
 /// model-field variable. A side that resolved to a value stands for nothing.
 ///
@@ -3804,23 +3840,7 @@ pub(super) fn describe_read_address_mismatch(
 ) -> Option<String> {
     let (left, _) = unresolved_load(left)?;
     let (right, _) = unresolved_load(right)?;
-    let same_version =
-        if left.point.read_version_id().is_some() && right.point.read_version_id().is_some() {
-            left.point == right.point
-        } else {
-            left.origin
-                .as_ref()
-                .unwrap_or(&left.point)
-                .shared_memory()
-                .read_identity()
-                == right
-                    .origin
-                    .as_ref()
-                    .unwrap_or(&right.point)
-                    .shared_memory()
-                    .read_identity()
-        };
-    if left.pointer == right.pointer || !same_version {
+    if left.pointer == right.pointer || !same_read_version(&left, &right) {
         return None;
     }
     let left = describe_source_cell(&left.pointer, parameter_binding)?;

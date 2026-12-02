@@ -2139,15 +2139,6 @@ fn close_claim_directly_from_outcome<'a>(
                             &kernel_right,
                             &mut labels,
                         );
-                    // Whether the two sides are reads of one address, which
-                    // the unqualified address spelling tells.
-                    let same_address = crate::surface::diagnostics::describe_execution_value(
-                        kernel_left.value(),
-                        parameter_binding,
-                    ) == crate::surface::diagnostics::describe_execution_value(
-                        kernel_right.value(),
-                        parameter_binding,
-                    );
                     // Two reads of one address of different kinds are two
                     // values whatever happened in between: say that, and not
                     // which state or store set them apart.
@@ -2175,7 +2166,10 @@ fn close_claim_directly_from_outcome<'a>(
                                 "the outcome state"
                             }
                         };
-                        if same_address && kernel_left != kernel_right {
+                        if crate::surface::diagnostics::same_cell_at_different_points(
+                            &kernel_left,
+                            &kernel_right,
+                        ) {
                             let surface_left = describe_contract_expression(left);
                             let surface_right = describe_contract_expression(right);
                             // Each side's memory, named by the point its read
