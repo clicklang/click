@@ -950,20 +950,8 @@ impl SharedMachineIntegerTerm {
         // interned observation before importing, and retain that explicit tree
         // instead of exporting it again on the first checker read.
         if let OldMachineTerm::PureApplicationCount(application) = &value {
-            let root = KernelTerm::application_count(application).with_machine_observation_type(ty);
-            let identity = Self::from_shared(ty, observation_identity::normalize(&root))
-                .expect("count observation");
-            // Numeric equality ignores argument spelling. Preserve this producer
-            // when a caller asks for the explicitly supplied native reading.
-            return Self(Arc::new(SharedMachineIntegerNode {
-                id: identity.id(),
-                ty,
-                operand: MachineIntegerOperand::ExactLegacy {
-                    value,
-                    _identity: identity,
-                },
-                reading: OnceLock::new(),
-            }));
+            let root = KernelTerm::count_for_observation(ty, application, false);
+            return Self::observe_shared(ty, root).expect("count observation");
         }
         let key = MachineIntegerKey::native(ty, value);
         if let MachineIntegerKey::Application { application, .. } = &key {
@@ -2791,6 +2779,65 @@ mod tests {
                     };
                     assert_eq!(at.is_exact_read(), exact);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn count_observations_share_lookup_and_keep_the_selected_slice() {
+        for first_exact in [false, true] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let point = crate::kernel::ExecutionState::new()
+                .begin_function_entry_memory()
+                .program_point();
+            let pointer = ProgramValue::Pointer(Pointer::new(
+                crate::kernel::Address::symbolic(Variable(994315)),
+                ProgramType::Int32Pointer,
+            ));
+            let make = |exact| {
+                let at = if exact {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone().for_indexed_cell_read()
+                };
+                let application = SharedPureApplication::intern(
+                    "selected_count".into(),
+                    vec![PureFunctionArgument::ArrayRef {
+                        point: Some(at),
+                        pointer: pointer.clone(),
+                        element_type: ProgramType::Int32,
+                    }],
+                );
+                let ty = MachineIntegerType::UInt64;
+                let typed = SharedMachineIntegerTerm::observe_shared(
+                    ty,
+                    KernelTerm::application_count(&application),
+                )
+                .unwrap();
+                let stored = SharedMachineIntegerTerm::intern(
+                    ty,
+                    OldMachineTerm::PureApplicationCount(application),
+                );
+                assert_eq!(typed, stored);
+                assert!(!stored.has_boxed_operand());
+                stored
+            };
+            let first = make(first_exact);
+            let second = make(!first_exact);
+            assert_eq!(first, second);
+            for (stored, exact) in [(second, !first_exact), (first, first_exact)] {
+                let application = stored.operand_view().counted_application().unwrap();
+                let PureFunctionArgument::ArrayRef {
+                    point: Some(at), ..
+                } = application.argument(0)
+                else {
+                    panic!("counted slice")
+                };
+                assert_eq!(at.is_exact_read(), exact);
+                let OldMachineTerm::PureApplicationCount(written) = stored.value() else {
+                    panic!("written count")
+                };
+                assert_eq!(written.payload_id(), application.payload_id());
             }
         }
     }
