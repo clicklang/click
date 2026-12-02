@@ -1,8 +1,9 @@
-# Indexed unfold must run before function exit
+# An open iterated resource can be rearranged after function exit
 
-indexed `unfold` moves an element at the execution frontier. After `step_until(function.exit)` reaches the exit there is none, and the refusal says so instead of reporting an unsupported proof shape.
+The outer resource is opened before return. The proof can extract and restore
+one slot after the C body has finished, then fold the outer resource.
 
-```c filename=indexed_unfold_after_function_exit_is_refused.c
+```c filename=indexed_unfold_after_function_exit.c
 void f(int *data, int *occupied, int capacity, int index) { }
 ```
 
@@ -16,7 +17,7 @@ resource cells(data: int32*, occupied: int32*, capacity: int32) {
     }
 }
 
-verifying "indexed_unfold_after_function_exit_is_refused.c";
+verifying "indexed_unfold_after_function_exit.c";
 
 void f(int32* data, int32* occupied, int32 capacity, int32 index) {
     owns cells(data, occupied, capacity);
@@ -32,5 +33,5 @@ void f(int32* data, int32* occupied, int32 capacity, int32 index) {
 ```
 
 ```expect
-fail: `unfold(cells(data, occupied, capacity)[index])` must run before execution reaches function exit
+pass
 ```

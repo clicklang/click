@@ -8258,6 +8258,13 @@ pub(in crate::surface) enum FixedStateResult<'a> {
 }
 
 impl<'a> FixedStateResult<'a> {
+    fn program_type(self) -> ProgramType {
+        match self {
+            Self::Native(value) => value.program_type(),
+            Self::Retained(value) => value.program_type(),
+        }
+    }
+
     fn pointer(self) -> Option<&'a crate::kernel::Pointer> {
         match self {
             Self::Retained(value) => value.pointer(),

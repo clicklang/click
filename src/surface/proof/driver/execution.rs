@@ -7691,14 +7691,6 @@ pub(in crate::surface::proof) fn post_exit_execution_tactic_error(
             "step_until({})",
             crate::surface::diagnostics::describe_execution_point(point)
         ),
-        // These act on the frontier's memory and program points, which a
-        // function outcome no longer has.
-        ProofTactic::Iterated(tactic) => {
-            return Some(format!(
-                "`{}` must run before execution reaches function exit; move it before the `step_until(function.exit)` or last `step()` that reaches the exit",
-                crate::surface::printing::describe_iterated_tactic(tactic)
-            ));
-        }
         ProofTactic::Mark(name) => {
             return Some(format!(
                 "`mark {name};` must name a program point before function exit; move it before the `step_until(function.exit)` or last `step()` that reaches the exit"

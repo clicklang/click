@@ -467,7 +467,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             ProofStep::ObserveSubject(resource) => {
                 driver_proof.apply_resource_subject_observation(resource)
             }
-            ProofStep::Iterated(tactic) => driver_proof.apply_execution_iterated_step(tactic),
+            ProofStep::Iterated(tactic) => driver_proof.apply_iterated_step(tactic),
             ProofStep::Choose(choice) => driver_proof.apply_fixed_state_choose(choice),
             ProofStep::LetSatisfy(binding) => driver_proof.apply_let_satisfy(binding),
             ProofStep::Witness(witness) => driver_proof.apply_fixed_state_witness(witness),
