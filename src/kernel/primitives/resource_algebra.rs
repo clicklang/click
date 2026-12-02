@@ -4374,6 +4374,11 @@ impl ResourceContext {
         {
             return true;
         }
+        // After removing a folded owner, the remaining frame may contain
+        // only views. No live owner or partition can cover a nonempty child.
+        if required.memory_own_range().is_some() && self.flat_owned_memory_ranges().is_empty() {
+            return false;
+        }
         if let Some((_, available)) = self.directly_supporting_owned_entry(required, assumptions) {
             return match (required.memory_own_range(), available.memory_own_range()) {
                 (Some(required), Some(available)) => {
