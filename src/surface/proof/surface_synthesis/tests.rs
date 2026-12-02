@@ -6413,6 +6413,54 @@ fn common_float_arithmetic_round_trips_existing_operators() {
 }
 
 #[test]
+fn retained_unsized_word_calls_raise_without_building_the_native_call() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let x = Variable(997610);
+    let y = Variable(997611);
+    let call = |name: &str, arguments| OldMachineTerm::PureFunctionApplication {
+        name: name.into(),
+        arguments,
+    };
+    let written = call(
+        "f",
+        vec![call(
+            "g",
+            vec![OldMachineTerm::Variable(x), OldMachineTerm::Variable(y)],
+        )],
+    );
+    let format = MachineIntegerType::Int32;
+    let imported = crate::kernel::KernelTermImport::default().machine(format, &written);
+    let bindings = BTreeMap::from([(x, SurfaceBinder::from("x")), (y, SurfaceBinder::from("y"))]);
+    let state = ExecutionState::new();
+    let exports = crate::kernel::KernelTermExport::machine_export_count();
+    assert!(!imported.node().written_call_has_native_output());
+    let raised =
+        raise_kernel_term(&imported, ParameterBinding::default(), &state, &bindings).unwrap();
+    let SyntaxTerm::Call { name, arguments } = raised else {
+        panic!("outer call")
+    };
+    assert_eq!(name, "f");
+    let [SyntaxTerm::Call { name, arguments }] = arguments.as_slice() else {
+        panic!("nested call")
+    };
+    assert_eq!(name, "g");
+    let [
+        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(a)),
+        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(b)),
+    ] = arguments.as_slice()
+    else {
+        panic!("ordered arguments")
+    };
+    assert_eq!(a, &"x".into());
+    assert_eq!(b, &"y".into());
+    assert!(!imported.node().written_call_has_native_output());
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        exports
+    );
+}
+
+#[test]
 fn pure_machine_layout_calls_raise_to_the_written_query() {
     let _session = crate::kernel::VerificationSession::enter();
     let parameter = crate::kernel::TypeParameterName::intern("T");

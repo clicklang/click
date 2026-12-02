@@ -204,6 +204,11 @@ impl KernelTermNode {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn written_call_has_native_output(&self) -> bool {
+        matches!(self.written_word_input(), Some(WrittenWordInput::Call(call)) if call.native.get().is_some())
+    }
+
     pub(crate) fn written_word_slots(&self) -> Option<(&str, &[WrittenWordSlot])> {
         self.written_word_input()?.call()
     }
