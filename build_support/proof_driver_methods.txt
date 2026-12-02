@@ -44,6 +44,8 @@ prove_obligations_by_solve_or_name_the_first_missed
 run_addressed_linear_script
 run_linear_script
 run_return_arm
+run_proposition_arm
+run_joining_proposition_cases
 run_return_interface
 run_conjunct_proofs
 run_case_arms

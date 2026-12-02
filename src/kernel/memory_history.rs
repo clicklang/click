@@ -4901,16 +4901,15 @@ pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> boo
                     ));
                 }
             }
-            Node::Condition(condition, depth) => match condition.try_old_form() {
-                Some(OldConditionTerm::AddressOffsetEqual(left, right)) => {
-                    pending.push(Node::Offset(right, depth + 1));
-                    pending.push(Node::Offset(left, depth + 1));
-                }
-                // Whole-term structural equality forgets the producing declaration
-                // of an address and the argument descriptors of a Boolean call.
-                // Rebuild these guards from the term being queried.
-                _ => return false,
-            },
+            Node::Condition(condition, depth) => {
+                // Structural equality omits address declarations and Boolean call
+                // descriptors. Rebuild those guards from the queried producer.
+                let Some([left, right]) = condition.operand_view().written_offset_operands() else {
+                    return false;
+                };
+                pending.push(Node::Offset(right, depth + 1));
+                pending.push(Node::Offset(left, depth + 1));
+            }
             Node::Offset(offset, depth) => match offset.view() {
                 OffsetView::Constant(_) | OffsetView::Variable(_) => {}
                 OffsetView::Add(left, right) => {

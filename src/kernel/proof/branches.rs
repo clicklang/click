@@ -54,25 +54,33 @@ impl BranchId {
 
 /// Identity of one audited split within a proof lineage.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct SplitId(u64);
+pub(crate) struct SplitId {
+    index: u64,
+    parent: BranchId,
+    exhaustive_cases: bool,
+}
 
 impl SplitId {
     pub(crate) fn owns<const ARMS: usize>(&self, branches: [BranchId; ARMS]) -> bool {
         branches
             .iter()
             .enumerate()
-            .all(|(arm, branch)| branch.0 == self.0 + 1 + arm as u64)
+            .all(|(arm, branch)| branch.0 == self.index + 1 + arm as u64)
     }
 
     pub(crate) fn follows(&self, branch: BranchId) -> bool {
-        branch.0 < self.0
+        self.parent == branch
+    }
+
+    pub(super) fn is_exhaustive_cases(&self) -> bool {
+        self.exhaustive_cases
     }
 
     /// Whether `branch` is one of the `arms` identities this split reserved.
     /// A decided fixed-width split joins its one feasible arm in both
     /// positions, so this is the per-arm form of [`Self::owns`].
     pub(crate) fn reserves(&self, branch: BranchId, arms: usize) -> bool {
-        branch.0 > self.0 && branch.0 <= self.0 + arms as u64
+        branch.0 > self.index && branch.0 <= self.index + arms as u64
     }
 }
 
@@ -102,6 +110,10 @@ impl<B: Clone> ProofBranches<B> {
 
     pub(crate) fn root_branch(&self) -> &B {
         &self.root
+    }
+
+    pub(super) fn same_lineage(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.root, &other.root)
     }
 
     pub(crate) fn get(&self, at: BranchId) -> Option<&B> {
@@ -173,11 +185,32 @@ impl<B: Clone> ProofBranches<B> {
         at: BranchId,
         arms: [B; ARMS],
     ) -> (SplitId, [BranchId; ARMS], Self) {
+        self.split_at_inner(at, arms, false)
+    }
+
+    pub(super) fn split_cases_at(
+        &self,
+        at: BranchId,
+        arms: [B; 2],
+    ) -> (SplitId, [BranchId; 2], Self) {
+        self.split_at_inner(at, arms, true)
+    }
+
+    fn split_at_inner<const ARMS: usize>(
+        &self,
+        at: BranchId,
+        arms: [B; ARMS],
+        exhaustive_cases: bool,
+    ) -> (SplitId, [BranchId; ARMS], Self) {
         debug_assert!(
             self.open.contains_key(&at),
             "an audited split requires the addressed open branch"
         );
-        let split = SplitId(self.next_id);
+        let split = SplitId {
+            index: self.next_id,
+            parent: at,
+            exhaustive_cases,
+        };
         let ids = std::array::from_fn(|arm| BranchId(self.next_id + 1 + arm as u64));
         let mut open = self.open.without_key(&at);
         for (id, branch) in ids.iter().zip(arms) {
@@ -204,7 +237,11 @@ impl<B: Clone> ProofBranches<B> {
             self.open.contains_key(&at),
             "an audited split requires the addressed open branch"
         );
-        let split = SplitId(self.next_id);
+        let split = SplitId {
+            index: self.next_id,
+            parent: at,
+            exhaustive_cases: false,
+        };
         let ids = std::array::from_fn(|arm| BranchId(self.next_id + 1 + arm as u64));
         (
             split,
@@ -318,7 +355,14 @@ mod tests {
         let (split, ids, branches) = branches.begin_split::<2>(BranchId::ROOT);
         let branches = branches.insert_existing_at(ids[0], "then");
 
-        assert_eq!(split, SplitId(2));
+        assert_eq!(
+            split,
+            SplitId {
+                index: 2,
+                parent: BranchId::ROOT,
+                exhaustive_cases: false,
+            }
+        );
         assert_eq!(ids, [BranchId(3), BranchId(4)]);
         assert_eq!(branches.get(ids[0]), Some(&"then"));
         assert_eq!(branches.get(ids[1]), None);

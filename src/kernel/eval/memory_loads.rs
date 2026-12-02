@@ -6913,6 +6913,15 @@ pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
         }
         _ => return None,
     };
+    // A read is named at the point its site selects for the cell, as every
+    // read is; the memory-keyed identity cache is only the older route.
+    if let Some(version) = at.point_for_read(pointer, kind) {
+        return Some(wrap(OldMachineTerm::read_named(
+            version,
+            pointer.clone(),
+            kind,
+        )));
+    }
     let key = (Load::at(read_point.clone(), pointer), kind);
     crate::instrumentation::record_deterministic_work(1);
     SCALAR_READ_IDENTITY_CACHE

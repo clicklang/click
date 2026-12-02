@@ -38,10 +38,7 @@ impl StoredConditionTerm {
     }
 
     fn with_written_key<R>(&self, read: impl FnOnce(WrittenFactKey<'_>) -> R) -> R {
-        let root = match &self.0 {
-            StoredCondition::Input(input) => return read(WrittenFactKey::native(input)),
-            StoredCondition::Shared(root) => root,
-        };
+        let root = &self.0;
         if let Some(written) = root.cached_condition_output() {
             return read(WrittenFactKey::native(written));
         }

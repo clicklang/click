@@ -216,6 +216,19 @@ impl ArgumentKey {
     }
 }
 impl ScalarStorageKey {
+    pub(super) fn written_rank(&self) -> u8 {
+        self.0.shape.rank()
+    }
+
+    pub(super) fn into_boolean(self) -> BooleanStorageKey {
+        BooleanStorageKey(match &self.0.shape {
+            ScalarShape::BoolCast(format, condition) => {
+                BooleanKeyKind::Cast(*format, condition.clone())
+            }
+            _ => BooleanKeyKind::Word(self),
+        })
+    }
+
     fn written_call_shape(name: &str, slots: &[WrittenWordSlot]) -> ScalarShape {
         ScalarShape::Application(
             name.to_owned(),
