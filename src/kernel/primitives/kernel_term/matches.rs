@@ -51,7 +51,7 @@ fn export_value(
         crate::instrumentation::record_deterministic_work(1);
         return Ok(AlgebraicValue::Program(machine::wrap_exact(
             format,
-            OldMachineTerm::Variable(*variable),
+            OldMachineTerm::var(*variable),
         )));
     }
     match export.argument(value)? {
@@ -444,7 +444,7 @@ mod tests {
         valid.node = AlgebraicTermNode::Constructor {
             variant: "Arm".into(),
             fields: vec![AlgebraicValue::Program(ProgramValue::Int32(
-                OldMachineTerm::Variable(Variable(999653)),
+                OldMachineTerm::var(Variable(999653)),
             ))],
         };
         let mut cases = vec![valid.clone()];
@@ -481,6 +481,38 @@ mod tests {
     }
 
     #[test]
+    fn machine_match_exports_a_registered_load_name_as_its_written_binding() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = crate::kernel::eval::load_variable_for_cell(
+            &ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new())),
+            &Address::symbolic(Variable(999654)),
+            LoadKind::Int32,
+        );
+        let bindings = vec![AlgebraicValue::Program(ProgramValue::Int32(
+            OldMachineTerm::var(variable),
+        ))];
+        let scrutinee =
+            KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
+        let matched = KernelMatch::from_written_machine_arms(
+            MachineIntegerType::Int32,
+            &scrutinee,
+            vec![AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                bindings: bindings.clone(),
+                binding_names: names(),
+                body: OldMachineTerm::var(variable),
+            }],
+        );
+        assert_eq!(
+            matched.arms[0]
+                .export_bindings(&mut KernelTermExport::default())
+                .unwrap(),
+            bindings
+        );
+        assert_eq!(matched.arms[0].binding_names.get(0), Some("field"));
+    }
+
+    #[test]
     fn numeric_match_roots_preserve_observation_identity_and_typed_arms() {
         let _session = crate::kernel::VerificationSession::enter();
         let native = OldMachineTerm::AlgebraicMatch {
@@ -490,7 +522,7 @@ mod tests {
                 bindings: binding(),
                 binding_names: names(),
                 body: OldMachineTerm::add(
-                    OldMachineTerm::Variable(Variable(991981)),
+                    OldMachineTerm::var(Variable(991981)),
                     OldMachineTerm::constant(1),
                 ),
             }],

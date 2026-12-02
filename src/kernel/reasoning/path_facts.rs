@@ -381,15 +381,8 @@ pub(in crate::kernel) fn algebraic_match_rebuilds_scrutinee(
             }
             let mut variables = std::collections::HashSet::with_capacity(arm.bindings.len());
             arm.bindings.iter().all(|binding| {
-                let variable = match binding {
-                    AlgebraicValue::Program(
-                        ProgramValue::Int128(OldMachineTerm::Variable(variable))
-                        | ProgramValue::UInt128(OldMachineTerm::Variable(variable)),
-                    ) => Some(*variable),
-                    _ => crate::kernel::proof::term_rewrite::typed_declaration_variable(binding)
-                        .map(|(_, variable)| variable),
-                };
-                variable.is_some_and(|variable| variables.insert(variable))
+                crate::kernel::proof::term_rewrite::typed_declaration_variable(binding)
+                    .is_some_and(|(_, variable)| variables.insert(variable))
             })
         })
 }

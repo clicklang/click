@@ -3555,11 +3555,11 @@ fn rewrite_integer_match_typed_fields(
             }
             (AlgebraicValue::Program(from), AlgebraicValue::Program(to)) => match (from, to) {
                 (ProgramValue::Void, ProgramValue::Void) => {}
-                (from, to) if program_value_bitvector_term(from).is_some() => {
-                    let from = program_value_bitvector_term(from)?;
-                    let OldMachineTerm::Variable(from) = from else {
+                (from, to) if let Some(word) = program_value_bitvector_input(from) => {
+                    if from.program_type() != to.program_type() {
                         return None;
-                    };
+                    }
+                    let from = *word.written_variable()?;
                     if !ExecutionBudget::is_match_binder_variable(from) {
                         return None;
                     }

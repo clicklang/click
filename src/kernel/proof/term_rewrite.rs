@@ -299,8 +299,12 @@ pub(super) fn is_simple_int32_match(value: &OldMachineTerm) -> bool {
     };
     arms.iter().all(|arm| {
         arm.body.as_const().is_some()
-            || matches!(&arm.body, OldMachineTerm::Variable(variable) if arm.bindings.iter().any(|binding|
-                matches!(binding, AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::Variable(bound))) if bound == variable)))
+            || arm.body.written_variable().is_some_and(|variable| {
+                arm.bindings.iter().any(|binding| {
+                    matches!(binding, AlgebraicValue::Program(ProgramValue::Int32(word))
+                        if word.written_variable() == Some(variable))
+                })
+            })
     })
 }
 
