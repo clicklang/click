@@ -7697,13 +7697,11 @@ impl<'a> TermRewrite<'a> {
                     }
                 }
                 KernelTermNode::MemoryLoad { .. } => {
-                    let OldMachineTerm::MemoryLoad(memory, address, kind) =
-                        shared.machine_read_leaf().expect("read descriptor")
-                    else {
-                        unreachable!("read descriptor")
-                    };
+                    let (memory, address, kind) = MachineOperandView::Shared(shared)
+                        .written_read_parts()
+                        .expect("read descriptor");
                     if view.read().is_some_and(|(m, p, k)| {
-                        m == memory.shared_memory() && p == address.as_ref() && k == *kind
+                        m == memory.shared_memory() && p == address && k == kind
                     }) {
                         continue;
                     }
@@ -7861,6 +7859,123 @@ impl<'a> TermRewrite<'a> {
 
     pub(crate) fn bits(&mut self, v: &OldMachineTerm) -> OldMachineTerm {
         self.bits_with_match_reduction(v, !MATCH_REDUCTION_SUSPENDED.with(std::cell::Cell::get))
+    }
+
+    fn rewrite_integer_address(
+        &mut self,
+        operand: MachineOperandView<'_>,
+        format: MachineIntegerType,
+    ) -> KernelTerm {
+        let (address, class) = operand.integer_address_parts().expect("integer address");
+        KernelTerm::rewritten_integer_address(
+            format,
+            &self.pointer(address.written().expect("written address")),
+            class.cloned(),
+        )
+    }
+
+    fn rewrite_scalar_read(
+        &mut self,
+        operand: MachineOperandView<'_>,
+    ) -> Option<crate::kernel::eval::RewrittenScalarRead> {
+        use crate::kernel::eval::RewrittenScalarRead;
+        let (memory, pointer, kind) = operand.written_read_parts()?;
+        let exact = |point: &ProgramPoint, address: &Address, kind, bytes| {
+            RewrittenScalarRead::Cell(
+                crate::kernel::eval::select_exact_scalar_cell(point, address, kind, bytes),
+                kind,
+            )
+        };
+        let rewritten = self.pointer(pointer);
+        if rewritten == *pointer {
+            // A change of declaration spelling alone keeps this cell's version.
+            return (!rewritten.shared().same_written_producer(pointer.shared())).then(|| {
+                RewrittenScalarRead::Cell(
+                    crate::kernel::KernelMemoryRead::at(memory.clone(), &rewritten),
+                    kind,
+                )
+            });
+        }
+        if let Some(entry) = memory.entry_version_after_rewrite(&rewritten, kind) {
+            return Some(exact(&entry, &rewritten, kind, kind.byte_width()));
+        }
+        // A changed bound index, like a changed pointer, must read
+        // its new cell in the producer state. A projected version
+        // only describes the original address.
+        let use_origin = self.resolve_registered_loads;
+        let observation = crate::kernel::eval::scalar_read_observation(operand);
+        let bytes = observation
+            .as_ref()
+            .map(|read| read.bytes)
+            .unwrap_or_else(|| {
+                crate::kernel::load_term_access_width(memory.shared_memory(), pointer, kind)
+            });
+        // Exact reads keep their written point. A pointer equality
+        // can also keep the point of an indexed store read.
+        // The store receipt applies only to the original address.
+        let indexed_store_read =
+            self.pointer_exact.is_some() && memory.indexed_stored_value().is_some();
+        if (memory.is_exact_read() || indexed_store_read) && memory.has_certified_read_view() {
+            return Some(exact(
+                &memory.clone().for_exact_read(),
+                &rewritten,
+                kind,
+                bytes,
+            ));
+        }
+        // A projection belongs to the selected address. Instantiating
+        // an index must select the new address from that projection's
+        // recorded source, as direct lowering does. This is one indexed
+        // lookup, independent of facts and memory-history length.
+        if !use_origin
+            && let Some(source) = crate::kernel::prelude::canonical_load_projection_source(
+                memory.shared_memory(),
+                pointer,
+            )
+        {
+            crate::kernel::eval::record_load_access_width(source.memory(), &rewritten, bytes);
+            let cell = crate::kernel::KernelMemoryRead::new(
+                ProgramPoint::walked(&source, memory),
+                rewritten.shared().clone(),
+            );
+            return Some(RewrittenScalarRead::Value(
+                crate::kernel::eval::canonical_term(&cell.written_scalar(kind)),
+            ));
+        }
+        let source_point = observation
+            .filter(|_| use_origin)
+            .and_then(|read| read.origin)
+            .unwrap_or_else(|| memory.clone());
+        let memory = source_point.shared_memory().clone();
+        if self.resolve_registered_loads
+            && let Some(value) = memory
+                .memory()
+                .known_value(&rewritten)
+                .and_then(|value| kind.read_cell(&value))
+                .and_then(|value| crate::kernel::spec::program_value_bitvector_term(&value))
+        {
+            self.changed = true;
+            return Some(RewrittenScalarRead::Value(value));
+        }
+        // Re-project the producer at the new address, retaining its
+        // effect markers. A version selection for the symbolic
+        // intermediate address can forget an effect before a later
+        // substitution finishes instantiating that address.
+        let memory = if use_origin
+            && self.pointer_variable.is_none()
+            && self.pointer_exact.is_none()
+            && self.pointer_offset_exact.is_none()
+        {
+            crate::kernel::memory_history::canonical_projected_load_memory(&memory, &rewritten)
+        } else {
+            memory
+        };
+        Some(exact(
+            &ProgramPoint::viewing(&memory, &source_point),
+            &rewritten,
+            kind,
+            bytes,
+        ))
     }
 
     fn bits_with_match_reduction(
@@ -8108,112 +8223,18 @@ impl<'a> TermRewrite<'a> {
                     arms: rewritten_arms,
                 }
             }
-            OldMachineTerm::MemoryLoad(memory, pointer, kind) => {
-                let rewritten = self.pointer(pointer);
-                if rewritten == **pointer {
-                    return v.clone();
-                }
-                if let Some(entry) = memory.entry_version_after_rewrite(&rewritten, *kind) {
-                    return crate::kernel::eval::scalar_read_for_exact_cell_at(
-                        &entry,
-                        &rewritten,
-                        *kind,
-                        kind.byte_width(),
-                    );
-                }
-                // A changed bound index, like a changed pointer, must read
-                // its new cell in the producer state. A projected version
-                // only describes the original address.
-                let use_origin = self.resolve_registered_loads;
-                let observation =
-                    crate::kernel::eval::scalar_read_observation(MachineOperandView::Old(v));
-                let bytes = observation
-                    .as_ref()
-                    .map(|read| read.bytes)
-                    .unwrap_or_else(|| {
-                        crate::kernel::load_term_access_width(
-                            memory.shared_memory(),
-                            pointer,
-                            *kind,
-                        )
-                    });
-                // Exact reads keep their written point. A pointer equality
-                // can also keep the point of an indexed store read.
-                // The store receipt applies only to the original address.
-                let indexed_store_read =
-                    self.pointer_exact.is_some() && memory.indexed_stored_value().is_some();
-                if (memory.is_exact_read() || indexed_store_read)
-                    && memory.has_certified_read_view()
-                {
-                    return crate::kernel::eval::scalar_read_for_exact_cell_at(
-                        &memory.point().clone().for_exact_read(),
-                        &rewritten,
-                        *kind,
-                        bytes,
-                    );
-                }
-                // A projection belongs to the selected address. Instantiating
-                // an index must select the new address from that projection's
-                // recorded source, as direct lowering does. This is one indexed
-                // lookup, independent of facts and memory-history length.
-                if !use_origin
-                    && let Some(source) = crate::kernel::prelude::canonical_load_projection_source(
-                        memory.shared_memory(),
-                        pointer,
-                    )
-                {
-                    crate::kernel::eval::record_load_access_width(
-                        source.memory(),
-                        &rewritten,
-                        bytes,
-                    );
-                    return crate::kernel::eval::canonical_term(
-                        &crate::kernel::OldMachineTerm::read_named(
-                            ProgramPoint::walked(&source, memory.point()),
-                            rewritten,
-                            *kind,
-                        ),
-                    );
-                }
-                let source_point = observation
-                    .filter(|_| use_origin)
-                    .and_then(|read| read.origin)
-                    .unwrap_or_else(|| memory.point().clone());
-                let memory = source_point.shared_memory().clone();
-                if self.resolve_registered_loads
-                    && let Some(value) = memory
-                        .memory()
-                        .known_value(&rewritten)
-                        .and_then(|value| kind.read_cell(&value))
-                        .and_then(|value| crate::kernel::spec::program_value_bitvector_term(&value))
-                {
-                    self.changed = true;
-                    return value;
-                }
-                // Re-project the producer at the new address, retaining its
-                // effect markers. A version selection for the symbolic
-                // intermediate address can forget an effect before a later
-                // substitution finishes instantiating that address.
-                let memory = if use_origin
-                    && self.pointer_variable.is_none()
-                    && self.pointer_exact.is_none()
-                    && self.pointer_offset_exact.is_none()
-                {
-                    crate::kernel::memory_history::canonical_projected_load_memory(
-                        &memory, &rewritten,
-                    )
-                } else {
-                    memory
-                };
-                crate::kernel::eval::scalar_read_for_exact_cell_at(
-                    &ProgramPoint::viewing(&memory, &source_point),
-                    &rewritten,
-                    *kind,
-                    bytes,
-                )
-            }
-            OldMachineTerm::IntegerAddress(pointer, class) => {
-                OldMachineTerm::object_pointer_address(self.pointer(pointer), class.class())
+            OldMachineTerm::MemoryLoad(..) => self
+                .rewrite_scalar_read(MachineOperandView::Old(v))
+                .map_or_else(
+                    || v.clone(),
+                    crate::kernel::eval::RewrittenScalarRead::written,
+                ),
+            OldMachineTerm::IntegerAddress(..) => {
+                KernelTermExport::machine(&self.rewrite_integer_address(
+                    MachineOperandView::Old(v),
+                    MachineIntegerType::UInt64,
+                ))
+                .expect("written integer address")
             }
             OldMachineTerm::IntegerToMachine { value, destination } => {
                 OldMachineTerm::IntegerToMachine {

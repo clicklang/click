@@ -1205,10 +1205,13 @@ fn rewrite_term(
             term,
             pointer.with_offset(rewrite_offset(&pointer.offset, from, to)),
         ),
-        OldMachineTerm::IntegerAddress(pointer, class) => OldMachineTerm::object_pointer_address(
-            pointer.with_offset(rewrite_offset(&pointer.offset, from, to)),
-            class.class(),
-        ),
+        OldMachineTerm::IntegerAddress(pointer, class) => {
+            crate::kernel::KernelTerm::written_object_pointer_word(
+                MachineIntegerType::UInt64,
+                &pointer.with_offset(rewrite_offset(&pointer.offset, from, to)),
+                class.class(),
+            )
+        }
         OldMachineTerm::Variable(_) => rewrite_through_load_variable(term, &|pointer| {
             pointer.with_offset(rewrite_offset(&pointer.offset, from, to))
         })
@@ -1792,7 +1795,11 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     rewrite_read_address(term, rewrite_pointer(pointer))
                 }
                 OldMachineTerm::IntegerAddress(pointer, class) => {
-                    OldMachineTerm::object_pointer_address(rewrite_pointer(pointer), class.class())
+                    crate::kernel::KernelTerm::written_object_pointer_word(
+                        MachineIntegerType::UInt64,
+                        &rewrite_pointer(pointer),
+                        class.class(),
+                    )
                 }
                 OldMachineTerm::Variable(_) => {
                     rewrite_through_load_variable(term, &rewrite_pointer)

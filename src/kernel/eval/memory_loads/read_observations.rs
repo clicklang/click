@@ -218,33 +218,27 @@ pub(super) fn refresh(id: Id, origin: &ProgramPoint, bytes: u32) {
     });
 }
 
-pub(super) fn produced(read: &OldMachineTerm, source: &OldMachineTerm) {
-    let OldMachineTerm::MemoryLoad(memory, pointer, kind) = read else {
-        return;
-    };
-    let OldMachineTerm::MemoryLoad(origin, address, _) = source else {
-        return;
-    };
-    if *kind != LoadKind::Bits64 {
+pub(super) fn produced(read: &ScalarReadComparisonIdentity, source: ScalarReadDescriptor<'_>) {
+    let (point, _, kind) = read.parts();
+    if kind != LoadKind::Bits64 {
         return;
     }
-    let Some(id) = existing_at(memory, pointer, *kind) else {
+    let Some(id) = existing_at(point, source.address(), kind) else {
         return;
     };
     let epoch = LOAD_ORIGIN_EPOCH.with(std::cell::Cell::get);
     STATE.with(|state| {
         state.borrow_mut().latest.insert(
             (epoch, id),
-            (origin.point().clone(), address.address().clone()),
+            (source.point().clone(), source.address().clone()),
         );
     });
 }
 
 pub(super) fn latest(read: &OldMachineTerm) -> Option<OldMachineTerm> {
-    let OldMachineTerm::MemoryLoad(memory, pointer, kind) = read else {
-        return None;
-    };
-    let id = existing_at(memory, pointer, *kind)?;
+    let (memory, pointer, kind) =
+        crate::kernel::MachineOperandView::Old(read).written_read_parts()?;
+    let id = existing_at(memory, pointer, kind)?;
     let epoch = LOAD_ORIGIN_EPOCH.with(std::cell::Cell::get);
     STATE.with(|state| {
         state
@@ -252,7 +246,8 @@ pub(super) fn latest(read: &OldMachineTerm) -> Option<OldMachineTerm> {
             .latest
             .get(&(epoch, id))
             .map(|(memory, pointer)| {
-                crate::kernel::OldMachineTerm::read_named(memory.clone(), pointer.clone(), *kind)
+                crate::kernel::KernelMemoryRead::new(memory.clone(), pointer.shared().clone())
+                    .written_scalar(kind)
             })
     })
 }
@@ -315,17 +310,18 @@ pub(super) fn for_operand(
             .with(|registry| registry.borrow().get(variable).map(|read| read.observation))?;
         return observation(id);
     }
-    if let MachineOperandView::Shared(term) = operand
-        && let Some(id) = STATE.with(|state| state.borrow().terms.get(&term.id()).copied())
-    {
-        return observation(id);
-    }
-    let (point, pointer, kind) = operand.read_point()?;
+    let (point, pointer, kind) = operand.written_read_parts()?;
     let memory = point.shared_memory();
+    let cached = match operand {
+        MachineOperandView::Shared(term) => {
+            STATE.with(|state| state.borrow().terms.get(&term.id()).copied())
+        }
+        MachineOperandView::Old(_) => None,
+    };
     // Inspection is not an access observation. In particular, retaining the
     // conservative width of an unseen descriptor would widen a later typed
     // producer, and retaining this state would steal its first live origin.
-    let Some(id) = existing_at(point, pointer, kind) else {
+    let Some(id) = cached.or_else(|| existing_at(point, pointer, kind)) else {
         return Some(ScalarReadObservation {
             point: point.clone(),
             pointer: pointer.clone(),
@@ -334,16 +330,116 @@ pub(super) fn for_operand(
             origin: Some(point.clone()),
         });
     };
-    if let MachineOperandView::Shared(term) = operand {
+    if cached.is_none()
+        && let MachineOperandView::Shared(term) = operand
+    {
         remember_term(term, id);
     }
-    observation(id)
+    let mut selected = observation(id)?;
+    selected.point = point.clone();
+    selected.pointer = pointer.clone();
+    Some(selected)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::kernel::{KernelTerm, MachineOperandView, VerificationSession};
+
+    #[test]
+    fn typed_read_observation_returns_the_selected_declaration_at_its_point() {
+        use crate::kernel::{LocalBindingId, LocalFunctionId, LocalStorageInstance};
+        let declarations = [
+            ("before", ProgramType::Int32),
+            ("after", ProgramType::Int64),
+        ];
+        for order in [[0, 1], [1, 0]] {
+            let _session = VerificationSession::enter();
+            let addresses = declarations.map(|(name, ty)| {
+                let binding = LocalBindingId::new(
+                    LocalFunctionId::new(None, "read".into()),
+                    false,
+                    0,
+                    Some(name.into()),
+                );
+                binding.initialize_program_type(ty);
+                Address::new(
+                    AddressBase::AutomaticLocal {
+                        binding,
+                        instance: LocalStorageInstance::Implicit,
+                    },
+                    AddressOffset::constant(0),
+                )
+            });
+            assert_eq!(addresses[0], addresses[1]);
+            let memory = SymbolicMemory::new();
+            let site = ProgramPoint::starting_at(&memory).for_exact_read();
+            let origin = ProgramPoint::starting_at(&memory);
+            let kind = LoadKind::Bits64;
+            record_at(&site, &addresses[order[0]], kind, &origin, 4);
+            let roots = order.map(|i| {
+                KernelTerm::scalar_read_descriptor(
+                    MachineIntegerType::UInt64,
+                    &site,
+                    &addresses[i],
+                    kind,
+                )
+                .unwrap()
+            });
+            let offsets = roots.each_ref().map(|root| {
+                let index =
+                    SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt64, root.clone())
+                        .unwrap();
+                AddressOffset::int64_scaled(index, 4, true)
+            });
+            assert_eq!(offsets[0], offsets[1]);
+            assert!(offsets[0].shared().syntax_equal(offsets[1].shared()));
+            for warm in [false, true] {
+                for (slot, i) in order.into_iter().enumerate() {
+                    let root = &roots[slot];
+                    if warm {
+                        root.machine_read_leaf().unwrap();
+                    }
+                    let observation = for_operand(MachineOperandView::Shared(root)).unwrap();
+                    assert_eq!(observation.point.read_version_id(), site.read_version_id());
+                    assert_eq!(observation.point.shared_memory(), site.shared_memory());
+                    assert_eq!(
+                        observation.origin.as_ref().and_then(ProgramPoint::id),
+                        origin.id()
+                    );
+                    assert_eq!((observation.kind, observation.bytes), (kind, 4));
+                    let AddressBase::AutomaticLocal { binding, .. } = &observation.pointer.base
+                    else {
+                        panic!("expected an automatic local")
+                    };
+                    assert_eq!(
+                        (binding.spelling(), binding.program_type()),
+                        (Some(declarations[i].0), Some(declarations[i].1))
+                    );
+                    let target = 1 - i;
+                    let mut rewrite =
+                        crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_exact(
+                            &addresses[i],
+                            &addresses[target],
+                        );
+                    let rewritten = rewrite.shared_machine_operand(root).unwrap();
+                    let (point, cell, selected_kind) = MachineOperandView::Shared(&rewritten)
+                        .written_read_parts()
+                        .unwrap();
+                    assert!(point.written_read_key() == site.written_read_key());
+                    assert_eq!(selected_kind, kind);
+                    let AddressBase::AutomaticLocal { binding, .. } = &cell.base else {
+                        panic!("expected the replacement declaration")
+                    };
+                    assert_eq!(
+                        (binding.spelling(), binding.program_type()),
+                        (Some(declarations[target].0), Some(declarations[target].1))
+                    );
+                    assert_eq!(root.has_cached_machine_leaf(), warm);
+                }
+            }
+        }
+    }
 
     #[test]
     fn indexed_read_retains_its_observation_point() {
@@ -360,18 +456,26 @@ mod tests {
             .expect("the unrelated block leaves the caller's cell at entry");
         assert_ne!(origin.id(), version.id());
 
-        let path = evaluate_indexed_read(
+        let path = evaluate_retained_indexed_read(
             version,
             &origin,
-            pointer,
+            pointer.clone(),
             ProgramType::Int32,
             ExecutionFacts::new(),
             vec![],
         );
-        let ExpressionOutcome::Value(ProgramValue::Int32(read)) = path.outcome else {
-            panic!("one symbolic word read");
+        let ExpressionOutcome::Value(ExecutionValue::Shared(read)) = path.outcome else {
+            panic!("expected a retained entry word");
         };
-        let observed = for_operand(MachineOperandView::Old(&read)).unwrap();
+        let observed = for_operand(MachineOperandView::Shared(&read)).unwrap();
+        assert_eq!((observed.kind, observed.bytes), (LoadKind::Int32, 4));
+        assert!(
+            observed
+                .pointer
+                .shared()
+                .same_written_producer(pointer.shared())
+        );
+        assert!(!read.has_cached_machine_leaf());
         assert_eq!(observed.point.read_version_id(), entry.program_point_id());
         assert_eq!(observed.origin.and_then(|point| point.id()), origin.id());
     }
@@ -571,12 +675,16 @@ mod tests {
         let first_id = record_at(&first, &pointer, kind, &first, 4);
         let second_id = record_at(&second, &pointer, kind, &second, 8);
         assert_ne!(first_id, second_id);
-        let first_read = crate::kernel::OldMachineTerm::read_named(first, pointer.clone(), kind);
-        let second_read = crate::kernel::OldMachineTerm::read_named(second, pointer, kind);
+        let first_read =
+            crate::kernel::OldMachineTerm::read_named(first.clone(), pointer.clone(), kind);
+        let second_read = crate::kernel::OldMachineTerm::read_named(second, pointer.clone(), kind);
         let observe = |read| for_operand(MachineOperandView::Old(read)).unwrap().bytes;
         assert_eq!(observe(&first_read), 4);
         assert_eq!(observe(&second_read), 8);
-        produced(&first_read, &second_read);
+        produced(
+            &ScalarReadComparisonIdentity::new(first, &pointer, kind),
+            ScalarReadDescriptor::from_term(&second_read).unwrap(),
+        );
         assert_eq!(latest(&first_read), Some(second_read.clone()));
         assert_eq!(latest(&second_read), None);
     }

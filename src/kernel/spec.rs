@@ -2875,11 +2875,9 @@ fn integer_carrier_in_bitvector(term: &OldMachineTerm, variable: Variable) -> bo
     let Some(kind) = crate::kernel::eval::registered_load_kind_for_variable(load) else {
         return true;
     };
-    let selected_load = crate::kernel::OldMachineTerm::read_named(
-        ProgramPoint::viewing(&memory, &registered),
-        pointer,
-        kind,
-    );
+    let selected_load =
+        crate::kernel::KernelMemoryRead::at(ProgramPoint::viewing(&memory, &registered), &pointer)
+            .written_scalar(kind);
     let mut pointer_variables = BTreeSet::new();
     collect_bitvector_integer_variables(&selected_load, &mut pointer_variables);
     if pointer_variables.contains(&variable) {

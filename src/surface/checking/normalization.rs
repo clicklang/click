@@ -522,8 +522,11 @@ pub(in crate::surface) fn normalize_bitvector(term: &OldMachineTerm) -> OldMachi
         OldMachineTerm::ClickFunctionApplication { .. }
         | OldMachineTerm::PureApplicationCount(_)
         | OldMachineTerm::AlgebraicMatch { .. } => term.clone(),
-        OldMachineTerm::MemoryLoad(memory, pointer, kind) => {
-            OldMachineTerm::read_named(memory.clone(), pointer.clone(), *kind)
+        OldMachineTerm::MemoryLoad(..) => {
+            let (cell, kind) = crate::kernel::MachineOperandView::Old(term)
+                .written_cell()
+                .expect("written load");
+            cell.written_scalar(kind)
         }
         OldMachineTerm::IntegerAddress(_, _) => term.clone(),
         term => match (term.as_binary(), term.as_unary()) {
