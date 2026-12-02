@@ -3520,6 +3520,22 @@ impl<'a> Proof<'a> {
         })
     }
 
+    /// Let a source arm take the shared C continuation privately, to prove
+    /// the function's goals with the arm's own facts.
+    pub(in crate::surface::proof) fn finish_source_branch_arm(
+        &self,
+        record: &ExecutionSplit<'a>,
+    ) -> Result<Self, ClickError> {
+        if record.parent_execution.core.frontier.region != ExecutionRegionKind::Function
+            || !self.is_at_region_boundary()
+        {
+            return Err(self
+                .step_error("`finish()` requires a function proof's C `branch` arm at its shared continuation")
+                .with_failed_tactic("finish"));
+        }
+        self.continue_arm_into_parent_frontier(record)
+    }
+
     /// Preserves the original empty-arm entry point for callers that require
     /// the sibling branch region to contain no body steps.
     pub(in crate::surface::proof) fn join_focused_execution_empty(

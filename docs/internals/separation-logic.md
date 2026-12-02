@@ -303,7 +303,7 @@ still determines its arms from its own source of alternatives.
   receives them together with the common facts. An empty interface adds
   zero obligations.
 - A finishing arm proves the goals of the nearest enclosing block that
-  owns proof goals. The proposed `finish()` opts one arm into this behavior.
+  owns proof goals. `finish()` opts one arm into this behavior.
   Further tactics in the arm start at its current program point with its
   current facts. The arm can step through shared code as needed. Its proof
   still checks any intervening resource scope restores. It does not
@@ -325,9 +325,12 @@ proportional to arm contributions and the written interface, with no
 search for additional facts or scan of the inherited memory or facts.
 
 The common-fact rule already applies to several joins, including loop exits
-and logical joins after return. `finish()` and a uniform `ensuring`
-interface across all six tactics are design targets. The source defaults
-for bare proof splits are a separate choice with migration implications.
+and logical joins after return. The first implementation of `finish()`
+handles a direct C branch arm at its shared continuation in a function
+proof. Extending it and sharing the `ensuring` rule across all six
+tactics remain design targets. Changing the defaults for bare splits
+would also change which arm proofs can rely on path-specific facts and
+which proofs run the continuation once.
 See [the current tactic reference](../reference/tactics/index.md#what-facts-survive-a-join).
 
 ## Observable facts
