@@ -1269,10 +1269,11 @@ An explicit old program-value output still reaches the match builder through
 `Node::Match` arm calls `KernelMatch::export_machine` in
 `primitives/kernel_term/matches.rs` to return an `OldMachineTerm`.
 The retained result interface in [#4944](https://github.com/clicklang/click/pull/4944)
-serves storage and execution handoffs. Its written `SharedMachineLeaf` accepts
-thread handles. Bool and floating result arms in
-`evaluate_spec_expression_paths_with_algebraic_bindings_one_in` still require
-a written bitvector result for a symbolic match.
+serves storage and execution handoffs. Symbolic Bool, Float32 and Float64 matches now keep their scrutinee and arm
+bodies through spec evaluation. A Bool result preserves each arm's raw word
+or logical Bool, and a floating result preserves the written bits and carrier.
+Surface raises the scoped arms directly. An explicit native scalar output
+assembles the written arms through `KernelMatch::export_scalar_arms`.
 
 Step 17 uses the shared Boolean argument interface for mixed-sort Click calls.
 Pure machine calls retain the written formats of arithmetic operands, thread

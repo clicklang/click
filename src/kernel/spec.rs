@@ -7344,7 +7344,6 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 if retain_known || !known_constructor {
                     let mut lowered_arms = Vec::with_capacity(arms.len());
                     let mut parameter_arms = Vec::new();
-                    let mut compatibility_arms = Vec::new();
                     let mut result_type = None;
                     let facts = scrutinee_path.facts.clone();
                     let mut obligations = scrutinee_path.obligations.clone();
@@ -7435,20 +7434,21 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                             });
                             continue;
                         }
-                        let Some((format, operand)) = body_path.value.machine() else {
-                            // Bool and floating-point matches retain their existing
-                            // native carrier until those carrier boundaries migrate.
-                            let body = program_value_bitvector_term(&body_path.value.native())
-                                .ok_or(ExecutionLimit::Paths)?;
-                            compatibility_arms.push(AlgebraicBitvectorMatchArm {
-                                binding_names: crate::kernel::BindingNames::bindings(&arm.bindings),
-                                variant: arm.variant.clone(),
-                                bindings,
-                                body,
-                            });
-                            continue;
+                        let value = match body_path.value {
+                            SpecValue::Native(ProgramValue::PointerInteger(record)) => {
+                                SpecValue::Native(*record.numeric)
+                            }
+                            value => value,
                         };
-                        let body = KernelTerm::retained_machine_operand(format, operand);
+                        let body = if let Some((format, operand)) = value.machine() {
+                            KernelTerm::retained_machine_operand(format, operand)
+                        } else if let Some(float) = value.float() {
+                            float.retained_operand()
+                        } else if body_type == ProgramType::Bool {
+                            value.common_operand()
+                        } else {
+                            return Err(ExecutionLimit::Paths);
+                        };
                         lowered_arms.push(crate::kernel::KernelMatchArm::import(
                             &mut KernelTermImport::default(),
                             &arm.variant,
@@ -7480,22 +7480,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                                 arms: parameter_arms,
                             },
                         })))
-                    } else if MachineIntegerType::from_program_type(result_type).is_none() {
-                        SpecValue::from(
-                            program_value_from_bitvector_term(
-                                result_type,
-                                OldMachineTerm::AlgebraicMatch {
-                                    scrutinee: Box::new(scrutinee_path.value.into_native_compat()),
-                                    arms: compatibility_arms,
-                                },
-                            )
-                            .ok_or(ExecutionLimit::Paths)?,
-                        )
                     } else {
-                        // Numeric match consumers still use native algebraic
-                        // scrutinee descriptors. The numeric root and arms
-                        // retain their common representation across this
-                        // explicit algebraic compatibility boundary.
                         let scrutinee = scrutinee_path.value.into_kernel();
                         SpecValue::Shared(
                             crate::kernel::KernelMatch::new(
@@ -7503,7 +7488,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                                 scrutinee,
                                 lowered_arms,
                             )
-                            .expect("numeric match producer")
+                            .expect("scalar match producer")
                             .into_term(),
                         )
                     };

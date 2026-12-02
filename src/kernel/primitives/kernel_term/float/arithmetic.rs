@@ -419,6 +419,11 @@ impl KernelTermImport {
             Convert(KernelFloatType, ProgramType),
             Argument(&'a PureFunctionArgument),
             Call(KernelFloatType, &'a str, &'a [PureFunctionArgument]),
+            Match(
+                ProgramType,
+                &'a AlgebraicTerm,
+                &'a [AlgebraicBitvectorMatchArm],
+            ),
         }
         let mut pending = vec![Task::Enter(format.program_type(), source)];
         let mut values = Vec::new();
@@ -440,6 +445,9 @@ impl KernelTermImport {
                             operand.source_type(),
                             operand.native().expect("native conversion"),
                         ));
+                    } else if let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = term {
+                        pending.push(Task::Match(ty, scrutinee, arms));
+                        pending.extend(arms.iter().rev().map(|arm| Task::Enter(ty, &arm.body)));
                     } else if let OldMachineTerm::FloatArithmetic(operation) = term
                         && operation.format() == format
                     {
@@ -464,6 +472,17 @@ impl KernelTermImport {
                     } else {
                         values.push(self.argument(argument));
                     }
+                }
+                Task::Match(ty, scrutinee, arms) => {
+                    let bodies = values.split_off(values.len() - arms.len());
+                    let matched = KernelMatch::from_scalar_arm_bodies(
+                        &mut KernelTermImport::for_exact_field_inputs(),
+                        ty,
+                        scrutinee,
+                        arms,
+                        bodies.into_iter(),
+                    );
+                    values.push(matched.into_term());
                 }
                 Task::Call(format, name, arguments) => {
                     let roots = values.split_off(values.len() - arguments.len());
@@ -507,6 +526,7 @@ impl KernelTermExport {
             Convert(KernelFloatType, ProgramType),
             Argument(&'a KernelTerm, &'a Option<SharedMachineIntegerTerm>),
             FloatArgument(KernelFloatType),
+            Match(&'a KernelMatch),
             Call(&'a KernelFloatCall),
         }
         let mut pending = vec![Task::Enter(source)];
@@ -521,6 +541,10 @@ impl KernelTermExport {
                         continue;
                     };
                     match root.node() {
+                        KernelTermNode::Match(matched) => {
+                            pending.push(Task::Match(matched));
+                            pending.extend(matched.arguments[1..].iter().rev().map(Task::Enter));
+                        }
                         KernelTermNode::FloatCall(call) => {
                             pending.push(Task::Call(call));
                             pending.extend(
@@ -544,6 +568,12 @@ impl KernelTermExport {
                         }
                         _ => values.push(view.old_form().ok_or("unsupported float node")?.clone()),
                     }
+                }
+                Task::Match(matched) => {
+                    let bodies = values.split_off(values.len() - matched.arms.len());
+                    values.push(
+                        matched.export_scalar_arms(&mut Self::default(), bodies.into_iter())?,
+                    );
                 }
                 Task::Argument(root, carrier) => {
                     if let Some(carrier) = carrier {

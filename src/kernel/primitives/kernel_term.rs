@@ -2110,6 +2110,7 @@ impl KernelTermImport {
                 ProgramValue::Float32(bits) => self.float(KernelFloatType::Float32, bits),
                 ProgramValue::Float64(bits) => self.float(KernelFloatType::Float64, bits),
                 ProgramValue::Bool(word) => match word {
+                    OldMachineTerm::AlgebraicMatch { .. } => self.boolean_word_match(word),
                     word if let Some((MachineIntegerType::UInt8, bits @ 0..=1)) =
                         word.written_literal_bits() =>
                     {
@@ -2914,6 +2915,13 @@ impl KernelTermExport {
             return Ok(PureFunctionArgument::Value(
                 KernelTerm::imported_scalar_as_native(input),
             ));
+        }
+        if term.ty() == &KernelType::Program(ProgramType::Bool)
+            && let KernelTermNode::Match(matched) = term.node()
+        {
+            return Ok(PureFunctionArgument::Value(ProgramValue::Bool(
+                matched.export_machine(self)?,
+            )));
         }
         if FloatOperandView::from_shared(term).is_some() {
             return Self::float(term).map(PureFunctionArgument::Value);
