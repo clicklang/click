@@ -3193,7 +3193,7 @@ thread_local! {
         std::collections::HashMap<(Load, LoadKind), (ScalarReadComparisonIdentity, bool)>,
     > = Default::default();
     static TERM_CACHE: std::cell::RefCell<
-        std::collections::HashMap<crate::kernel::memory_history::CanonicalWordKey, OldMachineTerm>,
+        std::collections::HashMap<crate::kernel::memory_history::CanonicalWordKey, crate::kernel::WrittenWordSlot>,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
     #[cfg(test)]
     static LOAD_SUBSTITUTION_TERM_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -4766,7 +4766,8 @@ pub(crate) fn canonical_term(term: &OldMachineTerm) -> OldMachineTerm {
         CanonicalWordInput::Rewrite(key) => key,
     };
     if let Some(key) = &key
-        && let Some(hit) = TERM_CACHE.with(|cache| cache.borrow().get(key).cloned())
+        && let Some(hit) =
+            TERM_CACHE.with(|cache| cache.borrow().get(key).map(|word| word.written().clone()))
     {
         return hit;
     }
@@ -4786,7 +4787,7 @@ pub(crate) fn canonical_term(term: &OldMachineTerm) -> OldMachineTerm {
             if cache.len() >= 100_000 {
                 cache.clear();
             }
-            cache.insert(key, result.clone());
+            cache.insert(key, result.clone().into());
         });
     }
     result

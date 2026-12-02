@@ -4760,7 +4760,8 @@ pub(in crate::kernel) fn canonicalize_atomic_loads_for_key(
     key: Option<&CanonicalWordKey>,
 ) -> OldMachineTerm {
     if let Some(key) = key
-        && let Some(hit) = ATOMIC_LOADS_CACHE.with(|cache| cache.borrow().get(key).cloned())
+        && let Some(hit) = ATOMIC_LOADS_CACHE
+            .with(|cache| cache.borrow().get(key).map(|word| word.written().clone()))
     {
         return hit;
     }
@@ -4771,7 +4772,11 @@ pub(in crate::kernel) fn canonicalize_atomic_loads_for_key(
         || canonicalize_atomic_loads_deep(term),
     );
     if let Some(key) = key {
-        ATOMIC_LOADS_CACHE.with(|cache| cache.borrow_mut().insert(key.clone(), result.clone()));
+        ATOMIC_LOADS_CACHE.with(|cache| {
+            cache
+                .borrow_mut()
+                .insert(key.clone(), result.clone().into());
+        });
     }
     result
 }
@@ -4781,7 +4786,7 @@ thread_local! {
         std::collections::HashMap<crate::kernel::SharedMemory, SymbolicMemory>,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
     static ATOMIC_LOADS_CACHE: std::cell::RefCell<
-        std::collections::HashMap<CanonicalWordKey, OldMachineTerm>,
+        std::collections::HashMap<CanonicalWordKey, crate::kernel::WrittenWordSlot>,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
     #[cfg(test)]
     static ATOMIC_CANONICALIZATION_TERM_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -8224,14 +8229,16 @@ mod opaque_pointer_frame_tests {
         ] {
             let _session = crate::kernel::VerificationSession::enter();
             let address = Address::symbolic(Variable(998897));
-            for class in classes {
-                let input = OldMachineTerm::IntegerAddress(
+            let inputs = classes.map(|class| {
+                OldMachineTerm::IntegerAddress(
                     Box::new(address.clone()),
                     AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
-                );
+                )
+            });
+            for (input, class) in inputs.iter().zip(classes).cycle().take(4) {
                 for selected in [
-                    canonicalize_atomic_loads(&input),
-                    crate::kernel::canonical_term(&input),
+                    canonicalize_atomic_loads(input),
+                    crate::kernel::canonical_term(input),
                 ] {
                     let OldMachineTerm::IntegerAddress(selected, declaration) = selected else {
                         panic!("integer address")
