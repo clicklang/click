@@ -925,6 +925,9 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
 
 fn collect_written_word_carriers(slot: &WrittenWordSlot, variables: &mut CarrierVariables) {
     match slot {
+        WrittenWordSlot::Produced(producer) => {
+            collect_machine_operand_carriers(producer.operand_view(), variables);
+        }
         WrittenWordSlot::Compound(compound) => {
             collect_written_compound_carriers(&mut compound.parts().iter(), variables);
         }
@@ -2467,7 +2470,7 @@ pub(crate) struct TermRewrite<'a> {
     enforce_integer_work_limit: bool,
     typed_variables: Option<TypedVariableReplacements<'a>>,
     comparison_reads: Option<
-        &'a HashMap<((u32, u32), Address, LoadKind), (OldMachineTerm, ReadAddressDependencies)>,
+        &'a HashMap<((u32, u32), Address, LoadKind), (WrittenWordSlot, ReadAddressDependencies)>,
     >,
     /// Reads of a library or enum value at a fixed address, each with the
     /// value its state stores there: the read-over-write authority for
@@ -2725,14 +2728,20 @@ impl<'a> TermRewrite<'a> {
         proposition: &Proposition,
         replacements: impl IntoIterator<Item = (OldMachineTerm, OldMachineTerm)>,
     ) -> Option<Proposition> {
-        Self::comparison_read_batch_with_algebraic(proposition, replacements, &HashMap::new())
+        Self::comparison_read_batch_with_algebraic(
+            proposition,
+            replacements
+                .into_iter()
+                .map(|(source, value)| (source, value.into())),
+            &HashMap::new(),
+        )
     }
 
     /// [`Self::comparison_read_batch`], also replacing each read of a
     /// library or enum value in `algebraic_reads` by the value stored there.
     pub(crate) fn comparison_read_batch_with_algebraic(
         proposition: &Proposition,
-        replacements: impl IntoIterator<Item = (OldMachineTerm, OldMachineTerm)>,
+        replacements: impl IntoIterator<Item = (OldMachineTerm, WrittenWordSlot)>,
         algebraic_reads: &HashMap<(crate::kernel::ProgramPoint, Address), AlgebraicTerm>,
     ) -> Option<Proposition> {
         let mut named = BTreeMap::new();
@@ -2769,7 +2778,10 @@ impl<'a> TermRewrite<'a> {
             } else if let Some(variable) = source.written_variable() {
                 // Registered names use the exact read table, including its
                 // lexical address dependencies, just like structural reads.
-                named.insert(*variable, TypedProgramValueReplacement::Bitvector(value));
+                named.insert(
+                    *variable,
+                    TypedProgramValueReplacement::Bitvector(value.written().clone()),
+                );
             }
         }
         if named.is_empty() && reads.is_empty() && algebraic_reads.is_empty() {
@@ -6199,7 +6211,7 @@ impl<'a> TermRewrite<'a> {
         }
         if let Some(reads) = self.comparison_reads {
             for (value, _) in reads.values() {
-                collect_bitvector_carriers(value, &mut variables);
+                collect_written_word_carriers(value, &mut variables);
                 if variables.exhausted() {
                     break;
                 }
@@ -8181,7 +8193,7 @@ impl<'a> TermRewrite<'a> {
             && !variables.is_bound_in(&self.scope)
         {
             self.changed = true;
-            return replacement.clone();
+            return replacement.written().clone();
         }
         if let Some((from, to)) = self.bitvector
             && !self.source_disabled

@@ -46,10 +46,6 @@ const QUARANTINED: &[(&str, &str)] = &[
         "point-named reads: proof needs an explicit step the memory walk supplied",
     ),
     (
-        "concurrency-fork-join",
-        "point-named reads: proof needs an explicit step the memory walk supplied",
-    ),
-    (
         "input-cursor",
         "point-named reads: proof needs an explicit step the memory walk supplied",
     ),

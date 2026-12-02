@@ -304,10 +304,11 @@ impl TermRewrite<'_> {
                         && !variables.is_bound_in(&self.scope)
                     {
                         self.changed = true;
-                        KernelTerm::retained_machine_operand(
-                            format,
-                            MachineOperandView::Old(replacement),
-                        )
+                        let view = match replacement {
+                            WrittenWordSlot::Produced(producer) => producer.operand_view(),
+                            word => word.written().into(),
+                        };
+                        KernelTerm::retained_machine_operand(format, view)
                     } else if let Some((from, to)) = self.bitvector
                         && !self.source_disabled
                         && (from.read_kind().is_some()

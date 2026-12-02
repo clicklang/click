@@ -313,8 +313,8 @@ program increments requires their sum to fit in `int32`.
 The Step 12 deletion probe on the checked execution branch removed the two
 recursive operator variants and compiled all targets with `fast-gate`.
 Rust reported missing variants at 503 distinct source lines in 142 files,
-including macro definitions. `KernelTermExport::machine` still recursively
-exports both children of `MachineBinary` and the child of `MachineUnary` to
+including macro definitions. At the time, `KernelTermExport::machine` recursively
+exported both children of `MachineBinary` and the child of `MachineUnary` to
 satisfy its `Result<OldMachineTerm, _>` output contract. Callers inspecting an
 operator can use `MachineOperandView::binary()` or `::unary()`. For a shift,
 read the count with `right.binary_right_format(op, format)`. The program
@@ -1164,8 +1164,8 @@ The Boolean side of a typed cast or conditional already has a stored guard.
 | 8 | Migrate Float32 and Float64 conditions and algebraic equality. | Completed. Construction, substitution, proof search and replay use stored float predicates and algebraic equality operands. All three old variants are deleted. Coverage includes unordered comparisons, both read-site insertion orders, exact cited rewrites and constructor equality. |
 | 9 | Cut over Boolean owners at the kernel and frontend boundaries. | Completed. Proposition storage, machine conditionals and Boolean arguments retain typed Boolean roots. The native input storage is gone. Surface lowering, raising and diagnostics round-trip all 19 forms. |
 | 10 | Delete `OldConditionTerm`. | The enum, its Boolean output caches and its compatibility accessors are deleted in [PR 5101](https://github.com/clicklang/click/pull/5101). Production and test targets use stored Boolean fields. The pointer-equality regressions check the admitted declaration name and type in raised and replayed premises, in both insertion orders. |
-| 11 | Migrate machine constants, variables and thread handles. | Construction, inspection and rendering use typed roots. The three old leaf variants are deleted. Written literals retain every bit and their declared format. Variable and thread handles retain their respective identities. |
-| 12 | Migrate binary and unary arithmetic. | Evaluation, simplification and proof arithmetic read typed operator operands. Delete old recursive operator construction in these paths. Check signed operations, shift counts and deep-tree work. |
+| 11 | Migrate machine constants, variables and thread handles. | Construction, inspection and rendering use typed roots. The three old leaf variants are deleted. Written literals retain every bit and their declared format. Variable and thread handles retain their respective identities. Verified on master at `5b045df912` after [PR 5112](https://github.com/clicklang/click/pull/5112). |
+| 12 | Migrate binary and unary arithmetic. | Evaluation, simplification and proof arithmetic read typed operands. Signed division, remainder and right shift keep the operator format. Shift counts retain their own width. The original work bounds hold through 256 operations. Master at `9535d427c3` includes the recursive unary and binary deletions from [PR 5139](https://github.com/clicklang/click/pull/5139) and [PR 5155](https://github.com/clicklang/click/pull/5155). |
 | 13 | Migrate machine cast, Integer-to-machine conversion and Boolean cast. | Lowering, normalization and replay share typed conversion rules. Delete old cast construction and matching. Check signed extension, truncation, and the written source and result formats. |
 | 14 | Migrate machine conditionals. | Both branches and the condition remain typed from lowering through evaluation and raising. Delete the old conditional constructor and branch walkers. |
 | 15 | Migrate Float32 and Float64 negate and binary operations. | Completed. Float32 and Float64 negate and binary operations retain typed operands in written order. The four recursive machine variants are deleted. Evaluation preserves the result carrier. At each width, Surface raises, prints and reparses negation, addition, subtraction, multiplication and division with the original operand order. |
@@ -1343,6 +1343,10 @@ Atomic load canonicalization and comparison-form word caches keep their written
 results. Cold and warm reads preserve each selected address's declaration.
 The pointer-read cache also retains the selected cell. An unplaced counted
 slice lookup keeps its own application producer when the answer is cached.
+
+Scoped comparison rewriting retains the selected storage value in its
+structural read replacement table. A counted slice supplies its original
+application as the replacement, including when a sibling uses an equal call.
 
 Machine condition-side indexes and overflow decisions use typed operand keys.
 When canonicalization preserves read-free arithmetic, the index reuses the
