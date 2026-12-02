@@ -1132,6 +1132,15 @@ impl KernelTerm {
             .argument_leaf
             .get_or_init(|| {
                 let value = match self.node() {
+                    KernelTermNode::MachineLiteral(_) | KernelTermNode::Variable(_)
+                        if let KernelType::Program(ty) = self.ty()
+                            && let Some(carrier) = MachineIntegerType::from_program_type(*ty) =>
+                    {
+                        machine::wrap_exact(
+                            carrier,
+                            self.written_machine_atom().expect("scalar leaf"),
+                        )
+                    }
                     KernelTermNode::MachineObservationInput {
                         format,
                         observation,
@@ -1725,6 +1734,9 @@ impl KernelTerm {
         format: MachineIntegerType,
         value: OldMachineTerm,
     ) -> Self {
+        if let Some(root) = Self::from_written_machine_leaf(format, &value) {
+            return root;
+        }
         Self::intern(
             KernelType::Program(format.program_type()),
             KernelTermNode::WrittenMachine(KernelWrittenMachine::expression(format, value)),

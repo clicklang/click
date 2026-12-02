@@ -3672,13 +3672,7 @@ fn borrow_preserving_havoc_keeps_cell(
 ) -> bool {
     preserved_blocks.contains_block(&pointer.base)
         || ledger.is_some_and(|ledger| {
-            byte_width != 0
-                && ledger.has_indexed_memory_overlap(&MemoryRange::new_with_element_width(
-                    pointer.clone(),
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(byte_width),
-                    1,
-                ))
+            byte_width != 0 && ledger.protects_cell_bytes(pointer, byte_width)
         })
 }
 

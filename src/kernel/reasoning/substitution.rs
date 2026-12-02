@@ -3924,6 +3924,11 @@ fn collect_machine_bound_variables(
     operand: MachineOperandView<'_>,
     variables: &mut BTreeSet<Variable>,
 ) {
+    // A written value or variable introduces no binder. Binders live on
+    // enclosing quantifiers, matches and folds.
+    if operand.written_leaf().is_some() {
+        return;
+    }
     match operand {
         MachineOperandView::Old(word) => collect_bitvector_bound_variables(word, variables),
         MachineOperandView::Shared(root) => collect_shared_bound_variables(root, variables),

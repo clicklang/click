@@ -396,8 +396,14 @@ pub(in crate::kernel) fn constant_memory_coordinates(
     range: &MemoryRange,
 ) -> Option<(Address, i128, i128)> {
     let (start, end) = constant_relative_byte_endpoints(range);
-    let (start, end) = (start?, end?);
-    let original = range.base();
+    translated_byte_coordinates(range.base(), start?, end?)
+}
+
+pub(in crate::kernel) fn translated_byte_coordinates(
+    original: &Address,
+    start: i128,
+    end: i128,
+) -> Option<(Address, i128, i128)> {
     let (offset, displacement) = match original.offset.view() {
         OffsetView::Constant(n) => (AddressOffset::constant(0), i128::from(n)),
         OffsetView::Add(left, right) => match (left.view(), right.view()) {
@@ -10790,10 +10796,11 @@ pub(super) fn resource_quantity_is_positive(
 /// in the supplied context, checked by indexed lookup and atomic arithmetic.
 /// Declining a merge leaves its two resource facts intact.
 pub(in crate::kernel) fn population_quantity_sum(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    first: &StoredMachineTerm,
+    second: &StoredMachineTerm,
     assumptions: &PureFactContext,
-) -> Option<OldMachineTerm> {
+) -> Option<StoredMachineTerm> {
+    let (left, right) = (first.old_form(), second.old_form());
     if let (Some(left_value), Some(right_value)) = (
         signed_bitvector_constant(left),
         signed_bitvector_constant(right),
@@ -10802,13 +10809,13 @@ pub(in crate::kernel) fn population_quantity_sum(
         return u32::try_from(total)
             .ok()
             .filter(|_| total <= i64::from(i32::MAX))
-            .map(OldMachineTerm::constant);
+            .map(StoredMachineTerm::from);
     }
     if left.as_const() == Some(0) {
-        return Some(right.clone());
+        return Some(second.clone());
     }
     if right.as_const() == Some(0) {
-        return Some(left.clone());
+        return Some(first.clone());
     }
     // Recombining a framed remainder is what a contract refinement does
     // (`mdtests/c_named_contract_refines_symbolic_resource_quantity.md`), and
@@ -10816,13 +10823,34 @@ pub(in crate::kernel) fn population_quantity_sum(
     if let binary_term!(Int32, Subtract, total, taken) = right
         && taken.as_ref() == left
     {
-        return Some(total.as_ref().clone());
+        return Some(total.as_ref().clone().into());
     }
     if let binary_term!(Int32, Subtract, total, taken) = left
         && taken.as_ref() == right
     {
-        return Some(total.as_ref().clone());
+        return Some(total.as_ref().clone().into());
     }
+    let sum = || {
+        // Two nonzero written Int32 leaves need only the addition root.
+        // The cases above consumed literal pairs and recombined remainders.
+        let shared_leaf = |field: &StoredMachineTerm| match field.operand_view().written_leaf()? {
+            WrittenMachineLeaf::Variable(_)
+            | WrittenMachineLeaf::Literal(MachineIntegerType::Int32, _) => field
+                .root()
+                .filter(|root| root.ty() == &KernelType::Program(ProgramType::Int32))
+                .cloned(),
+            _ => None,
+        };
+        if let (Some(a), Some(b)) = (shared_leaf(first), shared_leaf(second)) {
+            return StoredMachineTerm::from_root(KernelTerm::machine_binary_shared(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Add,
+                [a, b],
+            ))
+            .expect("machine sum");
+        }
+        OldMachineTerm::add(left.clone(), right.clone()).into()
+    };
     // An explicitly held guard can be read with borrowed operands. During
     // premise capture, let the proof query select and record its source.
     if !crate::kernel::assumptions::implicit_consulted_premises_capturing()
@@ -10833,7 +10861,7 @@ pub(in crate::kernel) fn population_quantity_sum(
             right,
         ) == Some(false)
     {
-        return Some(OldMachineTerm::add(left.clone(), right.clone()));
+        return Some(sum());
     }
     let no_overflow = StoredConditionTerm::written_overflow(
         MachineIntegerType::Int32,
@@ -10842,7 +10870,7 @@ pub(in crate::kernel) fn population_quantity_sum(
     );
     (assumptions.proves_exact(&Proposition::condition_is(no_overflow.clone(), false))
         || assumptions.decide_boolean_operand(no_overflow.producer_view()) == Some(false))
-    .then(|| OldMachineTerm::add(left.clone(), right.clone()))
+    .then(sum)
 }
 
 /// Only families with ordinary unit quantities participate. A memory share,
@@ -11344,14 +11372,11 @@ macro_rules! impl_exact_resource_algebra {
                         // quantity is a count that is not the population's.
                         Some(ResourceFact::Own(
                             left.clone(),
-                            Box::new(
-                                population_quantity_sum(
-                                    left_quantity.old_form(),
-                                    right_quantity.old_form(),
-                                    assumptions,
-                                )?
-                                .into(),
-                            ),
+                            Box::new(population_quantity_sum(
+                                left_quantity,
+                                right_quantity,
+                                assumptions,
+                            )?),
                         ))
                     }
                     _ => combine_exact_resource_facts(left, right, assumptions),

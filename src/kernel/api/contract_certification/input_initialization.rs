@@ -1,6 +1,7 @@
 //! Initialization promised by one admitted typed input clause. This constructs
 //! a quantified entry fact; it neither enumerates cells nor consults history.
 use super::*;
+use crate::kernel::{KernelTerm, KernelType, MachineOperandView};
 
 pub(in crate::kernel) fn initialized_input_range_fact(
     state: &ExecutionState,
@@ -75,47 +76,44 @@ pub(in crate::kernel) fn initialized_scalar_range_fact(
     crate::instrumentation::record_deterministic_work(1);
     // The body holds no quantifier, so use the innermost binder directly.
     let binder = crate::kernel::quantifiers::innermost_binder();
-    let index = OldMachineTerm::Variable(*binder);
-    let (format, sort, lo, hi) = match range.wide_bounds() {
-        Some((lo, hi)) => (
-            MachineIntegerType::UInt64,
-            Sort::ProgramInteger(MachineIntegerType::UInt64),
-            lo,
-            hi,
-        ),
-        None => (
-            MachineIntegerType::Int32,
-            Sort::ProgramInt32,
-            range.start(),
-            range.end(),
-        ),
+    let format = range.kind().machine_format();
+    let wide = format == MachineIntegerType::UInt64;
+    let sort = if wide {
+        Sort::ProgramInteger(format)
+    } else {
+        Sort::ProgramInt32
     };
-    let condition = |relation, left, right| {
+    let index = KernelTerm::variable(KernelType::Program(format.program_type()), *binder);
+    let index_view = MachineOperandView::Shared(&index);
+    let (lo, hi) = range.retained_bounds();
+    let condition = |relation, operands| {
         Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::machine_compare(format, relation, left, right),
+            crate::kernel::machine_integer::comparison::condition_for_operand_views(
+                format, relation, operands,
+            ),
             true,
         )
     };
     let guard = Proposition::And(
         Box::new(condition(
             CompareRelation::LessEqual,
-            lo.clone(),
-            index.clone(),
+            [lo.operand_view(), index_view],
         )),
         Box::new(condition(
             CompareRelation::LessThan,
-            index.clone(),
-            hi.clone(),
+            [index_view, hi.operand_view()],
         )),
     );
-    let wide = format == MachineIntegerType::UInt64;
     let defined = Proposition::MemoryReadDefined {
         point: state.memory_point(),
         at: state.observation_point_id(),
         memory: state.memory().clone(),
-        pointer: range
-            .base()
-            .offset_by_typed_elements(index, range.element_width(), wide, wide),
+        pointer: range.base().offset_by_typed_elements(
+            OldMachineTerm::Variable(*binder),
+            range.element_width(),
+            wide,
+            wide,
+        ),
         value_type,
     };
     Proposition::ForAll {
