@@ -1477,7 +1477,24 @@ impl SharedMachineIntegerTerm {
         }
     }
 
+    fn has_written_address(&self) -> bool {
+        match &self.0.operand {
+            MachineIntegerOperand::Selected {
+                producer: WrittenObservation::Address(..),
+                ..
+            } => true,
+            MachineIntegerOperand::Selected {
+                producer: WrittenObservation::Root(root),
+                ..
+            } => matches!(root.node(), KernelTermNode::IntegerAddress { .. }),
+            _ => false,
+        }
+    }
+
     pub(crate) fn literal_conversion_value(&self) -> Option<MachineIntegerConstant> {
+        if self.has_written_address() {
+            return None;
+        }
         // This check only needs the written destination and the literal
         // operand. A native conversion output would materialize an
         // unnecessary compatibility view.
@@ -1500,6 +1517,9 @@ impl SharedMachineIntegerTerm {
     /// through this. Computed once per interned observation: a bounded walk
     /// through at most three conversions, one interning of the operand.
     pub fn value_reading(&self) -> Option<&IntegerTerm> {
+        if self.has_written_address() {
+            return None;
+        }
         // Reading work is session-local even when the interned observation's
         // OnceLock survives an earlier verification. Warm global nodes must
         // not change the work charged for otherwise identical input.
