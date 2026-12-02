@@ -112,10 +112,9 @@ impl PureFactContext {
         let MemoryMatchOperands::Offsets(left, right) = operands else {
             unreachable!()
         };
-        let symmetric =
-            OldConditionTerm::AddressOffsetEqual(Box::new(right.clone()), Box::new(left.clone()));
+        let symmetric = crate::kernel::WrittenPointerEquality::Offset([right, left]);
         crate::instrumentation::record_deterministic_work(1);
-        if self.condition_facts.get(&symmetric) == Some(&value) {
+        if symmetric.exact_value(&self.condition_facts) == Some(value) {
             return Some(true);
         }
         let key = crate::kernel::assumptions::condition_match_key(condition)?;
@@ -580,6 +579,11 @@ mod memory_condition_match_tests {
 impl SelectedFacts<'_> {
     pub(crate) fn decide_selected_field(&self, field: &StoredConditionTerm) -> Option<bool> {
         let view = field.producer_view();
+        if let Some(result) =
+            field.with_written_pointer_equality(|pair| self.decide_selected_pointer(field, pair))
+        {
+            return result;
+        }
         if view.is_integer_comparison() {
             return self.decide_boolean_operand(view);
         }
@@ -640,7 +644,50 @@ impl SelectedFacts<'_> {
         Some(value)
     }
 
+    fn decide_selected_pointer(
+        &self,
+        field: &StoredConditionTerm,
+        pair: WrittenPointerEquality<'_>,
+    ) -> Option<bool> {
+        let view = field.operand_view();
+        if let Some(value) = self
+            .known_stored_condition_value(field)
+            .or_else(|| self.decide_selected_order_prefix(view))
+        {
+            return Some(value);
+        }
+        match pair {
+            WrittenPointerEquality::Pointer(_) => self.decide_boolean_operand(view),
+            WrittenPointerEquality::Address([left, right]) => {
+                if left == right || self.pointers_known_equal(left, right) {
+                    Some(true)
+                } else if left.addresses_proven_distinct(right) {
+                    Some(false)
+                } else if left.base == right.base {
+                    self.decide_selected_field(&StoredConditionTerm::address_offset_equal(
+                        &left.offset,
+                        &right.offset,
+                    ))
+                } else {
+                    self.decide_selected_fact_or_order(view, true)
+                }
+            }
+            WrittenPointerEquality::Offset([left, right]) => {
+                if self.equality_graph.are_offsets_equal(left, right)
+                    || pointer_offsets_proven_equal_for_memory_resolution(left, right, self)
+                {
+                    Some(true)
+                } else {
+                    Some(left.as_const()? == right.as_const()?)
+                }
+            }
+        }
+    }
+
     pub(crate) fn decide_selected_condition(&self, condition: &OldConditionTerm) -> Option<bool> {
+        if let Some(pair) = WrittenPointerEquality::from_condition(condition) {
+            return self.decide_selected_pointer(&pair.stored(), pair);
+        }
         let view = BooleanOperandView::Native(condition);
         if let Some((format, relation, operands)) = view.comparison()
             && relation != CompareRelation::Equal
@@ -660,26 +707,7 @@ impl SelectedFacts<'_> {
             return Some(value);
         }
 
-        if matches!(condition, OldConditionTerm::PointerEqual(..)) {
-            return self.decide(condition);
-        }
         match condition {
-            OldConditionTerm::AddressEqual(left, right) if left == right => Some(true),
-            OldConditionTerm::AddressEqual(left, right)
-                if self.pointers_known_equal(left, right) =>
-            {
-                Some(true)
-            }
-            OldConditionTerm::AddressEqual(left, right)
-                if left.addresses_proven_distinct(right) =>
-            {
-                Some(false)
-            }
-            OldConditionTerm::AddressEqual(left, right) if left.base == right.base => self
-                .decide_selected_field(&OldConditionTerm::address_offset_equal(
-                    left.offset.clone(),
-                    right.offset.clone(),
-                )),
             OldConditionTerm::Compare {
                 format: MachineIntegerType::Int64,
                 relation: CompareRelation::Equal,
@@ -713,18 +741,6 @@ impl SelectedFacts<'_> {
                 ) {
                     (Some(left), Some(right)) => Some(left == right),
                     _ => self.decide_uint64_equality_extras(left, right),
-                }
-            }
-            OldConditionTerm::AddressOffsetEqual(left, right) => {
-                if self.equality_graph.are_offsets_equal(left, right)
-                    || pointer_offsets_proven_equal_for_memory_resolution(left, right, self)
-                {
-                    Some(true)
-                } else {
-                    match (left.as_ref().as_const(), right.as_ref().as_const()) {
-                        (Some(left), Some(right)) => Some(left == right),
-                        _ => None,
-                    }
                 }
             }
             OldConditionTerm::Compare {
@@ -985,6 +1001,12 @@ impl SelectedFacts<'_> {
             && relation != CompareRelation::Equal
         {
             return self.decide_selected_machine_order(field, format, relation, operands, false);
+        }
+        if field.pointer_equality().is_some() {
+            return self
+                .known_stored_condition_value(field)
+                .or_else(|| self.decide_selected_order_prefix(view))
+                .or_else(|| self.decide_selected_fact_or_order(view, false));
         }
         self.decide_selected_condition_without_propositions(field.old_form())
     }

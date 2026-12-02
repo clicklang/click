@@ -883,8 +883,7 @@ fn call_passes_witness_child(
             let actual = actual.address();
             if expected != actual
                 && assumptions.decide_boolean_operand(
-                    OldConditionTerm::address_equal(actual.clone(), expected.clone())
-                        .producer_view(),
+                    StoredConditionTerm::address_equal(&actual, &expected).producer_view(),
                 ) != Some(true)
             {
                 continue 'children;

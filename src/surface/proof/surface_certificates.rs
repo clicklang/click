@@ -4208,18 +4208,17 @@ pub(super) fn plan_pointer_advanced_load_equality(
     );
 
     for (pointer_kernel, pointer_surface) in premise_pairs {
-        let Some((OldConditionTerm::AddressEqual(fact_left, fact_right), true)) =
-            pointer_kernel.old_condition()
+        let Proposition::ConditionIs(condition, true) = pointer_kernel else {
+            continue;
+        };
+        let Some([fact_left, fact_right]) = condition.operand_view().written_address_operands()
         else {
             continue;
         };
-        let (pointer_surface, fact_array_pointer) = if fact_left.as_ref() == &left_pointer {
-            (pointer_surface.clone(), fact_right.as_ref())
-        } else if fact_right.as_ref() == &left_pointer {
-            (
-                reverse_surface_equality(pointer_surface)?,
-                fact_left.as_ref(),
-            )
+        let (pointer_surface, fact_array_pointer) = if fact_left == &left_pointer {
+            (pointer_surface.clone(), fact_right)
+        } else if fact_right == &left_pointer {
+            (reverse_surface_equality(pointer_surface)?, fact_left)
         } else {
             continue;
         };

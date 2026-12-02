@@ -499,6 +499,11 @@ impl<'a> BooleanOperandView<'a> {
         Some([a.shared().clone(), b.shared().clone()])
     }
 
+    pub(crate) fn written_pointer_values(self) -> Option<[Pointer; 2]> {
+        let [left, right] = self.pointer_values()?;
+        Some([left.export().ok()?, right.export().ok()?])
+    }
+
     pub(crate) fn pointer_addresses(self) -> Option<[SharedAddress; 2]> {
         if let Self::Shared(root) = self
             && let KernelTermNode::AddressEqual { arguments, .. } = root.node()
@@ -509,6 +514,38 @@ impl<'a> BooleanOperandView<'a> {
             return None;
         };
         Some([a.shared().clone(), b.shared().clone()])
+    }
+
+    pub(crate) fn written_address_operands(self) -> Option<[&'a Address; 2]> {
+        match self {
+            Self::Shared(root) => {
+                let KernelTermNode::AddressEqual {
+                    arguments: [a, b], ..
+                } = root.node()
+                else {
+                    return None;
+                };
+                Some([a.written().ok()?, b.written().ok()?])
+            }
+            Self::Native(OldConditionTerm::AddressEqual(a, b)) => Some([a, b]),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn written_offset_operands(self) -> Option<[&'a AddressOffset; 2]> {
+        match self {
+            Self::Shared(root) => {
+                let KernelTermNode::AddressOffsetEqual { arguments: [a, b] } = root.node() else {
+                    return None;
+                };
+                Some([
+                    AddressOffset::try_from_ref(a).ok()?,
+                    AddressOffset::try_from_ref(b).ok()?,
+                ])
+            }
+            Self::Native(OldConditionTerm::AddressOffsetEqual(a, b)) => Some([a, b]),
+            _ => None,
+        }
     }
 
     pub(crate) fn pointer_offsets(self) -> Option<[SharedAddressOffset; 2]> {

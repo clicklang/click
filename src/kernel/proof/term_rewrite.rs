@@ -2288,7 +2288,7 @@ fn bounded_uint64_indices(
                 _ => return None,
             };
             (limit <= i32::MAX as u64).then(|| {
-                if let OldMachineTerm::Variable(variable) = lower {
+                if let Some(variable) = lower.written_variable() {
                     BoundedIndexKey::Variable(*variable)
                 } else {
                     BoundedIndexKey::Term(SharedMachineIntegerTerm::index(
@@ -2700,10 +2700,10 @@ impl<'a> TermRewrite<'a> {
                     ),
                     (value, dependencies),
                 );
-            } else if let OldMachineTerm::Variable(variable) = source {
+            } else if let Some(variable) = source.written_variable() {
                 // Registered names use the exact read table, including its
                 // lexical address dependencies, just like structural reads.
-                named.insert(variable, TypedProgramValueReplacement::Bitvector(value));
+                named.insert(*variable, TypedProgramValueReplacement::Bitvector(value));
             }
         }
         if named.is_empty() && reads.is_empty() && algebraic_reads.is_empty() {
@@ -6636,12 +6636,12 @@ impl<'a> TermRewrite<'a> {
             return self.cited_machine_comparison_value(format, relation, operands);
         }
         self.conditions
-            .and_then(|conditions| {
-                conditions
-                    .get(condition)
-                    .or_else(|| conditions.get(&condition.flipped()))
-                    .copied()
-            })
+            .and_then(
+                |facts| match WrittenPointerEquality::from_condition(condition) {
+                    Some(pair) => pair.cited_value(facts),
+                    None => facts.get(condition).copied(),
+                },
+            )
             .or_else(|| {
                 let graph = self.cited_conditions?;
                 [true, false]
@@ -6765,10 +6765,15 @@ impl<'a> TermRewrite<'a> {
             .copied()
             .or_else(|| {
                 let facts = self.conditions.filter(|facts| !facts.is_empty())?;
+                if let Some(value) =
+                    field.with_written_pointer_equality(|pair| pair.cited_value(facts))
+                {
+                    return value;
+                }
                 let written = field.try_old_form()?;
                 facts
                     .get(written)
-                    .or_else(|| facts.get(&written.flipped()))
+                    .or_else(|| facts.get(&written.flipped_machine_comparison()))
                     .copied()
             })
             .or_else(|| {
@@ -7044,30 +7049,22 @@ impl<'a> TermRewrite<'a> {
         if let Some((format, relation, operands)) = v.written_comparison_operands() {
             return self.rewrite_machine_comparison(format, relation, operands);
         }
-        let result = match v {
-            OldConditionTerm::PointerEqual(a, b) => {
-                let [left, right] = self.rewrite_pointer_operands((**a).clone(), (**b).clone());
-                if renaming() {
-                    return if self.checked_work_exhausted() {
-                        StoredConditionTerm::constant(false)
-                    } else {
-                        WrittenPointerEquality::Pointer([&left, &right]).stored()
-                    };
-                }
-                return self.finish_condition(OldConditionTerm::pointer_equal(left, right));
-            }
+        match v {
+            OldConditionTerm::PointerEqual(a, b) => self.rewrite_written_pointer_comparison(a, b),
             OldConditionTerm::AddressEqual(a, b) => {
-                OldConditionTerm::AddressEqual(Box::new(self.pointer(a)), Box::new(self.pointer(b)))
+                let pair =
+                    WrittenPointerEquality::Address([&self.pointer(a), &self.pointer(b)]).stored();
+                self.finish_condition(pair)
             }
-            OldConditionTerm::AddressOffsetEqual(a, b) => OldConditionTerm::AddressOffsetEqual(
-                Box::new(self.offset(a)),
-                Box::new(self.offset(b)),
-            ),
+            OldConditionTerm::AddressOffsetEqual(a, b) => {
+                let pair =
+                    StoredConditionTerm::written_offset_equal(&self.offset(a), &self.offset(b));
+                self.finish_condition(pair)
+            }
             OldConditionTerm::Compare { .. } => {
                 unreachable!("machine comparisons are rewritten above")
             }
-        };
-        self.finish_condition(StoredConditionTerm::from_native_input(result))
+        }
     }
 
     fn rewrite_machine_comparison(
@@ -7123,6 +7120,34 @@ impl<'a> TermRewrite<'a> {
         ))
     }
 
+    pub(in crate::kernel) fn substitute_written_pointer_comparison(
+        &mut self,
+        a: &Pointer,
+        b: &Pointer,
+    ) -> StoredConditionTerm {
+        let source = WrittenPointerEquality::Pointer([a, b]).stored();
+        if !self.begin_stored_condition_visit(&source) {
+            return StoredConditionTerm::constant(false);
+        }
+        self.rewrite_written_pointer_comparison(a, b)
+    }
+
+    fn rewrite_written_pointer_comparison(
+        &mut self,
+        a: &Pointer,
+        b: &Pointer,
+    ) -> StoredConditionTerm {
+        let [left, right] = self.rewrite_pointer_operands(a.clone(), b.clone());
+        if renaming() {
+            return if self.checked_work_exhausted() {
+                StoredConditionTerm::constant(false)
+            } else {
+                WrittenPointerEquality::Pointer([&left, &right]).stored()
+            };
+        }
+        self.finish_condition(StoredConditionTerm::reduced_pointer_equal(&left, &right))
+    }
+
     fn reduced_pointer_comparison(&mut self, left: Pointer, right: Pointer) -> KernelTerm {
         match left.equality_kind(&right) {
             PointerEqualityKind::IntegerAddress => {
@@ -7138,11 +7163,9 @@ impl<'a> TermRewrite<'a> {
                 right.address().shared().clone(),
             ]),
             PointerEqualityKind::Complete => {
-                if self.pointer_association_proven(left.equality_offset_sides(&right))
-                    || self.equality_graph.is_some_and(|graph| {
-                        self.graph_proves_pointer_equality(graph, &left, &right)
-                    })
-                {
+                if self.written_pointer_equality_proven(WrittenPointerEquality::Pointer([
+                    &left, &right,
+                ])) {
                     KernelTerm::boolean_literal(true)
                 } else {
                     KernelTerm::pointer_equal_raw([left.into_shared(), right.into_shared()])
@@ -7159,20 +7182,13 @@ impl<'a> TermRewrite<'a> {
                 let [a, b] = arguments
                     .each_ref()
                     .map(|address| address.written().expect("rewritten address"));
-                self.pointer_association_proven(
-                    (a.base == b.base).then_some((&a.offset, &b.offset)),
-                ) || self
-                    .equality_graph
-                    .is_some_and(|graph| graph.are_equal(a, b))
+                self.written_pointer_equality_proven(WrittenPointerEquality::Address([a, b]))
             }
             KernelTermNode::AddressOffsetEqual { arguments } => {
                 let [a, b] = arguments
                     .each_ref()
                     .map(|offset| AddressOffset::try_from_ref(offset).expect("rewritten offset"));
-                self.pointer_association_proven(Some((a, b)))
-                    || self
-                        .equality_graph
-                        .is_some_and(|graph| graph.are_offsets_equal(a, b))
+                self.written_pointer_equality_proven(WrittenPointerEquality::Offset([a, b]))
             }
             KernelTermNode::BoolCompare {
                 format: MachineIntegerType::Int64,
@@ -7202,6 +7218,30 @@ impl<'a> TermRewrite<'a> {
             StoredConditionTerm::from_root(root).expect("pointer equality"),
             truth,
         )
+    }
+
+    fn written_pointer_equality_proven(&mut self, pair: WrittenPointerEquality<'_>) -> bool {
+        match pair {
+            WrittenPointerEquality::Address([a, b]) => {
+                self.pointer_association_proven(
+                    (a.base == b.base).then_some((&a.offset, &b.offset)),
+                ) || self
+                    .equality_graph
+                    .is_some_and(|graph| graph.are_equal(a, b))
+            }
+            WrittenPointerEquality::Offset([a, b]) => {
+                self.pointer_association_proven(Some((a, b)))
+                    || self
+                        .equality_graph
+                        .is_some_and(|graph| graph.are_offsets_equal(a, b))
+            }
+            WrittenPointerEquality::Pointer([a, b]) => {
+                self.pointer_association_proven(a.equality_offset_sides(b))
+                    || self
+                        .equality_graph
+                        .is_some_and(|graph| self.graph_proves_pointer_equality(graph, a, b))
+            }
+        }
     }
 
     fn graph_proves_pointer_equality(
@@ -7398,32 +7438,21 @@ impl<'a> TermRewrite<'a> {
                 field
             };
         }
-        let Some(result) = field.try_old_form() else {
+        if let Some(proved) =
+            field.with_written_pointer_equality(|pair| self.written_pointer_equality_proven(pair))
+        {
             return if self.checked_work_exhausted() {
                 StoredConditionTerm::constant(false)
+            } else if proved {
+                StoredConditionTerm::constant(true)
             } else {
                 field
             };
-        };
-        if self.pointer_association_proven(result.pointer_offset_sides()) {
-            return StoredConditionTerm::constant(true);
         }
-        if self.proves_arithmetic_guards(field.producer_view()) {
-            return StoredConditionTerm::constant(true);
-        }
-        if self.checked_work_exhausted() {
-            StoredConditionTerm::constant(false)
-        } else if self.equality_graph.is_some_and(|graph| match result {
-            OldConditionTerm::PointerEqual(left, right) => {
-                self.graph_proves_pointer_equality(graph, left, right)
-            }
-            OldConditionTerm::AddressEqual(left, right) => graph.are_equal(left, right),
-            OldConditionTerm::AddressOffsetEqual(left, right) => {
-                graph.are_offsets_equal(left, right)
-            }
-            _ => false,
-        }) {
+        if self.proves_arithmetic_guards(view) {
             StoredConditionTerm::constant(true)
+        } else if self.checked_work_exhausted() {
+            StoredConditionTerm::constant(false)
         } else {
             field
         }
@@ -7825,12 +7854,12 @@ impl<'a> TermRewrite<'a> {
         if self.checked_work_exhausted() {
             return OldMachineTerm::constant(0);
         }
-        if let OldMachineTerm::Variable(variable) = v
+        if let Some(variable) = v.written_variable()
             && let Some(mapped) = self.scope.program_values.get(variable)
         {
             return OldMachineTerm::Variable(*mapped);
         }
-        if let OldMachineTerm::Variable(variable) = v
+        if let Some(variable) = v.written_variable()
             && let Some(replacements) = &self.typed_variables
             && let Some(TypedProgramValueReplacement::Bitvector(replacement)) =
                 replacements.program_values.get(variable)
@@ -7842,7 +7871,7 @@ impl<'a> TermRewrite<'a> {
         // (`design/rust-slice-values.md`, step 2b-iii-b): a renamed binder's
         // count is the new binder's count, and a binder replaced by a slice
         // value has that value's count. One lookup of the counted slice.
-        if let OldMachineTerm::Variable(variable) = v
+        if let Some(variable) = v.written_variable()
             && let Some(slice) = variable.counted_slice()
         {
             if let Some(mapped) = self.scope.program_values.get(&slice) {
@@ -7886,7 +7915,7 @@ impl<'a> TermRewrite<'a> {
             };
         }
         if self.resolve_registered_loads
-            && let OldMachineTerm::Variable(variable) = v
+            && let Some(variable) = v.written_variable()
             && crate::kernel::is_load_variable(variable)
         {
             // Keep the load's state exact and rewrite only its selected

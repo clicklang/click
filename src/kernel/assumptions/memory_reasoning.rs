@@ -3163,7 +3163,7 @@ impl PureFactContext {
 
         let offsets_equal = |left: &AddressOffset, right: &AddressOffset| {
             self.decide_boolean_operand(
-                OldConditionTerm::address_offset_equal(left.clone(), right.clone()).producer_view(),
+                StoredConditionTerm::address_offset_equal(&left, &right).producer_view(),
             ) == Some(true)
         };
         if let OffsetView::Add(left, right) = pointer.offset.view() {
@@ -5803,14 +5803,12 @@ impl PureFactContext {
         // attempt costs two decisions.
         if let OffsetView::Add(left, right) = range.base.offset.view() {
             let forward_offset = if self.decide_boolean_operand(
-                OldConditionTerm::address_offset_equal(pointer.offset.clone(), left.clone())
-                    .producer_view(),
+                StoredConditionTerm::address_offset_equal(&pointer.offset, &left).producer_view(),
             ) == Some(true)
             {
                 shared_element_index_from_offset(right, range.element_width())
             } else if self.decide_boolean_operand(
-                OldConditionTerm::address_offset_equal(pointer.offset.clone(), right.clone())
-                    .producer_view(),
+                StoredConditionTerm::address_offset_equal(&pointer.offset, &right).producer_view(),
             ) == Some(true)
             {
                 shared_element_index_from_offset(left, range.element_width())
