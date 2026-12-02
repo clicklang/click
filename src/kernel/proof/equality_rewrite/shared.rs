@@ -36,13 +36,13 @@ fn constant(format: T, bits: u64) -> KernelTerm {
     KernelTerm::machine_word(format, u128::from(bits))
 }
 fn word(term: &KernelTerm) -> Option<u32> {
-    literal(term)?.constant32()
+    MachineOperandView::Shared(term).written_word32()
 }
 fn wide(term: &KernelTerm, format: T) -> Option<u64> {
-    let value = literal(term)?;
+    let value = term.machine_literal()?;
     match format {
-        T::Int64 => value.int64_as_const().map(|v| v as u64),
-        T::UInt64 => value.uint64_as_const(),
+        T::Int64 => value.signed64().map(|v| v as u64),
+        T::UInt64 => value.unsigned64(),
         _ => None,
     }
 }
@@ -57,11 +57,23 @@ fn binary_parts(term: &KernelTerm, format: T, op: O) -> Option<[&KernelTerm; 2]>
     }
 }
 fn restyle(format: T, term: KernelTerm) -> KernelTerm {
-    if let Some(value) = literal(&term) {
-        imported(format, &value.constant_in32(format))
-    } else {
-        term.with_machine_observation_type(format)
+    if let Some(bits) = word(&term) {
+        let written = if format == T::UInt32 {
+            T::UInt32
+        } else {
+            T::Int32
+        };
+        return KernelTerm::machine_word(written, bits.into())
+            .with_machine_observation_type(format);
     }
+    term.with_machine_observation_type(format)
+}
+
+fn restyle_binary_right(format: T, op: O, right: KernelTerm) -> KernelTerm {
+    if op.is_shift() && word(&right).is_none() {
+        return right;
+    }
+    restyle(format, right)
 }
 
 thread_local! {
@@ -102,7 +114,7 @@ fn binary_uncached(format: T, op: O, mut left: KernelTerm, mut right: KernelTerm
             };
         }
         left = restyle(format, left);
-        right = restyle(format, right);
+        right = restyle_binary_right(format, op, right);
         let (a, b) = (word(&left), word(&right));
         match op {
             O::Multiply => match (a, b) {
@@ -128,18 +140,27 @@ fn binary_uncached(format: T, op: O, mut left: KernelTerm, mut right: KernelTerm
                 _ => {}
             },
             O::Divide | O::Remainder | O::ShiftRight => {
-                if let (Some(a), Some(b)) = (literal(&left), literal(&right)) {
-                    return imported(format, &OldMachineTerm::machine_binary(format, op, a, b));
+                if let (Some(a), Some(b)) = (left.machine_literal(), right.machine_literal()) {
+                    return KernelTerm::checked_word32_literal_binary(
+                        format,
+                        op,
+                        (&left, &a),
+                        (&right, &b),
+                    );
                 }
             }
             _ => {} // Every other 32-bit binary rewrite is a raw node.
         }
         return raw(left, right);
     }
-    // Two literal leaves use the existing width-specific constructor. No
-    // symbolic operand is exported to evaluate this fixed-size operation.
-    if let (Some(a), Some(b)) = (literal(&left), literal(&right)) {
-        return imported(format, &OldMachineTerm::machine_binary(format, op, a, b));
+    if let (Some(a), Some(b)) = (left.machine_literal(), right.machine_literal()) {
+        if matches!(format, T::Int64 | T::UInt64) {
+            return KernelTerm::checked_wide_literal_binary(format, op, (&left, &a), (&right, &b));
+        }
+        return match a.logical_result(format, op, &b) {
+            Some(bits) => KernelTerm::machine_word(format, bits),
+            None => raw(left, right),
+        };
     }
     let (a, b) = (wide(&left, format), wide(&right, format));
     if matches!(format, T::Int64 | T::UInt64) && op == O::Multiply {
@@ -235,13 +256,20 @@ fn binary_uncached(format: T, op: O, mut left: KernelTerm, mut right: KernelTerm
 
 pub(super) fn unary(format: T, op: MachineUnaryOp, operand: KernelTerm) -> KernelTerm {
     if matches!(format, T::Int32 | T::UInt32) {
-        let operand = literal(&operand)
-            .map(|v| imported(format, &v.constant_word32()))
-            .unwrap_or(operand);
+        let operand = match MachineOperandView::Shared(&operand).written_literal_bits() {
+            Some((T::UInt32, bits)) => {
+                KernelTerm::int32_literal(bits as u32).with_machine_observation_type(format)
+            }
+            Some(_) => operand.with_machine_observation_type(format),
+            None => operand,
+        };
         return KernelTerm::machine_unary_shared(format, op, operand);
     }
-    if let Some(value) = literal(&operand) {
-        return imported(format, &OldMachineTerm::machine_unary(format, op, value));
+    if let Some(bits) = operand
+        .machine_literal()
+        .and_then(|v| v.complement_at(format))
+    {
+        return KernelTerm::machine_word(format, bits);
     }
     KernelTerm::machine_unary_shared(format, op, operand)
 }
@@ -297,14 +325,16 @@ fn transport_binary(format: T, op: O, left: KernelTerm, right: KernelTerm) -> Ke
         return KernelTerm::machine_binary_shared(
             format,
             op,
-            [restyle(format, left), restyle(format, right)],
+            [
+                restyle(format, left),
+                restyle_binary_right(format, op, right),
+            ],
         );
     }
-    // Explicit native leaves are already bounded by the selected input. This
-    // also preserves constant readings of opaque addresses without exporting
-    // shared parents.
-    if let (Some(a), Some(b)) = (leaf(&left), leaf(&right)) {
-        return retained(format, &OldMachineTerm::machine_binary(format, op, a, b));
+    if matches!(format, T::Int64 | T::UInt64)
+        && let (Some(a), Some(b)) = (left.machine_literal(), right.machine_literal())
+    {
+        return KernelTerm::checked_wide_literal_binary(format, op, (&left, &a), (&right, &b));
     }
     if format == T::Int64
         && op == O::Subtract
@@ -322,18 +352,15 @@ fn transport_binary(format: T, op: O, left: KernelTerm, right: KernelTerm) -> Ke
     let (a, b) = (number(&left), number(&right));
     if matches!(format, T::Int64 | T::UInt64)
         && matches!(op, O::ShiftLeft | O::ShiftRight)
-        && let (Some(a), Some(count)) = (a, literal(&right))
+        && let (Some(a), Some(count)) = (a, right.machine_literal())
     {
-        let result = OldMachineTerm::machine_binary(
+        let value = crate::kernel::KernelMachineLiteral::from_term_bits(format, u128::from(a));
+        return KernelTerm::checked_wide_literal_binary(
             format,
             op,
-            literal(&constant(format, a)).unwrap(),
-            count,
+            (&left, &value),
+            (&right, &count),
         );
-        if result.written_literal_bits().is_some() {
-            return retained(format, &result);
-        }
-        return KernelTerm::machine_binary_shared(format, op, [left, right]);
     }
     if op == O::Multiply {
         match (a, b) {
@@ -342,16 +369,6 @@ fn transport_binary(format: T, op: O, left: KernelTerm, right: KernelTerm) -> Ke
             (Some(0), _) | (_, Some(0)) => return constant(format, 0),
             _ => {}
         }
-    }
-    if matches!(format, T::Int64 | T::UInt64)
-        && let (Some(a), Some(b)) = (a, b)
-        && !matches!(op, O::ShiftLeft | O::ShiftRight)
-    {
-        // Shift constructors require an actual literal count. Other wide
-        // operators read cached constants, including opaque native leaves.
-        let a = literal(&constant(format, a)).unwrap();
-        let b = literal(&constant(format, b)).unwrap();
-        return retained(format, &OldMachineTerm::machine_binary(format, op, a, b));
     }
     if format == T::UInt64 {
         match op {
@@ -411,6 +428,25 @@ fn transport_binary(format: T, op: O, left: KernelTerm, right: KernelTerm) -> Ke
             _ => {}
         }
     }
+    if format == T::UInt64 && matches!(op, O::Add | O::Subtract) {
+        if wide(&right, format) == Some(0) {
+            return left;
+        }
+        if op == O::Add && wide(&left, format) == Some(0) {
+            return right;
+        }
+    }
+    if matches!(format, T::Int64 | T::UInt64)
+        && let (Some(a), Some(b)) = (a, b)
+        && !matches!(op, O::ShiftLeft | O::ShiftRight)
+    {
+        // Shift constructors require an actual literal count. Other wide
+        // operators read cached constants, including opaque native leaves.
+        let x = constant(format, a);
+        let y = constant(format, b);
+        let (a, b) = (x.machine_literal().unwrap(), y.machine_literal().unwrap());
+        return KernelTerm::checked_wide_literal_binary(format, op, (&x, &a), (&y, &b));
+    }
     binary(format, op, left, right)
 }
 
@@ -447,15 +483,15 @@ pub(in crate::kernel) fn transport_node(
                 format, operator, ..
             } => {
                 let operand = children.first()?;
-                if !matches!(format, T::Int32 | T::UInt32)
-                    && let Some(native) = leaf(operand)
-                {
-                    retained(
-                        *format,
-                        &OldMachineTerm::machine_unary(*format, *operator, native),
-                    )
-                } else {
-                    unary(*format, *operator, operand.clone())
+                let view = MachineOperandView::Shared(operand);
+                let wide = match format {
+                    T::Int64 => view.int64_constant().map(|v| v as u64),
+                    T::UInt64 => view.uint64_constant(),
+                    _ => None,
+                };
+                match wide {
+                    Some(bits) => constant(*format, !bits),
+                    None => unary(*format, *operator, operand.clone()),
                 }
             }
             KernelTermNode::MachineCast {
@@ -1322,6 +1358,69 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn word32_rewrites_keep_the_original_mixed_width_shift_count() {
+        let _session = VerificationSession::enter();
+        for format in [T::Int32, T::UInt32] {
+            let value = KernelTerm::machine_word(format, 7);
+            for count_format in [T::Int8, T::UInt64, T::UInt128] {
+                let count = KernelTerm::variable(
+                    KernelType::Program(count_format.program_type()),
+                    Variable(995891),
+                );
+                for op in [O::ShiftLeft, O::ShiftRight] {
+                    for result in [
+                        binary(format, op, value.clone(), count.clone()),
+                        transport_binary(format, op, value.clone(), count.clone()),
+                    ] {
+                        let KernelTermNode::MachineBinary { arguments, .. } = result.node() else {
+                            panic!("shift by a symbolic count");
+                        };
+                        assert_eq!(arguments[1], count);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn exact_and_framed_wide_rewrites_keep_independent_literal_count_types() {
+        let _session = VerificationSession::enter();
+        for format in [T::Int64, T::UInt64] {
+            for (left_bits, count_format, count_bits) in [
+                (1, T::UInt32, 63),
+                (u128::from(i64::MAX as u64), T::Int32, 1),
+                (u128::from(i64::MIN as u64), T::UInt32, 2),
+                (7, T::UInt16, 9),
+                (7, T::UInt128, 1 << 90),
+                (7, T::Int32, u128::from(u32::MAX)),
+            ] {
+                let left = KernelTerm::machine_word(format, left_bits);
+                let right = KernelTerm::machine_word(count_format, count_bits);
+                for op in [O::ShiftLeft, O::ShiftRight] {
+                    let expected = OldMachineTerm::machine_binary(
+                        format,
+                        op,
+                        left.machine_literal().unwrap().old_term(),
+                        right.machine_literal().unwrap().old_term(),
+                    );
+                    let exports = KernelTermExport::machine_export_count();
+                    let results = [
+                        binary(format, op, left.clone(), right.clone()),
+                        transport_binary(format, op, left.clone(), right.clone()),
+                    ];
+                    assert_eq!(KernelTermExport::machine_export_count(), exports);
+                    for result in results {
+                        assert_eq!(KernelTermExport::machine(&result).unwrap(), expected);
+                        if let KernelTermNode::MachineBinary { arguments, .. } = result.node() {
+                            assert_eq!(arguments[1].ty(), right.ty());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn exact_rewrite_shared_casts_unaries_and_literal_recovery_match_native() {
         let _session = VerificationSession::enter();

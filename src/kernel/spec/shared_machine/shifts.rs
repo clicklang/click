@@ -81,14 +81,13 @@ fn with_count_width(
         count_format = target;
     }
     let compare = |format, root: &KernelTerm, relation, n: u32| {
-        let bound =
-            crate::kernel::machine_integer::range::constant_word(format, &n.into()).unwrap();
+        let bound = KernelTerm::machine_word(format, n.into());
         crate::kernel::machine_integer::comparison::condition_for_operand_views(
             format,
             relation,
             [
                 MachineOperandView::Shared(root),
-                MachineOperandView::Old(&bound),
+                MachineOperandView::Shared(&bound),
             ],
         )
     };

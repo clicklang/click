@@ -93,6 +93,52 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
         }
         _ => {}
     }
+    if let ProgramExpression::Cast {
+        expression: operation,
+        target_type,
+        integer_mode: IntegerCastMode::NarrowArithmetic,
+        ..
+    } = expression
+        && let ProgramExpression::BitwiseNot(operand) = operation.as_ref()
+    {
+        budget.consume_expression_step()?;
+        let format = MachineIntegerType::from_program_type(*target_type);
+        let mut paths = evaluate_expression_value_paths(state, operand, assumptions, budget)?;
+        for path in &mut paths {
+            if let ExpressionOutcome::Value(value) = &path.outcome {
+                path.outcome = match format
+                    .and_then(|format| crate::kernel::spec::execution_narrow_not(format, value))
+                {
+                    Some(root) => ExpressionOutcome::Value(root.into()),
+                    None => ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
+                };
+            }
+        }
+        budget.check_path_width(paths.len())?;
+        return Ok(paths);
+    }
+    if let ProgramExpression::BitwiseNot(operand) = expression {
+        budget.consume_expression_step()?;
+        let mut paths = Vec::new();
+        for mut path in evaluate_expression_value_paths(state, operand, assumptions, budget)? {
+            if let ExpressionOutcome::Value(value) = &path.outcome {
+                if let Some(root) = crate::kernel::spec::bitwise_not(value, None) {
+                    path.outcome = ExpressionOutcome::Value(root.into());
+                } else {
+                    let native = value.clone().into_native();
+                    paths.extend(
+                        apply_program_bitwise_not(native, path.facts, path.obligations)
+                            .into_iter()
+                            .map(ExecutionValuePath::from),
+                    );
+                    continue;
+                }
+            }
+            paths.push(path);
+        }
+        budget.check_path_width(paths.len())?;
+        return Ok(paths);
+    }
     if let ProgramExpression::StringLiteral(identity) = expression {
         budget.consume_expression_step()?;
         budget.check_path_width(1)?;
@@ -254,6 +300,7 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
                     ProgramExpression::BitwiseAnd(a, b) => (Op::BitwiseAnd, a, b),
                     ProgramExpression::BitwiseOr(a, b) => (Op::BitwiseOr, a, b),
                     ProgramExpression::BitwiseXor(a, b) => (Op::BitwiseXor, a, b),
+                    ProgramExpression::ShiftLeft(a, b) => (Op::ShiftLeft, a, b),
                     _ => return None,
                 };
                 Some((Binary::Narrow(format, op), left, right))
@@ -493,6 +540,29 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
                 promoted_zero.as_ref().unwrap_or(&left_value),
                 &right_value,
             ) {
+                if op == Op::Subtract && value.program_type() == ProgramType::Int32 {
+                    let overflow = StoredConditionTerm::machine_overflows_views(
+                        MachineIntegerType::Int32,
+                        OverflowOperation::Subtract,
+                        [&left_value, &right_value]
+                            .map(|value| value.machine().expect("signed word").1),
+                    );
+                    paths.extend(super::operators::split_on_undefined_behavior(
+                        overflow,
+                        UndefinedBehavior::SignedOverflow,
+                        facts,
+                        obligations,
+                        assumptions,
+                        |facts, obligations| {
+                            vec![ExecutionValuePath {
+                                outcome: ExpressionOutcome::Value(value),
+                                facts,
+                                obligations,
+                            }]
+                        },
+                    ));
+                    continue;
+                }
                 if op == Op::BitwiseAnd
                     && let ExecutionValue::Shared(root) = &value
                     && let Some(equation) =
@@ -763,11 +833,12 @@ fn retained_binary(
         || !matches!(
             format,
             MachineIntegerType::UInt32 | MachineIntegerType::UInt64
-        ) && !(matches!(op, Op::BitwiseAnd | Op::BitwiseOr | Op::BitwiseXor)
-            && matches!(
-                format,
-                MachineIntegerType::Int32 | MachineIntegerType::Int64
-            ))
+        ) && !(format == MachineIntegerType::Int32 && op == Op::Subtract)
+            && !(matches!(op, Op::BitwiseAnd | Op::BitwiseOr | Op::BitwiseXor)
+                && matches!(
+                    format,
+                    MachineIntegerType::Int32 | MachineIntegerType::Int64
+                ))
     {
         return None;
     }
@@ -1416,6 +1487,35 @@ mod tests {
     }
 
     #[test]
+    fn program_bitwise_not_uses_the_typed_operand_and_preserves_c_promotions() {
+        use MachineIntegerType::*;
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in [Int8, UInt16, Int32, UInt32, Int64, UInt64] {
+            let value = format.value_from_term(OldMachineTerm::var(Variable(991109)));
+            let expression =
+                ProgramExpression::BitwiseNot(Box::new(ProgramExpression::value(value.clone())));
+            let expected = apply_program_bitwise_not(value, ExecutionFacts::new(), vec![]);
+            let exports = crate::kernel::KernelTermExport::machine_export_count();
+            let paths = evaluate(&expression);
+            let ExpressionOutcome::Value(result) = &paths[0].outcome else {
+                panic!("expected bitwise result")
+            };
+            assert!(result.shared().is_some());
+            assert_eq!(
+                crate::kernel::KernelTermExport::machine_export_count(),
+                exports
+            );
+            assert_eq!(
+                paths
+                    .into_iter()
+                    .map(ExecutionValuePath::into_native)
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+    }
+
+    #[test]
     fn retained_execution_bitwise_formats_match_native() {
         for format in [
             MachineIntegerType::Int32,
@@ -1516,6 +1616,47 @@ mod tests {
             .is_some()
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn signed_subtraction_preserves_the_value_and_overflow_paths() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for (left, right) in [
+            (OldMachineTerm::constant(5), OldMachineTerm::constant(3)),
+            (
+                OldMachineTerm::constant(i32::MIN as u32),
+                OldMachineTerm::constant(1),
+            ),
+            (
+                OldMachineTerm::var(Variable(991110)),
+                OldMachineTerm::constant(1),
+            ),
+        ] {
+            let expr = |word| Box::new(ProgramExpression::value(ProgramValue::Int32(word)));
+            let paths = evaluate(&ProgramExpression::Subtract(
+                expr(left.clone()),
+                expr(right.clone()),
+            ));
+            for path in &paths {
+                if let ExpressionOutcome::Value(value) = &path.outcome {
+                    assert!(value.shared().is_some());
+                }
+            }
+            let expected = super::super::operators::apply_program_int32_subtract(
+                left,
+                right,
+                ExecutionFacts::new(),
+                vec![],
+                &PureFactContext::new(),
+            );
+            assert_eq!(
+                paths
+                    .into_iter()
+                    .map(ExecutionValuePath::into_native)
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
     }
 
     #[test]
@@ -1642,6 +1783,113 @@ mod tests {
             pointee_volatile: false,
             pointee_constant: false,
             explicit_qualification: false,
+        }
+    }
+
+    #[test]
+    fn execution_narrow_complement_retains_its_operand_and_rejects_other_formats() {
+        use MachineIntegerType as T;
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in [T::Int8, T::UInt8, T::Int16, T::UInt16] {
+            let variable = crate::kernel::KernelTerm::variable(
+                crate::kernel::KernelType::Program(format.program_type()),
+                Variable(998325),
+            );
+            for value in [
+                crate::kernel::ExecutionValue::Shared(variable.clone()),
+                crate::kernel::ExecutionValue::Shared(KernelTerm::written_machine_literal(
+                    T::Int32,
+                    (1 << 96) + 3,
+                )),
+                ProgramValue::Int32(OldMachineTerm::constant(3)).into(),
+                ProgramValue::Int32(OldMachineTerm::uint32_constant(3)).into(),
+                ProgramValue::UInt64(OldMachineTerm::uint64_constant(3)).into(),
+            ] {
+                let expression = narrow_expression(
+                    ProgramExpression::BitwiseNot(Box::new(ProgramExpression::Value(value.into()))),
+                    format.program_type(),
+                );
+                let before = KernelTermExport::machine_export_count();
+                let actual = evaluate(&expression);
+                assert_eq!(KernelTermExport::machine_export_count(), before);
+                if let ExpressionOutcome::Value(value) = &actual[0].outcome {
+                    let root = value.shared().expect("retained complement");
+                    if let KernelTermNode::MachineUnary { operand, .. } = root.node() {
+                        assert_eq!(operand, &variable);
+                    }
+                }
+                let expected = super::super::expression::evaluate_native_expression_paths(
+                    &ExecutionState::new(),
+                    &expression,
+                    &PureFactContext::new(),
+                    &mut ExecutionBudget::new(),
+                )
+                .unwrap();
+                assert_eq!(
+                    actual
+                        .into_iter()
+                        .map(ExecutionValuePath::into_native)
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn annotated_narrow_left_shift_keeps_its_word_count_and_native_refusals() {
+        use MachineIntegerType as T;
+        let _session = crate::kernel::VerificationSession::enter();
+        let count = KernelTerm::variable(
+            crate::kernel::KernelType::Program(ProgramType::UInt32),
+            Variable(998326),
+        );
+        for format in [T::Int8, T::UInt8, T::Int16, T::UInt16] {
+            let narrow = format.value_from_term(OldMachineTerm::narrow_constant(format, 0x81));
+            for right in [
+                ExecutionValue::Shared(count.clone()),
+                ProgramValue::Int32(OldMachineTerm::constant(1)).into(),
+                ProgramValue::UInt32(OldMachineTerm::uint32_constant(format.format().bits()))
+                    .into(),
+                ProgramValue::UInt64(OldMachineTerm::uint64_constant(1)).into(),
+                narrow.clone().into(),
+            ] {
+                let variable_count = right.shared() == Some(&count);
+                let expression = narrow_expression(
+                    ProgramExpression::ShiftLeft(
+                        Box::new(ProgramExpression::value(narrow.clone())),
+                        Box::new(ProgramExpression::Value(right.into())),
+                    ),
+                    format.program_type(),
+                );
+                let before = KernelTermExport::machine_export_count();
+                let paths = evaluate(&expression);
+                assert_eq!(KernelTermExport::machine_export_count(), before);
+                if variable_count {
+                    let ExpressionOutcome::Value(ExecutionValue::Shared(root)) = &paths[0].outcome
+                    else {
+                        panic!("expected a retained narrow shift");
+                    };
+                    let KernelTermNode::MachineBinary { arguments, .. } = root.node() else {
+                        panic!("expected a symbolic shift");
+                    };
+                    assert_eq!(arguments[1], count);
+                }
+                let expected = super::super::expression::evaluate_native_expression_paths(
+                    &ExecutionState::new(),
+                    &expression,
+                    &PureFactContext::new(),
+                    &mut ExecutionBudget::new(),
+                )
+                .unwrap();
+                assert_eq!(
+                    paths
+                        .into_iter()
+                        .map(ExecutionValuePath::into_native)
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+            }
         }
     }
 

@@ -405,7 +405,7 @@ fn checked_uint64_remainder_const(left: u64, right: u64) -> Option<u64> {
 }
 
 impl MachineBinaryOp {
-    pub(super) fn is_shift(self) -> bool {
+    pub(in crate::kernel) fn is_shift(self) -> bool {
         matches!(self, Self::ShiftLeft | Self::ShiftRight)
     }
 
@@ -416,10 +416,7 @@ impl MachineBinaryOp {
             Self::Multiply => left.checked_mul(right),
             Self::Divide => checked_int64_divide_const(left, right),
             Self::Remainder => checked_int64_remainder_const(left, right),
-            Self::ShiftLeft if left < 0 => None,
-            Self::ShiftLeft => left
-                .checked_shl(u32::try_from(right).ok()?)
-                .filter(|value| *value >= 0),
+            Self::ShiftLeft => checked_int64_shift_left(left, u32::try_from(right).ok()?),
             Self::ShiftRight => left.checked_shr(u32::try_from(right).ok()?),
             Self::BitwiseAnd => Some(left & right),
             Self::BitwiseOr => Some(left | right),
@@ -440,6 +437,26 @@ impl MachineBinaryOp {
             Self::BitwiseOr => Some(left | right),
             Self::BitwiseXor => Some(left ^ right),
         }
+    }
+
+    /// Narrow ring operations reduce the result modulo the written width.
+    pub(in crate::kernel) fn evaluate_narrow(
+        self,
+        format: MachineIntegerType,
+        left: u128,
+        right: u128,
+    ) -> Option<u128> {
+        let bits = match self {
+            Self::Add => left.wrapping_add(right),
+            Self::Subtract => left.wrapping_sub(right),
+            Self::Multiply => left.wrapping_mul(right),
+            Self::BitwiseAnd => left & right,
+            Self::BitwiseOr => left | right,
+            Self::BitwiseXor => left ^ right,
+            Self::ShiftLeft if right < u128::from(format.format().bits()) => left << right,
+            _ => return None,
+        };
+        Some(bits & format.format().mask())
     }
 
     /// Evaluate two 32-bit word patterns. Signed left-shift overflow is a
@@ -474,7 +491,14 @@ fn checked_shift_count_const(count: u32) -> Option<u32> {
     (0..32).contains(&count).then_some(count as u32)
 }
 
-fn checked_signed_shift_left_const(left: u32, right: u32) -> Option<u32> {
+fn checked_int64_shift_left(left: i64, count: u32) -> Option<i64> {
+    if left < 0 || count >= i64::BITS {
+        return None;
+    }
+    i64::try_from(i128::from(left) << count).ok()
+}
+
+pub(super) fn checked_signed_shift_left_const(left: u32, right: u32) -> Option<u32> {
     let count = checked_shift_count_const(right)?;
     let left = left as i32;
     if left < 0 {
@@ -2344,29 +2368,21 @@ impl OldMachineTerm {
         left: Self,
         right: Self,
     ) -> Self {
-        use MachineBinaryOp as Op;
         crate::instrumentation::record_deterministic_work(1);
-        let width = format.format().bits();
-        let folded = match (left.narrow_constant_bits(format), op) {
-            (Some(bits), Op::ShiftLeft) => {
-                let count = right
-                    .narrow_constant_bits(format)
-                    .or_else(|| right.as_const().map(u128::from));
-                count
-                    .filter(|count| *count < u128::from(width))
-                    .map(|count| bits << count)
+        let count = || {
+            if op == MachineBinaryOp::ShiftLeft {
+                right.as_const().map(u128::from)
+            } else {
+                None
             }
-            (Some(a), op) => right.narrow_constant_bits(format).and_then(|b| match op {
-                Op::Add => Some(a.wrapping_add(b)),
-                Op::Subtract => Some(a.wrapping_sub(b)),
-                Op::Multiply => Some(a.wrapping_mul(b)),
-                Op::BitwiseAnd => Some(a & b),
-                Op::BitwiseOr => Some(a | b),
-                Op::BitwiseXor => Some(a ^ b),
-                _ => None,
-            }),
-            (None, _) => None,
         };
+        let folded = left.narrow_constant_bits(format).and_then(|a| {
+            op.evaluate_narrow(
+                format,
+                a,
+                right.narrow_constant_bits(format).or_else(count)?,
+            )
+        });
         match folded {
             Some(bits) => Self::narrow_constant(format, bits),
             None => Self::Binary {
@@ -2420,16 +2436,16 @@ impl OldMachineTerm {
 
     pub(crate) fn int64_shift_left(left: Self, right: Self) -> Self {
         match (int64_constant(&left), int64_shift_count_constant(&right)) {
-            (Some(left), Some(count)) if left >= 0 && count < 64 => left
-                .checked_shl(count)
-                .filter(|value| *value >= 0)
-                .map(Self::int64_constant)
-                .unwrap_or_else(|| Self::Binary {
-                    format: MachineIntegerType::Int64,
-                    op: MachineBinaryOp::ShiftLeft,
-                    left: Box::new(Self::int64_constant(left)),
-                    right: Box::new(right),
-                }),
+            (Some(left), Some(count)) if left >= 0 && count < 64 => {
+                checked_int64_shift_left(left, count)
+                    .map(Self::int64_constant)
+                    .unwrap_or_else(|| Self::Binary {
+                        format: MachineIntegerType::Int64,
+                        op: MachineBinaryOp::ShiftLeft,
+                        left: Box::new(Self::int64_constant(left)),
+                        right: Box::new(right),
+                    })
+            }
             _ => Self::Binary {
                 format: MachineIntegerType::Int64,
                 op: MachineBinaryOp::ShiftLeft,

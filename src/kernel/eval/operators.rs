@@ -63,14 +63,14 @@ fn thin_pointer_required_path(
 /// `behavior`. A decided condition keeps one side. An undecided one
 /// continues `defined` under the condition's negation, followed by the
 /// undefined path under the condition itself.
-fn split_on_undefined_behavior(
+pub(super) fn split_on_undefined_behavior<V>(
     undefined: impl Into<StoredConditionTerm>,
     behavior: UndefinedBehavior,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    defined: impl FnOnce(ExecutionFacts, Vec<ProofObligation>) -> Vec<ExpressionPath>,
-) -> Vec<ExpressionPath> {
+    defined: impl FnOnce(ExecutionFacts, Vec<ProofObligation>) -> Vec<ExpressionPath<V>>,
+) -> Vec<ExpressionPath<V>> {
     let undefined = undefined.into();
     let decision = decide_stored_with_facts(assumptions, &facts, &undefined);
     match decision {

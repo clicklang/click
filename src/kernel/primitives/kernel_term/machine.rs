@@ -138,6 +138,131 @@ impl KernelTerm {
         )
     }
 
+    /// Evaluate two written literals at a 32-bit operator. Mixed-width
+    /// identities select an original operand; a refused shift keeps its
+    /// count. Only words of the operator's width adopt its signedness.
+    pub(in crate::kernel) fn checked_word32_literal_binary(
+        format: MachineIntegerType,
+        op: MachineBinaryOp,
+        (left, a): (&Self, &KernelMachineLiteral),
+        (right, b): (&Self, &KernelMachineLiteral),
+    ) -> Self {
+        use MachineBinaryOp as Op;
+        debug_assert!(matches!(
+            format,
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32
+        ));
+        if let Some(bits) = a.logical_result(format, op, b) {
+            return Self::machine_word(format, bits);
+        }
+        let (x, y) = (a.word32(), b.word32());
+        let word = |root: &Self, bits: Option<u32>| match bits {
+            Some(bits) => Self::machine_word(format, bits.into()),
+            None => root.clone(),
+        };
+        let mut left = word(left, x);
+        let mut right = word(right, y);
+        let same = a.written_bits() == b.written_bits();
+        let zero = || Self::machine_word(format, 0);
+        match op {
+            Op::Multiply | Op::BitwiseAnd if x == Some(0) || y == Some(0) => return zero(),
+            Op::BitwiseOr if x == Some(u32::MAX) || y == Some(u32::MAX) => {
+                return Self::machine_word(format, u32::MAX.into());
+            }
+            Op::Subtract | Op::BitwiseXor if same => return zero(),
+            Op::BitwiseOr | Op::BitwiseAnd if same => {
+                return left.with_machine_observation_type(format);
+            }
+            Op::Multiply | Op::Divide if y == Some(1) => {
+                return left.with_machine_observation_type(format);
+            }
+            Op::Multiply if x == Some(1) => return right.with_machine_observation_type(format),
+            Op::BitwiseAnd if y == Some(u32::MAX) => {
+                return left.with_machine_observation_type(format);
+            }
+            Op::BitwiseAnd if x == Some(u32::MAX) => {
+                return right.with_machine_observation_type(format);
+            }
+            Op::Add | Op::Subtract | Op::BitwiseOr | Op::BitwiseXor | Op::ShiftRight
+                if y == Some(0) =>
+            {
+                return left.with_machine_observation_type(format);
+            }
+            Op::ShiftLeft if y == Some(0) && format == MachineIntegerType::UInt32 => {
+                return left.with_machine_observation_type(format);
+            }
+            Op::Add | Op::BitwiseOr | Op::BitwiseXor if x == Some(0) => {
+                return right.with_machine_observation_type(format);
+            }
+            Op::BitwiseXor => {
+                if crate::kernel::machine_operand_syntax_cmp(
+                    MachineOperandView::Shared(&left),
+                    MachineOperandView::Shared(&right),
+                )
+                .is_gt()
+                {
+                    std::mem::swap(&mut left, &mut right);
+                }
+            }
+            _ => {}
+        }
+        Self::machine_binary_shared(format, op, [left, right])
+    }
+
+    /// The checking constructor for a 64-bit operation with two written
+    /// literals. An identity preserves the selected spelling. A refused signed
+    /// operation keeps the signed operands it read and a shift keeps its count.
+    pub(in crate::kernel) fn checked_wide_literal_binary(
+        format: MachineIntegerType,
+        op: MachineBinaryOp,
+        (left, a): (&Self, &KernelMachineLiteral),
+        (right, b): (&Self, &KernelMachineLiteral),
+    ) -> Self {
+        use MachineBinaryOp as Op;
+        let signed = format == MachineIntegerType::Int64;
+        let read = |literal: &KernelMachineLiteral| {
+            if signed {
+                literal.signed64().map(|value| value as u64)
+            } else {
+                literal.unsigned64()
+            }
+        };
+        let (x, y) = (read(a), read(b));
+        let word = |bits: u64| Self::machine_word(format, u128::from(bits));
+        match op {
+            Op::Multiply if y == Some(1) => return left.with_machine_observation_type(format),
+            Op::Multiply if x == Some(1) => return right.with_machine_observation_type(format),
+            Op::Multiply if x == Some(0) || y == Some(0) => return word(0),
+            Op::Subtract if signed && a.written_bits() == b.written_bits() => return word(0),
+            Op::Add | Op::Subtract | Op::BitwiseOr if !signed && y == Some(0) => {
+                return left.with_machine_observation_type(format);
+            }
+            Op::Add | Op::BitwiseOr if !signed && x == Some(0) => {
+                return right.with_machine_observation_type(format);
+            }
+            Op::BitwiseAnd if !signed && (x == Some(0) || y == Some(0)) => return word(0),
+            _ => {}
+        }
+        if let Some(bits) = a.logical_result(format, op, b) {
+            return Self::machine_word(format, bits);
+        }
+        let mut operands = [left.with_machine_observation_type(format), right.clone()];
+        if signed {
+            match (op, a.signed64(), b.signed64()) {
+                (Op::ShiftLeft, Some(x), _)
+                    if x >= 0 && b.shift_count().is_some_and(|n| n < 64) =>
+                {
+                    operands[0] = word(x as u64);
+                }
+                (op, Some(x), Some(y)) if !op.is_shift() => {
+                    operands = [word(x as u64), word(y as u64)];
+                }
+                _ => {}
+            }
+        }
+        Self::machine_binary_shared(format, op, operands)
+    }
+
     /// Wide shifts accept a literal count at either word width.
     pub(super) fn literal_shift_count(&self) -> Option<u32> {
         self.machine_literal()?.shift_count()
@@ -520,7 +645,72 @@ impl KernelMachineLiteral {
         Some(Self::constant_term(value))
     }
 
-    pub(super) fn shift_count(&self) -> Option<u32> {
+    /// A signed 64-bit operation can read either 64-bit spelling. Narrow
+    /// complements read an operand at its own format.
+    pub(in crate::kernel) fn complement_at(&self, format: MachineIntegerType) -> Option<u128> {
+        let bits = if format == MachineIntegerType::Int64 {
+            u128::from(self.signed64()? as u64)
+        } else {
+            self.constant_at(format)?.bits()
+        };
+        Some(!bits & format.format().mask())
+    }
+
+    /// Fold a written operator over two literal roots. Signed left shift
+    /// retains the operation when its result is outside the signed range,
+    /// even though its cached low-word reading can still compute those bits.
+    pub(in crate::kernel) fn logical_result(
+        &self,
+        format: MachineIntegerType,
+        op: MachineBinaryOp,
+        right: &Self,
+    ) -> Option<u128> {
+        match format {
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
+                let (left, right) = (self.word32()?, right.word32()?);
+                let result =
+                    if format == MachineIntegerType::Int32 && op == MachineBinaryOp::ShiftLeft {
+                        super::super::term_operations::checked_signed_shift_left_const(left, right)?
+                    } else {
+                        op.evaluate_word32(format, left, right)?
+                    };
+                Some(result.into())
+            }
+            MachineIntegerType::Int64 => {
+                let count = if op.is_shift() {
+                    i64::from(right.shift_count()?)
+                } else {
+                    right.signed64()?
+                };
+                Some(u128::from(
+                    op.evaluate_int64(self.signed64()?, count)? as u64
+                ))
+            }
+            MachineIntegerType::UInt64 => {
+                let count = if op.is_shift() {
+                    u64::from(right.shift_count()?)
+                } else {
+                    right.unsigned64()?
+                };
+                Some(op.evaluate_uint64(self.unsigned64()?, count)?.into())
+            }
+            MachineIntegerType::Int8
+            | MachineIntegerType::UInt8
+            | MachineIntegerType::Int16
+            | MachineIntegerType::UInt16 => {
+                let a = self.constant_at(format)?.bits();
+                let b = if op == MachineBinaryOp::ShiftLeft && right.word32().is_some() {
+                    u128::from(right.word32()?)
+                } else {
+                    right.constant_at(format)?.bits()
+                };
+                op.evaluate_narrow(format, a, b)
+            }
+            _ => None,
+        }
+    }
+
+    pub(in crate::kernel) fn shift_count(&self) -> Option<u32> {
         self.word32()
             .or_else(|| u32::try_from(self.signed64()?).ok())
     }
@@ -920,7 +1110,10 @@ impl KernelTermImport {
                 operator: *op,
                 arguments: [
                     self.machine_arithmetic(*format, left)?,
-                    self.machine_arithmetic(*format, right)?,
+                    self.machine_arithmetic(
+                        MachineOperandView::from(right.as_ref()).binary_right_format(*op, *format),
+                        right,
+                    )?,
                 ],
             },
             Old::Unary {
@@ -1094,10 +1287,13 @@ impl KernelTermImport {
             } => Node::MachineBinary {
                 format: *format,
                 operator: *op,
-                // Shift lowering has already converted the count to this
-                // carrier width. Preserve that conversion in the operand;
-                // do not infer a source count type from the result type.
-                arguments: [self.machine(*format, left), self.machine(*format, right)],
+                arguments: [
+                    self.machine(*format, left),
+                    self.machine(
+                        MachineOperandView::from(right.as_ref()).binary_right_format(*op, *format),
+                        right,
+                    ),
+                ],
             },
             Old::Unary {
                 format,

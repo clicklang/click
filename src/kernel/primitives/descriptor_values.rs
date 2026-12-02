@@ -1315,9 +1315,19 @@ impl StoredConditionTerm {
         {
             return Self::constant(value);
         }
-        let operands =
-            Self::machine_predicate_operands(format, [&left, &right].map(MachineOperandView::Old));
-        Self(KernelTerm::boolean_overflow(format, op, operands))
+        Self::machine_overflows_views(format, op, [&left, &right].map(MachineOperandView::Old))
+    }
+
+    pub(in crate::kernel) fn machine_overflows_views(
+        format: MachineIntegerType,
+        op: OverflowOperation,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> Self {
+        Self(KernelTerm::boolean_overflow(
+            format,
+            op,
+            Self::machine_predicate_operands(format, operands),
+        ))
     }
 
     pub(crate) fn signed_add_overflows(left: OldMachineTerm, right: OldMachineTerm) -> Self {

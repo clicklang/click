@@ -100,6 +100,21 @@ fn rust_expression_handoffs_retain_growing_narrow_and_shift_results() {
                     )
                 };
             }
+            if narrow {
+                expression = narrow_expression(
+                    ProgramExpression::ShiftLeft(
+                        Box::new(expression),
+                        Box::new(ProgramExpression::value(ProgramValue::UInt32(
+                            OldMachineTerm::uint32_constant(1),
+                        ))),
+                    ),
+                    ProgramType::UInt8,
+                );
+                expression = narrow_expression(
+                    ProgramExpression::BitwiseNot(Box::new(expression)),
+                    ProgramType::UInt8,
+                );
+            }
             let exports = KernelTermExport::machine_export_count();
             let (paths, measured) =
                 crate::instrumentation::measure_deterministic_work(|| evaluate(&expression));
