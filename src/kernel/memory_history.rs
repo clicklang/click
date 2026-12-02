@@ -5454,28 +5454,16 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
                             results.push(term.clone());
                             continue;
                         }
-                        // Name the cell by its version before restricting
-                        // the state: the restriction is a fresh intern
-                        // with no derivation, so a version walk over it
-                        // could not cross anything. Walking the original
-                        // state lets two loads of one unwritten cell at
-                        // different points share one canonical form.
-                        let version = cell_version_point(
+                        // The cell is read where this read was made, at the version the
+                        // touch index names there.
+                        let width = crate::kernel::load_term_access_width(
                             memory.shared_memory(),
                             &canonical_pointer,
-                            crate::kernel::load_term_access_width(
-                                memory.shared_memory(),
-                                &canonical_pointer,
-                                kind,
-                            ),
+                            kind,
                         );
-                        let version = version.as_ref().unwrap_or(memory.shared_memory());
                         results.push(
                             crate::kernel::KernelMemoryRead::at(
-                                ProgramPoint::walked(
-                                    &(canonical_projected_load_memory(version, &canonical_pointer)),
-                                    memory,
-                                ),
+                                memory.reread_at_site(&canonical_pointer, Some(width)),
                                 &canonical_pointer,
                             )
                             .written_scalar(kind),
@@ -5522,22 +5510,16 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
                             results.push(value);
                             break;
                         }
-                        let version = cell_version_point(
+                        // The cell is read where this read was made, at the version the
+                        // touch index names there.
+                        let width = crate::kernel::load_term_access_width(
                             next_memory.shared_memory(),
                             &canonical_pointer,
-                            crate::kernel::load_term_access_width(
-                                next_memory.shared_memory(),
-                                &canonical_pointer,
-                                next_kind,
-                            ),
+                            next_kind,
                         );
-                        let version = version.as_ref().unwrap_or(next_memory.shared_memory());
                         results.push(
                             crate::kernel::KernelMemoryRead::at(
-                                ProgramPoint::walked(
-                                    &(canonical_projected_load_memory(version, &canonical_pointer)),
-                                    next_memory,
-                                ),
+                                next_memory.reread_at_site(&canonical_pointer, Some(width)),
                                 &canonical_pointer,
                             )
                             .written_scalar(next_kind),

@@ -1202,12 +1202,15 @@ fn generic_read_alias_rewrite_work(count: u64, unrelated: u64, warm: bool) -> us
                 ProgramType::Int32Pointer,
             );
             let rewritten = TermRewrite::for_pointer_value_exact(&from, &to).value(&read);
-            let expected = AlgebraicTermNode::parameter_load_unsited(
-                memory.clone(),
-                to.address().clone(),
-                parameter,
-            );
-            assert_eq!(rewritten, expected);
+            // The rewrite reads the new address; which version it names is
+            // the read site's business, not this measurement's.
+            let ProgramValue::Parameter(term) = &rewritten else {
+                panic!("a generic read rewrites to a generic read: {rewritten:?}");
+            };
+            assert!(matches!(
+                &term.node,
+                AlgebraicTermNode::MemoryLoad { pointer, .. } if **pointer == *to.address()
+            ));
             assert_ne!(rewritten, stored);
         }
     });

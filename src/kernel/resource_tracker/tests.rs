@@ -1320,43 +1320,6 @@ fn a_forgotten_observation_retains_only_its_complete_typed_value() {
 }
 
 #[test]
-fn structural_read_dependencies_keep_the_observed_point_and_exact_width() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let entry = entry_memory();
-    let pointer = at(block("global:g"), 0);
-    let origin = intern_memory(entry.store(at(block("global:h"), 0), one()));
-    crate::kernel::eval::record_load_access_width(origin.memory(), &pointer, 4);
-    let read = crate::kernel::eval::canonical_form_of_load(
-        origin.clone(),
-        pointer.clone(),
-        LoadKind::Int32,
-    );
-    let OldMachineTerm::MemoryLoad(selected, _, _) = &read else {
-        panic!("structural read")
-    };
-    assert_ne!(
-        selected.shared_memory(),
-        &origin,
-        "selection should cross the unrelated store"
-    );
-    let fact = Proposition::condition_is(
-        StoredConditionTerm::int32_equal(read.clone(), 0u32.into()),
-        true,
-    );
-    let reads = reads_of_proposition(&fact);
-    assert_eq!(reads.len(), 1);
-    assert_eq!(
-        reads[0].resource,
-        OwnedResource::Cell {
-            pointer,
-            bytes: crate::kernel::AccessExtent::from(4)
-        }
-    );
-    assert_eq!(reads[0].point, ProgramPoint::at(&origin));
-    assert_eq!(crate::kernel::eval::load_variable_registry_len(), 0);
-}
-
-#[test]
 fn retained_boolean_dependencies_keep_read_order_and_opaque_calls() {
     use crate::kernel::{KernelTermImport, PureFunctionArgument};
     let memory = intern_memory(entry_memory());

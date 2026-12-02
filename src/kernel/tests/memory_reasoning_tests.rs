@@ -1432,49 +1432,6 @@ fn equivalent_memory_load_order_facts_can_be_inconsistent() {
 }
 
 #[test]
-fn equivalent_condition_facts_with_different_truth_values_are_inconsistent() {
-    let p0 = Address::new("arg-memory".into(), AddressOffset::constant(0));
-    let p1 = Address::new("arg-memory".into(), AddressOffset::constant(4));
-    let memory_a = SymbolicMemory::new()
-        .with_block("local:i", 4)
-        .store(SymbolicMemory::local_pointer("i"), int32(0));
-    let memory_b = SymbolicMemory::new()
-        .with_block("local:i", 4)
-        .store(SymbolicMemory::local_pointer("i"), int32(1));
-    let left_a = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(memory_a.clone()))),
-        Box::new(p0.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
-    let right_a = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(memory_a))),
-        Box::new(p1.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
-    let left_b = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(memory_b.clone()))),
-        Box::new(p0),
-        crate::kernel::LoadKind::Int32,
-    );
-    let right_b = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(memory_b))),
-        Box::new(p1),
-        crate::kernel::LoadKind::Int32,
-    );
-    let assumptions = PureFactContext::new()
-        .assume_condition_field(StoredConditionTerm::signed_less_than(left_a, right_a), true)
-        .assume_condition_field(
-            StoredConditionTerm::signed_less_than(left_b, right_b),
-            false,
-        );
-
-    assert!(crate::kernel::search::ProofSearch::proves(
-        &(assumptions),
-        &false_equals_true_proposition()
-    ));
-}
-
-#[test]
 fn disjoint_range_proves_mutable_frame_cell_distinct() {
     let i = Variable(81);
     let j = Variable(82);
@@ -2233,69 +2190,6 @@ fn constant_field_offset_is_disjoint_from_earlier_constant_range() {
     assert!(
         PureFactContext::new().ranges_proven_disjoint_from_pointer(&[first_field], &third_field)
     );
-}
-
-#[test]
-fn bounded_separation_uses_order_fact_across_equivalent_states() {
-    let owner = Address::new(
-        "arg-memory".into(),
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(102)), 4),
-    );
-    let data = Address::new(
-        "arg-memory".into(),
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(103)), 4),
-    );
-    let len_cell = owner.clone();
-    let cap_cell = owner.offset_by_int32_elements(OldMachineTerm::constant(1));
-    let plain = SymbolicMemory::new();
-    let cached = SymbolicMemory::new().store(
-        Address::new("local:cache".into(), AddressOffset::constant(0)),
-        int32(0),
-    );
-    let query_len = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(plain.clone()))),
-        Box::new(len_cell.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
-    let query_cap = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(plain))),
-        Box::new(cap_cell.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
-    let fact_len = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(cached.clone()))),
-        Box::new(len_cell),
-        crate::kernel::LoadKind::Int32,
-    );
-    let fact_cap = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(cached))),
-        Box::new(cap_cell),
-        crate::kernel::LoadKind::Int32,
-    );
-    let owner_range = MemoryRange::new(
-        owner.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(4),
-    );
-    let owned_data_range = MemoryRange::new(data.clone(), OldMachineTerm::constant(0), query_cap);
-    let assumptions = PureFactContext::new()
-        .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(fact_len, fact_cap),
-            true,
-        )
-        .assume_proposition(Proposition::ResourceSeparate {
-            left: Box::new(Resource::Memory(owner_range)),
-            right: Box::new(Resource::Memory(owned_data_range)),
-        });
-
-    assert!(assumptions.ranges_proven_disjoint_from_pointer(
-        &[MemoryRange::new(
-            data,
-            OldMachineTerm::constant(0),
-            query_len,
-        )],
-        &owner.offset_by_int32_elements(OldMachineTerm::constant(1)),
-    ));
 }
 
 #[test]

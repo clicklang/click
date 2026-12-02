@@ -2174,6 +2174,24 @@ impl ProgramPoint {
             .or_else(|| self.unchanged_since(pointer, kind.byte_width()))
     }
 
+    /// A read of `bytes` at `pointer` made at the site this read was made at:
+    /// the version the touch index names there, or this read's own version
+    /// when the site or the width is unknown. Rewriting a read's address
+    /// moves it this way rather than walking memory.
+    pub(crate) fn reread_at_site(&self, pointer: &Address, bytes: Option<u32>) -> Self {
+        let Some(site) = self.read_site() else {
+            return self.clone();
+        };
+        let at = Self {
+            memory: PointMemory::OfPoint,
+            path: site,
+            read: ReadSelection::Legacy(LegacyPlace::OwnPath),
+        };
+        bytes
+            .and_then(|bytes| at.unchanged_since(pointer, bytes))
+            .unwrap_or_else(|| self.clone())
+    }
+
     /// The point a read of `bytes` at `pointer` made at this point is named
     /// at: the newest point at or before the read's site after which nothing
     /// on the path could have changed those bytes. A walked snapshot can

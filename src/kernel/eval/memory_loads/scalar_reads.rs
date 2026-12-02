@@ -227,14 +227,9 @@ pub(super) fn select_comparison_identity(
             )
         });
     let bytes = recorded_bytes.unwrap_or_else(|| kind.unrecorded_access_byte_width());
-    let version = crate::kernel::resource_tracker::last_same_version_point(
-        crate::kernel::resource_tracker::TrackedResource::Cell {
-            pointer,
-            bytes: bytes.into(),
-        },
-        memory,
-    )
-    .unwrap_or_else(|| memory.clone());
+    let version = memory
+        .unchanged_since(pointer, bytes)
+        .unwrap_or_else(|| memory.clone());
     (
         ScalarReadComparisonIdentity::new(version, original_pointer, kind),
         recorded_bytes,

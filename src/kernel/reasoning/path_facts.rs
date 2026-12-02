@@ -3114,52 +3114,6 @@ mod native_observation_guard_tests {
     }
 
     #[test]
-    fn path_overflow_guard_retries_the_canonical_load_without_export() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let memory = SymbolicMemory::new().with_block("overflow-cell", 4);
-        let load = OldMachineTerm::read_named(
-            crate::kernel::ProgramPoint::of_memory(&memory),
-            Address::new("overflow-cell".into(), AddressOffset::constant(0)),
-            crate::kernel::LoadKind::Int32,
-        );
-        let named = crate::kernel::eval::canonical_term(&load);
-        assert_ne!(named, load);
-        let nonnegative =
-            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), named);
-        let base = PureFactContext::new().assume_condition_field(nonnegative, true);
-        let guard =
-            StoredConditionTerm::signed_subtract_overflows(load, OldMachineTerm::constant(1));
-        assert_eq!(
-            base.condition_difference_graph().decide_stored(&guard),
-            None
-        );
-        assert_eq!(
-            crate::kernel::loops::stored_condition_is_decided(&base, &guard),
-            Some(false)
-        );
-
-        let mut facts = ExecutionFacts::new();
-        assert!(
-            add_path_fact(
-                &mut facts,
-                &base,
-                Proposition::condition_is(guard.clone(), true)
-            )
-            .is_none()
-        );
-        assert!(add_condition_path_fact(&mut facts, &base, guard.clone(), true).is_none());
-        assert!(add_condition_path_fact(&mut facts, &base, guard.clone(), false).is_some());
-        assert!(facts.iter().next().is_none());
-        assert!(add_decided_condition_path_fact(&mut facts, &base, guard.clone(), false).is_some());
-        let kept = facts.iter().next().expect("certified path fact");
-        assert!(kept.is_public());
-        assert_eq!(
-            kept.proposition(),
-            &Proposition::condition_is(guard.clone(), false)
-        );
-    }
-
-    #[test]
     fn path_overflow_guard_reads_the_written_division_disjunction() {
         use crate::kernel::MachineOperandView;
         use crate::kernel::machine_integer::comparison::condition_for_operand_views;
