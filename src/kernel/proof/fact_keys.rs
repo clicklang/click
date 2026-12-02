@@ -1013,7 +1013,10 @@ enum AlphaBitvectorKey {
     UInt64FromInt32(Box<Self>),
     UInt64FromInt64(Box<Self>),
     /// A slice application's count, keyed by its application's call.
-    PureApplicationCount(Box<Self>),
+    PureApplicationCount {
+        name: String,
+        arguments: Vec<AlphaPureFunctionArgumentKey>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -1496,6 +1499,13 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
                             unreachable!()
                         };
                         match_keys::retained_machine::<ALLOW_LOADS>(matched, bindings, next_binder)?
+                    }
+                    V::Shared(root) if let N::ApplicationCount(count) = root.node() => {
+                        alpha_application_count_key::<ALLOW_LOADS>(
+                            &count.application,
+                            bindings,
+                            next_binder,
+                        )?
                     }
                     V::Shared(root) if matches!(root.node(), N::Fold(_)) => {
                         let N::Fold(fold) = root.node() else {
@@ -2665,6 +2675,27 @@ fn alpha_pure_function_argument_key_with_bindings<const ALLOW_LOADS: bool>(
     })
 }
 
+fn alpha_application_count_key<const ALLOW_LOADS: bool>(
+    application: &crate::kernel::SharedPureApplication,
+    bindings: &mut AlphaBindings,
+    next_binder: &mut usize,
+) -> Option<AlphaBitvectorKey> {
+    Some(AlphaBitvectorKey::PureApplicationCount {
+        name: application.name().to_owned(),
+        arguments: application
+            .arguments()
+            .iter()
+            .map(|argument| {
+                alpha_pure_function_argument_key_with_bindings::<ALLOW_LOADS>(
+                    argument,
+                    bindings,
+                    next_binder,
+                )
+            })
+            .collect::<Option<_>>()?,
+    })
+}
+
 fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
     term: &OldMachineTerm,
     bindings: &mut AlphaBindings,
@@ -2847,13 +2878,7 @@ fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
             }
         }
         OldMachineTerm::PureApplicationCount(application) => {
-            AlphaBitvectorKey::PureApplicationCount(Box::new(alpha_bitvector_key_with_bindings::<
-                ALLOW_LOADS,
-            >(
-                application.native_call(),
-                bindings,
-                next_binder,
-            )?))
+            alpha_application_count_key::<ALLOW_LOADS>(application, bindings, next_binder)?
         }
         OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
             match_keys::machine::<ALLOW_LOADS>(scrutinee, arms, bindings, next_binder)?
@@ -5386,6 +5411,54 @@ mod memory_state_alpha_tests {
     mod scaling_tests {
         include!("../../scaling_tests/kernel/proof/fact_keys/memory_state_alpha_tests.rs");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn count_alpha_keys_use_ordered_arguments_in_the_enclosing_binder_scope() {
+    use crate::kernel::{
+        KernelTermExport, MachineOperandView, SharedPureApplication, VerificationSession,
+    };
+
+    let _session = VerificationSession::enter();
+    let key = |name: &str, outer: Variable, free: Variable, swap: bool| {
+        let word = |variable| {
+            PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::Variable(variable)))
+        };
+        let mut arguments = vec![
+            word(outer),
+            PureFunctionArgument::Integer(IntegerTerm::Variable(outer).into()),
+            word(free),
+        ];
+        if swap {
+            arguments.swap(0, 2);
+        }
+        let call = SharedPureApplication::intern(name.to_owned(), arguments);
+        let count = KernelTerm::application_count(&call);
+        let native = OldMachineTerm::PureApplicationCount(call);
+        let mut bindings = fold_keys::bindings();
+        bindings.bitvector.insert(outer, 0);
+        bindings.integer.insert(outer, 1);
+        let before = KernelTermExport::machine_export_count();
+        let typed_key =
+            alpha_machine_key::<false>(MachineOperandView::Shared(&count), &mut bindings, &mut 2)
+                .unwrap();
+        let written_key =
+            alpha_machine_key::<false>(MachineOperandView::Old(&native), &mut bindings, &mut 2)
+                .unwrap();
+        assert_eq!(typed_key, written_key);
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+        typed_key
+    };
+    let free = Variable(83008);
+    let original = key("rows", Variable(83001), free, false);
+    assert_eq!(original, key("rows", Variable(83002), free, false));
+    assert_ne!(original, key("rows", Variable(83001), free, true));
+    assert_ne!(original, key("cols", Variable(83001), free, false));
+    assert_ne!(
+        original,
+        key("rows", Variable(83001), Variable(83009), false)
+    );
 }
 
 #[cfg(test)]
