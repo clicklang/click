@@ -127,7 +127,7 @@ struct SharedPureApplicationNode {
 }
 
 enum ApplicationSlot {
-    Machine {
+    Scalar {
         producer: crate::kernel::RetainedProgramValue,
         output: OnceLock<PureFunctionArgument>,
     },
@@ -137,7 +137,7 @@ enum ApplicationSlot {
 impl ApplicationSlot {
     fn new(argument: PureFunctionArgument) -> Self {
         match argument {
-            PureFunctionArgument::Value(value @ integer_c_value!(_)) => Self::Machine {
+            PureFunctionArgument::Value(value) if Self::retains_scalar(&value) => Self::Scalar {
                 producer: value.into(),
                 output: OnceLock::new(),
             },
@@ -145,9 +145,16 @@ impl ApplicationSlot {
         }
     }
 
+    fn retains_scalar(value: &ProgramValue) -> bool {
+        matches!(
+            value,
+            integer_c_value!(_) | ProgramValue::Float32(_) | ProgramValue::Float64(_)
+        )
+    }
+
     fn written(&self) -> &PureFunctionArgument {
         match self {
-            Self::Machine { producer, output } => {
+            Self::Scalar { producer, output } => {
                 output.get_or_init(|| PureFunctionArgument::Value(producer.old_form().clone()))
             }
             Self::Input(argument) => argument,
@@ -326,12 +333,12 @@ impl SharedPureApplication {
         // A caller never receives a previous producer's native/shared reading,
         // and repeated readings do not accumulate a bucket of payload versions.
         // A descriptor-only application can borrow the supplied argument vector
-        // as its complete written call. Only native machine slots need splitting
-        // into a lookup key and a replayable producer.
+        // as its complete written call. Native scalar slots keep their producer
+        // alongside the application identity.
         let native_output = OnceLock::new();
         let slots = if arguments
             .iter()
-            .any(|argument| matches!(argument, PureFunctionArgument::Value(integer_c_value!(_))))
+            .any(|argument| matches!(argument, PureFunctionArgument::Value(value) if ApplicationSlot::retains_scalar(value)))
         {
             Some(arguments.into_iter().map(ApplicationSlot::new).collect())
         } else {
@@ -481,14 +488,23 @@ impl SharedPureApplication {
             None => self.supplied_arguments().len(),
         }
     }
-    pub(in crate::kernel) fn written_machine_argument(
+    pub(in crate::kernel) fn written_scalar_argument(
         &self,
         index: usize,
     ) -> Option<&crate::kernel::RetainedProgramValue> {
         match &self.0.slots.as_ref()?[index] {
-            ApplicationSlot::Machine { producer, .. } => Some(producer),
+            ApplicationSlot::Scalar { producer, .. } => Some(producer),
             ApplicationSlot::Input(_) => None,
         }
+    }
+
+    pub(in crate::kernel) fn written_machine_argument(
+        &self,
+        index: usize,
+    ) -> Option<&crate::kernel::RetainedProgramValue> {
+        let producer = self.written_scalar_argument(index)?;
+        MachineIntegerType::from_program_type(producer.program_type())?;
+        Some(producer)
     }
 
     pub(crate) fn argument(&self, index: usize) -> &PureFunctionArgument {
@@ -2861,6 +2877,25 @@ mod tests {
                 )))
             });
             assert_eq!(first, second);
+            let key =
+                crate::kernel::execution_value::storage_keys::ScalarStorageKey::mixed_call(&first);
+            assert_eq!(
+                key,
+                crate::kernel::execution_value::storage_keys::ScalarStorageKey::mixed_call(&second)
+            );
+            for application in [&first, &second] {
+                let [ApplicationSlot::Scalar { producer, output }] =
+                    application.0.slots.as_deref().expect("retained float slot")
+                else {
+                    panic!("one float slot");
+                };
+                assert!(output.get().is_none());
+                assert!(matches!(
+                    producer.root().expect("retained float read").node(),
+                    KernelTermNode::FloatRead(_)
+                ));
+                assert!(application.0.native_output.get().is_none());
+            }
             for (application, exact) in [(second, !exact_first), (first, exact_first)] {
                 let PureFunctionArgument::Value(ProgramValue::Float32(OldMachineTerm::MemoryLoad(
                     at,

@@ -310,6 +310,191 @@ fn hashing_an_integer_address_keeps_each_cells_declaration_cold() {
 }
 
 #[test]
+fn equal_stored_choices_keep_the_written_declaration_of_each_selected_arm() {
+    use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+    for classes in [
+        [CScalarClass::Int, CScalarClass::Char],
+        [CScalarClass::Char, CScalarClass::Int],
+    ] {
+        let _session = VerificationSession::enter();
+        let address = Address::symbolic(Variable(998951));
+        let branch = |class| {
+            OldMachineTerm::IntegerAddress(
+                Box::new(address.clone()),
+                AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
+            )
+        };
+        let inputs = [classes, [classes[1], classes[0]]].map(|[yes, no]| {
+            ProgramValue::UInt64(OldMachineTerm::If {
+                condition: StoredConditionTerm::variable(Variable(998952)),
+                then_term: Box::new(branch(yes)),
+                else_term: Box::new(branch(no)),
+            })
+        });
+        let stored = inputs.clone().map(RetainedProgramValue::from);
+        assert_eq!(stored[0].storage_key(), stored[1].storage_key());
+        for i in [1, 0] {
+            let root = stored[i].root().expect("stored choice");
+            assert!(matches!(root.node(), KernelTermNode::MachineIf { .. }));
+            assert_eq!(
+                stored[i].storage_key(),
+                &ProgramStorageKey::native(&inputs[i])
+            );
+            let ProgramValue::UInt64(OldMachineTerm::If {
+                then_term,
+                else_term,
+                ..
+            }) = stored[i].old_form()
+            else {
+                panic!("written choice");
+            };
+            let expected = if i == 0 {
+                classes
+            } else {
+                [classes[1], classes[0]]
+            };
+            for (word, class) in [then_term, else_term].into_iter().zip(expected) {
+                let OldMachineTerm::IntegerAddress(selected, annotation) = word.as_ref() else {
+                    panic!("written address");
+                };
+                assert_eq!(selected.as_ref(), &address);
+                assert_eq!(annotation.class(), Some(CAccessClass::Scalar(class)));
+            }
+        }
+    }
+}
+
+#[test]
+fn equal_match_keys_recover_each_arms_written_binding_name() {
+    for names in [["field", "value"], ["value", "field"]] {
+        let _session = VerificationSession::enter();
+        let scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Integer]);
+        let binding = IntegerTerm::Variable(Variable(998939));
+        let make = |name: &str| {
+            ProgramValue::UInt32(OldMachineTerm::AlgebraicMatch {
+                scrutinee: Box::new(scrutinee.clone()),
+                arms: vec![AlgebraicBitvectorMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![AlgebraicValue::Integer(binding.clone())],
+                    body: OldMachineTerm::Variable(Variable(998940)),
+                    binding_names: BindingNames::written(&[name.to_owned()]),
+                }],
+            })
+        };
+        let address = Address::symbolic(Variable(998941));
+        let base = SymbolicMemory::new();
+        let [first, second] = names.map(|name| base.clone().store(address.clone(), make(name)));
+        assert_eq!(first, second);
+        assert!(base.known_value(&address).is_none());
+        let expected_key = ProgramStorageKey::native(&make(names[0]));
+        let other_address = Address::symbolic(Variable(998950));
+        let second = second.store(
+            other_address,
+            ProgramValue::UInt32(OldMachineTerm::uint32_constant(8)),
+        );
+        for (branch, name) in [(&second, names[1]), (&first, names[0])] {
+            let point = ProgramPoint::starting_at(branch);
+            let value = point
+                .memory()
+                .known_retained_value(&address)
+                .expect("stored match");
+            let root = value.shared().expect("retained match");
+            let KernelTermNode::Match(matched) = root.node() else {
+                panic!("retained match");
+            };
+            assert_eq!(matched.arms[0].binding_names.get(0), Some(name));
+            assert_eq!(ProgramStorageKey::shared(root), expected_key);
+            let Some(ProgramValue::UInt32(OldMachineTerm::AlgebraicMatch {
+                scrutinee: selected,
+                arms,
+            })) = point.memory().indexed_stored_value(&address)
+            else {
+                panic!("written match");
+            };
+            assert_eq!(**selected, scrutinee);
+            assert_eq!(arms[0].bindings, [AlgebraicValue::Integer(binding.clone())]);
+            assert_eq!(arms[0].binding_names.get(0), Some(name));
+        }
+    }
+}
+
+#[test]
+fn stored_range_folds_keep_each_bounds_read_point_and_body_declaration() {
+    use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+    for first_exact in [false, true] {
+        let _session = VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let address = Address::symbolic(Variable(998936));
+        let accumulator = Variable(998937);
+        let item = Variable(998938);
+        let make = |exact| {
+            let (point, class) = if exact {
+                (point.clone().for_exact_read(), CScalarClass::Int)
+            } else {
+                (point.clone().for_indexed_cell_read(), CScalarClass::Char)
+            };
+            ProgramValue::UInt64(OldMachineTerm::RangeFold {
+                start: Box::new(OldMachineTerm::read_named(
+                    point,
+                    address.clone(),
+                    LoadKind::Int32,
+                )),
+                end: Box::new(OldMachineTerm::Variable(item)),
+                initial: Box::new(OldMachineTerm::constant(0)),
+                accumulator,
+                item,
+                body: Box::new(OldMachineTerm::IntegerAddress(
+                    Box::new(address.clone()),
+                    AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
+                )),
+            })
+        };
+        let [first, second] =
+            [first_exact, !first_exact].map(|exact| RetainedProgramValue::from(make(exact)));
+        assert_eq!(first, second);
+        for (stored, exact) in [(&second, !first_exact), (&first, first_exact)] {
+            let root = stored.root().expect("retained fold");
+            assert!(matches!(root.node(), KernelTermNode::Fold(_)));
+            assert_eq!(
+                stored.storage_key(),
+                &ProgramStorageKey::native(&make(exact))
+            );
+            let ProgramValue::UInt64(OldMachineTerm::RangeFold {
+                start,
+                end,
+                initial,
+                accumulator: a,
+                item: i,
+                body,
+            }) = stored.old_form()
+            else {
+                panic!("written fold");
+            };
+            assert_eq!((*a, *i), (accumulator, item));
+            assert_eq!(**end, OldMachineTerm::Variable(item));
+            assert_eq!(**initial, OldMachineTerm::constant(0));
+            let OldMachineTerm::MemoryLoad(selected, _, _) = start.as_ref() else {
+                panic!("bound read")
+            };
+            assert_eq!(selected.is_exact_read(), exact);
+            let OldMachineTerm::IntegerAddress(_, class) = body.as_ref() else {
+                panic!("body address")
+            };
+            assert_eq!(
+                class.class(),
+                Some(CAccessClass::Scalar(if exact {
+                    CScalarClass::Int
+                } else {
+                    CScalarClass::Char
+                }))
+            );
+        }
+    }
+}
+
+#[test]
 fn stored_reads_keep_the_selected_point_when_their_keys_agree() {
     for exact_first in [false, true] {
         let _session = VerificationSession::enter();

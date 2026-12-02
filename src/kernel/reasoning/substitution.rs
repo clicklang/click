@@ -4094,6 +4094,22 @@ fn collect_call_bound_variables(
     }
 }
 
+fn collect_application_bound_variables(
+    application: &SharedPureApplication,
+    variables: &mut BTreeSet<Variable>,
+) {
+    for index in 0..application.arity() {
+        if let Some(root) = application
+            .written_machine_argument(index)
+            .and_then(|value| value.root())
+        {
+            collect_shared_bound_variables(root, variables);
+        } else {
+            collect_call_argument_bound_variables(application.argument(index), variables);
+        }
+    }
+}
+
 fn collect_call_argument_bound_variables(
     argument: &PureFunctionArgument,
     variables: &mut BTreeSet<Variable>,
@@ -4126,6 +4142,8 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
         if root.is_shared_machine_operand()
             && !root.has_machine_reads()
             && !root.has_machine_conversions()
+            && !root.has_machine_folds()
+            && !root.has_machine_matches()
         {
             continue;
         }
@@ -4192,7 +4210,7 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
                 );
             }
             KernelTermNode::ApplicationCount(count) => {
-                collect_call_bound_variables(count.application.arguments(), variables);
+                collect_application_bound_variables(&count.application, variables);
             }
             KernelTermNode::Fold(fold) => {
                 variables.extend([fold.accumulator, fold.item]);
@@ -4285,7 +4303,7 @@ fn collect_bitvector_bound_variables(term: &OldMachineTerm, variables: &mut BTre
             collect_call_bound_variables(arguments, variables);
         }
         OldMachineTerm::PureApplicationCount(application) => {
-            collect_call_bound_variables(application.arguments(), variables);
+            collect_application_bound_variables(application, variables);
         }
         OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
             collect_algebraic_bound_variables(scrutinee, variables);
@@ -7623,6 +7641,7 @@ fn substitute_bitvector_variable_in_memory_contents<'r>(
     let mut result = SymbolicMemory {
         construction: None,
         pending_steps: None,
+        retains_written_cells: memory.retains_written_cells,
         blocks: std::sync::Arc::new(
             memory
                 .blocks
@@ -8243,6 +8262,7 @@ pub(crate) fn substitute_pointer_variable_in_memory(
     let mut result = SymbolicMemory {
         construction: None,
         pending_steps: None,
+        retains_written_cells: memory.retains_written_cells,
         blocks: std::sync::Arc::new(
             memory
                 .blocks
