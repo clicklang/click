@@ -66,59 +66,10 @@ fn binary32(ty: T, op: O, left: KernelTerm, right: KernelTerm) -> KernelTerm {
             (_, Some(u32::MAX)) | (Some(u32::MAX), _) => return constant(ty, u64::from(u32::MAX)),
             _ => {}
         },
-        O::BitwiseXor => return xor(ty, left, right),
+        O::BitwiseXor => return KernelTerm::checked_word32_xor(ty, left, right),
         _ => {}
     }
     binary(ty, op, left, right)
-}
-
-fn syntax_cmp(left: &KernelTerm, right: &KernelTerm) -> std::cmp::Ordering {
-    crate::kernel::machine_operand_syntax_cmp(
-        MachineOperandView::Shared(left),
-        MachineOperandView::Shared(right),
-    )
-}
-
-fn xor(ty: T, left: KernelTerm, right: KernelTerm) -> KernelTerm {
-    if crate::kernel::shared_machine_syntax_equal(&left, &right) {
-        return constant(ty, 0);
-    }
-    // Inputs have already been normalized bottom-up, so their XOR chains have
-    // no duplicate atoms. Merge their selected atoms; shared atoms remain DAGs.
-    let mut pending = vec![left, right];
-    let mut atoms = Vec::new();
-    let mut bits = 0;
-    while let Some(node) = pending.pop() {
-        crate::instrumentation::record_deterministic_work(1);
-        if let Some(value) = word(&node) {
-            bits ^= value;
-        } else if let Some([a, b]) = binary_parts(&node, ty, O::BitwiseXor) {
-            pending.extend([a.clone(), b.clone()]);
-        } else {
-            atoms.push(node);
-        }
-    }
-    atoms.sort_by(syntax_cmp);
-    let mut normalized = Vec::new();
-    let mut atoms = atoms.into_iter().peekable();
-    while let Some(atom) = atoms.next() {
-        if atoms
-            .peek()
-            .is_some_and(|next| syntax_cmp(&atom, next).is_eq())
-        {
-            atoms.next();
-        } else {
-            normalized.push(atom);
-        }
-    }
-    if bits != 0 {
-        normalized.push(constant(ty, u64::from(bits)));
-        normalized.sort_by(syntax_cmp);
-    }
-    normalized
-        .into_iter()
-        .reduce(|a, b| KernelTerm::machine_binary_shared(ty, O::BitwiseXor, [a, b]))
-        .unwrap_or_else(|| constant(ty, 0))
 }
 
 // Follow the native cancellation order. Each subtraction iteration removes

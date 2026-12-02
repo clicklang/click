@@ -25,17 +25,17 @@ fn fold_copied_wide_word_preserves_scope_width_and_scales() {
                 CompareRelation::Equal,
                 [
                     &word,
-                    &OldMachineTerm::Binary {
-                        format: MachineIntegerType::UInt64,
-                        op: MachineBinaryOp::Add,
-                        left: Box::new(address.clone()),
-                        right: Box::new(OldMachineTerm::Binary {
-                            format: MachineIntegerType::UInt64,
-                            op: MachineBinaryOp::BitwiseAnd,
-                            left: Box::new(word.clone()),
-                            right: Box::new(OldMachineTerm::uint64_constant(1)),
-                        }),
-                    },
+                    &OldMachineTerm::written_binary(
+                        MachineIntegerType::UInt64,
+                        MachineBinaryOp::Add,
+                        address.clone(),
+                        OldMachineTerm::written_binary(
+                            MachineIntegerType::UInt64,
+                            MachineBinaryOp::BitwiseAnd,
+                            word.clone(),
+                            OldMachineTerm::uint64_constant(1),
+                        ),
+                    ),
                 ],
             ),
             true,
@@ -121,17 +121,17 @@ fn a_narrow_equality_between_wide_words_is_not_an_alias() {
                 CompareRelation::Equal,
                 [
                     &word,
-                    &OldMachineTerm::Binary {
-                        format: MachineIntegerType::UInt64,
-                        op: MachineBinaryOp::Add,
-                        left: Box::new(address.clone()),
-                        right: Box::new(OldMachineTerm::Binary {
-                            format: MachineIntegerType::UInt64,
-                            op: MachineBinaryOp::BitwiseAnd,
-                            left: Box::new(word.clone()),
-                            right: Box::new(OldMachineTerm::uint64_constant(1)),
-                        }),
-                    },
+                    &OldMachineTerm::written_binary(
+                        MachineIntegerType::UInt64,
+                        MachineBinaryOp::Add,
+                        address.clone(),
+                        OldMachineTerm::written_binary(
+                            MachineIntegerType::UInt64,
+                            MachineBinaryOp::BitwiseAnd,
+                            word.clone(),
+                            OldMachineTerm::uint64_constant(1),
+                        ),
+                    ),
                 ],
             ),
             true,

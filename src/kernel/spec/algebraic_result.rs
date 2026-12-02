@@ -207,12 +207,12 @@ mod storage_tests {
             )],
         };
         let values = [
-            ProgramValue::UInt32(OldMachineTerm::Binary {
-                op: MachineBinaryOp::Add,
-                format: MachineIntegerType::UInt32,
-                left: Box::new(call.clone()),
-                right: Box::new(OldMachineTerm::uint32_constant(1)),
-            }),
+            ProgramValue::UInt32(OldMachineTerm::written_binary(
+                MachineIntegerType::UInt32,
+                MachineBinaryOp::Add,
+                call.clone(),
+                OldMachineTerm::uint32_constant(1),
+            )),
             ProgramValue::Float64(OldMachineTerm::ClickFunctionApplication {
                 name: "outer_float_field".into(),
                 arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt32(

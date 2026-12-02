@@ -71,16 +71,16 @@ fn machine_term_bridge_is_linear_in_explicit_tree_size() {
         for size in [16, 64, 256] {
             let mut bits = OldMachineTerm::var(Variable(921_000));
             for i in 0..size {
-                bits = OldMachineTerm::Binary {
-                    format: MachineIntegerType::Int32,
-                    op: match i % 3 {
+                bits = OldMachineTerm::written_binary(
+                    MachineIntegerType::Int32,
+                    match i % 3 {
                         0 => MachineBinaryOp::Add,
                         1 => MachineBinaryOp::ShiftLeft,
                         _ => MachineBinaryOp::ShiftRight,
                     },
-                    left: Box::new(bits),
-                    right: Box::new(OldMachineTerm::constant(1)),
-                };
+                    bits,
+                    OldMachineTerm::constant(1),
+                );
             }
             let source = PureFunctionArgument::Value(ProgramValue::Int32(bits));
             let (restored, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -138,12 +138,12 @@ fn machine_observation_bridge_scales_with_its_explicit_operand() {
         for size in [16, 64, 256] {
             let mut bits = OldMachineTerm::var(Variable(941_000));
             for _ in 0..size {
-                bits = OldMachineTerm::Binary {
-                    format: MachineIntegerType::Int32,
-                    op: MachineBinaryOp::Add,
-                    left: Box::new(bits),
-                    right: Box::new(OldMachineTerm::constant(1)),
-                };
+                bits = OldMachineTerm::written_binary(
+                    MachineIntegerType::Int32,
+                    MachineBinaryOp::Add,
+                    bits,
+                    OldMachineTerm::constant(1),
+                );
             }
             let machine = SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, bits);
             let source: SharedIntegerTerm = IntegerTerm::Machine(machine.clone()).into();

@@ -43,12 +43,7 @@ fn unsigned_widening_identity_work_scales_with_operand_payload() {
     for size in [4, 16, 64, 96] {
         let mut value = OldMachineTerm::var(crate::kernel::Variable(994_111));
         for _ in 0..size {
-            value = binary_node!(
-                Int32,
-                Add,
-                Box::new(value),
-                Box::new(OldMachineTerm::constant(0))
-            );
+            value = binary_node!(Int32, Add, value, OldMachineTerm::constant(0));
         }
         let widened =
             OldMachineTerm::legacy_cast(MachineCastSpelling::UInt64From32, Box::new(value));

@@ -12,12 +12,12 @@ fn wide_cast_construction_and_validation_do_constant_work_on_large_operands() {
     for size in [16, 64, 256, 1024] {
         let mut operand = OldMachineTerm::var(Variable(149_002));
         for _ in 0..size {
-            operand = OldMachineTerm::Binary {
-                format: MachineIntegerType::Int64,
-                op: MachineBinaryOp::Add,
-                left: Box::new(operand),
-                right: Box::new(OldMachineTerm::int64_constant(1)),
-            };
+            operand = OldMachineTerm::written_binary(
+                MachineIntegerType::Int64,
+                MachineBinaryOp::Add,
+                operand,
+                OldMachineTerm::int64_constant(1),
+            );
         }
         let (converted, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::machine_integer::conversion::convert_value(
@@ -46,19 +46,19 @@ fn symbolic_modulo_conversion_work_is_independent_of_operand_depth() {
             for _ in 0..size {
                 let one = OldMachineTerm::uint64_constant(1);
                 term = if right_nested {
-                    OldMachineTerm::Binary {
-                        format: MachineIntegerType::UInt64,
-                        op: MachineBinaryOp::Add,
-                        left: Box::new(one),
-                        right: Box::new(term),
-                    }
+                    OldMachineTerm::written_binary(
+                        MachineIntegerType::UInt64,
+                        MachineBinaryOp::Add,
+                        one,
+                        term,
+                    )
                 } else {
-                    OldMachineTerm::Binary {
-                        format: MachineIntegerType::UInt64,
-                        op: MachineBinaryOp::Add,
-                        left: Box::new(term),
-                        right: Box::new(one),
-                    }
+                    OldMachineTerm::written_binary(
+                        MachineIntegerType::UInt64,
+                        MachineBinaryOp::Add,
+                        term,
+                        one,
+                    )
                 };
             }
             let (converted, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -156,12 +156,7 @@ fn sign_cast_construction_and_word_reads_do_constant_work_on_deep_operands() {
     for size in [16, 64, 256, 1024] {
         let mut operand = OldMachineTerm::var(Variable(149_003));
         for _ in 0..size {
-            operand = binary_node!(
-                Int32,
-                Add,
-                Box::new(operand),
-                Box::new(OldMachineTerm::var(Variable(149_004))),
-            );
+            operand = binary_node!(Int32, Add, operand, OldMachineTerm::var(Variable(149_004)),);
         }
         let (cast, work) = crate::instrumentation::measure_deterministic_work(|| {
             OldMachineTerm::sign_cast32(
@@ -219,7 +214,7 @@ fn sign_cast_construction_and_word_reads_do_constant_work_on_deep_operands() {
             OldMachineTerm::uint32_constant(1),
         );
         assert!(
-            matches!(&sum, OldMachineTerm::Binary { left, .. } if **left == cast),
+            matches!(&sum, OldMachineTerm::RetainedBinary { left, .. } if **left == cast),
             "size {size}"
         );
     }
@@ -240,12 +235,7 @@ fn narrow_widening_construction_and_word_reads_do_constant_work_on_deep_operands
     for size in [16, 64, 256, 1024] {
         let mut sum = OldMachineTerm::var(Variable(149_005));
         for _ in 0..size {
-            sum = binary_node!(
-                Int32,
-                Add,
-                Box::new(sum),
-                Box::new(OldMachineTerm::var(Variable(149_006))),
-            );
+            sum = binary_node!(Int32, Add, sum, OldMachineTerm::var(Variable(149_006)),);
         }
         // A narrow value over a deep word: the C narrowing of the sum.
         let operand = OldMachineTerm::machine_integer_cast(

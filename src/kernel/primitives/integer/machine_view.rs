@@ -24,6 +24,15 @@ pub(crate) fn clear_shared_machine_variable_cache() {
     SHARED_MACHINE_READ_USES.with(|cache| cache.borrow_mut().clear());
 }
 
+impl KernelTerm {
+    /// Borrow the completed syntax summary when another reader already indexed this root.
+    pub(in crate::kernel) fn cached_machine_syntax_variables(
+        &self,
+    ) -> Option<crate::persistent::PersistentSet<Variable>> {
+        SHARED_MACHINE_CARRIERS.with(|cache| cache.borrow().get(&self.id()).cloned())
+    }
+}
+
 /// Written variables of the shared arithmetic storage fragment. This summary
 /// reads no proof facts or load registry; callers resolve dependencies in their
 /// own collection mode after the cache borrow has ended. Partial summaries are
@@ -733,7 +742,7 @@ impl<'a> MachineOperandView<'a> {
             Self::Old(OldMachineTerm::RetainedUnary(unary)) => Some(unary.parts().0),
             Self::Old(OldMachineTerm::PureApplicationCount(_)) => Some(MachineIntegerType::UInt64),
             Self::Old(
-                OldMachineTerm::Binary { format, .. }
+                OldMachineTerm::RetainedBinary { format, .. }
                 | OldMachineTerm::Cast { to: format, .. }
                 | OldMachineTerm::BoolCast { to: format, .. }
                 | OldMachineTerm::IntegerToMachine {
@@ -1291,7 +1300,7 @@ impl<'a> MachineOperandView<'a> {
                 _ => None,
             },
             Self::Old(
-                OldMachineTerm::Binary { format, .. }
+                OldMachineTerm::RetainedBinary { format, .. }
                 | OldMachineTerm::Cast { to: format, .. }
                 | OldMachineTerm::BoolCast { to: format, .. }
                 | OldMachineTerm::IntegerToMachine {
@@ -1325,12 +1334,16 @@ impl<'a> MachineOperandView<'a> {
                 )),
                 _ => None,
             },
-            Self::Old(OldMachineTerm::Binary {
+            Self::Old(OldMachineTerm::RetainedBinary {
                 format,
                 op,
                 left,
                 right,
-            }) => Some((*format, *op, [Self::Old(left), Self::Old(right)])),
+            }) => Some((
+                *format,
+                *op,
+                [Self::Shared(left.root()), Self::Shared(right.root())],
+            )),
             Self::Old(_) => None,
         }
     }
@@ -1861,12 +1874,12 @@ mod tests {
     fn checking_casts_preserve_native_composition_without_exporting() {
         use crate::kernel::{KernelTermExport, KernelTermImport, MachineBinaryOp};
         let _session = crate::kernel::VerificationSession::enter();
-        let value = OldMachineTerm::Binary {
-            format: MachineIntegerType::Int32,
-            op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::var(Variable(990301))),
-            right: Box::new(OldMachineTerm::var(Variable(990302))),
-        };
+        let value = OldMachineTerm::written_binary(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            OldMachineTerm::var(Variable(990301)),
+            OldMachineTerm::var(Variable(990302)),
+        );
         for original in [
             MachineIntegerType::Int16,
             MachineIntegerType::UInt32,
@@ -2004,25 +2017,15 @@ mod tests {
                         Add, Subtract, Multiply, Divide, Remainder, ShiftLeft, ShiftRight,
                         BitwiseAnd, BitwiseOr, BitwiseXor,
                     ] {
-                        let inner = OldMachineTerm::Binary {
-                            format: ty,
-                            op,
-                            left: Box::new(literal(a)),
-                            right: Box::new(literal(b)),
-                        };
+                        let inner = OldMachineTerm::written_binary(ty, op, literal(a), literal(b));
                         check(inner.clone());
-                        check(OldMachineTerm::Binary {
-                            format: ty,
-                            op: ShiftRight,
-                            left: Box::new(literal(a)),
-                            right: Box::new(inner.clone()),
-                        });
-                        check(OldMachineTerm::Binary {
-                            format: ty,
-                            op: Add,
-                            left: Box::new(inner),
-                            right: Box::new(literal(1)),
-                        });
+                        check(OldMachineTerm::written_binary(
+                            ty,
+                            ShiftRight,
+                            literal(a),
+                            inner.clone(),
+                        ));
+                        check(OldMachineTerm::written_binary(ty, Add, inner, literal(1)));
                     }
                 }
             }
@@ -2040,22 +2043,22 @@ mod tests {
                 (OldMachineTerm::int64_constant(-1), Int64, None),
                 (OldMachineTerm::uint64_constant(1 << 32), UInt64, None),
                 (
-                    OldMachineTerm::Binary {
-                        format: UInt64,
-                        op: MachineBinaryOp::Add,
-                        left: Box::new(OldMachineTerm::uint64_constant(1)),
-                        right: Box::new(OldMachineTerm::uint64_constant(0)),
-                    },
+                    OldMachineTerm::written_binary(
+                        UInt64,
+                        MachineBinaryOp::Add,
+                        OldMachineTerm::uint64_constant(1),
+                        OldMachineTerm::uint64_constant(0),
+                    ),
                     UInt64,
                     None,
                 ),
             ] {
-                let term = OldMachineTerm::Binary {
+                let term = OldMachineTerm::written_binary(
                     format,
-                    op: MachineBinaryOp::ShiftRight,
-                    left: Box::new(OldMachineTerm::uint64_constant(u64::MAX)),
-                    right: Box::new(count),
-                };
+                    MachineBinaryOp::ShiftRight,
+                    OldMachineTerm::uint64_constant(u64::MAX),
+                    count,
+                );
                 let root = KernelTermImport::default().machine(format, &term);
                 let arithmetic = KernelTermImport::default()
                     .machine_arithmetic(format, &term)
@@ -2097,12 +2100,12 @@ mod tests {
             ),
         ] {
             let count = OldMachineTerm::read_named(point.clone(), address.clone(), kind);
-            let expression = OldMachineTerm::Binary {
+            let expression = OldMachineTerm::written_binary(
                 format,
-                op: MachineBinaryOp::ShiftRight,
-                left: Box::new(OldMachineTerm::var(Variable(10994033))),
-                right: Box::new(count.clone()),
-            };
+                MachineBinaryOp::ShiftRight,
+                OldMachineTerm::var(Variable(10994033)),
+                count.clone(),
+            );
             let root = KernelTermImport::default().machine(format, &expression);
             let KernelTermNode::MachineBinary { arguments, .. } = root.node() else {
                 panic!("retained shift");
@@ -2139,12 +2142,7 @@ mod tests {
                         MachineIntegerConstant::from_integer(ty.format(), &2.into()).unwrap(),
                     )
                     .unwrap();
-                let boxed = OldMachineTerm::Binary {
-                    format: ty,
-                    op,
-                    left: Box::new(left.clone()),
-                    right: Box::new(right.clone()),
-                };
+                let boxed = OldMachineTerm::written_binary(ty, op, left.clone(), right.clone());
                 let shared = KernelTermImport::default().machine(ty, &boxed);
                 let observation = SharedMachineIntegerTerm::from_shared(ty, shared).unwrap();
                 let source = IntegerTerm::Machine(observation.clone());
@@ -2187,12 +2185,12 @@ mod tests {
     fn operand_view_observation_preserves_format_admission() {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::UInt32;
-        let boxed = OldMachineTerm::Binary {
-            format: ty,
-            op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::var(Variable(956101))),
-            right: Box::new(OldMachineTerm::uint32_constant(0)),
-        };
+        let boxed = OldMachineTerm::written_binary(
+            ty,
+            MachineBinaryOp::Add,
+            OldMachineTerm::var(Variable(956101)),
+            OldMachineTerm::uint32_constant(0),
+        );
         let shared = KernelTermImport::default().machine(ty, &boxed);
         for observed_ty in [
             MachineIntegerType::Int8,
@@ -2484,12 +2482,12 @@ mod cast_tests {
                     OldMachineTerm::uint64_constant(u64::MAX),
                 ),
             ] {
-                let computed = OldMachineTerm::Binary {
+                let computed = OldMachineTerm::written_binary(
                     format,
-                    op: MachineBinaryOp::BitwiseOr,
-                    left: Box::new(literal.clone()),
-                    right: Box::new(literal.clone()),
-                };
+                    MachineBinaryOp::BitwiseOr,
+                    literal.clone(),
+                    literal.clone(),
+                );
                 for operand in [literal, computed] {
                     let boxed = op.build_raw(operand);
                     let root = KernelTermImport::default().machine(destination, &boxed);

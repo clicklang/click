@@ -92,12 +92,7 @@ fn pointer_index_keys_match_native_arithmetic_and_opaque_binders() {
                 MachineBinaryOp::Multiply,
                 MachineBinaryOp::BitwiseAnd,
             ] {
-                let term = OldMachineTerm::Binary {
-                    format: ty,
-                    op,
-                    left: leaf.clone().into(),
-                    right: leaf.clone().into(),
-                };
+                let term = OldMachineTerm::written_binary(ty, op, leaf.clone(), leaf.clone());
                 let leaf_root = KernelTerm::retained_machine_operand(ty, V::Old(&leaf));
                 let root =
                     KernelTerm::machine_binary_shared(ty, op, [leaf_root.clone(), leaf_root]);
@@ -137,12 +132,12 @@ fn pointer_index_keys_match_native_arithmetic_and_opaque_binders() {
 fn pointer_index_keys_preserve_quantifiers_free_variables_and_stride() {
     let _session = VerificationSession::enter();
     let build = |bound, free, width, unsigned, ty| {
-        let term = OldMachineTerm::Binary {
-            format: ty,
-            op: MachineBinaryOp::Add,
-            left: OldMachineTerm::var(Variable(bound)).into(),
-            right: OldMachineTerm::var(Variable(free)).into(),
-        };
+        let term = OldMachineTerm::written_binary(
+            ty,
+            MachineBinaryOp::Add,
+            OldMachineTerm::var(Variable(bound)),
+            OldMachineTerm::var(Variable(free)),
+        );
         quantified(
             Variable(bound),
             offset(retained(ty, &term), width, unsigned),
@@ -191,12 +186,12 @@ fn pointer_index_keys_erase_states_only_for_candidate_selection() {
             Box::new(pointer.clone()),
             kind,
         );
-        let sum = OldMachineTerm::Binary {
-            format: MachineIntegerType::Int32,
-            op: MachineBinaryOp::Add,
-            left: load.clone().into(),
-            right: load.into(),
-        };
+        let sum = OldMachineTerm::written_binary(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            load.clone(),
+            load,
+        );
         fact(offset(retained(MachineIntegerType::Int32, &sum), 4, false))
     };
     let a = make(before.clone(), LoadKind::Int32);
@@ -226,12 +221,12 @@ fn pointer_index_fold_keys_restore_shadowed_binders_and_keep_free_variables() {
             initial: OldMachineTerm::var(Variable(bound)).into(),
             accumulator: Variable(bound),
             item: Variable(item),
-            body: OldMachineTerm::Binary {
-                format: ty,
-                op: MachineBinaryOp::Add,
-                left: OldMachineTerm::var(Variable(bound)).into(),
-                right: OldMachineTerm::var(Variable(free)).into(),
-            }
+            body: OldMachineTerm::written_binary(
+                ty,
+                MachineBinaryOp::Add,
+                OldMachineTerm::var(Variable(bound)),
+                OldMachineTerm::var(Variable(free)),
+            )
             .into(),
         };
         let leaf = KernelTerm::retained_machine_operand(ty, V::Old(&fold));

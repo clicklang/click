@@ -330,6 +330,16 @@ Complement export keeps a shared prefix intact and rejects a nonword
 operand. A numeric import can resolve a registered load name while an
 exact-field import reproduces its declaration.
 
+The binary deletion replaces the recursive operands of
+`OldMachineTerm::Binary` with two `StoredBinaryOperand` handles. Use
+`MachineOperandView::binary()` to borrow the operator and both children.
+Each handle supplies its own `written()` output on demand. The result
+carrier, operator format and shift-count format can differ. Checking uses
+the count's format before applying the signed or unsigned shift rule.
+Written comparison import visits a shared child once per observation format.
+The XOR normalizer counts parity over shared subexpressions and keeps the
+first written occurrence of each surviving operand.
+
 The step 4a deletion probe at `cb12c0a370` removed only the enum arm and ran
 `cargo check --all-targets --features fast-gate`. The compiler reported the
 missing arm at 70 distinct lines across 38 files, including tests. Two

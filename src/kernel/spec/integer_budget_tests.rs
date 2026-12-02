@@ -161,8 +161,8 @@ fn integer_existential_scopes_definedness_with_its_witness() {
                         binary_node!(
                             Int32,
                             Add,
-                            Box::new(OldMachineTerm::var(left)),
-                            Box::new(OldMachineTerm::var(right)),
+                            OldMachineTerm::var(left),
+                            OldMachineTerm::var(right),
                         ),
                     ))
                     .into(),

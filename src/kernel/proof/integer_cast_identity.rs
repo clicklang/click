@@ -289,8 +289,8 @@ mod tests {
                 let narrowed = binary_node!(
                     Int32,
                     BitwiseAnd,
-                    Box::new(value.clone()),
-                    Box::new(OldMachineTerm::constant(mask)),
+                    value.clone(),
+                    OldMachineTerm::constant(mask),
                 );
                 let observed = IntegerTerm::from_machine(destination, narrowed).unwrap();
                 Proposition::condition_is(

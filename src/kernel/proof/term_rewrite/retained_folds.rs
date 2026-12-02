@@ -90,8 +90,8 @@ mod tests {
                 body: Box::new(binary_node!(
                     Int32,
                     Add,
-                    Box::new(source.clone()),
-                    Box::new(OldMachineTerm::var(Variable(32))),
+                    source.clone(),
+                    OldMachineTerm::var(Variable(32)),
                 )),
             };
             let fold = KernelFold::import_machine(&native).unwrap();

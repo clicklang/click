@@ -964,13 +964,9 @@ mod exact_word_address_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = || OldMachineTerm::var(Variable(985301));
         let constant = OldMachineTerm::uint64_constant;
-        let binary =
-            |format, op, left: OldMachineTerm, right: OldMachineTerm| OldMachineTerm::Binary {
-                format,
-                op,
-                left: left.into(),
-                right: right.into(),
-            };
+        let binary = |format, op, left: OldMachineTerm, right: OldMachineTerm| {
+            OldMachineTerm::written_binary(format, op, left, right)
+        };
         let and = |left, right| {
             binary(
                 MachineIntegerType::UInt64,
@@ -1355,12 +1351,12 @@ mod exact_word_address_tests {
         ] {
             for mirrored in [false, true] {
                 let _session = crate::kernel::VerificationSession::enter();
-                let value = OldMachineTerm::Binary {
+                let value = OldMachineTerm::written_binary(
                     format,
-                    op: MachineBinaryOp::Add,
-                    left: OldMachineTerm::var(Variable(985321)).into(),
-                    right: OldMachineTerm::var(Variable(985322)).into(),
-                };
+                    MachineBinaryOp::Add,
+                    OldMachineTerm::var(Variable(985321)),
+                    OldMachineTerm::var(Variable(985322)),
+                );
                 let constant = |n| {
                     crate::kernel::machine_integer::range::constant_word(
                         format,

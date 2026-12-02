@@ -514,55 +514,54 @@ fn division_word(
     divisor: OldMachineTerm,
 ) -> Option<OldMachineTerm> {
     use OldMachineTerm as T;
-    let (operand, divisor) = (Box::new(operand), Box::new(divisor));
     let candidates = match division {
         Division::Quotient => [
             binary_node!(Int32, Divide, operand.clone(), divisor.clone()),
             binary_node!(UInt32, Divide, operand.clone(), divisor.clone()),
-            T::Binary {
-                format: MachineIntegerType::Int64,
-                op: MachineBinaryOp::Divide,
-                left: operand.clone(),
-                right: divisor.clone(),
-            },
-            T::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Divide,
-                left: operand,
-                right: divisor,
-            },
+            T::written_binary(
+                MachineIntegerType::Int64,
+                MachineBinaryOp::Divide,
+                operand.clone(),
+                divisor.clone(),
+            ),
+            T::written_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::Divide,
+                operand,
+                divisor,
+            ),
         ],
         Division::ShiftRight => [
             binary_node!(Int32, ShiftRight, operand.clone(), divisor.clone()),
             binary_node!(UInt32, ShiftRight, operand.clone(), divisor.clone()),
-            T::Binary {
-                format: MachineIntegerType::Int64,
-                op: MachineBinaryOp::ShiftRight,
-                left: operand.clone(),
-                right: divisor.clone(),
-            },
-            T::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::ShiftRight,
-                left: operand,
-                right: divisor,
-            },
+            T::written_binary(
+                MachineIntegerType::Int64,
+                MachineBinaryOp::ShiftRight,
+                operand.clone(),
+                divisor.clone(),
+            ),
+            T::written_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::ShiftRight,
+                operand,
+                divisor,
+            ),
         ],
         Division::Remainder => [
             binary_node!(Int32, Remainder, operand.clone(), divisor.clone()),
             binary_node!(UInt32, Remainder, operand.clone(), divisor.clone()),
-            T::Binary {
-                format: MachineIntegerType::Int64,
-                op: MachineBinaryOp::Remainder,
-                left: operand.clone(),
-                right: divisor.clone(),
-            },
-            T::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Remainder,
-                left: operand,
-                right: divisor,
-            },
+            T::written_binary(
+                MachineIntegerType::Int64,
+                MachineBinaryOp::Remainder,
+                operand.clone(),
+                divisor.clone(),
+            ),
+            T::written_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::Remainder,
+                operand,
+                divisor,
+            ),
         ],
     };
     let mut accepted = candidates.into_iter().filter(|word| {
@@ -1121,8 +1120,8 @@ fn a_division_reads_only_at_its_own_signedness() {
         OldMachineTerm::var(Variable(172_071)),
         OldMachineTerm::constant(4),
     );
-    let signed = binary_node!(Int32, Divide, Box::new(x.clone()), Box::new(four.clone()));
-    let unsigned = binary_node!(UInt32, Divide, Box::new(x), Box::new(four));
+    let signed = binary_node!(Int32, Divide, x.clone(), four.clone());
+    let unsigned = binary_node!(UInt32, Divide, x, four);
     assert!(representation::word_division(Ty::UInt32, &signed).is_none());
     assert!(representation::word_division(Ty::Int32, &unsigned).is_none());
     let machine = |word: OldMachineTerm, ty: Ty| -> SharedMachineIntegerTerm {

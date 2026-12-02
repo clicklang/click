@@ -58,7 +58,7 @@ pub(crate) fn is_sign_free_word_operator(term: &crate::kernel::OldMachineTerm) -
     use crate::kernel::{MachineBinaryOp as Op, MachineIntegerType as Ty};
     matches!(
         term,
-        crate::kernel::OldMachineTerm::Binary {
+        crate::kernel::OldMachineTerm::RetainedBinary {
             format: Ty::Int32,
             op: Op::Add
                 | Op::Subtract
@@ -200,7 +200,7 @@ mod tests {
         assert_eq!(kinds(&lines), vec!["uint32-constant-peeled"], "{lines:?}");
         assert!(matches!(
             sum,
-            Some(OldMachineTerm::Binary { left, .. }) if *left == sigma
+            Some(OldMachineTerm::RetainedBinary { left, .. }) if *left == sigma
         ));
         let lines = capture(|| {
             let _ = sigma.clone().into_index_word32();

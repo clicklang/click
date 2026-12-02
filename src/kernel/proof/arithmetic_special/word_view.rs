@@ -98,12 +98,12 @@ pub(super) fn hashes(roots: &[Word<'_>]) -> Option<HashMap<Key, u64>> {
                     pending.extend([(word, true), (right, false), (left, false)]);
                     continue;
                 }
-                let header = OldMachineTerm::Binary {
+                let header = OldMachineTerm::written_binary(
                     format,
                     op,
-                    left: Box::new(OldMachineTerm::constant(0)),
-                    right: Box::new(OldMachineTerm::constant(0)),
-                };
+                    OldMachineTerm::constant(0),
+                    OldMachineTerm::constant(0),
+                );
                 let mut hash = DefaultHasher::new();
                 std::mem::discriminant(&header).hash(&mut hash);
                 (format, op).hash(&mut hash);

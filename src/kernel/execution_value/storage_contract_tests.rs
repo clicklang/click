@@ -291,12 +291,12 @@ fn stored_binary_values_keep_the_operation_format_and_the_written_bits_of_each_l
     let literal = OldMachineTerm::literal_word(MachineIntegerType::UInt8, 0x101);
     let variable = OldMachineTerm::var(Variable(997551));
     for [left, right] in [[literal.clone(), variable.clone()], [variable, literal]] {
-        let word = OldMachineTerm::Binary {
-            op: crate::kernel::MachineBinaryOp::Subtract,
-            format: MachineIntegerType::Int32,
-            left: Box::new(left),
-            right: Box::new(right),
-        };
+        let word = OldMachineTerm::written_binary(
+            MachineIntegerType::Int32,
+            crate::kernel::MachineBinaryOp::Subtract,
+            left,
+            right,
+        );
         let original = ProgramValue::UInt32(word);
         let stored = RetainedProgramValue::from(original.clone());
         let StoredProgramPayload::Machine {
@@ -969,12 +969,12 @@ fn nonnumeric_storage_keys_preserve_native_pairwise_order_and_hash_classes() {
             to: MachineIntegerType::UInt8,
             value: crate::kernel::StoredConditionTerm::constant(true),
         },
-        OldMachineTerm::Binary {
-            format: MachineIntegerType::UInt8,
-            op: MachineBinaryOp::BitwiseAnd,
-            left: Box::new(OldMachineTerm::var(Variable(998601))),
-            right: Box::new(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1)),
-        },
+        OldMachineTerm::written_binary(
+            MachineIntegerType::UInt8,
+            MachineBinaryOp::BitwiseAnd,
+            OldMachineTerm::var(Variable(998601)),
+            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
+        ),
         OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
         OldMachineTerm::var(Variable(998601)),
         OldMachineTerm::bool_cast_stored(

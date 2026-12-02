@@ -536,12 +536,12 @@ fn pointer_comparison_preserves_base_evidence_through_aliases_and_scopes() {
 fn selected_cursor_chain() -> (Proposition, Vec<Proposition>) {
     let total = OldMachineTerm::var(Variable(2));
     let remaining = OldMachineTerm::var(Variable(1_000_002));
-    let after = OldMachineTerm::Binary {
-        format: MachineIntegerType::UInt64,
-        op: MachineBinaryOp::Subtract,
-        left: Box::new(remaining.clone()),
-        right: Box::new(OldMachineTerm::uint64_constant(5552)),
-    };
+    let after = OldMachineTerm::written_binary(
+        MachineIntegerType::UInt64,
+        MachineBinaryOp::Subtract,
+        remaining.clone(),
+        OldMachineTerm::uint64_constant(5552),
+    );
     let prefix = |remaining: OldMachineTerm| OldMachineTerm::ClickFunctionApplication {
         name: "prefix".into(),
         arguments: vec![
@@ -551,18 +551,13 @@ fn selected_cursor_chain() -> (Proposition, Vec<Proposition>) {
     };
     let first = prefix(remaining);
     let count = prefix(after.clone());
-    let sum = binary_node!(
-        Int32,
-        Add,
-        Box::new(first.clone()),
-        Box::new(OldMachineTerm::constant(5552)),
+    let sum = binary_node!(Int32, Add, first.clone(), OldMachineTerm::constant(5552),);
+    let difference = OldMachineTerm::written_binary(
+        MachineIntegerType::UInt64,
+        MachineBinaryOp::Subtract,
+        total.clone(),
+        after,
     );
-    let difference = OldMachineTerm::Binary {
-        format: MachineIntegerType::UInt64,
-        op: MachineBinaryOp::Subtract,
-        left: Box::new(total.clone()),
-        right: Box::new(after),
-    };
     let original = Pointer::new(
         Address::new(
             AddressBase::ExternalArgument,
@@ -763,12 +758,12 @@ fn selected_native_cursor_normalization_is_stable_across_context_orders() {
         .with_address(original.address().with_offset(AddressOffset::add(
             original.address().offset.clone(),
             AddressOffset::scale_int64(
-                OldMachineTerm::Binary {
-                    format: MachineIntegerType::UInt64,
-                    op: MachineBinaryOp::Add,
-                    left: Box::new(first),
-                    right: Box::new(second),
-                },
+                OldMachineTerm::written_binary(
+                    MachineIntegerType::UInt64,
+                    MachineBinaryOp::Add,
+                    first,
+                    second,
+                ),
                 1,
                 true,
             ),

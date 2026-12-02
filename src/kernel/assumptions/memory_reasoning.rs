@@ -714,7 +714,7 @@ impl PureFactContext {
         {
             return true;
         }
-        let OldMachineTerm::Binary {
+        let OldMachineTerm::RetainedBinary {
             op: MachineBinaryOp::Subtract,
             format: MachineIntegerType::UInt64,
             left: end,

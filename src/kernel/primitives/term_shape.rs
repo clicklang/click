@@ -10,7 +10,7 @@ use crate::kernel::{MachineCastSpelling, cast_op};
 /// A two-operand arithmetic [`OldMachineTerm`] operator.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) enum BitvectorBinaryOp {
-    /// A format-carrying machine operator ([`OldMachineTerm::Binary`]).
+    /// A format-carrying machine operator ([`OldMachineTerm::RetainedBinary`]).
     Machine(MachineIntegerType, MachineBinaryOp),
     Float32(FloatBinaryOperator),
     Float64(FloatBinaryOperator),
@@ -49,7 +49,7 @@ impl OldMachineTerm {
     /// conversion.
     pub(crate) fn machine_operator(&self) -> Option<MachineOperator> {
         match self {
-            Self::Binary { op, format, .. } => Some(MachineOperator::Binary(*op, *format)),
+            Self::RetainedBinary { op, format, .. } => Some(MachineOperator::Binary(*op, *format)),
             Self::RetainedUnary(unary) => {
                 let (format, op, _) = unary.parts();
                 Some(MachineOperator::Unary(op, format))
@@ -64,7 +64,7 @@ impl OldMachineTerm {
     pub(crate) fn as_binary(&self) -> Option<(BitvectorBinaryOp, &Self, &Self)> {
         match self {
             Self::SharedLeaf(_) | Self::PureApplicationCount(_) => None,
-            Self::Binary {
+            Self::RetainedBinary {
                 format,
                 op,
                 left,
@@ -225,12 +225,9 @@ impl BitvectorBinaryOp {
         };
         let (left, right) = (Box::new(left), Box::new(right));
         match self {
-            Self::Machine(format, op) => OldMachineTerm::Binary {
-                format,
-                op,
-                left,
-                right,
-            },
+            Self::Machine(format, op) => {
+                OldMachineTerm::written_binary(format, op, *(left), *(right))
+            }
             Self::Float32(operator) => {
                 crate::kernel::KernelFloatType::Float32.written_binary(operator, [&left, &right])
             }

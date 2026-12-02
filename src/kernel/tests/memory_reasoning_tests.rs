@@ -1487,18 +1487,8 @@ fn disjoint_range_proves_mutable_frame_cell_distinct() {
         "p".into(),
         AddressOffset::scaled_int32_node(j_bits.clone(), 4),
     );
-    let i_plus_one = binary_node!(
-        Int32,
-        Add,
-        Box::new(i_bits.clone()),
-        Box::new(OldMachineTerm::constant(1)),
-    );
-    let j_plus_one = binary_node!(
-        Int32,
-        Add,
-        Box::new(j_bits.clone()),
-        Box::new(OldMachineTerm::constant(1)),
-    );
+    let i_plus_one = binary_node!(Int32, Add, i_bits.clone(), OldMachineTerm::constant(1),);
+    let j_plus_one = binary_node!(Int32, Add, j_bits.clone(), OldMachineTerm::constant(1),);
     let assumptions = PureFactContext::new()
         .assume_condition_field(
             StoredConditionTerm::signed_less_than(i_bits.clone(), i_plus_one.clone()),
@@ -3108,13 +3098,8 @@ fn integer_range_fold_endpoint_congruence_normalizes_an_affine_endpoint() {
     let successor_of_predecessor = binary_node!(
         Int32,
         Add,
-        Box::new(binary_node!(
-            Int32,
-            Subtract,
-            Box::new(hi.clone()),
-            Box::new(OldMachineTerm::constant(1)),
-        )),
-        Box::new(OldMachineTerm::constant(1)),
+        binary_node!(Int32, Subtract, hi.clone(), OldMachineTerm::constant(1),),
+        OldMachineTerm::constant(1),
     );
     let left = integer_array_fold(
         &memory,
@@ -4776,12 +4761,7 @@ fn assumptions_reject_forall_based_on_a_shadowed_prefix_index() {
             Box::new(Proposition::condition_is(
                 StoredConditionTerm::signed_less_than(
                     k_bits.clone(),
-                    binary_node!(
-                        Int32,
-                        Add,
-                        Box::new(i_bits.clone()),
-                        Box::new(OldMachineTerm::constant(1)),
-                    ),
+                    binary_node!(Int32, Add, i_bits.clone(), OldMachineTerm::constant(1),),
                 ),
                 true,
             )),
@@ -5815,7 +5795,7 @@ mod stated_range_guard_derivation {
         else {
             panic!("symbolic endpoints carry guards");
         };
-        let count = binary_node!(Int32, Subtract, Box::new(end), Box::new(start));
+        let count = binary_node!(Int32, Subtract, end, start);
         let fits = StoredConditionTerm::unsigned_less_equal(
             OldMachineTerm::sign_cast32(
                 MachineIntegerType::Int32,

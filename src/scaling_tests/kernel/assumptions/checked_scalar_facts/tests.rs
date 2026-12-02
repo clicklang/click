@@ -197,11 +197,8 @@ fn arithmetic_call_endpoint_keys_preserve_argument_identity_and_opaque_refusal()
             value,
         )
     };
-    let add = |left, right| OldMachineTerm::Binary {
-        format: MachineIntegerType::Int32,
-        op: MachineBinaryOp::Add,
-        left: Box::new(left),
-        right: Box::new(right),
+    let add = |left, right| {
+        OldMachineTerm::written_binary(MachineIntegerType::Int32, MachineBinaryOp::Add, left, right)
     };
     let invert = |operand| {
         OldMachineTerm::written_unary(

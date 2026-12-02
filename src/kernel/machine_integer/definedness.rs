@@ -387,12 +387,12 @@ mod shared_query_tests {
             let variable = OldMachineTerm::var(Variable(982201));
             let words = [
                 variable.clone(),
-                OldMachineTerm::Binary {
+                OldMachineTerm::written_binary(
                     format,
-                    op: MachineBinaryOp::Add,
-                    left: Box::new(variable.clone()),
-                    right: Box::new(variable.clone()),
-                },
+                    MachineBinaryOp::Add,
+                    variable.clone(),
+                    variable.clone(),
+                ),
                 OldMachineTerm::Cast {
                     spelling: crate::kernel::MachineCastSpelling::Generic,
                     from: MachineIntegerType::Int32,
@@ -443,12 +443,12 @@ mod shared_query_tests {
             let variable = OldMachineTerm::var(Variable(982204));
             let words = [
                 variable.clone(),
-                OldMachineTerm::Binary {
+                OldMachineTerm::written_binary(
                     format,
-                    op: MachineBinaryOp::Add,
-                    left: Box::new(variable.clone()),
-                    right: Box::new(variable.clone()),
-                },
+                    MachineBinaryOp::Add,
+                    variable.clone(),
+                    variable.clone(),
+                ),
                 OldMachineTerm::Cast {
                     spelling: MachineCastSpelling::Generic,
                     from: MachineIntegerType::Int32,

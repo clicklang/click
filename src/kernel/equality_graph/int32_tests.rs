@@ -14,18 +14,8 @@ fn unsigned_composition(value: OldMachineTerm) -> OldMachineTerm {
     binary_node!(
         Int32,
         BitwiseXor,
-        Box::new(binary_node!(
-            UInt32,
-            Remainder,
-            Box::new(value.clone()),
-            Box::new(var(90_001)),
-        )),
-        Box::new(binary_node!(
-            UInt32,
-            Divide,
-            Box::new(value),
-            Box::new(var(90_002)),
-        )),
+        binary_node!(UInt32, Remainder, value.clone(), var(90_001),),
+        binary_node!(UInt32, Divide, value, var(90_002),),
     )
 }
 
@@ -48,14 +38,9 @@ fn unsigned_congruence_propagates_late_aliases_without_injectivity_or_signed_coe
         &unsigned_composition(a.clone()),
         &unsigned_composition(b.clone())
     ));
-    let unsigned = binary_node!(
-        UInt32,
-        Remainder,
-        Box::new(a.clone()),
-        Box::new(var(90_001))
-    );
-    let signed = binary_node!(Int32, Remainder, Box::new(b.clone()), Box::new(var(90_001)));
-    let quotient = binary_node!(UInt32, Divide, Box::new(b.clone()), Box::new(var(90_001)));
+    let unsigned = binary_node!(UInt32, Remainder, a.clone(), var(90_001));
+    let signed = binary_node!(Int32, Remainder, b.clone(), var(90_001));
+    let quotient = binary_node!(UInt32, Divide, b.clone(), var(90_001));
     assert!(!graph.are_int32_equal(&unsigned, &signed));
     assert!(!graph.are_int32_equal(&unsigned, &quotient));
     let mut results_only = EqualityGraph::default();
@@ -64,12 +49,7 @@ fn unsigned_congruence_propagates_late_aliases_without_injectivity_or_signed_coe
         &unsigned_composition(b.clone()),
     );
     assert!(!results_only.are_int32_equal(&a, &b));
-    let undefined = binary_node!(
-        UInt32,
-        Divide,
-        Box::new(a),
-        Box::new(OldMachineTerm::constant(0))
-    );
+    let undefined = binary_node!(UInt32, Divide, a, OldMachineTerm::constant(0));
     assert!(!graph.are_int32_equal(&undefined, &OldMachineTerm::constant(0)));
 }
 
@@ -120,14 +100,7 @@ fn int32_equality_is_transitive_symmetric_and_branch_local() {
 #[test]
 fn shallow_scalar_decision_uses_graph_congruence_and_keeps_branch_scope() {
     let (a, b) = (var(1), var(2));
-    let plus_one = |value| {
-        binary_node!(
-            Int32,
-            Add,
-            Box::new(value),
-            Box::new(OldMachineTerm::constant(1))
-        )
-    };
+    let plus_one = |value| binary_node!(Int32, Add, value, OldMachineTerm::constant(1));
     let premise = eq(&a, &b);
     let parent = PureFactContext::new();
     let branch = parent.clone().assume_condition_field(premise.clone(), true);
@@ -540,23 +513,9 @@ fn int32_classes_are_typed_and_integer_operators_have_congruence() {
         &(AddressOffset::scale_int32(a.clone(), 4)).clone(),
         &(AddressOffset::scale_int32(b.clone(), 4)).clone(),
     ));
-    let plus_one = |value| {
-        binary_node!(
-            Int32,
-            Add,
-            Box::new(value),
-            Box::new(OldMachineTerm::constant(1))
-        )
-    };
+    let plus_one = |value| binary_node!(Int32, Add, value, OldMachineTerm::constant(1));
     assert!(graph.are_int32_equal(&plus_one(a.clone()), &plus_one(b.clone())));
-    let minus_one = |value| {
-        binary_node!(
-            Int32,
-            Subtract,
-            Box::new(value),
-            Box::new(OldMachineTerm::constant(1))
-        )
-    };
+    let minus_one = |value| binary_node!(Int32, Subtract, value, OldMachineTerm::constant(1));
     assert!(graph.are_int32_equal(&minus_one(a.clone()), &minus_one(b.clone())));
     assert!(!graph.are_int32_equal(&plus_one(a), &minus_one(b)));
     graph.add_offset_equality(
@@ -633,7 +592,7 @@ fn int32_load_identity_keeps_states_separate() {
             .equality_graph
             .are_offsets_equal(&(scale(load(&after))).clone(), &(scale(a.clone())).clone())
     );
-    let sum = |value| binary_node!(Int32, Add, Box::new(value), Box::new(var(42)));
+    let sum = |value| binary_node!(Int32, Add, value, var(42));
     assert!(
         context
             .equality_graph

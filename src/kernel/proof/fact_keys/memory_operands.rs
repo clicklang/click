@@ -403,12 +403,12 @@ mod tests {
                 MachineBinaryOp::ShiftLeft,
                 MachineBinaryOp::ShiftRight,
             ] {
-                let native = OldMachineTerm::Binary {
+                let native = OldMachineTerm::written_binary(
                     format,
                     op,
-                    left: Box::new(OldMachineTerm::var(Variable(998201))),
-                    right: Box::new(OldMachineTerm::var(Variable(998202))),
-                };
+                    OldMachineTerm::var(Variable(998201)),
+                    OldMachineTerm::var(Variable(998202)),
+                );
                 let shared = KernelTermImport::default()
                     .machine_arithmetic(format, &native)
                     .unwrap();
@@ -496,12 +496,12 @@ mod tests {
             &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         );
         let format = MachineIntegerType::Int32;
-        let native = OldMachineTerm::Binary {
+        let native = OldMachineTerm::written_binary(
             format,
-            op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::var(variable)),
-            right: Box::new(OldMachineTerm::constant(1)),
-        };
+            MachineBinaryOp::Add,
+            OldMachineTerm::var(variable),
+            OldMachineTerm::constant(1),
+        );
         let shared = KernelTermImport::default()
             .machine_arithmetic(format, &native)
             .unwrap();

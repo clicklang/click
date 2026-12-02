@@ -227,12 +227,7 @@ mod tests {
 
         let ty = Ty::UInt32;
         let literal = OldMachineTerm::constant;
-        let binary = |op, left, right| OldMachineTerm::Binary {
-            format: ty,
-            op,
-            left: Box::new(left),
-            right: Box::new(right),
-        };
+        let binary = |op, left, right| OldMachineTerm::written_binary(ty, op, left, right);
         let samples = [4, 16, 64].map(|size| {
             let mut input = OldMachineTerm::var(crate::kernel::Variable(996000));
             for _ in 0..size {
@@ -285,12 +280,7 @@ mod tests {
                 format,
                 CompareRelation::GreaterEqual,
                 [
-                    &OldMachineTerm::Binary {
-                        format,
-                        op,
-                        left: Box::new(left),
-                        right: Box::new(right),
-                    },
+                    &OldMachineTerm::written_binary(format, op, left, right),
                     &bound,
                 ],
             );

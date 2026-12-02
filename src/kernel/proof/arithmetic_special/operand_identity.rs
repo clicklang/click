@@ -180,12 +180,12 @@ mod tests {
                 MachineBinaryOp::BitwiseOr,
                 MachineBinaryOp::BitwiseXor,
             ] {
-                let native = OldMachineTerm::Binary {
+                let native = OldMachineTerm::written_binary(
                     format,
                     op,
-                    left: Box::new(OldMachineTerm::var(Variable(997101))),
-                    right: Box::new(OldMachineTerm::var(Variable(997102))),
-                };
+                    OldMachineTerm::var(Variable(997101)),
+                    OldMachineTerm::var(Variable(997102)),
+                );
                 let Some(root) = KernelTermImport::default().machine_arithmetic(format, &native)
                 else {
                     continue;

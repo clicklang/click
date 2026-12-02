@@ -386,12 +386,7 @@ mod tests {
                     OldMachineTerm::uint64_constant(value)
                 }
             };
-            let written = OldMachineTerm::Binary {
-                format: ty,
-                op,
-                left: Box::new(literal(a)),
-                right: Box::new(literal(b)),
-            };
+            let written = OldMachineTerm::written_binary(ty, op, literal(a), literal(b));
             let shared = SharedMachineIntegerTerm::from_shared(
                 ty,
                 KernelTermImport::default()
