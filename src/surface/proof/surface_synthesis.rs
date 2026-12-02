@@ -1107,81 +1107,104 @@ fn record_surface_synthesis_exhaustion(category: &'static str) {
 }
 
 fn bitvector_term_exceeds_depth_limit(root: &OldMachineTerm) -> bool {
-    bitvector_term_exceeds_depth_limit_from(root, 0)
+    bitvector_operand_exceeds_depth_limit(root.into(), 0)
 }
 
-/// Whether an address offset that is one scaled index has a path below the
-/// index, entered at `depth`, that reaches the depth limit.
-fn scaled_index_exceeds_depth_limit(offset: &AddressOffset, depth: usize) -> bool {
+fn scaled_index_exceeds_depth_limit<T: crate::kernel::OffsetTree>(
+    offset: &T,
+    depth: usize,
+) -> bool {
     match offset.view() {
         OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
-            bitvector_term_exceeds_depth_limit_from(index.structural_value(), depth)
+            let view = index
+                .shared_operand()
+                .map(MachineOperandView::Shared)
+                .unwrap_or_else(|| index.operand_view());
+            bitvector_operand_exceeds_depth_limit(view, depth)
         }
         _ => false,
     }
 }
 
-/// Whether some path below `root`, entered at `depth`, reaches the depth
-/// limit. An address's scaled index is owned by its offset view, so its
-/// operand is checked by a nested walk; the answer does not depend on order.
-fn bitvector_term_exceeds_depth_limit_from(root: &OldMachineTerm, depth: usize) -> bool {
+/// Check the paths raising follows. A mixed call and an algebraic match have their
+/// own argument and arm scopes. An offset visits only its selected scaled index.
+fn bitvector_operand_exceeds_depth_limit(root: MachineOperandView<'_>, depth: usize) -> bool {
+    use crate::kernel::KernelTermNode as N;
     let mut pending = vec![(root, depth)];
-    while let Some((term, depth)) = pending.pop() {
+    let mut depths = crate::id_hash::U64Map::<usize>::default();
+    while let Some((view, depth)) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
         if depth >= SURFACE_SYNTHESIS_DEPTH_LIMIT.saturating_sub(1) {
             return true;
         }
-        match term {
-            OldMachineTerm::SharedLeaf(_) | OldMachineTerm::PureApplicationCount(_) => {}
-            crate::kernel::binary_machine_term!(left, right) => {
-                pending.push((left, depth + 1));
-                pending.push((right, depth + 1));
+        if let MachineOperandView::Shared(root) = view {
+            if depths.get(&root.id()).is_some_and(|seen| *seen >= depth) {
+                continue;
             }
-            OldMachineTerm::FloatArithmetic(operation) => pending.extend(
-                operation
-                    .written_operands()
-                    .map(|operand| (operand, depth + 1)),
-            ),
-            crate::kernel::unary_machine_term!(value) => {
-                pending.push((value, depth + 1));
-            }
-            OldMachineTerm::If {
-                then_term,
-                else_term,
-                ..
-            } => {
-                pending.push((then_term, depth + 1));
-                pending.push((else_term, depth + 1));
-            }
-            OldMachineTerm::RangeFold {
-                start,
-                end,
-                initial,
-                body,
-                ..
-            } => {
-                pending.push((start, depth + 1));
-                pending.push((end, depth + 1));
-                pending.push((initial, depth + 1));
-                pending.push((body, depth + 1));
-            }
-            OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-                pending.extend(arguments.iter().map(|argument| (argument, depth + 1)));
-            }
-            OldMachineTerm::ClickFunctionApplication { .. }
-            | OldMachineTerm::AlgebraicMatch { .. }
-            | OldMachineTerm::IntegerToMachine { .. }
-            | OldMachineTerm::BoolCast { .. } => {}
-            OldMachineTerm::MemoryLoad(_, pointer, _) => {
-                if scaled_index_exceeds_depth_limit(&pointer.offset, depth + 1) {
-                    return true;
+            depths.insert(root.id(), depth);
+            match root.node() {
+                N::MemoryLoad { address, .. } | N::IntegerAddress { address, .. } => {
+                    if scaled_index_exceeds_depth_limit(address.offset(), depth + 1) {
+                        return true;
+                    }
+                    continue;
                 }
-            }
-            OldMachineTerm::IntegerAddress(pointer, _) => {
-                if scaled_index_exceeds_depth_limit(&pointer.offset, depth + 1) {
-                    return true;
+                N::FloatRead(read) => {
+                    if scaled_index_exceeds_depth_limit(read.parts().1.offset(), depth + 1) {
+                        return true;
+                    }
+                    continue;
                 }
+                N::FloatConvert { operand, .. } | N::FloatNegate { operand } => {
+                    pending.push((MachineOperandView::Shared(operand), depth + 1));
+                    continue;
+                }
+                N::FloatBinary { arguments, .. } => {
+                    pending.extend(
+                        arguments
+                            .iter()
+                            .map(|arg| (MachineOperandView::Shared(arg), depth + 1)),
+                    );
+                    continue;
+                }
+                N::MachineObservation { operand, .. } => {
+                    pending.push((MachineOperandView::Shared(operand), depth));
+                    continue;
+                }
+                _ => {}
             }
-            OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {}
+        }
+        let view = view.written_input_view();
+        if matches!(view, MachineOperandView::Old(OldMachineTerm::SharedLeaf(_))) {
+            continue;
+        }
+        if let Some((_, _, children)) = view.binary() {
+            pending.extend(children.map(|child| (child, depth + 1)));
+        } else if let Some((_, _, child)) = view.unary() {
+            pending.push((child, depth + 1));
+        } else if let Some((_, _, _, child)) = view.cast() {
+            pending.push((child, depth + 1));
+        } else if let Some((_, branches)) = view.conditional_view() {
+            pending.extend(branches.map(|child| (child, depth + 1)));
+        } else if let Some((_, _, arguments)) = view.fold() {
+            pending.extend(arguments.map(|child| (child, depth + 1)));
+        } else if let Some((_, arguments)) = view.word_call() {
+            pending.extend(arguments.iter().map(|child| (child, depth + 1)));
+        } else if let MachineOperandView::Old(OldMachineTerm::FloatArithmetic(float)) = view {
+            pending.extend(
+                float
+                    .operands()
+                    .iter()
+                    .map(|child| (MachineOperandView::Shared(child), depth + 1)),
+            );
+        } else if let Some((_, cell, _)) = view.written_read_point() {
+            if scaled_index_exceeds_depth_limit(&cell.offset, depth + 1) {
+                return true;
+            }
+        } else if let Some(cell) = view.integer_address()
+            && scaled_index_exceeds_depth_limit(cell.offset(), depth + 1)
+        {
+            return true;
         }
     }
     false
@@ -8387,6 +8410,7 @@ fn synthesize_surface_pointer(
     {
         return Some(expression);
     }
+    let mut unspellable_index: Option<(Address, u32)> = None;
     if let Some(expression) = state
         .locals()
         .pointer_objects_in_block(&pointer.base)
@@ -8431,6 +8455,13 @@ fn synthesize_surface_pointer(
                     .then_some(name);
                 }
             };
+            // Raising the displacement does not depend on the local name. Reuse a
+            // failed attempt only for the same address handle and stride.
+            if unspellable_index.as_ref().is_some_and(|(address, width)| {
+                *width == element_width && address.shared().same_handle(base.address().shared())
+            }) {
+                return None;
+            }
             let Some(index) = synthesis_element_index(pointer, base, element_width) else {
                 let bytes = pointer
                     .element_index_from_base_with_width(base, 1)?
@@ -8440,17 +8471,21 @@ fn synthesize_surface_pointer(
                     bytes: bytes.into(),
                 });
             };
-            let base = name;
             if pointer_indices::literal(index.operand_view()) == Some(OldMachineTerm::constant(0)) {
-                return Some(base);
+                return Some(name);
             }
-            let index = contract_expression_to_program_expression(&pointer_indices::raise(
+            let Some(index) = pointer_indices::raise(
                 index.operand_view(),
                 parameter_binding,
                 state,
                 bound_variables,
-            )?)?;
-            Some(ProgramExpression::Add(Box::new(base), Box::new(index)))
+            )
+            .as_ref()
+            .and_then(contract_expression_to_program_expression) else {
+                unspellable_index = Some((base.address().clone(), element_width));
+                return None;
+            };
+            Some(ProgramExpression::Add(Box::new(name), Box::new(index)))
         })
     {
         return Some(expression);

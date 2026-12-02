@@ -3755,27 +3755,30 @@ fn indexed_pointer_read_value(
 /// takes; never facts.
 pub(crate) fn stored_slice_of_load(load: &crate::kernel::Load) -> Option<Pointer> {
     crate::instrumentation::record_deterministic_work(1);
-    let point = load.point();
+    stored_slice_at(load.point(), load.cell())?
+        .pointer()
+        .cloned()
+}
+
+fn stored_slice_at(point: &ProgramPoint, cell: &Address) -> Option<ExecutionValue> {
     let indexed = point
         .read_version_id()
-        .and_then(|_| point.indexed_slice_version(load.cell()))
+        .and_then(|_| point.indexed_slice_version(cell))
         .and_then(|version| {
             version
                 .indexed_stored_value()
-                .map(|stored| stored.native().clone())
+                .map(|stored| stored.value().clone())
         });
-    let stored = match indexed {
-        Some(stored) => stored,
-        None => memory_shown_cell_value(
+    let stored = indexed.or_else(|| {
+        memory_shown_cell_value(
             point.shared_memory(),
-            load.cell(),
+            cell,
             crate::kernel::WIDE_POINTER_BYTE_WIDTH,
-        )?,
-    };
-    match stored {
-        ProgramValue::Pointer(stored) if stored.is_wide() => Some(stored),
-        _ => None,
-    }
+        )
+        .map(ExecutionValue::Native)
+    })?;
+    stored.shared_pointer()?.len()?;
+    Some(stored)
 }
 
 /// The read-over-write authority for a slice read: the slice stored in the
@@ -4012,22 +4015,91 @@ pub(crate) fn holds_by_read_over_write(proposition: &Proposition) -> bool {
         .is_some_and(|resolved| crate::kernel::reasoning::path_facts::solve_builtin_prop(&resolved))
 }
 
-/// `value` with its term read through the read-over-write authority: what a
-/// logical read of a stored cell evaluates to, as a diagnostic or a test
-/// reports it, now that the read names its version.
-pub(crate) fn read_over_write_program_value(value: &ProgramValue) -> ProgramValue {
-    let resolve = |term: &OldMachineTerm| read_over_write_value(term).unwrap_or(term.clone());
-    match value {
-        ProgramValue::Int8(term) => ProgramValue::Int8(resolve(term)),
-        ProgramValue::Int16(term) => ProgramValue::Int16(resolve(term)),
-        ProgramValue::Int32(term) => ProgramValue::Int32(resolve(term)),
-        ProgramValue::UInt8(term) => ProgramValue::UInt8(resolve(term)),
-        ProgramValue::UInt16(term) => ProgramValue::UInt16(resolve(term)),
-        ProgramValue::UInt32(term) => ProgramValue::UInt32(resolve(term)),
-        ProgramValue::Int64(term) => ProgramValue::Int64(resolve(term)),
-        ProgramValue::UInt64(term) => ProgramValue::UInt64(resolve(term)),
-        value => value.clone(),
+/// Resolve just a direct scalar read for the outcome report. Non-reads and
+/// unresolved reads keep their selected producer, including its written point.
+pub(crate) fn read_over_write_execution_value(value: ExecutionValue) -> ExecutionValue {
+    let Some((format, word)) = value.written_machine() else {
+        return value;
+    };
+    if format.format().bits() > 64 {
+        return value;
     }
+    let word = word.written_input_view();
+    let Some(read) = scalar_read_observation(word) else {
+        return value;
+    };
+    let changed = |resolved: &ExecutionValue| {
+        resolved.written_machine().is_some_and(|(_, resolved)| {
+            !word.same_predicate_operand(resolved.written_input_view())
+        })
+    };
+    if read.kind == LoadKind::SliceCount {
+        return stored_slice_at(&read.point, &read.pointer)
+            .and_then(|slice| slice.slice_length())
+            .and_then(|count| {
+                outcome_cell_word(format, LoadKind::of_type(count.program_type())?, count)
+            })
+            .filter(changed)
+            .unwrap_or(value);
+    }
+    let memory = read.point.shared_memory();
+    let Some(stored) = memory
+        .known_retained_value(&read.pointer)
+        .or_else(|| memory.known_retained_value(&stored_pointer_address(&read.pointer)?))
+    else {
+        return value;
+    };
+    outcome_cell_word(format, read.kind, stored)
+        .filter(changed)
+        .unwrap_or(value)
+}
+
+fn outcome_cell_word(
+    format: MachineIntegerType,
+    kind: LoadKind,
+    stored: ExecutionValue,
+) -> Option<ExecutionValue> {
+    if let Some((source, bits)) = stored.written_machine() {
+        if LoadKind::of_type(source.program_type()) == Some(kind) {
+            return Some(if source == format {
+                stored
+            } else {
+                ExecutionValue::Shared(KernelTerm::retained_machine_operand(format, bits))
+            });
+        }
+        let target = MachineIntegerType::from_program_type(kind.scalar_read_type()?)?;
+        if source.format().bits() != target.format().bits()
+            || !matches!(target.format().bits(), 8 | 16 | 32)
+        {
+            return None;
+        }
+        // The cell's other signedness decodes with the written modular cast,
+        // including an inverse 32-bit sign pair.
+        match bits {
+            MachineOperandView::Shared(root) if root.is_shared_machine_operand() => {
+                let cast = root.checking_machine_cast_preserving_sign_pairs(source, target);
+                return Some(ExecutionValue::Shared(
+                    cast.with_machine_observation_type(format),
+                ));
+            }
+            MachineOperandView::Old(term) => {
+                let word = OldMachineTerm::machine_integer_cast(source, target, term.clone());
+                return Some(ExecutionValue::Native(
+                    crate::kernel::primitives::wrap_exact_machine_value(format, word),
+                ));
+            }
+            _ => {}
+        }
+    }
+    // Cross-kind cells use the same reinterpretation as execution. Rewrap the
+    // decoded bits in the carrier of the read, including a signed 64-bit reader.
+    kind.read_cell(&stored.native())
+        .and_then(|decoded| crate::kernel::spec::program_value_bitvector_term(&decoded))
+        .map(|bits| {
+            ExecutionValue::Native(crate::kernel::primitives::wrap_exact_machine_value(
+                format, bits,
+            ))
+        })
 }
 
 /// The load represented by a load variable minted on this thread.
@@ -8372,7 +8444,9 @@ mod tests {
         let ExpressionOutcome::Value(value) = &paths[0].outcome else {
             panic!("a logical read has a value: {:?}", paths[0].outcome);
         };
-        assert_eq!(read_over_write_program_value(value), expected);
+        let resolved = read_over_write_execution_value(value.clone().into());
+        assert_eq!(resolved.program_type(), expected.program_type());
+        assert!(resolved.matches_written_integer(&OldMachineTerm::constant(7)));
     }
 
     #[test]
@@ -11073,6 +11147,86 @@ mod tests {
 mod pointer_comparison_tests {
     use super::*;
     use crate::kernel::VerificationSession;
+
+    #[test]
+    fn an_outcome_read_selects_only_its_stored_machine_producer() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt32;
+        let slot = Address::symbolic(Variable(989_561));
+        let stored = KernelTerm::checked_call(
+            KernelType::Program(ProgramType::UInt32),
+            "stored_outcome".into(),
+            vec![],
+        );
+        // Decode an uncached input before the store's debug width check
+        // requests the cell's native value.
+        let exports = KernelTermExport::machine_export_count();
+        let decoded = outcome_cell_word(format, LoadKind::UInt32, stored.clone().into()).unwrap();
+        assert_eq!(decoded.shared(), Some(&stored));
+        let signed = outcome_cell_word(
+            MachineIntegerType::Int32,
+            LoadKind::Int32,
+            stored.clone().into(),
+        )
+        .unwrap();
+        assert!(
+            matches!(signed.written_machine().unwrap().1.cast(), Some((_, _, _, MachineOperandView::Shared(root))) if root == &stored)
+        );
+        assert!(!stored.has_cached_native_argument());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        let memory = intern_memory(SymbolicMemory::new().store_retained_with_context(
+            slot.clone(),
+            ExecutionValue::Shared(stored.clone()),
+            &PureFactContext::new(),
+        ));
+        let point = ProgramPoint::at(&memory);
+        let read = |cell: &Address| {
+            KernelTerm::shared_scalar_read_descriptor(
+                format,
+                &point,
+                cell.shared(),
+                LoadKind::UInt32,
+            )
+        };
+        let named = read(&slot);
+        let other = read(&slot.offset_by_bytes(4));
+        let exports = KernelTermExport::machine_export_count();
+        for (selected, expected) in [(&named, &stored), (&other, &other)] {
+            let outcome = read_over_write_execution_value(ExecutionValue::Shared(selected.clone()));
+            assert_eq!(outcome.shared(), Some(expected));
+            assert!(!selected.has_cached_native_argument());
+        }
+        let signed = KernelTerm::shared_scalar_read_descriptor(
+            MachineIntegerType::Int32,
+            &point,
+            slot.shared(),
+            LoadKind::Int32,
+        );
+        let decoded = read_over_write_execution_value(ExecutionValue::Shared(signed));
+        let (_, MachineOperandView::Shared(cast)) = decoded.written_machine().unwrap() else {
+            panic!("expected a retained sign cast")
+        };
+        let Some((_, from, to, MachineOperandView::Shared(operand))) =
+            MachineOperandView::Shared(cast).cast()
+        else {
+            panic!("expected the written sign cast")
+        };
+        assert_eq!(
+            (from, to, operand),
+            (format, MachineIntegerType::Int32, &stored)
+        );
+        let narrow = KernelTerm::shared_scalar_read_descriptor(
+            MachineIntegerType::UInt16,
+            &point,
+            slot.shared(),
+            LoadKind::UInt16,
+        );
+        assert_eq!(
+            read_over_write_execution_value(ExecutionValue::Shared(narrow.clone())).shared(),
+            Some(&narrow)
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     #[test]
     fn pointer_read_comparison_preserves_the_complete_stored_bounds() {

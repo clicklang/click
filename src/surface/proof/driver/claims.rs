@@ -2110,11 +2110,12 @@ fn close_claim_directly_from_outcome<'a>(
                 &state.program_point(),
             );
             let evaluate = |expression: &SyntaxTerm| {
-                evaluate_fixed_state_expression_through_kernel(
+                evaluate_fixed_state_program_value(
                     expression,
                     root.facts().assumptions(),
                     ContractEnvironment::new(&values, &array_refs)
                         .with_parameters(parameter_binding),
+                    BTreeMap::new(),
                     FixedStateFrame::new(pre_state, state, None, &RecordedStates::new())
                         .with_retained_result(value),
                     spec_definitions,
@@ -2123,24 +2124,30 @@ fn close_claim_directly_from_outcome<'a>(
                 .ok()
                 // What a read of a stored cell evaluates to is the value
                 // stored there (the read-over-write authority).
-                .map(|value| crate::kernel::read_over_write_program_value(&value))
+                .map(crate::kernel::read_over_write_execution_value)
+                .map(StoredProgramValue::from)
             };
             match (evaluate(left), evaluate(right)) {
                 (Some(kernel_left), Some(kernel_right)) => {
                     let rendered_left =
-                        crate::surface::proof_diagnostics::render::render_program_value_labeled(
+                        crate::surface::proof_diagnostics::render::source_stored_value(
                             &kernel_left,
                             &mut labels,
                         );
                     let rendered_right =
-                        crate::surface::proof_diagnostics::render::render_program_value_labeled(
+                        crate::surface::proof_diagnostics::render::source_stored_value(
                             &kernel_right,
                             &mut labels,
                         );
                     // Whether the two sides are reads of one address, which
                     // the unqualified address spelling tells.
-                    let same_address = describe_program_value(&kernel_left, parameter_binding)
-                        == describe_program_value(&kernel_right, parameter_binding);
+                    let same_address = crate::surface::diagnostics::describe_execution_value(
+                        kernel_left.value(),
+                        parameter_binding,
+                    ) == crate::surface::diagnostics::describe_execution_value(
+                        kernel_right.value(),
+                        parameter_binding,
+                    );
                     // Two reads of one address of different kinds are two
                     // values whatever happened in between: say that, and not
                     // which state or store set them apart.
@@ -2178,7 +2185,7 @@ fn close_claim_directly_from_outcome<'a>(
                             let recorded = proof
                                 .outcome_fixed_state_view()
                                 .map(|view| view.fixed_state.recorded_states);
-                            let read_memory = |value: &ProgramValue| {
+                            let read_memory = |value: &StoredProgramValue| {
                                 crate::surface::diagnostics::describe_read_memory(
                                     value,
                                     pre_state.observation_point_id(),
@@ -2244,7 +2251,7 @@ fn close_claim_directly_from_outcome<'a>(
                             // rather than points on the memory history, so the
                             // tracker is asked about the two states this claim
                             // compares.
-                            let model_field = |value: &ProgramValue, role: &str| {
+                            let model_field = |value: &StoredProgramValue, role: &str| {
                                 describe_model_field_mismatch(
                                     value,
                                     state,

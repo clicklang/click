@@ -10490,6 +10490,31 @@ fn an_abstract_local_read_raises_at_its_defining_point() {
 }
 
 #[test]
+fn scaled_index_depth_checks_its_shared_arithmetic_without_exporting() {
+    use crate::kernel::{KernelTerm, KernelTermExport, MachineBinaryOp, SharedMachineIntegerTerm};
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let mut root = KernelTerm::int32_literal(1);
+    for _ in 0..6 {
+        root =
+            KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [root.clone(), root]);
+    }
+    let index = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
+    let offset = AddressOffset::int32_scaled(index.clone(), 4);
+    let exports = KernelTermExport::machine_export_count();
+    assert!(!scaled_index_exceeds_depth_limit(
+        &offset,
+        SURFACE_SYNTHESIS_DEPTH_LIMIT - 8
+    ));
+    assert!(scaled_index_exceeds_depth_limit(
+        &offset,
+        SURFACE_SYNTHESIS_DEPTH_LIMIT - 7
+    ));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert!(!index.has_boxed_operand());
+}
+
+#[test]
 fn predicate_arguments_raise_the_selected_word_and_refuse_it_as_an_array_pointer() {
     use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, KernelType};
     let _session = crate::kernel::VerificationSession::enter();

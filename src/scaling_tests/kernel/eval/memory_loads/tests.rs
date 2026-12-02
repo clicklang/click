@@ -807,9 +807,12 @@ fn logical_scalar_read_meets_model_cell_through_later_external_alias() {
         };
         // A read of a stored cell is compared through the read-over-write
         // authority: it names its version, not the stored value.
-        ExpressionOutcome::Value(crate::kernel::eval::read_over_write_program_value(
-            value.numeric_value(),
-        ))
+        ExpressionOutcome::Value(
+            crate::kernel::eval::read_over_write_execution_value(
+                value.numeric_value().clone().into(),
+            )
+            .into_native(),
+        )
     };
     // The read keeps its own term (lowering is fact-stable); the alias makes
     // it equal to the explicitly recorded value in the context's equality graph.

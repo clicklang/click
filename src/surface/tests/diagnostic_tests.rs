@@ -5,6 +5,34 @@ use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::surface::tests::raw_machine_comparison;
 
 #[test]
+fn floating_outcome_literals_keep_their_ieee_bits_without_native_output() {
+    use crate::kernel::{ExecutionValue, KernelFloatType, KernelTermImport};
+    for (format, bits, expected) in [
+        (
+            KernelFloatType::Float32,
+            OldMachineTerm::constant(0x8000_0000),
+            "float32_from_bits(0x80000000)",
+        ),
+        (
+            KernelFloatType::Float64,
+            OldMachineTerm::uint64_constant(0x7ff8_0000_0000_0007),
+            "float64_from_bits(0x7ff8000000000007u64)",
+        ),
+    ] {
+        let root = KernelTermImport::default().float(format, &bits);
+        let value = ExecutionValue::Shared(root.clone());
+        assert_eq!(
+            crate::surface::diagnostics::describe_execution_value(
+                &value,
+                ParameterBinding::default()
+            ),
+            expected
+        );
+        assert!(!root.has_cached_native_argument());
+    }
+}
+
+#[test]
 fn full_and_concise_reports_keep_named_pointer_prerequisites() {
     use crate::kernel::{Address, Pointer, ProgramType, Variable};
     use crate::surface::proof_diagnostics::{
@@ -2126,7 +2154,7 @@ fn address_mismatch_diagnostic_compares_selected_read_points() {
         )
         .unwrap()
         .0
-        .into_native()
+        .into()
     };
     let left = read(&first, 0);
     let right = read(&first, 4);

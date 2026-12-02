@@ -196,7 +196,7 @@ pub(crate) use eval::pointer_read_over_immediate_store;
 pub(crate) use eval::proposition_mentions_load_variable;
 #[cfg(test)]
 pub(crate) use eval::proposition_mentions_scalar_read;
-pub(crate) use eval::read_over_write_program_value;
+pub(crate) use eval::read_over_write_execution_value;
 pub(crate) use eval::read_over_write_value;
 #[cfg(test)]
 #[cfg(test)]
