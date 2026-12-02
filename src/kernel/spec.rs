@@ -4909,31 +4909,38 @@ pub(super) fn sequence_elements(sequence: &SequenceTerm) -> SequenceElements<'_>
 
 pub(super) struct SequenceElements<'a> {
     pending: Vec<&'a SequenceTerm>,
-    current: Option<SequenceValuesIter<'a>>,
+    current: Option<(&'a SequenceValues, std::ops::Range<usize>)>,
 }
 
-impl<'a> Iterator for SequenceElements<'a> {
-    type Item = &'a ProgramValue;
-
-    fn next(&mut self) -> Option<Self::Item> {
+impl<'a> SequenceElements<'a> {
+    fn next_slot(&mut self) -> Option<(&'a SequenceValues, usize)> {
         loop {
-            if let Some(values) = &mut self.current {
-                if let Some(value) = values.next() {
+            if let Some((values, indices)) = &mut self.current {
+                if let Some(index) = indices.next() {
                     crate::instrumentation::record_deterministic_work(1);
-                    return Some(value);
+                    return Some((*values, index));
                 }
                 self.current = None;
             }
             let node = self.pending.pop()?.node.as_ref();
             crate::instrumentation::record_deterministic_work(1);
             match node {
-                SequenceTermNode::Literal(values) => self.current = Some(values.iter()),
+                SequenceTermNode::Literal(values) => self.current = Some((values, 0..values.len())),
                 SequenceTermNode::Concat(left, right) => {
                     self.pending.push(right);
                     self.pending.push(left);
                 }
             }
         }
+    }
+}
+
+impl<'a> Iterator for SequenceElements<'a> {
+    type Item = &'a ProgramValue;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (values, index) = self.next_slot()?;
+        values.get(index)
     }
 }
 
@@ -5073,9 +5080,32 @@ fn finite_sequence_equalities(
     let mut right = sequence_elements(right);
     let mut equalities = Vec::new();
     loop {
-        match (left.next(), right.next()) {
-            (Some(left), Some(right)) => {
-                equalities.push(integer_sequence_element_equality(left, right)?);
+        match (left.next_slot(), right.next_slot()) {
+            (Some((left, left_index)), Some((right, right_index))) => {
+                let retained = || {
+                    let (MachineIntegerType::UInt64, left) =
+                        left.retained_value_ref(left_index)?.machine()?
+                    else {
+                        return None;
+                    };
+                    let (MachineIntegerType::UInt64, right) =
+                        right.retained_value_ref(right_index)?.machine()?
+                    else {
+                        return None;
+                    };
+                    let condition = StoredConditionTerm::machine_compare_views(
+                        MachineIntegerType::UInt64,
+                        CompareRelation::Equal,
+                        [left, right],
+                    );
+                    Some(Proposition::condition_is(condition, true))
+                };
+                equalities.push(retained().or_else(|| {
+                    integer_sequence_element_equality(
+                        left.get(left_index)?,
+                        right.get(right_index)?,
+                    )
+                })?);
             }
             (None, None) => break,
             _ => {
