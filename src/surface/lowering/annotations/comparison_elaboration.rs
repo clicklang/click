@@ -573,7 +573,7 @@ impl AnnotationLowerer<'_> {
                 } => {
                     let function = match function {
                         crate::surface::SurfaceContractFunction::Address(value) => {
-                            SpecExpression::ProgramExpression(ProgramExpression::Value(
+                            SpecExpression::ProgramExpression(ProgramExpression::value(
                                 value.clone(),
                             ))
                         }

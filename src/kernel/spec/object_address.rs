@@ -111,7 +111,7 @@ mod tests {
             let target = Box::new(crate::kernel::program_expression::typed_load(
                 ProgramExpression::Subobject {
                     pointer: Box::new(ProgramExpression::PointerOffsetBytes {
-                        pointer: Box::new(ProgramExpression::Value(first_value.clone())),
+                        pointer: Box::new(ProgramExpression::value(first_value.clone())),
                         bytes: 8.into(),
                     }),
                     width: 4,

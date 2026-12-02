@@ -501,6 +501,17 @@ impl SymbolicLayoutName {
             || matches!((access, extent), (AccessExtent::Bytes(a), AccessExtent::Bytes(f)) if a <= f)
     }
 
+    pub(crate) fn of_operand(
+        operand: crate::kernel::MachineOperandView<'_>,
+    ) -> Option<(Self, Option<u32>)> {
+        match operand.written_input_view() {
+            crate::kernel::MachineOperandView::Old(word) => Self::of_term(word),
+            crate::kernel::MachineOperandView::Shared(root) => {
+                Self::of_term(root.retained_machine_input()?)
+            }
+        }
+    }
+
     /// The layout and field a term names: `offsetof(L, f)` is `(L, Some(f))`
     /// and `sizeof(L)` is `(L, None)`.
     pub fn of_term(term: &OldMachineTerm) -> Option<(Self, Option<u32>)> {

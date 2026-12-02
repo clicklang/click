@@ -529,7 +529,7 @@ mod tests {
         let range = MemoryRange::new(local.clone(), 0u32.into(), 4u32.into());
         let footprint = crate::kernel::RegionFootprint::statement_transition(
             "return".into(),
-            &crate::kernel::program_return(ProgramExpression::Value(int32(0))),
+            &crate::kernel::program_return(ProgramExpression::value(int32(0))),
             &state,
             &state,
         );

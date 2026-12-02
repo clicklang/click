@@ -2329,7 +2329,7 @@ impl Context<'_> {
                         right_prefix,
                         typed_value_step(vec![step], right_value, ProgramType::Bool, false),
                     );
-                    let skipped_value = ProgramExpression::Value(crate::kernel::bool_value(
+                    let skipped_value = ProgramExpression::value(crate::kernel::bool_value(
                         u32::from(operator == "or"),
                     ));
                     let skipped =

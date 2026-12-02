@@ -22,7 +22,7 @@ fn separation_names_loaded_pointer_fields_at_their_declared_type() {
             &base,
         );
         let other = Address::symbolic(Variable(997102));
-        let arguments = [ProgramExpression::Value(ProgramValue::pointer(
+        let arguments = [ProgramExpression::value(ProgramValue::pointer(
             base.clone(),
         ))];
         let state = ExecutionState::new()
@@ -114,8 +114,8 @@ fn separate_round_trips_without_generating_span_obligations() {
             ),
         ];
         let arguments = vec![
-            ProgramExpression::Value(ProgramValue::Pointer(pointer)),
-            ProgramExpression::Value(if wide {
+            ProgramExpression::value(ProgramValue::Pointer(pointer)),
+            ProgramExpression::value(if wide {
                 ProgramValue::UInt64(end)
             } else {
                 ProgramValue::Int32(end)
@@ -307,7 +307,7 @@ fn qualified_cell(name: &str, base: &ProgramValue, index: i32) -> SyntaxTerm {
     SyntaxTerm::Index(
         Box::new(SyntaxTerm::QualifiedC {
             name: name.to_string(),
-            lowered: ProgramExpression::Value(base.clone()),
+            lowered: ProgramExpression::value(base.clone()),
         }),
         Box::new(SyntaxTerm::IntegerLiteral(index.to_string())),
     )
@@ -324,16 +324,16 @@ fn qualified_multidimensional_cell(
     SyntaxTerm::ArrayIndex {
         base: Box::new(SyntaxTerm::QualifiedC {
             name: name.to_string(),
-            lowered: ProgramExpression::Value(base.clone()),
+            lowered: ProgramExpression::value(base.clone()),
         }),
         indexes: vec![
-            SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(row as u32))),
-            SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(column as u32))),
+            SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(row as u32))),
+            SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(column as u32))),
         ],
         dimensions: vec![1, columns as u32],
         lowered: ProgramExpression::Index(
-            Box::new(ProgramExpression::Value(base.clone())),
-            Box::new(ProgramExpression::Value(int32(flat_index as u32))),
+            Box::new(ProgramExpression::value(base.clone())),
+            Box::new(ProgramExpression::value(int32(flat_index as u32))),
         ),
     }
 }
@@ -365,7 +365,7 @@ fn recorded_qualified_cells(
             let written = SyntaxProposition::Comparison {
                 left: qualified_cell(name, &base, index),
                 operator: ComparisonOperator::Equal,
-                right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(5))),
+                right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(5))),
             };
             let lowered = relower_written_proposition(&written, &state)
                 .expect("a qualified cell comparison lowers at a state holding the object");
@@ -531,7 +531,7 @@ fn definedness_round_trips_at_distinct_points_after_unfold_names_a_cell() {
     let specs = SpecDefinitions::new(&predicates, &functions);
     let pointer = Address::symbolic(Variable(981_301));
     let value = ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer);
-    let arguments = [ProgramExpression::Value(value.clone())];
+    let arguments = [ProgramExpression::value(value.clone())];
     let parameters = ParameterBinding::new(parsed.parameters(), &arguments);
     let historical = ExecutionState::new()
         .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 4))
@@ -810,7 +810,7 @@ fn qualified_multidimensional_cell_recovery_preserves_its_source_rank() {
             3,
         ),
         operator: ComparisonOperator::Equal,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(5))),
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(5))),
     };
     let lowered = relower_written_proposition(&surface, &state)
         .expect("a qualified multidimensional cell comparison lowers");
@@ -900,8 +900,8 @@ fn external_byte_range_caller() -> (
         ),
     ];
     let arguments = vec![
-        ProgramExpression::Value(pointer.clone()),
-        ProgramExpression::Value(length.clone()),
+        ProgramExpression::value(pointer.clone()),
+        ProgramExpression::value(length.clone()),
     ];
     let state = ExecutionState::new()
         .with_local("bytes", pointer)
@@ -916,7 +916,11 @@ fn exact_external_zero_based_byte_range_round_trips_symbolic_end() {
         point: Default::default(),
         memory: state.memory().clone(),
         base: match &arguments[0] {
-            ProgramExpression::Value(ProgramValue::Pointer(pointer)) => pointer.address().clone(),
+            ProgramExpression::Value(literal_value)
+                if let Some(pointer) = literal_value.value().pointer() =>
+            {
+                pointer.address().clone()
+            }
             _ => unreachable!(),
         },
         bytes: (OldMachineTerm::add(
@@ -937,12 +941,12 @@ fn exact_external_zero_based_byte_range_round_trips_symbolic_end() {
         panic!("the requirement must remain one viewability: {synthesized:?}");
     };
     assert_eq!(segment.base, ProgramExpression::Variable("bytes".into()));
-    assert_eq!(segment.start, ProgramExpression::Value(int32(0)));
+    assert_eq!(segment.start, ProgramExpression::value(int32(0)));
     assert_eq!(
         segment.end,
         ProgramExpression::Add(
             Box::new(ProgramExpression::Variable("len".into())),
-            Box::new(ProgramExpression::Value(int32(1))),
+            Box::new(ProgramExpression::value(int32(1))),
         )
     );
     assert_eq!(
@@ -955,7 +959,11 @@ fn exact_external_zero_based_byte_range_round_trips_symbolic_end() {
 fn exact_external_zero_based_byte_range_resolves_direct_variable_argument() {
     let (parameters, mut arguments, state) = external_byte_range_caller();
     let base = match &arguments[0] {
-        ProgramExpression::Value(ProgramValue::Pointer(pointer)) => pointer.address().clone(),
+        ProgramExpression::Value(literal_value)
+            if let Some(pointer) = literal_value.value().pointer() =>
+        {
+            pointer.address().clone()
+        }
         _ => unreachable!(),
     };
     arguments[0] = ProgramExpression::Variable("bytes".into());
@@ -996,7 +1004,11 @@ fn exact_external_zero_based_byte_range_rejects_ambiguous_alias() {
         point: Default::default(),
         memory: state.memory().clone(),
         base: match &arguments[0] {
-            ProgramExpression::Value(ProgramValue::Pointer(pointer)) => pointer.address().clone(),
+            ProgramExpression::Value(literal_value)
+                if let Some(pointer) = literal_value.value().pointer() =>
+            {
+                pointer.address().clone()
+            }
             _ => unreachable!(),
         },
         bytes: (OldMachineTerm::constant(4)).into(),
@@ -1101,8 +1113,8 @@ fn external_symbolic_element_context(
         ),
     ];
     let arguments = vec![
-        ProgramExpression::Value(pointer.clone()),
-        ProgramExpression::Value(index.clone()),
+        ProgramExpression::value(pointer.clone()),
+        ProgramExpression::value(index.clone()),
     ];
     let state = ExecutionState::new()
         .with_memory(memory)
@@ -1174,14 +1186,14 @@ fn full_external_guarded_range_surface() -> SyntaxProposition {
             start: ProgramExpression::Variable(index_binder.kernel_name()),
             end: ProgramExpression::Add(
                 Box::new(ProgramExpression::Variable(index_binder.kernel_name())),
-                Box::new(ProgramExpression::Value(int32(1))),
+                Box::new(ProgramExpression::value(int32(1))),
             ),
             surface: ContractSegmentSurface::Range {
                 base: SyntaxTerm::ProgramExpression(ProgramExpression::Variable("bytes".into())),
                 start: index.clone(),
                 end: SyntaxTerm::Add(
                     Box::new(index.clone()),
-                    Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                    Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                         int32(1),
                     ))),
                 ),
@@ -1197,7 +1209,7 @@ fn full_external_guarded_range_surface() -> SyntaxProposition {
                 Box::new(SyntaxProposition::Comparison {
                     left: index.clone(),
                     operator: ComparisonOperator::GreaterEqual,
-                    right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
+                    right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
                 }),
                 Box::new(SyntaxProposition::Comparison {
                     left: index.clone(),
@@ -1216,7 +1228,7 @@ fn full_external_guarded_range_surface() -> SyntaxProposition {
             Box::new(SyntaxProposition::Defined {
                 expression: SyntaxTerm::ProgramExpression(ProgramExpression::Add(
                     Box::new(ProgramExpression::Variable(length_binder.kernel_name())),
-                    Box::new(ProgramExpression::Value(int32(1))),
+                    Box::new(ProgramExpression::value(int32(1))),
                 )),
             }),
             Box::new(all_before_loadable),
@@ -1254,7 +1266,11 @@ fn full_guarded_requirement_with_variable_argument_round_trips() {
     let memory = SymbolicMemory::new().with_block("strlen:production-bytes", 16);
     let (parameters, concrete_arguments, state) = external_symbolic_element_context(memory.clone());
     let pointer = match &concrete_arguments[0] {
-        ProgramExpression::Value(ProgramValue::Pointer(pointer)) => pointer.clone(),
+        ProgramExpression::Value(literal_value)
+            if let Some(pointer) = literal_value.value().pointer() =>
+        {
+            pointer.clone()
+        }
         _ => panic!("the production-shaped argument must be a pointer"),
     };
     let arguments = vec![
@@ -1300,7 +1316,11 @@ fn full_guarded_constant_byte_requirement_with_variable_argument_round_trips() {
     let memory = SymbolicMemory::new().with_block("strlen:production-constant-bytes", 16);
     let (parameters, concrete_arguments, state) = external_symbolic_element_context(memory.clone());
     let pointer = match &concrete_arguments[0] {
-        ProgramExpression::Value(ProgramValue::Pointer(pointer)) => pointer.clone(),
+        ProgramExpression::Value(literal_value)
+            if let Some(pointer) = literal_value.value().pointer() =>
+        {
+            pointer.clone()
+        }
         _ => panic!("the production-shaped argument must be a pointer"),
     };
     let arguments = vec![
@@ -1365,7 +1385,7 @@ fn strlen_symbolic_element_range_round_trips_exactly() {
         segment.end,
         ProgramExpression::Add(
             Box::new(ProgramExpression::Variable("index".into())),
-            Box::new(ProgramExpression::Value(int32(1))),
+            Box::new(ProgramExpression::value(int32(1))),
         )
     );
     let lowered = relower_written_proposition(&synthesized, &state)
@@ -1398,8 +1418,8 @@ fn strlen_symbolic_element_constant_byte_range_round_trips_exactly() {
             Box::new(ProgramExpression::Variable("index".into())),
         )
     );
-    assert_eq!(segment.start, ProgramExpression::Value(int32(0)));
-    assert_eq!(segment.end, ProgramExpression::Value(int32(1)));
+    assert_eq!(segment.start, ProgramExpression::value(int32(0)));
+    assert_eq!(segment.end, ProgramExpression::value(int32(1)));
     assert_eq!(
         relower_written_proposition(&synthesized, &state),
         Ok(requirement)
@@ -1501,8 +1521,8 @@ fn strlen_constant_element_range_falls_back_to_general_synthesis() {
         panic!("the requirement must remain one viewability: {synthesized:?}");
     };
     assert_eq!(segment.base, ProgramExpression::Variable("bytes".into()));
-    assert_eq!(segment.start, ProgramExpression::Value(int32(3)));
-    assert_eq!(segment.end, ProgramExpression::Value(int32(4)));
+    assert_eq!(segment.start, ProgramExpression::value(int32(3)));
+    assert_eq!(segment.end, ProgramExpression::value(int32(4)));
     let lowered = relower_written_proposition(&synthesized, &state)
         .expect("the historical fallback must still lower the constant range");
     let Proposition::MemoryLoadable { base, bytes, .. } = lowered else {
@@ -1526,7 +1546,7 @@ fn strlen_zero_based_element_range_round_trips_exactly() {
         Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0)),
         ProgramType::UInt8Pointer,
     );
-    arguments[0] = ProgramExpression::Value(pointer.clone());
+    arguments[0] = ProgramExpression::value(pointer.clone());
     let state = state.with_local("bytes", pointer);
     let mut requirement = external_symbolic_element_requirement(memory, Variable(100_001));
     let Proposition::MemoryLoadable { base, .. } = &mut requirement else {
@@ -1551,7 +1571,7 @@ fn strlen_zero_based_element_range_round_trips_exactly() {
         segment.end,
         ProgramExpression::Add(
             Box::new(ProgramExpression::Variable("index".into())),
-            Box::new(ProgramExpression::Value(int32(1))),
+            Box::new(ProgramExpression::value(int32(1))),
         )
     );
     assert_eq!(
@@ -1608,7 +1628,7 @@ fn non_external_named_range_still_uses_general_synthesis() {
         segment.end,
         ProgramExpression::Add(
             Box::new(ProgramExpression::Variable("start".into())),
-            Box::new(ProgramExpression::Value(int32(1))),
+            Box::new(ProgramExpression::value(int32(1))),
         )
     );
     let lowered = relower_written_proposition(&synthesized, &state)
@@ -1703,11 +1723,11 @@ fn external_element_range_context(
     ])
     .collect();
     let arguments = vec![
-        ProgramExpression::Value(pointer.clone()),
-        ProgramExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(Variable(
+        ProgramExpression::value(pointer.clone()),
+        ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(Variable(
             100_001,
         )))),
-        ProgramExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(Variable(
+        ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(Variable(
             100_002,
         )))),
     ];
@@ -1797,7 +1817,7 @@ fn external_argument_range_loadability_round_trips_through_the_range_form() {
         panic!("the consequent is one viewability: {spelled:?}");
     };
     assert_eq!(segment.base, ProgramExpression::Variable("bytes".into()));
-    assert_ne!(segment.start, ProgramExpression::Value(int32(0)));
+    assert_ne!(segment.start, ProgramExpression::value(int32(0)));
 
     let lowered = relower_written_proposition(&spelled, &state)
         .expect("the synthesized range lowers at the calling state");
@@ -1934,8 +1954,8 @@ fn named_element_ranges_preserve_nonzero_starts_and_folded_byte_counts() {
         panic!("the folded requirement should synthesize as one range");
     };
     assert_eq!(segment.base, ProgramExpression::Variable("elements".into()));
-    assert_eq!(segment.start, ProgramExpression::Value(int32(3)));
-    assert_eq!(segment.end, ProgramExpression::Value(int32(8)));
+    assert_eq!(segment.start, ProgramExpression::value(int32(3)));
+    assert_eq!(segment.end, ProgramExpression::value(int32(8)));
     let Proposition::MemoryLoadable { base, bytes, .. } =
         relower_written_proposition(&synthesized, &state)
             .expect("the folded named range must re-lower")
@@ -2625,7 +2645,7 @@ fn actual_struct_field_load_equation(
             ProgramValue::Int32(OldMachineTerm::Variable(variable)),
         );
     let parameters = [parameter];
-    let arguments = [ProgramExpression::Value(ProgramValue::typed_pointer(
+    let arguments = [ProgramExpression::value(ProgramValue::typed_pointer(
         base,
         ProgramType::UInt8Pointer,
     ))];
@@ -2972,7 +2992,7 @@ fn pointer_field_synthesis_through_cast_and_local_selects_current_value() {
         .with_block("job", 16)
         .store(base, value(decoy.clone()))
         .store(field_pointer.clone(), value(selected.clone()));
-    let arguments = [ProgramExpression::Value(owner.clone())];
+    let arguments = [ProgramExpression::value(owner.clone())];
     for cast in [true, false] {
         let mut owners = SynthesisStructOwners::default();
         let state = if cast {
@@ -3001,7 +3021,7 @@ fn pointer_field_synthesis_through_cast_and_local_selects_current_value() {
         let equality = SyntaxProposition::Comparison {
             left: spelled,
             operator: ComparisonOperator::Equal,
-            right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(value(selected.clone()))),
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(value(selected.clone()))),
         };
         let lowered = relower_written_proposition(&equality, &state).unwrap();
         assert!(
@@ -3210,7 +3230,7 @@ fn synthesized_unsigned_operations_and_computed_orders_relower_exactly() {
 
 #[test]
 fn pure_sequence_membership_round_trips_its_operands_and_negation() {
-    let element = |value| SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(value)));
+    let element = |value| SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(value)));
     let literal = |value| SyntaxTerm::SequenceLiteral(vec![element(value)]);
     let empty = SyntaxTerm::SequenceLiteral(vec![]);
     let concat = |left, right| SyntaxTerm::SequenceConcat(Box::new(left), Box::new(right));
@@ -3244,7 +3264,7 @@ fn pure_sequence_membership_round_trips_its_operands_and_negation() {
 fn pure_sequence_equality_round_trips_empty_and_nested_concatenation() {
     let literal = |value| {
         SyntaxTerm::SequenceLiteral(vec![SyntaxTerm::ProgramExpression(
-            ProgramExpression::Value(int32(value)),
+            ProgramExpression::value(int32(value)),
         )])
     };
     let empty = SyntaxTerm::SequenceLiteral(vec![]);
@@ -3287,7 +3307,7 @@ fn synthesized_uint32_cast_preserves_its_state() {
     let surface = SyntaxProposition::Comparison {
         left: expression,
         operator: ComparisonOperator::Equal,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt32(
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt32(
             OldMachineTerm::constant(u32::MAX),
         ))),
     };
@@ -3327,7 +3347,7 @@ fn wide_memory_selectors_preserve_width_and_signedness() {
             .with_memory(SymbolicMemory::new().with_block("wide", 32))
             .with_local("p", argument.clone());
         for offset in [0, 8, 24] {
-            let address = ProgramExpression::Value(ProgramValue::typed_pointer(
+            let address = ProgramExpression::value(ProgramValue::typed_pointer(
                 base.offset_by_bytes(offset),
                 pointer_type,
             ));
@@ -3341,7 +3361,7 @@ fn wide_memory_selectors_preserve_width_and_signedness() {
                     source: Default::default(),
                 }),
                 operator: ComparisonOperator::LessThan,
-                right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(constant.clone())),
+                right: SyntaxTerm::ProgramExpression(ProgramExpression::value(constant.clone())),
             };
             let fact = relower_written_proposition(&written, &state).unwrap();
             let Proposition::ConditionIs(condition, _) = fact else {
@@ -3353,7 +3373,7 @@ fn wide_memory_selectors_preserve_width_and_signedness() {
                     &fact,
                     ParameterBinding::new(
                         function.parameters(),
-                        &[ProgramExpression::Value(argument.clone())],
+                        &[ProgramExpression::value(argument.clone())],
                     ),
                     &state,
                 )
@@ -3377,7 +3397,7 @@ fn struct_loadable_spans_relower_without_widening_over_padding() {
     );
     let value = ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer);
     let state = ExecutionState::new().with_local("p", value.clone());
-    let arguments = [ProgramExpression::Value(value)];
+    let arguments = [ProgramExpression::value(value)];
     let plain = synthesize_struct_loadable_segment(
         &pointer.offset_by_bytes(4),
         &OldMachineTerm::constant(4),
@@ -3772,7 +3792,7 @@ fn allocation_result_names_survive_reassignment_and_follow_state_scope() {
         operator: ComparisonOperator::Equal,
         right: SyntaxTerm::QualifiedC {
             name: "allocation_under_test".to_owned(),
-            lowered: ProgramExpression::Value(ProgramValue::typed_pointer(
+            lowered: ProgramExpression::value(ProgramValue::typed_pointer(
                 first.clone(),
                 ProgramType::Int32Pointer,
             )),
@@ -3965,7 +3985,7 @@ fn array_index_spelling_keeps_the_source_index_at_each_integer_width() {
                     assert_eq!(text, "a[i]");
                 }
                 let right =
-                    SyntaxTerm::ProgramExpression(ProgramExpression::Value(if width == 8 {
+                    SyntaxTerm::ProgramExpression(ProgramExpression::value(if width == 8 {
                         ProgramValue::Int64(zero.clone())
                     } else {
                         ProgramValue::Int32(zero.clone())
@@ -4180,7 +4200,7 @@ fn pointee_layout_spells_a_field_load_at_its_byte_offset() {
     );
     let value = ProgramValue::typed_pointer(pointer.clone(), ProgramType::UInt8Pointer);
     let state = ExecutionState::new().with_local("p", value.clone());
-    let arguments = [ProgramExpression::Value(value)];
+    let arguments = [ProgramExpression::value(value)];
     let parameters = [parameter];
     let load = synthesize_parameter_field_load(
         &pointer.offset_by_bytes(8),
@@ -4503,7 +4523,7 @@ fn local_read_test_claim(value_type: ProgramType) -> SyntaxProposition {
                 "p".into(),
             ))),
             lowered: ProgramExpression::TypedLoad {
-                pointer: Box::new(ProgramExpression::Value(int32(0))),
+                pointer: Box::new(ProgramExpression::value(int32(0))),
                 value_type,
                 volatile: false,
                 pointee_constant: false,
@@ -4512,7 +4532,7 @@ fn local_read_test_claim(value_type: ProgramType) -> SyntaxProposition {
             },
         },
         operator: ComparisonOperator::LessEqual,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(limit)),
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(limit)),
     }
 }
 
@@ -5176,7 +5196,7 @@ fn shared_arithmetic_raising_does_not_export_operand_trees() {
     let written = SyntaxProposition::Comparison {
         left: surface,
         operator: ComparisonOperator::LessEqual,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(20))),
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(20))),
     };
     let lowered = relower_written_proposition(&written, &state).unwrap();
     let Proposition::ConditionIs(condition, true) = lowered else {
@@ -5921,7 +5941,7 @@ fn float_pointer_casts_round_trip_native_load_spelling() {
         };
         for expression in [
             ProgramExpression::Load(Box::new(cast.clone())),
-            ProgramExpression::Index(Box::new(cast), Box::new(ProgramExpression::Value(int32(0)))),
+            ProgramExpression::Index(Box::new(cast), Box::new(ProgramExpression::value(int32(0)))),
         ] {
             let text = diagnostics::describe_program_expression(&expression);
             let parsed = parser::parse(&format!(
@@ -6266,7 +6286,7 @@ fn check_float_reads_at_old_and_recorded_states(exact: bool) {
         let comparison = |left| SyntaxProposition::Comparison {
             left,
             operator: ComparisonOperator::Equal,
-            right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(format.value(
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(format.value(
                 match format {
                     crate::kernel::KernelFloatType::Float32 => OldMachineTerm::constant(0),
                     crate::kernel::KernelFloatType::Float64 => OldMachineTerm::uint64_constant(0),
@@ -6463,16 +6483,16 @@ fn click_integer_unary_negation_keeps_subtraction_semantics() {
         let expressions = [
             SpecExpression::Negate(Box::new(operand.clone())),
             SpecExpression::ProgramExpression(ProgramExpression::Negate(Box::new(
-                ProgramExpression::Value(value.clone()),
+                ProgramExpression::value(value.clone()),
             ))),
         ];
         let previous = [
             SpecExpression::Subtract(Box::new(zero), Box::new(operand)),
             SpecExpression::ProgramExpression(ProgramExpression::Subtract(
-                Box::new(ProgramExpression::Value(ProgramValue::Int32(
+                Box::new(ProgramExpression::value(ProgramValue::Int32(
                     OldMachineTerm::constant(0),
                 ))),
-                Box::new(ProgramExpression::Value(value)),
+                Box::new(ProgramExpression::value(value)),
             )),
         ];
         let evaluate = |expression: &SpecExpression| {
@@ -6630,7 +6650,7 @@ fn numeric_float_cast_spellings_match_native_conversions_and_round_trip() {
             ("double", ProgramType::Float64),
         ] {
             let native = ProgramExpression::Cast {
-                expression: Box::new(ProgramExpression::Value(value.clone())),
+                expression: Box::new(ProgramExpression::value(value.clone())),
                 target_type,
                 integer_mode: crate::kernel::IntegerCastMode::CConversion,
                 pointee_struct: None,
@@ -7380,7 +7400,7 @@ fn shared_algebraic_reads_and_variables_raise_without_tree_exports() {
         "p".into(),
         None,
     )];
-    let arguments = vec![ProgramExpression::Value(ProgramValue::typed_pointer(
+    let arguments = vec![ProgramExpression::value(ProgramValue::typed_pointer(
         pointer.clone(),
         ProgramType::ParameterPointer(ty),
     ))];
@@ -7500,7 +7520,7 @@ fn shared_boolean_raising_preserves_overflow_and_algebraic_spelling() {
     );
     let mixed = Proposition::condition_is(mixed_bool, false);
     let expected =
-        SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt32(unsigned)));
+        SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt32(unsigned)));
     let defined = synthesize_surface_atomic_proposition(
         &mixed,
         ParameterBinding::default(),
@@ -7531,7 +7551,7 @@ fn shared_boolean_raising_preserves_overflow_and_algebraic_spelling() {
     )
     .expect("written definedness with a wide literal");
     let expected_literal =
-        SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Int64(literal)));
+        SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::Int64(literal)));
     assert!(
         matches!(&defined, SyntaxProposition::Defined { expression: SyntaxTerm::Add(left, _) } if **left == expected_literal)
     );
@@ -7711,7 +7731,7 @@ fn check_equality_certificate(producer: EqualityProducer, order: [usize; 2], cac
             } else {
                 expression
             };
-            let ProgramExpression::Value(ProgramValue::Pointer(local)) = address else {
+            let Some(local) = address.pointer_literal() else {
                 panic!("expected local address: {address:?}");
             };
             let AddressBase::AutomaticLocal { binding, .. } = &local.address().base else {
@@ -7853,7 +7873,7 @@ fn shared_pointer_comparisons_preserve_native_spelling() {
         )
     });
     let arguments = [left.clone(), right.clone()]
-        .map(|value| ProgramExpression::Value(ProgramValue::Pointer(value)));
+        .map(|value| ProgramExpression::value(ProgramValue::Pointer(value)));
     let binding = ParameterBinding::new(&parameters, &arguments);
     let state = ExecutionState::new();
     let names = BTreeMap::<Variable, SurfaceBinder>::new();
@@ -8572,7 +8592,7 @@ fn negative_int64_comparisons_round_trip_under_point_selectors() {
     let _session = crate::kernel::VerificationSession::enter();
     let state = ExecutionState::new();
     let word = |n| {
-        SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Int64(
+        SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::Int64(
             OldMachineTerm::int64_constant(n),
         )))
     };
@@ -9694,7 +9714,7 @@ fn a_reflexive_pointer_equality_raises_as_contract_equality_that_lowers_back() {
         "node".into(),
         None,
     )];
-    let arguments = [ProgramExpression::Value(ProgramValue::Pointer(
+    let arguments = [ProgramExpression::value(ProgramValue::Pointer(
         node.clone(),
     ))];
     let binding = ParameterBinding::new(&parameters, &arguments);
@@ -9928,6 +9948,102 @@ fn recorded_volatile_read_slots_retain_the_producer_value() {
         branch.read_event_results.get(&(3, 0)).unwrap().root(),
         Some(&root)
     );
+}
+
+#[test]
+fn captured_word_diagnostics_name_the_declaration_at_its_own_carrier() {
+    use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, KernelType};
+    use crate::languages::interface::ImportedParameter;
+    let _session = crate::kernel::VerificationSession::enter();
+    let entries = [
+        (InterfaceType::Int32, "count"),
+        (InterfaceType::UInt32, "mask"),
+    ];
+    let words = entries.map(|(ty, _)| {
+        ExecutionValue::Shared(KernelTerm::variable(
+            KernelType::Program(ty.to_kernel_type()),
+            Variable(999890),
+        ))
+    });
+    let exports = KernelTermExport::machine_export_count();
+    for order in [[0, 1], [1, 0]] {
+        let parameters = order
+            .map(|index| ImportedParameter::new(entries[index].0, entries[index].1.into(), None));
+        let arguments = order.map(|index| ProgramExpression::value(words[index].clone()));
+        let naming = std::sync::Arc::new(crate::surface::ParameterNaming::new(
+            &parameters,
+            &arguments,
+        ));
+        for binding in [
+            ParameterBinding::new(&parameters, &arguments),
+            ParameterBinding::new(&parameters, &arguments).with_naming(&naming),
+        ] {
+            for index in 0..2 {
+                assert_eq!(
+                    crate::surface::diagnostics::describe_execution_value(&words[index], binding),
+                    entries[index].1
+                );
+            }
+        }
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
+fn raised_recorded_program_results_replay_their_carrier_and_producer() {
+    use crate::kernel::{
+        ExecutionValue, KernelTerm, KernelTermExport, KernelType, StoredProgramValue,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new();
+    let var = Variable(999891);
+    let roots = [ProgramType::UInt32, ProgramType::Int32]
+        .map(|ty| KernelTerm::variable(KernelType::Program(ty), var));
+    let values = roots
+        .clone()
+        .map(|root| StoredProgramValue::from(ExecutionValue::Shared(root)));
+    let check = |points: &RecordedStates, index: usize, expected: CodeRegionRef| {
+        let _scope = SynthesisRecordedPointsScope::enter(points);
+        let term =
+            synthesize_stored_surface_value(&values[index], ParameterBinding::default(), &state)
+                .unwrap();
+        assert_eq!(term, SyntaxTerm::RegionResult(expected));
+        let lowered = crate::surface::lowering::elaborate_fixed_state_expression(
+            &term,
+            BTreeMap::new(),
+            &state,
+            ProgramValueBindings::new(),
+            ProgramValueBindings::new(),
+            None,
+            points,
+            SpecDefinitions::new(
+                &PredicateEnvironment::new(&[]),
+                &ClickFunctionEnvironment::new(&[]),
+            ),
+            BTreeSet::new(),
+            BTreeMap::new(),
+        )
+        .unwrap();
+        assert!(
+            matches!(lowered, SpecExpression::Value(value) if value.root() == Some(&roots[index]))
+        );
+    };
+    let exports = KernelTermExport::machine_export_count();
+    for order in [[0, 1], [1, 0]] {
+        let mut points = RecordedStates::new();
+        for index in order {
+            points.record_retained_call_result(index, Some(values[index].retained().clone()));
+        }
+        for index in 0..2 {
+            check(&points, index, CodeRegionRef::Region(index));
+        }
+        let original = points.clone();
+        points.record_read_retained_event_values(5, std::iter::once(values[1].value().clone()));
+        check(&points, 1, points.read_event_region(5, 0));
+        check(&points, 0, CodeRegionRef::Region(0));
+        check(&original, 1, CodeRegionRef::Region(1));
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 #[test]
@@ -10578,7 +10694,7 @@ fn fixed_width_opaque_field_observation_round_trips_its_store_point() {
         "p".into(),
         None,
     )];
-    let arguments = [ProgramExpression::Value(pointer.clone())];
+    let arguments = [ProgramExpression::value(pointer.clone())];
     let state = ExecutionState::new()
         .with_memory(SymbolicMemory::new().with_block(block.base.clone(), 16))
         .with_local("p", pointer);
@@ -10696,7 +10812,7 @@ fn generic_parameter_cell_raises_and_lowers_its_entry_version() {
         )
     });
     let arguments =
-        [left.clone(), right.clone()].map(|address| ProgramExpression::Value(argument(address)));
+        [left.clone(), right.clone()].map(|address| ProgramExpression::value(argument(address)));
     let entry = ExecutionState::new()
         .with_local("p", argument(left.clone()))
         .with_local("q", argument(right))
@@ -11054,7 +11170,7 @@ fn a_slice_application_and_its_count_raise_from_the_application() {
     assert_eq!(slice, "bytes_of");
     assert_eq!(
         values.as_slice(),
-        &[SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+        &[SyntaxTerm::ProgramExpression(ProgramExpression::value(
             ProgramValue::Int32(OldMachineTerm::constant(3)),
         ))]
     );
@@ -11200,7 +11316,7 @@ fn a_read_through_a_slice_parameter_names_its_data_pointer() {
         "bytes".into(),
         None,
     )];
-    let arguments = [ProgramExpression::Value(slice.clone())];
+    let arguments = [ProgramExpression::value(slice.clone())];
     let state = ExecutionState::new()
         .with_memory(SymbolicMemory::new().with_block(AddressBase::ExternalArgument, 4))
         .with_local("bytes", slice);
@@ -11288,7 +11404,7 @@ fn a_pointer_into_a_slice_parameter_steps_by_its_element() {
             "xs".into(),
             None,
         )];
-        let arguments = [ProgramExpression::Value(slice)];
+        let arguments = [ProgramExpression::value(slice)];
         let state = ExecutionState::new().with_memory(
             SymbolicMemory::new().with_block(AddressBase::ExternalArgument, 3 * width),
         );

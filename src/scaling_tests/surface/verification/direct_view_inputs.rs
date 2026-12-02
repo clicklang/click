@@ -7,8 +7,8 @@ fn direct_view_source_index_builds_once_and_queries_without_scanning() {
     let segment = |position| {
         crate::kernel::MemorySegment::new(
             ProgramExpression::Variable("p".into()),
-            ProgramExpression::Value(crate::kernel::int32(position)),
-            ProgramExpression::Value(crate::kernel::int32(position + 1)),
+            ProgramExpression::value(crate::kernel::int32(position)),
+            ProgramExpression::value(crate::kernel::int32(position + 1)),
         )
     };
     for size in [4, 16, 64, 256] {

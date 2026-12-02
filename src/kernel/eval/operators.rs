@@ -749,7 +749,7 @@ pub(in crate::kernel) fn evaluate_program_negate_paths(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExpressionPath>> {
-    let zero = ProgramExpression::Value(int32(0));
+    let zero = ProgramExpression::value(int32(0));
     let right_width = program_expression_pointer_step_width(state, expression);
     evaluate_program_value_binary_paths(
         state,

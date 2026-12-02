@@ -9,7 +9,7 @@ fn certificate_argument_capture_keeps_growing_machine_terms_shared() {
             let mut previous = None;
             for size in [8, 32, 128] {
                 let _session = crate::kernel::VerificationSession::enter();
-                let atom = SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                let atom = SyntaxTerm::ProgramExpression(ProgramExpression::value(
                     ProgramValue::UInt64(OldMachineTerm::Variable(Variable(997010))),
                 ));
                 let mut expression = atom.clone();

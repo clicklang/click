@@ -215,14 +215,14 @@ fn operation_of_machine_binary_op(op: MachineBinaryOp) -> Option<Operation> {
 }
 
 /// Whether `value` is a machine `+`, `-` or `*` at any format.
-pub(crate) fn is_ring_operation(value: &OldMachineTerm) -> bool {
+pub(crate) fn is_ring_operation(value: crate::kernel::MachineOperandView<'_>) -> bool {
     [
         MachineIntegerType::Int32,
         MachineIntegerType::Int64,
         MachineIntegerType::UInt64,
     ]
     .into_iter()
-    .any(|ty| word_operation(ty, value).is_some())
+    .any(|ty| view_operation(ty, value).is_some())
 }
 
 /// The native comparison `left REL right` at `ty`, with the truth it is

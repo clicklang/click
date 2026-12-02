@@ -26,7 +26,7 @@ fn wide_resource_body_loadability_preserves_native_span() {
     let _session = crate::kernel::VerificationSession::enter();
     let base = Address::symbolic(Variable(984_010));
     let segment = MemorySegment::new(
-        ProgramExpression::Value(ProgramValue::pointer(base.clone())),
+        ProgramExpression::value(ProgramValue::pointer(base.clone())),
         crate::kernel::program_expression::uint64_literal(0),
         crate::kernel::program_expression::uint64_literal(1 << 33),
     )

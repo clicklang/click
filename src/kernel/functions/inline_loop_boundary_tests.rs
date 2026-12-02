@@ -31,7 +31,7 @@ fn call(value: ProgramValue, budget: &mut ExecutionBudget) -> ExecutionResult<Ve
     execute_program_function_call_paths(
         &ExecutionState::new(),
         &function,
-        &[ProgramExpression::Value(value)],
+        &[ProgramExpression::value(value)],
         &PureFactContext::new(),
         ExecutionContext::new(
             &ExecutionEnvironment::new().with_function(function.clone()),

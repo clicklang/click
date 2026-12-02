@@ -1650,7 +1650,7 @@ fn program_function_contract_entry_facts(
     // parameter is a value of its own format, whose range is the format's.
     for argument in arguments {
         if let ProgramExpression::Value(value) = argument
-            && let Some(facts) = program_bool_cast_range_facts(value)
+            && let Some(facts) = retained_bool_cast_range_facts(value.value())
         {
             for fact in facts {
                 assumptions =
@@ -3679,8 +3679,8 @@ mod prepared_entry_cases_tests {
                 &state,
                 &function,
                 &[
-                    ProgramExpression::Value(crate::kernel::int32(flag)),
-                    ProgramExpression::Value(crate::kernel::int32(y)),
+                    ProgramExpression::value(crate::kernel::int32(flag)),
+                    ProgramExpression::value(crate::kernel::int32(y)),
                 ],
             )
         };
@@ -3714,7 +3714,7 @@ mod prepared_entry_cases_tests {
             let value =
                 ProgramValue::Int32(OldMachineTerm::Variable(Variable(600_000 + index as u64)));
             parameters.push(program_parameter(&parameter, ProgramType::Int32));
-            arguments.push(ProgramExpression::Value(value.clone()));
+            arguments.push(ProgramExpression::value(value.clone()));
             requirements.push(ResourceSpec::composite(
                 ResourceAccessMode::Own,
                 name.clone(),

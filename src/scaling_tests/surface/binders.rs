@@ -146,7 +146,7 @@ fn interface_substitution_reads_only_referenced_proof_bindings() {
     use crate::kernel::BindingName;
 
     let generated = SurfaceBinder::fresh();
-    let selected = SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(42)));
+    let selected = SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(42)));
     let fact = SyntaxProposition::ForAll {
         name: "x".into(),
         written_name: None,

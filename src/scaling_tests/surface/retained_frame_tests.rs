@@ -34,12 +34,12 @@ fn fixed_state_frames_borrow_growing_published_results_without_exports() {
             assert_eq!(work, previous);
         }
         previous = Some(work);
-        let native = value.clone().into_native();
-        assert_eq!(frame.native_result().as_deref(), Some(&native));
+        assert_eq!(frame.result.unwrap().to_stored().shared(), Some(&root));
+        let native = crate::kernel::int32(17);
         let legacy = FixedStateFrame::new(&state, &state, Some(&native), &recorded);
-        assert!(matches!(
-            legacy.native_result(),
-            Some(std::borrow::Cow::Borrowed(_))
-        ));
+        assert!(
+            matches!(legacy.result, Some(FixedStateResult::Native(borrowed)) if std::ptr::eq(borrowed, &native))
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }

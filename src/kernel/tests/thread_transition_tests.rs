@@ -279,7 +279,7 @@ fn modeled_pthread_join_call_consumes_only_the_named_completion() {
             "status",
             "pthread_join",
             vec![
-                ProgramExpression::Value(
+                ProgramExpression::value(
                     crate::kernel::ExecutionValue::Shared(handle.machine_root()).into_native(),
                 ),
                 crate::kernel::program_expression::pointer_value(Address::null()),
@@ -408,7 +408,7 @@ fn modeled_pthread_create_status_selects_the_checked_c_outcome() {
                 ),
                 crate::kernel::program_expression::uint8_literal(77),
             ),
-            program_return(ProgramExpression::Value(ProgramValue::typed_pointer(
+            program_return(ProgramExpression::value(ProgramValue::typed_pointer(
                 Address::null(),
                 ProgramType::VoidPointer,
             ))),
@@ -487,7 +487,7 @@ fn modeled_pthread_create_status_selects_the_checked_c_outcome() {
             crate::kernel::program_expression::addr_of("thread"),
             crate::kernel::program_expression::pointer_value(Address::null()),
             crate::kernel::program_expression::function_address("byte_worker"),
-            ProgramExpression::Value(ProgramValue::typed_pointer(
+            ProgramExpression::value(ProgramValue::typed_pointer(
                 pointer(0),
                 ProgramType::VoidPointer,
             )),
@@ -511,11 +511,11 @@ fn modeled_pthread_create_status_selects_the_checked_c_outcome() {
     assert!(pending.locals.is_uninitialized_object("thread"));
     let external_store = |index, value, value_type, pointer_type| ProgramStatement::TypedStore {
         access_class: None,
-        pointer: ProgramExpression::Value(ProgramValue::typed_pointer(
+        pointer: ProgramExpression::value(ProgramValue::typed_pointer(
             pointer(index),
             pointer_type,
         )),
-        value: ProgramExpression::Value(value),
+        value: ProgramExpression::value(value),
         value_type,
         volatile: false,
         pointee_constant: false,
@@ -628,7 +628,7 @@ fn modeled_pthread_create_status_selects_the_checked_c_outcome() {
     // its own driver, which evaluated the condition before any gate.
     let memory_branch = program_if(
         crate::kernel::program_expression::not_equal(
-            crate::kernel::program_expression::load(ProgramExpression::Value(
+            crate::kernel::program_expression::load(ProgramExpression::value(
                 ProgramValue::pointer(pointer(1)),
             )),
             crate::kernel::program_expression::int32_literal(0),

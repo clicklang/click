@@ -1346,9 +1346,7 @@ fn verifies_fill3_c_source_with_sidecar_specification() {
 
     assert_eq!(verified.len(), 1);
     let verified = &verified[0];
-    let crate::kernel::ProgramExpression::Value(crate::kernel::ProgramValue::Pointer(argument)) =
-        &verified.specification.arguments()[0]
-    else {
+    let Some(argument) = verified.specification.arguments()[0].pointer_literal() else {
         panic!("fill3's input is a pointer");
     };
     let base = argument.address().clone();
@@ -1513,8 +1511,8 @@ fn verifies_fill3_c_source_with_sidecar_specification() {
                     vec![ResourceSpec::memory(
                         MemorySegment::new(
                             ProgramExpression::Variable(("p".to_string()).into()),
-                            ProgramExpression::Value(int32(0)),
-                            ProgramExpression::Value(int32(3)),
+                            ProgramExpression::value(int32(0)),
+                            ProgramExpression::value(int32(3)),
                         ),
                         KernelResourceAccessMode::Own,
                         ResourceTransferRole::Consume,

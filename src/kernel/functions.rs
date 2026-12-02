@@ -663,7 +663,7 @@ fn contract_stated_result(
         };
         let paths = super::eval::evaluate_expression_value_paths(
             caller_state,
-            &ProgramExpression::Load(Box::new(ProgramExpression::Value(argument.clone()))),
+            &ProgramExpression::Load(Box::new(ProgramExpression::value(argument.clone()))),
             assumptions,
             budget,
         )?;
@@ -2698,7 +2698,11 @@ pub(crate) struct TacticRuleTransition {
 /// Whether a certified body runs no code: it is one `return;` of no value.
 fn body_runs_no_code(body: &ProgramStatement) -> bool {
     match body {
-        ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Void)) => true,
+        ProgramStatement::Return(ProgramExpression::Value(value))
+            if value.program_type() == ProgramType::Void =>
+        {
+            true
+        }
         ProgramStatement::Seq(statements) => {
             matches!(statements.first().as_ref(), ProgramStatement::Skip)
                 && body_runs_no_code(&statements.rest())
@@ -2750,7 +2754,7 @@ pub(crate) fn prepare_verified_tactic_rule(
     let expressions = arguments
         .iter()
         .cloned()
-        .map(ProgramExpression::Value)
+        .map(ProgramExpression::value)
         .collect::<Vec<_>>();
     let mut budget = ExecutionBudget::continuing_from(next_kernel_variable);
     let paths = execute_program_function_call_paths(
@@ -2876,7 +2880,7 @@ pub(super) fn suspend_verified_worker(
         }],
         None,
         None,
-        &[ProgramExpression::Value(argument)],
+        &[ProgramExpression::value(argument)],
         assumptions,
         environment,
         budget,
@@ -3368,7 +3372,7 @@ fn execute_verified_function_applications(
                             outcome: ExpressionOutcome::Value(value),
                             ..
                         },
-                    ] => Some(ProgramExpression::Value(value.clone())),
+                    ] => Some(ProgramExpression::value(value.clone())),
                     _ => None,
                 })
             })
@@ -11062,7 +11066,7 @@ fn evaluate_resource_population_body_resources(
 fn bind_contract_proof_arguments(
     caller_state: &ExecutionState,
     function: &ProgramFunction,
-    argument_values: &[ProgramValue],
+    argument_values: &[impl ContractArgumentValue],
 ) -> Option<ExecutionState> {
     let mut callee_state =
         bind_program_function_arguments(caller_state, function, argument_values)?;
@@ -14588,7 +14592,7 @@ fn resource_fact_composite_head(fact: &ResourceFact) -> Option<(bool, &str)> {
 pub(super) fn prepare_function_contract_entry_state_with_values(
     caller_state: &ExecutionState,
     function: &ProgramFunction,
-    argument_values: &[ProgramValue],
+    argument_values: &[impl ContractArgumentValue],
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Result<ExecutionState, RuntimeError>> {
@@ -20168,7 +20172,7 @@ fn resolve_retained_aggregate_fields(
         if let [path] = paths.as_slice()
             && path.obligations.is_empty()
         {
-            *expression = ProgramExpression::Value(path.value.clone().into_native());
+            *expression = ProgramExpression::value(path.value.clone());
             return Ok(());
         }
     }
@@ -21015,13 +21019,13 @@ fn evaluate_function_declared_resource_spec(
             .then(|| match argument {
                 ProgramExpression::Multiply(left, right)
                     if right.as_ref()
-                        == &ProgramExpression::Value(int32(ProgramType::Int32.byte_width())) =>
+                        == &ProgramExpression::value(int32(ProgramType::Int32.byte_width())) =>
                 {
                     Some(left.as_ref())
                 }
                 ProgramExpression::Multiply(left, right)
                     if left.as_ref()
-                        == &ProgramExpression::Value(int32(ProgramType::Int32.byte_width())) =>
+                        == &ProgramExpression::value(int32(ProgramType::Int32.byte_width())) =>
                 {
                     Some(right.as_ref())
                 }
@@ -22026,7 +22030,7 @@ fn function_outcome_from_body_with_resource_transfer(
     mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
     transfer: &FunctionResourceTransfer,
-    argument_values: &[ProgramValue],
+    argument_values: &[impl ContractArgumentValue],
     reestablish_population_invariants: bool,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<(

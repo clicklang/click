@@ -292,7 +292,7 @@ fn lower_function(
     let body = if return_type == ProgramType::Void {
         program_seq(
             body,
-            program_return(ProgramExpression::Value(crate::kernel::ProgramValue::Void)),
+            program_return(ProgramExpression::value(crate::kernel::ProgramValue::Void)),
         )
     } else {
         body
@@ -1210,7 +1210,7 @@ impl LoweringContext<'_> {
                 // 64-bit size.
                 let bytes = match self.layouts.get(name.as_str()).map(|layout| layout.size()) {
                     Some(size @ crate::kernel::LayoutSize::Of(_)) => {
-                        ProgramExpression::Value(crate::kernel::ProgramValue::UInt64(size.term()))
+                        ProgramExpression::value(crate::kernel::ProgramValue::UInt64(size.term()))
                     }
                     _ => crate::kernel::program_expression::int32_literal(source.size_bytes),
                 };
@@ -1376,7 +1376,7 @@ impl LoweringContext<'_> {
             }
             CppStatement::Unreachable { span } => Ok(crate::kernel::program_labeled_assert(
                 crate::kernel::program_expression::cast(
-                    ProgramExpression::Value(int32(0)),
+                    crate::kernel::program_expression::int32_literal(0),
                     ProgramType::Bool,
                 ),
                 format!(
@@ -1665,7 +1665,7 @@ impl LoweringContext<'_> {
                 let cleanups = self.lower_cleanups(&state.exit(0).collect::<Vec<_>>())?;
                 Ok(evaluate_then(
                     cleanups,
-                    program_return(ProgramExpression::Value(crate::kernel::ProgramValue::Void)),
+                    program_return(ProgramExpression::value(crate::kernel::ProgramValue::Void)),
                 ))
             }
             CppStatement::Return { value, .. } => {
@@ -2369,7 +2369,7 @@ impl LoweringContext<'_> {
                             value_step(
                                 step,
                                 crate::kernel::program_expression::cast(
-                                    ProgramExpression::Value(int32(0)),
+                                    crate::kernel::program_expression::int32_literal(0),
                                     ProgramType::Bool,
                                 ),
                                 ProgramType::Bool,
@@ -2616,7 +2616,7 @@ impl LoweringContext<'_> {
         match expression {
             CppExpression::RuntimeConstantEvaluation { .. } => {
                 Ok(crate::kernel::program_expression::cast(
-                    ProgramExpression::Value(int32(0)),
+                    crate::kernel::program_expression::int32_literal(0),
                     ProgramType::Bool,
                 ))
             }
@@ -2638,7 +2638,7 @@ impl LoweringContext<'_> {
             }
             CppExpression::NullPointer { value_type, .. } => {
                 Ok(crate::kernel::program_expression::cast(
-                    ProgramExpression::Value(int32(0)),
+                    crate::kernel::program_expression::int32_literal(0),
                     cpp_scalar_kernel_type(value_type)?,
                 ))
             }

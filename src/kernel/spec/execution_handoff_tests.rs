@@ -78,13 +78,13 @@ fn specification_execution_handoff_keeps_the_produced_root_and_debts() {
 fn program_expression_handoff_preserves_values_and_errors() {
     let _session = crate::kernel::VerificationSession::enter();
     for expression in [
-        ProgramExpression::Value(ProgramValue::UInt32(OldMachineTerm::uint32_constant(7))),
+        ProgramExpression::value(ProgramValue::UInt32(OldMachineTerm::uint32_constant(7))),
         ProgramExpression::Variable("missing".into()),
         ProgramExpression::Divide(
-            Box::new(ProgramExpression::Value(ProgramValue::Int32(
+            Box::new(ProgramExpression::value(ProgramValue::Int32(
                 OldMachineTerm::constant(1),
             ))),
-            Box::new(ProgramExpression::Value(ProgramValue::Int32(
+            Box::new(ProgramExpression::value(ProgramValue::Int32(
                 OldMachineTerm::constant(0),
             ))),
         ),
@@ -230,10 +230,10 @@ fn specification_machine_expression_handoff_keeps_the_execution_root() {
         MachineIntegerType::UInt64,
     ] {
         let source = ProgramExpression::Add(
-            Box::new(ProgramExpression::Value(
+            Box::new(ProgramExpression::value(
                 format.value_from_term(OldMachineTerm::Variable(Variable(999997))),
             )),
-            Box::new(ProgramExpression::Value(
+            Box::new(ProgramExpression::value(
                 format.value_from_term(OldMachineTerm::Variable(Variable(999998))),
             )),
         );
@@ -356,7 +356,7 @@ fn boolean_lowering_preserves_logical_roots_and_exact_c_carriers() {
         let value = ProgramValue::Bool(word);
         let mut expressions = vec![SpecExpression::value(value.clone())];
         if valid_c_value {
-            expressions.push(SpecExpression::ProgramExpression(ProgramExpression::Value(
+            expressions.push(SpecExpression::ProgramExpression(ProgramExpression::value(
                 value.clone(),
             )));
         }

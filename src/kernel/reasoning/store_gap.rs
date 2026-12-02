@@ -338,7 +338,7 @@ mod tests {
             16 => match crate::kernel::program_expression::uint128_literal(
                 (1u128 << 127) | u128::from(seed),
             ) {
-                crate::kernel::ProgramExpression::Value(value) => value,
+                crate::kernel::ProgramExpression::Value(value) => value.into(),
                 _ => unreachable!("literal is a value"),
             },
             _ => unreachable!("tested scalar width"),

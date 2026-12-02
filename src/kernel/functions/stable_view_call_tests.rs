@@ -926,7 +926,7 @@ fn candidate_composite_reader_can_be_called_twice() {
     let first = execute_program_function_call_paths(
         &caller,
         &function,
-        &[ProgramExpression::Value(ProgramValue::pointer(
+        &[ProgramExpression::value(ProgramValue::pointer(
             pointer.clone(),
         ))],
         &PureFactContext::new(),
@@ -949,7 +949,7 @@ fn candidate_composite_reader_can_be_called_twice() {
     let second = execute_program_function_call_paths(
         after_first,
         &function,
-        &[ProgramExpression::Value(ProgramValue::pointer(
+        &[ProgramExpression::value(ProgramValue::pointer(
             pointer.clone(),
         ))],
         &PureFactContext::new(),
@@ -981,7 +981,7 @@ fn candidate_reader_recovers_owner_for_following_write() {
     let paths = execute_program_function_call_paths(
         &caller_state,
         &function,
-        &[ProgramExpression::Value(ProgramValue::pointer(
+        &[ProgramExpression::value(ProgramValue::pointer(
             pointer.clone(),
         ))],
         &PureFactContext::new(),
@@ -1025,7 +1025,7 @@ fn candidate_direct_reader_recovers_owner_for_following_write() {
     let paths = execute_program_function_paths(
         &caller(&pointer),
         &function,
-        &[ProgramExpression::Value(ProgramValue::pointer(
+        &[ProgramExpression::value(ProgramValue::pointer(
             pointer.clone(),
         ))],
         &PureFactContext::new(),
@@ -1063,7 +1063,7 @@ fn candidate_evidence_rejects_definitionally_equal_resources_with_new_identity()
     let paths = execute_program_function_call_paths(
         &caller_state,
         &function,
-        &[ProgramExpression::Value(ProgramValue::pointer(pointer))],
+        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
         &PureFactContext::new(),
         ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -1114,7 +1114,7 @@ fn candidate_local_array_view_uses_a_checked_borrow_and_recovers() {
     let paths = execute_program_function_call_paths(
         &caller,
         &function,
-        &[ProgramExpression::Value(ProgramValue::pointer(pointer))],
+        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
         &PureFactContext::new(),
         ExecutionContext::verify_loops(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -1151,7 +1151,7 @@ fn candidate_local_array_view_out_of_bounds_is_refused() {
     let paths = execute_program_function_call_paths(
         &caller,
         &function,
-        &[ProgramExpression::Value(ProgramValue::pointer(pointer))],
+        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
         &PureFactContext::new(),
         ExecutionContext::verify_loops(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -1272,8 +1272,8 @@ fn candidate_repeated_token_requirement_reports_the_demanded_quantity() {
         &caller,
         &function,
         &[
-            ProgramExpression::Value(token.clone()),
-            ProgramExpression::Value(token),
+            ProgramExpression::value(token.clone()),
+            ProgramExpression::value(token),
         ],
         &PureFactContext::new(),
         ExecutionContext::verify_loops(&environment(&function)),
@@ -1301,7 +1301,7 @@ fn candidate_inline_reader_uses_the_callers_checked_resources() {
     let paths = execute_program_function_call_paths(
         &caller(&pointer),
         &function,
-        &[ProgramExpression::Value(ProgramValue::pointer(pointer))],
+        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
         &PureFactContext::new(),
         ExecutionContext::verify_loops(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -1668,7 +1668,7 @@ fn assert_unbacked_output_rejected(output_start: u32, output_end: u32, name: &st
     let paths = execute_program_function_call_paths(
         &caller_with_owned_end(&pointer, 3, 12),
         &function,
-        &[ProgramExpression::Value(ProgramValue::pointer(pointer))],
+        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
         &PureFactContext::new(),
         ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -2021,7 +2021,7 @@ fn assert_mutable_view_effect_result(
     execute_program_function_call_paths(
         &caller_with_owned_end(&pointer, 2, 8),
         &function,
-        &[ProgramExpression::Value(ProgramValue::pointer(pointer))],
+        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
         &PureFactContext::new(),
         ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -2147,7 +2147,7 @@ fn candidate_rejects_symbolic_same_base_overlapping_effect() {
     let paths = execute_program_function_call_paths(
         &caller_with_owned_end(&pointer, 2, 8),
         &function,
-        &[ProgramExpression::Value(ProgramValue::pointer(pointer))],
+        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
         &PureFactContext::new(),
         ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -2208,8 +2208,8 @@ fn candidate_rejects_unproved_mutable_effect_separation() {
         &caller_with_owned_end(&viewed, 2, 8),
         &function,
         &[
-            ProgramExpression::Value(ProgramValue::pointer(viewed)),
-            ProgramExpression::Value(ProgramValue::pointer(mutated)),
+            ProgramExpression::value(ProgramValue::pointer(viewed)),
+            ProgramExpression::value(ProgramValue::pointer(mutated)),
         ],
         &PureFactContext::new(),
         ExecutionContext::apply_verified_rules(&environment(&function)),
@@ -2305,8 +2305,8 @@ fn candidate_allows_a_mutable_effect_reserved_from_another_owned_occurrence() {
         &caller,
         &function,
         &[
-            ProgramExpression::Value(ProgramValue::pointer(viewed.clone())),
-            ProgramExpression::Value(ProgramValue::pointer(mutated.clone())),
+            ProgramExpression::value(ProgramValue::pointer(viewed.clone())),
+            ProgramExpression::value(ProgramValue::pointer(mutated.clone())),
         ],
         &PureFactContext::new(),
         ExecutionContext::apply_verified_rules(&environment(&function)),
@@ -2379,7 +2379,7 @@ fn candidate_rejects_a_mutable_effect_overlapping_a_view_from_its_own_occurrence
     let paths = execute_program_function_call_paths(
         &caller_with_owned_end(&pointer, 2, 8),
         &function,
-        &[ProgramExpression::Value(ProgramValue::pointer(pointer))],
+        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
         &PureFactContext::new(),
         ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -2481,7 +2481,7 @@ fn composite_mutable_effect_paths(
     execute_program_function_call_paths(
         &caller,
         &function,
-        &[ProgramExpression::Value(ProgramValue::pointer(pointer))],
+        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
         &PureFactContext::new(),
         ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -2535,7 +2535,7 @@ fn candidate_rejects_mutable_effect_overlapping_a_local_view() {
     let paths = execute_program_function_call_paths(
         &caller,
         &function,
-        &[ProgramExpression::Value(ProgramValue::pointer(pointer))],
+        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
         &PureFactContext::new(),
         ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -2606,7 +2606,7 @@ fn candidate_early_return_closes_call_scope() {
     let paths = execute_program_function_call_paths(
         &caller(&pointer),
         &function,
-        &[ProgramExpression::Value(ProgramValue::pointer(
+        &[ProgramExpression::value(ProgramValue::pointer(
             pointer.clone(),
         ))],
         &PureFactContext::new(),
@@ -2810,7 +2810,7 @@ fn an_abnormal_sequence_exit_keeps_its_borrow_evidence_under_both_judgments() {
     let function = reader("sequence_exit_reader", false);
     let call = program_call(
         "sequence_exit_reader",
-        vec![ProgramExpression::Value(ProgramValue::pointer(
+        vec![ProgramExpression::value(ProgramValue::pointer(
             pointer.clone(),
         ))],
     );

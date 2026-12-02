@@ -258,6 +258,11 @@ impl From<ProgramValue> for StoredProgramValue {
         Self(value.into())
     }
 }
+impl From<crate::kernel::StoredExecutionValue> for StoredProgramValue {
+    fn from(value: crate::kernel::StoredExecutionValue) -> Self {
+        Self(value.into_value().into())
+    }
+}
 impl From<ExecutionValue> for StoredProgramValue {
     fn from(value: ExecutionValue) -> Self {
         Self(
@@ -272,13 +277,36 @@ impl From<StoredProgramValue> for ProgramValue {
         value.0.into_native_compat()
     }
 }
+impl PartialEq<ProgramValue> for StoredProgramValue {
+    fn eq(&self, other: &ProgramValue) -> bool {
+        match self.value() {
+            ExecutionValue::Native(value) => value == other,
+            value => value.same_written_value(&ExecutionValue::Native(other.clone())),
+        }
+    }
+}
 impl StoredProgramValue {
+    pub(crate) fn retained(&self) -> &RetainedProgramValue {
+        &self.0
+    }
+
     pub(crate) fn program_type(&self) -> ProgramType {
         self.value().program_type()
     }
-    pub(crate) fn int32_word(&self) -> Option<MachineOperandView<'_>> {
+    pub(crate) fn machine_literal(&self) -> Option<MachineIntegerConstant> {
         let (format, word) = self.value().written_machine()?;
-        (format == MachineIntegerType::Int32).then_some(word)
+        format.constant_from_term(&word.written_input_view().literal()?)
+    }
+
+    pub(crate) fn int32_word(&self) -> Option<MachineOperandView<'_>> {
+        self.machine_word(MachineIntegerType::Int32)
+    }
+    pub(crate) fn machine_word(
+        &self,
+        expected: MachineIntegerType,
+    ) -> Option<MachineOperandView<'_>> {
+        let (format, word) = self.value().written_machine()?;
+        (format == expected).then(|| word.written_input_view())
     }
     pub(crate) fn value(&self) -> &ExecutionValue {
         self.0.value()
@@ -1707,6 +1735,16 @@ impl PartialOrd for StoredProgramValue {
 }
 impl Ord for StoredProgramValue {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        // Comparing two leaves at the same carrier needs only their written
+        // atom ordering, including their literal formats and declaration IDs.
+        if let (Some(a), Some(b)) = (
+            self.0.written_machine_leaf(),
+            other.0.written_machine_leaf(),
+        ) && self.0.program_type() == other.0.program_type()
+        {
+            use crate::kernel::execution_value::storage_keys::ScalarAtom;
+            return ScalarAtom::written(a).cmp(&ScalarAtom::written(b));
+        }
         self.0.cmp(&other.0)
     }
 }

@@ -6532,7 +6532,7 @@ fn entry_resource_clauses_do_not_rebuild_every_parameter() {
             syntax::parse_function(&format!("void f({parameters}) {{ }}")).unwrap();
         let arguments = (0..count as u64)
             .map(|index| {
-                ProgramExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(Variable(
+                ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(Variable(
                     9_100_000 + index,
                 ))))
             })

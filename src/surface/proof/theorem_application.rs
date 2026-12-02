@@ -943,7 +943,9 @@ fn theorem_application_argument_type(
             return Ok(Some(ClickType::Algebraic(algebraic_type.clone())));
         }
         SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
-            return Ok(Some(generics::click_type_from_program_value(value)));
+            return Ok(Some(generics::click_type_from_retained_value(
+                value.value(),
+            )));
         }
         SyntaxTerm::Binding(name)
         | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(

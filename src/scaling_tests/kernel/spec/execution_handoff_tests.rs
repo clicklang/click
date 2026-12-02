@@ -72,13 +72,13 @@ fn specification_machine_expression_handoff_does_not_export_growing_results() {
     let mut work = Vec::new();
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut source = ProgramExpression::Value(ProgramValue::UInt32(OldMachineTerm::Variable(
+        let mut source = ProgramExpression::value(ProgramValue::UInt32(OldMachineTerm::Variable(
             Variable(999998),
         )));
         for _ in 0..size {
             source = ProgramExpression::Add(
                 Box::new(source),
-                Box::new(ProgramExpression::Value(ProgramValue::UInt32(
+                Box::new(ProgramExpression::value(ProgramValue::UInt32(
                     OldMachineTerm::uint32_constant(1),
                 ))),
             );
@@ -118,7 +118,7 @@ fn boolean_lowering_keeps_growing_logical_results_shared() {
                 crate::kernel::StoredConditionTerm::constant(false),
             );
         }
-        let expression = SpecExpression::ProgramExpression(ProgramExpression::Value(
+        let expression = SpecExpression::ProgramExpression(ProgramExpression::value(
             ProgramValue::Bool(OldMachineTerm::BoolCast {
                 to: MachineIntegerType::UInt8,
                 value: condition,

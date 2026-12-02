@@ -249,7 +249,7 @@ fn resolve(
 ) -> Option<ProgramExpression> {
     match expression {
         ProgramExpression::Variable(name) => bindings.get(name).cloned(),
-        _ => mixed_return_resources::fixed_memory_bound(expression).map(ProgramExpression::Value),
+        _ => mixed_return_resources::fixed_memory_bound(expression).map(ProgramExpression::value),
     }
 }
 
@@ -408,22 +408,22 @@ impl ConstantInputFragments {
 
 fn constant_memory_span(key: &ImmutableMemoryKey) -> Option<(ConstantMemoryBase, i128, i128)> {
     fn integer(expression: &ProgramExpression) -> Option<i128> {
-        match expression {
-            ProgramExpression::Value(ProgramValue::Int32(value)) => {
-                value.as_const().map(|value| i128::from(value as i32))
-            }
-            ProgramExpression::Value(ProgramValue::Int64(value)) => {
-                value.int64_as_const().map(i128::from)
-            }
-            ProgramExpression::Value(ProgramValue::UInt64(value)) => {
-                value.uint64_as_const().map(i128::from)
-            }
+        let ProgramExpression::Value(value) = expression else {
+            return None;
+        };
+        let (format, word) = value.value().written_machine()?;
+        match format {
+            MachineIntegerType::Int32 => word.word32_constant().map(|bits| i128::from(bits as i32)),
+            MachineIntegerType::Int64 => word.int64_constant().map(i128::from),
+            MachineIntegerType::UInt64 => word.uint64_constant().map(i128::from),
             _ => None,
         }
     }
     fn address(expression: &ProgramExpression) -> Option<(ProgramExpression, i128)> {
         match expression {
-            ProgramExpression::Variable(_) | ProgramExpression::Value(ProgramValue::Pointer(_)) => {
+            _ if matches!(expression, ProgramExpression::Variable(_))
+                || expression.pointer_literal().is_some() =>
+            {
                 Some((expression.clone(), 0))
             }
             ProgramExpression::PointerOffsetBytes { pointer, bytes } => {
@@ -577,7 +577,7 @@ fn post_parameter_aliases(
 fn post_program_expression(expression: &SpecExpression) -> Option<ProgramExpression> {
     Some(match expression {
         SpecExpression::ProgramExpression(expression) => expression.clone(),
-        SpecExpression::Value(value) => ProgramExpression::Value(value.old_form().clone()),
+        SpecExpression::Value(value) => ProgramExpression::value(value.clone()),
         SpecExpression::Subobject { pointer, width } => ProgramExpression::Subobject {
             pointer: Box::new(post_program_expression(pointer)?),
             width: *width,

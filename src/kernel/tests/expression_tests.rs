@@ -13,7 +13,7 @@ fn logical_and_of_two_call_carriers_retains_both_operands() {
         .map(|name| KernelTerm::checked_call(KernelType::Bool, name.into(), vec![]));
     let [left, right] = calls.each_ref().map(|call| {
         let guard = StoredConditionTerm::from_root(call.clone()).unwrap();
-        Box::new(ProgramExpression::Value(ProgramValue::of_stored_bool(
+        Box::new(ProgramExpression::value(ProgramValue::of_stored_bool(
             guard,
         )))
     });
@@ -62,7 +62,7 @@ fn pointer_values_do_not_adopt_fact_supplied_bounds() {
     for specification in [false, true] {
         let _scope = specification.then(crate::kernel::eval::SpecificationReadScope::enter);
         for expression in [
-            ProgramExpression::Value(ProgramValue::Pointer(value.clone())),
+            ProgramExpression::value(ProgramValue::Pointer(value.clone())),
             ProgramExpression::Variable(("p".to_owned()).into()),
         ] {
             for context in [&PureFactContext::new(), &facts] {
@@ -1148,7 +1148,7 @@ fn symbolic_float_cast_bounds_retain_the_operand_and_refute_nan() {
         ),
     ] {
         let expression = crate::kernel::program_expression::cast(
-            ProgramExpression::Value(format.value(source)),
+            ProgramExpression::value(format.value(source)),
             ProgramType::UInt32,
         );
         let facts = PureFactContext::new();
@@ -1227,7 +1227,7 @@ fn float_cast_bounds_retain_each_read_declaration() {
             );
             let read = OldMachineTerm::read_named(point.clone(), address, format.load_kind());
             let expression = crate::kernel::program_expression::cast(
-                ProgramExpression::Value(format.value(read)),
+                ProgramExpression::value(format.value(read)),
                 ProgramType::UInt32,
             );
             evaluate_program_expression_paths(
@@ -4142,7 +4142,7 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
 
 #[test]
 fn signed_byte_arithmetic_promotes_with_range_facts() {
-    let value = ProgramExpression::Value(int8(OldMachineTerm::Variable(Variable(817))));
+    let value = ProgramExpression::value(int8(OldMachineTerm::Variable(Variable(817))));
     let expression = ProgramExpression::Subtract(
         Box::new(ProgramExpression::Multiply(
             Box::new(value),
@@ -4455,7 +4455,7 @@ fn modulo_casts_are_explicit_integer_boundaries_and_preserve_operand_definedness
     ] {
         for flag in [false, true] {
             let actual = outcome(crate::kernel::program_expression::integer_cast_modulo(
-                ProgramExpression::Value(ProgramValue::bool_constant(flag)),
+                ProgramExpression::value(ProgramValue::bool_constant(flag)),
                 target,
             ));
             let ty = MachineIntegerType::from_program_type(target).unwrap();
@@ -4481,11 +4481,11 @@ fn modulo_casts_are_explicit_integer_boundaries_and_preserve_operand_definedness
             ProgramType::Int32Pointer,
         ),
         crate::kernel::program_expression::integer_cast_modulo(
-            ProgramExpression::Value(ProgramValue::Float32(OldMachineTerm::constant(0))),
+            ProgramExpression::value(ProgramValue::Float32(OldMachineTerm::constant(0))),
             ProgramType::Int32,
         ),
         crate::kernel::program_expression::integer_cast_modulo(
-            ProgramExpression::Value(ProgramValue::typed_pointer(
+            ProgramExpression::value(ProgramValue::typed_pointer(
                 Address::null(),
                 ProgramType::Int32Pointer,
             )),
@@ -4557,7 +4557,7 @@ fn a_modular_narrowing_files_its_range_and_no_identity_with_its_operand() {
             let paths = evaluate_program_expression_paths(
                 &ExecutionState::new(),
                 &crate::kernel::program_expression::integer_cast_modulo(
-                    ProgramExpression::Value(source.clone()),
+                    ProgramExpression::value(source.clone()),
                     target,
                 ),
                 &PureFactContext::new(),
@@ -4918,10 +4918,10 @@ fn array_index_conversion_is_independent_of_bounds() {
         ProgramValue::UInt64(i.clone()),
     ] {
         let expression = SpecExpression::PointerOffset {
-            pointer: Box::new(SpecExpression::ProgramExpression(ProgramExpression::Value(
+            pointer: Box::new(SpecExpression::ProgramExpression(ProgramExpression::value(
                 base.clone(),
             ))),
-            elements: Box::new(SpecExpression::ProgramExpression(ProgramExpression::Value(
+            elements: Box::new(SpecExpression::ProgramExpression(ProgramExpression::value(
                 index,
             ))),
             byte_width: 4,
@@ -4979,7 +4979,7 @@ fn widened_index_bounds_use_the_full_unsigned_value() {
 #[test]
 fn index_observation_follows_machine_arithmetic() {
     let base = Address::symbolic(Variable(989_974));
-    let leaf = |value| SpecExpression::ProgramExpression(ProgramExpression::Value(value));
+    let leaf = |value| SpecExpression::ProgramExpression(ProgramExpression::value(value));
     for (index, bytes) in [
         (
             leaf(ProgramValue::Int32(OldMachineTerm::constant(u32::MAX))),
@@ -5056,7 +5056,7 @@ fn tag_clearing_lowering_keeps_the_written_word_under_bounds() {
         OldMachineTerm::uint64_add(word, OldMachineTerm::uint64_constant(1)),
     ] {
         let leaf = |term| {
-            SpecExpression::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt64(term)))
+            SpecExpression::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(term)))
         };
         let expression =
             SpecExpression::BitwiseAnd(Box::new(leaf(inner.clone())), Box::new(leaf(mask.clone())));

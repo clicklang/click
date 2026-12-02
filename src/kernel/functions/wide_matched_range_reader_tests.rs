@@ -42,7 +42,7 @@ fn wide_matched_instance_projection_keeps_native_loadability() {
     )
     .unwrap();
     let segment = MemorySegment::new(
-        ProgramExpression::Value(ProgramValue::pointer(base)),
+        ProgramExpression::value(ProgramValue::pointer(base)),
         crate::kernel::program_expression::uint64_literal(0),
         crate::kernel::program_expression::uint64_literal(1 << 33),
     )

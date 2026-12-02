@@ -70,7 +70,7 @@ impl Carrier {
                         }),
                     };
                 value
-                    .map(|value| SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)))
+                    .map(|value| SyntaxTerm::ProgramExpression(ProgramExpression::value(value)))
                     .unwrap_or_else(|| expression.clone())
             }
             SyntaxTerm::Add(left, right) => SyntaxTerm::Add(
@@ -209,14 +209,25 @@ pub(super) fn compares_observations(proposition: &SyntaxProposition) -> bool {
 /// of memory; each other operand retains the selector checked by lowering.
 fn at_operand(selector: &ProgramPointSelector, expression: &SyntaxTerm) -> SyntaxTerm {
     match expression {
-        SyntaxTerm::IntegerLiteral(_)
-        | SyntaxTerm::ProgramExpression(ProgramExpression::Value(
-            ProgramValue::UInt64(uint64_constant!(_))
-            | ProgramValue::Int64(int64_constant!(_))
-            | ProgramValue::UInt32(bits32_constant!(_)),
-        ))
-        | SyntaxTerm::At { .. }
-        | SyntaxTerm::Old(_) => expression.clone(),
+        SyntaxTerm::IntegerLiteral(_) | SyntaxTerm::At { .. } | SyntaxTerm::Old(_) => {
+            expression.clone()
+        }
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))
+            if value
+                .value()
+                .written_machine()
+                .is_some_and(|(format, word)| {
+                    use crate::kernel::{MachineIntegerType as M, WrittenMachineLeaf::Literal};
+                    matches!(
+                        (format, word.written_leaf()),
+                        (M::UInt64, Some(Literal(M::UInt64, _)))
+                            | (M::Int64, Some(Literal(M::Int64, _)))
+                            | (M::UInt32, Some(Literal(M::UInt32 | M::Int32, _)))
+                    )
+                }) =>
+        {
+            expression.clone()
+        }
         SyntaxTerm::Add(left, right) => SyntaxTerm::Add(
             Box::new(at_operand(selector, left)),
             Box::new(at_operand(selector, right)),
@@ -279,22 +290,7 @@ pub(super) fn to_integer(expression: &SyntaxTerm) -> SyntaxTerm {
             },
         };
     }
-    if let SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt64(value))) =
-        expression
-        && let Some(constant) = value.uint64_as_const()
-    {
-        return SyntaxTerm::IntegerLiteral(constant.to_string());
-    }
-    if let SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Int64(value))) =
-        expression
-        && let Some(constant) = value.int64_as_const()
-    {
-        return SyntaxTerm::IntegerLiteral(constant.to_string());
-    }
-    if let SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt32(value))) =
-        expression
-        && let Some(constant) = value.as_const()
-    {
+    if let Some(constant) = wide_literal(expression) {
         return SyntaxTerm::IntegerLiteral(constant.to_string());
     }
     SyntaxTerm::Call {
@@ -314,6 +310,26 @@ fn collect_operations(expression: &SyntaxTerm, operations: &mut Vec<SyntaxTerm>)
     }
 }
 
+fn wide_literal(value: &SyntaxTerm) -> Option<i128> {
+    use crate::kernel::MachineIntegerType as M;
+    value
+        .machine_word(M::UInt64)
+        .and_then(|word| word.uint64_constant())
+        .map(i128::from)
+        .or_else(|| {
+            value
+                .machine_word(M::Int64)?
+                .int64_constant()
+                .map(i128::from)
+        })
+        .or_else(|| {
+            value
+                .machine_word(M::UInt32)?
+                .word32_constant()
+                .map(i128::from)
+        })
+}
+
 /// The operands of the sums and differences in `expression` that are not
 /// themselves one, and are not literals: the values whose type range the
 /// Integer claim may need.
@@ -323,11 +339,18 @@ fn collect_atoms(expression: &SyntaxTerm, atoms: &mut Vec<SyntaxTerm>) {
             collect_atoms(left, atoms);
             collect_atoms(right, atoms);
         }
-        SyntaxTerm::ProgramExpression(ProgramExpression::Value(
-            ProgramValue::UInt64(value) | ProgramValue::Int64(value),
-        )) if value.uint64_as_const().is_some() || value.int64_as_const().is_some() => {}
-        SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt32(value)))
-            if value.as_const().is_some() => {}
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))
+            if value
+                .value()
+                .written_machine()
+                .is_some_and(|(format, word)| match format {
+                    crate::kernel::MachineIntegerType::UInt64
+                    | crate::kernel::MachineIntegerType::Int64 => {
+                        word.uint64_constant().is_some() || word.int64_constant().is_some()
+                    }
+                    crate::kernel::MachineIntegerType::UInt32 => word.word32_constant().is_some(),
+                    _ => false,
+                }) => {}
         atom => {
             if !atoms.contains(atom) {
                 atoms.push(atom.clone());
@@ -368,10 +391,18 @@ fn literal_carrier(expression: &SyntaxTerm) -> Option<Carrier> {
         SyntaxTerm::Add(left, right) | SyntaxTerm::Subtract(left, right) => {
             literal_carrier(left).or_else(|| literal_carrier(right))
         }
-        SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt64(_))) => {
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))
+            if value
+                .machine_word(crate::kernel::MachineIntegerType::UInt64)
+                .is_some() =>
+        {
             Some(Carrier::UInt64)
         }
-        SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Int64(_))) => {
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))
+            if value
+                .machine_word(crate::kernel::MachineIntegerType::Int64)
+                .is_some() =>
+        {
             Some(Carrier::Int64)
         }
         _ => None,

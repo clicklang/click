@@ -9,7 +9,7 @@ fn retained_pure_citations_use_singletons_without_scanning_related_or_unrelated_
     let source = SyntaxProposition::Comparison {
         left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable("n".into())),
         operator: ComparisonOperator::GreaterEqual,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
     };
     let expected = super::super::pure_theorems::lower_pure_theorem_proposition(
         "retained citation",

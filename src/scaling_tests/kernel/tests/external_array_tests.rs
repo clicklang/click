@@ -69,7 +69,7 @@ fn external_array_execution_requires_full_authority() {
                     prove_execution_statement_execution(
                         state,
                         program_write_scalar_array_region(
-                            ProgramExpression::Value(ProgramValue::Pointer(target_value)),
+                            ProgramExpression::value(ProgramValue::Pointer(target_value)),
                             if copy {
                                 crate::kernel::program_expression::pointer_value(source.clone())
                             } else {

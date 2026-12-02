@@ -253,7 +253,7 @@ fn contract_expression_for_instantiation_value(value: &OldMachineTerm) -> Option
     let bits32_constant!(bits) = value else {
         return None;
     };
-    Some(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+    Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
         ProgramValue::Int32(OldMachineTerm::constant(constant_u32(*bits))),
     )))
 }
@@ -1513,8 +1513,8 @@ fn transport_separation_subject(subject: &ResourceSubject) -> Option<TransportRe
         ResourceSubject::At { .. } => None,
         ResourceSubject::Memory(segment)
             if segment.state == ContractSegmentState::Current
-                && segment.start == ProgramExpression::Value(crate::kernel::int32(0))
-                && segment.end == ProgramExpression::Value(crate::kernel::int32(1)) =>
+                && segment.start == ProgramExpression::value(crate::kernel::int32(0))
+                && segment.end == ProgramExpression::value(crate::kernel::int32(1)) =>
         {
             Some(TransportReadSubject::Cell(segment.base.clone()))
         }
@@ -1781,8 +1781,7 @@ pub(super) fn rebased_viewability_restriction_steps(
     let is_zero = |value: &SyntaxTerm| {
         matches!(
             contract_expression_as_program_expression(value),
-            Some(ProgramExpression::Value(ProgramValue::Int32(value)
-                | ProgramValue::UInt64(value))) if matches!(value, OldMachineTerm::Constant { bits: 0, .. })
+            Some(ProgramExpression::Value(value)) if matches!(value.value().written_machine(), Some((MachineIntegerType::Int32 | MachineIntegerType::UInt64, word)) if matches!(word.written_input_view().literal(), Some(OldMachineTerm::Constant {bits:0,..})))
         )
     };
     if !is_zero(zero) {
@@ -2361,7 +2360,7 @@ pub(super) fn spell_signed_goal(
         operands: &[(MachineOperandView<'_>, SyntaxTerm)],
     ) -> Option<SyntaxTerm> {
         if let Some(value) = term.written_input_view().word32_constant() {
-            return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+            return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                 int32(value),
             )));
         }
@@ -3748,7 +3747,7 @@ pub(super) fn plan_int32_increment_definedness_theorem(
     }
 
     let (value, surface) = int32_increment_bound(goal, premise_pairs, true)?;
-    let one = SyntaxTerm::ProgramExpression(ProgramExpression::Value(crate::kernel::int32(1)));
+    let one = SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(1)));
     let increment = SyntaxProposition::Defined {
         expression: SyntaxTerm::Add(Box::new(value.clone()), Box::new(one)),
     };
@@ -4113,7 +4112,7 @@ fn surface_one_le_equality_source(surface: &SyntaxProposition) -> Option<SyntaxP
             operator: ComparisonOperator::Equal,
             ..
         } => Some(SyntaxProposition::Comparison {
-            left: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(1))),
+            left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))),
             operator: ComparisonOperator::LessEqual,
             right: left.clone(),
         }),
@@ -4512,7 +4511,7 @@ mod shared_goal_spelling_tests {
         )
         .unwrap();
         let surface = SyntaxTerm::ProgramExpression(ProgramExpression::Variable("x".into()));
-        let one = SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(1)));
+        let one = SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1)));
         let pairs = vec![(
             Proposition::condition_is(
                 raw_machine_comparison(
@@ -4526,7 +4525,7 @@ mod shared_goal_spelling_tests {
             SyntaxProposition::Comparison {
                 left: surface.clone(),
                 operator: ComparisonOperator::LessEqual,
-                right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(10))),
+                right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(10))),
             },
         )];
         let surface = SyntaxTerm::Add(Box::new(surface.clone()), Box::new(surface));
@@ -4578,7 +4577,7 @@ mod shared_goal_spelling_tests {
             Some(SyntaxProposition::Comparison {
                 left: surface,
                 operator: ComparisonOperator::GreaterThan,
-                right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(10))),
+                right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(10))),
             })
         );
         assert_eq!(
@@ -4588,7 +4587,7 @@ mod shared_goal_spelling_tests {
         let written = SyntaxProposition::Comparison {
             left: SyntaxTerm::ProgramBinding("selected".into()),
             operator: ComparisonOperator::GreaterThan,
-            right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(10))),
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(10))),
         };
         let premise = (
             Proposition::condition_is(goal.clone(), false),
@@ -4616,7 +4615,7 @@ mod shared_goal_spelling_tests {
         let strict_surface = SyntaxProposition::Comparison {
             left: SyntaxTerm::ProgramBinding("selected".into()),
             operator: ComparisonOperator::GreaterThan,
-            right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(10))),
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(10))),
         };
         assert_eq!(
             plan_explicit_strict_implies_nonstrict(

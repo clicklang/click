@@ -805,7 +805,7 @@ fn a_borrowed_composites_post_footprint_cannot_overlap_a_transferred_cell() {
         ResourceFamily::Composite,
         ResourceAccessMode::Own,
         "moving_return".into(),
-        vec![ProgramExpression::Value(field_value.clone())],
+        vec![ProgramExpression::value(field_value.clone())],
         vec![ProgramType::Int32PointerPointer],
         ResourceTransferRole::Borrow,
         ResourceStateSource::Entry,
@@ -1167,7 +1167,7 @@ pub(super) fn flat_body_definition(
     count: u32,
 ) -> CompositeResourceDefinition {
     use crate::kernel::program_expression::int32_literal;
-    let base = ProgramExpression::Value(ProgramValue::pointer(pointer.clone()));
+    let base = ProgramExpression::value(ProgramValue::pointer(pointer.clone()));
     let mut children = (0..count)
         .map(|index| {
             ResourceSpec::owned_memory(MemorySegment::new(
@@ -1465,7 +1465,7 @@ fn opaque_instances_keep_the_actual_fields_without_opening_unhandled_children() 
     let (head, mut definition) = super::specialized_return_tests::named(p.clone(), 8_819_006);
     definition.contains.push(composite_spec(
         "unopened_child",
-        ProgramExpression::Value(ProgramValue::pointer(p)),
+        ProgramExpression::value(ProgramValue::pointer(p)),
         ResourceTransferRole::Borrow,
     ));
     let evaluated = EvaluatedReturnResources::new(&facts)
@@ -1940,7 +1940,7 @@ pub(super) fn viewed_child_definitions(
         ResourceFamily::Composite,
         ResourceAccessMode::View,
         format!("view_level_{:04}", depth - 1),
-        vec![ProgramExpression::Value(ProgramValue::pointer(data))],
+        vec![ProgramExpression::value(ProgramValue::pointer(data))],
         vec![ProgramType::Int32Pointer],
         ResourceTransferRole::Borrow,
         ResourceStateSource::Current,

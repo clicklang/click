@@ -276,7 +276,7 @@ fn binding_free_scalar_facts_do_not_prepare_unused_arm_memory() {
             contains: (0..size)
                 .map(|index| {
                     ResourceSpec::owned_memory(MemorySegment::new(
-                        ProgramExpression::Value(ProgramValue::typed_pointer(
+                        ProgramExpression::value(ProgramValue::typed_pointer(
                             Address::symbolic(Variable(719_000 + index)),
                             ProgramType::Int32Pointer,
                         )),
@@ -321,7 +321,7 @@ fn arm_refutation_stops_before_unneeded_memory_facts() {
             contains: (0..size)
                 .map(|index| {
                     ResourceSpec::owned_memory(MemorySegment::new(
-                        ProgramExpression::Value(ProgramValue::typed_pointer(
+                        ProgramExpression::value(ProgramValue::typed_pointer(
                             Address::symbolic(Variable(719_000 + index)),
                             ProgramType::Int32Pointer,
                         )),
@@ -459,7 +459,7 @@ fn numeric_resource_facts_do_not_repeat_the_canonical_read_walk() {
                     crate::kernel::program_expression::variable("p"),
                 ))),
                 operator: ComparisonOperator::Equal,
-                right: SpecExpression::ProgramExpression(ProgramExpression::Value(
+                right: SpecExpression::ProgramExpression(ProgramExpression::value(
                     ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)),
                 )),
             }],

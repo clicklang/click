@@ -819,7 +819,7 @@ fn slice_method(
         SyntaxTerm::IntegerLiteral(text) => text
             .parse::<u64>()
             .map(|value| {
-                SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                SyntaxTerm::ProgramExpression(ProgramExpression::value(
                     crate::kernel::ProgramValue::UInt64(
                         crate::kernel::OldMachineTerm::uint64_constant(value),
                     ),
@@ -846,7 +846,7 @@ fn slice_method(
         ),
         _ => return None,
     };
-    let zero = SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+    let zero = SyntaxTerm::ProgramExpression(ProgramExpression::value(
         crate::kernel::ProgramValue::UInt64(crate::kernel::OldMachineTerm::uint64_constant(0)),
     ));
     Some(call(

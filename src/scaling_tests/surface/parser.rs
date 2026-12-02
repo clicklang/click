@@ -204,7 +204,7 @@ fn embedded_field_identity_uses_only_its_explicit_path() {
                 pointee_struct: None,
                 base: Box::new(expression),
                 field: "inner".into(),
-                lowered: ProgramExpression::Value(ProgramValue::Void),
+                lowered: ProgramExpression::value(ProgramValue::Void),
                 offset_bytes: crate::kernel::LayoutOffset::Bytes(0),
             };
         }

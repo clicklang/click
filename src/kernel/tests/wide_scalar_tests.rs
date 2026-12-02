@@ -40,13 +40,13 @@ fn wide_scalar_literals_preserve_full_payload_and_exact_integer_observations() {
             Some(&integer)
         );
         assert_eq!(
-            evaluated(ProgramExpression::Value(value.clone())),
+            evaluated(ProgramExpression::value(value.clone())),
             ExpressionOutcome::Value(value)
         );
     }
     assert_eq!(
         evaluated(crate::kernel::program_expression::int128_literal(i128::MIN)),
-        evaluated(ProgramExpression::Value(
+        evaluated(ProgramExpression::value(
             MachineIntegerType::Int128
                 .constant_value(
                     MachineIntegerConstant::from_signed(
@@ -62,7 +62,7 @@ fn wide_scalar_literals_preserve_full_payload_and_exact_integer_observations() {
         evaluated(crate::kernel::program_expression::uint128_literal(
             u128::MAX
         )),
-        evaluated(ProgramExpression::Value(
+        evaluated(ProgramExpression::value(
             MachineIntegerType::UInt128
                 .constant_value(
                     MachineIntegerConstant::from_unsigned(
@@ -183,7 +183,7 @@ fn wide_scalar_rejects_legacy_carriers_and_unsupported_arithmetic() {
             } else {
                 ProgramValue::UInt128(term)
             };
-            assert_mismatch(ProgramExpression::Value(value));
+            assert_mismatch(ProgramExpression::value(value));
         }
     }
     for expression in [
@@ -597,7 +597,7 @@ fn wide_cast_hostile_metadata_and_word_payloads_are_rejected_locally() {
     ] {
         assert!(!MachineIntegerType::Int128.accepts_wide_term(&term));
         assert_eq!(
-            evaluated(ProgramExpression::Value(ProgramValue::Int128(term))),
+            evaluated(ProgramExpression::value(ProgramValue::Int128(term))),
             ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
         );
     }

@@ -8,7 +8,7 @@ fn statement_clone_uses_a_work_stack_for_nested_branches() {
             .stack_size(2 * 1024 * 1024)
             .spawn(move || {
                 let mut statement =
-                    ProgramStatement::Return(ProgramExpression::Value(crate::kernel::int32(1)));
+                    ProgramStatement::Return(ProgramExpression::value(crate::kernel::int32(1)));
                 for index in 0..depth {
                     statement = ProgramStatement::If {
                         condition: ProgramExpression::Variable(format!("a{index}").into()),

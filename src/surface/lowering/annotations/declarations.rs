@@ -321,7 +321,9 @@ impl Declarations<'_> {
                             .map(|interface_type| interface_type.to_kernel_type())
                     })
             }
-            ProgramExpression::Value(ProgramValue::Pointer(pointer)) => {
+            ProgramExpression::Value(literal_value)
+                if let Some(pointer) = literal_value.value().pointer() =>
+            {
                 Some(pointer.program_type())
             }
             _ => None,
@@ -343,7 +345,9 @@ impl Declarations<'_> {
             );
         }
         match expression {
-            ProgramExpression::Value(ProgramValue::Pointer(pointer)) => {
+            ProgramExpression::Value(literal_value)
+                if let Some(pointer) = literal_value.value().pointer() =>
+            {
                 pointer.program_type().pointee_type()
             }
             ProgramExpression::AddressOf(target)

@@ -376,7 +376,7 @@ mod tests {
             "bytes".into(),
             None,
         )];
-        let arguments = [ProgramExpression::Value(value.clone())];
+        let arguments = [ProgramExpression::value(value.clone())];
         let binding = ParameterBinding::new(&parameters, &arguments);
         let values = ProgramValueBindings::from([("bytes".to_string(), value.clone())]);
         let arrays = array_refs_for_parameters(&parameters, &values, &state.program_point());

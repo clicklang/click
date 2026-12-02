@@ -296,9 +296,7 @@ impl ParameterPlaceScope {
 }
 
 fn input_struct_pointer_place(base: &SyntaxTerm) -> Option<String> {
-    let SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Pointer(pointer))) =
-        base
-    else {
+    let Some(pointer) = base.pointer_literal() else {
         return None;
     };
     REFERENCE_CARRIERS.with(|scopes| {
@@ -777,7 +775,7 @@ pub(in crate::surface) fn value_naming_tables(
 ) {
     let mut parameters = Vec::with_capacity(values.len());
     let mut arguments = Vec::with_capacity(values.len());
-    for (name, value) in values {
+    for (name, value) in values.iter_retained() {
         let parameter = crate::languages::interface::ImportedParameter::new(
             crate::surface::generics::interface_type_from_program_type(value.program_type()),
             name.clone(),
@@ -791,7 +789,7 @@ pub(in crate::surface) fn value_naming_tables(
             _ => parameter,
         };
         parameters.push(parameter);
-        arguments.push(ProgramExpression::Value(value.numeric_value().clone()));
+        arguments.push(ProgramExpression::value(value.numeric_value()));
     }
     (parameters, arguments)
 }
@@ -1375,7 +1373,7 @@ pub(super) fn describe_stated_fact_over_locals(
 /// loop head minted for them read as the locals' names.
 fn local_naming_entries(
     state: &ExecutionState,
-) -> BTreeMap<String, (crate::kernel::BindingName, ProgramValue)> {
+) -> BTreeMap<String, (crate::kernel::BindingName, RetainedProgramValue)> {
     let mut entries = state
         .locals()
         .object_values()
@@ -1396,7 +1394,7 @@ fn local_naming_entries(
             } else {
                 binding.to_string()
             };
-            Some((spelling, (binding, value.clone().into_native())))
+            Some((spelling, (binding, value.clone().into_value().into())))
         })
         .collect::<BTreeMap<_, _>>();
     if let Some(results) = &state.step_results {
@@ -1404,7 +1402,7 @@ fn local_naming_entries(
             let spelling = describe_contract_expression(&step_result_expression(*call)?);
             Some((
                 spelling.clone(),
-                (spelling.into(), value.native().into_owned()),
+                (spelling.into(), value.clone().into_value().into()),
             ))
         }));
     }
@@ -1528,10 +1526,7 @@ pub(super) fn local_naming_tables_with_source(
                     );
                 }
             }
-            (
-                parameter,
-                ProgramExpression::Value(value.numeric_value().clone()),
-            )
+            (parameter, ProgramExpression::value(value.numeric_value()))
         })
         .unzip()
 }
@@ -1714,13 +1709,13 @@ pub(super) fn describe_function_outcome(
         FunctionOutcome::Return { value, .. } => {
             format!(
                 "returned {}",
-                describe_program_value(&value.native(), parameter_binding)
+                describe_execution_value(value, parameter_binding)
             )
         }
         FunctionOutcome::Throw { value, .. } => {
             format!(
                 "threw {}",
-                describe_program_value(&value.native(), parameter_binding)
+                describe_execution_value(value, parameter_binding)
             )
         }
         FunctionOutcome::VerificationDiverges => "has no verified return frontier".to_string(),
@@ -2431,7 +2426,7 @@ fn describe_struct_place_range(
         .iter()
         .zip(parameter_binding.arguments)
     {
-        let ProgramExpression::Value(ProgramValue::Pointer(base)) = argument else {
+        let Some(base) = argument.pointer_literal() else {
             continue;
         };
         if parameter.is_struct_value()
@@ -2532,7 +2527,7 @@ fn struct_byte_bounds(
         .iter()
         .zip(parameter_binding.arguments)
         .find_map(|(parameter, argument)| {
-            let ProgramExpression::Value(ProgramValue::Pointer(base)) = argument else {
+            let Some(base) = argument.pointer_literal() else {
                 return None;
             };
             if parameter.is_struct_value()
@@ -2752,7 +2747,7 @@ pub(super) fn describe_memory_range(
         .iter()
         .zip(parameter_binding.arguments)
     {
-        let ProgramExpression::Value(ProgramValue::Pointer(base)) = argument else {
+        let Some(base) = argument.pointer_literal() else {
             continue;
         };
         if let Some(field) =
@@ -3005,7 +3000,7 @@ fn parameter_relative_base<'a>(
         .iter()
         .zip(parameter_binding.arguments)
     {
-        let ProgramExpression::Value(ProgramValue::Pointer(base)) = argument else {
+        let Some(base) = argument.pointer_literal() else {
             continue;
         };
         let Some(base_index) = diagnostic_pointer_element_index_from_base(
@@ -4627,7 +4622,7 @@ pub(in crate::surface) fn diagnostic_aggregate_parameter_load_cell(
         let Some(layout) = layout else {
             continue;
         };
-        let ProgramExpression::Value(ProgramValue::Pointer(base)) = argument else {
+        let Some(base) = argument.pointer_literal() else {
             continue;
         };
         let Some(offset) = diagnostic_pointer_element_index_from_base(pointer, base.address(), 1)
@@ -4687,7 +4682,7 @@ pub(in crate::surface) fn diagnostic_source_pointer_cell(
         .iter()
         .zip(parameter_binding.arguments)
     {
-        let ProgramExpression::Value(ProgramValue::Pointer(base)) = argument else {
+        let Some(base) = argument.pointer_literal() else {
             continue;
         };
         let Some(layout) = parameter
@@ -5077,7 +5072,7 @@ fn describe_source_cell_of_width(
         .iter()
         .zip(parameter_binding.arguments)
     {
-        let ProgramExpression::Value(ProgramValue::Pointer(base)) = argument else {
+        let Some(base) = argument.pointer_literal() else {
             continue;
         };
         if let Some(field) =
@@ -5257,7 +5252,7 @@ pub(super) fn describe_memory_block(
         .iter()
         .zip(parameter_binding.arguments)
     {
-        if let ProgramExpression::Value(ProgramValue::Pointer(base)) = argument
+        if let Some(base) = argument.pointer_literal()
             && &base.address().base == block
         {
             return Some(parameter.name().to_string());
@@ -5297,7 +5292,7 @@ pub(in crate::surface) fn describe_mutex_pointer(
         .iter()
         .zip(parameter_binding.arguments)
     {
-        let ProgramExpression::Value(ProgramValue::Pointer(base)) = argument else {
+        let Some(base) = argument.pointer_literal() else {
             continue;
         };
         let Some(layout) = parameter
@@ -5456,7 +5451,7 @@ pub(in crate::surface) fn describe_pointer(
         .iter()
         .zip(parameter_binding.arguments)
     {
-        let ProgramExpression::Value(ProgramValue::Pointer(base)) = argument else {
+        let Some(base) = argument.pointer_literal() else {
             continue;
         };
         if let Some(field) =
@@ -5515,7 +5510,7 @@ pub(in crate::surface) fn describe_pointer(
         .iter()
         .zip(parameter_binding.arguments)
     {
-        let ProgramExpression::Value(ProgramValue::Pointer(copy)) = argument else {
+        let Some(copy) = argument.pointer_literal() else {
             continue;
         };
         let Some(source) = crate::kernel::registered_aggregate_argument_source(&copy.base) else {
@@ -5886,12 +5881,12 @@ fn describe_scaled_index(
             let ProgramExpression::Value(value) = argument else {
                 return None;
             };
-            match value.numeric_value() {
-                ProgramValue::Int64(term) | ProgramValue::UInt64(term) if term == index => {
-                    Some(parameter.interface_type().to_kernel_type())
-                }
-                _ => None,
-            }
+            let numeric = value.retained().numeric_value();
+            (matches!(
+                numeric.program_type(),
+                ProgramType::Int64 | ProgramType::UInt64
+            ) && numeric.value().matches_written_integer(index))
+            .then(|| parameter.interface_type().to_kernel_type())
         });
     match (declared, unsigned) {
         (Some(crate::kernel::ProgramType::UInt64), false) => format!("{spelled} as int64"),
@@ -6052,6 +6047,109 @@ fn describe_wide_range_no_wrap(
          a wide range stands for one of another element width only where that product is \
          decided, for example by a bound on the count"
     )
+}
+
+pub(super) fn describe_execution_value(
+    value: &crate::kernel::ExecutionValue,
+    parameter_binding: ParameterBinding<'_>,
+) -> String {
+    use crate::kernel::MachineIntegerType as T;
+    if let crate::kernel::ExecutionValue::Native(value) = value {
+        return describe_program_value(value, parameter_binding);
+    }
+    let Some((format, word)) = value.written_machine() else {
+        return describe_program_value(&value.native(), parameter_binding);
+    };
+    if format == T::UInt32
+        && let Some(bits) = word.written_input_view().written_word32()
+    {
+        return format!("{bits}u32");
+    }
+    let spelled = describe_machine_word(word, format, parameter_binding);
+    let suffix = match format {
+        T::Int32 => return spelled,
+        T::Int8 => "i8",
+        T::Int16 => "i16",
+        T::Int64 => "i64",
+        T::Int128 => "i128",
+        T::UInt8 => "u8",
+        T::UInt16 => "u16",
+        T::UInt32 => "u32",
+        T::UInt64 => "u64",
+        T::UInt128 => "u128",
+    };
+    typed_literal_spelling(spelled, suffix)
+}
+
+/// Describe a captured word in the declaration context in which it was written.
+fn describe_machine_word(
+    word: crate::kernel::MachineOperandView<'_>,
+    format: crate::kernel::MachineIntegerType,
+    names: ParameterBinding<'_>,
+) -> String {
+    use crate::kernel::MachineOperandView;
+    let written = word.written_input_view();
+    if let Some(crate::kernel::WrittenMachineLeaf::Literal(format, bits)) = written.written_leaf() {
+        return describe_bitvector_with_context(&OldMachineTerm::Constant { format, bits }, names);
+    }
+    if format.format().bits() <= 64 {
+        let name = if let Some(naming) = names.naming {
+            naming.machine_source(format, word)
+        } else {
+            let mut first = None;
+            for (parameter, argument) in names.parameters.iter().zip(names.arguments) {
+                if parameter.interface_type().to_kernel_type() != format.program_type() {
+                    continue;
+                }
+                let ProgramExpression::Value(value) = argument else {
+                    continue;
+                };
+                let Some(held) = value.machine_word(format) else {
+                    continue;
+                };
+                if matches!(word, MachineOperandView::Shared(root) if value.root() == Some(root)) {
+                    first = Some(parameter.name());
+                    break;
+                }
+                if first.is_none() && held.same_predicate_operand(written) {
+                    first = Some(parameter.name());
+                }
+            }
+            first
+        };
+        if let Some(name) = name {
+            return name.to_owned();
+        }
+    }
+    let word = written;
+    if let MachineOperandView::Old(input) = word {
+        return describe_bitvector_with_context(input, names);
+    }
+    if let Some(variable) = word.variable() {
+        return describe_bitvector_with_context(&OldMachineTerm::Variable(*variable), names);
+    }
+    let describe = |child| describe_machine_word(child, format, names);
+    if let Some((_, operator, [left, right])) = word.binary() {
+        return format!(
+            "({} {} {})",
+            describe(left),
+            operator.program_symbol(),
+            describe(right)
+        );
+    }
+    if let Some((_, _, child)) = word.unary() {
+        return format!("~{}", describe(child));
+    }
+    if let Some((_, source, destination, child)) = word.cast() {
+        return format!(
+            "({})",
+            click_cast(
+                &describe_machine_word(child, source, names),
+                destination.name()
+            )
+        );
+    }
+    crate::surface::proof_diagnostics::render::render_machine_word(word, format, names)
 }
 
 pub(super) fn describe_program_value(
@@ -6500,8 +6598,9 @@ pub(in crate::surface) fn typed_load_type_argument(
 pub(super) fn describe_program_expression(expression: &ProgramExpression) -> String {
     match expression {
         ProgramExpression::StringLiteral(identity) => identity.to_string(),
-        ProgramExpression::Value(ProgramValue::Pointer(pointer))
-            if pointer.is_null()
+        ProgramExpression::Value(literal_value)
+            if let Some(pointer) = literal_value.value().pointer()
+                && pointer.is_null()
                 && !matches!(pointer.program_type(), ProgramType::FunctionPointer(_))
                 && NULL_LITERAL_SOURCE.with(std::cell::Cell::get) =>
         {
@@ -6513,7 +6612,7 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
             format!("({})", click_cast("0u64", &target))
         }
         ProgramExpression::Value(value) => {
-            describe_program_value(value, ParameterBinding::default())
+            describe_execution_value(value.value(), ParameterBinding::default())
         }
         ProgramExpression::Variable(name)
             if name.is_named("result") && REFERENCE_RESULT_SOURCE.with(std::cell::Cell::get) =>
@@ -6568,7 +6667,7 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
                 && !pointee_volatile
                 && matches!(
                     expression.as_ref(),
-                    ProgramExpression::Value(ProgramValue::Int32(int32_constant!(0)))
+                    ProgramExpression::Value(value) if matches!(value.int32_word().and_then(|word| word.written_leaf()), Some(crate::kernel::WrittenMachineLeaf::Literal(MachineIntegerType::Int32, 0)))
                 )
             {
                 return "0".into();
@@ -6767,7 +6866,7 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
             if let ProgramExpression::CheckedObjectAddress(object) = base.as_ref()
                 && matches!(
                     index.as_ref(),
-                    ProgramExpression::Value(ProgramValue::Int32(int32_constant!(0)))
+                    ProgramExpression::Value(value) if matches!(value.int32_word().and_then(|word| word.written_leaf()), Some(crate::kernel::WrittenMachineLeaf::Literal(MachineIntegerType::Int32, 0)))
                 )
             {
                 return describe_program_expression(object);
@@ -6853,7 +6952,7 @@ fn describe_load_at(pointer: &Address, parameter_binding: ParameterBinding<'_>) 
         .iter()
         .zip(parameter_binding.arguments)
         .find_map(|(parameter, argument)| {
-            let ProgramExpression::Value(ProgramValue::Pointer(base)) = argument else {
+            let Some(base) = argument.pointer_literal() else {
                 return None;
             };
             (parameter.is_reference() && base.address() == pointer)
@@ -6913,7 +7012,7 @@ fn describe_struct_field_load(
         .iter()
         .zip(parameter_binding.arguments)
     {
-        let ProgramExpression::Value(ProgramValue::Pointer(base)) = argument else {
+        let Some(base) = argument.pointer_literal() else {
             continue;
         };
         if parameter.is_struct_value() || parameter.is_reference() {
@@ -7041,7 +7140,7 @@ fn pointee_struct_at_depth(
         .iter()
         .zip(parameter_binding.arguments)
     {
-        let ProgramExpression::Value(ProgramValue::Pointer(base)) = argument else {
+        let Some(base) = argument.pointer_literal() else {
             continue;
         };
         if parameter.is_struct_value() || parameter.is_reference() {
@@ -7583,7 +7682,7 @@ fn describe_untyped_array_field_read(base: &SyntaxTerm, index: &SyntaxTerm) -> O
         }),
         Box::new(ProgramExpression::Multiply(
             Box::new(index),
-            Box::new(ProgramExpression::Value(int32(element_type.byte_width()))),
+            Box::new(ProgramExpression::value(int32(element_type.byte_width()))),
         )),
     );
     Some(describe_program_expression(&ProgramExpression::TypedLoad {
@@ -7617,16 +7716,13 @@ fn describe_byte_list(mut expression: &SyntaxTerm) -> Option<String> {
                 return (!bytes.is_empty()).then(|| crate::source::click_byte_string(&bytes));
             }
             ("Cons", [head, tail]) if bytes.len() < crate::source::BYTE_STRING_MAX_BYTES => {
-                let SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt8(
-                    OldMachineTerm::Constant {
-                        format: MachineIntegerType::UInt8,
-                        bits,
-                    },
-                ))) = head
+                let crate::kernel::WrittenMachineLeaf::Literal(MachineIntegerType::UInt8, bits) =
+                    head.machine_word(MachineIntegerType::UInt8)?
+                        .written_leaf()?
                 else {
                     return None;
                 };
-                bytes.push(u8::try_from(*bits).ok()?);
+                bytes.push(u8::try_from(bits).ok()?);
                 expression = tail;
             }
             _ => return None,
@@ -8302,11 +8398,11 @@ fn aligned_comparison_sugar<'a>(
     let SyntaxTerm::BitwiseAnd(address, mask) = left else {
         return None;
     };
-    let SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt64(zero))) = right
-    else {
-        return None;
-    };
-    if zero.uint64_as_const() != Some(0) {
+    if right
+        .machine_word(MachineIntegerType::UInt64)?
+        .uint64_constant()
+        != Some(0)
+    {
         return None;
     }
     let SyntaxTerm::ProgramExpression(ProgramExpression::Cast {
@@ -8317,12 +8413,10 @@ fn aligned_comparison_sugar<'a>(
     else {
         return None;
     };
-    let SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt64(mask))) =
-        mask.as_ref()
-    else {
-        return None;
-    };
-    let alignment = mask.uint64_as_const()?.checked_add(1)?;
+    let alignment = mask
+        .machine_word(MachineIntegerType::UInt64)?
+        .uint64_constant()?
+        .checked_add(1)?;
     alignment
         .is_power_of_two()
         .then_some((pointer.as_ref(), alignment))
@@ -8732,63 +8826,13 @@ pub(super) fn describe_parameter_bitvector(
         .iter()
         .zip(parameter_binding.arguments)
     {
-        match argument {
-            ProgramExpression::Value(value @ ProgramValue::PointerInteger(_)) => {
-                if let ProgramValue::Int64(bits) | ProgramValue::UInt64(bits) =
-                    value.numeric_value()
-                    && bits == term
-                    && value.program_type() == parameter.interface_type().to_kernel_type()
-                {
-                    return Some(parameter.name().to_string());
-                }
-            }
-            ProgramExpression::Value(ProgramValue::Int32(value))
-                if value == term && parameter.interface_type() == InterfaceType::Int32 =>
-            {
-                return Some(parameter.name().to_string());
-            }
-            ProgramExpression::Value(ProgramValue::UInt8(value))
-                if value == term
-                    && parameter.interface_type().to_kernel_type()
-                        == crate::kernel::ProgramType::UInt8 =>
-            {
-                return Some(parameter.name().to_string());
-            }
-            ProgramExpression::Value(ProgramValue::Int8(value))
-                if value == term
-                    && parameter.interface_type().to_kernel_type()
-                        == crate::kernel::ProgramType::Int8 =>
-            {
-                return Some(parameter.name().to_string());
-            }
-            ProgramExpression::Value(ProgramValue::Int16(value))
-                if value == term && parameter.interface_type() == InterfaceType::Int16 =>
-            {
-                return Some(parameter.name().to_string());
-            }
-            ProgramExpression::Value(ProgramValue::UInt16(value))
-                if value == term && parameter.interface_type() == InterfaceType::UInt16 =>
-            {
-                return Some(parameter.name().to_string());
-            }
-            ProgramExpression::Value(ProgramValue::UInt32(value))
-                if value == term && parameter.interface_type() == InterfaceType::UInt32 =>
-            {
-                return Some(parameter.name().to_string());
-            }
-            ProgramExpression::Value(ProgramValue::Int64(value))
-                if value == term
-                    && matches!(parameter.interface_type(), InterfaceType::Int64(_)) =>
-            {
-                return Some(parameter.name().to_string());
-            }
-            ProgramExpression::Value(ProgramValue::UInt64(value))
-                if value == term
-                    && matches!(parameter.interface_type(), InterfaceType::UInt64(_)) =>
-            {
-                return Some(parameter.name().to_string());
-            }
-            _ => {}
+        if let ProgramExpression::Value(value) = argument
+            && value.program_type() == parameter.interface_type().to_kernel_type()
+            && crate::kernel::MachineIntegerType::from_program_type(value.program_type())
+                .is_some_and(|format| format.format().bits() <= 64)
+            && value.value().matches_written_integer(term)
+        {
+            return Some(parameter.name().to_owned());
         }
     }
     None
@@ -9170,7 +9214,7 @@ mod assembly_fact_tests {
     fn a_folded_false_body_fact_keeps_its_clause_and_call_bindings() {
         let parsed = syntax::parse_function("void caller(int32* actual) {}").unwrap();
         let pointer = ProgramValue::pointer(Address::symbolic(Variable(985_410)));
-        let arguments = vec![ProgramExpression::Value(pointer.clone())];
+        let arguments = vec![ProgramExpression::value(pointer.clone())];
         let binding = ParameterBinding::new(parsed.parameters(), &arguments);
         let mut error = crate::kernel::RuntimeError::UnestablishedAssemblyFact {
             assembled: Box::new(ResourceFact::view_composite(

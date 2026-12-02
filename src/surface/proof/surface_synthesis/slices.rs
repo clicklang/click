@@ -301,7 +301,7 @@ fn slice_parameter_with<'a>(
         .zip(parameter_binding.arguments)
         .find_map(|(parameter, argument)| {
             crate::instrumentation::record_deterministic_work(1);
-            let ProgramExpression::Value(ProgramValue::Pointer(value)) = argument else {
+            let Some(value) = argument.pointer_literal() else {
                 return None;
             };
             (value.len() == Some(count) && value.address() == address).then_some(parameter)
@@ -319,7 +319,7 @@ fn slice_parameter_counted<'a>(
         .zip(parameter_binding.arguments)
         .find_map(|(parameter, argument)| {
             crate::instrumentation::record_deterministic_work(1);
-            let ProgramExpression::Value(ProgramValue::Pointer(value)) = argument else {
+            let Some(value) = argument.pointer_literal() else {
                 return None;
             };
             (value.len() == Some(count)).then_some(parameter)
@@ -341,7 +341,7 @@ fn slice_parameter_data<'a>(
         .zip(parameter_binding.arguments)
         .find_map(|(parameter, argument)| {
             crate::instrumentation::record_deterministic_work(1);
-            let ProgramExpression::Value(ProgramValue::Pointer(value)) = argument else {
+            let Some(value) = argument.pointer_literal() else {
                 return None;
             };
             let crate::languages::interface::InterfaceType::Slice(element) =
@@ -410,7 +410,7 @@ fn slice_parameter_of<'a>(
         .zip(parameter_binding.arguments)
         .find_map(|(parameter, argument)| {
             crate::instrumentation::record_deterministic_work(1);
-            let ProgramExpression::Value(ProgramValue::Pointer(value)) = argument else {
+            let Some(value) = argument.pointer_literal() else {
                 return None;
             };
             (value.is_wide()

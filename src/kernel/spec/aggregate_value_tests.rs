@@ -20,7 +20,7 @@ fn unindexed_boolean_loads_use_their_certified_observation_point() {
         exact: false,
     };
     let program = ProgramExpression::TypedLoad {
-        pointer: Box::new(ProgramExpression::Value(pointer)),
+        pointer: Box::new(ProgramExpression::value(pointer)),
         value_type: ProgramType::Bool,
         volatile: false,
         pointee_constant: false,
@@ -121,7 +121,7 @@ fn caller_callback_reads_keep_the_entry_point() {
     check(&path.value.clone().into_native());
 
     let program = ProgramExpression::TypedLoad {
-        pointer: Box::new(ProgramExpression::Value(pointer)),
+        pointer: Box::new(ProgramExpression::value(pointer)),
         value_type: ty,
         volatile: false,
         pointee_constant: false,
@@ -219,7 +219,7 @@ fn assert_caller_integer_reads_keep_the_entry_point(value_types: &[ProgramType])
         };
         check(&path.value.clone().into_native());
 
-        let program = ProgramExpression::Load(Box::new(ProgramExpression::Value(pointer)));
+        let program = ProgramExpression::Load(Box::new(ProgramExpression::value(pointer)));
         let paths = crate::kernel::eval::evaluate_expression_value_paths(
             &state,
             &program,

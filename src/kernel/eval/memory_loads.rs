@@ -1968,14 +1968,13 @@ fn evaluate_retained_memory_load_case(
             ProgramType::UInt32 => ProgramValue::UInt32(OldMachineTerm::uint32_constant(0)),
             ProgramType::Int64 => ProgramValue::Int64(OldMachineTerm::int64_constant(0)),
             ProgramType::UInt64 => ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)),
-            ProgramType::Int128 => match crate::kernel::program_expression::int128_literal(0) {
-                ProgramExpression::Value(value) => value,
-                _ => unreachable!("wide literal is a value"),
-            },
-            ProgramType::UInt128 => match crate::kernel::program_expression::uint128_literal(0) {
-                ProgramExpression::Value(value) => value,
-                _ => unreachable!("wide literal is a value"),
-            },
+            ProgramType::Int128 | ProgramType::UInt128 => {
+                let format =
+                    MachineIntegerType::from_program_type(value_type).expect("wide integer");
+                format.value_from_term(OldMachineTerm::machine_constant(
+                    MachineIntegerConstant::from_term_bits(format.format(), 0),
+                ))
+            }
             ProgramType::Float32 => ProgramValue::Float32(OldMachineTerm::constant(0)),
             ProgramType::Float64 => ProgramValue::Float64(OldMachineTerm::uint64_constant(0)),
             _ if value_type.is_pointer() => {
@@ -7068,7 +7067,7 @@ mod tests {
             entry.program_point_id(),
         );
 
-        let expression = ProgramExpression::Load(Box::new(ProgramExpression::Value(
+        let expression = ProgramExpression::Load(Box::new(ProgramExpression::value(
             ProgramValue::typed_pointer(cell.clone(), ty.pointer_to().expect("pointer to scalar")),
         )));
         let paths = super::super::evaluate_expression_value_paths(
@@ -7160,7 +7159,7 @@ mod tests {
         let next = next.with_resource_context(
             ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(range)),
         );
-        let expression = ProgramExpression::Load(Box::new(ProgramExpression::Value(
+        let expression = ProgramExpression::Load(Box::new(ProgramExpression::value(
             ProgramValue::typed_pointer(cell.clone(), ty.pointer_to().expect("scalar pointer")),
         )));
         let paths = super::super::evaluate_expression_value_paths(
@@ -7242,7 +7241,7 @@ mod tests {
         assert_eq!(expected.read_version_id(), output.program_point_id());
         assert_ne!(expected.read_version_id(), next.program_point_id());
 
-        let expression = ProgramExpression::Load(Box::new(ProgramExpression::Value(
+        let expression = ProgramExpression::Load(Box::new(ProgramExpression::value(
             ProgramValue::typed_pointer(cell.clone(), ty.pointer_to().expect("pointer to scalar")),
         )));
         let paths = super::super::evaluate_expression_value_paths(
@@ -7278,7 +7277,7 @@ mod tests {
             .with_resource_context(ResourceContext::new().unchecked_with_fact(
                 ResourceFact::view_memory(MemoryRange::access(cell.clone(), ty)),
             ));
-        let expression = ProgramExpression::Load(Box::new(ProgramExpression::Value(
+        let expression = ProgramExpression::Load(Box::new(ProgramExpression::value(
             ProgramValue::typed_pointer(cell.clone(), ProgramType::Int32PointerPointer),
         )));
         let paths = super::super::evaluate_expression_value_paths(
@@ -8099,7 +8098,7 @@ mod tests {
                 )),
             ));
         let expression = crate::kernel::program_expression::typed_load(
-            ProgramExpression::Value(ProgramValue::typed_pointer(
+            ProgramExpression::value(ProgramValue::typed_pointer(
                 address.clone(),
                 ProgramType::Int64PointerPointer,
             )),

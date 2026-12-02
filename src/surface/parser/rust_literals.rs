@@ -207,7 +207,7 @@ impl IntegerLiteral {
 
     pub(super) fn contract_expression(&self, negative: bool) -> Result<SyntaxTerm, String> {
         if self.suffix.is_some() {
-            return Ok(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+            return Ok(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                 self.native_value(negative)?,
             )));
         }

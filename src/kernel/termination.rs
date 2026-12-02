@@ -58,10 +58,10 @@ fn error(message: impl Into<String>) -> TerminationError {
 }
 
 fn int32_literal(expression: &ProgramExpression) -> Option<i64> {
-    let ProgramExpression::Value(ProgramValue::Int32(value)) = expression else {
+    let ProgramExpression::Value(value) = expression else {
         return None;
     };
-    Some(value.as_const()? as i32 as i64)
+    Some(value.int32_word()?.word32_constant()? as i32 as i64)
 }
 
 fn variable_minus_positive(expression: &ProgramExpression, variable: &BindingName) -> Option<i64> {
@@ -373,7 +373,7 @@ fn structural_guard_expression(proposition: &SpecProposition) -> Option<ProgramE
         return None;
     };
     let expression = |expression: &SpecExpression| match expression {
-        SpecExpression::Value(value) => Some(ProgramExpression::Value(value.old_form().clone())),
+        SpecExpression::Value(value) => Some(ProgramExpression::value(value.clone())),
         SpecExpression::ProgramExpression(expression) => Some(expression.clone()),
         _ => None,
     };
@@ -437,7 +437,7 @@ fn branch_establishes_structural_guard(
             expression => {
                 let (left, right) = ordered(
                     expression,
-                    &ProgramExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+                    &ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0))),
                 );
                 (ConditionAtom::Equal(left, right), !value)
             }
@@ -2428,8 +2428,11 @@ fn termination_measure_key(measure: &ProgramExpression) -> String {
     };
     match measure {
         Variable(name) => name.to_string(),
-        Value(ProgramValue::Int32(term)) | Value(ProgramValue::UInt8(term)) => {
-            match term.as_const() {
+        Value(value)
+            if let Some((MachineIntegerType::Int32 | MachineIntegerType::UInt8, word)) =
+                value.value().written_machine() =>
+        {
+            match word.written_input_view().word32_constant() {
                 Some(value) => format!("{}", value as i32),
                 None => format!("{measure:?}"),
             }
@@ -2476,8 +2479,11 @@ fn termination_measure_display(measure: &ProgramExpression) -> String {
     };
     match measure {
         Variable(name) => name.to_string(),
-        Value(ProgramValue::Int32(term)) | Value(ProgramValue::UInt8(term)) => {
-            match term.as_const() {
+        Value(value)
+            if let Some((MachineIntegerType::Int32 | MachineIntegerType::UInt8, word)) =
+                value.value().written_machine() =>
+        {
+            match word.written_input_view().word32_constant() {
                 Some(value) => format!("{}", value as i32),
                 None => "…".to_string(),
             }
@@ -2796,7 +2802,7 @@ fn pure_ranking_measure_term(
             paths.len()
         ));
     };
-    let Some(value) = RankingMachineTerm::from_value(&path.value.native()) else {
+    let Some(value) = RankingMachineTerm::from_execution(&path.value) else {
         return Err(RANKING_MEASURE_TYPE_MESSAGE.into());
     };
     reader.reads.obligations.extend(path.obligations.clone());
@@ -2832,37 +2838,54 @@ struct RankingMachineTerm {
 }
 
 impl RankingMachineTerm {
-    fn from_value(value: &ProgramValue) -> Option<Self> {
-        // An 8- or 16-bit value is ranked by its `int32` widening, which
-        // keeps its value, and a `Bool` by its cast at `int32` (rule C1).
-        let (machine_type, term) = match value.numeric_value() {
-            ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-            ProgramValue::Bool(term) => (
+    fn from_execution(value: &crate::kernel::ExecutionValue) -> Option<Self> {
+        use crate::kernel::ExecutionValue;
+        let format = match value.program_type() {
+            ProgramType::Bool => {
+                let value = value.native();
+                let ProgramValue::Bool(word) = value.numeric_value() else {
+                    return None;
+                };
+                return Some(Self {
+                    machine_type: RankingMachineType::Int32,
+                    term: OldMachineTerm::bool_word_as(MachineIntegerType::Int32, word),
+                });
+            }
+            ProgramType::Int128 | ProgramType::UInt128 => return None,
+            ty => MachineIntegerType::from_program_type(ty)?,
+        };
+        // A pointer-sized integer ranks by its carried numeric word.
+        let word = match value.written_machine() {
+            Some((_, word)) => word.written_input_view(),
+            None => {
+                let written = match value {
+                    ExecutionValue::Native(value) => value,
+                    ExecutionValue::Shared(root) => match root.written_argument()? {
+                        PureFunctionArgument::Value(value) => value,
+                        _ => return None,
+                    },
+                };
+                let crate::kernel::integer_c_value!(word) = written.numeric_value() else {
+                    return None;
+                };
+                crate::kernel::MachineOperandView::Old(word)
+            }
+        };
+        // The affine and C arithmetic readers consume written machine syntax.
+        let term = word.written_predicate_operand().into_owned();
+        let (machine_type, term) = match format {
+            MachineIntegerType::Int8
+            | MachineIntegerType::Int16
+            | MachineIntegerType::UInt8
+            | MachineIntegerType::UInt16 => (
                 RankingMachineType::Int32,
-                OldMachineTerm::bool_word_as(MachineIntegerType::Int32, term),
+                OldMachineTerm::machine_integer_cast(format, MachineIntegerType::Int32, term),
             ),
-            narrow @ (ProgramValue::Int8(term)
-            | ProgramValue::Int16(term)
-            | ProgramValue::UInt8(term)
-            | ProgramValue::UInt16(term)) => (
-                RankingMachineType::Int32,
-                OldMachineTerm::machine_integer_cast(
-                    MachineIntegerType::from_program_type(narrow.program_type())?,
-                    MachineIntegerType::Int32,
-                    term.clone(),
-                ),
-            ),
-            ProgramValue::Int32(term) => (RankingMachineType::Int32, term.clone()),
-            ProgramValue::UInt32(term) => (RankingMachineType::UInt32, term.clone()),
-            ProgramValue::Int64(term) => (RankingMachineType::Int64, term.clone()),
-            ProgramValue::UInt64(term) => (RankingMachineType::UInt64, term.clone()),
-            ProgramValue::Int128(_)
-            | ProgramValue::UInt128(_)
-            | ProgramValue::Void
-            | ProgramValue::Float32(_)
-            | ProgramValue::Float64(_)
-            | ProgramValue::Pointer(_)
-            | ProgramValue::Parameter(_) => return None,
+            MachineIntegerType::Int32 => (RankingMachineType::Int32, term),
+            MachineIntegerType::UInt32 => (RankingMachineType::UInt32, term),
+            MachineIntegerType::Int64 => (RankingMachineType::Int64, term),
+            MachineIntegerType::UInt64 => (RankingMachineType::UInt64, term),
+            MachineIntegerType::Int128 | MachineIntegerType::UInt128 => return None,
         };
         Some(Self { machine_type, term })
     }
@@ -2929,14 +2952,18 @@ fn ranking_measure_read(
     ) {
         return Err("a termination measure may not read a volatile object".into());
     }
-    let paths =
-        evaluate_program_expression_paths(state, expression, reader.assumptions, reader.budget)
-            .map_err(|error| {
-                format!(
-                    "could not evaluate a termination measure's read: it stopped at {}",
-                    error.describe()
-                )
-            })?;
+    let paths = crate::kernel::eval::evaluate_expression_value_paths(
+        state,
+        expression,
+        reader.assumptions,
+        reader.budget,
+    )
+    .map_err(|error| {
+        format!(
+            "could not evaluate a termination measure's read: it stopped at {}",
+            error.describe()
+        )
+    })?;
     let [path] = paths.as_slice() else {
         return Err(
             "a termination measure's read must have exactly one value at this state".into(),
@@ -2945,7 +2972,7 @@ fn ranking_measure_read(
     let ExpressionOutcome::Value(value) = &path.outcome else {
         return Err(RANKING_MEASURE_TYPE_MESSAGE.into());
     };
-    let Some(value) = RankingMachineTerm::from_value(value) else {
+    let Some(value) = RankingMachineTerm::from_execution(value) else {
         return Err(RANKING_MEASURE_TYPE_MESSAGE.into());
     };
     reader.reads.facts.extend_shared(&path.facts);
@@ -3011,11 +3038,10 @@ fn ranking_measure_term_unfolded(
         })
     }
     match expression {
-        Value(value) => {
-            RankingMachineTerm::from_value(value).ok_or_else(|| RANKING_MEASURE_TYPE_MESSAGE.into())
-        }
+        Value(value) => RankingMachineTerm::from_execution(value.value())
+            .ok_or_else(|| RANKING_MEASURE_TYPE_MESSAGE.into()),
         Variable(name) => match state.locals().get(name) {
-            Some(value) => RankingMachineTerm::from_value(&value.native()).ok_or_else(|| {
+            Some(value) => RankingMachineTerm::from_execution(value).ok_or_else(|| {
                 format!(
                     "termination measure variable `{name}` does not hold an int32, int64 or \
                      unsigned integer value"
@@ -3105,7 +3131,7 @@ fn ranking_measure_term_unfolded(
             ),
         ),
         Negate(right) => binary(
-            &Value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+            &crate::kernel::program_expression::int32_literal(0),
             right,
             state,
             reader,
@@ -4529,7 +4555,9 @@ fn expression_function_addresses(expression: &ProgramExpression, taken: &mut BTr
             taken.insert(name.clone());
         }
         Value(value) => {
-            if let Some(name) = value_function_address(value) {
+            if let Some(pointer) = value.value().pointer()
+                && let AddressBase::Function(name) = &pointer.address().base
+            {
                 taken.insert(name.to_string());
             }
         }
@@ -5844,7 +5872,7 @@ mod ranking_member_tests {
 
     fn four_minus_x() -> ProgramExpression {
         ProgramExpression::Subtract(
-            Box::new(ProgramExpression::Value(ProgramValue::Int32(
+            Box::new(ProgramExpression::value(ProgramValue::Int32(
                 OldMachineTerm::constant(4),
             ))),
             Box::new(ProgramExpression::Variable(("x".to_string()).into())),
@@ -6959,7 +6987,7 @@ mod local_descent_tests {
             ProgramType::Void,
             name,
             vec![crate::kernel::program_parameter("n", ProgramType::Int32)],
-            ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Void)),
+            ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
         );
         if measure {
             function = function.with_recursion_measure(vec![RankingComponent::Pure {

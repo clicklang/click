@@ -481,7 +481,7 @@ impl KernelMachineLiteral {
         Self::from_term_bits(MachineIntegerType::of_format(value.format()), value.bits())
     }
 
-    pub(super) fn constant_term(value: MachineIntegerConstant) -> KernelTerm {
+    pub(in crate::kernel) fn constant_term(value: MachineIntegerConstant) -> KernelTerm {
         let destination = MachineIntegerType::of_format(value.format());
         KernelTerm::intern(
             KernelType::Program(destination.program_type()),

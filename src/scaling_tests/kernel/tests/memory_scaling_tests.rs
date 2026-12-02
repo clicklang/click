@@ -484,11 +484,11 @@ fn one_heap_store_is_logarithmic_in_unrelated_allocations() {
             .with_resource_context(resources);
         let statement = ProgramStatement::TypedStore {
             access_class: None,
-            pointer: ProgramExpression::Value(ProgramValue::typed_pointer(
+            pointer: ProgramExpression::value(ProgramValue::typed_pointer(
                 heap_cell(TARGET_HEAP, 4),
                 ProgramType::UInt32Pointer,
             )),
-            value: ProgramExpression::Value(ProgramValue::UInt32(OldMachineTerm::constant(9))),
+            value: ProgramExpression::value(ProgramValue::UInt32(OldMachineTerm::constant(9))),
             value_type: ProgramType::UInt32,
             volatile: false,
             pointee_constant: false,
@@ -594,15 +594,15 @@ fn one_store_into_a_64_bit_heap_block_is_logarithmic_in_unrelated_64_bit_allocat
         let statement = ProgramStatement::TypedStore {
             access_class: None,
             pointer: ProgramExpression::Add(
-                Box::new(ProgramExpression::Value(ProgramValue::typed_pointer(
+                Box::new(ProgramExpression::value(ProgramValue::typed_pointer(
                     heap_cell(TARGET_HEAP, 0),
                     ProgramType::UInt32Pointer,
                 ))),
-                Box::new(ProgramExpression::Value(ProgramValue::UInt64(
+                Box::new(ProgramExpression::value(ProgramValue::UInt64(
                     index.clone(),
                 ))),
             ),
-            value: ProgramExpression::Value(ProgramValue::UInt32(OldMachineTerm::constant(9))),
+            value: ProgramExpression::value(ProgramValue::UInt32(OldMachineTerm::constant(9))),
             value_type: ProgramType::UInt32,
             volatile: false,
             pointee_constant: false,
@@ -690,11 +690,11 @@ fn one_field_store_into_a_64_bit_struct_array_block_is_logarithmic_in_unrelated_
             .with_memory(memory)
             .with_resource_context(resources);
         let element = ProgramExpression::Add(
-            Box::new(ProgramExpression::Value(ProgramValue::typed_pointer(
+            Box::new(ProgramExpression::value(ProgramValue::typed_pointer(
                 heap_cell(TARGET_HEAP, 0),
                 ProgramType::UInt8Pointer,
             ))),
-            Box::new(ProgramExpression::Value(ProgramValue::Int64(
+            Box::new(ProgramExpression::value(ProgramValue::Int64(
                 OldMachineTerm::int64_multiply(index.clone(), OldMachineTerm::int64_constant(8)),
             ))),
         );
@@ -704,7 +704,7 @@ fn one_field_store_into_a_64_bit_struct_array_block_is_logarithmic_in_unrelated_
                 pointer: Box::new(element),
                 bytes: 4.into(),
             },
-            value: ProgramExpression::Value(ProgramValue::UInt32(OldMachineTerm::constant(9))),
+            value: ProgramExpression::value(ProgramValue::UInt32(OldMachineTerm::constant(9))),
             value_type: ProgramType::UInt32,
             volatile: false,
             pointee_constant: false,
@@ -759,14 +759,14 @@ fn one_classed_heap_store_and_read_are_logarithmic_in_recorded_effective_types()
         let state = ExecutionState::new()
             .with_memory(memory)
             .with_resource_context(resources);
-        let pointer = ProgramExpression::Value(ProgramValue::typed_pointer(
+        let pointer = ProgramExpression::value(ProgramValue::typed_pointer(
             heap_cell(TARGET_HEAP, 4),
             ProgramType::UInt32Pointer,
         ));
         let store = ProgramStatement::TypedStore {
             access_class: Some(INT),
             pointer: pointer.clone(),
-            value: ProgramExpression::Value(ProgramValue::UInt32(OldMachineTerm::constant(9))),
+            value: ProgramExpression::value(ProgramValue::UInt32(OldMachineTerm::constant(9))),
             value_type: ProgramType::UInt32,
             volatile: false,
             pointee_constant: false,

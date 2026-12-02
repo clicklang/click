@@ -397,7 +397,7 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
     let parsed = syntax::parse_function("int32 identity(int32 x) { return x; }").unwrap();
     let state = ExecutionState::new();
     let result = int32(0);
-    let arguments = vec![ProgramExpression::Value(result.clone())];
+    let arguments = vec![ProgramExpression::value(result.clone())];
     let retained_states = RecordedStates::new();
     let surfaces = SurfacePropositionMap::default();
     let predicates = PredicateEnvironment::new(&[]);
@@ -409,7 +409,7 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
     let surface = SyntaxProposition::Comparison {
         left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable("x".into())),
         operator: ComparisonOperator::Equal,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
     };
     let goal = Proposition::condition_is(
         StoredConditionTerm::uint64_less_than(
@@ -508,7 +508,7 @@ fn choose_body_indexing_scales_with_selected_body_size() {
     let resources = ResourceEnvironment::new(&[]);
     let execution_environment = ExecutionEnvironment::new();
     let state = ExecutionState::new();
-    let arguments = vec![ProgramExpression::Value(int32(7))];
+    let arguments = vec![ProgramExpression::value(int32(7))];
 
     fn balanced_and(mut leaves: Vec<Proposition>) -> Proposition {
         while leaves.len() > 1 {
@@ -636,8 +636,8 @@ fn explicit_loop_have_checks_complete_invariant_bundle() {
     let theorems = TheoremEnvironment::new(file.theorem_definitions());
     let resources = ResourceEnvironment::new(file.resource_definitions());
     let environment = ExecutionEnvironment::new();
-    let arguments = vec![ProgramExpression::Value(int32(7))];
-    let value = SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(7)));
+    let arguments = vec![ProgramExpression::value(int32(7))];
+    let value = SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(7)));
     let body_surface = SyntaxProposition::Comparison {
         left: value.clone(),
         operator: ComparisonOperator::Equal,
@@ -662,9 +662,9 @@ fn explicit_loop_have_checks_complete_invariant_bundle() {
         ),
     ];
     let legacy_surface = SyntaxProposition::Comparison {
-        left: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(7))),
+        left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(7))),
         operator: ComparisonOperator::LessEqual,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(8))),
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(8))),
     };
     let mut samples = Vec::new();
     for size in [16, 32, 64, 128] {
@@ -738,7 +738,7 @@ fn explicit_loop_have_checks_complete_invariant_bundle() {
                 &ExecutionState::new(),
                 &ExecutionState::new(),
                 &crate::kernel::IntegerTerm::var(crate::kernel::Variable(9_999)),
-                Some(&ProgramExpression::Value(int32(1))),
+                Some(&ProgramExpression::value(int32(1))),
                 &checks,
                 &[],
                 None,
@@ -777,7 +777,7 @@ fn explicit_invariant_body_scales_and_supplies_kernel_validation() {
     let function = parsed.to_kernel_function();
     let functions = ExecutionEnvironment::new();
     let resources = ResourceEnvironment::new(&[]);
-    let arguments = [ProgramExpression::Value(int32(7))];
+    let arguments = [ProgramExpression::value(int32(7))];
     let checks = vec![crate::kernel::LoopInvariantCheck::new(
         crate::kernel::SpecProposition::Comparison {
             left: crate::kernel::SpecExpression::value(int32(0)),
@@ -913,10 +913,10 @@ fn cursor_execution_load_binding_work_is_deterministic_and_output_sized() {
         ))),
     );
     let arguments = vec![
-        ProgramExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(Variable(
+        ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(Variable(
             60_002,
         )))),
-        ProgramExpression::Value(ProgramValue::pointer(pointer.clone())),
+        ProgramExpression::value(ProgramValue::pointer(pointer.clone())),
     ];
     let function_environment = ExecutionEnvironment::new();
     let predicate_environment = PredicateEnvironment::new(&[]);
@@ -1237,7 +1237,7 @@ fn wide_bound_direct_rewrite_ignores_connected_ambient_equalities() {
     let goal_surface = SyntaxProposition::Comparison {
         left: expression("x"),
         operator: ComparisonOperator::LessThan,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt64(bound))),
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(bound))),
     };
     let mut costs = Vec::new();
     for ambient in [0, 16, 64, 256, 1024] {
@@ -1325,9 +1325,9 @@ fn loop_entry_wide_span_guard_retains_its_own_source_and_scales() {
     );
     let obligation = crate::kernel::ProofObligation::new(goal.clone());
     let base = ProgramExpression::Variable("buf".into());
-    let start = ProgramExpression::Value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)));
+    let start = ProgramExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)));
     let end = ProgramExpression::Add(
-        Box::new(ProgramExpression::Value(ProgramValue::UInt64(
+        Box::new(ProgramExpression::value(ProgramValue::UInt64(
             OldMachineTerm::uint64_constant(16),
         ))),
         Box::new(ProgramExpression::Variable("len".into())),
@@ -1347,11 +1347,11 @@ fn loop_entry_wide_span_guard_retains_its_own_source_and_scales() {
         },
     };
     let arguments = vec![
-        ProgramExpression::Value(ProgramValue::typed_pointer(
+        ProgramExpression::value(ProgramValue::typed_pointer(
             pointer.clone(),
             ProgramType::UInt8Pointer,
         )),
-        ProgramExpression::Value(ProgramValue::UInt64(original.clone())),
+        ProgramExpression::value(ProgramValue::UInt64(original.clone())),
     ];
     let entry = ExecutionState::new()
         .with_local(
@@ -1421,7 +1421,7 @@ fn completed_goal_retention_validates_current_source_after_stale_recording() {
     let surface = SyntaxProposition::Comparison {
         left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable("len".into())),
         operator: ComparisonOperator::LessEqual,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt64(limit))),
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(limit))),
     };
     let entry = ExecutionState::new().with_local("len", ProgramValue::UInt64(entry_len));
     let retained_states = RecordedStates::new();
@@ -2338,9 +2338,9 @@ fn typed_intro_records_bound_spellings_without_scanning_ambient_facts() {
     let context = pure_identity_fixture();
     let truth = Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
     let surface_truth = SyntaxProposition::Comparison {
-        left: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
+        left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
         operator: ComparisonOperator::Equal,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
     };
     let samples = [4, 16, 64, 256].map(|size| {
         let facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
@@ -2564,7 +2564,7 @@ fn exact_goal_solve_stops_at_known_as_related_and_unrelated_facts_grow() {
     let surface = SyntaxProposition::Comparison {
         left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable("x".into())),
         operator: ComparisonOperator::LessThan,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(3))),
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(3))),
     };
     for related in [false, true] {
         let mut previous = None;
@@ -2643,7 +2643,7 @@ fn fixed_state_application_proves_premises_and_replays_explicitly() {
     let theorems = TheoremEnvironment::new(&theorem_definitions);
     let value = ProgramValue::Int32(OldMachineTerm::Variable(Variable(8_900_000)));
     let state = ExecutionState::new().with_local("x", value.clone());
-    let arguments = vec![ProgramExpression::Value(value)];
+    let arguments = vec![ProgramExpression::value(value)];
     let binding = ParameterBinding::new(parsed.parameters(), &arguments);
     let retained_states = RecordedStates::new();
     let premise = SyntaxProposition::Comparison {
@@ -2778,7 +2778,7 @@ fn cold_theorem_application_ignores_declaration_proof_length() {
         let value =
             ProgramValue::Int32(OldMachineTerm::Variable(Variable(8_900_000 + size as u64)));
         let state = ExecutionState::new().with_local("x", value.clone());
-        let arguments = vec![ProgramExpression::Value(value)];
+        let arguments = vec![ProgramExpression::value(value)];
         let binding = ParameterBinding::new(parsed.parameters(), &arguments);
         let retained_states = RecordedStates::new();
         let premise = SyntaxProposition::Comparison {
@@ -2939,7 +2939,7 @@ fn retained_conditional_premise_spelling_does_not_search_state_history() {
 #[test]
 fn proof_binding_name_production_and_queries_follow_only_changed_bindings() {
     let binding = |variable| {
-        SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::typed_pointer(
+        SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::typed_pointer(
             Address::symbolic(Variable(variable)),
             ProgramType::Int32Pointer,
         )))
@@ -3077,7 +3077,7 @@ fn check_local_predicate_unfold_scaling(quantified: bool, present: bool) {
     let definitions = SpecDefinitions::new(&predicates, &functions);
     let application = |value| SyntaxProposition::PredicateCall {
         name: "selected".into(),
-        arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+        arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
             int32(value),
         ))],
     };

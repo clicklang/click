@@ -5,7 +5,7 @@ use super::*;
 use SyntaxTerm as E;
 
 fn number(n: u64) -> E {
-    E::ProgramExpression(ProgramExpression::Value(crate::kernel::uint64(
+    E::ProgramExpression(ProgramExpression::value(crate::kernel::uint64(
         OldMachineTerm::uint64_constant(n),
     )))
 }
@@ -46,7 +46,7 @@ fn cast_word(operand: E) -> E {
     let native = crate::surface::lowering::contract_expression_as_program_expression(&operand);
     let lowered_operand = native
         .clone()
-        .unwrap_or_else(|| ProgramExpression::Value(int32(0)));
+        .unwrap_or_else(|| ProgramExpression::value(int32(0)));
     let operand = native.map(E::ProgramExpression).unwrap_or(operand);
     E::CUnary {
         operand: Box::new(operand),
@@ -345,7 +345,7 @@ impl Words<'_, '_> {
             };
             let expanded = address(add(
                 pointer,
-                E::ProgramExpression(ProgramExpression::Value(int32(OldMachineTerm::constant(
+                E::ProgramExpression(ProgramExpression::value(int32(OldMachineTerm::constant(
                     index as u32,
                 )))),
             ));
@@ -1062,9 +1062,10 @@ mod tests {
                     crate::kernel::BindingName::Named(name),
                 )) => values[name],
                 E::IntegerLiteral(n) => n.parse().unwrap(),
-                E::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt64(n))) => {
-                    n.uint64_as_const().unwrap()
-                }
+                E::ProgramExpression(ProgramExpression::Value(n)) => n
+                    .machine_word(MachineIntegerType::UInt64)
+                    .and_then(|word| word.uint64_constant())
+                    .unwrap(),
                 E::Call { name, arguments } if name == "to_integer" => value(&arguments[0], values),
                 E::CUnary {
                     operand,

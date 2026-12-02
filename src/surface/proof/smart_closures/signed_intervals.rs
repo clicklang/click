@@ -1412,7 +1412,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         SyntaxTerm::CUnary {
                             operand: Box::new(values[*operand].term().unwrap()),
                             lowered: crate::kernel::program_expression::cast(
-                                ProgramExpression::Value(crate::kernel::int32(0)),
+                                ProgramExpression::value(crate::kernel::int32(0)),
                                 destination.program_type(),
                             ),
                         },

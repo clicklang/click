@@ -5,7 +5,7 @@ fn returned_borrows_keep_checked_entry_arguments_when_clauses_are_reordered() {
     let field = |name: &str| {
         let address = Address::new(format!("parent:{name}").into(), AddressOffset::constant(0));
         ProgramExpression::TypedLoad {
-            pointer: Box::new(ProgramExpression::Value(ProgramValue::pointer(address))),
+            pointer: Box::new(ProgramExpression::value(ProgramValue::pointer(address))),
             value_type: ProgramType::Int32Pointer,
             volatile: false,
             pointee_constant: false,
@@ -442,7 +442,7 @@ fn borrowed_composite_bodies_still_check_post_memory_against_the_retained_frame(
         ResourceFamily::Composite,
         ResourceAccessMode::Own,
         "moving_box".into(),
-        vec![ProgramExpression::Value(field_value.clone())],
+        vec![ProgramExpression::value(field_value.clone())],
         vec![ProgramType::Int32PointerPointer],
         ResourceTransferRole::Borrow,
         ResourceStateSource::Entry,

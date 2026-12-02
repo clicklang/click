@@ -1445,7 +1445,7 @@ impl DiagnosticNaming {
 /// through these, so a report and a citation agree.
 fn proof_local_program_values(
     proof: &KernelProofHandle,
-) -> impl Iterator<Item = (&SurfaceBinder, &ProgramValue)> {
+) -> impl Iterator<Item = (&SurfaceBinder, &crate::kernel::StoredProgramValue)> {
     proof
         .state()
         .locals()
@@ -1461,7 +1461,7 @@ fn proof_local_program_values(
 /// shadows an outer name, an `outer.` entry spells that outer value.
 fn goal_binder_program_values(
     proof: &KernelProofHandle,
-) -> impl Iterator<Item = (&SurfaceBinder, &ProgramValue)> {
+) -> impl Iterator<Item = (&SurfaceBinder, &crate::kernel::StoredProgramValue)> {
     proof
         .state()
         .open_branches()
@@ -1512,8 +1512,11 @@ impl Proof<'_> {
         BTreeMap<Variable, SurfaceBinder>,
         BTreeMap<Variable, SurfaceBinder>,
     ) {
-        fn variable(value: &ProgramValue) -> Option<Variable> {
-            match value.numeric_value() {
+        fn variable(value: &crate::kernel::StoredProgramValue) -> Option<Variable> {
+            if let Some((_, word)) = value.value().written_machine() {
+                return word.written_input_view().variable().copied();
+            }
+            match value.old_form().numeric_value() {
                 ProgramValue::Parameter(term) => match term.node {
                     crate::kernel::AlgebraicTermNode::Variable(variable) => Some(variable),
                     _ => None,
@@ -1544,7 +1547,9 @@ impl Proof<'_> {
                     .is_some_and(|name| name.starts_with("outer."))
             })
             .collect::<BTreeSet<_>>();
-        let named = |values: &mut dyn Iterator<Item = (&SurfaceBinder, &ProgramValue)>| {
+        let named = |values: &mut dyn Iterator<
+            Item = (&SurfaceBinder, &crate::kernel::StoredProgramValue),
+        >| {
             values
                 .filter_map(|(name, value)| Some((variable(value)?, name.to_owned())))
                 .collect::<BTreeMap<_, _>>()
@@ -1609,7 +1614,7 @@ fn diagnostic_value_variable(value: &ProgramValue) -> Option<Variable> {
     }
 }
 
-fn diagnostic_result_variable(value: &crate::kernel::StoredExecutionValue) -> Option<Variable> {
+fn diagnostic_result_variable(value: &crate::kernel::ExecutionValue) -> Option<Variable> {
     if let Some((_, word)) = value.written_machine() {
         return crate::surface::proof_diagnostics::render::diagnostic_machine_binder(word);
     }
@@ -1843,10 +1848,10 @@ impl crate::surface::proof_diagnostics::ProofDiagnosticState for ProofDiagnostic
         // A proof `let { result: r } = step(...)` holds the exact scalar result, so its
         // user-chosen name wins over the synthesized C assignment target.
         for (name, value) in proof_local_program_values(&self.0) {
-            if let ProgramValue::Pointer(pointer) = value {
+            if let Some(pointer) = value.value().pointer() {
                 labels.immutable_pointer_name(pointer.address(), &name.to_string());
             }
-            if let Some(variable) = diagnostic_value_variable(value) {
+            if let Some(variable) = diagnostic_result_variable(value.value()) {
                 labels.immutable_source_name(variable, name.to_string());
                 labels.source_type(variable, value.program_type());
             }
@@ -1872,7 +1877,7 @@ impl crate::surface::proof_diagnostics::ProofDiagnosticState for ProofDiagnostic
                 .written()
                 .is_some_and(|name| name.starts_with("outer."))
         }) {
-            if let Some(variable) = diagnostic_value_variable(value) {
+            if let Some(variable) = diagnostic_result_variable(value.value()) {
                 labels.source_name(variable, name.to_string());
                 labels.source_type(variable, value.program_type());
             }

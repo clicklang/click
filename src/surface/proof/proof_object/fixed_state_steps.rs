@@ -1134,7 +1134,7 @@ impl<'a> Proof<'a> {
         let mut locals = self.state().locals().clone();
         locals.set_values(locals.values.with_inserted(
             choice.name.clone(),
-            SyntaxTerm::ProgramExpression(ProgramExpression::Value(chosen.clone())),
+            SyntaxTerm::ProgramExpression(ProgramExpression::value(chosen.clone())),
         ));
         locals.next_choice_variable = chosen_variable.0.saturating_add(1);
         let added_facts = if self.facts().contains_top_level(&chosen_fact) {
@@ -1230,7 +1230,7 @@ impl<'a> Proof<'a> {
                     locals.set_values(
                         locals.values.with_inserted(
                             name.clone(),
-                            SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                            SyntaxTerm::ProgramExpression(ProgramExpression::value(
                                 sort.machine_integer_type()
                                     .unwrap()
                                     .symbolic_value(variable),
@@ -1242,7 +1242,7 @@ impl<'a> Proof<'a> {
                     locals.set_values(
                         locals.values.with_inserted(
                             name.clone(),
-                            SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                            SyntaxTerm::ProgramExpression(ProgramExpression::value(
                                 sort.symbolic_pointer_value(variable)
                                     .expect("pointer choice sort"),
                             )),
@@ -1437,7 +1437,7 @@ impl<'a> Proof<'a> {
                         &surface,
                         &BTreeMap::from([(
                             name.clone(),
-                            SyntaxTerm::ProgramExpression(ProgramExpression::Value(chosen.clone())),
+                            SyntaxTerm::ProgramExpression(ProgramExpression::value(chosen.clone())),
                         )]),
                     )
                     .map_err(|message| self.step_error(message))?;
@@ -2475,7 +2475,7 @@ impl<'a> Proof<'a> {
         // lowering below is optional, and only C values have a fragment form.
         let surface_argument = match &argument {
             InstanceArgument::Machine(value) => {
-                Some(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                     if binder == Sort::ProgramInteger(crate::kernel::MachineIntegerType::UInt64) {
                         ProgramValue::UInt64(value.clone())
                     } else {
@@ -2484,7 +2484,7 @@ impl<'a> Proof<'a> {
                 )))
             }
             InstanceArgument::Pointer(pointer) => Some(SyntaxTerm::ProgramExpression(
-                ProgramExpression::Value(ProgramValue::Pointer(pointer.clone())),
+                ProgramExpression::value(ProgramValue::Pointer(pointer.clone())),
             )),
             InstanceArgument::Integer(_) => None,
         };

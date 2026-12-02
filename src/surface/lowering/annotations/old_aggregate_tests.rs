@@ -21,7 +21,7 @@ fn entry_state() -> ExecutionState {
         &ExecutionState::new()
             .with_memory(SymbolicMemory::new().with_block(source.base.clone(), 8)),
         &function,
-        &[ProgramExpression::Value(ProgramValue::pointer(source))],
+        &[ProgramExpression::value(ProgramValue::pointer(source))],
     )
     .unwrap()
 }

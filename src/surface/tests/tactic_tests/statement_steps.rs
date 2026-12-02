@@ -306,8 +306,8 @@ fn simple_statement_transition_does_not_transport_facts_automatically() {
     );
     let statement = ProgramStatement::TypedStore {
         access_class: None,
-        pointer: ProgramExpression::Value(ProgramValue::pointer(second)),
-        value: ProgramExpression::Value(int32(9)),
+        pointer: ProgramExpression::value(ProgramValue::pointer(second)),
+        value: ProgramExpression::value(int32(9)),
         value_type: ProgramType::Int32,
         volatile: false,
         pointee_constant: false,
@@ -1133,8 +1133,8 @@ fn synthesizes_loaded_pointer_equality_as_pointer_comparison() {
         ),
     ];
     let arguments = [
-        ProgramExpression::Value(ProgramValue::pointer(owner)),
-        ProgramExpression::Value(ProgramValue::pointer(data)),
+        ProgramExpression::value(ProgramValue::pointer(owner)),
+        ProgramExpression::value(ProgramValue::pointer(data)),
     ];
 
     let surface = super::proof::synthesize_surface_proposition(
@@ -1183,7 +1183,7 @@ fn synthesizes_a_reassigned_pointer_parameter_at_entry() {
         "p".to_string(),
         None,
     )];
-    let arguments = [ProgramExpression::Value(ProgramValue::pointer(
+    let arguments = [ProgramExpression::value(ProgramValue::pointer(
         passed.clone(),
     ))];
     let entry = ExecutionState::new().with_local("p", ProgramValue::pointer(passed));
@@ -1241,15 +1241,15 @@ fn synthesizes_dynamically_indexed_pointer_offset_equality() {
         ),
     ];
     let arguments = [
-        ProgramExpression::Value(ProgramValue::pointer(Address::new(
+        ProgramExpression::value(ProgramValue::pointer(Address::new(
             "arg-memory".into(),
             owner_offset,
         ))),
-        ProgramExpression::Value(ProgramValue::pointer(Address::new(
+        ProgramExpression::value(ProgramValue::pointer(Address::new(
             "arg-memory".into(),
             data_offset,
         ))),
-        ProgramExpression::Value(ProgramValue::Int32(index)),
+        ProgramExpression::value(ProgramValue::Int32(index)),
     ];
 
     let surface = super::proof::synthesize_surface_proposition(

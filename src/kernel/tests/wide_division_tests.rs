@@ -280,7 +280,7 @@ fn wide_division_minimum_dividend_still_checks_minus_one_for_remainder() {
     for remainder in [false, true] {
         let expression = operation(
             crate::kernel::program_expression::int128_literal(i128::MIN),
-            ProgramExpression::Value(value(MachineIntegerType::Int128, RIGHT)),
+            ProgramExpression::value(value(MachineIntegerType::Int128, RIGHT)),
             remainder,
         );
         let (zero, _, minus_one, _) = guards(MachineIntegerType::Int128);
@@ -380,8 +380,8 @@ fn wide_division_unknown_guards_cannot_produce_an_unconditional_theorem() {
                 prove_program_expression_evaluation(
                     ExecutionState::new(),
                     operation(
-                        ProgramExpression::Value(value(ty, LEFT)),
-                        ProgramExpression::Value(value(ty, RIGHT)),
+                        ProgramExpression::value(value(ty, LEFT)),
+                        ProgramExpression::value(value(ty, RIGHT)),
                         remainder
                     )
                 )
@@ -503,8 +503,8 @@ fn wide_division_checked_function_artifacts_recheck_exactly() {
             );
             let state = ExecutionState::new().with_local("caller", int32(77));
             let arguments = vec![
-                ProgramExpression::Value(value(ty, LEFT)),
-                ProgramExpression::Value(value(ty, RIGHT)),
+                ProgramExpression::value(value(ty, LEFT)),
+                ProgramExpression::value(value(ty, RIGHT)),
             ];
             let check = || {
                 prove_checked_program_function_execution_with_environment(
@@ -545,7 +545,7 @@ fn wide_division_checked_function_artifacts_recheck_exactly() {
 
 fn promoted_division_expression(ty: MachineIntegerType, remainder: bool) -> ProgramExpression {
     let divisor = ProgramExpression::Cast {
-        expression: Box::new(ProgramExpression::Value(ty.symbolic_value(RIGHT))),
+        expression: Box::new(ProgramExpression::value(ty.symbolic_value(RIGHT))),
         target_type: ProgramType::Int128,
         integer_mode: IntegerCastMode::CConversion,
         pointee_struct: None,
@@ -555,7 +555,7 @@ fn promoted_division_expression(ty: MachineIntegerType, remainder: bool) -> Prog
         explicit_qualification: false,
     };
     operation(
-        ProgramExpression::Value(value(MachineIntegerType::Int128, LEFT)),
+        ProgramExpression::value(value(MachineIntegerType::Int128, LEFT)),
         divisor,
         remainder,
     )

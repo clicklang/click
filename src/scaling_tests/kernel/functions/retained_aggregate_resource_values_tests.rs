@@ -59,7 +59,9 @@ fn retained_resource_fields_preserve_lvalues_and_scale_with_expression() {
         // The retained field keeps its entry-read name; the graph relates
         // its complete value to the pointer stored at that state.
         let retained = |expression: &ProgramExpression| match expression {
-            ProgramExpression::Value(ProgramValue::Pointer(read)) => {
+            ProgramExpression::Value(literal_value)
+                if let Some(read) = literal_value.value().pointer() =>
+            {
                 let ProgramValue::Pointer(stored) = &value else {
                     unreachable!()
                 };

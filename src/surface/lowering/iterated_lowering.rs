@@ -46,9 +46,10 @@ struct Affine {
 
 fn program_expression_constant(expression: &ProgramExpression) -> Option<i64> {
     match expression {
-        ProgramExpression::Value(ProgramValue::Int32(term)) => {
-            term.as_const().map(|value| value as i32 as i64)
-        }
+        ProgramExpression::Value(term) => term
+            .int32_word()?
+            .word32_constant()
+            .map(|value| value as i32 as i64),
         ProgramExpression::Cast { expression, .. } => program_expression_constant(expression),
         _ => None,
     }

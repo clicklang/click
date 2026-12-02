@@ -213,6 +213,9 @@ impl ExecutionValue {
     }
 
     pub(in crate::kernel) fn with_pointer_binding(self, program_type: ProgramType) -> Self {
+        if !self.program_type().is_pointer() {
+            return self;
+        }
         if let Self::Shared(root) = &self
             && let Some(pointer) = root.pointer_payload()
         {
@@ -297,7 +300,7 @@ impl ExecutionValue {
         }
     }
 
-    pub(in crate::kernel) fn float(&self) -> Option<FloatOperandView<'_>> {
+    pub(crate) fn float(&self) -> Option<FloatOperandView<'_>> {
         match self {
             Self::Shared(root) => FloatOperandView::from_shared(root),
             Self::Native(value) => FloatOperandView::from_value(value),
@@ -1425,6 +1428,22 @@ impl From<ExecutionValue> for RetainedProgramValue {
 impl RetainedProgramValue {
     pub(crate) fn value(&self) -> &ExecutionValue {
         self.0.value.value()
+    }
+
+    /// Naming a pointer-sized integer uses its numeric word. Other values
+    /// keep the producer selected by the declaration or recorded point.
+    pub(crate) fn numeric_value(&self) -> Self {
+        let written = match self.value() {
+            ExecutionValue::Native(value) => Some(value),
+            ExecutionValue::Shared(root) => match root.written_argument() {
+                Some(PureFunctionArgument::Value(value)) => Some(value),
+                _ => None,
+            },
+        };
+        match written {
+            Some(value @ ProgramValue::PointerInteger(_)) => value.numeric_value().clone().into(),
+            _ => self.clone(),
+        }
     }
 
     pub(crate) fn program_type(&self) -> ProgramType {

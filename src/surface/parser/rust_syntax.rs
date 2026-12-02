@@ -2099,7 +2099,7 @@ impl Parser {
             );
             let expression = match contract_expression_as_program_expression(&operand) {
                 Some(expression) => expression,
-                None if integer_target => ProgramExpression::Value(int32(0)),
+                None if integer_target => ProgramExpression::value(int32(0)),
                 None => return Err(self.error("scalar cast expects a current C expression; put old(...) around the whole cast for an entry-state value")),
             };
             // Keep the same operand-bearing representation as a C-style

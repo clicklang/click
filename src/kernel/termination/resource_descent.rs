@@ -529,7 +529,7 @@ mod tests {
             declaration: ResourceSpec::composite(
                 ResourceAccessMode::Own,
                 "list".into(),
-                vec![ProgramExpression::Value(crate::kernel::int32(
+                vec![ProgramExpression::value(crate::kernel::int32(
                     OldMachineTerm::constant(0),
                 ))],
                 vec![ProgramType::Int32],

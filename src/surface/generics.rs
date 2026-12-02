@@ -808,7 +808,7 @@ pub(super) fn default_numeral_click_type(expression: &SyntaxTerm) -> Option<Clic
     else {
         return None;
     };
-    Some(click_type_from_program_value(&value))
+    Some(click_type_from_retained_value(value.value()))
 }
 
 pub(super) fn syntactic_expression_type(
@@ -840,7 +840,7 @@ pub(super) fn syntactic_expression_type(
             Some(ClickType::Algebraic(algebraic_type.clone()))
         }
         SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
-            Some(click_type_from_program_value(value))
+            Some(click_type_from_retained_value(value.value()))
         }
         SyntaxTerm::Binding(name)
         | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(

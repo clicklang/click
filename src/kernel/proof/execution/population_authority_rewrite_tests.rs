@@ -148,7 +148,7 @@ fn checked_member_events_conserve_one_occurrence_and_reject_forged_deltas() {
         ProgramType::Void,
         "value",
         vec![],
-        ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Void)),
+        ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
     )
     .with_composite_resource_definitions(vec![CompositeResourceDefinition::new(
         "reference",
@@ -255,7 +255,7 @@ fn member_exchange_requires_both_external_body_ownership_and_checked_span() {
         false,
         vec![ResourceSpec::owned_memory(
             crate::kernel::MemorySegment::new(
-                ProgramExpression::Value(ProgramValue::pointer(external.clone())),
+                ProgramExpression::value(ProgramValue::pointer(external.clone())),
                 crate::kernel::program_expression::int32_literal(0),
                 crate::kernel::program_expression::int32_literal(1),
             ),
@@ -384,7 +384,7 @@ fn checked_member_exchange_transfers_exact_contained_resource() {
             ProgramType::Void,
             "member",
             vec![],
-            ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Void)),
+            ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
         )
         .with_composite_resource_definitions(vec![definition.clone()]);
         let (empty, _) = state
@@ -506,7 +506,7 @@ fn member_body_facts_require_checked_birth_and_reject_forged_consumption_facts()
         ProgramType::Void,
         "member",
         vec![],
-        ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Void)),
+        ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
     )
     .with_composite_resource_definitions(vec![definition.clone()]);
     let (one, birth) = state
@@ -602,7 +602,7 @@ fn consuming_private_member_publishes_definedness_at_the_current_point() {
         ProgramType::Void,
         "member",
         vec![],
-        ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Void)),
+        ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
     )
     .with_composite_resource_definitions(vec![definition.clone()]);
     let defined_at = |state: &ExecutionState| Proposition::MemoryReadDefined {
@@ -684,7 +684,7 @@ fn checked_member_events_exchange_private_memory_and_reject_duplicate_birth() {
         ProgramType::Void,
         "value",
         vec![],
-        ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Void)),
+        ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
     )
     .with_composite_resource_definitions(vec![definition]);
     let definition = function
@@ -837,7 +837,7 @@ fn generic_resource_observations_cannot_check_under_authority_history() {
         ProgramType::Void,
         "value",
         vec![],
-        ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Void)),
+        ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
     )
     .with_composite_resource_definitions(vec![CompositeResourceDefinition::new(
         "reference",
