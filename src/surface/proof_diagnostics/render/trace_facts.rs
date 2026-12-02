@@ -38,7 +38,7 @@ impl Renderer<'_> {
                     self.push("owns ");
                     self.resource(resource);
                     self.push(" x ");
-                    self.bitvector(quantity.old_form());
+                    self.bitvector_operand(quantity.operand_view());
                 }
                 ResourceFact::View(resource) => {
                     self.push("views ");
@@ -284,6 +284,30 @@ mod tests {
             assert!(text.contains("support details omitted"));
             assert!(text.len() < 1024);
         }
+    }
+
+    #[test]
+    fn owned_quantity_in_a_composition_keeps_its_written_cast() {
+        use crate::kernel::{KernelTerm, KernelTermExport, MachineCastSpelling, StoredMachineTerm};
+        let _session = crate::kernel::VerificationSession::enter();
+        let root = KernelTerm::machine_cast_shared(
+            MachineCastSpelling::UInt64FromInt32,
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt64,
+            KernelTerm::int32_literal(17),
+        );
+        let quantity = StoredMachineTerm::from_value(root.clone().into()).unwrap();
+        let context = ResourceContext::new().unchecked_with_facts([ResourceFact::Own(
+            Resource::Token {
+                name: "portion".into(),
+                arguments: Vec::<AlgebraicValue>::new().into(),
+            },
+            Box::new(quantity),
+        )]);
+        let exports = KernelTermExport::machine_export_count();
+        let text = render(&Proposition::ResourceComposition(context));
+        assert!(text.contains("UInt64FromInt32(17)"), "{text}");
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

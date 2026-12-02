@@ -1618,6 +1618,13 @@ fn diagnostic_result_variable(value: &crate::kernel::ExecutionValue) -> Option<V
     if let Some((_, word)) = value.written_machine() {
         return crate::surface::proof_diagnostics::render::diagnostic_machine_binder(word);
     }
+    if let Some(float) = value.float() {
+        return float.variable().or_else(|| {
+            crate::surface::proof_diagnostics::render::diagnostic_machine_binder(
+                float.written_input()?.into(),
+            )
+        });
+    }
     diagnostic_value_variable(&value.native())
 }
 
@@ -1668,6 +1675,19 @@ impl DiagnosticSourceValue {
                 return Some(Self::Variable(*variable, format.program_type()));
             }
             return word.written_cell().map(Self::Read);
+        }
+        if let Some(float) = value.float() {
+            if let Some(variable) = float.variable() {
+                return Some(Self::Variable(variable, float.format().program_type()));
+            }
+            if let crate::kernel::FloatOperandView::Shared(root) = float
+                && let crate::kernel::KernelTermNode::FloatRead(read) = root.node()
+            {
+                return Some(Self::Read((read.clone(), float.format().load_kind())));
+            }
+            return crate::kernel::MachineOperandView::Old(float.written_input()?)
+                .written_cell()
+                .map(Self::Read);
         }
         match value.native().numeric_value() {
             crate::kernel::arithmetic_c_value!(OldMachineTerm::Variable(v)) => {

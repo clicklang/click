@@ -6100,8 +6100,23 @@ pub(super) fn describe_execution_value(
     if let crate::kernel::ExecutionValue::Native(value) = value {
         return describe_program_value(value, parameter_binding);
     }
-    if let Some(spelling) = value.float().and_then(exact_float_operand_spelling) {
-        return spelling;
+    if let Some(float) = value.float() {
+        if let Some(spelling) = exact_float_operand_spelling(float) {
+            return spelling;
+        }
+        if let crate::kernel::FloatOperandView::Shared(root) = float
+            && let crate::kernel::KernelTermNode::FloatRead(read) = root.node()
+        {
+            let (point, address) = read.parts();
+            if let Some(name) = describe_matching_parameter(parameter_binding, |operand| {
+                operand.reads_written_cell(point, address, float.format().load_kind())
+            }) {
+                return name;
+            }
+            if let Ok(cell) = address.written() {
+                return describe_load_at(cell, parameter_binding);
+            }
+        }
     }
     let Some((format, word)) = value.written_machine() else {
         return describe_program_value(&value.native(), parameter_binding);
