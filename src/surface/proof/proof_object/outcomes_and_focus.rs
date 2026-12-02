@@ -717,6 +717,9 @@ impl<'a> Proof<'a> {
         let mut facts = self.facts().clone();
         let outcome = self.focused_outcome_state()?;
         for case in &execution.presentation.case_assumptions {
+            if case.is_match_continuation() {
+                continue;
+            }
             let FunctionOutcome::Return { value, state } = &outcome else {
                 return Err(self.step_error("proof-level `if` requires a return outcome"));
             };

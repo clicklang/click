@@ -57,6 +57,9 @@ pub(in crate::surface::proof) fn check_statement_step_with_policy(
     // path, and scanning the list for each would cost the cases' square.
     let mut listed = std::collections::HashSet::new();
     for case in &execution.presentation.case_assumptions {
+        if case.is_match_continuation() {
+            continue;
+        }
         let branch_fact = if let Some(fact) = &case.fact {
             fact.clone()
         } else {

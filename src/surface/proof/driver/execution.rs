@@ -3433,17 +3433,65 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                     terminal_source.ensuring = None;
                     let plan = proof.plan_execution_match(&Arc::new(terminal_source))?;
                     let live = plan.live_cases();
-                    let continuing = live
+                    let (continuing, finishing): (Vec<_>, Vec<_>) = live
                         .iter()
-                        .filter(|&&arm| direct_finish_position(&arms[arm]).is_none())
-                        .count();
-                    if continuing < live.len() {
-                        if continuing > 1 {
-                            return Err(proof.step_error(
-                                "a maintenance `match` with `finish()` currently supports at most one continuing arm",
-                            ));
+                        .copied()
+                        .partition(|&arm| direct_finish_position(&arms[arm]).is_none());
+                    if !finishing.is_empty() {
+                        if continuing.len() > 1 {
+                            let plan = proof.plan_execution_match(proof_match)?;
+                            let (split, record) =
+                                proof.split_execution_match_group(plan.condition(&finishing))?;
+                            let checked = advance_preservation_match_group(
+                                split.focus_execution_if_arm(&record, true)?,
+                                &plan,
+                                arms,
+                                &finishing,
+                                &[],
+                                None,
+                                expansion_capture.as_deref_mut(),
+                                proof_site,
+                                owning_source_index,
+                                claim_label,
+                                leaves,
+                                refuted_case_paths,
+                                unfinished,
+                                1,
+                                Some((*index, "match")),
+                            )?;
+                            let mut certificates = vec![None; arms.len()];
+                            let joined = advance_execution_match_group(
+                                checked.focus_execution_if_arm(&record, false)?,
+                                &plan,
+                                arms,
+                                &continuing,
+                                &mut certificates,
+                                expansion_capture.as_deref_mut(),
+                                proof_site,
+                                owning_source_index,
+                                0,
+                                1,
+                                proof_match.ensuring.as_deref(),
+                                false,
+                                true,
+                            )?;
+                            let Ok(joined) = joined else {
+                                return Err(proof.step_error(
+                                    "continuing match constructors must reach a shared live loop frontier",
+                                ));
+                            };
+                            proof = joined.retain_preservation_match_continuation(
+                                &record,
+                                &plan,
+                                &continuing,
+                                certificates,
+                                *source_index,
+                            )?;
+                            node = continuation;
+                            last_tactic = Some((*index, "match"));
+                            continue;
                         }
-                        if continuing == 0 && !ends_after_split(continuation) {
+                        if continuing.is_empty() && !ends_after_split(continuation) {
                             return Err(proof.step_error(
                                 "every live `match` arm finishes this iteration; move the following tactics into the arms",
                             ));

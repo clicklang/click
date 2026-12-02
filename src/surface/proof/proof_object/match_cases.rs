@@ -70,6 +70,10 @@ impl ExecutionMatchPlan {
     /// over the same scrutinee that yields `1` exactly on `left`. Excluded
     /// constructors are already impossible, so they take the `0` side.
     pub(in crate::surface::proof) fn condition(&self, left: &[usize]) -> SyntaxProposition {
+        let mut selected = vec![false; self.source.arms.len()];
+        for &arm in left {
+            selected[arm] = true;
+        }
         SyntaxProposition::Comparison {
             left: SyntaxTerm::AlgebraicMatch {
                 scrutinee: Box::new(self.source.scrutinee.clone()),
@@ -89,7 +93,7 @@ impl ExecutionMatchPlan {
                             .collect(),
                         body: SyntaxTerm::ProgramExpression(ProgramExpression::value(
                             ProgramValue::Int32(OldMachineTerm::constant(u32::from(
-                                left.contains(&index),
+                                selected[index],
                             ))),
                         )),
                     })
@@ -884,7 +888,7 @@ impl<'a> Proof<'a> {
         // from those.
         let arm_case = ProofMatchArmCase {
             source: plan.arm_case_source.clone(),
-            arm: index,
+            destination: ProofMatchDestination::Constructor(index),
         };
         // This path's own steps: the proof also retains the steps of the
         // arms checked before this one, which are not on this arm's path.
@@ -1188,6 +1192,50 @@ impl<'a> Proof<'a> {
             );
         }
         Ok(successor)
+    }
+
+    /// Retain arm prefixes separately from the continuation that reaches
+    /// the maintenance boundary. The routing entry adds no proof premise.
+    pub(in crate::surface::proof) fn retain_preservation_match_continuation(
+        mut self,
+        record: &ExecutionProofCaseSplit<'a>,
+        plan: &ExecutionMatchPlan,
+        continuing: &[usize],
+        certificates: Vec<Option<ProofCertificate>>,
+        source_index: usize,
+    ) -> Result<Self, ClickError> {
+        if self.focused_branch_id() != record.arm_branches[1]
+            || certificates.len() != plan.source.arms.len()
+        {
+            return Err(self.step_error("match continuation lost its checked group"));
+        }
+        self.node = record.marker.node.clone();
+        let tactic_offset = self.path_step_count()?;
+        let condition = plan.condition(continuing);
+        let (proof, ()) = self.edit_execution_presentation(|presentation| {
+            presentation.case_assumptions.push(CaseAssumption {
+                disjunction_arm: None,
+                tactic_index: source_index,
+                condition: condition.clone(),
+                value: true,
+                fact: None,
+                match_arm: Some(ProofMatchArmCase {
+                    source: plan.arm_case_source.clone(),
+                    destination: ProofMatchDestination::Continuation(certificates.into()),
+                }),
+            });
+            presentation
+                .surface_record
+                .path_choices
+                .push(SurfacePathChoice {
+                    occurrence: source_index,
+                    selector: SurfacePathSelector::Proposition(condition),
+                    value: true,
+                    tactic_offset,
+                    scope_end: None,
+                });
+        })?;
+        Ok(proof)
     }
 
     pub(in crate::surface::proof) fn split_execution_match_group(

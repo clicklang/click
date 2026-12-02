@@ -340,9 +340,10 @@ continuing arms when a sibling finishes the enclosing proposition.
 An execution `match` in a function proof can mix finishing arms with
 several continuing constructors. The continuation runs once on the joined
 state. A direct `if`, `cases`, or `match` arm in `maintain` can finish the
-iteration. A maintenance `match` with finishing arms currently supports
-one continuing constructor. Routing through other nested scopes remains
-part of this design.
+iteration. In a maintenance `match`, multiple continuing constructors can
+share one checked continuation while finishing constructors prove the
+iteration separately. Routing through other nested scopes remains part of
+this design.
 See [the current tactic reference](../reference/tactics/index.md#what-facts-survive-a-join).
 
 ## Observable facts

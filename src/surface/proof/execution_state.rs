@@ -42,7 +42,14 @@ pub(super) struct ExpansionCursor {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct ProofMatchArmCase {
     pub(super) source: Arc<ProofMatch>,
-    pub(super) arm: usize,
+    pub(super) destination: ProofMatchDestination,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum ProofMatchDestination {
+    Constructor(usize),
+    /// Checked constructor prefixes for a shared continuation.
+    Continuation(Arc<[Option<ProofCertificate>]>),
 }
 
 #[derive(Clone)]
@@ -57,6 +64,14 @@ pub(super) struct CaseAssumption {
     /// Set when this case is one arm of a proof `match` rather than one
     /// polarity of a condition.
     pub(super) match_arm: Option<ProofMatchArmCase>,
+}
+
+impl CaseAssumption {
+    pub(super) fn is_match_continuation(&self) -> bool {
+        self.match_arm
+            .as_ref()
+            .is_some_and(|case| matches!(case.destination, ProofMatchDestination::Continuation(_)))
+    }
 }
 
 #[derive(Default)]
@@ -2397,13 +2412,25 @@ pub(super) fn append_loop_return_closers(
                 },
                 rest,
             ),
-            ProofStep::Match { arms, .. } => arm(
-                arms.get_mut(choice.match_arm.as_ref().unwrap().arm)
-                    .ok_or_else(|| ClickError::new("loop return lost its match arm"))?
-                    .proof
-                    .steps_mut(),
-                rest,
-            ),
+            ProofStep::Match {
+                arms, continuation, ..
+            } => {
+                let case = choice.match_arm.as_ref().expect("matched by constructor");
+                let proof = match &case.destination {
+                    ProofMatchDestination::Constructor(index) => {
+                        &mut arms
+                            .get_mut(*index)
+                            .ok_or_else(|| ClickError::new("loop return lost its match arm"))?
+                            .proof
+                    }
+                    ProofMatchDestination::Continuation(_) => {
+                        continuation.as_mut().ok_or_else(|| {
+                            ClickError::new("loop return lost its match continuation")
+                        })?
+                    }
+                };
+                arm(proof.steps_mut(), rest)
+            }
             _ => unreachable!(),
         }
     }
