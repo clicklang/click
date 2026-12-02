@@ -5,10 +5,43 @@ use crate::kernel::{OffsetTree as _, OffsetView};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::surface) struct EvaluatedContractSegment {
     pub(in crate::surface) source: ContractSegment,
-    pub(in crate::surface) base: Address,
-    pub(in crate::surface) start: OldMachineTerm,
-    pub(in crate::surface) end: OldMachineTerm,
-    pub(in crate::surface) element_width: u32,
+    pub(in crate::surface) range: MemoryRange,
+}
+
+impl EvaluatedContractSegment {
+    /// The materialized cell-run seed historically accepts a signed start and
+    /// either 32-bit literal spelling for its end.
+    pub(in crate::surface) fn written_seed_bounds(&self) -> Option<(u32, u32)> {
+        let (start, end) = self.range.retained_bounds();
+        let (crate::kernel::MachineIntegerType::Int32, start) = start
+            .operand_view()
+            .written_input_view()
+            .written_literal_bits()?
+        else {
+            return None;
+        };
+        Some((
+            start as u32,
+            end.operand_view().written_input_view().written_word32()?,
+        ))
+    }
+
+    pub(in crate::surface) fn written_start_pointer(&self) -> Address {
+        let start = self
+            .range
+            .retained_bounds()
+            .0
+            .operand_view()
+            .written_input_view();
+        if start.written_word32() == Some(0) {
+            return self.range.base().clone();
+        }
+        offset_pointer_by_elements(
+            self.range.base().clone(),
+            start.written_predicate_operand().into_owned(),
+            self.range.element_width(),
+        )
+    }
 }
 
 pub(in crate::surface) fn evaluate_requirement_segment(
@@ -59,24 +92,22 @@ pub(in crate::surface) fn evaluate_requirement_segment_base(
         &parameter_values,
         &entry_state.program_point(),
     );
-    let ProgramValue::Pointer(base) =
-        crate::surface::proof::evaluate_program_expression_through_kernel(
-            &segment.base,
-            &PureFactContext::new(),
-            ContractEnvironment::new(&parameter_values, &array_refs)
-                .with_parameters(parameter_binding),
-            entry_state,
-            None,
-        )?
-    else {
+    let value = crate::surface::proof::evaluate_program_expression_through_kernel(
+        &segment.base,
+        &PureFactContext::new(),
+        ContractEnvironment::new(&parameter_values, &array_refs).with_parameters(parameter_binding),
+        entry_state,
+        None,
+    )?;
+    let Some(base) = value.pointer() else {
         return Err("segment base did not evaluate to a pointer".to_string());
     };
-    Ok(base.into_pointer())
+    Ok(base.address().clone())
 }
 
 /// A segment's base, start, and end, each evaluated by the kernel at
 /// `state` as the C fragment it is.
-fn evaluate_segment_bounds(
+pub(in crate::surface) fn evaluate_segment_bounds(
     segment: &ContractSegment,
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
@@ -92,21 +123,31 @@ fn evaluate_segment_bounds(
             None,
         )
     };
-    let ProgramValue::Pointer(base) = evaluate(&segment.base)? else {
+    let value = evaluate(&segment.base)?;
+    let Some(base) = value.pointer() else {
         return Err("segment base did not evaluate to a pointer".to_string());
     };
-    let ProgramValue::Int32(start) = evaluate(&segment.start)? else {
-        return Err("segment start did not evaluate to int32".to_string());
+    let bound = |expression, role| {
+        let value = evaluate(expression)?;
+        if matches!(
+            value.written_machine(),
+            Some((crate::kernel::MachineIntegerType::Int32, _))
+        ) {
+            Ok(value)
+        } else {
+            Err(format!("segment {role} did not evaluate to int32"))
+        }
     };
-    let ProgramValue::Int32(end) = evaluate(&segment.end)? else {
-        return Err("segment end did not evaluate to int32".to_string());
-    };
+    let range = MemoryRange::from_retained_address_bounds(
+        base.address().clone(),
+        bound(&segment.start, "start")?,
+        bound(&segment.end, "end")?,
+        element_width,
+    )
+    .expect("two checked int32 bounds");
     Ok(EvaluatedContractSegment {
         source: segment.clone(),
-        base: base.into_pointer(),
-        start,
-        end,
-        element_width,
+        range,
     })
 }
 
@@ -117,21 +158,33 @@ pub(in crate::surface) fn segment_contains_pointer(
 ) -> bool {
     let Some(index) = pointer_element_index_from_base_with_width(
         pointer,
-        &segment.base,
-        segment.element_width,
+        segment.range.base(),
+        segment.range.element_width(),
         assumptions,
     ) else {
         return false;
     };
+    let (start, end) = segment.range.retained_bounds();
     crate::kernel::search::ProofSearch::proves(
         assumptions,
         &Proposition::condition_is(
-            signed_less_equal(segment.start.clone(), index.clone()),
+            StoredConditionTerm::signed_word32_comparison_views(
+                crate::kernel::CompareRelation::LessEqual,
+                start.operand_view(),
+                (&index).into(),
+            ),
             true,
         ),
     ) && crate::kernel::search::ProofSearch::proves(
         assumptions,
-        &Proposition::condition_is(signed_less_than(index, segment.end.clone()), true),
+        &Proposition::condition_is(
+            StoredConditionTerm::signed_word32_comparison_views(
+                crate::kernel::CompareRelation::LessThan,
+                (&index).into(),
+                end.operand_view(),
+            ),
+            true,
+        ),
     )
 }
 #[cfg(test)]

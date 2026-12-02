@@ -1,7 +1,6 @@
 use super::*;
 use crate::kernel::{OffsetTree, OffsetView};
 use crate::kernel::{ResourceFieldSchema, ResourceTerm};
-use crate::kernel::{bits32_constant, constant_u32, int32_constant};
 
 pub(in crate::surface) fn construction_result_layout(
     parsed: &crate::languages::interface::ImportedFunction,
@@ -1040,26 +1039,22 @@ fn mark_uninitialized_resource_memory(
             let (start, span) =
                 match evaluate_requirement_segment(parameter_binding, &state, segment) {
                     Ok(evaluated) => {
-                        let span = match (&evaluated.start, &evaluated.end) {
-                            (bits32_constant!(start), bits32_constant!(end)) => {
-                                if constant_u32(*end) <= constant_u32(*start) {
+                        let (start, end) = evaluated.range.retained_bounds();
+                        let span = match (
+                            start.operand_view().written_input_view().written_word32(),
+                            end.operand_view().written_input_view().written_word32(),
+                        ) {
+                            (Some(start), Some(end)) => {
+                                if end <= start {
                                     continue;
                                 }
-                                (constant_u32(*end) - constant_u32(*start))
-                                    .checked_mul(element_width)
-                                    .ok_or_else(|| {
-                                        ClickError::new(
-                                            "`uninitialized` segment overflows byte count",
-                                        )
-                                    })?
+                                (end - start).checked_mul(element_width).ok_or_else(|| {
+                                    ClickError::new("`uninitialized` segment overflows byte count")
+                                })?
                             }
                             _ => SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN,
                         };
-                        let start = offset_pointer_by_elements(
-                            evaluated.base,
-                            evaluated.start,
-                            element_width,
-                        );
+                        let start = evaluated.written_start_pointer();
                         (start, span)
                     }
                     // Wide bounds, such as `buffer[0..size]` with a `uint64`
@@ -1219,21 +1214,22 @@ fn check_segment_base_loadability(
     );
     // The address of the cell, not its content: a base whose address this
     // entry cannot evaluate is reported by the clause's own lowering.
-    let Ok(ProgramValue::Pointer(cell)) =
-        crate::surface::proof::evaluate_program_expression_through_kernel(
-            pointer,
-            assumptions,
-            ContractEnvironment::new(&values, &array_refs).with_parameters(parameter_binding),
-            state,
-            None,
-        )
-    else {
+    let Ok(value) = crate::surface::proof::evaluate_program_expression_through_kernel(
+        pointer,
+        assumptions,
+        ContractEnvironment::new(&values, &array_refs).with_parameters(parameter_binding),
+        state,
+        None,
+    ) else {
+        return Ok(());
+    };
+    let Some(cell) = value.pointer() else {
         return Ok(());
     };
     let obligation = Proposition::MemoryLoadable {
         point: state.memory_point(),
         memory: state.memory().clone(),
-        base: cell.into_pointer(),
+        base: cell.address().clone(),
         bytes: (OldMachineTerm::constant(value_type.byte_width())).into(),
         wide: false,
     };
@@ -1395,14 +1391,12 @@ fn materialize_access_segment_cells(
     else {
         return Ok(memory);
     };
-    let (int32_constant!(start), bits32_constant!(end)) = (&segment.start, &segment.end) else {
+    let Some((start, end)) = segment.written_seed_bounds() else {
         return Ok(memory);
     };
-    if constant_u32(*end) < constant_u32(*start) {
+    if end < start {
         return Err(ClickError::new(format!(
-            "resource segment has an end before its start: {start}..{end}",
-            start = constant_u32(*start),
-            end = constant_u32(*end)
+            "resource segment has an end before its start: {start}..{end}"
         )));
     }
 
@@ -1420,7 +1414,7 @@ fn materialize_access_segment_cells(
         for field in layout.fields().values() {
             memory = visit_struct_field_cells(
                 field,
-                &segment.base,
+                segment.range.base(),
                 memory,
                 |memory, pointer, element_type| {
                     if !seeds_symbolic_field_cell(element_type)
@@ -1439,9 +1433,9 @@ fn materialize_access_segment_cells(
         contract_segment_struct_layout(parameter_binding.parameters, source_segment)
             .filter(|layout| layout.size().bytes().is_some())
     {
-        for index in constant_u32(*start)..constant_u32(*end) {
+        for index in start..end {
             let element_pointer = offset_pointer_by_elements(
-                segment.base.clone(),
+                segment.range.base().clone(),
                 OldMachineTerm::constant(index),
                 layout.size_bytes(),
             );
@@ -1468,7 +1462,7 @@ fn materialize_access_segment_cells(
     let element_type = contract_segment_element_type(parameter_binding.parameters, &segment.source);
     let mut element_width =
         contract_segment_element_width(parameter_binding.parameters, &segment.source);
-    let (mut start, mut end) = (constant_u32(*start), constant_u32(*end));
+    let (mut start, mut end) = (start, end);
     // A typed element wider than the segment's stride is one cell of its
     // own width (see `ConcreteMemoryRangeSeed::with_element_cells`).
     let width = element_type.byte_width();
@@ -1481,11 +1475,11 @@ fn materialize_access_segment_cells(
         end = end * element_width / width;
         element_width = width;
     }
-    let source = entry_cell_source(&entry, &fallback, &segment.base, element_type);
+    let source = entry_cell_source(&entry, &fallback, segment.range.base(), element_type);
     // One run for the segment's elements, spelled from the segment's own
     // base as each element's pointer is (see `memory_with_symbolic_loadable_cells`).
     Ok(memory.with_seeded_cells_at(
-        segment.base.clone(),
+        segment.range.base().clone(),
         element_width,
         element_type,
         start,
@@ -3293,7 +3287,7 @@ fn loadable_requirement_props(
         memory: memory.clone(),
         point: state.memory_point(),
         base,
-        bytes: (bytes).into(),
+        bytes,
         wide: false,
     }];
     propositions.extend(guards);
@@ -3457,12 +3451,10 @@ pub(in crate::surface) fn concrete_loadable_block(
             else {
                 return Ok(None);
             };
-            if !matches!(segment.base.offset.view(), OffsetView::Constant(0))
-                || segment.start != OldMachineTerm::constant(0)
-            {
+            if !matches!(segment.range.base().offset.view(), OffsetView::Constant(0)) {
                 return Ok(None);
             }
-            let bits32_constant!(end) = segment.end else {
+            let Some((0, end)) = segment.written_seed_bounds() else {
                 return Ok(None);
             };
             if let Some(layout) =
@@ -3470,18 +3462,18 @@ pub(in crate::surface) fn concrete_loadable_block(
             {
                 return Ok(Some((
                     format!("{:?}", segment.source),
-                    object_range_seed(segment.base, layout),
+                    object_range_seed(segment.range.base().clone(), layout),
                 )));
             }
             let element_width =
                 contract_segment_element_width(parameter_binding.parameters, &segment.source);
-            let bytes = constant_u32(end)
+            let bytes = end
                 .checked_mul(element_width)
                 .ok_or_else(|| ClickError::new("`viewable` segment overflows byte count"))?;
             Ok(Some((
                 format!("{:?}", segment.source),
                 ConcreteMemoryRangeSeed {
-                    base: segment.base,
+                    base: segment.range.base().clone(),
                     bytes,
                     element_width,
                     element_type: (!contract_expression_is_struct_array(
@@ -3535,35 +3527,33 @@ pub(in crate::surface) fn concrete_access_resource_blocks(
         else {
             continue;
         };
-        let (int32_constant!(start), bits32_constant!(end)) = (&segment.start, &segment.end) else {
+        let Some((start, end)) = segment.written_seed_bounds() else {
             continue;
         };
-        if constant_u32(*end) < constant_u32(*start) {
+        if end < start {
             return Err(ClickError::new(format!(
-                "resource segment has an end before its start: {start}..{end}",
-                start = constant_u32(*start),
-                end = constant_u32(*end)
+                "resource segment has an end before its start: {start}..{end}"
             )));
         }
         if let Some(layout) = object_segment_layout(parameter_binding.parameters, source_segment)
-            && constant_u32(*start) == 0
+            && start == 0
         {
             result.push((
                 format!("{:?}", segment.source),
-                object_range_seed(segment.base, layout),
+                object_range_seed(segment.range.base().clone(), layout),
             ));
             continue;
         }
         let element_width =
             contract_segment_element_width(parameter_binding.parameters, &segment.source);
-        let element_count = constant_u32(*end) - constant_u32(*start);
+        let element_count = end - start;
         let bytes = element_count
             .checked_mul(element_width)
             .ok_or_else(|| ClickError::new("`write` segment overflows byte count"))?;
         result.push((
             format!("{:?}", segment.source),
             ConcreteMemoryRangeSeed {
-                base: offset_pointer_by_elements(segment.base, segment.start, element_width),
+                base: segment.written_start_pointer(),
                 bytes,
                 element_width,
                 element_type: (!contract_expression_is_struct_array(
@@ -3588,7 +3578,7 @@ pub(in crate::surface) fn concrete_access_resource_blocks(
 pub(in crate::surface) fn loadable_base_and_bytes(
     requirement: &Requirement,
     parameter_binding: ParameterBinding<'_>,
-) -> Result<(Address, OldMachineTerm, Vec<Proposition>), ClickError> {
+) -> Result<(Address, crate::kernel::StoredMachineTerm, Vec<Proposition>), ClickError> {
     match requirement {
         Requirement::LoadableSegment { segment } => {
             // A segment's bounds read only parameters: they are evaluated at
@@ -3598,38 +3588,21 @@ pub(in crate::surface) fn loadable_base_and_bytes(
                 .map_err(|message| {
                     ClickError::new(format!("could not lower `viewable` segment: {message}"))
                 })?;
-            if let (int32_constant!(start), bits32_constant!(end)) = (&segment.start, &segment.end)
-                && constant_u32(*end) < constant_u32(*start)
+            if let Some((start, end)) = segment.written_seed_bounds()
+                && end < start
             {
                 return Err(ClickError::new(format!(
-                    "`viewable` segment has an end before its start: {start}..{end}",
-                    start = constant_u32(*start),
-                    end = constant_u32(*end)
+                    "`viewable` segment has an end before its start: {start}..{end}"
                 )));
             }
-            let element_width =
-                contract_segment_element_width(parameter_binding.parameters, &segment.source);
-            let bytes = crate::kernel::memory_range_byte_count(
-                segment.start.clone(),
-                segment.end.clone(),
-                element_width,
-            );
+            let bytes = segment.range.loadable_byte_count();
             // A written `viewable(p[a..b])` states the same range a `views
             // p[a..b]` clause does, so it carries the same guards in the same
             // spellings (`memory_range_loadable_guards`): the endpoint form
             // memory reasoning reads and the signed count form a proof can
             // write, such as `n <= 1073741823` for `p[0..n]` of `int32`.
-            let guards = memory_range_loadable_guards(&MemoryRange::new_with_element_width(
-                segment.base.clone(),
-                segment.start.clone(),
-                segment.end.clone(),
-                element_width,
-            ));
-            Ok((
-                offset_pointer_by_elements(segment.base, segment.start.clone(), element_width),
-                bytes,
-                guards,
-            ))
+            let guards = memory_range_loadable_guards(&segment.range);
+            Ok((segment.written_start_pointer(), bytes, guards))
         }
         Requirement::Proposition(_) | Requirement::Resource(_) => {
             Err(ClickError::new("expected viewable requirement"))
