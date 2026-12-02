@@ -1049,6 +1049,85 @@ fn float_storage_preserves_exact_call_argument_carrier_distinctions() {
             assert_eq!(left == right, a == b);
             assert_eq!(left.cmp(&right), a.cmp(b));
             assert_eq!(left.same_native_value(&right), a == b);
+            let memory_left = StoredMemoryValue::from(a.clone());
+            let memory_right = StoredMemoryValue::from(b.clone());
+            assert_eq!(memory_left.cmp(&memory_right), a.cmp(b));
+            let mut native_key = std::collections::hash_map::DefaultHasher::new();
+            ProgramStorageKey::native(a).hash_memory(&mut native_key);
+            assert_eq!(hash(&memory_left), std::hash::Hasher::finish(&native_key));
+            assert_eq!(memory_left.native(), a);
+        }
+    }
+}
+
+#[test]
+fn stored_float_calls_keep_their_selected_argument_read_point() {
+    for exact_first in [false, true] {
+        let _session = VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let address = Address::symbolic(Variable(998_613));
+        let inputs = [exact_first, !exact_first].map(|exact| {
+            let point = if exact {
+                point.clone().for_exact_read()
+            } else {
+                point.clone().for_indexed_cell_read()
+            };
+            let word = OldMachineTerm::read_named(point, address.clone(), LoadKind::Float64);
+            ProgramValue::Float64(OldMachineTerm::ClickFunctionApplication {
+                name: "stored_float_argument".into(),
+                arguments: vec![PureFunctionArgument::Value(ProgramValue::Float64(word))],
+            })
+        });
+        let exports = KernelTermExport::float_export_count();
+        let cells = [exact_first, !exact_first]
+            .into_iter()
+            .zip(&inputs)
+            .map(|(exact, value)| {
+                let cell = StoredMemoryValue::from(value.clone());
+                let Some(KernelTermNode::FloatCall(call)) =
+                    cell.value().shared().map(KernelTerm::node)
+                else {
+                    panic!("retained float call");
+                };
+                let KernelTermNode::FloatRead(read) = call.arguments[0].node() else {
+                    panic!("retained float argument");
+                };
+                assert_eq!(read.parts().0.is_exact_read(), exact);
+                cell
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(cells[0], cells[1]);
+        assert_eq!(cells[0].cmp(&cells[1]), std::cmp::Ordering::Equal);
+        assert_eq!(hash(&cells[0]), hash(&cells[1]));
+        assert_eq!(KernelTermExport::float_export_count(), exports);
+        let location = Address::symbolic(Variable(998_614));
+        let unrelated = Address::symbolic(Variable(998_615));
+        let base = SymbolicMemory::new();
+        let [first, second] = inputs.map(|value| base.clone().store(location.clone(), value));
+        let second = second.store(unrelated, ProgramValue::Int32(OldMachineTerm::constant(1)));
+        for (branch, expected) in [(&second, !exact_first), (&first, exact_first)] {
+            let point = ProgramPoint::starting_at(branch);
+            let Some(ProgramValue::Float64(OldMachineTerm::ClickFunctionApplication {
+                arguments,
+                ..
+            })) = point.memory().indexed_stored_value(&location)
+            else {
+                panic!("stored Float64 call");
+            };
+            let [
+                PureFunctionArgument::Value(ProgramValue::Float64(OldMachineTerm::MemoryLoad(
+                    read,
+                    cell,
+                    LoadKind::Float64,
+                ))),
+            ] = arguments.as_slice()
+            else {
+                panic!("stored call's float argument");
+            };
+            assert_eq!(read.is_exact_read(), expected);
+            assert_eq!(cell.address(), &address);
         }
     }
 }

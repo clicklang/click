@@ -529,6 +529,7 @@ impl StoredMemoryValue {
                             | KernelTermNode::IntegerToMachine { .. }
                             | KernelTermNode::ApplicationCount(_)
                             | KernelTermNode::FloatRead(_)
+                            | KernelTermNode::FloatCall(_)
                     )
             }
             StoredProgramPayload::PointerInteger { .. } => true,
@@ -1756,6 +1757,10 @@ impl StoredProgramPayload {
                 }
                 OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {
                     KernelTermImport::default().float(format, word)
+                }
+                OldMachineTerm::ClickFunctionApplication { .. }
+                | OldMachineTerm::AlgebraicMatch { .. } => {
+                    KernelTermImport::for_exact_field_inputs().float(format, word)
                 }
                 _ => return Self::Value(native.into()),
             };
