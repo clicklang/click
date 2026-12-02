@@ -6396,7 +6396,7 @@ fn map_bit_substitution_address(
         return crate::kernel::proof::term_rewrite::substitute_application_address_bits(
             address,
             substitution.from,
-            substitution.written(),
+            substitution.operand(),
         )
         .ok_or(());
     }

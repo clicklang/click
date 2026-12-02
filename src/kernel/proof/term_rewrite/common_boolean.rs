@@ -234,7 +234,7 @@ impl TermRewrite<'_> {
 pub(in crate::kernel) fn substitute_application_address_bits(
     source: &crate::kernel::SharedAddress,
     from: Variable,
-    to: &OldMachineTerm,
+    to: MachineOperandView<'_>,
 ) -> Option<crate::kernel::SharedAddress> {
     let from = OldMachineTerm::Variable(from);
     let mut rewrite = TermRewrite::for_bits(&from, to);
