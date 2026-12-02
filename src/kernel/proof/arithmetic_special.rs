@@ -3220,7 +3220,12 @@ fn shifted_one_count_bounds(
         let literal = constant_word(count_format, &endpoint.into())?;
         let operands = [count, View::Old(&literal)];
         let condition = if count.binary().is_some() {
-            StoredConditionTerm::written_machine_comparison(count_format, relation, operands)
+            crate::kernel::machine_integer::comparison::stored_logical_comparison(
+                count_format,
+                relation,
+                operands,
+                false,
+            )
         } else {
             condition_for_operand_views(count_format, relation, operands)
         };

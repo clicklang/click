@@ -134,6 +134,9 @@ fn signed_division_guard_operand(
     use MachineIntegerType::{Int32, UInt32};
     match operand {
         V::Old(value) => DivisionGuardOperand::Native(B::sign_cast32(UInt32, Int32, value.clone())),
+        V::Shared(root) if let Some(word @ B::Cast { .. }) = root.retained_machine_input() => {
+            DivisionGuardOperand::Native(B::sign_cast32(UInt32, Int32, word.clone()))
+        }
         V::Shared(_) => {
             DivisionGuardOperand::Shared(operand.retain(UInt32).checking_cast_operand(Int32))
         }
