@@ -477,6 +477,12 @@ impl StoredMemoryValue {
             || (self.0.observed == other.0.observed
                 && matches!((self.0.value.root(), other.0.value.root()), (Some(a), Some(b)) if a == b))
     }
+    pub(in crate::kernel) fn contains_machine_match(&self) -> bool {
+        self.0.value.root().is_some_and(|root| {
+            matches!(root.node(), KernelTermNode::Match(_)) || root.has_machine_matches()
+        })
+    }
+
     /// A cell holding `value` as an observation: what reading the cell gives,
     /// recorded without a write.
     pub(crate) fn observed(value: impl Into<ExecutionValue>) -> Self {
@@ -1381,6 +1387,31 @@ impl StoredProgramPayload {
                     .map(|word| KernelTerm::owned_written_machine_operand(carrier, *word));
                 return Self::Value(
                     KernelTerm::machine_if_shared(carrier, [condition, yes, no]).into(),
+                );
+            }
+            OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
+                let matched = KernelMatch::from_written_machine_arms(carrier, &scrutinee, arms);
+                return Self::Value(matched.into_term().into());
+            }
+            OldMachineTerm::RangeFold {
+                start,
+                end,
+                initial,
+                accumulator,
+                item,
+                body,
+            } => {
+                // Fold inputs are written int32 words. Preserve a bound's spelling
+                // even when a registered variable also names a read.
+                let arguments = [start, end, initial, body].map(|word| {
+                    KernelTerm::owned_written_machine_operand(MachineIntegerType::Int32, *word)
+                });
+                let fold = KernelFold::new(KernelFoldIndex::Int32, accumulator, item, arguments)
+                    .expect("four int32 fold operands");
+                return Self::Value(
+                    fold.into_term()
+                        .with_machine_observation_type(carrier)
+                        .into(),
                 );
             }
             OldMachineTerm::PureApplicationCount(application) => {

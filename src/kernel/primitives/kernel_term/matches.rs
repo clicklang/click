@@ -207,6 +207,30 @@ impl KernelMatch {
             .collect();
         Some(Self::new(KernelType::Integer, scrutinee, arms).expect("native Integer match types"))
     }
+    pub(in crate::kernel) fn from_written_machine_arms(
+        format: MachineIntegerType,
+        scrutinee: &AlgebraicTerm,
+        arms: Vec<AlgebraicBitvectorMatchArm>,
+    ) -> Self {
+        let mut import = KernelTermImport::for_exact_field_inputs();
+        let scrutinee = import.algebraic(scrutinee);
+        let arms = arms
+            .into_iter()
+            .map(|arm| {
+                let body = KernelTerm::owned_written_machine_operand(format, arm.body);
+                KernelMatchArm::import(
+                    &mut import,
+                    &arm.variant,
+                    &arm.bindings,
+                    body,
+                    &arm.binding_names,
+                )
+            })
+            .collect();
+        Self::new(KernelType::Program(format.program_type()), scrutinee, arms)
+            .expect("written machine match types")
+    }
+
     pub(crate) fn import_machine(
         import: &mut KernelTermImport,
         format: MachineIntegerType,

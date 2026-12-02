@@ -1008,6 +1008,7 @@ fn symbolic_memory_block_sizes_are_free_and_substitutable() {
     let memory = SymbolicMemory {
         construction: None,
         pending_steps: None,
+        retains_written_cells: false,
         blocks: std::sync::Arc::new(MemoryBlocks::from_iter([(
             block.clone(),
             MemoryBlock::with_symbolic_size(AllocationSize::int32(OldMachineTerm::Variable(
@@ -1062,6 +1063,7 @@ fn nested_state_load_named(
     let level_memory = |cells| SymbolicMemory {
         construction: None,
         pending_steps: None,
+        retains_written_cells: false,
         blocks: blocks.clone(),
         cells: std::sync::Arc::new(cells),
         union_cells: std::sync::Arc::default(),
