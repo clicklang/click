@@ -1379,8 +1379,6 @@ impl KernelTerm {
         self.0.key.0.opaque_observation_boundary
     }
 
-    /// Reads in the machine arithmetic fragment. Integer conversion payloads
-    /// are separate carrier leaves and retain their own scoped traversal.
     /// Height of arithmetic built exclusively from literals, threads and unreserved names.
     pub(in crate::kernel) fn plain_word_depth(&self) -> Option<usize> {
         self.0
@@ -1390,6 +1388,8 @@ impl KernelTerm {
             .map(|depth| depth.get() as usize)
     }
 
+    /// Reads in the machine arithmetic fragment. Integer conversion payloads
+    /// are separate carrier leaves and retain their own scoped traversal.
     pub(crate) fn has_machine_reads(&self) -> bool {
         self.0.key.0.machine_reads
     }

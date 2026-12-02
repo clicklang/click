@@ -495,6 +495,9 @@ impl TermClasses {
                     term.machine_conversion_leaf().expect("conversion leaf"),
                     width,
                 ),
+                N::Variable(variable) if !crate::kernel::is_load_variable(variable) => {
+                    self.intern_opaque_shared_machine(term, width)
+                }
                 N::Variable(variable) => self.intern_typed_machine(&T::var(*variable), width),
                 N::MachineLiteral(_) => {
                     crate::instrumentation::record_deterministic_work(1);
