@@ -9878,7 +9878,7 @@ pub(super) struct PendingReallocation {
     /// zero value. A prefix equal to the new allocation size means the whole
     /// block is zeroed; a shorter prefix leaves the grown tail uninitialized.
     pub(super) zeroed_prefix: Option<u32>,
-    pub(super) copied_cells: Vec<(AddressOffset, ProgramValue)>,
+    pub(super) copied_cells: Vec<(AddressOffset, StoredMemoryValue)>,
     /// The runs of constant byte offsets of the old block that were
     /// initialized and lie in the new allocation, cut at its size: a
     /// successful resize preserves them whether or not a cached cell still

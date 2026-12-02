@@ -3056,6 +3056,7 @@ fn execute_program_realloc_result_paths(
                 .memory()
                 .clone()
                 .cells
+                .logical()
                 .iter()
                 .filter(|(pointer, _)| pointer.base == old_pointer.base)
                 .map(|(pointer, value)| (pointer.offset.clone(), value.clone()))

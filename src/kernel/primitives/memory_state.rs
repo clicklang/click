@@ -5091,7 +5091,14 @@ impl SymbolicMemory {
                 vec![ProgramValue::pointer(resolved_base.clone())],
             );
             for (offset, value) in &pending.copied_cells {
-                memory = memory.store(resolved_base.with_offset(offset.clone()), value.clone());
+                memory = memory.store_with_effective_type(
+                    resolved_base.with_offset(offset.clone()),
+                    value.clone().with_observed(false),
+                    &PureFactContext::new(),
+                    None,
+                    false,
+                    None,
+                );
             }
             // Bytes the old block had initialized keep that, in the new
             // block, where no cached cell carried their value across.

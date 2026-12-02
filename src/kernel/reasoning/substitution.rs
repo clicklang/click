@@ -7818,7 +7818,7 @@ fn substitute_bitvector_variable_in_memory_contents<'r>(
                                             from,
                                             substitution.operand(),
                                         ),
-                                        substitution.program_value(value),
+                                        substitution.stored_program_value(value.value()).into(),
                                     )
                                 })
                                 .collect(),
@@ -8476,8 +8476,12 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                                 .map(|(offset, value)| {
                                     (
                                         offset.clone(),
-                                        substitute_pointer_variable_in_program_value(
-                                            value, from, to,
+                                        value.with_native_value(
+                                            substitute_pointer_variable_in_program_value(
+                                                value.native(),
+                                                from,
+                                                to,
+                                            ),
                                         ),
                                     )
                                 })
