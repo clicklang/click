@@ -1684,11 +1684,24 @@ struct CaseArmScript<'s> {
     sites: Vec<ProofStepSite>,
 }
 
+fn script_finish_position(arm: &[ProofTactic]) -> Option<usize> {
+    arm.iter()
+        .position(|tactic| matches!(tactic, ProofTactic::Finish))
+}
+
 fn script_arm_with_continuation<'a>(
     arm: &'a [ProofTactic],
     continuation: &[ProofTactic],
 ) -> std::borrow::Cow<'a, [ProofTactic]> {
-    if continuation.is_empty() {
+    if let Some(finish) = script_finish_position(arm) {
+        std::borrow::Cow::Owned(
+            arm[..finish]
+                .iter()
+                .chain(&arm[finish + 1..])
+                .cloned()
+                .collect(),
+        )
+    } else if continuation.is_empty() {
         std::borrow::Cow::Borrowed(arm)
     } else {
         std::borrow::Cow::Owned(arm.iter().chain(continuation).cloned().collect())

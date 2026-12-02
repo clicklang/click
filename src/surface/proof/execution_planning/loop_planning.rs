@@ -729,7 +729,15 @@ fn loop_exit_claims(clause: &StructuralClause) -> Vec<&SyntaxProposition> {
         .filter_map(SourceProof::tactics)
         .flatten()
         .collect::<Vec<_>>();
-    let mut claims = Vec::new();
+    let mut claims = clause
+        .ensuring
+        .iter()
+        .flatten()
+        .filter_map(|assertion| match assertion {
+            ProofAssertion::Fact(fact) => Some(fact),
+            ProofAssertion::Resource(_) => None,
+        })
+        .collect::<Vec<_>>();
     while let Some(tactic) = pending.pop() {
         match tactic {
             ProofTactic::Have(have) => claims.push(&have.proposition),

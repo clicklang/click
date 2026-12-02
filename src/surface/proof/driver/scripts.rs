@@ -422,7 +422,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         if let [index] = indices {
             let (arm, constructor_equation) = driver_proof.enter_pure_match_case(plan, *index)?;
             let marker = arm.checkpoint();
-            let written = source.arms[*index].tactics.len();
+            let written = source.arms[*index].tactics.len()
+                - usize::from(script_finish_position(&source.arms[*index].tactics).is_some());
             let mut pending = None;
             let terminal = written == arm_tactics[*index].len();
             let closed = if written == 0 && !(terminal && implicit_tail) {
@@ -707,10 +708,17 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             *declined = Some(LinearScriptDecline::Shape);
             return Ok(None);
         }
-        let arm_sites = |index: usize, arm: usize, name: &'static str, written: usize| {
-            (0..written)
+        let arm_sites = |index: usize, arm: usize, name: &'static str, written: &[ProofTactic]| {
+            let finish = script_finish_position(written);
+            let continuation = if finish.is_some() {
+                &[]
+            } else {
+                &sites[index + 1..]
+            };
+            (0..written.len())
+                .filter(|position| Some(*position) != finish)
                 .map(|position| sites[index].in_arm(arm, name, position))
-                .chain(sites[index + 1..].iter().cloned())
+                .chain(continuation.iter().cloned())
                 .collect::<Vec<_>>()
         };
 
@@ -933,8 +941,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         script_arm_with_continuation(&proof_if.then_tactics, &tactics[index + 1..]);
                     let else_tactics =
                         script_arm_with_continuation(&proof_if.else_tactics, &tactics[index + 1..]);
-                    let then_sites = arm_sites(index, 0, "then", proof_if.then_tactics.len());
-                    let else_sites = arm_sites(index, 1, "else", proof_if.else_tactics.len());
+                    let then_sites = arm_sites(index, 0, "then", &proof_if.then_tactics);
+                    let else_sites = arm_sites(index, 1, "else", &proof_if.else_tactics);
                     let (split_proof, split, ids) =
                         proof.split_focused_if(proof_if.condition.clone())?;
                     let marker = split_proof.checkpoint();
@@ -1059,7 +1067,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         .arms
                         .iter()
                         .enumerate()
-                        .map(|(arm, body)| arm_sites(index, arm, "case", body.tactics.len()))
+                        .map(|(arm, body)| arm_sites(index, arm, "case", &body.tactics))
                         .collect::<Vec<_>>();
                     let mut certificates = Vec::new();
                     let mut trace = proof.new_pure_match_trace(source);
@@ -1113,7 +1121,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                                 index,
                                 arm_index,
                                 arm_names[arm_index.min(arm_names.len() - 1)],
-                                arm.tactics().len(),
+                                arm.tactics(),
                             ),
                         })
                         .collect::<Vec<_>>();

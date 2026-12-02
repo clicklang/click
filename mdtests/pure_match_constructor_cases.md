@@ -18,7 +18,17 @@ theorem rebuild_is_identity(item: Item) {
 }
 theorem scoped_continuation(item: Item, outer_value: int32) {
     ensures outer_value == outer_value by {
-        match item { Item::Empty => { }, Item::Value(value) => { }, }
+        match item {
+            Item::Empty => { finish(); close(); },
+            Item::Value(value) => { },
+        }
+        close();
+    }
+}
+theorem finish_one_case(x: int32) {
+    ensures x == x by {
+        if x == 0 { finish(); close(); } else { }
+        have x != 0;
         close();
     }
 }

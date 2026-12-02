@@ -792,7 +792,7 @@ through local pointers keep their declared element types.
 
 ### Loop transitions
 
-**Form:** `loop [name] [diverges] { ... }`
+**Form:** `loop [name] [diverges] [ensuring { ... }] { ... }`
 
 **Core.** At a C loop frontier, prove initialization and one arbitrary
 iteration, construct the loop rule, and advance to its abstract exit. One
@@ -828,7 +828,10 @@ the ways the guard can be false. A false first test runs it before any
 iteration, a post-tested loop runs it after the body, and a `break` exits
 through `maintain`. The facts explicitly proved in the block contribute
 to the ordinary exit join. After the loop, a fact is available when every
-exit established it and the enclosing proof can express it. For example,
+exit established it and the enclosing proof can express it. An optional
+`ensuring { ... }` interface checks additional assertions on the ordinary
+exit join. A return from the loop proves its own function claims. A back
+edge owes the loop's preservation and decrease obligations. For example,
 prove a disjunction in `otherwise` to use it after a short-circuit loop
 whose only exits are false guard tests.
 
@@ -1318,14 +1321,16 @@ their kernel propositions from the names in scope.
 
 ### Execution outcomes
 
-**Form:** `outcomes { returned[(value)] => { ... } threw[(error)] => { ... } }`
+**Form:** `outcomes [ensuring { ... }] { returned[(value)] => { ... } threw[(error)] => { ... } }`
 
 **Specialized.** Write it at a C++ call that may throw, when the two outcomes
 need different proofs. The implicit tail splits them for you. A call with both
 checked successors needs this split even when its next statement is a return.
 At a maybe-throwing call, `outcomes` executes the call and starts each arm
 at its checked successor. Inside a `try`/`catch (int name)` the `threw` arm
-follows the caught exceptional edge into the handler.
+follows the caught exceptional edge into the handler. When both arms reach
+the same continuation, they rejoin there and keep their common facts. Each
+joining arm also owes any assertion in the `ensuring` interface.
 
 Outside any `try` the `threw` arm ends at function exit with that throw.
 In a function's outer proof block, tactics after a split with one continuing
@@ -3010,7 +3015,10 @@ also close their claims separately
 
 **Failure, checking, and tools:**
 
-Either unfinished arm fails. Click checks both written branches; expansion
+A direct function-proof arm can use `finish()` before function exit to
+prove the function's own claims and leave the join. In a proposition proof,
+`finish()` makes the arm prove the enclosing proposition in its own block.
+Expansion
 recurses into smart descendants, and profiling reports them.
 
 **Checked examples:** [`proof_if_cases.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_if_cases.md), [`proof_if_arms_rejoin.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_if_arms_rejoin.md), [`proof_if_arms_rejoin_after_c_steps.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_if_arms_rejoin_after_c_steps.md), [`proof_if_ensuring_rejoins.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_if_ensuring_rejoins.md), [`proof_if_ensuring_named_resource.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_if_ensuring_named_resource.md), [`proof_if_ensuring_named_resource_needs_fact.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_if_ensuring_named_resource_needs_fact.md)
