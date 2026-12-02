@@ -2293,10 +2293,13 @@ fn held_algebraic_fingerprint(term: &AlgebraicTerm) -> Option<u64> {
 /// The index key of what a binding holds: an integer term's fingerprint or
 /// a named specification value's. A lookup compares what it finds.
 fn held_fingerprint(binding: &LocalBinding) -> Option<u64> {
-    if let LocalBinding::Object { value, .. } = binding
-        && let Some(root) = value.shared()
-    {
-        return held_kernel_term_fingerprint(root);
+    if let LocalBinding::Object { value, .. } = binding {
+        if let Some(root) = value.shared() {
+            return held_kernel_term_fingerprint(root);
+        }
+        if let Some(fingerprint) = value.held_word_fingerprint() {
+            return Some(fingerprint);
+        }
     }
     held_integer_term(binding)
         .map(held_term_fingerprint)

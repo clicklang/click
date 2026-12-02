@@ -725,7 +725,8 @@ pub struct StoredExecutionValue(std::sync::Arc<StoredValueData>);
 #[derive(Debug)]
 struct StoredValueData {
     word_output: std::sync::OnceLock<Box<ProgramValue>>,
-    value: ExecutionValue,
+    value: StoredProgramPayload,
+    held_word_fingerprint: Option<u64>,
     identity: std::sync::OnceLock<StoredKey>,
 }
 #[derive(Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -742,6 +743,42 @@ enum StoredKey {
 }
 
 impl StoredKey {
+    fn for_payload(payload: &StoredProgramPayload) -> Self {
+        use crate::kernel::primitives::WrittenWordSlot;
+
+        let StoredProgramPayload::Machine {
+            carrier,
+            written: WrittenMachineProducer::Word(slot),
+            ..
+        } = payload
+        else {
+            return Self::for_value(payload.value());
+        };
+        let root = match slot.as_ref() {
+            WrittenWordSlot::SharedLeaf(leaf, _) => {
+                Some(leaf.root().with_machine_observation_type(*carrier))
+            }
+            WrittenWordSlot::Variable(variable, _)
+                if crate::kernel::registered_load_kind_for_variable(variable).is_none() =>
+            {
+                Some(KernelTerm::variable(
+                    KernelType::Program(carrier.program_type()),
+                    *variable,
+                ))
+            }
+            WrittenWordSlot::Read(read, _) => read.producer(*carrier),
+            WrittenWordSlot::Count(application, _) => Some(
+                KernelTerm::application_count(application).with_machine_observation_type(*carrier),
+            ),
+            _ => None,
+        };
+        Self::Machine(match root {
+            Some(root) => SharedMachineIntegerTerm::observe_shared(*carrier, root)
+                .expect("stored machine leaf"),
+            None => SharedMachineIntegerTerm::intern(*carrier, slot.written().clone()),
+        })
+    }
+
     fn for_value(value: &ExecutionValue) -> Self {
         if let Some(root) = value.algebraic() {
             return Self::Native(ProgramStorageKey::Algebraic(
@@ -762,25 +799,46 @@ impl StoredKey {
 }
 
 impl StoredExecutionValue {
+    pub fn shared(&self) -> Option<&KernelTerm> {
+        self.0.value.root()
+    }
+
+    pub fn program_type(&self) -> ProgramType {
+        self.0.value.program_type()
+    }
+
+    pub fn pointer(&self) -> Option<&Pointer> {
+        match &self.0.value {
+            StoredProgramPayload::Value(value) => value.pointer(),
+            StoredProgramPayload::Machine { .. } => None,
+        }
+    }
+
+    pub(in crate::kernel) fn held_word_fingerprint(&self) -> Option<u64> {
+        self.0.held_word_fingerprint
+    }
+
     pub fn native_payload(&self) -> Option<&ProgramValue> {
         if self
-            .shared()
+            .0
+            .value
+            .root()
             .is_some_and(KernelTerm::requires_stored_boolean)
         {
-            return Some(self.0.value.stored_native(&self.0.word_output));
+            return Some(self.0.value.value().stored_native(&self.0.word_output));
         }
-        self.0.value.native_payload()
+        self.0.value.value().native_payload()
     }
 
     pub(crate) fn same_retained_root(&self, other: &Self) -> bool {
         std::sync::Arc::ptr_eq(&self.0, &other.0)
-            || matches!((self.shared(), other.shared()), (Some(a), Some(b)) if a == b)
+            || matches!((self.0.value.root(), other.0.value.root()), (Some(a), Some(b)) if a == b)
     }
     fn identity(&self) -> StoredIdentity<'_> {
         match self
             .0
             .identity
-            .get_or_init(|| StoredKey::for_value(&self.0.value))
+            .get_or_init(|| StoredKey::for_payload(&self.0.value))
         {
             StoredKey::Machine(identity) => StoredIdentity::Machine(identity),
             StoredKey::Native(key) => StoredIdentity::Native(key),
@@ -790,7 +848,12 @@ impl StoredExecutionValue {
     /// Storage equality can identify different machine spellings of one word;
     /// an outcome refresh must retain the earlier, stricter payload contract.
     pub(crate) fn same_native_value(&self, other: &Self) -> bool {
-        self.same_retained_root(other) || self.0.value.same_written_value(&other.0.value)
+        self.same_retained_root(other)
+            || self
+                .0
+                .value
+                .value()
+                .same_written_value(other.0.value.value())
     }
 
     pub fn matches_native(&self, value: &ProgramValue) -> bool {
@@ -798,8 +861,8 @@ impl StoredExecutionValue {
     }
     pub fn into_value(self) -> ExecutionValue {
         match std::sync::Arc::try_unwrap(self.0) {
-            Ok(data) => data.value,
-            Err(data) => data.value.clone(),
+            Ok(data) => data.value.into_value(),
+            Err(data) => data.value.value().clone(),
         }
     }
     pub fn into_native(self) -> ProgramValue {
@@ -809,7 +872,7 @@ impl StoredExecutionValue {
 impl std::ops::Deref for StoredExecutionValue {
     type Target = ExecutionValue;
     fn deref(&self) -> &Self::Target {
-        &self.0.value
+        self.0.value.value()
     }
 }
 impl From<ExecutionValue> for StoredExecutionValue {
@@ -828,9 +891,16 @@ impl From<ExecutionValue> for StoredExecutionValue {
         } else {
             value
         };
+        let held_word_fingerprint = match &value {
+            ExecutionValue::Native(crate::kernel::integer_c_value!(word)) => {
+                Some(crate::kernel::held_term_fingerprint(word))
+            }
+            _ => None,
+        };
         Self(std::sync::Arc::new(StoredValueData {
             word_output: Default::default(),
-            value,
+            value: StoredProgramPayload::local(value),
+            held_word_fingerprint,
             identity: Default::default(),
         }))
     }
@@ -877,6 +947,47 @@ mod storage_contract_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_machine_leaf_keys_leave_written_output_cold() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let inputs = [
+            (
+                MachineIntegerType::Int32,
+                OldMachineTerm::var(Variable(997562)),
+            ),
+            (
+                MachineIntegerType::UInt64,
+                OldMachineTerm::uint64_constant(0x8000_0000_0000_0001),
+            ),
+            (
+                MachineIntegerType::UInt64,
+                KernelTerm::thread_handle(ThreadHandleId(997563))
+                    .retained_machine_leaf()
+                    .unwrap(),
+            ),
+        ];
+        for (format, word) in inputs {
+            let root = KernelTermImport::default()
+                .machine_arithmetic(format, &word)
+                .unwrap();
+            let fingerprint = crate::kernel::held_term_fingerprint(&word);
+            let input = wrap_exact_machine_value(format, word);
+            let mut locals = crate::kernel::LocalEnvironment::new();
+            locals.set("selected_word", input.clone());
+            let first = locals.get("selected_word").expect("stored machine local");
+            let shared = StoredExecutionValue::from(ExecutionValue::Shared(root));
+            assert_eq!(first, &shared);
+            assert_eq!(first.cmp(&shared), std::cmp::Ordering::Equal);
+            assert_eq!(first.program_type(), format.program_type());
+            assert_eq!(first.held_word_fingerprint(), Some(fingerprint));
+            let StoredProgramPayload::Machine { output, .. } = &first.0.value else {
+                panic!("stored machine local");
+            };
+            assert!(output.get().is_none());
+            assert_eq!(first.native_payload(), Some(&input));
+        }
+    }
 
     #[test]
     fn algebraic_storage_preserves_roots_and_native_key_contracts() {
@@ -1539,10 +1650,9 @@ impl WrittenMachineProducer {
 }
 
 impl StoredProgramPayload {
-    fn memory(value: ExecutionValue) -> Self {
-        let stored = Self::new(value);
-        let Self::Value(ExecutionValue::Native(value)) = stored else {
-            return stored;
+    fn local(value: ExecutionValue) -> Self {
+        let ExecutionValue::Native(value) = value else {
+            return Self::Value(value);
         };
         let program_type = value.program_type();
         let (crate::kernel::integer_c_value!(word)) = value else {
@@ -1552,6 +1662,13 @@ impl StoredProgramPayload {
             carrier: MachineIntegerType::from_program_type(program_type).expect("machine carrier"),
             written: WrittenMachineProducer::Word(Box::new(word.into())),
             output: Default::default(),
+        }
+    }
+
+    fn memory(value: ExecutionValue) -> Self {
+        match Self::new(value) {
+            Self::Value(value @ ExecutionValue::Native(_)) => Self::local(value),
+            stored => stored,
         }
     }
 
