@@ -1039,6 +1039,10 @@ Step 22 consumes the selected operand and premise together.
 [PR 4966](https://github.com/clicklang/click/pull/4966),
 [graph query handoff](https://github.com/clicklang/click/pull/4949#issuecomment-7329361113)
 
+A pending thread creation keeps its selected status word through memory deltas
+and substitution. Its zero and nonzero outcomes select the existing success
+and failure states. [Substitution interface](https://github.com/clicklang/click/pull/4981#issuecomment-7331176601)
+
 Step 21 remains open for stored compound values, observation inputs and the
 remaining machine-keyed maps.
 
