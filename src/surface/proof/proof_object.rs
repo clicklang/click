@@ -355,6 +355,10 @@ impl<'a> ExecutionSplitData<'a> {
     }
 
     /// The recorded sibling goal id for one arm, when that arm is feasible.
+    pub(super) fn is_direct_loop_body_branch(&self) -> bool {
+        self.parent_execution.core.frontier.region == ExecutionRegionKind::LoopBody
+    }
+
     pub(super) fn arm_id(&self, take_then: bool) -> Option<BranchId> {
         self.arm_branches[usize::from(!take_then)]
     }

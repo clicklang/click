@@ -469,18 +469,17 @@ values, Click compares the facts in terms of the joined values. A loop with
 that same disjunction on each exit that reaches the continuation
 (`mdtests/loop_body_break_exit.md`).
 
-Both work inside a proof `if` and a proof `match` arm
-(`mdtests/loop_body_break_in_match_arm.md`), which is how a body's `if (...)
-break;` is written: those arms are never joined, so each path reaches the loop
-rule on its own. A `branch` is the joining form and has nothing to join when
-one arm leaves the loop, so it refuses and names the proof-level form
-(`mdtests/loop_body_break_in_branch_arm_rejected.md`).
+A `branch` arm that reaches a `break` or `continue` leaves the
+branch's join and goes straight to the loop rule. An arm that falls through
+still runs the shared continuation and owes any `branch ensuring` assertions.
+The same control transfers work inside proof `if` and `match` arms.
+See `mdtests/loop_body_break_in_branch_arm_leaves_join.md` and
+`mdtests/loop_body_break_in_match_arm.md`.
 
 A `return` is terminal for the whole function. It owes neither the loop's
 invariant and ranking bundle nor a join with the loop's ordinary successor.
-Write a returning C branch as a proof-level `if`: the returning arm stops at
-function exit, while every continuing arm independently reaches the back edge
-and closes the bundle
+The returning arm proves the function's contract. The other arms can
+continue to the loop back edge
 (`mdtests/a_return_inside_an_explicitly_preserved_loop_body_is_a_function_exit.md`).
 Omitted preservation uses the same per-path rule
 (`mdtests/a_summarized_loop_body_return_is_certified_with_its_value.md`). The returning path is a

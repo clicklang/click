@@ -3684,30 +3684,29 @@ impl<'a> Proof<'a> {
         let execution = self
             .execution()
             .ok_or_else(|| self.step_error("finishing branch lost its frontier"))?;
-        if execution.core.frontier.loop_control != LoopControlExit::BodyEnd
-            || self.is_at_function_exit()
-        {
-            return Ok(self.clone());
-        }
-        if self.is_at_region_boundary() {
+        let transferred = execution.core.frontier.loop_control != LoopControlExit::BodyEnd
+            || self.is_at_function_exit();
+        if !transferred && self.is_at_region_boundary() {
             return self.continue_arm_into_parent_frontier(record);
         }
         let mut execution = execution.clone();
         let frontier = &mut execution.core.frontier;
-        let mut continuations = owner.continuations.clone();
-        if let Some(remaining) = record.continuation_remaining.clone() {
-            continuations.push(ProofExecutionContinuation {
-                remaining: Some(remaining),
-                next_statement_index: record.continuation_index,
-                loop_control: None,
-                exceptional: None,
-            });
-        }
-        for frame in frontier.continuations.iter() {
-            continuations.push(frame.clone());
-        }
         frontier.region = owner.region;
-        frontier.continuations = continuations;
+        if !transferred {
+            let mut continuations = owner.continuations.clone();
+            if let Some(remaining) = record.continuation_remaining.clone() {
+                continuations.push(ProofExecutionContinuation {
+                    remaining: Some(remaining),
+                    next_statement_index: record.continuation_index,
+                    loop_control: None,
+                    exceptional: None,
+                });
+            }
+            for frame in frontier.continuations.iter() {
+                continuations.push(frame.clone());
+            }
+            frontier.continuations = continuations;
+        }
         let state = self
             .state
             .publish_checked_frontier_transition(
@@ -3770,11 +3769,8 @@ impl<'a> Proof<'a> {
 
     /// How one arm of this split left a loop body, if it did.
     ///
-    /// A `branch` joins its arms at the `if`'s continuation. An arm that
-    /// left the loop through `break`, or reached the back edge through
-    /// `continue`, never arrives there, so there is nothing to join and the
-    /// caller refuses instead of merging two paths that go to different
-    /// places.
+    /// A `break` or `continue` reaches the loop rule directly. The branch
+    /// driver uses this control state to separate such arms from the join.
     pub(in crate::surface::proof) fn arm_loop_control(
         &self,
         record: &ExecutionSplit<'a>,
