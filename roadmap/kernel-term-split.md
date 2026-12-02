@@ -1179,6 +1179,10 @@ Integer observations of addresses share a key by numeric address and keep the
 selected object declaration. A sibling memory store can advance without changing
 the address or written read point recovered from another branch.
 
+Stored binary operations with written leaves keep their operator, format and
+two typed operands. Unsized argument slots use the same producer and can
+compare or hash it before any caller requests a written machine word.
+
 Step 21 remains open for the remaining compound word slots, observation inputs
 and machine-keyed maps.
 

@@ -58,6 +58,9 @@ impl StoredMachineTerm {
         MachineIntegerType::from_program_type(self.0.program_type()).expect("machine descriptor")
     }
     pub(crate) fn as_const(&self) -> Option<u32> {
+        if let Some(operation) = self.0.written_leaf_binary() {
+            return operation.word32_constant();
+        }
         match self.0.written_machine_leaf() {
             Some(WrittenMachineLeaf::Literal(
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32,
@@ -130,6 +133,11 @@ impl PartialOrd for StoredMachineTerm {
 }
 impl Ord for StoredMachineTerm {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        if let (Some(left), Some(right)) =
+            (self.0.written_leaf_binary(), other.0.written_leaf_binary())
+        {
+            return left.cmp(right);
+        }
         use WrittenMachineLeaf::{Literal, Variable};
         match (
             self.0.written_machine_leaf(),
