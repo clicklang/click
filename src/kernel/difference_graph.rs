@@ -42,7 +42,8 @@ use operand_views::{
 
 /// Keep the operand spelling used to admit difference facts. The narrow and
 /// word-order readers use retained operands. Wide comparisons and unsigned
-/// word equalities register their written operands, including pointer tags.
+/// word equalities with reads or pointer tags register their written operands.
+/// Plain word equalities share the retained path for both signednesses.
 fn stored_graph_comparison(
     field: &crate::kernel::StoredConditionTerm,
     value: bool,
@@ -51,12 +52,16 @@ fn stored_graph_comparison(
         ComparisonOperand, comparison_field_view, machine_comparison_view, native_comparison_view,
     };
     let producer = field.producer_view();
-    let Some((format, relation, _)) = producer.comparison() else {
+    let Some((format, relation, operands)) = producer.comparison() else {
         return native_comparison_view(producer, value);
     };
     if format.format().bits() < 32
         || format == MachineIntegerType::Int32
-        || (format == MachineIntegerType::UInt32 && relation != CompareRelation::Equal)
+        || (format == MachineIntegerType::UInt32
+            && (relation != CompareRelation::Equal
+                || operands.iter().all(|operand| {
+                    matches!(operand, V::Shared(root) if root.plain_word_depth().is_some())
+                })))
     {
         return comparison_field_view(producer, value);
     }

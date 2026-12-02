@@ -504,6 +504,29 @@ impl KernelTerm {
         if self.ty() == &KernelType::Program(format.program_type()) {
             return self.clone();
         }
+        // The two signednesses of a plain word have identical syntax. Keep both
+        // directions so a numeric index can recover the original producer when
+        // it reads an unsigned operand as a signed word (or vice versa).
+        if self.plain_word_depth().is_some()
+            && let KernelType::Program(program) = self.ty()
+            && let Some(source) = MachineIntegerType::from_program_type(*program)
+            && source.format().width() == format.format().width()
+        {
+            return MACHINE_OBSERVATION_READINGS.with(|cache| {
+                let mut cache = cache.borrow_mut();
+                let key = (self.id(), format);
+                if let Some(value) = cache.get(&key) {
+                    return value.clone();
+                }
+                let value = Self::intern(
+                    KernelType::Program(format.program_type()),
+                    self.node().clone(),
+                );
+                cache.insert((value.id(), source), self.clone());
+                cache.insert(key, value.clone());
+                value
+            });
+        }
         if !matches!(
             self.node(),
             KernelTermNode::MachineIf { .. } | KernelTermNode::Match(_)
@@ -518,7 +541,7 @@ impl KernelTerm {
         // selected word at every conditional arm, exactly as native import
         // does. Memoize DAG nodes so repeated signed/unsigned key readings do
         // not expand shared branches or revisit an already read suffix.
-        CONDITIONAL_READINGS.with(|cache| {
+        MACHINE_OBSERVATION_READINGS.with(|cache| {
             let mut cache = cache.borrow_mut();
             let mut pending = vec![(self, false)];
             while let Some((term, finish)) = pending.pop() {
@@ -1733,7 +1756,7 @@ mod tests {
 }
 
 thread_local! {
-    static CONDITIONAL_READINGS: std::cell::RefCell<std::collections::HashMap<(u64, MachineIntegerType), KernelTerm>> = Default::default();
+    static MACHINE_OBSERVATION_READINGS: std::cell::RefCell<std::collections::HashMap<(u64, MachineIntegerType), KernelTerm>> = Default::default();
     static CHECKED_CASTS: std::cell::RefCell<std::collections::HashMap<(u64, MachineIntegerType, MachineIntegerType, bool), KernelTerm>> = Default::default();
 }
 
@@ -1742,7 +1765,7 @@ impl KernelTerm {
     /// fragment. Children stay shared; literal folding matches the old checker.
     pub(crate) fn clear_cast_checks() {
         CHECKED_CASTS.with(|cache| cache.borrow_mut().clear());
-        CONDITIONAL_READINGS.with(|cache| cache.borrow_mut().clear());
+        MACHINE_OBSERVATION_READINGS.with(|cache| cache.borrow_mut().clear());
     }
 
     /// C integer promotion of an 8- or 16-bit read folds a typed literal
