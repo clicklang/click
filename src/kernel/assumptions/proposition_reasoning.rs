@@ -5153,6 +5153,51 @@ mod guided_condition_instantiation_tests {
     }
 
     #[test]
+    fn guided_candidates_keep_the_read_point_selected_by_each_target() {
+        for exact_first in [false, true] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let point = crate::kernel::ExecutionState::new()
+                .begin_function_entry_memory()
+                .program_point();
+            let address = Address::symbolic(Variable(998_103));
+            let target = |exact| {
+                let point = if exact {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone().for_indexed_cell_read()
+                };
+                let index = OldMachineTerm::read_named(point, address.clone(), LoadKind::Int32);
+                StoredConditionTerm::int32_equal(array_read(index, LoadKind::Int32), 0u32.into())
+            };
+            let body = body();
+            let first = target(exact_first);
+            let second = target(!exact_first);
+            let select = |target: &StoredConditionTerm| {
+                let mut candidates = PureFactContext::guided_forall_condition_candidates(
+                    Variable(998_100),
+                    &body,
+                    target.producer_view(),
+                );
+                assert_eq!(candidates.len(), 1);
+                candidates.pop_first().unwrap()
+            };
+            let first_candidate = select(&first);
+            let second_candidate = select(&second);
+            assert_eq!(first_candidate, second_candidate);
+            for (candidate, exact) in [
+                (second_candidate, !exact_first),
+                (first_candidate, exact_first),
+            ] {
+                let (point, selected, kind) =
+                    candidate.operand_view().written_read_point().unwrap();
+                assert_eq!(point.is_exact_read(), exact);
+                assert_eq!(selected, address);
+                assert_eq!(kind, LoadKind::Int32);
+            }
+        }
+    }
+
+    #[test]
     fn guided_overflow_instantiation_reads_the_written_operands() {
         let _session = crate::kernel::VerificationSession::enter();
         let var = Variable(998_102);
