@@ -200,8 +200,10 @@ machine comparison. Borrow a variable from a native word slot with
 `MachineOperandView::variable()`. Trace and source printers use
 `written_leaf()` for literal bits and names.
 
-Use `StoredProgramValue::producer_root()` on a captured value to retrieve
-its producer or introduce its written leaf directly from the descriptor.
+[PR 4979](https://github.com/clicklang/click/pull/4979) merged at
+`fb7f984d07`. All ten commits reached master. Use
+`StoredProgramValue::producer_root()` on a captured value to retrieve its
+producer or introduce its written leaf directly from the descriptor.
 `MachineOperandView::written_literal()` reads the literal at its written
 format. Its `constant_at(carrier)` method checks whether that spelling
 admits the requested numeric observation.
