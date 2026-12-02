@@ -1199,6 +1199,8 @@ impl Interner {
 }
 
 impl KernelTerm {
+    /// A captured mixed-sort call lends its name and indexed descriptors via
+    /// the original producer, even before its first whole-word output.
     pub(in crate::kernel) fn captured_machine_application(&self) -> Option<&SharedPureApplication> {
         match self.0.machine_leaf.0.get()? {
             MachineLeaf::Application(application) => Some(application),
