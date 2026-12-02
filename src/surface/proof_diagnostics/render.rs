@@ -17,13 +17,10 @@ use crate::kernel::{
 };
 use crate::kernel::{
     BitvectorComparisonOp, BooleanOperandView, MachineCastSpelling, MachineOperandView,
-    StoredConditionTerm,
+    StoredConditionTerm, WrittenMachineLeaf,
 };
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{OffsetTree as _, OffsetView};
-use crate::kernel::{
-    bits32_constant, constant_i64, constant_u32, constant_u64, int64_constant, uint64_constant,
-};
 use crate::surface::ParameterBinding;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
@@ -156,7 +153,7 @@ impl MemoryStateLabels {
     }
     pub(crate) fn source_value_type(&mut self, value: &crate::kernel::ProgramValue) {
         if let crate::kernel::arithmetic_c_value!(term) = value
-            && let OldMachineTerm::Variable(variable) = widened_word(term)
+            && let Some(variable) = widened_word(term).written_variable()
         {
             self.source_type(*variable, value.program_type());
         }
@@ -1489,7 +1486,7 @@ pub(crate) fn render_resource_fact_labeled(
             renderer.push("owns ");
             renderer.resource(resource);
             renderer.push(" x ");
-            renderer.bitvector(quantity.old_form());
+            renderer.bitvector_operand(quantity.operand_view());
         }
         ResourceFact::View(resource) => {
             renderer.push("views ");
@@ -2247,9 +2244,10 @@ impl Renderer<'_> {
         self.depth += 1;
         match argument {
             PureFunctionArgument::Value(value) => self.cvalue(value),
-            // Explicit output boundary of the native diagnostic renderer.
             PureFunctionArgument::SharedMachine(value) => {
-                self.cvalue(&value.ty().value_from_term(value.structural_value().clone()));
+                self.fmt(format_args!("{}(", value.ty().name()));
+                self.bitvector_operand(value.operand_view());
+                self.push(")");
             }
             PureFunctionArgument::Integer(value) => self.integer_shared(value),
             PureFunctionArgument::Algebraic(value) => self.algebraic(value),
@@ -2487,7 +2485,7 @@ impl Renderer<'_> {
                 {
                     self.bitvector_operand(MachineOperandView::Shared(root));
                 } else {
-                    self.bitvector(value.value());
+                    self.observed_word(value);
                 }
                 self.push(")");
             }
@@ -2558,9 +2556,9 @@ impl Renderer<'_> {
                 match index {
                     IntegerRangeFoldIndex::Int32 { start, end }
                     | IntegerRangeFoldIndex::UInt64 { start, end } => {
-                        self.bitvector(start.value());
+                        self.observed_word(start.machine_operand());
                         self.push("..");
-                        self.bitvector(end.value());
+                        self.observed_word(end.machine_operand());
                     }
                     IntegerRangeFoldIndex::Integer { start, end } => {
                         self.integer_shared(start);
@@ -2615,8 +2613,16 @@ impl Renderer<'_> {
         }
     }
 
+    fn observed_word(&mut self, value: &crate::kernel::SharedMachineIntegerTerm) {
+        let operand = value
+            .retained_written_operand()
+            .map(MachineOperandView::from)
+            .unwrap_or_else(|| value.operand_view());
+        self.bitvector_operand(operand);
+    }
+
     fn bitvector(&mut self, v: &OldMachineTerm) {
-        self.bitvector_operand(MachineOperandView::Old(v));
+        self.bitvector_operand(v.into());
     }
 
     fn bitvector_operand(&mut self, operand: MachineOperandView<'_>) {
@@ -2626,6 +2632,11 @@ impl Renderer<'_> {
         }
         self.depth += 1;
         let operand = Self::written_machine_view(operand);
+        if let Some(leaf) = operand.written_leaf() {
+            self.machine_leaf(leaf);
+            self.depth -= 1;
+            return;
+        }
         if let Some((accumulator, item, [start, end, initial, body])) = operand.fold() {
             self.push("fold(");
             self.bitvector_operand(start);
@@ -2699,61 +2710,7 @@ impl Renderer<'_> {
             self.depth -= 1;
             return;
         }
-        // A registered load variable is a name for one load, and the load it
-        // names is the part a reader compares. Printing the bare id made two
-        // reads of one address at two states look like two unrelated
-        // numbers, and printing only the address made them look identical;
-        // neither says which memory each side reads, which is the whole
-        // question wherever a load fact fails to carry across a step.
-        if let OldMachineTerm::Variable(variable) = v
-            && crate::kernel::is_load_variable(variable)
-            && let Some((retained_state, pointer)) =
-                crate::kernel::registered_load_for_variable(variable)
-        {
-            let name = self.variable_name(*variable, "load");
-            if self.trace_facts {
-                let kind = crate::kernel::registered_load_kind_for_variable(variable)
-                    .map(trace_load_kind)
-                    .unwrap_or_else(|| "unrecorded type".into());
-                self.fmt(format_args!("{name}=read<{kind}>("));
-            } else {
-                self.fmt(format_args!("{name}=load("));
-            }
-            self.memory(retained_state.memory());
-            self.push(", pointer=");
-            self.pointer(&pointer);
-            self.push(")");
-            self.depth -= 1;
-            return;
-        }
         match v {
-            bits32_constant!(v) => self.fmt(format_args!("{v}", v = constant_u32(*v))),
-            int64_constant!(v) => self.fmt(format_args!("{v}i64", v = constant_i64(*v))),
-            crate::kernel::native_constant!(format, bits) => {
-                let constant =
-                    crate::kernel::MachineIntegerConstant::from_term_bits(format.format(), *bits);
-                let format = constant.format();
-                let sign = if format.is_signed() { 'i' } else { 'u' };
-                match constant.to_i128() {
-                    Some(value) => self.fmt(format_args!("{value}{sign}{}", format.bits())),
-                    None => self.fmt(format_args!("{}{sign}{}", constant.bits(), format.bits())),
-                }
-            }
-            uint64_constant!(v) => self.fmt(format_args!("{v}u64", v = constant_u64(*v))),
-            // A model-field variable is a name for one field of one instance,
-            // and the field is the part a reader compares. The id is kept
-            // beside it here, as a load variable's is, because this renderer
-            // prints the kernel's own goal and premises.
-            OldMachineTerm::Variable(v)
-                if let Some(spelling) = crate::kernel::model_fields::model_field_surface(*v) =>
-            {
-                let name = self.variable_name(*v, "value");
-                self.fmt(format_args!("{name}={spelling}"))
-            }
-            OldMachineTerm::Variable(v) => {
-                let name = self.variable_name(*v, "value");
-                self.push(&name);
-            }
             binary_term!(Int32, Add, a, b) => self.binary_bv("+", a, b),
             binary_term!(Int32, Subtract, a, b) => self.binary_bv("-", a, b),
             binary_term!(Int32, Multiply, a, b) => self.binary_bv("*", a, b),
@@ -2811,6 +2768,62 @@ impl Renderer<'_> {
         }
         self.depth -= 1;
     }
+    fn machine_leaf(&mut self, leaf: WrittenMachineLeaf) {
+        match leaf {
+            WrittenMachineLeaf::Literal(
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                bits,
+            ) => {
+                self.fmt(format_args!("{bits}"));
+            }
+            WrittenMachineLeaf::Literal(format, bits) => {
+                let value =
+                    crate::kernel::MachineIntegerConstant::from_term_bits(format.format(), bits);
+                let width = format.format().bits();
+                if format.format().is_signed() {
+                    self.fmt(format_args!(
+                        "{}i{width}",
+                        value.to_i128().expect("signed literal")
+                    ));
+                } else {
+                    self.fmt(format_args!("{bits}u{width}"));
+                }
+            }
+            WrittenMachineLeaf::ThreadHandle(id) => {
+                self.fmt(format_args!("thread-handle({})", id.0))
+            }
+            WrittenMachineLeaf::Variable(variable) => {
+                if crate::kernel::is_load_variable(&variable)
+                    && let Some((point, address)) =
+                        crate::kernel::registered_load_for_variable(&variable)
+                {
+                    let name = self.variable_name(variable, "load");
+                    if self.trace_facts {
+                        let kind = crate::kernel::registered_load_kind_for_variable(&variable)
+                            .map(trace_load_kind)
+                            .unwrap_or_else(|| "unrecorded type".into());
+                        self.fmt(format_args!("{name}=read<{kind}>("));
+                    } else {
+                        self.fmt(format_args!("{name}=load("));
+                    }
+                    self.memory(point.memory());
+                    self.push(", pointer=");
+                    self.pointer(&address);
+                    self.push(")");
+                } else {
+                    let name = self.variable_name(variable, "value");
+                    self.push(&name);
+                    if let Some(spelling) =
+                        crate::kernel::model_fields::model_field_surface(variable)
+                    {
+                        self.push("=");
+                        self.push(&spelling);
+                    }
+                }
+            }
+        }
+    }
+
     fn binary_bv(&mut self, op: &str, left: &OldMachineTerm, right: &OldMachineTerm) {
         self.push("(");
         self.bitvector(left);
@@ -2840,7 +2853,7 @@ impl Renderer<'_> {
             }
             OffsetView::Int32Scaled { index, byte_width } => {
                 self.push("int32(");
-                self.bitvector(index.structural_value());
+                self.bitvector_operand(index.operand_view());
                 self.fmt(format_args!(")*{byte_width} bytes"));
             }
             OffsetView::Int64Scaled {
@@ -2849,7 +2862,7 @@ impl Renderer<'_> {
                 unsigned,
             } => {
                 self.push(if unsigned { "uint64(" } else { "int64(" });
-                self.bitvector(index.structural_value());
+                self.bitvector_operand(index.operand_view());
                 self.fmt(format_args!(")*{byte_width} bytes"));
             }
         }
@@ -3321,6 +3334,59 @@ mod tests {
 
     fn render_proposition(proposition: &Proposition) -> String {
         render_proposition_labeled(proposition, &mut MemoryStateLabels::ambient())
+    }
+
+    #[test]
+    fn typed_trace_keeps_written_leaf_bits_names_and_handle_identity() {
+        use crate::kernel::{
+            KernelTerm, KernelTermExport, KernelTermImport, KernelType, SharedMachineIntegerTerm,
+            ThreadHandleId,
+        };
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut labels = MemoryStateLabels::default();
+        let variable = Variable(989_357);
+        labels.source_name(variable, "input".into());
+        let mut renderer = Renderer {
+            output: String::new(),
+            nodes: 0,
+            depth: 0,
+            truncated: false,
+            labels: &mut labels,
+            bound_names: vec![],
+            trace_facts: true,
+        };
+        let ty = MachineIntegerType::UInt128;
+        let wide = KernelTermImport::default().machine(
+            ty,
+            &OldMachineTerm::Constant {
+                format: ty,
+                bits: u128::MAX,
+            },
+        );
+        let var = KernelTerm::variable(KernelType::Program(ty.program_type()), variable);
+        let before = KernelTermExport::machine_export_count();
+        for (carrier, root, expected) in [
+            (ty, wide, format!("uint128({}u128)", u128::MAX)),
+            (ty, var, "uint128(input)".into()),
+            (
+                MachineIntegerType::UInt64,
+                KernelTerm::thread_handle(ThreadHandleId(37)),
+                "uint64(thread-handle(37))".into(),
+            ),
+            (
+                MachineIntegerType::UInt64,
+                KernelTerm::thread_handle(ThreadHandleId(39)),
+                "uint64(thread-handle(39))".into(),
+            ),
+        ] {
+            let word = SharedMachineIntegerTerm::from_shared(carrier, root).unwrap();
+            renderer.pure_argument(&PureFunctionArgument::SharedMachine(word.clone()));
+            assert_eq!(renderer.output, expected);
+            assert!(!word.has_boxed_operand());
+            renderer.output.clear();
+        }
+        assert_eq!(before, KernelTermExport::machine_export_count());
     }
 
     #[test]

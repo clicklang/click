@@ -197,7 +197,7 @@ fn expect(
     expected: CarrierWidth,
     term: &OldMachineTerm,
 ) -> Result<(), WidthMismatch> {
-    if let OldMachineTerm::Variable(variable) = term {
+    if let Some(variable) = term.written_variable() {
         return note_variable(*variable, expected);
     }
     match term_width(term)? {

@@ -779,9 +779,8 @@ fn condition_for_operand_views_in(
             .or_else(|| operand.variable().copied().map(OldMachineTerm::Variable))
             .or_else(|| root.machine_read_leaf().cloned())
             .or_else(|| {
-                // A signedness cast of one variable is still a fixed-size
-                // atom. Keep the native guard spelling used by cited bounds;
-                // never export a shared arithmetic operand here.
+                // C promotions of narrow variables and signedness casts of
+                // words must file the same bound during source replay.
                 let crate::kernel::KernelTermNode::MachineCast {
                     encoding: crate::kernel::MachineCastSpelling::Generic,
                     source,
@@ -791,16 +790,28 @@ fn condition_for_operand_views_in(
                 else {
                     return None;
                 };
-                if !crate::kernel::is_sign_cast32(*source, *destination) {
+                let sign_cast = crate::kernel::is_sign_cast32(*source, *destination);
+                if !sign_cast && !crate::kernel::is_narrow_widening32(*source, *destination) {
                     return None;
                 }
-                let crate::kernel::KernelTermNode::Variable(variable) = operand.node() else {
-                    return None;
+                let word = match operand.node() {
+                    crate::kernel::KernelTermNode::Variable(variable) => {
+                        OldMachineTerm::Variable(*variable)
+                    }
+                    crate::kernel::KernelTermNode::MachineCast {
+                        encoding: crate::kernel::MachineCastSpelling::UInt32From64,
+                        operand,
+                        ..
+                    } if sign_cast => OldMachineTerm::legacy_cast(
+                        crate::kernel::MachineCastSpelling::UInt32From64,
+                        Box::new(OldMachineTerm::Variable(*V::Shared(operand).variable()?)),
+                    ),
+                    _ => return None,
                 };
-                Some(OldMachineTerm::sign_cast32(
+                Some(OldMachineTerm::machine_integer_cast(
                     *source,
                     *destination,
-                    OldMachineTerm::Variable(*variable),
+                    word,
                 ))
             })
             .or_else(|| conditional_atom(root)),
@@ -1887,6 +1898,37 @@ mod borrowed_comparison_tests {
     }
 
     use crate::kernel::{CompareRelation as R, MachineOperandView, Variable};
+
+    #[test]
+    fn promoted_variable_bounds_replay_at_the_written_machine_format() {
+        use MachineIntegerType as M;
+        use MachineOperandView as V;
+        let word = OldMachineTerm::Variable(Variable(982414));
+        for source in [M::Int8, M::UInt8, M::Int16, M::UInt16] {
+            let variable = KernelTerm::from_written_machine_leaf(source, &word).unwrap();
+            for destination in [M::Int32, M::UInt32] {
+                let promoted = variable.checking_machine_cast(source, destination);
+                let native =
+                    OldMachineTerm::machine_integer_cast(source, destination, word.clone());
+                let bound = range::constant_word(destination, &4.into()).unwrap();
+                for in_conditional in [false, true] {
+                    let compare = |variable| {
+                        stored_logical_comparison(
+                            destination,
+                            R::LessThan,
+                            [variable, V::Old(&bound)],
+                            in_conditional,
+                        )
+                    };
+                    assert_eq!(
+                        compare(V::Shared(&promoted)),
+                        compare(V::Old(&native)),
+                        "{source:?} to {destination:?}, conditional={in_conditional}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn literal_native_orders_are_builtin_truths_without_ambient_facts() {

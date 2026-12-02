@@ -3690,15 +3690,15 @@ impl ProgramType {
 /// binder's or a call result's value, not an expression over one.
 pub(crate) fn single_variable_of_program_value(value: &ProgramValue) -> Option<Variable> {
     match value.numeric_value() {
-        ProgramValue::Bool(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int8(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int16(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int32(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt8(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt16(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt32(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int64(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt64(OldMachineTerm::Variable(variable)) => Some(*variable),
+        ProgramValue::Bool(word)
+        | ProgramValue::Int8(word)
+        | ProgramValue::Int16(word)
+        | ProgramValue::Int32(word)
+        | ProgramValue::UInt8(word)
+        | ProgramValue::UInt16(word)
+        | ProgramValue::UInt32(word)
+        | ProgramValue::Int64(word)
+        | ProgramValue::UInt64(word) => word.written_variable().copied(),
         _ => None,
     }
 }

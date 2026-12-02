@@ -166,7 +166,8 @@ legacy `ProgramValue` still requires its declared output. Move the consuming
 boundary to the retained result before removing the corresponding exporter.
 The shared-result test covers both families and checks zero machine exports.
 
-Step 11c introduces integer program-expression leaves directly into
+Step 11c merged in [PR 4957](https://github.com/clicklang/click/pull/4957)
+at `2ccb43da16`. It introduces integer program-expression leaves directly into
 execution's typed result path. The producer keeps the written literal
 format separately from its carrier, including all 128 payload bits.
 A registered load variable follows the selected read at execution
@@ -184,6 +185,19 @@ distinct source lines in 114 files. The source AST's numeric
 `ProgramValue` fields, literal-pattern macros, substitution, and
 proof readers still consume their native forms. The number of compiler
 messages includes repeated macro expansions.
+
+The same probe compiled the library test configuration with both arms
+deleted. Its 5,278 diagnostics span 4,686 source lines in 552 files.
+The remaining callers include test fixtures that build native words directly.
+
+For a written spec value, use
+`KernelTerm::from_written_machine_leaf(carrier, &word)` to keep the
+literal spelling and variable declaration. It leaves registered variables
+as variables. Evaluating a program expression still selects its recorded
+load. Borrow a variable from a native word slot with
+`word.written_variable()` or directly from a typed operand with
+`MachineOperandView::variable()`. Trace and source printers use
+`written_leaf()` for literal bits and names.
 
 The step 4a deletion probe at `cb12c0a370` removed only the enum arm and ran
 `cargo check --all-targets --features fast-gate`. The compiler reported the

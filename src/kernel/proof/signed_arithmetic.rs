@@ -189,7 +189,7 @@ fn signed_arithmetic_atom_key(root: &OldMachineTerm) -> Option<SignedArithmeticA
                 push_token!(SignedArithmeticAtomToken::Read(read));
             }
             cast_term!(UInt32From64, value) => {
-                if let OldMachineTerm::Variable(variable) = value.as_ref() {
+                if let Some(variable) = value.as_ref().written_variable() {
                     push_token!(SignedArithmeticAtomToken::Narrow64Variable(*variable));
                     continue;
                 }
