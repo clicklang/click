@@ -1040,9 +1040,13 @@ impl SharedMachineIntegerTerm {
             return shared;
         }
         let identity = Self::intern_native_identity(ty, &value);
+        Self::with_exact_word(identity, value)
+    }
+
+    fn with_exact_word(identity: Self, value: OldMachineTerm) -> Self {
         Self(Arc::new(SharedMachineIntegerNode {
             id: identity.id(),
-            ty,
+            ty: identity.ty(),
             operand: MachineIntegerOperand::ExactWritten {
                 value: Box::new(value.into()),
                 _identity: identity,
@@ -1084,6 +1088,10 @@ impl SharedMachineIntegerTerm {
                 let identity = Self::intern_numeric(ty, read.clone());
                 let producer = WrittenMachineRead::from_word(read).expect("matched read");
                 Self::with_written_observation(identity, WrittenObservation::Read(producer))
+            }
+            call @ OldMachineTerm::PureFunctionApplication { .. } => {
+                let identity = Self::intern_numeric(ty, call.clone());
+                Self::with_exact_word(identity, call)
             }
             word => Self::intern_numeric(ty, word),
         }
@@ -4451,6 +4459,49 @@ mod tests {
 #[cfg(test)]
 mod explicit_input_after_lookup_tests {
     use super::*;
+
+    #[test]
+    fn equal_compound_observations_raise_their_own_read_point() {
+        let ty = MachineIntegerType::Int32;
+        for exact_first in [false, true] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let point = ExecutionState::new()
+                .begin_function_entry_memory()
+                .program_point();
+            let points = [exact_first, !exact_first].map(|exact| {
+                if exact {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone().for_indexed_cell_read()
+                }
+            });
+            let address = Address::symbolic(Variable(993280));
+            let observations = points.each_ref().map(|point| {
+                SharedMachineIntegerTerm::intern(
+                    ty,
+                    OldMachineTerm::PureFunctionApplication {
+                        name: "read_argument_observation".into(),
+                        arguments: vec![OldMachineTerm::read_named(
+                            point.clone(),
+                            address.clone(),
+                            LoadKind::Int32,
+                        )],
+                    },
+                )
+            });
+            assert_eq!(observations[0], observations[1]);
+            for (observation, point) in observations.iter().zip(&points).rev() {
+                let OldMachineTerm::PureFunctionApplication { arguments, .. } = observation.value()
+                else {
+                    panic!("written call");
+                };
+                let (retained, _, _) = MachineOperandView::Old(&arguments[0])
+                    .written_read_point()
+                    .expect("selected argument read");
+                assert!(retained.written_read_key() == point.written_read_key());
+            }
+        }
+    }
 
     #[test]
     fn default_observation_output_borrows_the_existing_structural_value() {
