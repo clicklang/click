@@ -914,6 +914,11 @@ pub(super) fn constant_reading(node: &KernelTermNode) -> Option<KernelMachineLit
                 .or_else(|| value.unsigned64().map(KernelMachineLiteral::UInt64))
                 .or_else(|| value.signed64().map(KernelMachineLiteral::Int64))
         }
+        KernelTermNode::MachineObservationInput { observation, .. }
+            if observation.captured_machine_application().is_some() =>
+        {
+            None
+        }
         KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_) => {
             // Read the selected native leaf once, on introduction. Shared
             // parents reuse this metadata, including a literal-conditioned
@@ -1263,10 +1268,7 @@ impl KernelTermImport {
         // Their compatibility reading must use those handles, even if a later
         // producer reuses this root with an already-shared argument. Opaque
         // descriptors and shared numeric inputs can borrow the original call.
-        crate::instrumentation::record_deterministic_work(application.arity());
-        if (0..application.arity())
-            .all(|index| application.written_machine_argument(index).is_none())
-        {
+        if !application.has_written_machine_arguments() {
             root.0.machine_leaf.retain_application(application);
         }
         root

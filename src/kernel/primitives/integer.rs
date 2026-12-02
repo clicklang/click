@@ -531,6 +531,14 @@ impl SharedPureApplication {
         Some(producer)
     }
 
+    pub(super) fn has_written_machine_arguments(&self) -> bool {
+        let ApplicationArguments::Slots { slots, .. } = &self.0.arguments else {
+            return false;
+        };
+        crate::instrumentation::record_deterministic_work(slots.len());
+        (0..slots.len()).any(|index| self.written_machine_argument(index).is_some())
+    }
+
     pub(crate) fn argument(&self, index: usize) -> &PureFunctionArgument {
         match &self.0.arguments {
             ApplicationArguments::Slots { slots, .. } => slots[index].written(),
@@ -1466,6 +1474,13 @@ impl SharedMachineIntegerTerm {
             .lock()
             .expect("machine Integer interner lock poisoned")
             .intern(key, fingerprint, operand)
+    }
+
+    pub(super) fn captured_machine_application(&self) -> Option<&SharedPureApplication> {
+        match &self.0.operand {
+            MachineIntegerOperand::Application { producer, .. } => Some(producer),
+            _ => None,
+        }
     }
 
     /// A stored Integer or a raising consumer needs the producer's declared
@@ -3362,6 +3377,13 @@ mod tests {
         };
         assert_eq!(name, call.name());
         assert_eq!(arguments.as_slice(), call.arguments());
+
+        let observation =
+            SharedMachineIntegerTerm::intern(MachineIntegerType::UInt64, written.clone());
+        let observed_call = observation.captured_machine_application().unwrap();
+        assert_eq!(observed_call.name(), call.name());
+        assert_eq!(observed_call.argument(1), argument);
+        assert!(observed_call.0.native_output.get().is_none());
     }
 
     #[test]
