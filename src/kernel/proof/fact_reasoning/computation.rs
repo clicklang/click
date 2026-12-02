@@ -3,6 +3,7 @@
 //! The `computes_leaf` entry point uses only the goal, including exact
 //! stored scalar and union cell values. Legacy normalization shares arithmetic
 //! below but supplies its own atom key.
+use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
 use crate::kernel::machine_integer::bounds::positive_literal_remainder_divisor;
 use crate::kernel::machine_integer::comparison::written_integer_comparison;
 use crate::kernel::*;
@@ -619,7 +620,7 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
         }
         // Raw goal atoms retain their exact typed state identities.
         // In particular, this key must never canonicalize a memory read.
-        return machine_affine_equality(format, relation, [left, right], Clone::clone);
+        return machine_affine_equality(format, relation, [left, right], ScalarStorageKey::native);
     }
     match condition.try_old_form()? {
         OldConditionTerm::AddressEqual(left, right) if left == right => Some(true),
@@ -1264,7 +1265,7 @@ pub(super) fn machine_affine_equality(
     format: MachineIntegerType,
     relation: CompareRelation,
     [left, right]: [&OldMachineTerm; 2],
-    atom_key: fn(&OldMachineTerm) -> OldMachineTerm,
+    atom_key: fn(&OldMachineTerm) -> ScalarStorageKey,
 ) -> Option<bool> {
     if relation != CompareRelation::Equal {
         return None;
@@ -1289,9 +1290,9 @@ fn collect_machine_affine_atoms(
     term: &OldMachineTerm,
     coefficient: u64,
     wide: bool,
-    atoms: &mut std::collections::BTreeMap<OldMachineTerm, u64>,
+    atoms: &mut std::collections::BTreeMap<ScalarStorageKey, u64>,
     constant: &mut u64,
-    atom_key: fn(&OldMachineTerm) -> OldMachineTerm,
+    atom_key: fn(&OldMachineTerm) -> ScalarStorageKey,
 ) {
     crate::instrumentation::record_deterministic_work(1);
     match (term, wide) {
@@ -1358,7 +1359,8 @@ fn collect_machine_affine_atoms(
             *constant = constant.wrapping_add(coefficient.wrapping_mul(constant_u64(*value)));
         }
         (atom, _) => {
-            let entry = atoms.entry(atom_key(atom)).or_insert(0);
+            let key = atom_key(atom);
+            let entry = atoms.entry(key).or_insert(0);
             *entry = entry.wrapping_add(coefficient);
         }
     }

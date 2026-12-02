@@ -47,12 +47,6 @@ impl StoredMachineTerm {
                     return None;
                 };
                 let format = MachineIntegerType::from_program_type(value.program_type())?;
-                if let OldMachineTerm::PureApplicationCount(application) = word {
-                    return Self::from_root(
-                        KernelTerm::application_count(application)
-                            .with_machine_observation_type(format),
-                    );
-                }
                 if let Some(root) = KernelTerm::from_written_machine_leaf(format, word) {
                     return Self::from_root(root);
                 }

@@ -1346,6 +1346,11 @@ impl StoredProgramPayload {
                     .unwrap_or_else(|| KernelTerm::owned_written_machine_operand(carrier, word));
                 return Self::Value(root.into());
             }
+            OldMachineTerm::PureApplicationCount(application) => {
+                let root = KernelTerm::application_count(&application)
+                    .with_machine_observation_type(carrier);
+                return Self::Value(root.into());
+            }
             read @ OldMachineTerm::MemoryLoad(..) => WrittenMachineProducer::Read(
                 WrittenMachineRead::from_word(read).expect("matched read"),
             ),
