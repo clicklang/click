@@ -2655,7 +2655,7 @@ impl MemoryRange {
 
     /// Wide bounds read signed inputs by sign extension. Two constants that
     /// fit an int32 stay narrow unless both were written as uint64.
-    pub(in crate::kernel) fn from_retained_address_bounds(
+    pub(crate) fn from_retained_address_bounds(
         base: Address,
         start: crate::kernel::ExecutionValue,
         end: crate::kernel::ExecutionValue,
@@ -3020,7 +3020,7 @@ impl MemoryRange {
     }
 
     /// Keep the existing native count spelling while retaining shared bounds.
-    pub(in crate::kernel) fn loadable_byte_count(&self) -> StoredMachineTerm {
+    pub(crate) fn loadable_byte_count(&self) -> StoredMachineTerm {
         let wide = self.kind == RangeIndexKind::UInt64;
         let format = self.kind.machine_format();
         let (start, end) = self.retained_bounds();

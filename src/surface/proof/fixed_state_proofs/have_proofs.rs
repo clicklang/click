@@ -1052,7 +1052,7 @@ pub(in crate::surface) fn evaluate_program_expression_through_kernel(
     contract_environment: ContractEnvironment<'_>,
     state: &ExecutionState,
     result: Option<&ProgramValue>,
-) -> Result<ProgramValue, String> {
+) -> Result<crate::kernel::ExecutionValue, String> {
     evaluate_program_expression_with_binding_policy(
         expression,
         assumptions,
@@ -1062,7 +1062,6 @@ pub(in crate::surface) fn evaluate_program_expression_through_kernel(
         false,
         None,
     )
-    .map(crate::kernel::ExecutionValue::into_native)
     .map_err(expression_evaluation_error_message)
 }
 
