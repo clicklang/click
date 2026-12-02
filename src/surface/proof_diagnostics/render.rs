@@ -1064,6 +1064,17 @@ pub(crate) fn renders_exactly(proposition: &Proposition, labels: &MemoryStateLab
 }
 
 impl MemoryStateLabels {
+    /// Whether source rendering can start from this site's original names.
+    /// These are the report-local namespaces the source printer can extend.
+    pub(in crate::surface) fn has_fresh_source_labels(&self) -> bool {
+        !typed_notation()
+            && self.placeholders == 0
+            && self.anonymous_names.is_empty()
+            && self.unnamed_points.is_empty()
+            && self.unknown_states.is_empty()
+            && self.unnamed_pointers.is_empty()
+    }
+
     pub(super) fn count_placeholder(&mut self) {
         self.placeholders += 1;
     }

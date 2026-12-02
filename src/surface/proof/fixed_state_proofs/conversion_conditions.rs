@@ -383,11 +383,12 @@ fn load_definition_cell(condition: &Proposition) -> Option<&Address> {
 }
 
 /// A bounded sample for all the refusals raised at one site in one fact
-/// context. Only the source spellings are shared. An unnamed premise still
-/// receives the labels of the individual refusal when it is displayed.
+/// context. Reuse display text only for reports starting from the same
+/// source names and finished with their numbering of anonymous values.
 struct PremiseSample {
     entries: Vec<PremiseSpelling>,
     total: usize,
+    fresh_display: std::cell::OnceCell<Vec<String>>,
 }
 
 enum PremiseSpelling {
@@ -406,13 +407,16 @@ fn consulted_premises(assumptions: &PureFactContext, site: &StatedSite<'_>) -> P
             None => PremiseSpelling::Unnamed(premise),
         })
         .collect();
-    PremiseSample { entries, total }
+    PremiseSample {
+        entries,
+        total,
+        fresh_display: Default::default(),
+    }
 }
 
 impl PremiseSample {
-    fn render(&self, labels: &mut render::MemoryStateLabels) -> (Vec<String>, usize) {
-        let shown = self
-            .entries
+    fn render(&self, labels: &mut render::MemoryStateLabels) -> Vec<String> {
+        self.entries
             .iter()
             .map(|entry| match entry {
                 PremiseSpelling::Source(text) => format!("`{text}`"),
@@ -420,8 +424,7 @@ impl PremiseSample {
                     format!("`{}`", render::render_proposition_labeled(premise, labels))
                 }
             })
-            .collect();
-        (shown, self.total)
+            .collect()
     }
 }
 
@@ -606,9 +609,22 @@ fn describe_refusal(
         message.push_str(&format!("\n  established: {}", names.join("; ")));
     }
 
-    let (premises, premise_total) = premises
-        .get_or_init(|| consulted_premises(assumptions, site))
-        .render(&mut labels);
+    let sample = premises.get_or_init(|| consulted_premises(assumptions, site));
+    let premise_total = sample.total;
+    // Loadability explanations below can introduce more labels in this report.
+    // Every other refusal is finished naming its values after the sample.
+    let premises = if !matches!(unproved, Proposition::MemoryLoadable { .. })
+        && labels.has_fresh_source_labels()
+    {
+        std::borrow::Cow::Borrowed(
+            sample
+                .fresh_display
+                .get_or_init(|| sample.render(&mut labels))
+                .as_slice(),
+        )
+    } else {
+        std::borrow::Cow::Owned(sample.render(&mut labels))
+    };
     if premise_total == 0 {
         message.push_str(
             "\n  premises consulted: none — the premise set this lowering was given is empty, so \
