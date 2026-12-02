@@ -4405,11 +4405,14 @@ impl PureFactContext {
         left: &Pointer,
         right: &Pointer,
     ) -> bool {
-        match (left.len(), right.len()) {
-            (None, None) => true,
-            (Some(left), Some(right)) => {
-                left == right || self.uint64_values_known_equal(left, right)
-            }
+        if left.same_metadata_as(right) {
+            return true;
+        }
+        match (
+            left.shared().element_count_operand(),
+            right.shared().element_count_operand(),
+        ) {
+            (Some(left), Some(right)) => self.equality_graph.are_uint64_equal(left, right),
             _ => false,
         }
     }

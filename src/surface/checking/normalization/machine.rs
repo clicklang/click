@@ -1,4 +1,4 @@
-//! Normalize selected machine operands without expanding a shared conditional.
+//! Normalize selected machine operands while keeping shared conditionals and folds.
 use super::*;
 use crate::kernel::{KernelTermImport, KernelType, MachineCastSpelling as Cast};
 
@@ -17,6 +17,8 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
             | N::MachineCast { .. }
             | N::BoolCast { .. }
             | N::IntegerToMachine { .. }
+            | N::ApplicationCount(_)
+            | N::Fold(_)
     ) {
         return None;
     }
@@ -24,6 +26,7 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
         Visit(&'a KernelTerm),
         Selected(&'a KernelTerm, &'a KernelTerm),
         Both(&'a KernelTerm, &'a [KernelTerm; 3]),
+        Fold(&'a KernelTerm, &'a crate::kernel::KernelFold),
         Cast(
             &'a KernelTerm,
             Cast,
@@ -42,6 +45,11 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                 }
                 crate::instrumentation::record_deterministic_work(1);
                 let value = match term.node() {
+                    N::Fold(fold) => {
+                        pending.push(Work::Fold(term, fold));
+                        pending.extend(fold.arguments.iter().rev().map(Work::Visit));
+                        continue;
+                    }
                     N::MachineIf { arguments } => {
                         let [guard, yes, no] = arguments;
                         let guard = StoredConditionTerm::from_root(guard.clone())
@@ -79,9 +87,10 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                             None => term.clone(),
                         }
                     }
-                    N::IntegerToMachine { .. } | N::Variable(_) | N::MachineLiteral(_) => {
-                        term.clone()
-                    }
+                    N::ApplicationCount(_)
+                    | N::IntegerToMachine { .. }
+                    | N::Variable(_)
+                    | N::MachineLiteral(_) => term.clone(),
                     _ => {
                         // Other operations have their own Surface normalization rules.
                         let field =
@@ -96,6 +105,23 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                 term,
                 values[&child.id()].with_machine_observation_type(format(term)),
             ),
+            Work::Fold(term, fold) => {
+                let arguments = fold
+                    .arguments
+                    .each_ref()
+                    .map(|child| values[&child.id()].clone());
+                let normalized = crate::kernel::KernelFold::new(
+                    fold.index,
+                    fold.accumulator,
+                    fold.item,
+                    arguments,
+                )
+                .expect("normalization preserves machine fold carriers");
+                let result = normalized
+                    .simplify_machine()
+                    .unwrap_or_else(|| normalized.into_term());
+                (term, result.with_machine_observation_type(format(term)))
+            }
             Work::Both(term, [guard, yes, no]) => {
                 let (yes, no) = (&values[&yes.id()], &values[&no.id()]);
                 let carrier = format(term);

@@ -607,17 +607,24 @@ impl Pointer {
         let AddressBase::PureFunctionApplication(application) = &address.base else {
             return None;
         };
-        let counted = match self.shared().element_count_operand()? {
-            MachineOperandView::Old(OldMachineTerm::PureApplicationCount(counted)) => counted,
-            MachineOperandView::Shared(root) => {
-                let KernelTermNode::ApplicationCount(count) = root.node() else {
-                    return None;
-                };
-                &count.application
-            }
-            _ => return None,
-        };
+        let counted = self.counted_application()?;
         (application.payload_id() == counted.payload_id()).then_some(application)
+    }
+
+    pub(crate) fn counted_application(&self) -> Option<&SharedPureApplication> {
+        self.shared().element_count_operand()?.counted_application()
+    }
+
+    /// A name for a slice must reproduce the written data and count arguments.
+    pub(crate) fn same_written_slice_components(&self, other: &Self) -> bool {
+        self.node()
+            .address
+            .same_written_producer(&other.node().address)
+            && match (self.counted_application(), other.counted_application()) {
+                (Some(a), Some(b)) => a.payload_id() == b.payload_id(),
+                (None, None) => self.metadata() == other.metadata(),
+                _ => false,
+            }
     }
 
     pub(crate) fn is_wide(&self) -> bool {
@@ -693,7 +700,11 @@ impl Pointer {
     /// Whether the two carry the same metadata as identity compares it. Two
     /// thin pointers do.
     pub(crate) fn same_metadata_as(&self, other: &Self) -> bool {
-        self.metadata() == other.metadata()
+        match (self.counted_application(), other.counted_application()) {
+            (Some(a), Some(b)) => a == b,
+            (None, None) => self.metadata() == other.metadata(),
+            _ => false,
+        }
     }
 
     /// Everything that is a thin value's identity: the address, its provenance,
@@ -753,8 +764,7 @@ impl std::fmt::Debug for Pointer {
 }
 impl PartialEq for Pointer {
     fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0
-            || (self.identity() == other.identity() && self.metadata() == other.metadata())
+        self.0 == other.0 || (self.identity() == other.identity() && self.same_metadata_as(other))
     }
 }
 impl Eq for Pointer {}
@@ -846,7 +856,14 @@ impl SharedPointer {
         if let Some(metadata) = &value.metadata {
             match metadata.as_ref() {
                 KernelPointerMetadata::ElementCount(count) => {
-                    count.try_written()?;
+                    // The application owns every field of its native count. A written
+                    // pointer can defer that projection until a native caller borrows it.
+                    if !matches!(
+                        count.kernel.get().map(KernelTerm::node),
+                        Some(KernelTermNode::ApplicationCount(_))
+                    ) {
+                        count.try_written()?;
+                    }
                 }
             }
         }

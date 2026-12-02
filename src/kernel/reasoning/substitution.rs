@@ -3273,8 +3273,8 @@ fn collect_program_value_bound_variables(value: &ProgramValue, variables: &mut B
             for address in pointer.pointers() {
                 collect_pointer_bound_variables(address, variables);
             }
-            for count in pointer.metadata_terms() {
-                collect_bitvector_bound_variables(count, variables);
+            for count in pointer.metadata_operands() {
+                collect_machine_bound_variables(count, variables);
             }
         }
         ProgramValue::Parameter(term) => collect_algebraic_bound_variables(term, variables),
@@ -4407,8 +4407,8 @@ fn collect_predicate_bound_variables(
             for pointer in left.pointers().chain(right.pointers()) {
                 collect_pointer_offset_bound_variables(&pointer.offset, variables);
             }
-            for count in left.metadata_terms().chain(right.metadata_terms()) {
-                collect_bitvector_bound_variables(count, variables);
+            for count in left.metadata_operands().chain(right.metadata_operands()) {
+                collect_machine_bound_variables(count, variables);
             }
         }
 
