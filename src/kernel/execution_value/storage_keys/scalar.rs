@@ -203,6 +203,34 @@ impl ArgumentKey {
     }
 }
 impl ScalarStorageKey {
+    fn for_written_slot(slot: &WrittenWordSlot) -> Self {
+        match slot {
+            WrittenWordSlot::Literal(root, _) => Self::written_leaf(
+                crate::kernel::MachineOperandView::Shared(root)
+                    .written_leaf()
+                    .expect("literal slot"),
+            ),
+            WrittenWordSlot::SharedLeaf(leaf, _) => Self::written_leaf(leaf.written()),
+            WrittenWordSlot::Count(application, _) => {
+                Self::from_atom(ScalarAtom::ApplicationCount(application.identity()))
+            }
+            WrittenWordSlot::Variable(id, _) => {
+                Self::written_leaf(WrittenMachineLeaf::Variable(*id))
+            }
+            WrittenWordSlot::Read(read, _) => {
+                let (load, kind) = read.identity();
+                Self::from_atom(ScalarAtom::Read(load, kind))
+            }
+            WrittenWordSlot::Address(address, _, _) => Self::integer_address(address),
+            WrittenWordSlot::IntegerConversion(value, destination, _) => {
+                Self::new(ScalarShape::IntegerConversion(value.clone(), *destination))
+            }
+            WrittenWordSlot::FloatArithmetic(operation, _) => operation.storage_key().clone(),
+            WrittenWordSlot::Produced(producer) => producer.storage_key().clone(),
+            WrittenWordSlot::Other(word) => Self::native(word),
+        }
+    }
+
     pub(in crate::kernel) fn float_arithmetic(
         format: KernelFloatType,
         node: &KernelTermNode,
@@ -609,34 +637,13 @@ impl ScalarStorageKey {
                 ScalarShape::Atom(ScalarAtom::ApplicationCount(count.application.identity()))
             }
             KernelTermNode::ThreadHandle(id) => ScalarShape::Atom(ScalarAtom::ThreadHandle(*id)),
+            node if let Some(slot) = node.written_word_slot() => {
+                return Self::for_written_slot(slot);
+            }
             node if let Some((name, slots)) = node.written_word_slots() => {
                 ScalarShape::Application(
                     name.to_owned(),
-                    slots
-                        .iter()
-                        .map(|slot| match slot {
-                            WrittenWordSlot::Literal(root, _) => Self::written_leaf(
-                                crate::kernel::MachineOperandView::Shared(root)
-                                    .written_leaf()
-                                    .expect("literal slot"),
-                            ),
-                            WrittenWordSlot::SharedLeaf(leaf, _) => {
-                                Self::written_leaf(leaf.written())
-                            }
-                            WrittenWordSlot::Count(application, _) => Self::from_atom(
-                                ScalarAtom::ApplicationCount(application.identity()),
-                            ),
-                            WrittenWordSlot::Variable(id, _) => {
-                                Self::written_leaf(WrittenMachineLeaf::Variable(*id))
-                            }
-                            WrittenWordSlot::Read(read, _) => {
-                                let (load, kind) = read.identity();
-                                Self::from_atom(ScalarAtom::Read(load, kind))
-                            }
-                            WrittenWordSlot::Produced(producer) => producer.storage_key().clone(),
-                            WrittenWordSlot::Other(word) => Self::native(word),
-                        })
-                        .collect(),
+                    slots.iter().map(Self::for_written_slot).collect(),
                 )
             }
             KernelTermNode::ImportedScalar(input) => return Self::native(input.value()),
