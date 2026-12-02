@@ -1140,8 +1140,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         || matches!(proof.context.as_ref(), ProofContext::FixedState(context)
                             if context.fixed_state.result.is_some()) =>
                 {
+                    if source.ensuring.is_some() && proof.uses_structural_induction() {
+                        return Err(proof
+                            .step_error("a structural induction match does not take `ensuring`"));
+                    }
                     let assertions = source.ensuring.as_deref().or_else(|| {
                         (common.is_none()
+                            && !proof.uses_structural_induction()
                             && source
                                 .arms
                                 .iter()

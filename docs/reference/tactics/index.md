@@ -2852,7 +2852,8 @@ hypothesis; a path cannot introduce that hypothesis twice. The declaration
 may be in a proof block when that block is proving the original theorem goal.
 Expansion can therefore copy a shared declaration into earlier branches.
 Each match arm is checked by the ordinary proposition-proof match driver.
-Expansion preserves the declaration and checked
+Structural induction matches prove the theorem in each arm and do not take
+an `ensuring` interface. Expansion preserves the declaration and checked
 match structure and expands its helper proofs and continuations. The retired
 `induct(xs) as ih { ... }` spelling is refused.
 
