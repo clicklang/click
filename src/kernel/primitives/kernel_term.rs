@@ -1533,7 +1533,7 @@ impl KernelTerm {
             return SharedMachineIntegerTerm::from_selected_address_root(
                 *format,
                 address,
-                object_class,
+                &AddressObjectClass::new(object_class.clone()),
             );
         }
         SharedMachineIntegerTerm::from_shared(*format, operand.clone()).or_else(|| {
