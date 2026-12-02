@@ -1501,8 +1501,9 @@ source with `syn` (`src/languages/rust/source_statements.rs`). In
 path, or a library function's path with its type arguments,
 `call(Box::drop<box_fields::Cell>, 1)`, `call(str::as_bytes, 0)` or
 `call(Option::unwrap<u32>, 0)`; a turbofish, `Box::drop::<box_fields::Cell>`,
-names the same instance. `Box::drop` without its type arguments names no
-instance, so it selects none of the function's calls
+names the same instance. `Box::drop` without its type arguments selects none
+of the function's calls; the refusal lists the instances it does call,
+`Box::drop<box_fields::Cell>`, as a selector writes them
 (`charon_a_library_call_is_selected_as_a_diagnostic_prints_it`). A source name
 bound more than once, as `word` in two `Some(word)` arms, `x` in two `match`
 arms, or a shadowing `let`, is one declaration per binding, as in C: each
