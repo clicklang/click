@@ -1807,12 +1807,11 @@ mod monotone_forall_tests {
         let other = Variable(101);
         let equality = |left, right| {
             Proposition::condition_is(
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::Equal,
-                    left: Box::new(left),
-                    right: Box::new(right),
-                },
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [&left, &right],
+                ),
                 true,
             )
         };
@@ -1936,12 +1935,11 @@ mod condition_premise_tests {
     fn indexed_constant_selection_checks_only_its_cited_premises() {
         let equal = |left, right| {
             Proposition::condition_is(
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::Equal,
-                    left: Box::new(left),
-                    right: Box::new(right),
-                },
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [&left, &right],
+                ),
                 true,
             )
         };
@@ -2003,23 +2001,21 @@ mod condition_premise_tests {
         OldMachineTerm::Variable(Variable(index))
     }
 
-    fn order(left: u64, right: u64) -> OldConditionTerm {
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessThan,
-            left: Box::new(term(left)),
-            right: Box::new(term(right)),
-        }
+    fn order(left: u64, right: u64) -> crate::kernel::StoredConditionTerm {
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::LessThan,
+            [&term(left), &term(right)],
+        )
     }
 
-    fn chain_fact(index: u64) -> OldConditionTerm {
+    fn chain_fact(index: u64) -> crate::kernel::StoredConditionTerm {
         if index == 1 {
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left: Box::new(term(1)),
-                right: Box::new(OldMachineTerm::constant(1000)),
-            }
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                [&term(1), &OldMachineTerm::constant(1000)],
+            )
         } else {
             order(index, index - 1)
         }
@@ -2030,17 +2026,17 @@ mod condition_premise_tests {
         // The goal mentions only the highest variable. In ascending fact
         // order each full scan discovers just one new descending chain link.
         for index in (1..=size as u64).rev() {
-            context = context.assume_condition(chain_fact(index), true);
+            context = context.assume_condition_field(chain_fact(index), true);
         }
         for index in 0..unrelated as u64 {
-            context = context.assume_condition(order(10_000 + index * 2, 10_001 + index * 2), true);
+            context =
+                context.assume_condition_field(order(10_000 + index * 2, 10_001 + index * 2), true);
         }
-        let goal = OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessThan,
-            left: Box::new(term(size as u64)),
-            right: Box::new(OldMachineTerm::constant(1000)),
-        };
+        let goal = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::LessThan,
+            [&term(size as u64), &OldMachineTerm::constant(1000)],
+        );
         (context, Proposition::condition_is(goal, true))
     }
 
@@ -2112,24 +2108,22 @@ mod condition_premise_tests {
             Box::new(pointer),
             LoadKind::Int32,
         );
-        let fact = OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(load.clone()),
-            right: Box::new(term(50)),
-        };
+        let fact = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [&load, &term(50)],
+        );
         let context = PureFactContext::new()
-            .assume_condition(fact.clone(), true)
-            .assume_condition(order(40, 41), true)
-            .assume_condition(order(70, 71), true)
-            .assume_condition(order(90, 91), true);
+            .assume_condition_field(fact.clone(), true)
+            .assume_condition_field(order(40, 41), true)
+            .assume_condition_field(order(70, 71), true)
+            .assume_condition_field(order(90, 91), true);
         let goal = Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(load),
-                right: Box::new(term(60)),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [&load, &term(60)],
+            ),
             true,
         );
         let selected = connected_condition_premises(&context, &goal, false).unwrap();
@@ -2147,7 +2141,9 @@ mod condition_premise_tests {
             selected
         );
         let condition = chain_fact(1);
-        let replaced = context.clone().assume_condition(condition.clone(), false);
+        let replaced = context
+            .clone()
+            .assume_condition_field(condition.clone(), false);
         assert!(replaced.is_inconsistent());
         assert!(
             connected_condition_premises(&replaced, &goal, false)
@@ -2248,32 +2244,36 @@ pub(crate) fn connected_equalities(
             }
             continue;
         }
-        // `σ(x) == x` is `x == x` under rule K6: true of every word and no
-        // rewrite (`OldMachineTerm::is_sign_cast32_of`).
-        if let Some((
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            },
-            true,
-        )) = fact.old_condition()
-            && left.is_sign_cast32_of(right)
-        {
+        if let Some((format, relation, [left, right], truth)) = fact.written_machine_comparison() {
+            // Narrow equalities rewrite at their own width (K8). A 32-bit sign
+            // cast of the same word is reflexive and provides no rewrite (K6).
+            if truth
+                && relation == CompareRelation::Equal
+                && match format {
+                    MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
+                        !left.is_sign_cast32_of(right)
+                    }
+                    MachineIntegerType::Int8
+                    | MachineIntegerType::UInt8
+                    | MachineIntegerType::Int16
+                    | MachineIntegerType::UInt16
+                    | MachineIntegerType::Int64 => true,
+                    _ => false,
+                }
+            {
+                equalities.push(fact);
+            }
             continue;
         }
-        if matches!(&fact, condition_source @ Proposition::ConditionIs(_, true)
-        if matches!(condition_source.old_condition(), Some((
-            // An 8- or 16-bit equality is the same fact as the int32
-            // equality of its widenings (rule K8), and rewrites at its own width.
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int8
-                    | MachineIntegerType::UInt8 | MachineIntegerType::Int16 | MachineIntegerType::UInt16,
-                relation: CompareRelation::Equal, ..
-            } | OldConditionTerm::Compare { format: MachineIntegerType::Int64, relation: CompareRelation::Equal, .. }
-                | OldConditionTerm::PointerEqual(..) | OldConditionTerm::AddressEqual(..) | OldConditionTerm::AddressOffsetEqual(..), _))))
-        {
+        if matches!(
+            fact.old_condition(),
+            Some((
+                OldConditionTerm::PointerEqual(..)
+                    | OldConditionTerm::AddressEqual(..)
+                    | OldConditionTerm::AddressOffsetEqual(..),
+                true
+            ))
+        ) {
             equalities.push(fact);
         }
     }
@@ -2553,36 +2553,28 @@ fn reduce_solve_atomic_premises(
             }
         }
 
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::Equal,
-                    left,
-                    right,
-                },
-                _,
-            )) = condition_source_0.old_condition() =>
+        _ if let Some((
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+            CompareRelation::Equal,
+            [left, right],
+            true,
+        )) = proposition.written_machine_comparison() =>
         {
-            match (left.as_ref(), right.as_ref()) {
+            match (left, right) {
                 (OldMachineTerm::Variable(left), OldMachineTerm::Variable(right)) => {
                     Some(AtomicReductionQuery::VariableEquality32(*left, *right))
                 }
                 _ => None,
             }
         }
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::UInt64,
-                    relation: CompareRelation::LessThan,
-                    left,
-                    right,
-                },
-                _,
-            )) = condition_source_0.old_condition() =>
+        _ if let Some((
+            MachineIntegerType::UInt64,
+            CompareRelation::LessThan,
+            [left, right],
+            true,
+        )) = proposition.written_machine_comparison() =>
         {
-            match (left.as_ref(), right.as_ref()) {
+            match (left, right) {
                 (
                     OldMachineTerm::Binary {
                         format: MachineIntegerType::UInt64,
@@ -2790,16 +2782,17 @@ mod atomic_reduction_tests {
         let left = OldMachineTerm::Variable(Variable(785_001));
         let right = OldMachineTerm::Variable(Variable(785_002));
         let middle = OldMachineTerm::Variable(middle);
-        let equal = |left, right| OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(left),
-            right: Box::new(right),
+        let equal = |left, right| {
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [&left, &right],
+            )
         };
         let goal = Proposition::condition_is(equal(left.clone(), right.clone()), true);
         let mut context = PureFactContext::new()
-            .assume_condition(equal(left.clone(), middle.clone()), true)
-            .assume_condition(equal(middle, right), true);
+            .assume_condition_field(equal(left.clone(), middle.clone()), true)
+            .assume_condition_field(equal(middle, right), true);
         for index in 0..size {
             context = context.assume_proposition(Proposition::Predicate {
                 name: format!("connected_{index}"),

@@ -2733,7 +2733,6 @@ fn collect_equality_atoms(
         OldConditionTerm::AddressEqual(..) | OldConditionTerm::PointerEqual(..) => {
             collect_written_predicate_atoms(condition, atoms);
         }
-        _ => {}
     }
 }
 
@@ -3141,11 +3140,6 @@ fn collect_written_predicate_atoms(
             for count in left.metadata_terms().chain(right.metadata_terms()) {
                 collect_bitvector_atoms(count, atoms);
             }
-        }
-
-        crate::kernel::binary_bitvector_condition!(left, right) => {
-            collect_bitvector_atoms(left, atoms);
-            collect_bitvector_atoms(right, atoms);
         }
 
         OldConditionTerm::AddressOffsetEqual(left, right) => {
@@ -3884,12 +3878,14 @@ mod integer_equality_fact_index_tests {
             let unrelated = (0..size)
                 .map(|index| {
                     Proposition::condition_is(
-                        OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int32,
-                            relation: CompareRelation::GreaterEqual,
-                            left: Box::new(OldMachineTerm::Variable(Variable(index))),
-                            right: Box::new(OldMachineTerm::constant(0)),
-                        },
+                        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                            MachineIntegerType::Int32,
+                            CompareRelation::GreaterEqual,
+                            [
+                                &OldMachineTerm::Variable(Variable(index)),
+                                &OldMachineTerm::constant(0),
+                            ],
+                        ),
                         true,
                     )
                 })
@@ -3903,19 +3899,17 @@ mod integer_equality_fact_index_tests {
                 (-2, true, false),
             ] {
                 let condition = if strict {
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterThan,
-                        left: Box::new(measure.clone()),
-                        right: Box::new(OldMachineTerm::constant(bound as u32)),
-                    }
+                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::GreaterThan,
+                        [&measure, &OldMachineTerm::constant(bound as u32)],
+                    )
                 } else {
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterEqual,
-                        left: Box::new(measure.clone()),
-                        right: Box::new(OldMachineTerm::constant(bound as u32)),
-                    }
+                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::GreaterEqual,
+                        [&measure, &OldMachineTerm::constant(bound as u32)],
+                    )
                 };
                 let facts =
                     base.with_kernel_checked_fact(Proposition::condition_is(condition, true));
@@ -5256,12 +5250,11 @@ mod retained_match_root_tests {
             ],
         );
         let written = Proposition::condition_is(
-            StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(native),
-                right: Box::new(OldMachineTerm::constant(1)),
-            }),
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [&native, &OldMachineTerm::constant(1)],
+            ),
             true,
         );
         let common = Proposition::condition_is(
@@ -5359,12 +5352,14 @@ mod unified_store_tests {
         let a = fact("shared_at_root");
         let b = fact("shared_after_append");
         let condition = Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::Variable(Variable(901_091))),
-                right: Box::new(OldMachineTerm::constant(7)),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    &OldMachineTerm::Variable(Variable(901_091)),
+                    &OldMachineTerm::constant(7),
+                ],
+            ),
             true,
         );
         let store =

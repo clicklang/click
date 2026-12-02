@@ -2736,7 +2736,6 @@ fn reflexive_completion_condition(condition: BooleanOperandView<'_>) -> bool {
             OldConditionTerm::AddressEqual(left, right) => left == right,
             OldConditionTerm::PointerEqual(left, right) => left == right,
             OldConditionTerm::AddressOffsetEqual(left, right) => left == right,
-            _ => false,
         },
     }
 }
@@ -3039,12 +3038,14 @@ mod checked_proposition_index_tests {
 
     fn route(variable: u64, value: bool) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::Variable(Variable(variable))),
-                right: Box::new(OldMachineTerm::constant(1)),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    &OldMachineTerm::Variable(Variable(variable)),
+                    &OldMachineTerm::constant(1),
+                ],
+            ),
             value,
         )
     }
@@ -3302,12 +3303,14 @@ mod unproved_path_obligation_message_tests {
     #[test]
     fn names_the_obligation_by_its_context_without_a_term_dump() {
         let condition = Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left: Box::new(OldMachineTerm::Variable(Variable(7))),
-                right: Box::new(OldMachineTerm::constant(3)),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                [
+                    &OldMachineTerm::Variable(Variable(7)),
+                    &OldMachineTerm::constant(3),
+                ],
+            ),
             true,
         );
         let with_context = ProofObligation::verification_condition(condition.clone())
@@ -3910,11 +3913,12 @@ mod completion_operand_tests {
         let address = Address::symbolic(Variable(100_295));
         let variable = OldMachineTerm::Variable(Variable(100_296));
         let other_variable = OldMachineTerm::Variable(Variable(100_297));
-        let compare = |format, right| OldConditionTerm::Compare {
-            format,
-            relation: CompareRelation::Equal,
-            left: Box::new(variable.clone()),
-            right: Box::new(right),
+        let compare = |format, right| {
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                format,
+                CompareRelation::Equal,
+                [&variable, &right],
+            )
         };
         let cases = [
             (
@@ -3922,26 +3926,11 @@ mod completion_operand_tests {
                 Some(false),
             ),
             (
-                StoredConditionTerm::from_native_input(compare(
-                    MachineIntegerType::Int32,
-                    variable.clone(),
-                )),
+                compare(MachineIntegerType::Int32, variable.clone()),
                 Some(true),
             ),
-            (
-                StoredConditionTerm::from_native_input(compare(
-                    MachineIntegerType::UInt32,
-                    other_variable,
-                )),
-                None,
-            ),
-            (
-                StoredConditionTerm::from_native_input(compare(
-                    MachineIntegerType::Int64,
-                    variable.clone(),
-                )),
-                None,
-            ),
+            (compare(MachineIntegerType::UInt32, other_variable), None),
+            (compare(MachineIntegerType::Int64, variable.clone()), None),
             (
                 StoredConditionTerm::from_native_input(OldConditionTerm::AddressEqual(
                     Box::new(address.clone()),

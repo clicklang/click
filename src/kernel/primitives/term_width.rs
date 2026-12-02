@@ -140,10 +140,11 @@ fn note_variable(variable: Variable, width: CarrierWidth) -> Result<(), WidthMis
 /// The width each variable of a condition is used at, or the first place
 /// the condition's widths disagree. A variable used at two widths within the
 /// one condition is such a place.
+#[cfg(test)]
 pub(crate) fn condition_variable_widths(
-    condition: &OldConditionTerm,
+    condition: &StoredConditionTerm,
 ) -> Result<Vec<(Variable, CarrierWidth)>, WidthMismatch> {
-    collect_condition_variable_widths(|| condition_width_mismatch(condition))
+    collect_condition_variable_widths(|| stored_condition_width_mismatch(condition))
 }
 
 pub(crate) fn comparison_variable_widths(
@@ -568,10 +569,14 @@ fn stored_condition_width_mismatch(condition: &StoredConditionTerm) -> Option<Wi
                 None
             } else if let Some((format, operation, operands)) = leaf.overflow() {
                 overflow_width_mismatch(format, operation, operands)
-            } else if leaf.comparison().is_some() {
-                condition_width_mismatch(&leaf.native())
             } else {
-                None
+                let (format, relation, operands) = leaf.comparison()?;
+                let operands = operands.map(MachineOperandView::written_predicate_operand);
+                comparison_width_mismatch(
+                    format,
+                    relation,
+                    operands.each_ref().map(|word| word.as_ref()),
+                )
             }
         },
         |children| children.into_iter().flatten().next(),
@@ -591,11 +596,6 @@ fn overflow_width_mismatch(
         &left,
         &right,
     )
-}
-
-pub(crate) fn condition_width_mismatch(condition: &OldConditionTerm) -> Option<WidthMismatch> {
-    let (format, relation, operands) = condition.written_comparison_operands()?;
-    comparison_width_mismatch(format, relation, operands)
 }
 
 fn comparison_width_mismatch(

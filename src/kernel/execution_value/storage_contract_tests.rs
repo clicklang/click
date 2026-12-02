@@ -493,12 +493,10 @@ fn boolean_value_owners_retain_and_release_the_machine_comparison_root() {
             );
             let root = field.root().unwrap().clone();
             if warm {
-                root.retain_old_condition_output(OldConditionTerm::Compare {
-                    format,
-                    relation: CompareRelation::GreaterThan,
-                    left: Box::new(left),
-                    right: Box::new(right),
-                });
+                assert_eq!(
+                    field.written_comparison_operands(),
+                    Some((format, CompareRelation::GreaterThan, [&left, &right]))
+                );
             }
             let execution = ExecutionValue::Shared(root.clone());
             let local = StoredExecutionValue::from(execution.clone());
@@ -516,9 +514,10 @@ fn boolean_value_owners_retain_and_release_the_machine_comparison_root() {
                     panic!("byte-sized Boolean word");
                 };
                 assert_eq!(value.root(), Some(&root));
-                assert_eq!(value.available_written().is_some(), warm);
+                assert!(value.available_written().is_none());
             }
-            assert_eq!(root.cached_condition_output().is_some(), warm);
+            assert!(root.cached_condition_output().is_none());
+            assert_eq!(root.has_cached_machine_leaf(), warm);
             root.downgrade()
         };
         assert!(weak.upgrade().is_none());

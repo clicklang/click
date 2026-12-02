@@ -490,34 +490,26 @@ mod tests {
     }
     fn shared_equivalents(
         context: &PureFactContext,
-        native: &OldConditionTerm,
+        native: &StoredConditionTerm,
     ) -> Option<Vec<StoredConditionTerm>> {
-        let OldConditionTerm::Compare {
-            format,
-            relation,
-            left,
-            right,
-        } = native
-        else {
-            panic!("comparison")
-        };
+        let (format, relation, [left, right]) = native.written_comparison_operands()?;
         let expected = context
-            .sign_bit_equivalents(native)
+            .sign_bit_equivalents(native.producer_view())
             .map(|conditions| conditions.into_iter().map(shape).collect::<Vec<_>>());
         let roots = [left, right].map(|term| {
             KernelTermImport::default()
-                .machine_arithmetic(*format, term)
+                .machine_arithmetic(format, term)
                 .unwrap()
         });
         let shared =
-            condition_for_operand_views(*format, *relation, roots.each_ref().map(View::Shared));
+            condition_for_operand_views(format, relation, roots.each_ref().map(View::Shared));
         assert_eq!(
             shared.producer_view().names_sign_cast32(),
-            BooleanOperandView::Native(native).names_sign_cast32()
+            native.producer_view().names_sign_cast32()
         );
         assert_eq!(
             shared.producer_view().names_narrow_signedness_cast(),
-            BooleanOperandView::Native(native).names_narrow_signedness_cast()
+            native.producer_view().names_narrow_signedness_cast()
         );
         let exports = KernelTermExport::machine_export_count();
         let actual = context.sign_bit_equivalents(shared.producer_view());
@@ -567,11 +559,9 @@ mod tests {
             for operand in operands {
                 for relation in relations {
                     let native = bound(format, relation, View::Old(&operand), threshold);
-                    let result = shared_equivalents(&context, native.old_form()).unwrap();
+                    let result = shared_equivalents(&context, &native).unwrap();
                     assert_eq!(result.len(), if format == Ty::Int64 { 2 } else { 1 });
-                    let OldConditionTerm::Compare { left, right, .. } = native.old_form() else {
-                        unreachable!()
-                    };
+                    let (_, _, [left, right]) = native.written_comparison_operands().unwrap();
                     let mirrored = match relation {
                         R::LessThan => R::GreaterThan,
                         R::LessEqual => R::GreaterEqual,
@@ -581,13 +571,12 @@ mod tests {
                     };
                     shared_equivalents(
                         &context,
-                        StoredConditionTerm::machine_compare(
+                        &StoredConditionTerm::machine_compare(
                             format,
                             mirrored,
-                            right.as_ref().clone(),
-                            left.as_ref().clone(),
-                        )
-                        .old_form(),
+                            right.clone(),
+                            left.clone(),
+                        ),
                     )
                     .unwrap();
                 }
@@ -677,7 +666,7 @@ mod tests {
                     context = context.assume_condition_field(upper.clone(), true);
                 }
                 assert_eq!(
-                    shared_equivalents(&context, query.old_form()).is_some(),
+                    shared_equivalents(&context, &query).is_some(),
                     has_lower && has_upper
                 );
             }
@@ -699,13 +688,13 @@ mod tests {
             };
             let query =
                 StoredConditionTerm::signed_less_than(converted, OldMachineTerm::constant(0));
-            assert!(shared_equivalents(&PureFactContext::new(), query.old_form()).is_none());
+            assert!(shared_equivalents(&PureFactContext::new(), &query).is_none());
             let source = Proposition::condition_is(
                 StoredConditionTerm::unsigned_less_equal(operand, OldMachineTerm::constant(max)),
                 true,
             );
             let facts = PureFactContext::new().assume_proposition(source.clone());
-            assert!(shared_equivalents(&facts, query.old_form()).is_some());
+            assert!(shared_equivalents(&facts, &query).is_some());
             // Use an independently weaker context for the missing-bound control.
             let weak = PureFactContext::new().assume_condition_field(
                 StoredConditionTerm::unsigned_less_equal(
@@ -714,7 +703,7 @@ mod tests {
                 ),
                 true,
             );
-            assert!(shared_equivalents(&weak, query.old_form()).is_none());
+            assert!(shared_equivalents(&weak, &query).is_none());
         }
     }
 }

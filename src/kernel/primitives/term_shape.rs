@@ -368,36 +368,6 @@ impl Ord for BitvectorComparisonOp {
     }
 }
 
-impl OldConditionTerm {
-    /// The operator and operands of a machine comparison.
-    pub(crate) fn as_bitvector_comparison(
-        &self,
-    ) -> Option<(BitvectorComparisonOp, &OldMachineTerm, &OldMachineTerm)> {
-        self.written_comparison_operands()
-            .map(|(format, relation, [left, right])| {
-                (
-                    BitvectorComparisonOp::Compare(format, relation),
-                    left,
-                    right,
-                )
-            })
-    }
-
-    pub(crate) fn written_comparison_operands(
-        &self,
-    ) -> Option<(MachineIntegerType, CompareRelation, [&OldMachineTerm; 2])> {
-        match self {
-            Self::Compare {
-                format,
-                relation,
-                left,
-                right,
-            } => Some((*format, *relation, [left, right])),
-            _ => None,
-        }
-    }
-}
-
 impl CompareRelation {
     /// The same comparison with its operands exchanged.
     pub(in crate::kernel) fn mirrored(self) -> Self {

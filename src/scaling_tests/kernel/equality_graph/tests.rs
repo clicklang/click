@@ -558,6 +558,7 @@ fn late_merges_and_repeated_queries_have_near_linear_total_work() {
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn late_typed_load_merges_scale_with_existing_storage_relative_bridges() {
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+    let point = crate::kernel::ProgramPoint::at(&memory);
     let mut costs = Vec::new();
     for size in [4u64, 16, 64, 256] {
         let mut graph = EqualityGraph::default();
@@ -569,11 +570,11 @@ fn late_typed_load_merges_scale_with_existing_storage_relative_bridges() {
                 let old_value = |address: &Address| {
                     Address::loaded(&OldMachineTerm::Variable(
                         crate::kernel::load_variable_for_cell_with_origin(
-                            &memory,
+                            &point,
                             address,
                             crate::kernel::LoadKind::Int32,
                             8,
-                            &memory,
+                            &point,
                         ),
                     ))
                     .unwrap()

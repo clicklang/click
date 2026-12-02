@@ -2328,7 +2328,6 @@ impl TermClasses {
             C::AddressEqual(..) => ConditionKind::AddressEq,
             C::PointerEqual(..) => ConditionKind::PointerEq,
             C::AddressOffsetEqual(..) => ConditionKind::OffsetEq,
-            _ => return None,
         })
     }
 

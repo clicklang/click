@@ -291,9 +291,7 @@ fn cached_integer_condition_variable_readers_reuse_the_produced_operands() {
 
 #[test]
 fn minted_scalar_comparison_readers_reuse_selected_native_read_work() {
-    use crate::kernel::{
-        BooleanOperandView, CompareRelation, OldConditionTerm, OldMachineTerm, StoredConditionTerm,
-    };
+    use crate::kernel::{BooleanOperandView, CompareRelation, OldMachineTerm, StoredConditionTerm};
     for size in [16, 64, 256] {
         let _session = VerificationSession::enter();
         let mut offset = OldMachineTerm::Variable(Variable(979200));
@@ -310,17 +308,17 @@ fn minted_scalar_comparison_readers_reuse_selected_native_read_work() {
             AddressBase::Symbolic(Variable(979199)),
             AddressOffset::scaled_int32_node(offset, 4),
         );
-        let native = OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(&memory),
-                Box::new(pointer),
-                LoadKind::Int32,
-            )),
-            right: Box::new(0.into()),
-        };
-        let stored = StoredConditionTerm::from_minted(native.clone());
+        let read = OldMachineTerm::read_named(
+            crate::kernel::ProgramPoint::at(&memory),
+            Box::new(pointer),
+            LoadKind::Int32,
+        );
+        let zero = OldMachineTerm::constant(0);
+        let stored = StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [&read, &zero],
+        );
         let root = stored.root().expect("minted scalar comparison");
         let exports = KernelTermExport::machine_export_count();
         let repeats = 8;
@@ -335,11 +333,12 @@ fn minted_scalar_comparison_readers_reuse_selected_native_read_work() {
             let (_, native_work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..repeats {
                     expected.clear();
-                    collect_boolean_variables(
-                        BooleanOperandView::Native(&native),
-                        mode,
-                        &mut expected,
-                    );
+                    if mode != FoldVariableRead::IntegerFree {
+                        let mut seen = SeenTerms::default();
+                        for operand in [&read, &zero] {
+                            collect_machine_leaf(operand, mode, &mut expected, &mut seen);
+                        }
+                    }
                 }
             });
             let mut actual = BTreeSet::new();

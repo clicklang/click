@@ -517,12 +517,11 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let x = OldMachineTerm::Variable(Variable(982000));
         let less = |n| {
-            StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: crate::kernel::CompareRelation::LessThan,
-                left: Box::new(x.clone()),
-                right: Box::new(OldMachineTerm::int64_constant(n)),
-            })
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int64,
+                crate::kernel::CompareRelation::LessThan,
+                [&x, &OldMachineTerm::int64_constant(n)],
+            )
         };
         let mut index = CheckedOrderBounds::default();
         index.adjust(&less(10), true);

@@ -12,12 +12,11 @@ fn solve_retains_recorded_equality_edges_instead_of_connected_aliases() {
         let term = |index| OldMachineTerm::Variable(Variable(9_320_000 + index));
         let equality = |left, right| {
             Proposition::condition_is(
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::Equal,
-                    left: Box::new(term(left)),
-                    right: Box::new(term(right)),
-                },
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [&term(left), &term(right)],
+                ),
                 true,
             )
         };
@@ -125,12 +124,11 @@ fn solve_retains_recorded_load_address_equality_premises() {
         let first = load(AddressOffset::constant(0));
         let equality = |left, right| {
             Proposition::condition_is(
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::Equal,
-                    left: Box::new(left),
-                    right: Box::new(right),
-                },
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [&left, &right],
+                ),
                 true,
             )
         };
@@ -255,12 +253,11 @@ fn solve_retains_common_base_pointer_equality_for_load_congruence() {
             ))
         };
         let goal = Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(load(0)),
-                right: Box::new(load(1)),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [&load(0), &load(1)],
+            ),
             true,
         );
         let (derivation, work) = crate::instrumentation::measure_deterministic_work(|| {

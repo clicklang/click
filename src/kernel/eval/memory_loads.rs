@@ -5648,9 +5648,6 @@ fn predicate_mentions_a_memory_load(condition: &OldConditionTerm) -> bool {
                 .any(operand_mentions_a_memory_load)
         }
 
-        crate::kernel::binary_bitvector_condition!(left, right) => {
-            term_mentions_a_memory_load(left) || term_mentions_a_memory_load(right)
-        }
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             offset_mentions_a_memory_load(left) || offset_mentions_a_memory_load(right)
         }
@@ -5783,7 +5780,7 @@ pub(crate) mod load_variable_fact_census {
     /// shared operand imports the variable as the read it names, and only
     /// the producer's retained native payload still spells the variable.
     #[test]
-    fn counts_native_comparisons_holding_a_load_variable() {
+    fn counts_machine_comparisons_holding_a_load_variable() {
         let _session = crate::kernel::VerificationSession::enter();
         let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block("cell", 4));
         let pointer = Address::new(
@@ -5819,7 +5816,7 @@ pub(crate) mod load_variable_fact_census {
                 .assume_proposition(integer);
         });
         assert!(
-            counts.contains_key("condition: native comparison"),
+            counts.contains_key("condition: machine comparison"),
             "{counts:?}"
         );
         assert!(
@@ -5864,18 +5861,20 @@ pub(crate) mod load_variable_fact_census {
             {
                 "condition: AlgebraicEqual".into()
             }
-            Proposition::ConditionIs(condition, _) => match condition.old_form() {
-                OldConditionTerm::Compare { .. } => "condition: native comparison".to_string(),
-                condition => {
-                    let shown = format!("{condition:?}");
-                    let name = shown
-                        .split(|c: char| !c.is_alphanumeric())
-                        .next()
-                        .unwrap_or("")
-                        .to_string();
-                    format!("condition: {name}")
-                }
-            },
+            Proposition::ConditionIs(condition, _)
+                if condition.producer_view().comparison().is_some() =>
+            {
+                "condition: machine comparison".to_string()
+            }
+            Proposition::ConditionIs(condition, _) => {
+                let shown = format!("{condition:?}");
+                let name = shown
+                    .split(|c: char| !c.is_alphanumeric())
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                format!("condition: {name}")
+            }
             proposition => {
                 let shown = format!("{proposition:?}");
                 shown
@@ -8854,12 +8853,11 @@ mod tests {
             let mut facts = ExecutionFacts::new();
             record_load_variable_defining_fact(variable, descriptor.clone(), &mut facts);
             let expected = Proposition::condition_is(
-                OldConditionTerm::Compare {
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
-                    relation: CompareRelation::Equal,
-                    left: Box::new(OldMachineTerm::Variable(variable)),
-                    right: Box::new(descriptor),
-                },
+                    CompareRelation::Equal,
+                    [&OldMachineTerm::Variable(variable), &descriptor],
+                ),
                 true,
             );
             assert_eq!(facts[0].proposition(), &expected, "{kind:?}");
@@ -9019,12 +9017,11 @@ mod tests {
             crate::kernel::LoadKind::Int32,
         );
         let replacement = Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::Variable(variable)),
-                right: Box::new(second_load),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [&OldMachineTerm::Variable(variable), &second_load],
+            ),
             true,
         );
         assert_ne!(fact.proposition(), &replacement);
@@ -11718,11 +11715,10 @@ mod structural_read_connective_tests {
             &OldMachineTerm::constant(3),
         );
         let canonical = canonical_condition_fact(&Proposition::condition_is(comparison, false));
-        let Some((OldConditionTerm::Compare { left, .. }, false)) = canonical.old_condition()
-        else {
+        let Some((_, _, [left, _], false)) = canonical.written_machine_comparison() else {
             panic!("expected a negative comparison");
         };
-        assert_eq!(left.as_ref(), &read);
+        assert_eq!(left, &read);
         assert!(terms_have_same_canonical_form(&read, &named));
         assert!(terms_have_same_canonical_form(&named, &read));
         let other = crate::kernel::OldMachineTerm::read_named(

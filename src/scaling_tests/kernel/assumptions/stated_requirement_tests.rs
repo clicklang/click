@@ -12,12 +12,14 @@ fn stated_query_work_is_independent_of_unrelated_facts() {
         Variable(300),
         Sort::Bitvector32,
         Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::Variable(Variable(300))),
-                right: Box::new(OldMachineTerm::constant(5)),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    &OldMachineTerm::Variable(Variable(300)),
+                    &OldMachineTerm::constant(5),
+                ],
+            ),
             true,
         ),
     );
@@ -26,12 +28,14 @@ fn stated_query_work_is_independent_of_unrelated_facts() {
     for index in 0..128 {
         large = large.assume_proposition(distinct_requirement(10_000 + index, "unrelated"));
         large = large.assume_proposition(Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::Variable(Variable(20_000 + index))),
-                right: Box::new(OldMachineTerm::constant(index as u32)),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    &OldMachineTerm::Variable(Variable(20_000 + index)),
+                    &OldMachineTerm::constant(index as u32),
+                ],
+            ),
             true,
         ));
     }
@@ -130,11 +134,12 @@ fn stated_index_keys_each_fact_once_and_only_when_asked() {
 #[ignore = "nightly: 1.7s in the parallel gate"]
 fn a_32_bit_equality_is_one_fact_at_either_signedness() {
     let x = OldMachineTerm::Variable(Variable(31_000));
-    let equality = |format, right: u32| OldConditionTerm::Compare {
-        format,
-        relation: CompareRelation::Equal,
-        left: Box::new(x.clone()),
-        right: Box::new(OldMachineTerm::constant(right)),
+    let equality = |format, right: u32| {
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            format,
+            CompareRelation::Equal,
+            [&x, &OldMachineTerm::constant(right)],
+        )
     };
     let mut samples = Vec::new();
     for size in [16u32, 64, 256, 1024] {
@@ -144,39 +149,39 @@ fn a_32_bit_equality_is_one_fact_at_either_signedness() {
         ] {
             let mut context = PureFactContext::new();
             for index in 0..size {
-                context = context.assume_condition(
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::UInt32,
-                        relation: CompareRelation::Equal,
-                        left: Box::new(OldMachineTerm::Variable(Variable(
-                            32_000 + u64::from(index),
-                        ))),
-                        right: Box::new(OldMachineTerm::constant(index)),
-                    },
+                context = context.assume_condition_field(
+                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        MachineIntegerType::UInt32,
+                        CompareRelation::Equal,
+                        [
+                            &OldMachineTerm::Variable(Variable(32_000 + u64::from(index))),
+                            &OldMachineTerm::constant(index),
+                        ],
+                    ),
                     true,
                 );
             }
-            let context = context.assume_condition(equality(filed, u32::MAX), true);
+            let context = context.assume_condition_field(equality(filed, u32::MAX), true);
             let twice = context
                 .clone()
-                .assume_condition(equality(queried, u32::MAX), true);
+                .assume_condition_field(equality(queried, u32::MAX), true);
             assert_eq!(
                 twice.fact_counts().0,
                 context.fact_counts().0,
                 "the other signedness files no second fact, size {size}"
             );
             let (own, own_work) = crate::instrumentation::measure_deterministic_work(|| {
-                context.exact_condition_value(&equality(filed, u32::MAX))
+                context.exact_written_condition_value(&equality(filed, u32::MAX))
             });
             let (other, other_work) = crate::instrumentation::measure_deterministic_work(|| {
-                context.exact_condition_value(&equality(queried, u32::MAX))
+                context.exact_written_condition_value(&equality(queried, u32::MAX))
             });
             assert_eq!(own, Some(true), "size {size}");
             assert_eq!(other, own, "{filed:?} found at {queried:?}, size {size}");
             assert_eq!(other_work, own_work, "size {size}");
             assert_eq!(
-                context.exact_condition_value(&equality(queried, 7)),
-                context.exact_condition_value(&equality(filed, 7)),
+                context.exact_written_condition_value(&equality(queried, 7)),
+                context.exact_written_condition_value(&equality(filed, 7)),
                 "size {size}"
             );
             samples.push(other_work);

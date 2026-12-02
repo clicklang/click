@@ -616,12 +616,11 @@ fn a_version_mismatch_names_the_resource_and_both_points() {
     };
     let fact = |memory: &SymbolicMemory| {
         Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(load(memory)),
-                right: Box::new(OldMachineTerm::constant(5)),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [&load(memory), &OldMachineTerm::constant(5)],
+            ),
             true,
         )
     };
@@ -643,12 +642,11 @@ fn a_version_mismatch_names_the_resource_and_both_points() {
     assert_eq!(version_mismatch(&fact(&entry), &fact(&entry)), None);
 
     let other = Proposition::condition_is(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(OldMachineTerm::constant(5)),
-            right: Box::new(OldMachineTerm::constant(5)),
-        },
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [&OldMachineTerm::constant(5), &OldMachineTerm::constant(5)],
+        ),
         true,
     );
     assert_eq!(version_mismatch(&fact(&after), &other), None);
@@ -1360,7 +1358,7 @@ fn structural_read_dependencies_keep_the_observed_point_and_exact_width() {
 
 #[test]
 fn retained_boolean_dependencies_keep_read_order_and_opaque_calls() {
-    use crate::kernel::{BooleanOperandView, KernelTermImport, PureFunctionArgument};
+    use crate::kernel::{KernelTermImport, PureFunctionArgument};
     let memory = intern_memory(entry_memory());
     let read = |name| {
         OldMachineTerm::read_named(
@@ -1369,17 +1367,19 @@ fn retained_boolean_dependencies_keep_read_order_and_opaque_calls() {
             LoadKind::Int32,
         )
     };
-    let source = OldConditionTerm::Compare {
-        format: MachineIntegerType::Int32,
-        relation: CompareRelation::Equal,
-        left: Box::new(OldMachineTerm::Binary {
-            format: MachineIntegerType::Int32,
-            op: crate::kernel::MachineBinaryOp::Add,
-            left: Box::new(read("global:g")),
-            right: Box::new(read("global:h")),
-        }),
-        right: Box::new(OldMachineTerm::constant(0)),
-    };
+    let source = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        MachineIntegerType::Int32,
+        CompareRelation::Equal,
+        [
+            &OldMachineTerm::Binary {
+                format: MachineIntegerType::Int32,
+                op: crate::kernel::MachineBinaryOp::Add,
+                left: Box::new(read("global:g")),
+                right: Box::new(read("global:h")),
+            },
+            &OldMachineTerm::constant(0),
+        ],
+    );
     let application = crate::kernel::SharedPureApplication::intern(
         "opaque_dependency".into(),
         vec![PureFunctionArgument::Value(ProgramValue::Int32(read(
@@ -1387,12 +1387,12 @@ fn retained_boolean_dependencies_keep_read_order_and_opaque_calls() {
         )))],
     );
     let root = crate::kernel::KernelTerm::boolean_if_raw([
-        KernelTermImport::default().condition(&source),
+        KernelTermImport::default().stored_condition(&source),
         StoredConditionTerm::from_written_call(&application).kernel_operand(),
         crate::kernel::KernelTerm::boolean_literal(false),
     ]);
     let mut native = Vec::new();
-    collect_condition_operand_reads(BooleanOperandView::Native(&source), &mut native);
+    collect_condition_operand_reads(source.producer_view(), &mut native);
     let fact =
         Proposition::condition_is(StoredConditionTerm::from_root(root.clone()).unwrap(), true);
     let shared = reads_of_proposition(&fact);

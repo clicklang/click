@@ -350,12 +350,7 @@ pub(in crate::kernel) fn stored_logical_comparison(
     if let Some(words) = retained_comparison_operands(format, operands, in_conditional) {
         return retained_compare(format, relation, words);
     }
-    let condition = condition_for_operand_views_in(format, relation, operands, true);
-    if condition.root().is_some() {
-        condition
-    } else {
-        StoredConditionTerm::from_minted(condition.old_form().clone())
-    }
+    condition_for_operand_views_in(format, relation, operands, true)
 }
 
 /// The truth value specification lowering gives a written top-level 32- or
@@ -878,9 +873,9 @@ fn condition_for_operand_views_in(
 /// syntax-only reading of the selected comparison, not a lowering policy.
 #[cfg(test)]
 pub(crate) fn retained_arithmetic_comparison(
-    condition: &OldConditionTerm,
+    condition: BooleanOperandView<'_>,
 ) -> Option<StoredConditionTerm> {
-    let (format, relation, operands) = BooleanOperandView::Native(condition).comparison()?;
+    let (format, relation, operands) = condition.comparison()?;
     retained_operand_comparison(format, relation, operands)
 }
 
@@ -1130,14 +1125,6 @@ impl NativeComparisonView<'_> {
     }
 }
 
-/// Normalize the polarity of a comparison supplied by an old condition owner.
-pub(crate) fn comparison_view(
-    condition: &OldConditionTerm,
-    value: bool,
-) -> Option<NativeComparisonView<'_>> {
-    comparison_field_view(BooleanOperandView::Native(condition), value)
-}
-
 /// Normalize a comparison's polarity while retaining its producer's operands.
 pub(crate) fn comparison_field_view(
     condition: BooleanOperandView<'_>,
@@ -1329,12 +1316,8 @@ pub(in crate::kernel) fn stored_machine_spelling(
     if native.producer_view().constant().is_some() {
         return None;
     }
-    if let OldConditionTerm::Compare {
-        format,
-        relation,
-        left: written_left,
-        right: written_right,
-    } = native.try_old_form()?
+    if let Some((format, relation, [written_left, written_right])) =
+        native.written_comparison_operands()
     {
         // Canonical comparison construction preserves a variable observation
         // and converts a literal to the selected machine format. More complex
@@ -1343,16 +1326,15 @@ pub(in crate::kernel) fn stored_machine_spelling(
             KernelTermNode::MachineObservation { operand, .. }
                 if matches!(operand.node(), KernelTermNode::Variable(_)) =>
             {
-                Some(operand.with_machine_observation_type(*format))
+                Some(operand.with_machine_observation_type(format))
             }
             KernelTermNode::IntegerLiteral(_) => {
-                Some(KernelTermImport::for_exact_field_inputs().machine(*format, written))
+                Some(KernelTermImport::for_exact_field_inputs().machine(format, written))
             }
             _ => None,
         };
         if let (Some(a), Some(b)) = (operand(left, written_left), operand(right, written_right)) {
-            let root = KernelTerm::boolean_comparison_raw(*format, *relation, [a, b]);
-            root.retain_old_condition_output(native.old_form().clone());
+            let root = KernelTerm::boolean_comparison_raw(format, relation, [a, b]);
             return Some((
                 StoredConditionTerm::from_root(root).expect("machine comparison"),
                 truth,
@@ -1489,13 +1471,14 @@ pub(crate) fn native_comparison_through_integer_operations(
     condition: BooleanOperandView<'_>,
     value: bool,
 ) -> Option<(
-    OldConditionTerm,
+    StoredConditionTerm,
     bool,
     Vec<identity::IntegerOperationRangeBound>,
 )> {
     let (view, bounds) = comparison_view_through_integer_operations(condition, value)?;
     let (native, truth) = view.boxed_condition()?;
-    Some((native.try_old_form()?.clone(), truth, bounds))
+    native.producer_view().comparison()?;
+    Some((native, truth, bounds))
 }
 
 /// The operation bridge before any legacy condition is exported. Range
@@ -1720,16 +1703,12 @@ fn narrow_promotion_preserves_literal_signedness() {
             CompareRelation::LessThan,
             [&left, &right].map(|term| import.machine(format, term)),
         );
-        let written = OldConditionTerm::Compare {
+        let written = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             format,
-            relation: CompareRelation::LessThan,
-            left: Box::new(left),
-            right: Box::new(right),
-        };
-        for input in [
-            BooleanOperandView::Native(&written),
-            BooleanOperandView::Shared(&root),
-        ] {
+            CompareRelation::LessThan,
+            [&left, &right],
+        );
+        for input in [written.producer_view(), BooleanOperandView::Shared(&root)] {
             let promoted = narrow_comparison_as_int32(input).unwrap();
             assert_eq!(promoted.producer_view().constant(), Some(expected));
         }
@@ -1957,17 +1936,17 @@ mod borrowed_comparison_tests {
                 (R::GreaterThan, !signed),
                 (R::GreaterEqual, !signed),
             ] {
-                let condition = OldConditionTerm::Compare {
+                let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
                     relation,
-                    left: Box::new(left.clone()),
-                    right: Box::new(right.clone()),
-                };
+                    [&left, &right],
+                );
                 assert_eq!(
-                    literal_native_comparison_value(BooleanOperandView::Native(&condition)),
+                    literal_native_comparison_value(condition.producer_view()),
                     Some(expected)
                 );
-                let shared = crate::kernel::KernelTermImport::default().condition(&condition);
+                let shared =
+                    crate::kernel::KernelTermImport::default().stored_condition(&condition);
                 assert_eq!(
                     closed_condition_value(BooleanOperandView::Shared(&shared)),
                     Some(expected)
@@ -1984,14 +1963,13 @@ mod borrowed_comparison_tests {
                         expected != truth
                     );
                 }
-                let symbolic = OldConditionTerm::Compare {
+                let symbolic = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
                     relation,
-                    left: Box::new(OldMachineTerm::Variable(Variable(992597))),
-                    right: Box::new(right.clone()),
-                };
+                    [&OldMachineTerm::Variable(Variable(992597)), &right],
+                );
                 assert_eq!(
-                    literal_native_comparison_value(BooleanOperandView::Native(&symbolic)),
+                    literal_native_comparison_value(symbolic.producer_view()),
                     None
                 );
             }
@@ -2010,13 +1988,12 @@ mod borrowed_comparison_tests {
             )),
             right: Box::new(OldMachineTerm::uint64_constant(u64::MAX)),
         };
-        let condition = OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: R::Equal,
-            left: Box::new(sum),
-            right: Box::new(OldMachineTerm::int64_constant(-1)),
-        };
-        let root = KernelTermImport::default().condition(&condition);
+        let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int64,
+            R::Equal,
+            [&sum, &OldMachineTerm::int64_constant(-1)],
+        );
+        let root = KernelTermImport::default().stored_condition(&condition);
         assert_eq!(
             closed_condition_value(BooleanOperandView::Shared(&root)),
             Some(true)
@@ -2039,28 +2016,40 @@ mod borrowed_comparison_tests {
                 (R::GreaterEqual, true, Relation::LessEqual, true),
                 (R::GreaterEqual, false, Relation::Less, false),
             ] {
-                let condition = OldConditionTerm::Compare {
+                let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
                     relation,
-                    left: Box::new(OldMachineTerm::Variable(Variable(982412))),
-                    right: Box::new(OldMachineTerm::Variable(Variable(982413))),
-                };
-                let OldConditionTerm::Compare { left, right, .. } = &condition else {
-                    unreachable!()
-                };
-                let view = comparison_view(&condition, truth).unwrap();
+                    [
+                        &OldMachineTerm::Variable(Variable(982412)),
+                        &OldMachineTerm::Variable(Variable(982413)),
+                    ],
+                );
+                let (_, _, [left, right]) = condition.producer_view().comparison().unwrap();
+                let view = comparison_field_view(condition.producer_view(), truth).unwrap();
                 assert_eq!(view.format, format);
                 assert_eq!(view.relation, expected);
                 let written = if swapped {
-                    [right.as_ref(), left.as_ref()]
+                    [right, left]
                 } else {
-                    [left.as_ref(), right.as_ref()]
+                    [left, right]
                 };
-                for (operand, written) in view.operands.iter().zip(written) {
-                    let MachineOperandView::Old(value) = operand.operand_view() else {
-                        panic!("borrowed input")
-                    };
-                    assert!(std::ptr::eq(value, written));
+                for (operand, expected) in view.operands.iter().zip(written) {
+                    match (operand, expected) {
+                        (ComparisonOperand::Owned(atom), MachineOperandView::Shared(root)) => {
+                            assert_eq!(format.format().bits(), 32);
+                            assert_eq!(Some(atom.clone()), root.written_machine_atom());
+                        }
+                        (ComparisonOperand::Written(a), MachineOperandView::Old(b)) => {
+                            assert!(std::ptr::eq(*a, b));
+                        }
+                        (_, MachineOperandView::Shared(expected)) => {
+                            let MachineOperandView::Shared(actual) = operand.operand_view() else {
+                                panic!("expected the original retained operand");
+                            };
+                            assert_eq!(actual.id(), expected.id());
+                        }
+                        _ => panic!("expected the original written operand"),
+                    }
                 }
             }
         }

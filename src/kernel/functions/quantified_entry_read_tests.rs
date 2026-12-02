@@ -110,12 +110,11 @@ fn sample(unrelated: usize, quantities: usize) -> usize {
     assert_eq!(guards.len(), quantities);
     assert!(guards.iter().all(|guard| guard
         == &Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterEqual,
-                left: Box::new(OldMachineTerm::constant(4)),
-                right: Box::new(OldMachineTerm::constant(0))
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::GreaterEqual,
+                [&OldMachineTerm::constant(4), &OldMachineTerm::constant(0)]
+            ),
             true
         )));
     assert!(

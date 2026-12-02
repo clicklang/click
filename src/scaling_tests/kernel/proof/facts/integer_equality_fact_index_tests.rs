@@ -15,12 +15,11 @@ fn wide_equality_decision_uses_only_its_indexed_component() {
     let middle = OldMachineTerm::Variable(Variable(211_001));
     let equality = |a: OldMachineTerm, b: OldMachineTerm| {
         Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left: Box::new(a),
-                right: Box::new(b),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int64,
+                CompareRelation::Equal,
+                [&a, &b],
+            ),
             true,
         )
     };
@@ -61,31 +60,28 @@ fn a_narrow_equality_does_not_decide_a_wide_one() {
     let left = OldMachineTerm::Variable(Variable(211_000));
     let middle = OldMachineTerm::Variable(Variable(211_001));
     let required = Proposition::condition_is(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left: Box::new(left.clone()),
-            right: Box::new(OldMachineTerm::uint64_constant(7)),
-        },
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int64,
+            CompareRelation::Equal,
+            [&left, &OldMachineTerm::uint64_constant(7)],
+        ),
         true,
     );
     let narrow = PureFactStore::from_ordered(&[
         Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(left),
-                right: Box::new(middle.clone()),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [&left, &middle],
+            ),
             true,
         ),
         Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left: Box::new(middle),
-                right: Box::new(OldMachineTerm::uint64_constant(7)),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int64,
+                CompareRelation::Equal,
+                [&middle, &OldMachineTerm::uint64_constant(7)],
+            ),
             true,
         ),
     ]);
@@ -320,12 +316,11 @@ fn integer_alpha_index_keeps_one_source_for_renamed_fold_restatements() {
 #[test]
 fn proper_conjunct_index_walks_deep_conjunction_iteratively() {
     let leaf = Proposition::condition_is(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(OldMachineTerm::constant(0)),
-            right: Box::new(OldMachineTerm::constant(0)),
-        },
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [&OldMachineTerm::constant(0), &OldMachineTerm::constant(0)],
+        ),
         true,
     );
     let mut fact = leaf.clone();
@@ -465,23 +460,24 @@ fn memory_erased_same_bucket_lookup_scales_without_deep_dedup() {
             .iter()
             .map(|memory| {
                 Proposition::condition_is(
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::Equal,
-                        left: Box::new(load(memory)),
-                        right: Box::new(OldMachineTerm::constant(0)),
-                    },
+                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::Equal,
+                        [&load(memory), &OldMachineTerm::constant(0)],
+                    ),
                     true,
                 )
             })
             .collect::<Vec<_>>();
         let required = Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(load(memories.last().unwrap())),
-                right: Box::new(OldMachineTerm::constant(0)),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    &load(memories.last().unwrap()),
+                    &OldMachineTerm::constant(0),
+                ],
+            ),
             true,
         );
         let proof_facts = PureFactStore::from_ordered(&facts);
@@ -513,7 +509,7 @@ fn proper_conjunct_observation_keys_ignore_unrelated_facts() {
     let condition =
         StoredConditionTerm::uint64_less_equal(sum, OldMachineTerm::uint64_constant(127));
     let native = Proposition::condition_is(condition.clone(), true);
-    let retained_condition = retained_arithmetic_comparison(condition.old_form()).unwrap();
+    let retained_condition = retained_arithmetic_comparison(condition.producer_view()).unwrap();
     let retained = Proposition::condition_is(retained_condition.clone(), true);
     let opposite = Proposition::condition_is(retained_condition, false);
     let mut work = Vec::new();

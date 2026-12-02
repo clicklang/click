@@ -1392,13 +1392,6 @@ fn collect_predicate_carriers(condition: &OldConditionTerm, variables: &mut Carr
             }
         }
 
-        crate::kernel::binary_bitvector_condition!(left, right) => {
-            collect_bitvector_carriers(left, variables);
-            if variables.exhausted() {
-                return;
-            }
-            collect_bitvector_carriers(right, variables);
-        }
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             collect_pointer_offset_carriers(left, variables);
             if variables.exhausted() {
@@ -1589,14 +1582,6 @@ pub(in crate::kernel::proof) fn folded_machine_condition(
     condition: OldConditionTerm,
 ) -> StoredConditionTerm {
     match condition {
-        OldConditionTerm::Compare {
-            format,
-            relation,
-            left,
-            right,
-        } if folds_rewritten_comparison(format, relation) => {
-            StoredConditionTerm::machine_compare(format, relation, *left, *right)
-        }
         condition => StoredConditionTerm::from_native_input(condition),
     }
 }
@@ -2220,26 +2205,16 @@ impl BoundedIndexKey {
 // Build once, on the first unsigned wide-offset query, from explicitly cited
 // conditions. Later offset queries check their full-width index by key. Scalar
 // normalization never prepares this pointer-only index.
-fn bounded_uint64_indices(
-    conditions: &HashMap<OldConditionTerm, bool>,
-    machine_citations: Option<&ConditionFacts>,
+fn bounded_uint64_indices<'a>(
+    conditions: impl Iterator<Item = (&'a StoredConditionTerm, &'a bool)>,
 ) -> std::collections::HashSet<BoundedIndexKey> {
     use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
 
-    let native = conditions.iter().filter_map(|(condition, value)| {
-        crate::instrumentation::record_deterministic_work(1);
-        let (format, relation, operands) = condition.written_comparison_operands()?;
-        Some((format, relation, operands, *value))
-    });
-    let stored = machine_citations
-        .into_iter()
-        .flat_map(ConditionFacts::stored_explicit_input)
+    conditions
         .filter_map(|(condition, &value)| {
             let (format, relation, operands) = condition.written_comparison_operands()?;
             Some((format, relation, operands, value))
-        });
-    native
-        .chain(stored)
+        })
         .filter_map(|(format, relation, operands, value)| {
             if format != MachineIntegerType::UInt64 {
                 return None;
@@ -2551,6 +2526,9 @@ impl<'a> TermRewrite<'a> {
     ) -> StoredConditionTerm {
         if let Some(guards) = &mut self.collected_conditions {
             guards.push(condition.clone());
+        }
+        if let Some(value) = self.exact_guard_value(condition) {
+            return StoredConditionTerm::constant(value);
         }
         if let Some(field) = self
             .rewrite_boolean_field(condition)
@@ -6459,13 +6437,20 @@ impl<'a> TermRewrite<'a> {
     ) -> AddressOffset {
         let value = self.index_bits(value);
         let bounded = wide == Some(true)
-            && self.conditions.is_some_and(|conditions| {
-                self.bounded_uint64_indices
-                    .get_or_insert_with(|| {
-                        bounded_uint64_indices(conditions, self.machine_citations)
-                    })
-                    .contains(&BoundedIndexKey::of(&value))
-            });
+            && (self.machine_citations.is_some() || self.logical_conditions.is_some())
+            && self
+                .bounded_uint64_indices
+                .get_or_insert_with(|| {
+                    let indexed = self
+                        .machine_citations
+                        .into_iter()
+                        .flat_map(ConditionFacts::stored_explicit_input);
+                    let supplied = self.logical_conditions.into_iter().flatten().inspect(|_| {
+                        crate::instrumentation::record_deterministic_work(1);
+                    });
+                    bounded_uint64_indices(indexed.chain(supplied))
+                })
+                .contains(&BoundedIndexKey::of(&value));
         if bounded {
             self.changed = true;
             let narrowed = if let Some(root) = value.shared_operand() {
@@ -6617,9 +6602,6 @@ impl<'a> TermRewrite<'a> {
         }
     }
     fn cited_condition_value(&self, condition: &OldConditionTerm) -> Option<bool> {
-        if let Some((format, relation, operands)) = condition.written_comparison_operands() {
-            return self.cited_machine_comparison_value(format, relation, operands);
-        }
         self.conditions
             .and_then(
                 |facts| match WrittenPointerEquality::from_condition(condition) {
@@ -6661,14 +6643,6 @@ impl<'a> TermRewrite<'a> {
                         None
                     }
                 })
-            })
-            .or_else(|| {
-                StoredConditionTerm::cited_machine_comparison_value(
-                    self.conditions?,
-                    format,
-                    relation,
-                    operands,
-                )
             })
             .or_else(|| {
                 let graph = self.cited_conditions?;
@@ -6750,16 +6724,7 @@ impl<'a> TermRewrite<'a> {
             .copied()
             .or_else(|| {
                 let facts = self.conditions.filter(|facts| !facts.is_empty())?;
-                if let Some(value) =
-                    field.with_written_pointer_equality(|pair| pair.cited_value(facts))
-                {
-                    return value;
-                }
-                let written = field.try_old_form()?;
-                facts
-                    .get(written)
-                    .or_else(|| facts.get(&written.flipped_machine_comparison()))
-                    .copied()
+                field.with_written_pointer_equality(|pair| pair.cited_value(facts))?
             })
             .or_else(|| {
                 self.cited_conditions.and_then(|graph| {
@@ -6850,7 +6815,7 @@ impl<'a> TermRewrite<'a> {
             .or_else(|| self.rewrite_float_predicate(field.operand_view()))
             .or_else(|| self.rewrite_algebraic_equality(field.operand_view()))
             .or_else(|| self.rewrite_stored_overflow(view))
-            .unwrap_or_else(|| self.condition(&field.written_for_condition_match()))
+            .unwrap_or_else(|| self.condition(field.old_form()))
     }
 
     fn rewrite_stored_machine_comparison(
@@ -7031,9 +6996,6 @@ impl<'a> TermRewrite<'a> {
             self.changed = true;
             return to.stored_field();
         }
-        if let Some((format, relation, operands)) = v.written_comparison_operands() {
-            return self.rewrite_machine_comparison(format, relation, operands);
-        }
         match v {
             OldConditionTerm::PointerEqual(a, b) => self.rewrite_written_pointer_comparison(a, b),
             OldConditionTerm::AddressEqual(a, b) => {
@@ -7045,9 +7007,6 @@ impl<'a> TermRewrite<'a> {
                 let pair =
                     StoredConditionTerm::written_offset_equal(&self.offset(a), &self.offset(b));
                 self.finish_condition(pair)
-            }
-            OldConditionTerm::Compare { .. } => {
-                unreachable!("machine comparisons are rewritten above")
             }
         }
     }
@@ -7181,6 +7140,10 @@ impl<'a> TermRewrite<'a> {
                 arguments,
             } if self.collected_conditions.is_some()
                 || self.equality_graph.is_some()
+                || self.machine_citations.is_some()
+                || self
+                    .logical_conditions
+                    .is_some_and(|facts| !facts.is_empty())
                 || self.conditions.is_some_and(|facts| !facts.is_empty()) =>
             {
                 let [a, b] = arguments.each_ref().map(|word| {
@@ -7330,6 +7293,7 @@ impl<'a> TermRewrite<'a> {
         self.logical_conditions
             .and_then(|facts| facts.get(guard))
             .copied()
+            .or_else(|| self.machine_citations?.stored_value(guard))
             .or_else(|| {
                 let facts = self.conditions.filter(|facts| !facts.is_empty())?;
                 facts.get(guard.try_old_form()?).copied()
@@ -7340,6 +7304,7 @@ impl<'a> TermRewrite<'a> {
         if self.collected_conditions.is_none()
             && self.conditions.is_none_or(HashMap::is_empty)
             && self.logical_conditions.is_none_or(HashMap::is_empty)
+            && self.machine_citations.is_none()
         {
             return false;
         }
@@ -8513,16 +8478,15 @@ mod tests {
             true,
         );
         for limit in [i32::MAX as u64, i32::MAX as u64 + 1] {
+            let native_facts = HashMap::new();
             let conditions = HashMap::from([(
                 StoredConditionTerm::uint64_less_equal(
                     native.clone(),
                     OldMachineTerm::uint64_constant(limit),
-                )
-                .old_form()
-                .clone(),
+                ),
                 true,
             )]);
-            let mut rewrite = TermRewrite::for_conditions(&conditions);
+            let mut rewrite = TermRewrite::for_decided_guards(&native_facts, &conditions);
             let before = KernelTermExport::machine_export_count();
             let actual = rewrite.offset(&offset.clone());
             assert_eq!(KernelTermExport::machine_export_count(), before);
@@ -8552,13 +8516,15 @@ mod tests {
     #[test]
     fn conditional_reduction_does_not_use_outer_facts_under_a_binder() {
         let variable = Variable(51);
-        let condition = OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(OldMachineTerm::Variable(variable)),
-            right: Box::new(OldMachineTerm::constant(0)),
-        };
-        let conditions = HashMap::from([(condition.clone(), true)]);
+        let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [
+                &OldMachineTerm::Variable(variable),
+                &OldMachineTerm::constant(0),
+            ],
+        );
+        let conditions = ConditionFacts::default().with_inserted(condition.clone(), true);
         let input = OldMachineTerm::RangeFold {
             start: Box::new(OldMachineTerm::constant(0)),
             end: Box::new(OldMachineTerm::constant(2)),
@@ -8566,12 +8532,17 @@ mod tests {
             accumulator: Variable(52),
             item: variable,
             body: Box::new(OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::from_native_input(condition),
+                condition: condition,
                 then_term: Box::new(OldMachineTerm::constant(7)),
                 else_term: Box::new(OldMachineTerm::constant(0)),
             }),
         };
-        assert_eq!(TermRewrite::for_conditions(&conditions).bits(&input), input);
+        assert_eq!(
+            TermRewrite::for_conditions(&HashMap::new())
+                .with_machine_citations(&conditions)
+                .bits(&input),
+            input
+        );
     }
 
     #[test]
@@ -8898,22 +8869,25 @@ mod tests {
         let variable = OldMachineTerm::Variable(Variable(3_103_906));
         let native = AddressOffset::scaled_int64_node(variable.clone(), 8, true);
         let input = StoredPointerOffset::from(native.clone());
-        let conditions = HashMap::from([(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::UInt64,
-                relation: CompareRelation::LessEqual,
-                left: Box::new(variable.clone()),
-                right: Box::new(OldMachineTerm::uint64_constant(i32::MAX as u64)),
-            },
+        let empty = HashMap::new();
+        let conditions = ConditionFacts::default().with_inserted(
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::UInt64,
+                CompareRelation::LessEqual,
+                [&variable, &OldMachineTerm::uint64_constant(i32::MAX as u64)],
+            ),
             true,
-        )]);
-        let expected = TermRewrite::for_conditions(&conditions).offset(&native);
+        );
+        let expected = TermRewrite::for_conditions(&empty)
+            .with_machine_citations(&conditions)
+            .offset(&native);
         assert!(matches!(
             expected.clone().view(),
             crate::kernel::OffsetView::Int32Scaled { byte_width: 8, .. }
         ));
-        let Term::PointerOffset(actual) =
-            TermRewrite::for_conditions(&conditions).term(&Term::PointerOffset(input.clone()))
+        let Term::PointerOffset(actual) = TermRewrite::for_conditions(&empty)
+            .with_machine_citations(&conditions)
+            .term(&Term::PointerOffset(input.clone()))
         else {
             unreachable!();
         };
@@ -9145,28 +9119,30 @@ mod tests {
                     arguments,
                 };
                 right = OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from_native_input(
-                        OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int32,
-                            relation: CompareRelation::Equal,
-                            left: Box::new(OldMachineTerm::Variable(Variable(20_000 + index))),
-                            right: Box::new(OldMachineTerm::constant(0)),
-                        },
+                    condition: crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::Equal,
+                        [
+                            &OldMachineTerm::Variable(Variable(20_000 + index)),
+                            &OldMachineTerm::constant(0),
+                        ],
                     ),
                     then_term: Box::new(fanout),
                     else_term: Box::new(OldMachineTerm::constant(0)),
                 };
             }
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(crate::kernel::OldMachineTerm::read_named(
-                    crate::kernel::ProgramPoint::of_memory(&memory),
-                    pointer.clone(),
-                    crate::kernel::LoadKind::Int32,
-                )),
-                right: Box::new(right),
-            }
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    &crate::kernel::OldMachineTerm::read_named(
+                        crate::kernel::ProgramPoint::of_memory(&memory),
+                        pointer.clone(),
+                        crate::kernel::LoadKind::Int32,
+                    ),
+                    &right,
+                ],
+            )
         };
         let memory_with_unrelated_blocks = |count: u64| {
             let mut memory = SymbolicMemory::new().with_block("array", 8);
@@ -9175,7 +9151,7 @@ mod tests {
             }
             memory
         };
-        let run = |condition: OldConditionTerm, tactic: crate::instrumentation::TacticEvent| {
+        let run = |condition: StoredConditionTerm, tactic: crate::instrumentation::TacticEvent| {
             let program_replacements = BTreeMap::from([(
                 source,
                 TypedProgramValueReplacement::Bitvector(OldMachineTerm::Variable(replacement)),
@@ -9791,25 +9767,19 @@ mod tests {
                 .with_address(Address::from_integer_address(word.clone()))
                 .into_shared()
         });
+        let native_facts = HashMap::new();
         let facts = HashMap::from([
             (
-                StoredConditionTerm::uint64_less_equal(a.clone(), b.clone())
-                    .old_form()
-                    .clone(),
+                StoredConditionTerm::uint64_less_equal(a.clone(), b.clone()),
                 true,
             ),
-            (
-                StoredConditionTerm::uint64_less_than(a, b)
-                    .old_form()
-                    .clone(),
-                false,
-            ),
+            (StoredConditionTerm::uint64_less_than(a, b), false),
         ]);
         let root = KernelTerm::pointer_equal_raw(pointers);
         let goal =
             Proposition::condition_is(StoredConditionTerm::from_root(root.clone()).unwrap(), false);
         assert_eq!(
-            TermRewrite::for_conditions(&facts)
+            TermRewrite::for_decided_guards(&native_facts, &facts)
                 .proposition(&goal)
                 .literal_condition(),
             Some((true, false))
@@ -11549,12 +11519,11 @@ mod comparison_read_batch_tests {
                 (CompareRelation::LessThan, 3, false),
             ] {
                 let input = Proposition::condition_is(
-                    OldConditionTerm::Compare {
+                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         format,
                         relation,
-                        left: Box::new(read.clone()),
-                        right: Box::new(literal(rhs)),
-                    },
+                        [&read, &literal(rhs)],
+                    ),
                     true,
                 );
                 assert_eq!(
@@ -11569,7 +11538,7 @@ mod comparison_read_batch_tests {
                 let result = structural.proposition(&input);
                 assert!(structural.refusal().is_none());
                 assert!(
-                    matches!(&result, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare { .. }, _))))
+                    matches!(&result, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.written_machine_comparison(), Some((_, _, [_, _], _))))
                 );
             }
         }

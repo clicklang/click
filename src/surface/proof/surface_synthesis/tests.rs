@@ -7452,7 +7452,7 @@ fn shared_algebraic_reads_and_variables_raise_without_tree_exports() {
 fn shared_boolean_raising_preserves_overflow_and_algebraic_spelling() {
     use crate::kernel::{
         AlgebraicTermNode, AlgebraicValue, AlgebraicValueType, KernelMatch, KernelTermExport,
-        KernelTermImport, MachineOperandView,
+        MachineOperandView,
     };
     let _session = crate::kernel::VerificationSession::enter();
     let variable = Variable(999986);

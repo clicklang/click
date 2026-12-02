@@ -1184,7 +1184,12 @@ fn cached_pointer_reads_retain_their_current_cell_identity() {
             );
         let initial = intern_memory_ref(&memory);
         let initial_read = Address::loaded_value(&initial, &address);
-        context.register_checked_pointer_read_at(&initial_read, &initial, None, &address);
+        context.register_checked_pointer_read_at(
+            &initial_read,
+            &initial,
+            &crate::kernel::ProgramPoint::at(&initial),
+            &address,
+        );
         assert!(context.pointers_known_equal(&stored, &initial_read));
         for index in 0..count {
             let before = memory.clone();
@@ -1267,10 +1272,11 @@ fn cached_pointer_reads_retain_their_current_cell_identity() {
         );
         let changed = logical_pointer_read(&later, &address, &context);
         let later_read = Address::symbolic(Variable(98_000 + count));
+        let later_memory = intern_memory_ref(&later);
         context.register_checked_pointer_read_at(
             &later_read,
-            &intern_memory_ref(&later),
-            None,
+            &later_memory,
+            &crate::kernel::ProgramPoint::at(&later_memory),
             &address,
         );
         assert!(proven_equal(&changed, &replacement, &context));

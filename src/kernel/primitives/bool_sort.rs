@@ -182,11 +182,6 @@ impl super::StoredConditionTerm {
         }
         let mut import = super::KernelTermImport::for_exact_field_inputs();
         let guard = import.stored_condition(&self);
-        if self.root().is_none()
-            && let Some(written @ OldConditionTerm::Compare { .. }) = self.available_written()
-        {
-            guard.retain_old_condition_output(written.clone());
-        }
         let root = super::KernelTerm::boolean_if([
             guard,
             super::KernelTerm::boolean_literal(false),

@@ -23,12 +23,6 @@ enum MemoryMatchOperands<'a> {
 
 fn memory_match_operands(condition: &OldConditionTerm) -> MemoryMatchOperands<'_> {
     match condition {
-        OldConditionTerm::Compare {
-            format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
-            relation,
-            left,
-            right,
-        } => MemoryMatchOperands::Words(*format, *relation, left, right),
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             MemoryMatchOperands::Offsets(left, right)
         }
@@ -45,12 +39,7 @@ fn stored_word_match_operands(
     else {
         return None;
     };
-    let operands = if let Some(written) = view.native_leaf() {
-        let (_, left, right) = written.as_bitvector_comparison()?;
-        [left, right]
-    } else {
-        condition.written_machine_predicate_operands()?.1
-    };
+    let (_, operands) = condition.written_machine_predicate_operands()?;
     Some((format, relation, operands))
 }
 
@@ -72,6 +61,10 @@ impl PureFactContext {
         }
         if let Some((format, relation, [left, right])) = stored_word_match_operands(condition) {
             return self.indexed_word_match(format, relation, left, right, value);
+        }
+        if view.comparison().is_some() {
+            crate::instrumentation::record_deterministic_work(1);
+            return self.condition_facts.stored_value(condition) == Some(value);
         }
         self.has_matching_condition_fact_for_memory_resolution(condition.old_form(), value)
     }
@@ -253,6 +246,22 @@ impl PureFactContext {
                 target,
             );
         }
+        if view.comparison().is_some() || target.comparison().is_some() {
+            let target = target.stored_field();
+            if fact.matches_written_field(&target) {
+                return true;
+            }
+            let (Some((ff, fr, [fl, ft])), Some((tf, tr, [tl, tt]))) = (
+                stored_word_match_operands(fact),
+                stored_word_match_operands(&target),
+            ) else {
+                return false;
+            };
+            return self.memory_operands_match(
+                MemoryMatchOperands::Words(ff, fr, fl, ft),
+                MemoryMatchOperands::Words(tf, tr, tl, tt),
+            );
+        }
         fact.exact_syntax_match(target).unwrap_or_else(|| {
             self.condition_matches_after_memory_resolution(fact.old_form(), &target.native())
         })
@@ -340,13 +349,15 @@ mod memory_condition_match_tests {
         relation: CompareRelation,
         left: u64,
         right: u64,
-    ) -> OldConditionTerm {
-        OldConditionTerm::Compare {
+    ) -> StoredConditionTerm {
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             format,
             relation,
-            left: Box::new(OldMachineTerm::Variable(Variable(left))),
-            right: Box::new(OldMachineTerm::Variable(Variable(right))),
-        }
+            [
+                &OldMachineTerm::Variable(Variable(left)),
+                &OldMachineTerm::Variable(Variable(right)),
+            ],
+        )
     }
 
     #[test]
@@ -362,26 +373,32 @@ mod memory_condition_match_tests {
                 (GreaterEqual, LessEqual),
             ] {
                 let context = PureFactContext::new()
-                    .assume_condition(comparison(Int32, Equal, 960_000, 960_002), true)
-                    .assume_condition(comparison(Int32, Equal, 960_001, 960_003), true)
-                    .assume_condition(comparison(format, relation, 960_000, 960_001), true);
-                assert!(context.has_matching_condition_fact_for_memory_resolution(
-                    &comparison(format, reversed, 960_003, 960_002),
-                    true
-                ));
+                    .assume_condition_field(comparison(Int32, Equal, 960_000, 960_002), true)
+                    .assume_condition_field(comparison(Int32, Equal, 960_001, 960_003), true)
+                    .assume_condition_field(comparison(format, relation, 960_000, 960_001), true);
+                assert!(
+                    context.has_matching_stored_condition_fact_for_memory_resolution(
+                        &comparison(format, reversed, 960_003, 960_002),
+                        true
+                    )
+                );
                 let other_format = if format == Int32 { UInt32 } else { Int32 };
-                assert!(!context.has_matching_condition_fact_for_memory_resolution(
-                    &comparison(other_format, reversed, 960_003, 960_002),
-                    true
-                ));
+                assert!(
+                    !context.has_matching_stored_condition_fact_for_memory_resolution(
+                        &comparison(other_format, reversed, 960_003, 960_002),
+                        true
+                    )
+                );
             }
         }
         let words = PureFactContext::new()
-            .assume_condition(comparison(Int32, Equal, 960_004, 960_005), true);
-        assert!(words.has_matching_condition_fact_for_memory_resolution(
-            &comparison(UInt32, Equal, 960_005, 960_004),
-            true
-        ));
+            .assume_condition_field(comparison(Int32, Equal, 960_004, 960_005), true);
+        assert!(
+            words.has_matching_stored_condition_fact_for_memory_resolution(
+                &comparison(UInt32, Equal, 960_005, 960_004),
+                true
+            )
+        );
         let offsets = OldConditionTerm::address_offset_equal(
             AddressOffset::variable(Variable(960_006)),
             AddressOffset::variable(Variable(960_007)),
@@ -410,10 +427,8 @@ mod memory_condition_match_tests {
         for value in [false, true] {
             let source = StoredConditionTerm::unsigned_less_than(sum.clone(), var(996_002));
             let held = base.clone().assume_condition_field(source.clone(), value);
-            assert_eq!(
-                held.indexed_matching_condition_fact_for_memory_resolution(goal.old_form(), value),
-                Some(true)
-            );
+            let (format, relation, [left, right]) = goal.written_comparison_operands().unwrap();
+            assert!(held.indexed_word_match(format, relation, left, right, value));
             assert!(held.has_matching_stored_condition_fact_for_memory_resolution(&goal, value));
             // Without the zero-addend equality, the predicate cannot transfer.
             let no_zero = PureFactContext::new().assume_condition_field(source.clone(), value);
@@ -488,10 +503,17 @@ mod memory_condition_match_tests {
                 }
             }
             let held = PureFactContext::new().assume_condition_field(source, true);
-            assert_eq!(
-                held.indexed_matching_condition_fact_for_memory_resolution(goal.old_form(), true),
-                Some(true)
-            );
+            if let Some((format, relation, [left, right])) = goal.written_comparison_operands() {
+                assert!(held.indexed_word_match(format, relation, left, right, true));
+            } else {
+                assert_eq!(
+                    held.indexed_matching_condition_fact_for_memory_resolution(
+                        goal.old_form(),
+                        true
+                    ),
+                    Some(true)
+                );
+            }
         }
     }
 
@@ -557,12 +579,12 @@ mod memory_condition_match_tests {
             960_010,
             960_011,
         );
-        let parent = PureFactContext::new().assume_condition(goal.clone(), true);
-        assert!(parent.has_matching_condition_fact_for_memory_resolution(&goal, true));
-        assert!(!parent.has_matching_condition_fact_for_memory_resolution(&goal, false));
-        let child = PureFactContext::new().assume_condition(goal.clone(), false);
-        assert!(child.has_matching_condition_fact_for_memory_resolution(&goal, false));
-        assert!(!child.has_matching_condition_fact_for_memory_resolution(&goal, true));
+        let parent = PureFactContext::new().assume_condition_field(goal.clone(), true);
+        assert!(parent.has_matching_stored_condition_fact_for_memory_resolution(&goal, true));
+        assert!(!parent.has_matching_stored_condition_fact_for_memory_resolution(&goal, false));
+        let child = PureFactContext::new().assume_condition_field(goal.clone(), false);
+        assert!(child.has_matching_stored_condition_fact_for_memory_resolution(&goal, false));
+        assert!(!child.has_matching_stored_condition_fact_for_memory_resolution(&goal, true));
         let reversed = comparison(
             MachineIntegerType::UInt64,
             CompareRelation::GreaterThan,
@@ -570,7 +592,7 @@ mod memory_condition_match_tests {
             960_010,
         );
         assert!(
-            !parent.has_matching_condition_fact_for_memory_resolution(&reversed, true),
+            !parent.has_matching_stored_condition_fact_for_memory_resolution(&reversed, true),
             "this matcher only transports 32-bit comparisons and offsets; wider conditions need exact identity"
         );
     }
@@ -598,6 +620,11 @@ impl SelectedFacts<'_> {
         {
             return self.decide_selected_machine_order(field, format, relation, operands, true);
         }
+        if let Some((format, CompareRelation::Equal, [left, right])) =
+            field.written_comparison_operands()
+        {
+            return self.decide_selected_machine_equality(field, format, left, right);
+        }
         if let Some([left, right]) = view.written_algebraic_equality() {
             return self
                 .known_stored_condition_value(field)
@@ -622,6 +649,68 @@ impl SelectedFacts<'_> {
                     .find(|v| self.proves_condition_from_selected_facts(view, *v))
             })
             .or_else(|| self.decide_boolean_operand(view))
+    }
+
+    fn decide_selected_machine_equality(
+        &self,
+        field: &StoredConditionTerm,
+        format: MachineIntegerType,
+        left: &OldMachineTerm,
+        right: &OldMachineTerm,
+    ) -> Option<bool> {
+        let view = field.producer_view();
+        if let Some(value) = self
+            .known_stored_condition_value(field)
+            .or_else(|| self.decide_selected_order_prefix(view))
+        {
+            return Some(value);
+        }
+        match format {
+            MachineIntegerType::Int64 => {
+                if let Some(pointer_equality) =
+                    OldConditionTerm::address_equality_as_pointer_equality(left, right)
+                {
+                    return self.decide_selected_field(&pointer_equality);
+                }
+                if let Some((pointer, alignment)) = field.as_pointer_alignment() {
+                    return self.decide_pointer_alignment(pointer, alignment);
+                }
+                if self.uint64_values_known_equal(left, right) {
+                    return Some(true);
+                }
+                match (
+                    self.wide_constant_from_equalities(left),
+                    self.wide_constant_from_equalities(right),
+                ) {
+                    (Some(left), Some(right)) => Some(left == right),
+                    _ => self.decide_uint64_equality_extras(left, right),
+                }
+            }
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
+                let narrowed_constant = |term: &OldMachineTerm| match term {
+                    cast_term!(UInt32From64, wide) => self
+                        .wide_constant_from_equalities(wide)
+                        .map(|bits| bits as u32),
+                    bits32_constant!(bits) => Some(constant_u32(*bits)),
+                    _ => None,
+                };
+                if let (Some(left), Some(right)) =
+                    (narrowed_constant(left), narrowed_constant(right))
+                {
+                    return Some(left == right);
+                }
+                if bitvector_terms_proven_equal_for_memory_resolution(left, right, self)
+                    || self.proves_condition_from_selected_facts(view, true)
+                {
+                    Some(true)
+                } else if bitvector_same_base_nonzero_const_offset(left, right) {
+                    Some(false)
+                } else {
+                    None
+                }
+            }
+            _ => self.decide_selected_fact_or_order(view, true),
+        }
     }
 
     fn known_selected_overflow(&self, field: &StoredConditionTerm) -> Option<bool> {
@@ -685,97 +774,8 @@ impl SelectedFacts<'_> {
     }
 
     pub(crate) fn decide_selected_condition(&self, condition: &OldConditionTerm) -> Option<bool> {
-        if let Some(pair) = WrittenPointerEquality::from_condition(condition) {
-            return self.decide_selected_pointer(&pair.stored(), pair);
-        }
-        let view = BooleanOperandView::Native(condition);
-        if let Some((format, relation, operands)) = view.comparison()
-            && relation != CompareRelation::Equal
-        {
-            return self.decide_selected_machine_order(
-                &view.stored_field(),
-                format,
-                relation,
-                operands,
-                true,
-            );
-        }
-        if let Some(value) = self.known_condition_value(condition) {
-            return Some(value);
-        }
-        if let Some(value) = self.decide_selected_order_prefix(view) {
-            return Some(value);
-        }
-
-        match condition {
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            } if OldConditionTerm::address_equality_as_pointer_equality(left, right).is_some() => {
-                OldConditionTerm::address_equality_as_pointer_equality(left, right)
-                    .and_then(|condition| self.decide_selected_field(&condition))
-            }
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left: _,
-                right: _,
-            } if condition.as_pointer_alignment().is_some() => {
-                let (pointer, alignment) = condition.as_pointer_alignment()?;
-                self.decide_pointer_alignment(pointer, alignment)
-            }
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            } => {
-                if self.uint64_values_known_equal(left, right) {
-                    return Some(true);
-                }
-                match (
-                    self.wide_constant_from_equalities(left),
-                    self.wide_constant_from_equalities(right),
-                ) {
-                    (Some(left), Some(right)) => Some(left == right),
-                    _ => self.decide_uint64_equality_extras(left, right),
-                }
-            }
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            } => {
-                let narrowed_constant = |term: &OldMachineTerm| match term {
-                    cast_term!(UInt32From64, wide) => self
-                        .wide_constant_from_equalities(wide)
-                        .map(|bits| bits as u32),
-                    bits32_constant!(bits) => Some(constant_u32(*bits)),
-                    _ => None,
-                };
-                if let (Some(left), Some(right)) =
-                    (narrowed_constant(left), narrowed_constant(right))
-                {
-                    return Some(left == right);
-                }
-                if bitvector_terms_proven_equal_for_memory_resolution(left, right, self)
-                    || self.proves_condition_from_selected_facts(
-                        BooleanOperandView::Native(condition),
-                        true,
-                    )
-                {
-                    Some(true)
-                } else if bitvector_same_base_nonzero_const_offset(left, right) {
-                    Some(false)
-                } else {
-                    None
-                }
-            }
-            _ => self.decide_selected_fact_or_order(view, true),
-        }
+        let pair = WrittenPointerEquality::from_condition(condition)?;
+        self.decide_selected_pointer(&pair.stored(), pair)
     }
 
     fn decide_selected_order_prefix(&self, view: BooleanOperandView<'_>) -> Option<bool> {
@@ -1002,7 +1002,7 @@ impl SelectedFacts<'_> {
         {
             return self.decide_selected_machine_order(field, format, relation, operands, false);
         }
-        if field.pointer_equality().is_some() {
+        if view.comparison().is_some() || field.pointer_equality().is_some() {
             return self
                 .known_stored_condition_value(field)
                 .or_else(|| self.decide_selected_order_prefix(view))
@@ -1107,9 +1107,7 @@ impl SelectedFacts<'_> {
             CompareRelation::LessThan,
             [left, right],
         );
-        if let Some(written) = guard.try_old_form() {
-            self.collect_quantified_order_facts_for_condition(written, &mut order_facts);
-        }
+        self.collect_quantified_order_facts_for_condition(guard.producer_view(), &mut order_facts);
         let mut stack = vec![(retain_order_operand(left), false)];
         let mut seen = BTreeSet::new();
         while let Some((current, strict_so_far)) = stack.pop() {

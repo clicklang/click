@@ -312,12 +312,25 @@ impl DifferenceGraph {
     pub(super) fn decide_order_operands(
         &self,
         domain: Domain,
-        [lower, upper]: [V<'_>; 2],
+        operands: [V<'_>; 2],
         strict: bool,
     ) -> Option<bool> {
         if self.contradictory {
             return None;
         }
+        // Signedness casts of a 32-bit word preserve the bits read in this domain.
+        let [lower, upper] = if matches!(domain, Domain::Int32 | Domain::UInt32) {
+            operands.map(|operand| match operand.cast() {
+                Some((E::Generic, source, destination, word))
+                    if crate::kernel::is_sign_cast32(source, destination) =>
+                {
+                    word
+                }
+                _ => operand,
+            })
+        } else {
+            operands
+        };
         let mut query = Query::new(self);
         if domain == Domain::UInt64
             && let Some((MachineIntegerType::UInt64, op, [a, b])) = lower.binary()
@@ -683,7 +696,7 @@ impl<'a> Query<'a> {
                 if condition.is_bool_value_form() {
                     None
                 } else if condition.is_integer_comparison()
-                    || condition.overflow().is_some()
+                    || condition.machine_predicate().is_some()
                     || condition.float_predicate().is_some()
                     || condition.algebraic_equality().is_some()
                 {
@@ -1246,9 +1259,7 @@ mod tests {
 
     #[test]
     fn shared_graph_order_preserves_direct_edges_and_negative_answers() {
-        use crate::kernel::machine_integer::comparison::{
-            comparison_view, condition_for_operand_views,
-        };
+        use crate::kernel::machine_integer::comparison::condition_for_operand_views;
         let _session = crate::kernel::VerificationSession::enter();
         for ty in [
             MachineIntegerType::Int32,
@@ -1328,9 +1339,7 @@ mod tests {
 
     #[test]
     fn shared_order_admission_matches_native_and_invalidates_only_its_branch() {
-        use crate::kernel::machine_integer::comparison::{
-            comparison_view, condition_for_operand_views,
-        };
+        use crate::kernel::machine_integer::comparison::condition_for_operand_views;
         let _session = crate::kernel::VerificationSession::enter();
         for ty in [
             MachineIntegerType::Int32,

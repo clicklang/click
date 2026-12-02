@@ -2441,7 +2441,7 @@ fn loop_entry_goals_retain_satisfied_duplicate_declarations() {
         goals.declarations()[1][0].proposition()
     );
     assert!(
-        matches!(&goals.declarations()[0][0].proposition(), condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare { .. }, _))))
+        matches!(&goals.declarations()[0][0].proposition(), condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.written_machine_comparison(), Some((_, _, [_, _], _))))
     );
     assert!(
         loop_invariant_obligations_at_entry(&state, &checks, &assumptions)

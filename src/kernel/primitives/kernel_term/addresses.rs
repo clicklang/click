@@ -843,12 +843,12 @@ mod tests {
                     read,
                     OldMachineTerm::constant(0),
                 );
-                let OldConditionTerm::Compare { left, .. } =
-                    KernelTermExport::condition(equality.root().unwrap()).unwrap()
+                let (_, CompareRelation::Equal, [left, _]) =
+                    equality.written_comparison_operands().unwrap()
                 else {
-                    panic!("expected a machine comparison");
+                    panic!("expected a machine equality");
                 };
-                let OldMachineTerm::MemoryLoad(_, cell, _) = *left else {
+                let OldMachineTerm::MemoryLoad(_, cell, _) = left else {
                     panic!("expected the written read");
                 };
                 let AddressBase::AutomaticLocal { binding, .. } = &cell.base else {

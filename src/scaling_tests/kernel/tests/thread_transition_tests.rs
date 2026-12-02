@@ -8,12 +8,11 @@ use crate::kernel::{CompareRelation, MachineIntegerType};
 #[test]
 fn pending_status_resolution_scales_with_explicit_intervening_work() {
     let status = OldMachineTerm::Variable(Variable(890_000));
-    let zero = OldConditionTerm::Compare {
-        format: MachineIntegerType::Int32,
-        relation: CompareRelation::Equal,
-        left: Box::new(status.clone()),
-        right: Box::new(OldMachineTerm::constant(0)),
-    };
+    let zero = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        MachineIntegerType::Int32,
+        CompareRelation::Equal,
+        [&status, &OldMachineTerm::constant(0)],
+    );
     let success_assumptions =
         PureFactContext::new().assume_proposition(Proposition::condition_is(zero.clone(), true));
     let failure_assumptions =

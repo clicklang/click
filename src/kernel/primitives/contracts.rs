@@ -4727,7 +4727,7 @@ mod guarded_quantified_cell_tests {
         Variable(2_000_000)
     }
 
-    fn holds(condition: OldConditionTerm) -> Proposition {
+    fn holds(condition: impl Into<StoredConditionTerm>) -> Proposition {
         Proposition::condition_is(condition, true)
     }
 
@@ -4751,12 +4751,13 @@ mod guarded_quantified_cell_tests {
     fn an_unsigned_guard_names_the_range_from_zero() {
         let base = parameter();
         let length = OldMachineTerm::Variable(Variable(8));
-        let guard = holds(OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::LessThan,
-            left: variable(index()),
-            right: Box::new(length.clone()),
-        });
+        let guard = holds(
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::UInt64,
+                CompareRelation::LessThan,
+                [&variable(index()), &length],
+            ),
+        );
         assert_eq!(
             MemoryRange::guarded_quantified_cells(&wide_cell(&base), index(), &guard, 1),
             Some(MemoryRange::new_wide(
@@ -4774,39 +4775,45 @@ mod guarded_quantified_cell_tests {
         let cell = wide_cell(&base);
         let length = Box::new(OldMachineTerm::Variable(Variable(8)));
         // A signed comparison does not bound an unsigned 64-bit index.
-        let signed = holds(OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessThan,
-            left: variable(index()),
-            right: length.clone(),
-        });
+        let signed = holds(
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                [&variable(index()), &length],
+            ),
+        );
         assert_eq!(
             MemoryRange::guarded_quantified_cells(&cell, index(), &signed, 1),
             None
         );
         // An upper bound that mentions the binder is not one fixed range.
-        let circular = holds(OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::LessThan,
-            left: variable(index()),
-            right: Box::new(OldMachineTerm::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Add,
-                left: variable(index()),
-                right: length.clone(),
-            }),
-        });
+        let circular = holds(
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::UInt64,
+                CompareRelation::LessThan,
+                [
+                    &variable(index()),
+                    &OldMachineTerm::Binary {
+                        format: MachineIntegerType::UInt64,
+                        op: MachineBinaryOp::Add,
+                        left: variable(index()),
+                        right: length.clone(),
+                    },
+                ],
+            ),
+        );
         assert_eq!(
             MemoryRange::guarded_quantified_cells(&cell, index(), &circular, 1),
             None
         );
         // A stride other than the read's width is not that range's element.
-        let bound = holds(OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::LessThan,
-            left: variable(index()),
-            right: length,
-        });
+        let bound = holds(
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::UInt64,
+                CompareRelation::LessThan,
+                [&variable(index()), &length],
+            ),
+        );
         assert_eq!(
             MemoryRange::guarded_quantified_cells(&cell, index(), &bound, 4),
             None

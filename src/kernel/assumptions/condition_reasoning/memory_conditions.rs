@@ -532,13 +532,12 @@ mod tests {
         let (left_name, left_raw) = read("held-read-left");
         let (right_name, right_raw) = read("held-read-right");
         let empty = PureFactContext::new();
-        let held = empty.clone().assume_condition(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(left_name.clone()),
-                right: Box::new(right_name.clone()),
-            },
+        let held = empty.clone().assume_condition_field(
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [&left_name, &right_name],
+            ),
             true,
         );
         // Distinct uninitialized cells have no store or frame evidence linking

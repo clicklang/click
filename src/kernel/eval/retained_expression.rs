@@ -2256,13 +2256,12 @@ mod tests {
             [&value, &value].map(MachineOperandView::Old),
         );
         let root = stored.kernel_operand();
-        let written = OldConditionTerm::Compare {
+        let written = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             format,
             relation,
-            left: Box::new(value.clone()),
-            right: Box::new(value),
-        };
-        let word = ProgramValue::Bool(OldMachineTerm::bool_cast_raw(
+            [&value, &value],
+        );
+        let word = ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
             MachineIntegerType::UInt8,
             written,
         ));

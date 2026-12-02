@@ -48,18 +48,20 @@ pub(super) fn some(variable: u64) -> AlgebraicTerm {
         ))],
     })
 }
-pub(super) fn tag(variable: u64) -> OldConditionTerm {
-    OldConditionTerm::Compare {
-        format: MachineIntegerType::Int32,
-        relation: CompareRelation::Equal,
-        left: Box::new(OldMachineTerm::Variable(Variable(variable))),
-        right: Box::new(OldMachineTerm::constant(0)),
-    }
+pub(super) fn tag(variable: u64) -> crate::kernel::StoredConditionTerm {
+    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        MachineIntegerType::Int32,
+        CompareRelation::Equal,
+        [
+            &OldMachineTerm::Variable(Variable(variable)),
+            &OldMachineTerm::constant(0),
+        ],
+    )
 }
 /// `if tag == 0 { None } else { Some(payload) }`, a Rust option's view.
 pub(super) fn view(tag_variable: u64, payload: u64) -> AlgebraicTerm {
     term(AlgebraicTermNode::If {
-        condition: crate::kernel::StoredConditionTerm::from_native_input(tag(tag_variable)),
+        condition: tag(tag_variable),
         then_term: Box::new(none()),
         else_term: Box::new(some(payload)),
     })
@@ -67,33 +69,44 @@ pub(super) fn view(tag_variable: u64, payload: u64) -> AlgebraicTerm {
 pub(super) fn equal(left: AlgebraicTerm, right: AlgebraicTerm) -> Proposition {
     Proposition::Equal(Term::Algebraic(left.into()), Term::Algebraic(right.into()))
 }
-fn values_equal(left: u64, right: u64) -> OldConditionTerm {
-    OldConditionTerm::Compare {
-        format: MachineIntegerType::Int32,
-        relation: CompareRelation::Equal,
-        left: Box::new(OldMachineTerm::Variable(Variable(left))),
-        right: Box::new(OldMachineTerm::Variable(Variable(right))),
-    }
+fn values_equal(left: u64, right: u64) -> crate::kernel::StoredConditionTerm {
+    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        MachineIntegerType::Int32,
+        CompareRelation::Equal,
+        [
+            &OldMachineTerm::Variable(Variable(left)),
+            &OldMachineTerm::Variable(Variable(right)),
+        ],
+    )
 }
 
 #[test]
 fn an_if_equal_to_the_other_branchs_constructor_decides_its_condition() {
     let context = PureFactContext::new().assume_proposition(equal(view(1, 2), some(3)));
-    assert_eq!(context.decide(&tag(1)), Some(false));
-    assert_eq!(context.decide(&values_equal(2, 3)), Some(true));
+    assert_eq!(
+        context.decide_boolean_operand(tag(1).producer_view()),
+        Some(false)
+    );
+    assert_eq!(
+        context.decide_boolean_operand(values_equal(2, 3).producer_view()),
+        Some(true)
+    );
     let mirrored = PureFactContext::new().assume_proposition(equal(none(), view(1, 2)));
-    assert_eq!(mirrored.decide(&tag(1)), Some(true));
+    assert_eq!(
+        mirrored.decide_boolean_operand(tag(1).producer_view()),
+        Some(true)
+    );
 }
 
 #[test]
 fn an_if_whose_branches_share_the_constructor_decides_nothing() {
     let both = term(AlgebraicTermNode::If {
-        condition: crate::kernel::StoredConditionTerm::from_native_input(tag(1)),
+        condition: tag(1),
         then_term: Box::new(some(4)),
         else_term: Box::new(some(2)),
     });
     let context = PureFactContext::new().assume_proposition(equal(both, some(3)));
-    assert_eq!(context.decide(&tag(1)), None);
+    assert_eq!(context.decide_boolean_operand(tag(1).producer_view()), None);
 }
 
 #[test]

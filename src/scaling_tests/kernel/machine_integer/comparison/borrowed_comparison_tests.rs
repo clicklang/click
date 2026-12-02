@@ -213,19 +213,22 @@ fn reflexive_variable_comparisons_do_not_walk_arithmetic_operands() {
                     R::Equal,
                     [V::Shared(&variable), V::Shared(&variable)],
                 );
+                // Equality of two 64-bit words uses the established signed word spelling.
+                let word_format = if format == MachineIntegerType::UInt64 {
+                    MachineIntegerType::Int64
+                } else {
+                    format
+                };
                 assert!(
-                    matches!(retained.old_form(), OldConditionTerm::Compare { relation: R::Equal, left, right, .. }
-                    if matches!((left.as_ref(), right.as_ref()), (OldMachineTerm::Variable(a), OldMachineTerm::Variable(b)) if a == b))
+                    matches!(retained.producer_view().comparison(), Some((f, R::Equal, [left, right]))
+                    if f == word_format && left.variable() == Some(&Variable(999950)) && right.variable() == left.variable())
                 );
                 let other = logical_condition_for_operand_views(
                     format,
                     R::Equal,
                     [V::Shared(&arithmetic), V::Shared(&arithmetic)],
                 );
-                assert!(!matches!(
-                    other.try_old_form(),
-                    Some(OldConditionTerm::Compare { .. })
-                ));
+                assert!(other.try_old_form().is_none());
             });
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(

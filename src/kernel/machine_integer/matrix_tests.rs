@@ -14,9 +14,8 @@ use crate::kernel::MachineCastSpelling;
 use crate::kernel::binary_node;
 
 use crate::kernel::{
-    IntegerTerm, MachineIntegerConstant, MachineIntegerType as Ty, OldConditionTerm,
-    OldMachineTerm, OverflowOperation, Proposition, SharedMachineIntegerTerm, StoredConditionTerm,
-    Variable,
+    IntegerTerm, MachineIntegerConstant, MachineIntegerType as Ty, OldMachineTerm,
+    OverflowOperation, Proposition, SharedMachineIntegerTerm, StoredConditionTerm, Variable,
 };
 use num_bigint::BigInt;
 use num_traits::{One, Signed, Zero};
@@ -289,12 +288,11 @@ fn every_order_is_native_at_its_own_format() {
             assert!(truth, "{ty:?} {relation:?}");
             assert_eq!(
                 native,
-                OldConditionTerm::Compare {
-                    format: filed,
-                    relation: compare,
-                    left: Box::new(a.clone()),
-                    right: Box::new(b.clone()),
-                }
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    filed,
+                    compare,
+                    [&a, &b]
+                )
                 .into(),
                 "{ty:?} {relation:?}"
             );

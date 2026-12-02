@@ -4412,11 +4412,6 @@ fn collect_predicate_bound_variables(
             }
         }
 
-        crate::kernel::binary_bitvector_condition!(left, right) => {
-            collect_bitvector_bound_variables(left, variables);
-            collect_bitvector_bound_variables(right, variables);
-        }
-
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             collect_pointer_offset_bound_variables(left, variables);
             collect_pointer_offset_bound_variables(right, variables);
@@ -6256,30 +6251,31 @@ mod machine_integer_substitution_tests {
                 crate::kernel::machine_integer::range::constant_word(format, &n.into()).unwrap()
             };
             for relation in [R::LessThan, R::LessEqual, R::GreaterThan, R::GreaterEqual] {
-                let condition = OldConditionTerm::Compare {
+                let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
                     relation,
-                    left: Box::new(OldMachineTerm::Variable(variable)),
-                    right: Box::new(word(5)),
-                };
-                let expected = OldConditionTerm::Compare {
-                    format,
-                    relation,
-                    left: Box::new(word(9)),
-                    right: Box::new(word(5)),
-                };
-                assert_eq!(
-                    substitute_bitvector_variable_in_condition(&condition, variable, &word(9))
-                        .old_form(),
-                    &expected
+                    [&OldMachineTerm::Variable(variable), &word(5)],
                 );
-                let root = crate::kernel::KernelTermImport::default().condition(&condition);
+                let expected = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    format,
+                    relation,
+                    [&word(9), &word(5)],
+                );
+                let substituted =
+                    BitvectorSubstitution::new(variable, &word(9)).stored_condition(&condition);
+                assert_eq!(
+                    substituted.written_comparison_operands(),
+                    expected.written_comparison_operands()
+                );
+                let root = crate::kernel::KernelTermImport::default().stored_condition(&condition);
                 let mapped =
                     substitute_bitvector_variable_in_common_condition(&root, variable, &word(9))
                         .unwrap();
                 assert_eq!(
-                    crate::kernel::KernelTermExport::condition(&mapped).unwrap(),
-                    expected
+                    crate::kernel::StoredConditionTerm::from_root(mapped)
+                        .unwrap()
+                        .written_comparison_operands(),
+                    expected.written_comparison_operands()
                 );
             }
         }
@@ -6657,61 +6653,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
         return rewritten;
     }
     match condition {
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        } => StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::Int64,
-            CompareRelation::Equal,
-            [
-                &substitute_bitvector_variable(left, from, to),
-                &substitute_bitvector_variable(right, from, to),
-            ],
-        ),
-        OldConditionTerm::Compare {
-            format,
-            relation,
-            left,
-            right,
-        } if *relation != CompareRelation::Equal
-            && matches!(
-                format,
-                MachineIntegerType::Int8
-                    | MachineIntegerType::UInt8
-                    | MachineIntegerType::Int16
-                    | MachineIntegerType::UInt16
-                    | MachineIntegerType::Int32
-                    | MachineIntegerType::UInt32
-                    | MachineIntegerType::Int64
-                    | MachineIntegerType::UInt64
-            ) =>
-        {
-            let left = substitute_bitvector_variable(left, from, to);
-            let right = substitute_bitvector_variable(right, from, to);
-            if format.constant_from_term(&left).is_some()
-                && format.constant_from_term(&right).is_some()
-            {
-                crate::kernel::machine_integer::comparison::logical_condition_for_operand_views(
-                    *format,
-                    *relation,
-                    [
-                        crate::kernel::MachineOperandView::Old(&left),
-                        crate::kernel::MachineOperandView::Old(&right),
-                    ],
-                )
-            } else {
-                let (operator, _, _) = condition.as_bitvector_comparison().expect("native order");
-                operator.build(left, right)
-            }
-        }
-        condition => {
-            let (op, left, right) = condition
-                .as_bitvector_comparison()
-                .expect("every other condition has its own arm");
-            substitute_machine_predicate(op, [left, right], from, to)
-        }
+        _ => unreachable!("pointer equality was substituted above"),
     }
 }
 
@@ -9405,14 +9347,16 @@ mod integer_to_machine_substitution_tests {
             .into(),
             destination,
         };
-        let boolean = OldMachineTerm::bool_cast_raw(
+        let boolean = OldMachineTerm::bool_cast_stored(
             destination,
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::Variable(from)),
-                right: Box::new(OldMachineTerm::constant(7)),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    &OldMachineTerm::Variable(from),
+                    &OldMachineTerm::constant(7),
+                ],
+            ),
         );
         for native in [integer, boolean] {
             let root = KernelTermImport::default().machine(observation, &native);
@@ -11487,13 +11431,10 @@ fn stored_machine_freshness_collects_binders_in_guards_and_arms() {
         body: Box::new(OldMachineTerm::Variable(Variable(id))),
     };
     let native = OldMachineTerm::If {
-        condition: crate::kernel::StoredConditionTerm::from_native_input(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left: Box::new(fold(999971)),
-                right: Box::new(OldMachineTerm::constant(1)),
-            },
+        condition: crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::LessThan,
+            [&fold(999971), &OldMachineTerm::constant(1)],
         ),
         then_term: Box::new(fold(999973)),
         else_term: Box::new(fold(999975)),

@@ -55,6 +55,16 @@ impl std::fmt::Debug for BooleanOperandView<'_> {
                 .field("operands", &operands)
                 .finish();
         }
+        if let Some((format, relation, operands)) = self.comparison() {
+            let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+            return f
+                .debug_struct("Compare")
+                .field("format", &format)
+                .field("relation", &relation)
+                .field("left", left.as_ref())
+                .field("right", right.as_ref())
+                .finish();
+        }
         if let Some((format, op, operands)) = self.overflow() {
             let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
             return f
@@ -460,10 +470,7 @@ impl<'a> BooleanOperandView<'a> {
         let Self::Shared(root) = self else {
             unreachable!()
         };
-        std::borrow::Cow::Owned(
-            root.shallow_written_order()
-                .unwrap_or_else(|| KernelTermExport::condition(root).expect("Boolean operand")),
-        )
+        std::borrow::Cow::Owned(KernelTermExport::condition(root).expect("Boolean operand"))
     }
 
     /// Select a written predicate for consumers that still need the old form.
@@ -695,13 +702,7 @@ impl<'a> BooleanOperandView<'a> {
                 )),
                 _ => None,
             },
-            Self::Native(condition) => {
-                condition
-                    .written_comparison_operands()
-                    .map(|(format, relation, operands)| {
-                        (format, relation, operands.map(MachineOperandView::Old))
-                    })
-            }
+            Self::Native(_) => None,
         }
     }
 }
@@ -852,10 +853,9 @@ impl KernelTerm {
 
 impl KernelTermImport {
     pub(crate) fn condition(&mut self, condition: &OldConditionTerm) -> KernelTerm {
-        use KernelTermNode as Node;
         use OldConditionTerm as Old;
         crate::instrumentation::record_deterministic_work(1);
-        let node = match condition {
+        match condition {
             Old::PointerEqual(a, b) => {
                 return KernelTerm::pointer_equal_raw([a.shared().clone(), b.shared().clone()]);
             }
@@ -868,18 +868,7 @@ impl KernelTermImport {
                     b.shared().clone(),
                 ]);
             }
-            Old::Compare {
-                format,
-                relation,
-                left,
-                right,
-            } => Node::BoolCompare {
-                format: *format,
-                relation: *relation,
-                arguments: [self.machine(*format, left), self.machine(*format, right)],
-            },
-        };
-        KernelTerm::intern(KernelType::Bool, node)
+        }
     }
 }
 
@@ -917,16 +906,7 @@ impl KernelTermExport {
             ),
             Node::BoolLiteral(_) => return Err("Boolean literals require a stored operand"),
             Node::Variable(_) => return Err("Boolean variables require a stored operand"),
-            Node::BoolCompare {
-                format,
-                relation,
-                arguments,
-            } => Old::Compare {
-                format: *format,
-                relation: *relation,
-                left: Box::new(Self::condition_machine_operand(&arguments[0])?),
-                right: Box::new(Self::condition_machine_operand(&arguments[1])?),
-            },
+            Node::BoolCompare { .. } => return Err("machine comparisons require a stored operand"),
             Node::IntegerCompare { .. } => {
                 return Err("Integer comparisons require a stored operand");
             }
@@ -969,6 +949,10 @@ impl KernelTerm {
     /// Reconstruct at most one arithmetic node from its written leaves for
     /// identity checks on comparisons that have no cached condition output.
     pub(crate) fn written_shallow_machine_arithmetic(&self) -> Option<OldMachineTerm> {
+        let atom = |root: &KernelTerm| match root.node() {
+            KernelTermNode::IntegerAddress { .. } => root.machine_conversion_leaf().cloned(),
+            _ => root.written_machine_atom(),
+        };
         match self.node() {
             KernelTermNode::MachineUnary {
                 format,
@@ -977,7 +961,7 @@ impl KernelTerm {
             } => Some(OldMachineTerm::Unary {
                 format: *format,
                 op: *operator,
-                operand: Box::new(operand.written_machine_atom()?),
+                operand: Box::new(atom(operand)?),
             }),
             KernelTermNode::MachineBinary {
                 format,
@@ -986,10 +970,10 @@ impl KernelTerm {
             } => Some(OldMachineTerm::Binary {
                 format: *format,
                 op: *operator,
-                left: Box::new(left.written_machine_atom()?),
-                right: Box::new(right.written_machine_atom()?),
+                left: Box::new(atom(left)?),
+                right: Box::new(atom(right)?),
             }),
-            _ => self.written_machine_atom(),
+            _ => atom(self),
         }
     }
 
@@ -1031,25 +1015,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn boolean_identity_matches_native_formats_and_composites() {
+    fn boolean_identity_and_fact_order_preserve_written_machine_formats() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut cases = vec![crate::kernel::StoredConditionTerm::constant(false)];
+        // All pairs have the same variable on the left and one on the right.
+        // Only the two 32-bit equality spellings denote the same fact.
+        let identity = |format, relation| match (format, relation) {
+            (MachineIntegerType::UInt32, CompareRelation::Equal) => {
+                (MachineIntegerType::Int32, relation)
+            }
+            _ => (format, relation),
+        };
+        let mut keys = vec![None];
         for format in crate::kernel::machine_integer::FORMATS {
             for relation in [
                 CompareRelation::Equal,
                 CompareRelation::LessThan,
                 CompareRelation::GreaterEqual,
             ] {
-                cases.push(StoredConditionTerm::from_native_input(
-                    OldConditionTerm::Compare {
+                keys.push(Some(identity(format, relation)));
+                cases.push(
+                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         format,
                         relation,
-                        left: Box::new(OldMachineTerm::Variable(Variable(964_096))),
-                        right: Box::new(OldMachineTerm::machine_constant(
-                            MachineIntegerConstant::from_signed(format.format(), 1).unwrap(),
-                        )),
-                    },
-                ));
+                        [
+                            &OldMachineTerm::Variable(Variable(964_096)),
+                            &OldMachineTerm::machine_constant(
+                                MachineIntegerConstant::from_signed(format.format(), 1).unwrap(),
+                            ),
+                        ],
+                    ),
+                );
             }
         }
         let common: Vec<_> = cases
@@ -1065,15 +1061,18 @@ mod tests {
             let truth = index % 2 == 0;
             facts =
                 facts.with_inserted(StoredConditionTerm::from_root(root.clone()).unwrap(), truth);
-            reference.insert(cases[index].try_old_form().cloned(), truth);
+            reference.insert(keys[index], truth);
         }
         assert_eq!(facts.len(), reference.len());
-        for ((stored, value), (written, truth)) in facts.iter_stored().zip(&reference) {
-            assert_eq!(stored.try_old_form(), written.as_ref());
+        for ((stored, value), (key, truth)) in facts.iter_stored().zip(&reference) {
+            let actual = stored
+                .producer_view()
+                .comparison()
+                .map(|(format, relation, _)| identity(format, relation));
+            assert_eq!(&actual, key);
             assert_eq!(value, truth);
-            if let Some(written) = written {
-                assert_eq!(facts.get(written), Some(truth));
-            } else {
+            assert_eq!(facts.stored_value(stored), Some(*truth));
+            if key.is_none() {
                 assert_eq!(stored.producer_view().constant(), Some(false));
             }
         }
@@ -1083,7 +1082,8 @@ mod tests {
         assert_eq!(facts.len(), reference.len() + 1);
         for (i, a) in cases.iter().enumerate() {
             for (j, b) in cases.iter().enumerate() {
-                let expected = a == b;
+                let expected = keys[i] == keys[j];
+                assert_eq!(a == b, expected);
                 let shared_a = BooleanOperandView::Shared(&common[i]);
                 let shared_b = BooleanOperandView::Shared(&common[j]);
                 let eq_a = KernelTerm::boolean_equal_raw([common[i].clone(), common[i].clone()]);
@@ -1131,12 +1131,11 @@ mod tests {
         };
         let source = crate::kernel::StoredConditionTerm::boolean_if_raw(
             crate::kernel::StoredConditionTerm::variable(free),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left: Box::new(fold.clone()),
-                right: Box::new(OldMachineTerm::Variable(Variable(971_004))),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                [&fold, &OldMachineTerm::Variable(Variable(971_004))],
+            ),
             crate::kernel::StoredConditionTerm::constant(false),
         );
         let root = source.kernel_operand();
@@ -1166,15 +1165,17 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let from = Variable(971_020);
         let pointer = Address::null();
-        let atom = OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left: Box::new(OldMachineTerm::IntegerAddress(
-                Box::new(Address::symbolic(from)),
-                crate::kernel::AddressObjectClass::NONE,
-            )),
-            right: Box::new(OldMachineTerm::uint64_constant(0)),
-        };
+        let atom = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int64,
+            CompareRelation::Equal,
+            [
+                &OldMachineTerm::IntegerAddress(
+                    Box::new(Address::symbolic(from)),
+                    crate::kernel::AddressObjectClass::NONE,
+                ),
+                &OldMachineTerm::uint64_constant(0),
+            ],
+        );
         let equality = StoredConditionTerm::boolean_equal_raw(atom.clone(), atom.clone());
         let rewritten = crate::kernel::reasoning::substitute_pointer_variable_in_common_condition(
             &equality.kernel_operand(),
@@ -1185,7 +1186,7 @@ mod tests {
         assert_eq!(rewritten, KernelTerm::boolean_literal(true));
         let rewritten_atom =
             crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, &pointer)
-                .condition(&atom);
+                .rewrite_written_field(&atom);
         let sources = [
             crate::kernel::StoredConditionTerm::boolean_if_raw(
                 atom,
@@ -1244,24 +1245,26 @@ mod tests {
 
     #[test]
     fn boolean_views_keep_written_comparison_and_shared_children() {
-        let source = OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt32,
-            relation: CompareRelation::Equal,
-            left: Box::new(OldMachineTerm::Variable(Variable(964_090))),
-            right: Box::new(OldMachineTerm::constant(1)),
-        };
+        let source = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::UInt32,
+            CompareRelation::Equal,
+            [
+                &OldMachineTerm::Variable(Variable(964_090)),
+                &OldMachineTerm::constant(1),
+            ],
+        );
         let common = KernelTerm::boolean_if_raw([
-            KernelTermImport::for_exact_field_inputs().condition(&source),
+            KernelTermImport::for_exact_field_inputs().stored_condition(&source),
             KernelTerm::boolean_literal(true),
             KernelTerm::boolean_equal_raw([false, true].map(KernelTerm::boolean_literal)),
         ]);
         let [guard, yes, no] = BooleanOperandView::Shared(&common).conditional().unwrap();
-        for view in [BooleanOperandView::Native(&source), guard] {
+        for view in [source.producer_view(), guard] {
             let (format, relation, operands) = view.comparison().unwrap();
             assert_eq!(format, MachineIntegerType::UInt32);
             assert_eq!(relation, CompareRelation::Equal);
             assert_eq!(operands[0].variable(), Some(&Variable(964_090)));
-            assert_eq!(view.native().as_ref(), &source);
+            assert!(view.syntax_equal(source.producer_view()));
         }
         assert_eq!(yes.constant(), Some(true));
         let [left, right] = no.equality().unwrap();
@@ -1304,6 +1307,15 @@ mod tests {
             assert!(shared.syntax_equal(written));
             assert!(written.syntax_equal(shared));
             assert!(!shared.syntax_equal(reversed.producer_view()));
+            let nested =
+                |field| KernelTerm::boolean_equal_raw([field, KernelTerm::boolean_literal(true)]);
+            let direct = nested(term.clone());
+            let reverse = nested(reversed.kernel_operand());
+            assert_eq!(
+                BooleanOperandView::Shared(&direct)
+                    .cmp_written(BooleanOperandView::Shared(&reverse)),
+                [left.clone(), right.clone()].cmp(&[right.clone(), left.clone()])
+            );
             assert_eq!(KernelTermExport::integer_export_count(), exports);
             assert_eq!(term.ty(), &KernelType::Bool);
             assert!(
@@ -1364,23 +1376,26 @@ mod tests {
 
     #[test]
     fn boolean_bridge_preserves_structure_and_comparison_format() {
-        let comparison = |format| OldConditionTerm::Compare {
-            format,
-            relation: CompareRelation::Equal,
-            left: Box::new(OldMachineTerm::Variable(Variable(961_001))),
-            right: Box::new(OldMachineTerm::constant(0)),
+        let comparison = |format| {
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                format,
+                CompareRelation::Equal,
+                [
+                    &OldMachineTerm::Variable(Variable(961_001)),
+                    &OldMachineTerm::constant(0),
+                ],
+            )
         };
         let signed = comparison(MachineIntegerType::Int32);
         let unsigned = comparison(MachineIntegerType::UInt32);
         // Fact equality deliberately identifies these. Term identity must not.
         assert_eq!(signed, unsigned);
         assert_ne!(
-            KernelTermImport::default().condition(&signed),
-            KernelTermImport::default().condition(&unsigned)
+            KernelTermImport::default().stored_condition(&signed),
+            KernelTermImport::default().stored_condition(&unsigned)
         );
         for condition in [signed, unsigned]
             .into_iter()
-            .map(StoredConditionTerm::from_native_input)
             .chain([
                 IntegerComparisonOperator::Equal.written(
                     IntegerTerm::constant_i64(1).into(),

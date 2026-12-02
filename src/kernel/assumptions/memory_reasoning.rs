@@ -3285,10 +3285,12 @@ impl PureFactContext {
         {
             return true;
         }
-        if let Some(condition) = field.try_old_form() {
-            return self.decide(condition) == Some(true);
+        if view.is_integer_comparison() || view.comparison().is_some() {
+            return self.decide_boolean_operand(view) == Some(true);
         }
-        view.is_integer_comparison() && self.decide_boolean_operand(view) == Some(true)
+        field
+            .try_old_form()
+            .is_some_and(|condition| self.decide(condition) == Some(true))
     }
 
     pub(in crate::kernel) fn pointer_in_range_with_width(

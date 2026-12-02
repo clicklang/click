@@ -499,9 +499,7 @@ fn signed_16_and_128_bit_reads_are_the_sign_cast_of_their_unsigned_reads() {
 /// byte constant does (R-mem), at both ends and both halves of the range.
 #[test]
 fn a_16_bit_constant_decides_the_other_read_of_its_cell() {
-    use crate::kernel::{
-        CompareRelation, LoadKind as K, MachineIntegerType as M, OldConditionTerm,
-    };
+    use crate::kernel::{CompareRelation, LoadKind as K, MachineIntegerType as M};
     let _session = crate::kernel::VerificationSession::enter();
     let memory = memory();
     let read = |kind| {
@@ -513,14 +511,15 @@ fn a_16_bit_constant_decides_the_other_read_of_its_cell() {
         ))
     };
     let (signed, unsigned) = (read(K::Int16), read(K::UInt16));
-    let equal = |format, left: &OldMachineTerm, value: i64| OldConditionTerm::Compare {
-        format,
-        relation: CompareRelation::Equal,
-        left: Box::new(left.clone()),
-        right: Box::new(OldMachineTerm::narrow_constant(
+    let equal = |format, left: &OldMachineTerm, value: i64| {
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             format,
-            value as u16 as u128,
-        )),
+            CompareRelation::Equal,
+            [
+                &left,
+                &OldMachineTerm::narrow_constant(format, value as u16 as u128),
+            ],
+        )
     };
     for (signed_value, unsigned_value) in [
         (0, 0),
@@ -530,21 +529,26 @@ fn a_16_bit_constant_decides_the_other_read_of_its_cell() {
         (-1, 65_535),
         (-200, 65_336),
     ] {
-        let from_signed =
-            PureFactContext::new().assume_condition(equal(M::Int16, &signed, signed_value), true);
+        let from_signed = PureFactContext::new()
+            .assume_condition_field(equal(M::Int16, &signed, signed_value), true);
         assert_eq!(
-            from_signed.decide(&equal(M::UInt16, &unsigned, unsigned_value)),
+            from_signed.decide_boolean_operand(
+                equal(M::UInt16, &unsigned, unsigned_value).producer_view()
+            ),
             Some(true),
             "int16 read == {signed_value}"
         );
         assert_eq!(
-            from_signed.decide(&equal(M::UInt16, &unsigned, (unsigned_value + 1) % 65_536)),
+            from_signed.decide_boolean_operand(
+                equal(M::UInt16, &unsigned, (unsigned_value + 1) % 65_536).producer_view()
+            ),
             Some(false)
         );
         let from_unsigned = PureFactContext::new()
-            .assume_condition(equal(M::UInt16, &unsigned, unsigned_value), true);
+            .assume_condition_field(equal(M::UInt16, &unsigned, unsigned_value), true);
         assert_eq!(
-            from_unsigned.decide(&equal(M::Int16, &signed, signed_value)),
+            from_unsigned
+                .decide_boolean_operand(equal(M::Int16, &signed, signed_value).producer_view()),
             Some(true),
             "uint16 read == {unsigned_value}"
         );
@@ -563,7 +567,7 @@ fn widening_chains_are_related_with_constant_work_per_widening() {
     let memory = memory();
     let read = |index: u64| {
         OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-            &memory,
+            &crate::kernel::ProgramPoint::at(&memory),
             &address(10_000 + index),
             crate::kernel::LoadKind::UInt8,
             1,

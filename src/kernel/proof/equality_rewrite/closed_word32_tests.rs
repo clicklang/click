@@ -172,30 +172,24 @@ fn selected_literal_comparison_operands_keep_their_native_encoding() {
                     } else {
                         [choice.clone(), literal.clone()]
                     };
-                    let input = OldConditionTerm::Compare {
+                    let input = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         format,
                         relation,
-                        left: Box::new(left),
-                        right: Box::new(right),
-                    };
+                        [&left, &right],
+                    );
                     let result = TermRewrite::for_condition_operands(
                         flag.producer_view(),
                         crate::kernel::StoredConditionTerm::constant(false).producer_view(),
                     )
-                    .condition(&input);
+                    .rewrite_written_field(&input);
                     let expected = if format.format().bits() == 32 {
                         literal.clone().into_word32()
                     } else {
                         literal.clone()
                     };
                     assert_eq!(
-                        result.old_form(),
-                        &OldConditionTerm::Compare {
-                            format,
-                            relation,
-                            left: Box::new(expected.clone()),
-                            right: Box::new(expected)
-                        },
+                        result.written_comparison_operands(),
+                        Some((format, relation, [&expected, &expected])),
                         "{format:?}, {relation:?}, bits={bits}, reverse={reverse}"
                     );
                 }
@@ -210,21 +204,23 @@ fn selected_word32_literal_goal(format: MachineIntegerType, literal: u32) -> Pro
         crate::kernel::machine_integer::range::constant_word(format, &i64::from(n).into()).unwrap()
     };
     Proposition::condition_is(
-        OldConditionTerm::Compare {
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             format,
-            relation: CompareRelation::LessEqual,
-            left: Box::new(OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::machine_compare(
-                    format,
-                    CompareRelation::Equal,
-                    variable.clone(),
-                    word(10),
-                ),
-                then_term: Box::new(variable),
-                else_term: Box::new(word(literal)),
-            }),
-            right: Box::new(OldMachineTerm::constant(100)),
-        },
+            CompareRelation::LessEqual,
+            [
+                &OldMachineTerm::If {
+                    condition: crate::kernel::StoredConditionTerm::machine_compare(
+                        format,
+                        CompareRelation::Equal,
+                        variable.clone(),
+                        word(10),
+                    ),
+                    then_term: Box::new(variable),
+                    else_term: Box::new(word(literal)),
+                },
+                &OldMachineTerm::constant(100),
+            ],
+        ),
         true,
     )
 }

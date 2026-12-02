@@ -10,7 +10,7 @@ use super::*;
 fn conditional_chain(size: usize) -> IntegerTerm {
     let mut term = integer(1);
     for level in 0..size as u64 {
-        term = IntegerTerm::if_then_else(
+        term = IntegerTerm::if_then_else_stored(
             is_zero(1000 + level),
             IntegerTerm::add(term.clone(), IntegerTerm::constant_i64(1)),
             term,
@@ -42,11 +42,13 @@ fn integer_conditional_construction_and_rewriting_scale_with_the_dag() {
         );
 
         // Every condition is decided: each conditional is its then-arm.
-        let known = (0..size as u64)
-            .map(|level| (is_zero(1000 + level), true))
-            .collect::<HashMap<_, _>>();
+        let known = (0..size as u64).fold(ConditionFacts::default(), |facts, level| {
+            facts.with_inserted(is_zero(1000 + level), true)
+        });
         let (output, decided) = crate::instrumentation::measure_deterministic_work(|| {
-            TermRewrite::for_conditions(&known).integer(&chain)
+            TermRewrite::empty()
+                .with_machine_citations(&known)
+                .integer(&chain)
         });
         assert!(!matches!(output, IntegerTerm::If { .. }), "size={size}");
         assert!(decided < 64 * size, "size={size}, decided work={decided}");

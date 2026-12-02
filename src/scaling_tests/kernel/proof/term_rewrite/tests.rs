@@ -1005,13 +1005,8 @@ fn native_unsigned_offset_projection_checks_full_width_bounds_and_scopes() {
         OldMachineTerm::uint64_constant(1_073_741_823),
     );
     let projection = |condition: StoredConditionTerm, truth| {
-        let mut conditions = HashMap::new();
-        let mut logical = HashMap::new();
-        if let Some(written) = condition.try_old_form() {
-            conditions.insert(written.clone(), truth);
-        } else {
-            logical.insert(condition, truth);
-        }
+        let conditions = HashMap::new();
+        let logical = HashMap::from([(condition, truth)]);
         let mut rewrite = TermRewrite::for_decided_guards(&conditions, &logical);
         let result = rewrite.offset(&native.clone());
         assert!(rewrite.refusal().is_none());
@@ -1090,9 +1085,10 @@ fn native_unsigned_offset_projection_checks_full_width_bounds_and_scopes() {
     ] {
         assert_eq!(projection(condition, truth), native);
     }
-    let conditions = HashMap::from([(bound.old_form().clone(), true)]);
+    let empty = HashMap::new();
+    let conditions = HashMap::from([(bound.clone(), true)]);
     let signed = AddressOffset::scaled_int64_node(index.clone(), 4, false);
-    let mut rewrite = TermRewrite::for_conditions(&conditions);
+    let mut rewrite = TermRewrite::for_decided_guards(&empty, &conditions);
     assert_eq!(rewrite.offset(&signed.clone()), signed);
     let binder = crate::kernel::quantifiers::test_forall(
         Default::default(),
@@ -1136,14 +1132,12 @@ fn native_unsigned_offset_projection_checks_full_width_bounds_and_scopes() {
                 StoredConditionTerm::uint64_less_equal(
                     OldMachineTerm::Variable(Variable(990_000 + offset)),
                     OldMachineTerm::uint64_constant(123),
-                )
-                .old_form()
-                .clone(),
+                ),
                 true,
             );
         }
         let (mut rewrite, prep) = crate::instrumentation::measure_deterministic_work(|| {
-            TermRewrite::for_conditions(&explicit)
+            TermRewrite::for_decided_guards(&empty, &explicit)
         });
         assert_eq!(prep, 0, "scalar rewrites do not prepare pointer bounds");
         let (_, pointer_prep) = crate::instrumentation::measure_deterministic_work(|| {
@@ -2518,6 +2512,7 @@ fn conditional_reduction_work_scales_with_selected_expression() {
         let native = HashMap::new();
         let mut rewrite = TermRewrite::for_decided_guards(&native, &conditions);
         assert_eq!(rewrite.term(&input), expected);
-        assert_eq!(rewrite.visits, 2 + 3 * size);
+        // An exact guard lookup selects the arm before the guard needs rewriting.
+        assert_eq!(rewrite.visits, 2 + 2 * size);
     }
 }

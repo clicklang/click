@@ -41,28 +41,34 @@ use operand_views::{
     constant_view, link_parts_view, narrow_cast_view, sign_flip_view, word_mask_view,
 };
 
-/// Read an Integer observation or a stored narrow machine predicate before
-/// widening its operands for the graph. Native predicates keep their existing
-/// admission rules.
+/// Keep the operand spelling used to admit difference facts. The narrow and
+/// word-order readers use retained operands. Wide comparisons and unsigned
+/// word equalities register their written operands, including pointer tags.
 fn stored_graph_comparison(
     field: &crate::kernel::StoredConditionTerm,
     value: bool,
 ) -> Option<crate::kernel::machine_integer::comparison::NativeComparisonView<'_>> {
     use crate::kernel::machine_integer::comparison::{
-        comparison_field_view, native_comparison_view,
+        ComparisonOperand, comparison_field_view, machine_comparison_view, native_comparison_view,
     };
     let producer = field.producer_view();
-    if let crate::kernel::BooleanOperandView::Shared(_) = producer
-        && producer.comparison().is_some_and(|(format, relation, _)| {
-            format.format().bits() < 32
-                || format == MachineIntegerType::Int32
-                || (format == MachineIntegerType::UInt32
-                    && relation != crate::kernel::CompareRelation::Equal)
-        })
+    let Some((format, relation, _)) = producer.comparison() else {
+        return native_comparison_view(producer, value);
+    };
+    if format.format().bits() < 32
+        || format == MachineIntegerType::Int32
+        || (format == MachineIntegerType::UInt32 && relation != CompareRelation::Equal)
     {
         return comparison_field_view(producer, value);
     }
-    native_comparison_view(producer, value)
+    order_domain(format)?;
+    let (_, _, operands) = field.written_comparison_operands()?;
+    Some(machine_comparison_view(
+        format,
+        relation,
+        operands.map(ComparisonOperand::Written),
+        value,
+    ))
 }
 
 fn order_domain(format: MachineIntegerType) -> Option<Domain> {
@@ -312,12 +318,6 @@ impl DifferenceGraph {
     }
 
     pub(crate) fn assume_condition(&mut self, condition: &OldConditionTerm, value: bool) {
-        if let Some(widened) =
-            crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition.into())
-        {
-            self.assume_stored_condition(&widened, value);
-            return;
-        }
         if let OldConditionTerm::PointerEqual(a, b) = condition {
             if value {
                 self.assume_stored_condition(
@@ -335,29 +335,13 @@ impl DifferenceGraph {
         }
         if let Some(equality) = offset_equality(condition) {
             self.assume_stored_condition(&equality, value);
-            return;
-        }
-        if let Some(view) =
-            crate::kernel::machine_integer::comparison::comparison_view(condition, value)
-            && self.assume_comparison_view(&view)
-        {
-            return;
-        }
-        for (domain, lower, upper, strict) in condition_orders(condition.into(), value) {
-            if self.contradictory {
-                return;
-            }
-            let lower = self.affine_view(domain, lower);
-            let upper = self.affine_view(domain, upper);
-            // lower - upper <= -strict
-            self.constrain(upper, lower, -i128::from(strict));
         }
     }
 
     fn assume_comparison_view(
         &mut self,
         view: &crate::kernel::machine_integer::comparison::NativeComparisonView<'_>,
-    ) -> bool {
+    ) {
         if matches!(
             view.format,
             MachineIntegerType::Int32
@@ -375,24 +359,24 @@ impl DifferenceGraph {
                 .map(|operand| operand.operand_view());
             if view.relation == crate::kernel::machine_integer::Relation::NotEqual {
                 self.exclude_views(view.format, a, b);
-                return true;
+                return;
             }
             if view.format.format().bits() == 64 {
                 self.residues.assume_equal_views(a, b);
             }
             if self.alias_equality_views(view.format, a, b) {
-                return true;
+                return;
             }
             for &domain in equality_domains(view.format) {
                 if self.contradictory {
-                    return true;
+                    return;
                 }
                 let a = self.affine_view(domain, a);
                 let b = self.affine_view(domain, b);
                 self.constrain(a, b, 0);
                 self.constrain(b, a, 0);
             }
-            return true;
+            return;
         }
         if matches!(
             view.relation,
@@ -401,7 +385,7 @@ impl DifferenceGraph {
         ) && let Some(domain) = order_domain(view.format)
         {
             if self.contradictory {
-                return true;
+                return;
             }
             let lower = self.affine_view(domain, view.operands[0].operand_view());
             let upper = self.affine_view(domain, view.operands[1].operand_view());
@@ -410,9 +394,7 @@ impl DifferenceGraph {
                 lower,
                 -i128::from(view.relation == crate::kernel::machine_integer::Relation::Less),
             );
-            return true;
         }
-        false
     }
 
     fn exclude_views(&mut self, format: MachineIntegerType, a: V<'_>, b: V<'_>) {
@@ -1181,7 +1163,10 @@ impl DifferenceGraph {
         &self,
         field: &crate::kernel::StoredConditionTerm,
     ) -> Option<bool> {
-        let view = field.operand_view();
+        let view = field.producer_view();
+        if let Some((format, relation, operands)) = view.comparison() {
+            return self.decide_comparison_operands(format, relation, operands);
+        }
         if let Some([a, b]) = view.written_address_operands() {
             return self.decide_address_equality(a, b);
         }
@@ -1189,7 +1174,6 @@ impl DifferenceGraph {
             return self.decide_offset_equality(a, b);
         }
         if view.pointer_values().is_some() {
-            // The difference graph has no full-pointer rule.
             return None;
         }
         if let Some((format, operation, operands)) = field.producer_view().overflow() {
@@ -1262,57 +1246,11 @@ impl DifferenceGraph {
 
     /// What the inserted facts decide about a written condition.
     pub(crate) fn decide(&self, condition: &OldConditionTerm) -> Option<bool> {
-        use OldConditionTerm as C;
-        if let Some((format, relation, operands)) = condition.written_comparison_operands() {
-            return self.decide_comparison_operands(format, relation, operands.map(V::Old));
+        match condition {
+            OldConditionTerm::AddressEqual(a, b) => self.decide_address_equality(a, b),
+            OldConditionTerm::AddressOffsetEqual(a, b) => self.decide_offset_equality(a, b),
+            OldConditionTerm::PointerEqual(..) => None,
         }
-        if let C::AddressEqual(a, b) = condition {
-            return self.decide_address_equality(a, b);
-        }
-        if let C::AddressOffsetEqual(a, b) = condition {
-            return self.decide_offset_equality(a, b);
-        }
-        if let Some(view) =
-            crate::kernel::machine_integer::comparison::comparison_view(condition, true)
-            && matches!(
-                view.format,
-                MachineIntegerType::Int32
-                    | MachineIntegerType::UInt32
-                    | MachineIntegerType::Int64
-                    | MachineIntegerType::UInt64
-            )
-            && matches!(
-                view.relation,
-                crate::kernel::machine_integer::Relation::Equal
-                    | crate::kernel::machine_integer::Relation::NotEqual
-            )
-        {
-            let value = self.decide_equality_views(
-                view.format,
-                view.operands[0].operand_view(),
-                view.operands[1].operand_view(),
-            )?;
-            return Some(
-                value == (view.relation == crate::kernel::machine_integer::Relation::Equal),
-            );
-        }
-        if self.contradictory {
-            return None;
-        }
-        // Retained machine observations use Integer comparison syntax, but
-        // have the same maintained order graph as native machine conditions.
-        if matches!(
-            crate::kernel::BooleanOperandView::Native(condition).integer_comparison_operator(),
-            Some(
-                crate::kernel::IntegerComparisonOperator::LessThan
-                    | crate::kernel::IntegerComparisonOperator::LessEqual
-            )
-        ) && let Some(view) =
-            crate::kernel::machine_integer::comparison::comparison_view(condition, true)
-        {
-            return self.decide_shared_order(&view);
-        }
-        None
     }
 
     pub(in crate::kernel) fn decide_comparison_operands(
@@ -1663,10 +1601,7 @@ impl DifferenceGraph {
                     then_term,
                     else_term,
                 },
-            ) => match condition
-                .try_old_form()
-                .and_then(|guard| self.decide(guard))
-            {
+            ) => match self.decide_stored(condition) {
                 Some(true) => self.term_interval(domain, then_term),
                 Some(false) => self.term_interval(domain, else_term),
                 None => {
@@ -1876,39 +1811,8 @@ fn equality_domains(format: MachineIntegerType) -> &'static [Domain] {
 /// Whether difference logic reads anything from a fact about `condition`.
 fn expresses(condition: &OldConditionTerm) -> bool {
     use OldConditionTerm as C;
-    // The context cache must observe every order source accepted by
-    // `assume_condition`, including retained Integer observations. Otherwise a
-    // graph built before the source was added misses its incremental update.
-    if crate::kernel::machine_integer::comparison::comparison_view(condition, true).is_some_and(
-        |view| {
-            (order_domain(view.format).is_some() || view.format.format().bits() < 32)
-                && matches!(
-                    view.relation,
-                    crate::kernel::machine_integer::Relation::Less
-                        | crate::kernel::machine_integer::Relation::LessEqual
-                        | crate::kernel::machine_integer::Relation::Equal
-                        | crate::kernel::machine_integer::Relation::NotEqual
-                )
-        },
-    ) {
-        return true;
-    }
-
-    matches!(
-        condition,
-        C::Compare { format, .. } if format.format().bits() < 32
-    ) || matches!(condition, C::AddressEqual(..) | C::PointerEqual(..))
+    matches!(condition, C::AddressEqual(..) | C::PointerEqual(..))
         || offset_equality(condition).is_some()
-        || matches!(
-            condition,
-            C::Compare {
-                format: MachineIntegerType::Int32
-                    | MachineIntegerType::UInt32
-                    | MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                ..
-            }
-        )
 }
 
 /// Signed overflow operations tracked by the difference graph.
@@ -2796,38 +2700,6 @@ fn link_parts(
         }
         _ => None,
     }
-}
-
-/// The orders a condition with `value` states, as
-/// `(domain, lower, upper, strict)` for `lower < upper` or `lower <= upper`;
-/// a true equality is two. Empty for a fact difference logic does not
-/// express.
-fn condition_orders(
-    condition: crate::kernel::BooleanOperandView<'_>,
-    value: bool,
-) -> Vec<(Domain, V<'_>, V<'_>, bool)> {
-    use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
-    let Some((format, relation, [left, right])) = condition.comparison() else {
-        return Vec::new();
-    };
-    if relation == CompareRelation::Equal {
-        let domains = match (format, value) {
-            (
-                MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64,
-                true,
-            ) => equality_domains(format),
-            _ => return Vec::new(),
-        };
-        return domains
-            .iter()
-            .flat_map(|&domain| [(domain, left, right, false), (domain, right, left, false)])
-            .collect();
-    }
-    let Some(domain) = order_domain(format) else {
-        return Vec::new();
-    };
-    let (relation, [left, right]) = directed_machine_comparison(relation, [left, right], value);
-    vec![(domain, left, right, relation == Relation::Less)]
 }
 
 #[cfg(test)]

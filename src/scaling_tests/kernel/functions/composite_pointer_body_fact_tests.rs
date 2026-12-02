@@ -20,32 +20,33 @@ fn fold_copied_wide_word_preserves_scope_width_and_scales() {
     );
     let packed = |word: &OldMachineTerm| {
         Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left: Box::new(word.clone()),
-                right: Box::new(OldMachineTerm::Binary {
-                    format: MachineIntegerType::UInt64,
-                    op: MachineBinaryOp::Add,
-                    left: Box::new(address.clone()),
-                    right: Box::new(OldMachineTerm::Binary {
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int64,
+                CompareRelation::Equal,
+                [
+                    &word,
+                    &OldMachineTerm::Binary {
                         format: MachineIntegerType::UInt64,
-                        op: MachineBinaryOp::BitwiseAnd,
-                        left: Box::new(word.clone()),
-                        right: Box::new(OldMachineTerm::uint64_constant(1)),
-                    }),
-                }),
-            },
+                        op: MachineBinaryOp::Add,
+                        left: Box::new(address.clone()),
+                        right: Box::new(OldMachineTerm::Binary {
+                            format: MachineIntegerType::UInt64,
+                            op: MachineBinaryOp::BitwiseAnd,
+                            left: Box::new(word.clone()),
+                            right: Box::new(OldMachineTerm::uint64_constant(1)),
+                        }),
+                    },
+                ],
+            ),
             true,
         )
     };
     let alias = Proposition::condition_is(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left: Box::new(copied.clone()),
-            right: Box::new(word.clone()),
-        },
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int64,
+            CompareRelation::Equal,
+            [&copied, &word],
+        ),
         true,
     );
     // Force the selected-alias route rather than general condition reasoning.
@@ -74,12 +75,14 @@ fn fold_copied_wide_word_preserves_scope_width_and_scales() {
         let mut padded = context.clone();
         for index in 0..count {
             padded = padded.assume_proposition(Proposition::condition_is(
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int64,
-                    relation: CompareRelation::Equal,
-                    left: Box::new(OldMachineTerm::Variable(Variable(720_000 + index))),
-                    right: Box::new(OldMachineTerm::uint64_constant(index)),
-                },
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int64,
+                    CompareRelation::Equal,
+                    [
+                        &OldMachineTerm::Variable(Variable(720_000 + index)),
+                        &OldMachineTerm::uint64_constant(index),
+                    ],
+                ),
                 true,
             ));
         }
@@ -113,22 +116,24 @@ fn a_narrow_equality_between_wide_words_is_not_an_alias() {
     );
     let packed = |word: &OldMachineTerm| {
         Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left: Box::new(word.clone()),
-                right: Box::new(OldMachineTerm::Binary {
-                    format: MachineIntegerType::UInt64,
-                    op: MachineBinaryOp::Add,
-                    left: Box::new(address.clone()),
-                    right: Box::new(OldMachineTerm::Binary {
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int64,
+                CompareRelation::Equal,
+                [
+                    &word,
+                    &OldMachineTerm::Binary {
                         format: MachineIntegerType::UInt64,
-                        op: MachineBinaryOp::BitwiseAnd,
-                        left: Box::new(word.clone()),
-                        right: Box::new(OldMachineTerm::uint64_constant(1)),
-                    }),
-                }),
-            },
+                        op: MachineBinaryOp::Add,
+                        left: Box::new(address.clone()),
+                        right: Box::new(OldMachineTerm::Binary {
+                            format: MachineIntegerType::UInt64,
+                            op: MachineBinaryOp::BitwiseAnd,
+                            left: Box::new(word.clone()),
+                            right: Box::new(OldMachineTerm::uint64_constant(1)),
+                        }),
+                    },
+                ],
+            ),
             true,
         )
     };
@@ -136,12 +141,11 @@ fn a_narrow_equality_between_wide_words_is_not_an_alias() {
         .defer_non_exact_condition_reasoning()
         .assume_proposition(packed(&word))
         .assume_proposition(Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(copied.clone()),
-                right: Box::new(word.clone()),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [&copied, &word],
+            ),
             true,
         ));
     assert!(!resource_body_fact_is_established(
@@ -179,18 +183,20 @@ fn fold_nonnull_fact_uses_an_exact_composite_pointer_alias() {
     ));
     let parent_fact = |pointer: &Address, value: u32| {
         Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::ClickFunctionApplication {
-                    name: "parent_is".into(),
-                    arguments: vec![PureFunctionArgument::Value(ProgramValue::typed_pointer(
-                        pointer.clone(),
-                        ProgramType::Int32Pointer,
-                    ))],
-                }),
-                right: Box::new(OldMachineTerm::constant(value)),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    &OldMachineTerm::ClickFunctionApplication {
+                        name: "parent_is".into(),
+                        arguments: vec![PureFunctionArgument::Value(ProgramValue::typed_pointer(
+                            pointer.clone(),
+                            ProgramType::Int32Pointer,
+                        ))],
+                    },
+                    &OldMachineTerm::constant(value),
+                ],
+            ),
             true,
         )
     };

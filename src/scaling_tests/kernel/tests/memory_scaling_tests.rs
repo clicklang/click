@@ -1395,7 +1395,8 @@ fn condition_fact_queries_ignore_unrelated_facts() {
         let canonical = visits(
             &|| {
                 facts.exact_ordering_modulo_canonical_atoms(
-                    StoredConditionTerm::signed_less_than(low.clone(), high.clone()).old_form(),
+                    StoredConditionTerm::signed_less_than(low.clone(), high.clone())
+                        .producer_view(),
                 )
             },
             true,
@@ -1665,12 +1666,14 @@ fn a_call_kept_instance_range_is_placed_in_work_linear_in_its_body() {
         );
         // The body facts: `region->start == start` and `size` unrelated ones.
         let premises = std::iter::once((
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::Variable(Variable(START_LOAD))),
-                right: Box::new(OldMachineTerm::Variable(Variable(START_FIELD))),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    &OldMachineTerm::Variable(Variable(START_LOAD)),
+                    &OldMachineTerm::Variable(Variable(START_FIELD)),
+                ],
+            ),
             true,
         ))
         .chain((0..size).map(|index| {
@@ -1678,9 +1681,7 @@ fn a_call_kept_instance_range_is_placed_in_work_linear_in_its_body() {
                 StoredConditionTerm::signed_less_equal(
                     OldMachineTerm::constant(0),
                     OldMachineTerm::Variable(Variable(REGION + 1 + index as u64)),
-                )
-                .old_form()
-                .clone(),
+                ),
                 true,
             )
         }))

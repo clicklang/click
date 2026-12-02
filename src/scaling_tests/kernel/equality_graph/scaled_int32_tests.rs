@@ -91,10 +91,13 @@ fn learning_a_literal_does_not_revisit_unrelated_boolean_parents() {
         assert!(
             !sibling.are_offsets_equal(&offset(10).clone(), &AddressOffset::constant(8192).clone())
         );
-        assert!(graph.knows_condition(
-            StoredConditionTerm::int32_equal(scalar(1), OldMachineTerm::constant(0)).old_form(),
-            false
-        ));
+        assert!(
+            graph.knows_bool_value(
+                StoredConditionTerm::int32_equal(scalar(1), OldMachineTerm::constant(0))
+                    .producer_view(),
+                false
+            )
+        );
         samples.push((size, work));
     }
     let (smallest, base) = samples[0];

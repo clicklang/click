@@ -1165,12 +1165,16 @@ fn common_boolean_identity_visits_shared_connectives_once() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let atom = |format| {
-            KernelTermImport::default().condition(&OldConditionTerm::Compare {
-                format,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::Variable(Variable(964_099))),
-                right: Box::new(OldMachineTerm::constant(1)),
-            })
+            KernelTermImport::default().stored_condition(
+                &crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    format,
+                    CompareRelation::Equal,
+                    [
+                        &OldMachineTerm::Variable(Variable(964_099)),
+                        &OldMachineTerm::constant(1),
+                    ],
+                ),
+            )
         };
         let mut left = atom(MachineIntegerType::Int32);
         let mut right = atom(MachineIntegerType::UInt32);

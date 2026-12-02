@@ -3536,8 +3536,7 @@ mod tests {
         };
         use crate::kernel::{
             Address, AddressOffset, ExecutionState, IntegerRangeFoldIndex, IntegerTerm,
-            MachineIntegerType, OldConditionTerm, ProgramValue, SharedIntegerRangeEndpoint,
-            SymbolicMemory,
+            MachineIntegerType, ProgramValue, SharedIntegerRangeEndpoint, SymbolicMemory,
         };
         type TestProof = ProofObject<
             (),
@@ -3575,21 +3574,25 @@ mod tests {
                 Proposition::Implies(
                     Box::new(Proposition::And(
                         Box::new(Proposition::condition_is(
-                            OldConditionTerm::Compare {
-                                format: MachineIntegerType::Int32,
-                                relation: CompareRelation::LessEqual,
-                                left: Box::new(OldMachineTerm::constant(0)),
-                                right: Box::new(OldMachineTerm::Variable(variable)),
-                            },
+                            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                                MachineIntegerType::Int32,
+                                CompareRelation::LessEqual,
+                                [
+                                    &OldMachineTerm::constant(0),
+                                    &OldMachineTerm::Variable(variable),
+                                ],
+                            ),
                             true,
                         )),
                         Box::new(Proposition::condition_is(
-                            OldConditionTerm::Compare {
-                                format: MachineIntegerType::Int32,
-                                relation: CompareRelation::LessEqual,
-                                left: Box::new(OldMachineTerm::Variable(variable)),
-                                right: Box::new(OldMachineTerm::constant(16)),
-                            },
+                            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                                MachineIntegerType::Int32,
+                                CompareRelation::LessEqual,
+                                [
+                                    &OldMachineTerm::Variable(variable),
+                                    &OldMachineTerm::constant(16),
+                                ],
+                            ),
                             true,
                         )),
                     )),

@@ -1070,32 +1070,32 @@ fn one_owned_member_does_not_trigger_store_alias_reasoning() {
             ResourceContext::new().unchecked_with_fact(own_memory_fact(base.clone(), 0, 64));
         let mut context = PureFactContext::new()
             .assume_proposition(Proposition::ResourceComposition(resources))
-            .assume_condition(
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left: Box::new(0.into()),
-                    right: Box::new(index.clone()),
-                },
+            .assume_condition_field(
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessEqual,
+                    [&0.into(), &index],
+                ),
                 true,
             )
-            .assume_condition(
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left: Box::new(index.clone()),
-                    right: Box::new(64.into()),
-                },
+            .assume_condition_field(
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessThan,
+                    [&index, &64.into()],
+                ),
                 true,
             );
         for unrelated in 0..size {
-            context = context.assume_condition(
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left: Box::new(OldMachineTerm::Variable(Variable(100_000 + unrelated))),
-                    right: Box::new(1000.into()),
-                },
+            context = context.assume_condition_field(
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessThan,
+                    [
+                        &OldMachineTerm::Variable(Variable(100_000 + unrelated)),
+                        &1000.into(),
+                    ],
+                ),
                 true,
             );
         }

@@ -5398,12 +5398,11 @@ mod tests {
                                 (term.clone(), literal.clone())
                             };
                             let premise = Proposition::condition_is(
-                                OldConditionTerm::Compare {
+                                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                                     format,
                                     relation,
-                                    left: Box::new(left),
-                                    right: Box::new(right),
-                                },
+                                    [&left, &right],
+                                ),
                                 truth,
                             );
                             let expected = if relation == CompareRelation::Equal {
@@ -5573,12 +5572,11 @@ mod tests {
             right: Box::new(OldMachineTerm::uint64_constant(1)),
         };
         let bound = Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left: Box::new(wide),
-                right: Box::new(OldMachineTerm::constant(i32::MAX as u32)),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                [&wide, &OldMachineTerm::constant(i32::MAX as u32)],
+            ),
             true,
         );
         assert!(scalar_bounds(&[&bound]).is_none());

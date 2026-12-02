@@ -5595,12 +5595,14 @@ mod synthesized_literal_tests {
             &retained(R::LessThan, &zero, &sum)
         ));
         let native = Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: ty,
-                relation: R::Equal,
-                left: Box::new(sum.clone()),
-                right: Box::new(sum.clone()),
-            },
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
+                ty,
+                R::Equal,
+                [
+                    crate::kernel::MachineOperandView::Old(&sum),
+                    crate::kernel::MachineOperandView::Old(&sum),
+                ],
+            ),
             true,
         );
         assert!(propositions_match_after_canonical_loads(

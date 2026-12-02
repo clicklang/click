@@ -188,14 +188,22 @@ mod tests {
     fn match_operands_have_the_same_stored_and_written_comparison_keys() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
-            let source = OldConditionTerm::Compare {
+            let source = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
-                relation: CompareRelation::LessThan,
-                left: Box::new(selected_match(100, 2)),
-                right: Box::new(OldMachineTerm::Variable(Variable(101))),
-            };
-            let root = crate::kernel::KernelTermImport::default().condition(&source);
-            assert_stored_proposition_keys(&root, &memory_erased_condition_key(&source));
+                CompareRelation::LessThan,
+                [
+                    &selected_match(100, 2),
+                    &OldMachineTerm::Variable(Variable(101)),
+                ],
+            );
+            let root = crate::kernel::KernelTermImport::default().stored_condition(&source);
+            let (operator, left, right) = source.as_fact_comparison().unwrap();
+            let expected = MemoryErasedConditionKey::Comparison(
+                operator,
+                memory_erased_bitvector_key(&left),
+                memory_erased_bitvector_key(&right),
+            );
+            assert_stored_proposition_keys(&root, &expected);
         }
     }
 

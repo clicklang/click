@@ -16,7 +16,7 @@ fn export_machine_operands(operands: [MachineOperandView<'_>; 2]) -> Box<[OldMac
 }
 
 impl KernelTerm {
-    pub(in crate::kernel::primitives) fn cached_predicate_operands(
+    pub(in crate::kernel) fn cached_predicate_operands(
         &self,
     ) -> Option<(BitvectorComparisonOp, [&OldMachineTerm; 2])> {
         let MachineLeaf::PredicateOperands(operator, operands) = self.0.machine_leaf.0.get()?
@@ -32,9 +32,6 @@ impl StoredConditionTerm {
     pub(crate) fn written_comparison_operands(
         &self,
     ) -> Option<(MachineIntegerType, CompareRelation, [&OldMachineTerm; 2])> {
-        if let Some(written) = self.available_written() {
-            return written.written_comparison_operands();
-        }
         self.producer_view().comparison()?;
         let (operator, operands) = self.written_machine_predicate_operands()?;
         let BitvectorComparisonOp::Compare(format, relation) = operator else {
@@ -62,10 +59,6 @@ impl StoredConditionTerm {
     ) -> Option<(BitvectorComparisonOp, [&OldMachineTerm; 2])> {
         if let Some(cached) = self.root().and_then(KernelTerm::cached_predicate_operands) {
             return Some(cached);
-        }
-        if let Some(written) = self.available_written() {
-            let (op, left, right) = written.as_bitvector_comparison()?;
-            return Some((op, [left, right]));
         }
         let root = self.root()?;
         let (op, operands) = BooleanOperandView::Shared(root).machine_predicate()?;
@@ -167,6 +160,13 @@ impl<'a> BooleanOperandView<'a> {
                 _ => leaves
                     .entry(root.id())
                     .or_insert_with(|| {
+                        if let Some((operator, operands)) =
+                            crate::kernel::machine_integer::comparison::written_integer_comparison(
+                                self,
+                            )
+                        {
+                            return AtomicConditionKey::IntegerComparison(operator, operands);
+                        }
                         AtomicConditionKey::machine_predicate(self).unwrap_or_else(|| {
                             AtomicConditionKey::Written(
                                 KernelTermExport::condition(root).expect("written Boolean leaf"),

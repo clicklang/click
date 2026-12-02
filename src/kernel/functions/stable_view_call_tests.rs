@@ -2729,13 +2729,15 @@ fn token_population_reader(name: &str, population: &str) -> ProgramFunction {
 /// A declared quantity must be known nonnegative before any resource
 /// route looks at it; that check is unrelated to the planner gap.
 fn nonnegative_quantity(quantity: Variable) -> PureFactContext {
-    PureFactContext::new().assume_condition(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::GreaterEqual,
-            left: Box::new(OldMachineTerm::Variable(quantity)),
-            right: Box::new(OldMachineTerm::constant(0)),
-        },
+    PureFactContext::new().assume_condition_field(
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::GreaterEqual,
+            [
+                &OldMachineTerm::Variable(quantity),
+                &OldMachineTerm::constant(0),
+            ],
+        ),
         true,
     )
 }
@@ -2968,12 +2970,11 @@ fn refused_composite_assembly_retains_the_failed_source_clause() {
     assert_eq!(
         *fact,
         Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: crate::kernel::MachineIntegerType::Int32,
-                relation: crate::kernel::CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::constant(7)),
-                right: Box::new(OldMachineTerm::constant(0)),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::MachineIntegerType::Int32,
+                crate::kernel::CompareRelation::Equal,
+                [&OldMachineTerm::constant(7), &OldMachineTerm::constant(0)]
+            ),
             true
         )
     );

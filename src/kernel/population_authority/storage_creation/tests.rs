@@ -1567,12 +1567,14 @@ fn checked_control_import_observes_only_its_exact_entry_population() {
         .unwrap();
     let retirement_assumptions =
         PureFactContext::new().assume_proposition(Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(spent.observe_symbolic(&description).unwrap().entry_count),
-                right: Box::new(OldMachineTerm::constant(1)),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    &spent.observe_symbolic(&description).unwrap().entry_count,
+                    &OldMachineTerm::constant(1),
+                ],
+            ),
             true,
         ));
     assert!(
@@ -2198,12 +2200,11 @@ fn opaque_retirement_requires_global_count_proof_not_local_exhaustion() {
         CreationRefusal::UnknownTotal
     );
     let wrong_total = PureFactContext::new().assume_proposition(Proposition::condition_is(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(entry_count.clone()),
-            right: Box::new(OldMachineTerm::constant(2)),
-        },
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [&entry_count, &OldMachineTerm::constant(2)],
+        ),
         true,
     ));
     assert!(
@@ -2212,12 +2213,11 @@ fn opaque_retirement_requires_global_count_proof_not_local_exhaustion() {
             .is_err()
     );
     let right_total = PureFactContext::new().assume_proposition(Proposition::condition_is(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(entry_count),
-            right: Box::new(OldMachineTerm::constant(1)),
-        },
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [&entry_count, &OldMachineTerm::constant(1)],
+        ),
         true,
     ));
     let (retired, _) = spent
@@ -2280,13 +2280,12 @@ fn imported_symbolic_retirement_requires_spent_custody_and_global_zero() {
             None,
         )
         .unwrap();
-    let total_zero = assumptions.clone().assume_condition(
-        crate::kernel::OldConditionTerm::Compare {
-            format: crate::kernel::MachineIntegerType::Int32,
-            relation: crate::kernel::CompareRelation::Equal,
-            left: Box::new(total.clone()),
-            right: Box::new(OldMachineTerm::constant(0)),
-        },
+    let total_zero = assumptions.clone().assume_condition_field(
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::MachineIntegerType::Int32,
+            crate::kernel::CompareRelation::Equal,
+            [&total, &OldMachineTerm::constant(0)],
+        ),
         true,
     );
     assert_eq!(
@@ -2307,13 +2306,12 @@ fn imported_symbolic_retirement_requires_spent_custody_and_global_zero() {
         spent.check_imported_retirement(&description, &assumptions),
         Err(CreationRefusal::UnknownTotal)
     );
-    let all_owned = assumptions.assume_condition(
-        crate::kernel::OldConditionTerm::Compare {
-            format: crate::kernel::MachineIntegerType::Int32,
-            relation: crate::kernel::CompareRelation::Equal,
-            left: Box::new(total),
-            right: Box::new(quantity),
-        },
+    let all_owned = assumptions.assume_condition_field(
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::MachineIntegerType::Int32,
+            crate::kernel::CompareRelation::Equal,
+            [&total, &quantity],
+        ),
         true,
     );
     let (retired, _) = spent

@@ -3048,11 +3048,6 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
                         .any(|count| integer_carrier_in_bitvector(count, variable))
             }
 
-            crate::kernel::binary_bitvector_condition!(left, right) => {
-                integer_carrier_in_bitvector(left, variable)
-                    || integer_carrier_in_bitvector(right, variable)
-            }
-
             OldConditionTerm::AddressOffsetEqual(left, right) => {
                 integer_carrier_in_pointer_offset(left, variable)
                     || integer_carrier_in_pointer_offset(right, variable)

@@ -100,6 +100,24 @@ pub(crate) fn collect_boolean_variables(
     variables: &mut BTreeSet<Variable>,
 ) {
     if let crate::kernel::BooleanOperandView::Shared(root) = condition {
+        if let KernelTermNode::BoolCompare { arguments, .. } = root.node() {
+            if mode == FoldVariableRead::IntegerFree {
+                return;
+            }
+            if let [Some(left), Some(right)] = arguments.each_ref().map(|operand| {
+                operand
+                    .retained_machine_input()
+                    .or_else(|| operand.machine_read_leaf())
+                    .map(std::borrow::Cow::Borrowed)
+                    .or_else(|| operand.written_machine_atom().map(std::borrow::Cow::Owned))
+            }) {
+                let mut seen = SeenTerms::default();
+                for word in [left, right] {
+                    collect_machine_leaf(&word, mode, variables, &mut seen);
+                }
+                return;
+            }
+        }
         variables.extend(
             common_variables(root, mode, &mut Default::default())
                 .iter()
@@ -281,34 +299,6 @@ pub(super) fn common_variables(
                     crate::kernel::BooleanOperandView::Native(
                         term.cached_condition_output()
                             .expect("retained condition output"),
-                    ),
-                    mode,
-                    &mut leaf_variables,
-                );
-            }
-            KernelTermNode::BoolCompare { .. }
-                if term.cached_condition_output().is_some_and(|condition| {
-                    let OldConditionTerm::Compare { left, right, .. } = condition else {
-                        return false;
-                    };
-                    [left.as_ref(), right.as_ref()].into_iter().all(|operand| {
-                        matches!(
-                            operand,
-                            OldMachineTerm::Variable(_)
-                                | OldMachineTerm::Constant { .. }
-                                | OldMachineTerm::MemoryLoad(..)
-                        )
-                    })
-                }) =>
-            {
-                // These native scalar descriptors already carry the selected
-                // read's identity and query-dependent registry connections.
-                // Importing a named load as a structural read must not discard
-                // that name. Arithmetic and logical DAGs keep the common walk.
-                collect_boolean_variables(
-                    crate::kernel::BooleanOperandView::Native(
-                        term.cached_condition_output()
-                            .expect("retained scalar comparison output"),
                     ),
                     mode,
                     &mut leaf_variables,
@@ -714,6 +704,16 @@ mod tests {
         connections: bool,
         frame: bool,
     ) -> BTreeSet<Variable> {
+        variables_in_scope(connections, frame, |variables| {
+            collect_boolean_variables(condition, mode, variables)
+        })
+    }
+
+    fn variables_in_scope(
+        connections: bool,
+        frame: bool,
+        collect: impl FnOnce(&mut BTreeSet<Variable>),
+    ) -> BTreeSet<Variable> {
         struct Scope(bool, bool, std::collections::HashSet<(u32, u32)>);
         impl Drop for Scope {
             fn drop(&mut self) {
@@ -728,14 +728,12 @@ mod tests {
             FRAME_STATES.with(|seen| std::mem::take(&mut *seen.borrow_mut())),
         );
         let mut variables = BTreeSet::new();
-        collect_boolean_variables(condition, mode, &mut variables);
+        collect(&mut variables);
         variables
     }
 
     #[test]
     fn retained_boolean_read_connections_use_the_exact_stored_cell() {
-        use crate::kernel::BooleanOperandView;
-
         let _session = crate::kernel::VerificationSession::enter();
         let base = Variable(999941);
         let coordinate = Variable(999942);
@@ -756,18 +754,13 @@ mod tests {
                     ProgramValue::Bool(OldMachineTerm::Variable(unrelated)),
                 ),
         );
-        let read = crate::kernel::StoredConditionTerm::boolean_cell_read(
-            ProgramPoint::at(&memory),
-            address,
-        );
-        let guard = read.operand_view().conditional().unwrap()[0].stored_field();
+        let point = ProgramPoint::at(&memory);
+        let byte = OldMachineTerm::read_named(point.clone(), address.clone(), LoadKind::UInt8);
+        let read = crate::kernel::StoredConditionTerm::boolean_cell_read(point, address);
         for (connections, frame) in [(false, false), (true, false), (true, true), (true, false)] {
-            let expected = condition_variables_in_scope(
-                BooleanOperandView::Native(guard.old_form()),
-                FoldVariableRead::ExpressionFree,
-                connections,
-                frame,
-            );
+            let expected = variables_in_scope(connections, frame, |variables| {
+                collect_bitvector_variables(&byte, variables)
+            });
             let actual = condition_variables_in_scope(
                 read.operand_view(),
                 FoldVariableRead::ExpressionFree,
@@ -844,15 +837,21 @@ mod tests {
                 LoadKind::Int32,
             ),
         ]
-        .map(|left| OldConditionTerm::Compare {
-            format: crate::kernel::MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(left),
-            right: Box::new(0.into()),
+        .map(|left| {
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [&left, &0.into()],
+            )
         });
-        let stored = native
-            .each_ref()
-            .map(|native| StoredConditionTerm::from_minted(native.clone()));
+        let stored = native.each_ref().map(|field| {
+            let (format, relation, operands) = field.written_comparison_operands().unwrap();
+            StoredConditionTerm::written_machine_comparison(
+                format,
+                relation,
+                operands.map(crate::kernel::MachineOperandView::Old),
+            )
+        });
         assert_ne!(native[0], native[1]);
         assert_ne!(
             stored[0].root(),
@@ -874,7 +873,7 @@ mod tests {
                     FoldVariableRead::MachineBinders,
                 ] {
                     let expected = condition_variables_in_scope(
-                        BooleanOperandView::Native(native),
+                        native.producer_view(),
                         mode,
                         connections,
                         frame,
@@ -1446,9 +1445,24 @@ mod tests {
             let mut actual = BTreeSet::new();
             collect_boolean_variables(overflow.producer_view(), mode, &mut actual);
             assert_eq!(actual, expected, "{mode:?}");
+            let (_, _, operands) = read_atom.producer_view().comparison().unwrap();
+            let mut expected = BTreeSet::new();
+            if mode != FoldVariableRead::IntegerFree {
+                let mut seen = SeenTerms::default();
+                for word in operands {
+                    collect_machine_leaf(
+                        &word.written_predicate_operand(),
+                        mode,
+                        &mut expected,
+                        &mut seen,
+                    );
+                }
+            }
+            let mut actual = BTreeSet::new();
+            collect_boolean_variables(read_atom.producer_view(), mode, &mut actual);
+            assert_eq!(actual, expected, "{mode:?}");
         }
         for source in [
-            read_atom.old_form().clone(),
             OldConditionTerm::PointerEqual(
                 Box::new(
                     Pointer::new(
@@ -1574,16 +1588,17 @@ mod tests {
             crate::kernel::IntegerComparisonOperator::Equal.written(integer(62), integer(63));
         for (index, condition) in [
             crate::kernel::StoredConditionTerm::variable(Variable(61)),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left: Box::new(OldMachineTerm::IntegerToMachine {
-                    value: integer(62),
-                    destination: MachineIntegerType::Int32,
-                }),
-                right: Box::new(OldMachineTerm::Variable(Variable(63))),
-            }
-            .into(),
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                [
+                    &OldMachineTerm::IntegerToMachine {
+                        value: integer(62),
+                        destination: MachineIntegerType::Int32,
+                    },
+                    &OldMachineTerm::Variable(Variable(63)),
+                ],
+            ),
             crate::kernel::StoredConditionTerm::boolean_equal_raw(
                 comparison.clone(),
                 crate::kernel::StoredConditionTerm::constant(true),

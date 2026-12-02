@@ -604,15 +604,6 @@ fn memory_erased_float_operand_key(
 
 #[cfg(test)]
 fn memory_erased_condition_key(condition: &OldConditionTerm) -> MemoryErasedConditionKey {
-    // Keyed at the fact identity: a native 8- or 16-bit comparison and the
-    // `int32` comparison of its widenings are one fact.
-    if let Some((operator, left, right)) = condition.as_fact_comparison() {
-        return MemoryErasedConditionKey::Comparison(
-            operator,
-            memory_erased_bitvector_key(&left),
-            memory_erased_bitvector_key(&right),
-        );
-    }
     match condition {
         OldConditionTerm::PointerEqual(left, right) => MemoryErasedConditionKey::PointerEqual(
             memory_erased_pointer_key(left),
@@ -629,9 +620,6 @@ fn memory_erased_condition_key(condition: &OldConditionTerm) -> MemoryErasedCond
             memory_erased_address_key(left),
             memory_erased_address_key(right),
         ),
-        crate::kernel::OldConditionTerm::Compare { .. } => {
-            unreachable!("bitvector comparisons are keyed above")
-        }
     }
 }
 
@@ -3261,15 +3249,6 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
         BooleanOperandView::Native(written) => written,
     };
     alpha_work_checkpoint(bindings, 1)?;
-    // Keyed at the fact identity: a native 8- or 16-bit comparison and the
-    // `int32` comparison of its widenings are one fact.
-    if let Some((operator, left, right)) = condition.as_fact_comparison() {
-        return Some(AlphaConditionKey::Binary(
-            operator,
-            alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(&left, bindings, next_binder)?,
-            alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(&right, bindings, next_binder)?,
-        ));
-    }
     Some(match condition {
         OldConditionTerm::AddressOffsetEqual(left, right) => AlphaConditionKey::AddressOffsetEqual(
             alpha_pointer_offset_key_with_bindings::<ALLOW_LOADS>(left, bindings, next_binder)?,
@@ -3291,7 +3270,6 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
             alpha_pointer_key_with_bindings::<ALLOW_LOADS>(left, bindings, next_binder)?,
             alpha_pointer_key_with_bindings::<ALLOW_LOADS>(right, bindings, next_binder)?,
         ),
-        _ => return None,
     })
 }
 
@@ -3462,12 +3440,11 @@ mod proposition_identity_tests {
 
     fn equal(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(left),
-                right: Box::new(right),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [&left, &right],
+            ),
             true,
         )
     }
@@ -3847,16 +3824,18 @@ mod proposition_identity_tests {
         let (load_memory, load_pointer) = crate::kernel::registered_load_for_variable(&load)
             .expect("registered load should retain its exact version");
         let spelled = Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::read_named(
-                    crate::kernel::ProgramPoint::at(&load_memory),
-                    Box::new(load_pointer),
-                    crate::kernel::LoadKind::Int32,
-                )),
-                right: Box::new(OldMachineTerm::constant(7)),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    &OldMachineTerm::read_named(
+                        crate::kernel::ProgramPoint::at(&load_memory),
+                        Box::new(load_pointer),
+                        crate::kernel::LoadKind::Int32,
+                    ),
+                    &OldMachineTerm::constant(7),
+                ],
+            ),
             true,
         );
         let named = equal(OldMachineTerm::Variable(load), OldMachineTerm::constant(7));
@@ -3881,16 +3860,18 @@ mod proposition_identity_tests {
             crate::kernel::registered_load_for_variable(&changed_load)
                 .expect("changed registered load should retain its version");
         let changed_spelled = Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::read_named(
-                    crate::kernel::ProgramPoint::at(&changed_memory),
-                    Box::new(changed_pointer),
-                    crate::kernel::LoadKind::Int32,
-                )),
-                right: Box::new(OldMachineTerm::constant(7)),
-            },
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    &OldMachineTerm::read_named(
+                        crate::kernel::ProgramPoint::at(&changed_memory),
+                        Box::new(changed_pointer),
+                        crate::kernel::LoadKind::Int32,
+                    ),
+                    &OldMachineTerm::constant(7),
+                ],
+            ),
             true,
         );
         let changed_named = equal(
@@ -5028,12 +5009,14 @@ mod memory_state_alpha_tests {
                 binder,
                 Sort::ProgramInt32,
                 Proposition::condition_is(
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::Equal,
-                        left: Box::new(OldMachineTerm::Variable(element_load)),
-                        right: Box::new(OldMachineTerm::constant(1)),
-                    },
+                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::Equal,
+                        [
+                            &OldMachineTerm::Variable(element_load),
+                            &OldMachineTerm::constant(1),
+                        ],
+                    ),
                     true,
                 ),
             )
@@ -5492,12 +5475,15 @@ mod machine_quantifier_identity_tests {
                 (CompareRelation::GreaterEqual, Op::GreaterEqual),
             ] {
                 for truth in [false, true] {
-                    let native = OldConditionTerm::Compare {
-                        format,
-                        relation,
-                        left: Box::new(OldMachineTerm::Variable(Variable(981))),
-                        right: Box::new(OldMachineTerm::Variable(Variable(982))),
-                    };
+                    let native =
+                        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                            format,
+                            relation,
+                            [
+                                &OldMachineTerm::Variable(Variable(981)),
+                                &OldMachineTerm::Variable(Variable(982)),
+                            ],
+                        );
                     let left =
                         IntegerTerm::from_machine(format, OldMachineTerm::Variable(Variable(981)))
                             .unwrap()
@@ -5517,7 +5503,7 @@ mod machine_quantifier_identity_tests {
                         .each_ref()
                         .map(crate::kernel::MachineOperandView::Old),
                     );
-                    let native = crate::kernel::StoredConditionTerm::from_native_input(native);
+                    let native = native;
                     let quantified = |condition, truth| {
                         crate::kernel::quantifiers::test_forall(
                             crate::kernel::BinderName::written("i"),
@@ -5559,19 +5545,23 @@ mod machine_quantifier_identity_tests {
                 Sort::ProgramInt64,
                 Proposition::condition_is(
                     if wide {
-                        OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int64,
-                            relation: CompareRelation::Equal,
-                            left: Box::new(OldMachineTerm::Variable(Variable(variable))),
-                            right: Box::new(OldMachineTerm::int64_constant(bound)),
-                        }
+                        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                            MachineIntegerType::Int64,
+                            CompareRelation::Equal,
+                            [
+                                &OldMachineTerm::Variable(Variable(variable)),
+                                &OldMachineTerm::int64_constant(bound),
+                            ],
+                        )
                     } else {
-                        OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int32,
-                            relation: CompareRelation::Equal,
-                            left: Box::new(OldMachineTerm::Variable(Variable(variable))),
-                            right: Box::new(OldMachineTerm::constant(bound as u32)),
-                        }
+                        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                            MachineIntegerType::Int32,
+                            CompareRelation::Equal,
+                            [
+                                &OldMachineTerm::Variable(Variable(variable)),
+                                &OldMachineTerm::constant(bound as u32),
+                            ],
+                        )
                     },
                     true,
                 ),
@@ -5747,7 +5737,7 @@ mod boolean_atom_tests {
 #[cfg(test)]
 mod algebraic_condition_tests {
     use super::*;
-    use crate::kernel::{KernelMatch, KernelTermImport, StoredConditionTerm};
+    use crate::kernel::{KernelMatch, StoredConditionTerm};
     use std::collections::hash_map::DefaultHasher;
 
     #[test]
@@ -5895,14 +5885,21 @@ mod machine_condition_tests {
         use CompareRelation::*;
         for format in crate::kernel::machine_integer::FORMATS {
             for relation in [Equal, LessThan, LessEqual, GreaterThan, GreaterEqual] {
-                let source = OldConditionTerm::Compare {
+                let source = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
                     relation,
-                    left: Box::new(OldMachineTerm::Variable(Variable(998632))),
-                    right: Box::new(OldMachineTerm::narrow_constant(format, 1)),
-                };
-                let root = crate::kernel::KernelTermImport::default().condition(&source);
-                assert_stored_proposition_keys(&root, &memory_erased_condition_key(&source));
+                    [
+                        &OldMachineTerm::Variable(Variable(998632)),
+                        &OldMachineTerm::narrow_constant(format, 1),
+                    ],
+                );
+                let (operator, left, right) = source.as_fact_comparison().unwrap();
+                let expected = MemoryErasedConditionKey::Comparison(
+                    operator,
+                    memory_erased_bitvector_key(&left),
+                    memory_erased_bitvector_key(&right),
+                );
+                assert_stored_proposition_keys(source.root().unwrap(), &expected);
             }
         }
     }
