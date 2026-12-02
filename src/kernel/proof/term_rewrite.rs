@@ -119,13 +119,10 @@ fn collect_machine_operand_carriers(
     }
     if let Some(reads) = shared_machine_read_leaves(root, || variables.visit()) {
         for (_, read) in reads.iter() {
-            let (memory, pointer, kind) =
-                MachineOperandView::Shared(read).read().expect("read leaf");
-            if let Some(terms) = &mut variables.read_terms {
-                terms
-                    .entry((memory.arena_id(), pointer.clone(), kind))
-                    .or_insert_with(|| read.machine_read_leaf().expect("read leaf").clone());
-            }
+            let (point, pointer, kind) = MachineOperandView::Shared(read)
+                .read_point()
+                .expect("read leaf");
+            variables.record_read(point, pointer, kind);
             collect_pointer_carriers(pointer, variables);
         }
     }
@@ -252,7 +249,7 @@ struct CarrierVariables {
     shared_machine_operands: BTreeSet<u64>,
     mathematical_integers: BTreeSet<u64>,
     pointer_terms: Option<Vec<Address>>,
-    read_terms: Option<BTreeMap<((u32, u32), Address, LoadKind), OldMachineTerm>>,
+    read_terms: Option<BTreeMap<((u32, u32), Address, LoadKind), KernelMemoryRead>>,
 }
 
 impl CarrierVariables {
@@ -291,6 +288,14 @@ impl CarrierVariables {
 
     fn exhausted(&self) -> bool {
         self.work_exhausted
+    }
+
+    fn record_read(&mut self, point: &ProgramPoint, address: &Address, kind: LoadKind) {
+        if let Some(terms) = &mut self.read_terms {
+            terms
+                .entry((point.shared_memory().arena_id(), address.clone(), kind))
+                .or_insert_with(|| KernelMemoryRead::at(point.clone(), address));
+        }
     }
 }
 
@@ -870,10 +875,12 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
             }
             KernelTermNode::MemoryLoad { address, .. } => {
                 if variables.read_terms.is_some() {
-                    collect_bitvector_carriers(
-                        term.machine_read_leaf().expect("machine read"),
-                        variables,
-                    );
+                    if variables.visit() {
+                        let (point, address, kind) =
+                            term.borrowed_read_descriptor().expect("machine read");
+                        variables.record_read(point, address, kind);
+                        collect_pointer_carriers(address, variables);
+                    }
                 } else {
                     collect_shared_address_carriers(address, variables);
                 }
@@ -881,8 +888,11 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
             KernelTermNode::Variable(variable) => {
                 collect_machine_variable_carriers(*variable, variables)
             }
-            KernelTermNode::FloatRead(read) if variables.read_terms.is_none() => {
-                collect_shared_address_carriers(read.parts().1, variables);
+            KernelTermNode::FloatRead(read) => {
+                let format = FloatOperandView::from_shared(term)
+                    .expect("floating read")
+                    .format();
+                collect_shared_read_carriers(read, format.load_kind(), variables);
             }
             KernelTermNode::FloatCall(call) => {
                 pending.push((
@@ -1306,16 +1316,7 @@ fn collect_algebraic_equality_carriers(
                 variables.algebraic.insert(*variable);
             }
             (KernelType::Algebraic(ty), KernelTermNode::AlgebraicRead(read)) => {
-                let (point, address) = read.parts();
-                if variables.read_terms.is_some() {
-                    let address = address.export().expect("algebraic read address");
-                    collect_bitvector_carriers(
-                        &AlgebraicTermNode::memory_load_carrier(point, &address, ty),
-                        variables,
-                    );
-                } else {
-                    collect_shared_address_carriers(address, variables);
-                }
+                collect_shared_read_carriers(read, LoadKind::of_algebraic(ty), variables);
             }
             _ if term.is_mathematical_integer() => {
                 collect_mathematical_integer_carriers(term, variables)
@@ -1441,6 +1442,21 @@ fn collect_complete_pointer_carriers(pointer: &SharedPointer, variables: &mut Ca
             collect_numeric_carriers(std::slice::from_ref(count), variables)
         }
         None => {}
+    }
+}
+
+fn collect_shared_read_carriers(
+    read: &KernelMemoryRead,
+    kind: LoadKind,
+    variables: &mut CarrierVariables,
+) {
+    let (point, address) = read.parts();
+    if variables.read_terms.is_none() {
+        collect_shared_address_carriers(address, variables);
+    } else if variables.visit() {
+        let address = address.written().expect("written read address");
+        variables.record_read(point, address, kind);
+        collect_pointer_carriers(address, variables);
     }
 }
 
@@ -1614,15 +1630,7 @@ fn collect_bitvector_carriers(term: &OldMachineTerm, variables: &mut CarrierVari
         // SymbolicMemory states are opaque proof-state values.  Only the selected
         // pointer expression participates in freshness collection.
         OldMachineTerm::MemoryLoad(memory, pointer, kind) => {
-            if let Some(terms) = &mut variables.read_terms {
-                terms
-                    .entry((
-                        memory.shared_memory().arena_id(),
-                        pointer.as_ref().clone(),
-                        *kind,
-                    ))
-                    .or_insert_with(|| term.clone());
-            }
+            variables.record_read(memory.point(), pointer, *kind);
             collect_pointer_carriers(pointer, variables);
         }
         OldMachineTerm::IntegerAddress(pointer, _) => {
@@ -1900,12 +1908,21 @@ impl IntegerSubstitutionVariableCollector {
         self.carriers.read_terms = Some(BTreeMap::new());
     }
 
-    pub(crate) fn take_read_terms(&mut self) -> impl Iterator<Item = OldMachineTerm> {
+    pub(crate) fn take_read_inputs(
+        &mut self,
+    ) -> impl Iterator<Item = (KernelMemoryRead, LoadKind)> {
         self.carriers
             .read_terms
             .take()
             .unwrap_or_default()
-            .into_values()
+            .into_iter()
+            .map(|((_, _, kind), read)| (read, kind))
+    }
+
+    /// Render the selected read inputs for diagnostics that display native terms.
+    pub(crate) fn take_read_terms(&mut self) -> impl Iterator<Item = OldMachineTerm> {
+        self.take_read_inputs()
+            .map(|(read, kind)| read.written_scalar(kind))
     }
 
     pub(crate) fn collect(&mut self, proposition: &Proposition) {
@@ -9734,6 +9751,49 @@ mod tests {
                     LoadKind::Int32
                 )]
             );
+        }
+    }
+
+    #[test]
+    fn read_inputs_keep_the_first_selected_point_without_rendering_the_leaf() {
+        for exact_first in [false, true] {
+            let _session = VerificationSession::enter();
+            let point = ExecutionState::new()
+                .begin_function_entry_memory()
+                .program_point();
+            let address = Address::symbolic(Variable(9916));
+            let roots = [exact_first, !exact_first].map(|exact| {
+                let selected = if exact {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone().for_indexed_cell_read()
+                };
+                KernelTerm::shared_scalar_read_descriptor(
+                    MachineIntegerType::Int32,
+                    &selected,
+                    address.shared(),
+                    LoadKind::Int32,
+                )
+            });
+            let fact = Proposition::Predicate {
+                name: "selected_reads".into(),
+                arguments: roots
+                    .iter()
+                    .map(|root| {
+                        Term::Bitvector32(StoredMachineTerm::from_root(root.clone()).unwrap())
+                    })
+                    .collect(),
+            };
+            let mut collector = IntegerSubstitutionVariableCollector::checked();
+            collector.collect_read_terms();
+            collector.collect(&fact);
+            let mut reads = collector.take_read_inputs();
+            let (read, kind) = reads.next().expect("selected read");
+            assert!(reads.next().is_none());
+            assert_eq!(kind, LoadKind::Int32);
+            assert_eq!(read.parts().0.is_exact_read(), exact_first);
+            assert_eq!(read.parts().1, address.shared());
+            assert!(roots.iter().all(|root| !root.has_cached_machine_leaf()));
         }
     }
 

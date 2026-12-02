@@ -3552,32 +3552,37 @@ fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
     collector.collect(proposition);
     let mut variables = std::collections::BTreeSet::new();
     collector.extend_into(&mut variables);
-    let reads = collector.take_read_terms().collect::<Vec<_>>();
+    let reads = collector.take_read_inputs().collect::<Vec<_>>();
     // A read of a library or enum value is the value its state stores
     // at that address, as a scalar read is: one cell lookup, no walk. A
     // value of a type Click knows only by name is not one of these.
     let algebraic_reads = reads
         .iter()
-        .filter_map(|read| {
-            let OldMachineTerm::MemoryLoad(memory, pointer, LoadKind::Algebraic(read_type)) = read
-            else {
+        .filter_map(|(read, kind)| {
+            let LoadKind::Algebraic(read_type) = kind else {
                 return None;
             };
             if read_type.has_abstract_size() {
                 return None;
             }
-            let ProgramValue::Parameter(stored) = memory.shared_memory().known_value(pointer)?
+            let (point, address) = read.parts();
+            let address = address.written().ok()?;
+            let ProgramValue::Parameter(stored) = point.shared_memory().known_value(address)?
             else {
                 return None;
             };
-            Some(((memory.point().clone(), pointer.address().clone()), *stored))
+            Some(((point.clone(), address.clone()), *stored))
         })
         .collect::<std::collections::HashMap<_, _>>();
     let replacements = variables
         .into_iter()
         .filter(is_load_variable)
         .map(OldMachineTerm::var)
-        .chain(reads)
+        .chain(
+            reads
+                .into_iter()
+                .map(|(read, kind)| read.written_scalar(kind)),
+        )
         .filter_map(|read| read_over_write_value(&read).map(|value| (read, value)));
     let mut resolved =
         crate::kernel::proof::term_rewrite::TermRewrite::comparison_read_batch_with_algebraic(
@@ -4744,7 +4749,7 @@ fn proposition_mentions_structural_read(proposition: &Proposition) -> bool {
         crate::kernel::proof::term_rewrite::IntegerSubstitutionVariableCollector::uncharged();
     collector.collect_read_terms();
     collector.collect(proposition);
-    collector.take_read_terms().next().is_some()
+    collector.take_read_inputs().next().is_some()
 }
 
 /// The identities load variables are minted from.
