@@ -418,7 +418,8 @@ fn authority_returns_retain_ledger_counts_and_refuse_a_duplicate_held_authority(
         .observe_symbolic(description)
         .unwrap()
         .entry_count;
-    assert_eq!(evidence.authorities[0].1, expected);
+    assert!(evidence.authorities[0].1.root().is_some());
+    assert_eq!(evidence.authorities[0].1.old_form(), &expected);
     assert_eq!(evidence.authorities[0].0, body.transfers[1].source);
     let held = authority(pointer, "member");
     let frame = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(held.clone());

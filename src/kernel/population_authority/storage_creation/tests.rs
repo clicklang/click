@@ -2048,7 +2048,7 @@ fn opaque_import_retains_the_first_entry_count_read_in_each_branch() {
                 )
                 .unwrap()
         });
-        assert!(entry.observe_symbolic(&description).is_none());
+        assert!(entry.observe_current_symbolic_count(&description).is_none());
         for (index, branch) in branches.iter().enumerate() {
             let replay = branch
                 .import_opaque_contract_population_inner(
@@ -2059,14 +2059,17 @@ fn opaque_import_retains_the_first_entry_count_read_in_each_branch() {
                     None,
                 )
                 .unwrap();
-            let selected = replay.observe_symbolic(&description).unwrap();
-            let view = crate::kernel::MachineOperandView::from(&selected.entry_count);
+            let selected = replay.observe_current_symbolic_count(&description).unwrap();
+            assert!(selected.root().is_some());
+            let view = selected.operand_view();
             let (point, selected_address, kind) = view.read_point().unwrap();
             let written = crate::kernel::MachineOperandView::from(order[index]);
             let (expected, _, _) = written.read_point().unwrap();
             assert_eq!(selected_address, &address);
             assert_eq!(LoadKind::Int32, kind);
             assert!(point.written_read_key() == expected.written_read_key());
+            let written = replay.observe_symbolic(&description).unwrap().entry_count;
+            assert_eq!(selected.old_form(), &written);
         }
     }
 }

@@ -206,21 +206,37 @@ impl SymbolicPopulationCount {
     /// Preserve both components of a checked symbolic birth followed by
     /// numerical births. Other mixed directions are not admitted by the ledger.
     pub(in crate::kernel) fn combined_delta(&self) -> Option<(bool, OldMachineTerm)> {
-        match (&self.symbolic_delta, self.delta) {
-            (Some((true, quantity)), delta) if delta > 0 => Some((
-                true,
-                OldMachineTerm::add(quantity.clone(), OldMachineTerm::constant(delta as u32)),
-            )),
-            (Some(delta), _) => Some(delta.clone()),
-            (None, delta) if delta != 0 => {
-                Some((delta > 0, OldMachineTerm::constant(delta.unsigned_abs())))
-            }
-            (None, _) => None,
-        }
+        combined_population_delta(
+            self.symbolic_delta
+                .as_ref()
+                .map(|(produce, word)| (*produce, word)),
+            self.delta,
+        )
+    }
+}
+
+fn combined_population_delta(
+    symbolic: Option<(bool, &OldMachineTerm)>,
+    delta: i32,
+) -> Option<(bool, OldMachineTerm)> {
+    match symbolic {
+        Some((true, quantity)) if delta > 0 => Some((
+            true,
+            OldMachineTerm::add(quantity.clone(), OldMachineTerm::constant(delta as u32)),
+        )),
+        Some((produce, quantity)) => Some((produce, quantity.clone())),
+        None if delta != 0 => Some((delta > 0, OldMachineTerm::constant(delta.unsigned_abs()))),
+        None => None,
     }
 }
 
 impl OpaqueImport {
+    fn owned_delta(&self) -> Option<i32> {
+        i32::try_from(self.owned_members)
+            .ok()?
+            .checked_sub(i32::try_from(self.entry_owned_members).ok()?)
+    }
+
     fn entry_word(&self) -> Option<&OldMachineTerm> {
         self.entry_count.as_ref().map(StoredMachineTerm::old_form)
     }
@@ -1465,18 +1481,10 @@ impl CreationEvents {
         &self,
         description: &ResourceDescription,
     ) -> Option<SymbolicPopulationCount> {
-        let import = self.0.opaque_imports.get(description)?;
-        if import.description != *description
-            || import.retired_authority
-            || import.authority_holder != self.0.opaque_actor
-        {
-            return None;
-        }
+        let import = self.observable_symbolic_import(description)?;
         Some(SymbolicPopulationCount {
             entry_count: import.entry_word()?.clone(),
-            delta: i32::try_from(import.owned_members)
-                .ok()?
-                .checked_sub(i32::try_from(import.entry_owned_members).ok()?)?,
+            delta: import.owned_delta()?,
             // Only deaths of distinct entry occurrences bound the entry count.
             // Consuming a newly born occurrence contributes no entry bound and
             // neither transition grants anonymous custody in member_holders.
@@ -1492,6 +1500,43 @@ impl CreationEvents {
                 .map(|word| word.old_form().clone()),
             symbolic_delta: import.symbolic_delta_word(),
         })
+    }
+
+    /// Observe the current count for the selected owned import. An unchanged
+    /// count can keep the original producer without requesting written output.
+    pub(in crate::kernel) fn observe_current_symbolic_count(
+        &self,
+        description: &ResourceDescription,
+    ) -> Option<StoredMachineTerm> {
+        let import = self.observable_symbolic_import(description)?;
+        let entry = import.entry_count.as_ref()?;
+        let delta = combined_population_delta(
+            import
+                .symbolic_delta
+                .as_ref()
+                .map(|(produce, word)| (*produce, word.old_form())),
+            import.owned_delta()?,
+        );
+        Some(match delta {
+            Some((true, quantity)) => {
+                OldMachineTerm::add(entry.old_form().clone(), quantity).into()
+            }
+            Some((false, quantity)) => {
+                OldMachineTerm::subtract(entry.old_form().clone(), quantity).into()
+            }
+            None => entry.clone(),
+        })
+    }
+
+    fn observable_symbolic_import(
+        &self,
+        description: &ResourceDescription,
+    ) -> Option<&OpaqueImport> {
+        let import = self.0.opaque_imports.get(description)?;
+        (import.description == *description
+            && !import.retired_authority
+            && import.authority_holder == self.0.opaque_actor)
+            .then_some(import)
     }
 
     fn adjust_opaque_right(
