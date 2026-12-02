@@ -116,6 +116,9 @@ impl From<OldMachineTerm> for WrittenWordSlot {
             OldMachineTerm::FloatArithmetic(operation) => {
                 Self::FloatArithmetic(operation, OnceLock::new())
             }
+            OldMachineTerm::PureFunctionApplication { name, arguments } => {
+                Self::untyped_call(name, arguments.into_iter().map(Self::from))
+            }
             other => match WrittenMachineRead::from_word(other) {
                 Ok(read) => Self::Read(read, OnceLock::new()),
                 Err(other) => Self::Other(other),
@@ -215,6 +218,43 @@ impl KernelTermNode {
 mod tests {
     use super::*;
     use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
+
+    #[test]
+    fn observed_imported_addresses_share_the_numeric_key_without_opening_their_written_slot() {
+        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+        for classes in [
+            [CScalarClass::Char, CScalarClass::Int],
+            [CScalarClass::Int, CScalarClass::Char],
+        ] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let addr = Address::symbolic(Variable(998943));
+            let roots = classes.map(|class| {
+                KernelTerm::imported_scalar(
+                    ProgramType::UInt64,
+                    &OldMachineTerm::IntegerAddress(
+                        Box::new(addr.clone()),
+                        AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
+                    ),
+                )
+            });
+            let numeric = roots.each_ref().map(|root| {
+                let KernelTermNode::ImportedScalar(input) = root.node() else {
+                    panic!("scalar input");
+                };
+                root.observe_imported_scalar(input)
+            });
+            assert_eq!(numeric[0], numeric[1]);
+            for (index, class) in classes.into_iter().enumerate().rev() {
+                let Some(WrittenWordSlot::Address(_, selected, output)) =
+                    roots[index].node().written_word_slot()
+                else {
+                    panic!("written address");
+                };
+                assert!(output.get().is_none());
+                assert_eq!(selected.class(), Some(CAccessClass::Scalar(class)));
+            }
+        }
+    }
 
     #[test]
     fn unsized_word_keys_keep_the_chosen_address_declaration_and_conversion() {
@@ -317,14 +357,9 @@ mod tests {
             let exports = KernelTermExport::machine_export_count();
             let (name, slots) = stored.operand_view().word_call().unwrap();
             assert_eq!(name, "f");
-            let (None, nested) = slots.argument(0).unwrap() else {
+            let (None, name, children) = slots.nested_call(0).unwrap() else {
                 panic!("untyped g(x)")
             };
-            assert_eq!(
-                slots.nested_call(0).map(|(ty, name, _)| (ty, name)),
-                Some((None, "g"))
-            );
-            let (name, children) = nested.word_call().unwrap();
             assert_eq!(name, "g");
             let (None, arg) = children.argument(0).unwrap() else {
                 panic!("bare x")
