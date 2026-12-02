@@ -979,6 +979,10 @@ Capture analysis and fresh-variable selection read the stored Integer or
 Boolean guard inside a conversion. Source-rewrite carrier collection and
 Surface diagnostics reuse the written Integer. [PR 4975](https://github.com/clicklang/click/pull/4975)
 
+Capture analysis visits a conditional's stored guard and both arms in comparisons
+and scaled pointer indices. Source-rewrite replay compares and rewrites the
+written conversion operands. [PR 4983](https://github.com/clicklang/click/pull/4983)
+
 Machine consumers can retain an exact result through
 `StoredMachineTerm::from_root` and `into_value`.
 [PR 4944](https://github.com/clicklang/click/pull/4944)

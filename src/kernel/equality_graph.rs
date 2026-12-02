@@ -248,7 +248,7 @@ impl MachineAtom {
         )
     }
     pub(in crate::kernel) fn operand_view(&self) -> crate::kernel::MachineOperandView<'_> {
-        self.0.operand_view()
+        self.0.operand_view_preserving_casts()
     }
     pub(in crate::kernel) fn value(&self) -> &OldMachineTerm {
         self.0.value()
@@ -2001,14 +2001,23 @@ impl EqualityGraph {
                         | N::Match(_)
                         | N::FloatConvert { .. }
                         | N::ApplicationCount(_) => {}
-                        N::IntegerToMachine { operand, .. }
-                            if let N::MachineObservation { operand: word, .. } = operand.node()
-                                && word.is_shared_machine_operand() =>
-                        {
-                            pending.push(Work::SharedMachine(word));
+                        N::IntegerToMachine { .. } => {
+                            let (_, integer) = MachineOperandView::Shared(term)
+                                .integer_conversion()
+                                .expect("Integer conversion");
+                            if let N::MachineObservation { operand: word, .. } = integer.node()
+                                && word.is_shared_machine_operand()
+                            {
+                                pending.push(Work::SharedMachine(word));
+                            } else if !integer.is_mathematical_integer() {
+                                pending.push(Work::Integer(
+                                    integer
+                                        .integer_native_compat()
+                                        .expect("written Integer operand"),
+                                ));
+                            }
                         }
-                        N::IntegerToMachine { .. }
-                        | N::MachineObservationInput { .. }
+                        N::MachineObservationInput { .. }
                         | N::WrittenMachine(_)
                         | N::Call { .. }
                         | N::IntegerAddress { .. } => pending.push(Work::Machine(

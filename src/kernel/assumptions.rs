@@ -2766,7 +2766,7 @@ fn collect_scoped_leaf_memory_load_keys(
 ) {
     if let MachineOperandView::Shared(root) = leaf {
         match root.node() {
-            KernelTermNode::IntegerToMachine { .. } => return,
+            KernelTermNode::IntegerToMachine { .. } | KernelTermNode::Match(_) => return,
             KernelTermNode::BoolCast { .. } => {
                 let (_, guard) = leaf.boolean_conversion().expect("stored Boolean cast");
                 return collect_stored_condition_memory_load_keys(&guard, keys);
@@ -15702,6 +15702,37 @@ mod pointer_index_walk_tests {
             let unsigned = machine.ty() == MachineIntegerType::UInt64;
             AddressOffset::int64_scaled(machine, 8, unsigned)
         }
+    }
+
+    #[test]
+    fn a_match_in_a_conditional_index_remains_opaque_to_load_key_collection() {
+        use crate::kernel::{AlgebraicBitvectorMatchArm, KernelMatch};
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let word = OldMachineTerm::If {
+            condition: StoredConditionTerm::variable(Variable(1_006_668)),
+            then_term: Box::new(OldMachineTerm::AlgebraicMatch {
+                scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
+                arms: vec![AlgebraicBitvectorMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![],
+                    binding_names: Default::default(),
+                    body: OldMachineTerm::constant(1),
+                }],
+            }),
+            else_term: Box::new(OldMachineTerm::constant(0)),
+        };
+        let root = KernelTermImport::default()
+            .machine_arithmetic(format, &word)
+            .unwrap();
+        let index = offset(SharedMachineIntegerTerm::from_shared(format, root).unwrap());
+        let mut expected = BTreeSet::new();
+        collect_bitvector_memory_load_keys(&word, &mut expected);
+        let exports = KernelTermExport::machine_export_count();
+        let mut keys = BTreeSet::new();
+        collect_pointer_offset_memory_load_keys(&index, &mut keys);
+        assert_eq!(keys, expected);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

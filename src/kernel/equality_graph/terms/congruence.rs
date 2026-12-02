@@ -1218,24 +1218,8 @@ impl TermClasses {
                     // Rule C1: the cast `b as F`, a head applied to `b`'s
                     // class, linked with it and with the constants 0 and 1.
                     if let T::BoolCast { to, value } = term
-                        && width == W::of_machine_type(*to)
-                        && let Some(condition) = self.stored_bool_node(value)
+                        && let Some(cast) = self.intern_bool_cast(*to, value, width)
                     {
-                        let head = self.intern_node(Node::BoolCast(*to));
-                        let cast = self.intern_node(Node::Apply(head, condition));
-                        let constant = |value: u32| match width {
-                            W::Bits64 if to.format().is_signed() => {
-                                T::int64_constant(i64::from(value))
-                            }
-                            W::Bits64 => T::uint64_constant(u64::from(value)),
-                            W::Bits8 | W::Bits16 => T::narrow_constant(*to, u128::from(value)),
-                            _ => T::constant(value),
-                        };
-                        if width != W::Bits128 {
-                            let zero = self.intern_typed_machine(&constant(0), width);
-                            let one = self.intern_typed_machine(&constant(1), width);
-                            self.link_bool_cast(cast, condition, zero, one);
-                        }
                         values.push(cast);
                         continue;
                     }
@@ -2342,6 +2326,37 @@ impl TermClasses {
             C::AddressOffsetEqual(..) => ConditionKind::OffsetEq,
             _ => return None,
         })
+    }
+
+    pub(super) fn intern_bool_cast(
+        &mut self,
+        destination: MachineIntegerType,
+        guard: &StoredConditionTerm,
+        width: W,
+    ) -> Option<u64> {
+        if width != W::of_machine_type(destination) {
+            return None;
+        }
+        let condition = self.stored_bool_node(guard)?;
+        let head = self.intern_node(Node::BoolCast(destination));
+        let cast = self.intern_node(Node::Apply(head, condition));
+        if width != W::Bits128 {
+            let mut constant = |value: u32| {
+                let word = match width {
+                    W::Bits64 if destination.format().is_signed() => {
+                        T::int64_constant(i64::from(value))
+                    }
+                    W::Bits64 => T::uint64_constant(u64::from(value)),
+                    W::Bits8 | W::Bits16 => T::narrow_constant(destination, u128::from(value)),
+                    _ => T::constant(value),
+                };
+                self.intern_typed_machine(&word, width)
+            };
+            let zero = constant(0);
+            let one = constant(1);
+            self.link_bool_cast(cast, condition, zero, one);
+        }
+        Some(cast)
     }
 
     fn stored_bool_node(&mut self, value: &StoredConditionTerm) -> Option<u64> {
