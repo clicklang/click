@@ -1262,6 +1262,10 @@ or operand read points. Captured machine calls also build their keys from
 their selected argument slots and keep the complete written call cold until
 explicit output is requested.
 
+Other written floating inputs, such as conditionals, retain their word slots
+in memory and local storage. Their keys read the slots directly. Written
+output keeps the selected branch's operand read point and literal bits.
+
 A native arithmetic lookup uses the retained typed import to check a
 fingerprint match. Signed and unsigned probes reuse the same written syntax
 within one verification session.

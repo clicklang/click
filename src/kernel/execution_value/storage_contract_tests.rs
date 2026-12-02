@@ -112,6 +112,93 @@ fn stored_float_words_keep_exact_literal_bits_and_the_selected_operation() {
     }
 }
 
+#[test]
+fn opaque_float_storage_keys_keep_the_selected_conditional_read() {
+    for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+        for exact_first in [false, true] {
+            let _session = VerificationSession::enter();
+            let point = ExecutionState::new()
+                .begin_function_entry_memory()
+                .program_point();
+            let source = Address::symbolic(Variable(998956));
+            let target = Address::symbolic(Variable(998957));
+            let extra = Address::symbolic(Variable(998958));
+            let guard = crate::kernel::StoredConditionTerm::variable(Variable(998959));
+            let same_bits = match format {
+                KernelFloatType::Float32 => OldMachineTerm::uint32_constant(0x7fc0_0041),
+                KernelFloatType::Float64 => OldMachineTerm::uint64_constant(0x7ff8_0000_0000_0041),
+            };
+            let words = [exact_first, !exact_first].map(|exact| {
+                let point = if exact {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone().for_indexed_cell_read()
+                };
+                format.value(OldMachineTerm::If {
+                    condition: guard.clone(),
+                    then_term: Box::new(OldMachineTerm::read_named(
+                        point,
+                        source.clone(),
+                        format.load_kind(),
+                    )),
+                    else_term: Box::new(same_bits.clone()),
+                })
+            });
+            let cells = words.each_ref().map(|word| {
+                let cell = StoredMemoryValue::from(word.clone());
+                let root = cell
+                    .0
+                    .value
+                    .root()
+                    .expect("retained opaque floating producer");
+                assert!(matches!(root.node(), KernelTermNode::ImportedScalar(_)));
+                assert_eq!(cell.identity(), &ProgramStorageKey::native(word));
+                assert!(cell.0.word_output.get().is_none());
+                let mut locals = crate::kernel::LocalEnvironment::new();
+                locals.set("float_choice", word.clone());
+                let local = locals.get("float_choice").expect("stored floating local");
+                assert_eq!(local.program_type(), format.program_type());
+                assert_eq!(local.native_payload(), Some(word));
+                cell
+            });
+            assert!(cells[0] == cells[1]);
+            assert_eq!(cells[0].cmp(&cells[1]), std::cmp::Ordering::Equal);
+            assert_eq!(hash(&cells[0]), hash(&cells[1]));
+
+            let base = SymbolicMemory::new();
+            let [first, sibling] = words.map(|word| base.clone().store(target.clone(), word));
+            assert_eq!(first, sibling);
+            let sibling = sibling.store(extra, ProgramValue::Int32(OldMachineTerm::constant(0)));
+            for (branch, exact) in [(&sibling, !exact_first), (&first, exact_first)] {
+                let point = ProgramPoint::starting_at(branch);
+                let stored = point
+                    .memory()
+                    .indexed_stored_value(&target)
+                    .expect("stored conditional");
+                let Some(FloatOperandView::Native(
+                    _,
+                    OldMachineTerm::If {
+                        condition,
+                        then_term,
+                        else_term,
+                    },
+                )) = FloatOperandView::from_value(&stored)
+                else {
+                    panic!("the written floating conditional");
+                };
+                assert_eq!(condition, &guard);
+                let OldMachineTerm::MemoryLoad(read, address, kind) = then_term.as_ref() else {
+                    panic!("the branch's selected read");
+                };
+                assert_eq!(read.is_exact_read(), exact);
+                assert_eq!(address.address(), &source);
+                assert_eq!(*kind, format.load_kind());
+                assert_eq!(else_term.as_ref(), &same_bits);
+            }
+        }
+    }
+}
+
 fn retained(value: &ProgramValue) -> StoredExecutionValue {
     let root = KernelTermImport::default().argument(&PureFunctionArgument::Value(value.clone()));
     ExecutionValue::Shared(root).into()
