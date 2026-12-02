@@ -10654,6 +10654,12 @@ impl AnnotationLowerer<'_> {
                     }
                 }
             }
+            // As the Syntax lowering reads a pointer-valued base: the
+            // pointer, at the current state.
+            SurfaceArray::Pointer(pointer) => Ok((
+                environment.current_point.clone(),
+                self.lower_surface_native(pointer, environment)?,
+            )),
             // As the Syntax lowering steps an array: `a - k` moves by
             // `0 - k` elements.
             SurfaceArray::Step {
@@ -10885,7 +10891,7 @@ impl AnnotationLowerer<'_> {
 
 /// Only direct object projections qualify. Address-taking, casts and loaded
 /// pointers keep ordinary C memory semantics.
-fn aggregate_projection_root(
+pub(super) fn aggregate_projection_root(
     expression: &ProgramExpression,
 ) -> Option<&crate::kernel::BindingName> {
     match expression {
