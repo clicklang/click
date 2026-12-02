@@ -6642,8 +6642,17 @@ fn evaluate_spec_expression_dispatch(
             | SpecExpression::BitwiseNot(_)
     );
     let keep_representation = budget.pointer_cast_operand;
-    let _word_representation =
-        keep_representation.then(|| crate::kernel::eval::WordRepresentationScope::enter(true));
+    // A logical word read names its written cell. Only an explicit pointer
+    // cast asks history to recover the complete pointer-carrying word.
+    let _word_representation = (keep_representation
+        || matches!(
+            expression,
+            SpecExpression::MemoryLoad {
+                value_type: ProgramType::UInt64 | ProgramType::Int64,
+                ..
+            }
+        ))
+    .then(|| crate::kernel::eval::WordRepresentationScope::enter(keep_representation));
     let paths = evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
         scope,
         expression,

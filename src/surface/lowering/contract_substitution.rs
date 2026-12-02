@@ -698,6 +698,16 @@ pub(in crate::surface) fn rewrite_click_proposition_by_surface_equality(
     rewrite_surface_equality_candidate(proposition, equality, false)
 }
 
+/// Rewrite only the selected read when planning an alias transport.
+pub(in crate::surface) fn rewrite_term_by_surface_equality(
+    term: &SyntaxTerm,
+    equality: &SyntaxProposition,
+) -> Option<SyntaxTerm> {
+    let (left, right) = surface_equality_expression_sides(equality)?;
+    let (rewritten, changed) = rewrite_contract_expression_exact(term, &left, &right, false);
+    changed.then_some(rewritten)
+}
+
 // A current native value can differ from its historical reading even when
 // both use the same variable spelling. Offer this bounded alternative when
 // the ordinary candidate does not present the checked kernel rewrite.
@@ -1385,10 +1395,14 @@ fn rewrite_contract_expression_exact(
             )
         }
         SyntaxTerm::ProgramExpression(
-            lowered @ ProgramExpression::Cast {
+            lowered @ (ProgramExpression::Cast {
                 expression: operand,
                 ..
-            },
+            }
+            | ProgramExpression::TypedLoad {
+                pointer: operand, ..
+            }
+            | ProgramExpression::Load(operand)),
         ) => {
             let (operand, changed) = unary(&SyntaxTerm::ProgramExpression((**operand).clone()));
             if !changed {
