@@ -2296,11 +2296,7 @@ fn lower_resource_clause_with_values_mode_at_entry(
                 result,
             )
             .map_err(|error| error.with_context("could not lower declared resource quantity"))?;
-            let ProgramValue::Int32(quantity) = quantity else {
-                return Err(ClickError::new(
-                    "declared resource quantity must evaluate to int32",
-                ));
-            };
+            let quantity = stored_resource_quantity(quantity)?;
             let lowered = lower_resource_clause_with_values_mode_at_entry(
                 resource,
                 clause_parameters,
@@ -2315,7 +2311,7 @@ fn lower_resource_clause_with_values_mode_at_entry(
                     "declared resource quantity requires owned authority",
                 ));
             };
-            Ok(ResourceFact::own_quantity(resource, quantity))
+            Ok(ResourceFact::own_quantity_stored(resource, quantity))
         }
         ResourceClause::ViewMemory(segment) => {
             let range = lower_resource_segment_with_values(
@@ -2411,11 +2407,11 @@ fn lower_resource_clause_with_values_mode_at_entry(
                     ))
                 })?;
                 let matches_type = if name == ResourceFact::ALLOCATION_RESOURCE_NAME && index == 0 {
-                    program_value_matches_allocation_pointer(&value)
+                    resource_value_matches_allocation_pointer(&value)
                 } else if name == ResourceFact::ALLOCATION_RESOURCE_NAME && index == 1 {
-                    program_value_matches_allocation_size(&value)
+                    resource_value_matches_allocation_size(&value)
                 } else {
-                    program_value_matches_click_type(&value, *parameter_type)
+                    retained_value_matches_click_type(&value, *parameter_type)
                 };
                 if !matches_type {
                     let (naming_parameters, naming_arguments) =
@@ -2425,7 +2421,7 @@ fn lower_resource_clause_with_values_mode_at_entry(
                         crate::surface::diagnostics::describe_contract_expression(
                             &original_argument
                         ),
-                        crate::surface::diagnostics::describe_program_value(
+                        crate::surface::diagnostics::describe_execution_value(
                             &value,
                             ParameterBinding::new(&naming_parameters, &naming_arguments)
                         ),
@@ -2436,8 +2432,12 @@ fn lower_resource_clause_with_values_mode_at_entry(
                 resource_values
                     .push(value.resource_argument_at_type(parameter_type.to_kernel_type()));
             }
+            let only_pointer = || match resource_values.as_slice() {
+                [value] => value.pointer(),
+                _ => None,
+            };
             if name == "mutex_guard" {
-                let [ProgramValue::Pointer(mutex)] = resource_values.as_slice() else {
+                let Some(mutex) = only_pointer() else {
                     return Err(ClickError::new("mutex_guard expects one mutex pointer"));
                 };
                 let guard = crate::kernel::program_mutex_guard_resource(
@@ -2518,7 +2518,7 @@ fn lower_resource_clause_with_values_mode_at_entry(
                 )));
             }
             if name == "mutex_live" {
-                let [ProgramValue::Pointer(mutex)] = resource_values.as_slice() else {
+                let Some(mutex) = only_pointer() else {
                     return Err(ClickError::new("mutex_live expects one mutex pointer"));
                 };
                 let guard = crate::kernel::program_mutex_live_resource(
@@ -2533,7 +2533,7 @@ fn lower_resource_clause_with_values_mode_at_entry(
                 });
             }
             if let Some(side) = crate::kernel::PublicationSide::for_keyword(name) {
-                let [ProgramValue::Pointer(flag)] = resource_values.as_slice() else {
+                let Some(flag) = only_pointer() else {
                     return Err(ClickError::new(format!(
                         "{name} expects one atomic flag pointer"
                     )));
@@ -2582,7 +2582,7 @@ fn lower_resource_clause_with_values_mode_at_entry(
                 });
             }
             if name == "mutex_use" {
-                let [ProgramValue::Pointer(mutex)] = resource_values.as_slice() else {
+                let Some(mutex) = only_pointer() else {
                     return Err(ClickError::new("mutex_use expects one mutex pointer"));
                 };
                 let guard = if let Some(protected) = resource_type_arguments.first() {
@@ -2626,20 +2626,19 @@ fn lower_resource_clause_with_values_mode_at_entry(
                     ResourceAccessMode::View => ResourceFact::View(guard.resource().clone()),
                 });
             }
+            let arguments = crate::kernel::ResourceArguments::from_stored(
+                resource_values
+                    .into_iter()
+                    .map(crate::kernel::StoredResourceField::from_program),
+            );
             let resource = match kind {
                 ResourceKind::Composite => Resource::Composite {
                     name: name.clone(),
-                    arguments: resource_values
-                        .into_iter()
-                        .map(AlgebraicValue::Program)
-                        .collect(),
+                    arguments,
                 },
                 ResourceKind::Token => Resource::Token {
                     name: name.clone(),
-                    arguments: resource_values
-                        .into_iter()
-                        .map(AlgebraicValue::Program)
-                        .collect(),
+                    arguments,
                 },
             };
             Ok(match access {
@@ -2648,6 +2647,19 @@ fn lower_resource_clause_with_values_mode_at_entry(
             })
         }
     }
+}
+
+fn stored_resource_quantity(
+    value: crate::kernel::ExecutionValue,
+) -> Result<crate::kernel::StoredMachineTerm, ClickError> {
+    if value.program_type() == ProgramType::Int32
+        && let Some(term) = crate::kernel::StoredMachineTerm::from_value(value)
+    {
+        return Ok(term);
+    }
+    Err(ClickError::new(
+        "declared resource quantity must evaluate to int32",
+    ))
 }
 
 fn evaluate_resource_argument_with_state(
@@ -2659,26 +2671,29 @@ fn evaluate_resource_argument_with_state(
     entry_state: &ExecutionState,
     state: &ExecutionState,
     result: Option<FixedStateResult<'_>>,
-) -> Result<ProgramValue, ClickError> {
+) -> Result<crate::kernel::ExecutionValue, ClickError> {
     if retained_state == crate::kernel::ResourceStateSource::Entry {
-        let direct = crate::surface::proof::evaluate_fixed_state_expression_through_kernel(
-            original,
-            assumptions,
-            contract_environment,
-            FixedStateFrame {
-                pre_state: entry_state,
-                state,
-                result,
-                recorded_states: &RecordedStates::new(),
-            },
-            SpecDefinitions::new(
-                &PredicateEnvironment::new(&[]),
-                &ClickFunctionEnvironment::new(&[]),
-            ),
-            &BTreeSet::new(),
-        )
-        .map_err(ClickError::new)?;
-        return Ok(direct);
+        let (direct, _) =
+            crate::surface::proof::capture_fixed_state_retained_expression_with_guards(
+                original,
+                assumptions,
+                contract_environment,
+                BTreeMap::new(),
+                &PersistentBinderMap::default(),
+                FixedStateFrame {
+                    pre_state: entry_state,
+                    state,
+                    result,
+                    recorded_states: &RecordedStates::new(),
+                },
+                SpecDefinitions::new(
+                    &PredicateEnvironment::new(&[]),
+                    &ClickFunctionEnvironment::new(&[]),
+                ),
+                &BTreeSet::new(),
+            )
+            .map_err(ClickError::new)?;
+        return Ok(direct.into());
     }
     crate::surface::proof::evaluate_resource_argument_through_kernel(
         original,
@@ -2688,7 +2703,6 @@ fn evaluate_resource_argument_with_state(
         state,
         result,
     )
-    .map(crate::kernel::ExecutionValue::into_native)
 }
 
 fn lower_resource_clause_facts_with_values(
@@ -2785,11 +2799,7 @@ fn lower_resource_clause_facts_with_values_mode_at_entry(
                 result,
             )
             .map_err(|error| error.with_context("could not lower declared resource quantity"))?;
-            let ProgramValue::Int32(quantity) = quantity else {
-                return Err(ClickError::new(
-                    "declared resource quantity must evaluate to int32",
-                ));
-            };
+            let quantity = stored_resource_quantity(quantity)?;
             lower_resource_clause_facts_with_values_mode_at_entry(
                 resource,
                 clause_parameters,
@@ -2806,7 +2816,10 @@ fn lower_resource_clause_facts_with_values_mode_at_entry(
                         "declared resource quantity requires owned authority",
                     ));
                 };
-                Ok(ResourceFact::own_quantity(resource, quantity.clone()))
+                Ok(ResourceFact::own_quantity_stored(
+                    resource,
+                    quantity.clone(),
+                ))
             })
             .collect()
         }
@@ -4409,6 +4422,56 @@ pub(in crate::surface) fn lower_resource_reference_arguments(
 #[cfg(test)]
 mod input_identity_tests {
     use super::*;
+
+    #[test]
+    fn resource_clause_keeps_checked_fields_and_quantities_at_both_states() {
+        use crate::kernel::{
+            ExecutionValue, KernelTerm, KernelTermExport, KernelType, MachineBinaryOp,
+            MachineIntegerType,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let atom =
+            KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(10993619));
+        let root = KernelTerm::machine_binary_shared(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            [atom.clone(), atom],
+        );
+        let input = SyntaxTerm::ProgramExpression(ProgramExpression::value(
+            ExecutionValue::Shared(root.clone()),
+        ));
+        let state = ExecutionState::new();
+        for expression in [input.clone(), SyntaxTerm::Old(Box::new(input))] {
+            let resource = ResourceClause::Quantified {
+                quantity: expression.clone(),
+                resource: Box::new(ResourceClause::Declared {
+                    access: ResourceAccessMode::Own,
+                    kind: ResourceKind::Token,
+                    name: "checked_token".to_string(),
+                    arguments: vec![expression],
+                    type_schema: None,
+                    resource_type_arguments: Vec::new(),
+                    resource_arguments: Vec::new(),
+                    parameter_types: vec![InterfaceType::Int32],
+                }),
+            };
+            let exports = KernelTermExport::machine_export_count();
+            let fact = lower_resource_clause_with_values(
+                &resource,
+                ParameterBinding::default(),
+                &ProgramValueBindings::new(),
+                &state,
+                None,
+            )
+            .unwrap();
+            let ResourceFact::Own(Resource::Token { arguments, .. }, quantity) = fact else {
+                panic!("owned token")
+            };
+            assert_eq!(quantity.root(), Some(&root));
+            assert_eq!(arguments.program_value(0).unwrap().shared(), Some(&root));
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
+    }
 
     #[test]
     fn pointer_input_names_are_stable_and_function_specific() {

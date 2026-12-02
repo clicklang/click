@@ -212,6 +212,15 @@ impl ExecutionValue {
         }
     }
 
+    pub(crate) fn resource_argument_at_type(self, expected: ProgramType) -> Self {
+        let actual = self.program_type();
+        if actual != expected && actual.is_pointer() && actual.pointer_types_compatible(expected) {
+            self.with_pointer_binding(expected)
+        } else {
+            self
+        }
+    }
+
     pub(in crate::kernel) fn with_pointer_binding(self, program_type: ProgramType) -> Self {
         if !self.program_type().is_pointer() {
             return self;
