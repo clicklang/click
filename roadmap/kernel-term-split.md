@@ -296,6 +296,19 @@ memory-index normalization and framed transport use the typed operands of
 `MachineBinary` and `MachineUnary`. Narrow complements retain their
 operand through both program execution and specification lowering.
 
+[PR 5128](https://github.com/clicklang/click/pull/5128) reached master at
+`0ac2938534`. [PR 5132](https://github.com/clicklang/click/pull/5132)
+reached master at `5e12a5461c` with typed operands in checked program
+execution. Signed division,
+remainder and negation preserve their exceptional paths. C shifts check
+the promoted count at its own width before constructing the result.
+
+The assumption simplifier and signed affine proofs inspect arithmetic
+through `MachineOperandView::binary()` and `::unary()`. A written shift
+nested in a comparison uses `right.binary_right_format(op, format)` even
+when the count expression itself is an operation. Combining two signed
+program increments requires their sum to fit in `int32`.
+
 The Step 12 deletion probe on the checked execution branch removed the two
 recursive operator variants and compiled all targets with `fast-gate`.
 Rust reported missing variants at 503 distinct source lines in 142 files,

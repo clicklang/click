@@ -2552,6 +2552,16 @@ impl PureFactContext {
                     self.simplify_bitvector_under_assumptions(else_term),
                 ),
             },
+            OldMachineTerm::Binary { format, .. } | OldMachineTerm::Unary { format, .. } => {
+                let root =
+                    crate::kernel::KernelTerm::retained_machine_operand(*format, term.into());
+                self.simplify_machine_operand_under_assumptions(
+                    MachineOperandView::Shared(&root),
+                    *format,
+                )
+                .structural_value()
+                .clone()
+            }
             OldMachineTerm::RangeFold { .. } => {
                 let root = crate::kernel::KernelFold::import_machine(term)
                     .expect("machine range fold")
@@ -2585,16 +2595,21 @@ impl PureFactContext {
             | OldMachineTerm::IntegerToMachine { .. } => term.clone(),
             OldMachineTerm::MemoryLoad(..) => term.clone(),
             OldMachineTerm::IntegerAddress(_, _) => term.clone(),
-            term => match (term.as_binary(), term.as_unary()) {
-                (Some((op, left, right)), _) => op.build(
-                    self.simplify_bitvector_under_assumptions(left),
-                    self.simplify_bitvector_under_assumptions(right),
-                ),
-                (_, Some((op, value))) => {
-                    op.build(self.simplify_bitvector_under_assumptions(value))
+            OldMachineTerm::FloatArithmetic(operation) => {
+                if let Some((op, left, right)) = operation.binary_spelling() {
+                    op.build(
+                        self.simplify_bitvector_under_assumptions(left),
+                        self.simplify_bitvector_under_assumptions(right),
+                    )
+                } else {
+                    let (op, child) = operation.unary_spelling().expect("float negation");
+                    op.build(self.simplify_bitvector_under_assumptions(child))
                 }
-                _ => unreachable!("every other variant has its own arm"),
-            },
+            }
+            OldMachineTerm::Cast { .. } => {
+                let (op, child) = term.as_unary().expect("legacy conversion operand");
+                op.build(self.simplify_bitvector_under_assumptions(child))
+            }
         }
     }
 

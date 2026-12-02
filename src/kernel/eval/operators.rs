@@ -478,29 +478,29 @@ pub(in crate::kernel) fn evaluate_program_add_paths(
 /// [`apply_program_add`] directly and keeps the shape its proof names, in which a
 /// compound operand can be an opaque affine atom.
 pub(super) fn fold_program_int32_constant_increment(mut path: ExpressionPath) -> ExpressionPath {
-    if let ExpressionOutcome::Value(ProgramValue::Int32(binary_term!(Int32, Add, base, increment))) =
-        &path.outcome
-        && let (
-            binary_term!(Int32, Add, inner, addend),
-            Some((
-                crate::kernel::MachineIntegerType::Int32
-                | crate::kernel::MachineIntegerType::UInt32,
-                increment,
-            )),
-        ) = (base.as_ref(), &increment.as_ref().written_literal_bits())
-        && let Some((
-            crate::kernel::MachineIntegerType::Int32 | crate::kernel::MachineIntegerType::UInt32,
-            addend,
-        )) = &addend.as_ref().written_literal_bits()
-        && let Some(sum) =
-            (constant_u32(*addend) as i32).checked_add(constant_u32(*increment) as i32)
+    if let ExpressionOutcome::Value(ProgramValue::Int32(word)) = &path.outcome
+        && let Some((MachineIntegerType::Int32, MachineBinaryOp::Add, operands)) =
+            MachineOperandView::from(word).binary()
+        && let Some((inner, sum)) = combined_int32_increment(operands)
     {
         path.outcome = ExpressionOutcome::Value(ProgramValue::Int32(OldMachineTerm::add(
-            inner.as_ref().clone(),
-            OldMachineTerm::constant(sum as u32),
+            inner.written_predicate_operand().into_owned(),
+            OldMachineTerm::constant(sum),
         )));
     }
     path
+}
+
+/// Combine executed increments only when their signed sum is representable.
+/// The original additions keep their own overflow obligations.
+pub(super) fn combined_int32_increment(
+    [base, increment]: [MachineOperandView<'_>; 2],
+) -> Option<(MachineOperandView<'_>, u32)> {
+    let (MachineIntegerType::Int32, MachineBinaryOp::Add, [inner, addend]) = base.binary()? else {
+        return None;
+    };
+    let sum = (addend.written_word32()? as i32).checked_add(increment.written_word32()? as i32)?;
+    Some((inner, sum as u32))
 }
 
 /// Preserve only a producer-retained carrier through checked tag operations.

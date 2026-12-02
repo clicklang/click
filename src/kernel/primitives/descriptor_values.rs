@@ -626,7 +626,9 @@ fn written_arithmetic_operand(
                 } => {
                     crate::instrumentation::record_deterministic_work(1);
                     pending.push(Frame::Binary(result, *format, *op));
-                    pending.push(Frame::Visit(*format, right));
+                    let right_format =
+                        MachineOperandView::from(right.as_ref()).binary_right_format(*op, *format);
+                    pending.push(Frame::Visit(right_format, right));
                     pending.push(Frame::Visit(*format, left));
                 }
                 OldMachineTerm::Unary {
@@ -2419,6 +2421,44 @@ mod protocol_value_tests {
             ),
             format!("{unusual:?}")
         );
+    }
+
+    #[test]
+    fn nested_comparison_shift_keeps_the_count_type_and_written_operands() {
+        use MachineIntegerType as T;
+        let _session = crate::kernel::VerificationSession::enter();
+        for (word, count) in [(T::Int32, T::UInt64), (T::UInt64, T::Int32)] {
+            let variable = OldMachineTerm::var(Variable(87654127));
+            let count_expression = OldMachineTerm::Binary {
+                op: MachineBinaryOp::Add,
+                format: count,
+                left: Box::new(variable.clone()),
+                right: Box::new(variable.clone()),
+            };
+            let shift = OldMachineTerm::Binary {
+                op: MachineBinaryOp::ShiftRight,
+                format: word,
+                left: Box::new(variable.clone()),
+                right: Box::new(count_expression),
+            };
+            let comparison = StoredConditionTerm::from_written_machine_comparison(
+                word,
+                CompareRelation::LessThan,
+                [&shift, &variable],
+            );
+            let root = comparison.kernel_operand();
+            let retained = &root.children()[0];
+            let (_, MachineBinaryOp::ShiftRight, [_, MachineOperandView::Shared(right)]) =
+                MachineOperandView::Shared(retained).binary().unwrap()
+            else {
+                panic!("expected a retained shift");
+            };
+            assert_eq!(right.ty(), &KernelType::Program(count.program_type()));
+            assert_eq!(
+                comparison.written_comparison_operands(),
+                Some((word, CompareRelation::LessThan, [&shift, &variable])),
+            );
+        }
     }
 
     #[test]
