@@ -608,6 +608,7 @@ impl<'a> MachineCallWords<'a> {
     }
 
     /// Borrow an argument with the result format supplied by its own producer, if known.
+    /// To descend into a call without requesting its whole word, use [`Self::nested_call`].
     pub(in crate::kernel) fn argument(
         &self,
         index: usize,
@@ -617,6 +618,24 @@ impl<'a> MachineCallWords<'a> {
             Self::Native(words) => MachineOperandView::Old(words.get(index)?).word_argument(),
             Self::Shared(words) => MachineOperandView::Shared(words.get(index)?).word_argument(),
         })
+    }
+
+    /// Borrow the selected call's own format, name and argument slots. A retained
+    /// call with no result carrier can lend its children before it has any native output.
+    pub(in crate::kernel) fn nested_call(
+        &self,
+        index: usize,
+    ) -> Option<(Option<MachineIntegerType>, &'a str, MachineCallWords<'a>)> {
+        if let Self::Written(slots) = self
+            && let WrittenWordSlot::Call(call) = slots.get(index)?
+        {
+            crate::instrumentation::record_deterministic_work(1);
+            let (name, children) = call.parts();
+            return Some((None, name, Self::Written(children)));
+        }
+        let (format, operand) = self.argument(index)?;
+        let (name, children) = operand.word_call()?;
+        Some((format, name, children))
     }
 
     pub(crate) fn iter(

@@ -1153,8 +1153,11 @@ point and cell chosen by its producer. Call construction can mix a
 `KernelTerm::written_word_call`. Each `slots.argument(index)` borrows the
 selected operand and reports its own optional result format. For a raw
 nested call or conditional, `word_call()` and `conditional_view()` expose
-its written children even when its result format is unknown. Whole-word
-compatibility output is built on demand.
+its written children even when its result format is unknown. A call builder
+can supply an untyped nested call with `WrittenWordSlot::untyped_call`.
+`slots.nested_call(index)` lends its optional result format, name and
+ordered slots directly. Selecting a child leaves both calls’ whole-word
+outputs and the child’s siblings cold.
 
 Step 18 substitutes the application slots directly. Its
 [scope and alpha-key change](https://github.com/clicklang/click/pull/4968)
