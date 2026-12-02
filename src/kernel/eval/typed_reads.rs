@@ -1,6 +1,7 @@
 //! Typed observations produced by logical reads. Consumers use these values,
 //! never reconstruct their address/provenance from caches or memory history.
 use super::*;
+use crate::kernel::RetainedProgramValue;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub(in crate::kernel) enum ReadType {
@@ -34,7 +35,7 @@ impl ReadType {
 use crate::kernel::program_point::ReadKey;
 
 type Read = (ReadKey, Address, ReadType);
-type Reads = imbl::HashMap<Read, ProgramValue>;
+type Reads = imbl::HashMap<Read, RetainedProgramValue>;
 thread_local! {
     static READS: std::cell::RefCell<Option<Reads>> = const { std::cell::RefCell::new(None) };
 }
@@ -63,34 +64,44 @@ pub(super) fn record(memory: &SymbolicMemory, address: &Address, value: &Program
         record_read(
             ReadKey::Memory(crate::kernel::intern_memory_ref(memory).arena_id()),
             address,
-            value,
+            value.numeric_value().clone().into(),
         );
     }
 }
 
 pub(in crate::kernel) fn record_at(point: &ProgramPoint, address: &Address, value: &ProgramValue) {
     if is_active() {
-        record_read(point.observation_key(), address, value);
+        record_read(
+            point.observation_key(),
+            address,
+            value.numeric_value().clone().into(),
+        );
     }
 }
 
-fn record_read(point: ReadKey, address: &Address, value: &ProgramValue) {
-    let value = value.numeric_value();
-    let kind = match value {
-        ProgramValue::Pointer(p) => ReadType::Pointer(p.program_type()),
-        ProgramValue::Parameter(_) => ReadType::Abstract,
-        ProgramValue::Bool(_) => ReadType::Boolean,
-        ProgramValue::Int16(_) => ReadType::Integer(MachineIntegerType::Int16),
-        ProgramValue::UInt16(_) => ReadType::Integer(MachineIntegerType::UInt16),
-        ProgramValue::Int32(_) => ReadType::Integer(MachineIntegerType::Int32),
-        ProgramValue::UInt32(_) => ReadType::Integer(MachineIntegerType::UInt32),
-        ProgramValue::Int8(_) => ReadType::Integer(MachineIntegerType::Int8),
-        ProgramValue::UInt8(_) => ReadType::Integer(MachineIntegerType::UInt8),
-        ProgramValue::Int64(_) => ReadType::Integer(MachineIntegerType::Int64),
-        ProgramValue::UInt64(_) => ReadType::Integer(MachineIntegerType::UInt64),
-        ProgramValue::Int128(_) => ReadType::Integer(MachineIntegerType::Int128),
-        ProgramValue::UInt128(_) => ReadType::Integer(MachineIntegerType::UInt128),
-        _ => return,
+pub(in crate::kernel) fn record_execution_at(
+    point: &ProgramPoint,
+    address: &Address,
+    value: &crate::kernel::ExecutionValue,
+) {
+    if is_active() {
+        record_read(
+            point.observation_key(),
+            address,
+            RetainedProgramValue::from(value.clone()).numeric_value(),
+        );
+    }
+}
+
+fn record_read(point: ReadKey, address: &Address, value: RetainedProgramValue) {
+    let kind = match value.program_type() {
+        ty if ty.is_pointer() => ReadType::Pointer(ty),
+        ProgramType::Parameter(_) => ReadType::Abstract,
+        ProgramType::Bool => ReadType::Boolean,
+        ty => match MachineIntegerType::from_program_type(ty) {
+            Some(format) => ReadType::Integer(format),
+            None => return,
+        },
     };
     crate::instrumentation::record_deterministic_work(1);
     let kind = kind.key();
@@ -99,10 +110,7 @@ fn record_read(point: ReadKey, address: &Address, value: &ProgramValue) {
         let reads = slot.as_mut().expect("active typed read scope");
         reads.insert((point, address.clone(), kind), value.clone());
         if matches!(kind, ReadType::Pointer(_)) {
-            reads.insert(
-                (point, address.clone(), ReadType::IntegerAddress),
-                value.clone(),
-            );
+            reads.insert((point, address.clone(), ReadType::IntegerAddress), value);
         }
     });
 }
@@ -121,17 +129,18 @@ pub(in crate::kernel) fn get(
         address,
         kind,
     )
+    .map(|value| value.old_form().clone())
 }
 
 pub(in crate::kernel) fn get_at(
     point: &ProgramPoint,
     address: &Address,
     kind: ReadType,
-) -> Option<ProgramValue> {
+) -> Option<RetainedProgramValue> {
     get_read(point.observation_key(), address, kind)
 }
 
-fn get_read(point: ReadKey, address: &Address, kind: ReadType) -> Option<ProgramValue> {
+fn get_read(point: ReadKey, address: &Address, kind: ReadType) -> Option<RetainedProgramValue> {
     crate::instrumentation::record_deterministic_work(1);
     READS.with(|reads| {
         reads
@@ -140,6 +149,73 @@ fn get_read(point: ReadKey, address: &Address, kind: ReadType) -> Option<Program
             .get(&(point, address.clone(), kind.key()))
             .cloned()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equal_read_keys_keep_each_selected_producer_and_scope() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let exact = point.clone().for_exact_read();
+        let indexed = point.clone().for_indexed_cell_read();
+        let address = Address::symbolic(Variable(998911));
+        let native = ProgramValue::Int64(OldMachineTerm::read_named(
+            exact.clone(),
+            address.clone(),
+            LoadKind::Bits64,
+        ));
+        let root = KernelTerm::shared_scalar_read_descriptor(
+            MachineIntegerType::UInt64,
+            &indexed,
+            address.shared(),
+            LoadKind::Bits64,
+        );
+        let typed = crate::kernel::ExecutionValue::from(root.clone());
+        let kind = ReadType::Integer(MachineIntegerType::Int64);
+        let record = |native_first| {
+            if native_first {
+                record_at(&point, &address, &native);
+            } else {
+                record_execution_at(&point, &address, &typed);
+            }
+        };
+        let observe = || get_at(&point, &address, kind);
+        let check = |value: &RetainedProgramValue, expected: &ProgramPoint| {
+            let root = value.producer_root().unwrap();
+            let (selected, _, _) = crate::kernel::MachineOperandView::Shared(&root)
+                .read_point()
+                .unwrap();
+            assert!(selected.written_read_key() == expected.written_read_key());
+        };
+        for native_first in [true, false] {
+            let _outer = ReadScope::enter();
+            let (first, second) = if native_first {
+                (&exact, &indexed)
+            } else {
+                (&indexed, &exact)
+            };
+            record(native_first);
+            let selected = observe().unwrap();
+            check(&selected, first);
+            {
+                let _inner = ReadScope::enter();
+                assert!(observe().is_none());
+                record(!native_first);
+                check(&observe().unwrap(), second);
+            }
+            check(&observe().unwrap(), first);
+            record(!native_first);
+            check(&observe().unwrap(), second);
+            check(&selected, first);
+            assert!(!root.has_cached_machine_leaf());
+        }
+        assert!(observe().is_none());
+    }
 }
 
 /// A selected field, supplied by the resource-field evaluator. No ambient

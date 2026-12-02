@@ -352,6 +352,7 @@ fn observation_equality(
 ) -> Option<Proposition> {
     let after = typed_reads::get_at(&footprint.after_point, &address, kind)?;
     let before = typed_reads::get_at(&footprint.before_point, &address, kind)?;
+    let [after, before] = [after.old_form(), before.old_form()];
     // A promoted comparison compares the narrow reads' widenings.
     if let (ReadType::Integer(narrow), ReadType::Integer(MachineIntegerType::Int32)) =
         (kind, comparison)
@@ -359,11 +360,8 @@ fn observation_equality(
     {
         let comparison = MachineIntegerType::Int32;
         let mut import = KernelTermImport::for_exact_field_inputs();
-        let operands = [integer_bits(after)?, integer_bits(before)?].map(|word| {
-            import
-                .machine(narrow, &word)
-                .promote_narrow_to_int32(narrow)
-        });
+        let operands = [integer_bits(after)?, integer_bits(before)?]
+            .map(|word| import.machine(narrow, word).promote_narrow_to_int32(narrow));
         return Some(Proposition::condition_is(
             stored_word_equality(comparison, operands),
             true,
@@ -373,13 +371,13 @@ fn observation_equality(
         (ReadType::Boolean, ProgramValue::Bool(a), ProgramValue::Bool(b)) => {
             let mut import = KernelTermImport::for_exact_field_inputs();
             let root = KernelTerm::boolean_equal([
-                import.truth_of_bool_word(&a),
-                import.truth_of_bool_word(&b),
+                import.truth_of_bool_word(a),
+                import.truth_of_bool_word(b),
             ]);
             StoredConditionTerm::from_root(root).expect("Boolean equality")
         }
         (ReadType::Pointer(_), ProgramValue::Pointer(a), ProgramValue::Pointer(b)) => {
-            StoredConditionTerm::logical_pointer_equal(&a, &b)
+            StoredConditionTerm::logical_pointer_equal(a, b)
         }
         (ReadType::IntegerAddress, ProgramValue::Pointer(a), ProgramValue::Pointer(b)) => {
             StoredConditionTerm::address_equal(a.address(), b.address())
@@ -387,17 +385,17 @@ fn observation_equality(
         (ReadType::Abstract, ProgramValue::Parameter(a), ProgramValue::Parameter(b))
             if a.algebraic_type == b.algebraic_type =>
         {
-            StoredConditionTerm::algebraic_equal(&a, &b)
+            StoredConditionTerm::algebraic_equal(a, b)
         }
         (ReadType::Integer(format), a, b) => {
-            integer_equality(format, integer_bits(a)?, integer_bits(b)?)?
+            integer_equality(format, integer_bits(a)?.clone(), integer_bits(b)?.clone())?
         }
         _ => return None,
     };
     Some(Proposition::condition_is(condition, true))
 }
 
-fn integer_bits(value: ProgramValue) -> Option<OldMachineTerm> {
+fn integer_bits(value: &ProgramValue) -> Option<&OldMachineTerm> {
     match value {
         ProgramValue::Int8(t)
         | ProgramValue::UInt8(t)
@@ -1162,8 +1160,10 @@ mod tests {
         let _scope = typed_reads::ReadScope::enter();
         typed_reads::record_at(&first.program_point(), &address, &read);
         assert_eq!(
-            typed_reads::get_at(&first.program_point(), &address, ReadType::Boolean),
-            Some(read)
+            typed_reads::get_at(&first.program_point(), &address, ReadType::Boolean)
+                .as_ref()
+                .map(crate::kernel::RetainedProgramValue::old_form),
+            Some(&read)
         );
         assert!(
             typed_reads::get_at(&second.program_point(), &address, ReadType::Boolean).is_none()
@@ -1332,7 +1332,7 @@ mod tests {
                 panic!("expected a typed integer read");
             };
             typed_reads::record_at(&state.program_point(), &slot, &value);
-            integer_bits(value).unwrap()
+            integer_bits(&value).unwrap().clone()
         };
         let before_read = read(&before);
         let after_read = read(&after);
