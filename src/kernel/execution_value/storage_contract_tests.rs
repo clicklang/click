@@ -178,6 +178,47 @@ fn complete_pointer_words_keep_the_selected_numeric_read_and_native_hash() {
 }
 
 #[test]
+fn compound_machine_descriptors_keep_each_written_read() {
+    for exact_first in [false, true] {
+        let _session = VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let source = Address::symbolic(Variable(997584));
+        let operands = [exact_first, !exact_first].map(|exact| {
+            let point = if exact {
+                point.clone().for_exact_read()
+            } else {
+                point.clone().for_indexed_cell_read()
+            };
+            OldMachineTerm::Unary {
+                format: MachineIntegerType::Int32,
+                op: MachineUnaryOp::BitwiseNot,
+                operand: Box::new(OldMachineTerm::read_named(
+                    point,
+                    source.clone(),
+                    LoadKind::Int32,
+                )),
+            }
+        });
+        let terms =
+            operands.map(|operand| StoredMachineTerm::new(MachineIntegerType::Int32, operand));
+        assert_eq!(terms[0], terms[1]);
+        assert!(terms[0].cmp(&terms[1]).is_eq());
+        assert_eq!(hash(&terms[0]), hash(&terms[1]));
+        for (term, exact) in [(&terms[1], !exact_first), (&terms[0], exact_first)] {
+            let OldMachineTerm::Unary { operand, .. } = term.old_form() else {
+                panic!("written complement");
+            };
+            let OldMachineTerm::MemoryLoad(point, _, _) = operand.as_ref() else {
+                panic!("selected read");
+            };
+            assert_eq!(point.is_exact_read(), exact);
+        }
+    }
+}
+
+#[test]
 fn compound_memory_words_keep_the_written_read_with_cold_keys() {
     for exact_first in [false, true] {
         let _session = VerificationSession::enter();
