@@ -25,7 +25,7 @@ use std::borrow::Cow;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 enum SignedIntervalOperandKey {
-    Written(OldMachineTerm),
+    Written(crate::kernel::execution_value::storage_keys::ScalarLookupKey),
     Shared(crate::kernel::KernelTerm),
 }
 
@@ -1276,7 +1276,7 @@ thread_local! {
         std::collections::HashMap<(u64, checked_scalar_facts::ScalarOperandKey, checked_scalar_facts::ScalarOperandKey), bool>,
     > = RefCell::new(std::collections::HashMap::new());
     static CONSTANT_NORMALIZATION_MEMO: RefCell<
-        std::collections::HashMap<(u64, OldMachineTerm), Option<i64>>,
+        std::collections::HashMap<(u64, crate::kernel::execution_value::storage_keys::ScalarLookupKey), Option<i64>>,
     > = RefCell::new(std::collections::HashMap::new());
     static SIGNED_INTERVAL_MEMO: RefCell<
         std::collections::HashMap<(u64, SignedIntervalOperandKey), Option<(i64, i64)>>,

@@ -7,6 +7,7 @@
 use super::*;
 #[cfg(test)]
 use crate::kernel::constant_u32;
+use crate::kernel::execution_value::storage_keys::ScalarLookupKey;
 use crate::kernel::{MachineCastSpelling, cast_term};
 mod machine_view;
 mod operand_correspondence;
@@ -820,6 +821,10 @@ enum MachineIntegerOperand {
         producer: SharedMachineIntegerTerm,
         _identity: SharedMachineIntegerTerm,
     },
+    Application {
+        producer: SharedPureApplication,
+        _identity: Option<SharedMachineIntegerTerm>,
+    },
     Read {
         identity: SharedMachineIntegerTerm,
         producer: Option<WrittenMachineRead>,
@@ -889,6 +894,7 @@ thread_local! {
 }
 
 pub(crate) fn clear_machine_observation_memo() {
+    crate::kernel::execution_value::storage_keys::clear_native_arithmetic_keys();
     observation_identity::clear();
     MACHINE_OBSERVATION_IMPORTS.with(|seen| seen.borrow_mut().clear());
 }
@@ -904,13 +910,16 @@ impl SharedMachineIntegerTerm {
     /// An explicit native operand already imported in this verification.
     /// Read-only: a miss does not import syntax or retain an opaque payload.
     pub(crate) fn retained_import(ty: MachineIntegerType, value: &OldMachineTerm) -> Option<Self> {
-        let key = MachineIntegerKey::native(ty, value.clone());
+        Self::retained_import_key(&MachineIntegerKey::native(ty, value))
+    }
+
+    fn retained_import_key(key: &MachineIntegerKey) -> Option<Self> {
         let fingerprint = key.fingerprint();
         let found = MACHINE_INTEGER_INTERNER
             .get()?
             .lock()
             .expect("machine Integer interner lock poisoned")
-            .find(&key, fingerprint)?;
+            .find(key, fingerprint)?;
         (found.shared_operand().is_some()
             && MACHINE_OBSERVATION_IMPORTS.with(|seen| seen.borrow().contains_key(&found.id())))
         .then_some(found)
@@ -932,7 +941,7 @@ impl SharedMachineIntegerTerm {
             }
             return shared;
         }
-        let identity = Self::intern_key(MachineIntegerKey::native(ty, value.clone()));
+        let identity = Self::intern_native_identity(ty, &value);
         Self(Arc::new(SharedMachineIntegerNode {
             id: identity.id(),
             ty,
@@ -1018,32 +1027,26 @@ impl SharedMachineIntegerTerm {
             let root = KernelTerm::count_for_observation(ty, application, false);
             return Self::observe_shared(ty, root).expect("count observation");
         }
-        let key = MachineIntegerKey::native(ty, value);
-        if let MachineIntegerKey::Application { application, .. } = &key {
-            // Calls compare their typed argument values, independently of
-            // whether a producer supplied a native or retained reading.
-            // Keep this producer's exact payload outside that identity key.
-            let value = OldMachineTerm::ClickFunctionApplication {
-                name: application.name().to_owned(),
-                arguments: application.arguments().to_vec(),
-            };
-            // A retained opaque call is observed as a shared leaf whose
-            // payload key owns the typed application identity. Use that same
-            // observation here rather than exposing the intermediate payload
-            // ID as a second numeric identity for the native carrier.
-            let payload_identity = Self::intern_key(key);
+        if let OldMachineTerm::ClickFunctionApplication { name, arguments } = value {
+            let producer = SharedPureApplication::intern(name, arguments);
+            let key = MachineIntegerKey::application(ty, producer.identity());
+            let payload_identity = Self::intern_key(key, || MachineIntegerOperand::Application {
+                producer: producer.clone(),
+                _identity: None,
+            });
             let observation = KernelTerm::machine_observation_leaf(ty, payload_identity);
             let identity = Self::from_shared(ty, observation).expect("opaque call observation");
             return Self(Arc::new(SharedMachineIntegerNode {
                 id: identity.id(),
                 ty,
-                operand: MachineIntegerOperand::ExactLegacy {
-                    value,
-                    _identity: identity,
+                operand: MachineIntegerOperand::Application {
+                    producer,
+                    _identity: Some(identity),
                 },
                 reading: OnceLock::new(),
             }));
         }
+        let key = MachineIntegerKey::native(ty, &value);
         let interner =
             MACHINE_INTEGER_INTERNER.get_or_init(|| Mutex::new(MachineIntegerInterner::default()));
         let fingerprint = key.fingerprint();
@@ -1059,26 +1062,22 @@ impl SharedMachineIntegerTerm {
             // that input rather than exporting the shared DAG on a later read.
             if let MachineIntegerOperand::Shared { native_source, .. } = &found.0.operand
                 && native_source.get().is_none()
-                && let MachineIntegerKey::Legacy { value, .. } = &key
             {
-                let _ = native_source.set(MachineIntegerNativeSource::Written(value.clone()));
+                let _ = native_source.set(MachineIntegerNativeSource::Written(value));
             }
             return found;
         }
-        let MachineIntegerKey::Legacy { value, .. } = &key else {
-            unreachable!()
-        };
-        if let Some(term) = KernelTermImport::default().machine_arithmetic(ty, value) {
+        if let Some(term) = KernelTermImport::default().machine_arithmetic(ty, &value) {
             let shared =
                 Self::arithmetic_observation(ty, term).expect("arithmetic storage fragment");
             let MachineIntegerOperand::Shared { native_source, .. } = &shared.0.operand else {
                 unreachable!()
             };
-            let _ = native_source.set(MachineIntegerNativeSource::Written(value.clone()));
+            let _ = native_source.set(MachineIntegerNativeSource::Written(value));
             shared.remember_explicit_import(key);
             return shared;
         }
-        let view = MachineOperandView::Old(value);
+        let view = MachineOperandView::Old(&value);
         if view.binary().is_some()
             || view.unary().is_some()
             || view.cast().is_some()
@@ -1087,12 +1086,12 @@ impl SharedMachineIntegerTerm {
             let root = KernelTerm::retained_machine_operand(ty, view);
             let shared = Self::observe_shared(ty, root).expect("retained machine observation");
             if let MachineIntegerOperand::Shared { native_source, .. } = &shared.0.operand {
-                let _ = native_source.set(MachineIntegerNativeSource::Written(value.clone()));
+                let _ = native_source.set(MachineIntegerNativeSource::Written(value));
             }
             shared.remember_explicit_import(key);
             return shared;
         }
-        Self::intern_key(key)
+        Self::intern_key(key, || MachineIntegerOperand::Legacy(value))
     }
 
     /// Import an explicitly supplied native arithmetic operand once per
@@ -1108,7 +1107,8 @@ impl SharedMachineIntegerTerm {
                 KernelTerm::application_count(application).with_machine_observation_type(ty),
             );
         }
-        if let Some(found) = Self::retained_import(ty, value) {
+        let mut key = MachineIntegerKey::native(ty, value);
+        if let Some(found) = Self::retained_import_key(&key) {
             return Some(found);
         }
         // Signed and unsigned observations retain the same word syntax.
@@ -1126,7 +1126,8 @@ impl SharedMachineIntegerTerm {
             MachineIntegerType::Int128 => MachineIntegerType::UInt128,
             MachineIntegerType::UInt128 => MachineIntegerType::Int128,
         };
-        let root = Self::retained_import(alternate, value)
+        key.ty = alternate;
+        let root = Self::retained_import_key(&key)
             .and_then(|retained| {
                 retained
                     .shared_operand()
@@ -1137,7 +1138,8 @@ impl SharedMachineIntegerTerm {
         // Use the same numeric observation as `intern`, while preserving
         // the exact imported root at its producer boundary.
         let shared = Self::arithmetic_observation(ty, root)?;
-        shared.remember_explicit_import(MachineIntegerKey::native(ty, value.clone()));
+        key.ty = ty;
+        shared.remember_explicit_import(key);
         Some(shared)
     }
 
@@ -1150,7 +1152,7 @@ impl SharedMachineIntegerTerm {
     ) {
         Self::from_shared(ty, root)
             .expect("typed arithmetic root")
-            .remember_explicit_import(MachineIntegerKey::native(ty, value.clone()));
+            .remember_explicit_import(MachineIntegerKey::native(ty, value));
     }
 
     fn remember_explicit_import(&self, key: MachineIntegerKey) {
@@ -1203,16 +1205,32 @@ impl SharedMachineIntegerTerm {
             return None;
         }
         crate::instrumentation::record_deterministic_work(1);
-        Some(Self::intern_key(MachineIntegerKey::Shared { ty, term }))
+        Some(Self::intern_key(
+            MachineIntegerKey {
+                ty,
+                source: MachineIntegerSourceKey::Shared(term.clone()),
+            },
+            || MachineIntegerOperand::Shared {
+                term,
+                native_source: OnceLock::new(),
+                structural: OnceLock::new(),
+            },
+        ))
     }
 
-    fn intern_key(key: MachineIntegerKey) -> Self {
+    fn intern_native_identity(ty: MachineIntegerType, value: &OldMachineTerm) -> Self {
+        Self::intern_key(MachineIntegerKey::native(ty, value), || {
+            MachineIntegerOperand::Legacy(value.clone())
+        })
+    }
+
+    fn intern_key(key: MachineIntegerKey, operand: impl FnOnce() -> MachineIntegerOperand) -> Self {
         let fingerprint = key.fingerprint();
         MACHINE_INTEGER_INTERNER
             .get_or_init(|| Mutex::new(MachineIntegerInterner::default()))
             .lock()
             .expect("machine Integer interner lock poisoned")
-            .intern(key, fingerprint)
+            .intern(key, fingerprint, operand)
     }
 
     /// A stored Integer or a raising consumer needs the producer's declared
@@ -1237,7 +1255,9 @@ impl SharedMachineIntegerTerm {
             MachineIntegerOperand::Read { identity, .. } => identity.shared_operand(),
             MachineIntegerOperand::ExactShared { producer, .. } => producer.shared_operand(),
             MachineIntegerOperand::Shared { term, .. } => Some(term),
-            MachineIntegerOperand::Legacy(_) | MachineIntegerOperand::ExactLegacy { .. } => None,
+            MachineIntegerOperand::Application { .. }
+            | MachineIntegerOperand::Legacy(_)
+            | MachineIntegerOperand::ExactLegacy { .. } => None,
         }
     }
     /// The explicit legacy input, if one was already retained. Unlike
@@ -1256,6 +1276,7 @@ impl SharedMachineIntegerTerm {
                 Some(MachineIntegerNativeSource::Written(value)) => Some(value),
                 Some(MachineIntegerNativeSource::Structural) | None => structural.get(),
             },
+            MachineIntegerOperand::Application { producer, .. } => Some(producer.native_call()),
             MachineIntegerOperand::Legacy(value)
             | MachineIntegerOperand::ExactLegacy { value, .. } => Some(value),
         }
@@ -1292,6 +1313,7 @@ impl SharedMachineIntegerTerm {
                 term, structural, ..
             } => structural
                 .get_or_init(|| KernelTermExport::machine(term).expect("shared machine operand")),
+            MachineIntegerOperand::Application { producer, .. } => producer.native_call(),
             MachineIntegerOperand::Legacy(value)
             | MachineIntegerOperand::ExactLegacy { value, .. } => value,
         }
@@ -1319,6 +1341,7 @@ impl SharedMachineIntegerTerm {
                     MachineIntegerNativeSource::Structural => self.structural_value(),
                 }
             }
+            MachineIntegerOperand::Application { producer, .. } => producer.native_call(),
             MachineIntegerOperand::Legacy(value)
             | MachineIntegerOperand::ExactLegacy { value, .. } => value,
         }
@@ -1403,23 +1426,22 @@ impl SharedMachineIntegerTerm {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
-enum MachineIntegerKey {
-    Shared {
-        ty: MachineIntegerType,
-        term: KernelTerm,
-    },
-    Legacy {
-        // Compare the scope before the native payload: its states have
-        // content equality across arenas, which can walk unrelated memory.
+#[derive(Debug, Eq, PartialEq, Hash)]
+struct MachineIntegerKey {
+    ty: MachineIntegerType,
+    source: MachineIntegerSourceKey,
+}
+
+#[derive(Debug, Eq, PartialEq, Hash)]
+enum MachineIntegerSourceKey {
+    Shared(KernelTerm),
+    Scalar {
         arena: u32,
-        ty: MachineIntegerType,
-        value: OldMachineTerm,
+        value: ScalarLookupKey,
     },
     Application {
         arena: u32,
-        ty: MachineIntegerType,
-        application: SharedPureApplication,
+        application: Arc<PureApplicationIdentity>,
     },
 }
 impl MachineIntegerKey {
@@ -1431,18 +1453,26 @@ impl MachineIntegerKey {
         hasher.finish()
     }
 
-    fn native(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
+    fn native(ty: MachineIntegerType, value: &OldMachineTerm) -> Self {
         if let OldMachineTerm::ClickFunctionApplication { name, arguments } = value {
-            return Self::Application {
-                arena: super::memory_arena_token(),
-                ty,
-                application: SharedPureApplication::intern(name, arguments),
-            };
+            return Self::application(ty, SharedPureApplication::identity_for(name, arguments));
         }
-        Self::Legacy {
-            arena: super::memory_arena_token(),
+        Self {
             ty,
-            value,
+            source: MachineIntegerSourceKey::Scalar {
+                arena: super::memory_arena_token(),
+                value: ScalarLookupKey::native(value),
+            },
+        }
+    }
+
+    fn application(ty: MachineIntegerType, application: Arc<PureApplicationIdentity>) -> Self {
+        Self {
+            ty,
+            source: MachineIntegerSourceKey::Application {
+                arena: super::memory_arena_token(),
+                application,
+            },
         }
     }
 }
@@ -1485,7 +1515,12 @@ impl MachineIntegerInterner {
             .push_back((fingerprint, Arc::as_ptr(&node.0) as usize));
     }
 
-    fn intern(&mut self, key: MachineIntegerKey, fingerprint: u64) -> SharedMachineIntegerTerm {
+    fn intern(
+        &mut self,
+        key: MachineIntegerKey,
+        fingerprint: u64,
+        operand: impl FnOnce() -> MachineIntegerOperand,
+    ) -> SharedMachineIntegerTerm {
         for _ in 0..8 {
             let Some((fingerprint, pointer)) = self.cleanup_queue.pop_front() else {
                 break;
@@ -1519,31 +1554,10 @@ impl MachineIntegerInterner {
             .next_id
             .checked_add(1)
             .expect("machine Integer identity exhausted");
-        let (ty, operand) = match &key {
-            MachineIntegerKey::Shared { ty, term } => (
-                *ty,
-                MachineIntegerOperand::Shared {
-                    term: term.clone(),
-                    native_source: OnceLock::new(),
-                    structural: OnceLock::new(),
-                },
-            ),
-            MachineIntegerKey::Legacy { ty, value, .. } => {
-                (*ty, MachineIntegerOperand::Legacy(value.clone()))
-            }
-            MachineIntegerKey::Application {
-                ty, application, ..
-            } => (
-                *ty,
-                MachineIntegerOperand::Legacy(OldMachineTerm::ClickFunctionApplication {
-                    name: application.name().to_owned(),
-                    arguments: application.arguments().to_vec(),
-                }),
-            ),
-        };
+        let operand = operand();
         let node = Arc::new(SharedMachineIntegerNode {
             id,
-            ty,
+            ty: key.ty,
             operand,
             reading: OnceLock::new(),
         });
@@ -2895,17 +2909,22 @@ mod tests {
                 let branch = state
                     .clone()
                     .with_retained_local("result", crate::kernel::ExecutionValue::Shared(root));
-                (application, slot, branch)
+                let observation = SharedMachineIntegerTerm::intern(
+                    MachineIntegerType::Int32,
+                    application.native_call().clone(),
+                );
+                (application, slot, branch, observation)
             };
             let first = make(first_exact);
             let second = make(!first_exact);
             assert_eq!(first.0, second.0);
             assert_ne!(first.1, second.1);
+            assert_eq!(first.3, second.3);
             assert_eq!(
                 KernelTerm::observe_pointer_argument(&first.1),
                 KernelTerm::observe_pointer_argument(&second.1)
             );
-            for ((application, slot, branch), exact) in
+            for ((application, slot, branch, observation), exact) in
                 [(first, first_exact), (second, !first_exact)]
             {
                 let raised = branch.locals.get("result").unwrap().clone().into_native();
@@ -2915,7 +2934,13 @@ mod tests {
                 else {
                     panic!("machine call")
                 };
+                let MachineIntegerOperand::Application { producer, .. } = &observation.0.operand
+                else {
+                    panic!("stored call observation");
+                };
+                assert!(std::ptr::eq(observation.value(), producer.native_call()));
                 for argument in [
+                    producer.argument(0),
                     &arguments[0],
                     application.argument(0),
                     &KernelTermExport::default().argument(&slot).unwrap(),

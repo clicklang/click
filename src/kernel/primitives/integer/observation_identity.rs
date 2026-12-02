@@ -146,7 +146,7 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                     match value {
                         OldMachineTerm::PureApplicationCount(application) => KernelTerm::count_for_observation(format, application, true),
                         _ => {
-                            let identity = SharedMachineIntegerTerm::intern_key(MachineIntegerKey::native(format, value.clone()));
+                            let identity = SharedMachineIntegerTerm::intern_native_identity(format, value);
                             KernelTerm::machine_observation_leaf(format, identity)
                         }
                     }
