@@ -11247,10 +11247,10 @@ fn an_integer_comparison_in_a_boolean_call_argument_round_trips() {
     let Proposition::ConditionIs(field, true) = &expected else {
         panic!("expected a positive comparison");
     };
-    let argument = ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
-        MachineIntegerType::UInt8,
-        field.clone(),
-    ));
+    let word = OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, field.clone());
+    let facts = std::collections::HashMap::new();
+    let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_conditions(&facts);
+    let argument = ProgramValue::Bool(rewrite.bits(&word));
     let application = crate::kernel::SharedPureApplication::intern(
         "accepts".into(),
         vec![crate::kernel::PureFunctionArgument::Value(argument)],

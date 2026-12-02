@@ -7847,7 +7847,10 @@ impl<'a> TermRewrite<'a> {
         &mut self,
         guard: &StoredConditionTerm,
     ) -> (StoredConditionTerm, bool) {
-        if let Some(value) = self.rewrite_boolean_field(guard) {
+        if let Some(value) = self
+            .rewrite_boolean_field(guard)
+            .or_else(|| self.rewrite_stored_integer_comparison(guard))
+        {
             let fold_literal =
                 self.integer_exact.is_none() || guard.producer_view().constant().is_none();
             return (value, fold_literal);
