@@ -30,7 +30,7 @@ fn type_range_rows_grow_linearly_with_machine_observations() {
     let observe = |id: u64| {
         IntegerTerm::from_machine(
             MachineIntegerType::UInt32,
-            OldMachineTerm::Variable(Variable(id)),
+            OldMachineTerm::var(Variable(id)),
         )
         .unwrap()
     };

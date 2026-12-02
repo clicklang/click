@@ -1,7 +1,7 @@
 fn equality() -> StoredConditionTerm {
     StoredConditionTerm::int32_equal(
-        OldMachineTerm::Variable(Variable(680_000)),
-        OldMachineTerm::Variable(Variable(680_001)),
+        OldMachineTerm::var(Variable(680_000)),
+        OldMachineTerm::var(Variable(680_001)),
     )
 }
 
@@ -63,7 +63,7 @@ fn contradictory_branch_creation_does_not_rebuild_ambient_indexes() {
         for index in 0..size {
             parent = parent.assume_condition_field(
                 StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::Variable(Variable(681_000 + index)),
+                    OldMachineTerm::var(Variable(681_000 + index)),
                     OldMachineTerm::constant(1000),
                 ),
                 true,

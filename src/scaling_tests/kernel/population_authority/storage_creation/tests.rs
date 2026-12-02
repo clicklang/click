@@ -87,7 +87,7 @@ fn opaque_numeric_batch_work_does_not_grow_with_quantity() {
 fn opaque_symbolic_birth_composes_numeric_custody_and_scales() {
     let block = AddressBase::ExternalArgument;
     let description = member_description(block.clone());
-    let quantity = OldMachineTerm::Variable(Variable(940_150));
+    let quantity = OldMachineTerm::var(Variable(940_150));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
             StoredConditionTerm::signed_greater_equal(
@@ -280,7 +280,7 @@ fn opaque_symbolic_birth_composes_numeric_custody_and_scales() {
 
 #[test]
 fn opaque_symbolic_batch_transfer_work_ignores_unrelated_populations() {
-    let quantity = OldMachineTerm::Variable(Variable(940_131));
+    let quantity = OldMachineTerm::var(Variable(940_131));
     let description = member_description(AddressBase::ExternalArgument);
     let assumptions = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::signed_greater_equal(quantity.clone(), OldMachineTerm::constant(0)),
@@ -561,7 +561,7 @@ fn count_lookup_does_not_scan_unrelated_authority_heads() {
 fn exact_symbolic_births_use_numeric_custody_and_scale() {
     let block = AddressBase::ExternalArgument;
     let description = member_description(block.clone());
-    let quantity = OldMachineTerm::Variable(Variable(990_001));
+    let quantity = OldMachineTerm::var(Variable(990_001));
     let samples = [16, 64, 256].map(|size| {
         let mut entry = CreationEvents::new();
         let mut facts = PureFactContext::new();
@@ -582,7 +582,7 @@ fn exact_symbolic_births_use_numeric_custody_and_scale() {
                 .unwrap();
             facts = facts.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(991_000 + index)),
+                    OldMachineTerm::var(Variable(991_000 + index)),
                     OldMachineTerm::constant(index as u32),
                 ),
                 true,
@@ -666,8 +666,8 @@ fn exact_symbolic_births_use_numeric_custody_and_scale() {
 fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated_state() {
     let block = AddressBase::ExternalArgument;
     let description = member_description(block.clone());
-    let first_quantity = OldMachineTerm::Variable(Variable(992_001));
-    let second_quantity = OldMachineTerm::Variable(Variable(992_002));
+    let first_quantity = OldMachineTerm::var(Variable(992_001));
+    let second_quantity = OldMachineTerm::var(Variable(992_002));
     let total = OldMachineTerm::add(first_quantity.clone(), second_quantity.clone());
     let samples = [16, 64, 256].map(|size| {
         // Keep term-bridge imports and canonical forms cold at every sample
@@ -697,7 +697,7 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
                 .unwrap();
             facts = facts.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(993_000 + index)),
+                    OldMachineTerm::var(Variable(993_000 + index)),
                     OldMachineTerm::constant(index as u32),
                 ),
                 true,

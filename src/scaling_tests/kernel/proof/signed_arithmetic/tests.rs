@@ -13,7 +13,7 @@ fn narrowed_variable_atom_identity_work_scales_linearly() {
             .map(|index| {
                 OldMachineTerm::legacy_cast(
                     MachineCastSpelling::UInt32From64,
-                    Box::new(OldMachineTerm::Variable(Variable(index as u64))),
+                    Box::new(OldMachineTerm::var(Variable(index as u64))),
                 )
             })
             .collect();
@@ -37,7 +37,7 @@ fn opaque_payload_work_scales_with_application_identity() {
         let term = OldMachineTerm::PureFunctionApplication {
             name: "opaque".repeat(payload_size),
             arguments: (0..payload_size)
-                .map(|index| OldMachineTerm::Variable(Variable(index as u64)))
+                .map(|index| OldMachineTerm::var(Variable(index as u64)))
                 .collect(),
         };
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {

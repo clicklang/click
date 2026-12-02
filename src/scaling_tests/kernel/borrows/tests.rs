@@ -983,7 +983,7 @@ fn offset_alias_overlap_uses_exact_bytes_and_ignores_unrelated_facts() {
     use crate::kernel::{Address, AddressOffset, OldConditionTerm};
     let p = Address::new("overlap".into(), AddressOffset::constant(0));
     let q = p.with_offset(AddressOffset::scale_int32(
-        OldMachineTerm::Variable(Variable(600)),
+        OldMachineTerm::var(Variable(600)),
         1,
     ));
     let protected = MemoryRange::new_with_element_width(
@@ -999,7 +999,7 @@ fn offset_alias_overlap_uses_exact_bytes_and_ignores_unrelated_facts() {
         for index in 0..size {
             assumptions = assumptions.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(1000 + index)),
+                    OldMachineTerm::var(Variable(1000 + index)),
                     OldMachineTerm::constant(0),
                 ),
                 true,
@@ -1062,7 +1062,7 @@ fn offset_alias_overlap_uses_exact_bytes_and_ignores_unrelated_facts() {
 fn joint_fragment_reservation_does_not_scan_ambient_memory_with_scalar_equalities() {
     let facts = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::int32_equal(
-            OldMachineTerm::Variable(Variable(944_023)),
+            OldMachineTerm::var(Variable(944_023)),
             OldMachineTerm::constant(7),
         ),
         true,
@@ -1448,7 +1448,7 @@ fn writes_without_active_memory_borrows_do_not_walk_pointer_aliases() {
                     );
                 }
                 let end = if symbolic_bound {
-                    OldMachineTerm::Variable(Variable(981_000))
+                    OldMachineTerm::var(Variable(981_000))
                 } else {
                     OldMachineTerm::constant(1)
                 };

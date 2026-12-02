@@ -137,7 +137,7 @@ fn pure_membership_visits_only_the_selected_sequence() {
             let ambient = (0..size).fold(PureFactContext::new(), |facts, n| {
                 facts.assume_condition_field(
                     StoredConditionTerm::int32_equal(
-                        OldMachineTerm::Variable(Variable(1000 + n as u64)),
+                        OldMachineTerm::var(Variable(1000 + n as u64)),
                         OldMachineTerm::constant(0),
                     ),
                     true,

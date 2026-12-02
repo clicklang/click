@@ -106,9 +106,9 @@ fn conditional_universal_certification_ignores_unrelated_facts() {
 
 #[test]
 fn reassociated_signed_add_domain_requires_each_guard_and_scales() {
-    let a = OldMachineTerm::Variable(Variable(960_170));
-    let b = OldMachineTerm::Variable(Variable(960_171));
-    let c = OldMachineTerm::Variable(Variable(960_172));
+    let a = OldMachineTerm::var(Variable(960_170));
+    let b = OldMachineTerm::var(Variable(960_171));
+    let c = OldMachineTerm::var(Variable(960_172));
     let goal = Proposition::condition_is(
         StoredConditionTerm::signed_add_overflows(
             a.clone(),
@@ -141,7 +141,7 @@ fn reassociated_signed_add_domain_requires_each_guard_and_scales() {
         for index in 0..size {
             facts = facts.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(961_000 + index)),
+                    OldMachineTerm::var(Variable(961_000 + index)),
                     OldMachineTerm::constant(index as u32),
                 ),
                 true,
@@ -210,7 +210,7 @@ fn shared_reassociated_add_domains_keep_operands_and_required_guards() {
         for index in 0..size {
             base = base.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(973_000 + index)),
+                    OldMachineTerm::var(Variable(973_000 + index)),
                     OldMachineTerm::constant(index as u32),
                 ),
                 true,

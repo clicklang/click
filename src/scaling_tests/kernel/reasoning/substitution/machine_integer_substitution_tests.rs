@@ -9,7 +9,7 @@ fn machine_backed_integer_substitution_scales_with_shared_dag() {
     for depth in [8, 16, 32, 64] {
         let source = SharedMachineIntegerTerm::intern(
             MachineIntegerType::Int32,
-            OldMachineTerm::Variable(Variable(7)),
+            OldMachineTerm::var(Variable(7)),
         );
         let mut term = IntegerTerm::Machine(source);
         for _ in 0..depth {
@@ -41,9 +41,9 @@ fn machine_operation_chain(format: MachineIntegerType, size: u32) -> OldMachineT
         Op::ShiftRight,
         Op::BitwiseXor,
     ];
-    let mut term = OldMachineTerm::Variable(Variable(151_000));
+    let mut term = OldMachineTerm::var(Variable(151_000));
     for index in 0..size {
-        let operand = OldMachineTerm::Variable(Variable(151_001 + u64::from(index)));
+        let operand = OldMachineTerm::var(Variable(151_001 + u64::from(index)));
         term =
             OldMachineTerm::machine_binary(format, ops[index as usize % ops.len()], term, operand);
     }
@@ -61,7 +61,7 @@ fn machine_operator_chains_cost_the_same_per_node_at_every_format() {
         // imports retained by the preceding format in the same session.
         let _session = crate::kernel::VerificationSession::enter();
         let chain = machine_operation_chain(format, size);
-        let target = OldMachineTerm::Variable(Variable(152_000));
+        let target = OldMachineTerm::var(Variable(152_000));
         let equality = crate::kernel::StoredConditionTerm::machine_compare(
             format,
             crate::kernel::CompareRelation::Equal,

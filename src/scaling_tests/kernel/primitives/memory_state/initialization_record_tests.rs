@@ -72,7 +72,7 @@ fn a_covering_query_scales_with_the_cells_it_crosses() {
                 ProgramValue::Int32(OldMachineTerm::constant(1)),
             );
         }
-        let index = OldMachineTerm::Variable(Variable(924_008));
+        let index = OldMachineTerm::var(Variable(924_008));
         let read = Address::new(
             AddressBase::from(block.as_str()),
             AddressOffset::scale_int32(index.clone(), 4),

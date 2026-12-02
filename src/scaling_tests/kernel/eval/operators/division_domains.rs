@@ -8,13 +8,13 @@ fn division_domain_checks_do_not_scan_unrelated_assumptions() {
         let mut costs = Vec::new();
         for size in [0, 128, 512] {
             let _session = crate::kernel::VerificationSession::enter();
-            let left = OldMachineTerm::Variable(Variable(970_001 + size * 4));
-            let right = OldMachineTerm::Variable(Variable(970_002 + size * 4));
+            let left = OldMachineTerm::var(Variable(970_001 + size * 4));
+            let right = OldMachineTerm::var(Variable(970_002 + size * 4));
             let mut facts = PureFactContext::new();
             for index in 0..size {
                 facts = facts.assume_condition_field(
                     StoredConditionTerm::int32_equal(
-                        OldMachineTerm::Variable(Variable(971_000 + index)),
+                        OldMachineTerm::var(Variable(971_000 + index)),
                         OldMachineTerm::constant(index as u32),
                     ),
                     true,
@@ -51,7 +51,7 @@ fn division_domain_checks_do_not_scan_unrelated_assumptions() {
 #[test]
 fn literal_or_zero_check_ignores_related_and_unrelated_bounds() {
     let format = MachineIntegerType::Int32;
-    let word = OldMachineTerm::Variable(Variable(972_001));
+    let word = OldMachineTerm::var(Variable(972_001));
     let divisor = OldMachineTerm::machine_binary(
         format,
         MachineBinaryOp::BitwiseOr,
@@ -65,7 +65,7 @@ fn literal_or_zero_check_ignores_related_and_unrelated_bounds() {
                 let value = if related {
                     word.clone()
                 } else {
-                    OldMachineTerm::Variable(Variable(972_100 + u64::from(index)))
+                    OldMachineTerm::var(Variable(972_100 + u64::from(index)))
                 };
                 facts.assume_condition_field(
                     StoredConditionTerm::signed_greater_equal(

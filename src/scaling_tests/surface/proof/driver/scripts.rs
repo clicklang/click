@@ -10,7 +10,7 @@ fn return_join_visits_fact_suffixes() {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::Variable(Variable(id)),
+                    &OldMachineTerm::var(Variable(id)),
                     &OldMachineTerm::constant(0),
                 ],
             ),

@@ -13,7 +13,7 @@ fn annotated_condition_lookup_and_selected_normalization_skip_unrelated_facts() 
         premises.extend((0..size).map(|index| {
             Proposition::condition_is(
                 StoredConditionTerm::uint64_equal(
-                    OldMachineTerm::Variable(Variable(982_000 + index)),
+                    OldMachineTerm::var(Variable(982_000 + index)),
                     OldMachineTerm::uint64_constant(index),
                 ),
                 true,

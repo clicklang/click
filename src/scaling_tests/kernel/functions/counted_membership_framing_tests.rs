@@ -156,7 +156,7 @@ fn kept_call_reads_do_not_scan_same_block_owners_or_aliases() {
         let argument = |index| {
             Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(784_000 + index)), 4),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(784_000 + index)), 4),
             )
         };
         let residual = (0..size).fold(ResourceContext::new(), |residual, index| {
@@ -218,7 +218,7 @@ fn a_transferred_flat_cell_does_not_open_unrelated_kept_composites() {
         let object = |index: u64| {
             Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(783_000 + index)), 4),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(783_000 + index)), 4),
             )
         };
         let residual = (0..size).fold(ResourceContext::new(), |resources, index| {

@@ -31,7 +31,7 @@ fn repeated_atomic_reduction_does_not_rebuild_its_selected_facts() {
 
 #[test]
 fn repeated_unsigned_and_integer_reductions_reuse_selected_evidence() {
-    let value = OldMachineTerm::Variable(Variable(786_001));
+    let value = OldMachineTerm::var(Variable(786_001));
     let wide_guard = Proposition::condition_is(
         StoredConditionTerm::uint64_less_than(OldMachineTerm::uint64_constant(0), value.clone()),
         true,

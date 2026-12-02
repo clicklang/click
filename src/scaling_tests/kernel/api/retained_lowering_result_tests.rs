@@ -2,9 +2,8 @@
 fn common_lowering_capture_keeps_growing_arithmetic_shared() {
     for size in [8, 32, 128] {
         let _session = VerificationSession::enter();
-        let mut expression = SpecExpression::value(ProgramValue::UInt32(OldMachineTerm::Variable(
-            Variable(999994),
-        )));
+        let mut expression =
+            SpecExpression::value(ProgramValue::UInt32(OldMachineTerm::var(Variable(999994))));
         for _ in 0..size {
             expression = SpecExpression::Add(
                 Box::new(expression),

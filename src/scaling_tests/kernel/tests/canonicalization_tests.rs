@@ -46,7 +46,7 @@ fn variable_collection_after_a_store_costs_the_store() {
         for index in 0..cells {
             memory = memory.store(
                 at(4 * index as i64),
-                ProgramValue::Int32(OldMachineTerm::Variable(Variable(7_000_000 + index as u64))),
+                ProgramValue::Int32(OldMachineTerm::var(Variable(7_000_000 + index as u64))),
             );
         }
         let before = crate::kernel::intern_memory(memory.clone());
@@ -63,7 +63,7 @@ fn variable_collection_after_a_store_costs_the_store() {
         assert_eq!(variables.len(), cells);
         let after = memory.store(
             at(0),
-            ProgramValue::Int32(OldMachineTerm::Variable(Variable(7_900_000))),
+            ProgramValue::Int32(OldMachineTerm::var(Variable(7_900_000))),
         );
         let load = OldMachineTerm::read_named(
             ProgramPoint::at(&(crate::kernel::intern_memory(after))),

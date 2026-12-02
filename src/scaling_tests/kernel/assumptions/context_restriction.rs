@@ -53,7 +53,7 @@ fn memory_view_miss_does_not_scan_other_bases_in_one_block() {
         let pointer = |id| {
             Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(id)), 4),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
             )
         };
         let mut context = PureFactContext::new();
@@ -90,7 +90,7 @@ fn atom_memory_condition_miss_does_not_scan_open_fact_family() {
     let mut samples = Vec::new();
     for size in [8u64, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let term = |id| OldMachineTerm::Variable(Variable(id));
+        let term = |id| OldMachineTerm::var(Variable(id));
         let mut context = PureFactContext::new();
         for index in 0..size {
             context = context.assume_condition_field(
@@ -428,7 +428,7 @@ fn numeric_comparison_view_queries_do_not_scan_supports() {
         let view = Proposition::Or(
             Box::new(Proposition::condition_is(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(880000)),
+                    OldMachineTerm::var(Variable(880000)),
                     OldMachineTerm::constant(i32::MIN as u32),
                 ),
                 false,
@@ -449,7 +449,7 @@ fn numeric_comparison_view_queries_do_not_scan_supports() {
                     crate::kernel::IntegerComparisonOperator::NotEqual.written(
                         I::from_machine(
                             MachineIntegerType::Int32,
-                            OldMachineTerm::Variable(Variable(880000)),
+                            OldMachineTerm::var(Variable(880000)),
                         )
                         .unwrap()
                         .into(),

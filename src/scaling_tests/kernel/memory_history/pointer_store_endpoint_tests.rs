@@ -12,7 +12,7 @@ fn selected_pointer_store_endpoint_preserves_width_history_and_scales() {
     let base = |id| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(id)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
         )
     };
     let written = base(160_001).offset_by_bytes(8);

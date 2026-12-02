@@ -212,8 +212,8 @@ fn indexed_memory_lookup_ignores_unrelated_pointer_parameters() {
                 1u32.into(),
             )));
         }
-        let limit = OldMachineTerm::Variable(Variable(871_100));
-        let index = OldMachineTerm::Variable(Variable(869_000));
+        let limit = OldMachineTerm::var(Variable(871_100));
+        let index = OldMachineTerm::var(Variable(869_000));
         let symbolic = resources
             .clone()
             .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
@@ -321,7 +321,7 @@ fn owned_fragment_reservation_scales_with_fragments_not_ambient_memory() {
         Address::symbolic(Variable(862_010)),
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(862_011)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(862_011)), 4),
         ),
     ] {
         let fact = |start: u32, end: u32| {
@@ -543,7 +543,7 @@ fn stored_child_arguments_require_owned_memory() {
         for i in 0..size {
             let other = Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(1000 + i)), 4),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(1000 + i)), 4),
             );
             framed.resources = framed
                 .resources
@@ -607,7 +607,7 @@ fn instance_fold_preserves_memory_pieces_without_scanning_unrelated_resources() 
         for i in 0..size {
             let other = Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(1000 + i)), 4),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(1000 + i)), 4),
             );
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
                 other,
@@ -962,8 +962,8 @@ fn symbolic_resource_indices_exact_transfer_scales_with_same_family_indices() {
 
 #[test]
 fn zero_resource_identity_ignores_unrelated_resources() {
-    let quantity = OldMachineTerm::Variable(Variable(911_000));
-    let intermediate = OldMachineTerm::Variable(Variable(911_001));
+    let quantity = OldMachineTerm::var(Variable(911_000));
+    let intermediate = OldMachineTerm::var(Variable(911_001));
     let assumptions = PureFactContext::new()
         .assume_proposition(equality(quantity.clone(), intermediate.clone()))
         .assume_proposition(equality(intermediate, OldMachineTerm::constant(0)));
@@ -2076,7 +2076,7 @@ fn symbolic_same_block_ranges_emit_no_pairs_with_near_linear_work() {
         .map(|size| {
             let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
             let endpoints = (0..=size)
-                .map(|index| OldMachineTerm::Variable(Variable(94_000 + index as u64)))
+                .map(|index| OldMachineTerm::var(Variable(94_000 + index as u64)))
                 .collect::<Vec<_>>();
             let context = ResourceContext::new().unchecked_with_facts((0..size).map(|index| {
                 ResourceFact::own_memory(MemoryRange::new(
@@ -2141,7 +2141,7 @@ fn composite_exposure_finds_held_cells_by_structure_near_linearly() {
     let pointer = |index: u64| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(900_000 + index)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(900_000 + index)), 4),
         )
     };
     let samples = [4_u64, 8, 16, 32]
@@ -2157,8 +2157,8 @@ fn composite_exposure_finds_held_cells_by_structure_near_linearly() {
             for index in 0..size - 1 {
                 assumptions = assumptions.assume_proposition(Proposition::condition_is(
                     StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::Variable(Variable(900_000 + index)),
-                        OldMachineTerm::Variable(Variable(900_000 + index + 1)),
+                        OldMachineTerm::var(Variable(900_000 + index)),
+                        OldMachineTerm::var(Variable(900_000 + index + 1)),
                     ),
                     true,
                 ));
@@ -2198,7 +2198,7 @@ fn composite_exposure_finds_held_cells_by_structure_near_linearly() {
 /// singleton substitution, so its work grew with `size`.
 #[test]
 fn quantity_relations_ignore_unrelated_facts() {
-    let count = OldMachineTerm::Variable(Variable(960_001));
+    let count = OldMachineTerm::var(Variable(960_001));
     let samples = [16, 32, 64, 128]
         .into_iter()
         .map(|size| {
@@ -2247,15 +2247,15 @@ fn quantity_relations_ignore_unrelated_facts() {
 /// (`resource_quantity_is_positive`).
 #[test]
 fn symbolic_quantity_consumption_ignores_unrelated_facts() {
-    let available_quantity = OldMachineTerm::Variable(Variable(960_011));
-    let required_quantity = OldMachineTerm::Variable(Variable(960_012));
+    let available_quantity = OldMachineTerm::var(Variable(960_011));
+    let required_quantity = OldMachineTerm::var(Variable(960_012));
     let resource = Resource::Token {
         name: "counted".to_string(),
         arguments: vec![int32(7).into()].into(),
     };
     let available = ResourceFact::own_quantity(resource.clone(), available_quantity.clone());
     let required = ResourceFact::own_quantity(resource.clone(), required_quantity.clone());
-    let empty_quantity = OldMachineTerm::Variable(Variable(960_014));
+    let empty_quantity = OldMachineTerm::var(Variable(960_014));
     let empty_core = ResourceFact::own_quantity(resource, empty_quantity.clone());
     let samples = [16, 32, 64, 128]
         .into_iter()
@@ -2385,7 +2385,7 @@ fn satisfies_fact_miss_ignores_unrelated_facts() {
     let base = Address::new("package-10a-held".into(), AddressOffset::constant(0));
     let held = own_memory_fact(base.clone(), 0, 8);
     let adjacent = own_memory_fact(base.clone(), 8, 16);
-    let symbolic_end = OldMachineTerm::Variable(Variable(970_001));
+    let symbolic_end = OldMachineTerm::var(Variable(970_001));
     // A miss whose end is symbolic: the shape that reaches the proof-aware
     // containment layers instead of being refused by constant bounds.
     let missing = own_memory_fact(base.clone(), 0, symbolic_end);
@@ -2721,10 +2721,7 @@ fn returned_scalar_and_bytewise_padding_rejoin_over_symbolic_objects() {
         for index in 0..size {
             let base = Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(
-                    OldMachineTerm::Variable(Variable(88_300 + index as u64)),
-                    4,
-                ),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(88_300 + index as u64)), 4),
             );
             pieces.push(ResourceFact::own_memory(MemoryRange::new(
                 base.offset_by_bytes(8),
@@ -2892,7 +2889,7 @@ fn first_pass_resource_section_does_not_expand_the_frame() {
     let pointer = |index: u64| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(915_000 + index)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(915_000 + index)), 4),
         )
     };
     let cell = CompositeResourceDefinition::new(
@@ -2960,7 +2957,7 @@ fn returned_resource_prefix_consumes_only_selected_padded_field_fragments() {
         for size in [8usize, 32, 128, 512] {
             let base = Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(89_000)), 4),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(89_000)), 4),
             );
             let owned = |base, start, end, width| {
                 ResourceFact::own_memory(MemoryRange::new_with_element_width(
@@ -3331,7 +3328,7 @@ fn owned_range_validity_is_linear_in_stated_aliases_of_its_base() {
     let parameter = |id: u64| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(id)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
         )
     };
     let samples = [16, 64, 256]
@@ -3567,8 +3564,8 @@ fn memory_owned_support_ignores_symbolic_range_bucket() {
         let range = |i: usize| {
             MemoryRange::new(
                 base.clone(),
-                OldMachineTerm::Variable(Variable(995_100 + i as u64)),
-                OldMachineTerm::Variable(Variable(995_101 + i as u64)),
+                OldMachineTerm::var(Variable(995_100 + i as u64)),
+                OldMachineTerm::var(Variable(995_101 + i as u64)),
             )
         };
         let assumptions = PureFactContext::new();
@@ -3847,7 +3844,7 @@ fn memory_split_origin_ignores_incident_bounds() {
     for count in [4u32, 16, 64] {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::symbolic(Variable(996_000));
-        let i = OldMachineTerm::Variable(Variable(996_001));
+        let i = OldMachineTerm::var(Variable(996_001));
         let range =
             |start: OldMachineTerm, end: OldMachineTerm| MemoryRange::new(base.clone(), start, end);
         let slice = |start: u32, end: u32| {
@@ -4269,7 +4266,7 @@ fn native_symbolic_partition_ignores_unrelated_fragments() {
         for count in [4u64, 16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
             let p = Address::symbolic(Variable(989_972));
-            let n = OldMachineTerm::Variable(Variable(989_973));
+            let n = OldMachineTerm::var(Variable(989_973));
             let c = OldMachineTerm::uint64_constant;
             let facts = PureFactContext::new().assume_condition_field(
                 StoredConditionTerm::uint64_less_than(n.clone(), c(32)),
@@ -4357,7 +4354,7 @@ fn symbolic_fold_consumption_ignores_unselected_fragments() {
         for count in [4u32, 16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
             let (instance, mut definition, _) = instance_memory_fixture();
-            let endpoint = OldMachineTerm::Variable(Variable(989_980));
+            let endpoint = OldMachineTerm::var(Variable(989_980));
             let bound = |n| {
                 ProgramExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(n)))
             };
@@ -4464,7 +4461,7 @@ fn symbolic_offset_fold_stops_at_first_gap() {
         for count in [4u32, 16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
             let (instance, mut definition, _) = instance_memory_fixture();
-            let endpoint = OldMachineTerm::Variable(Variable(989_980));
+            let endpoint = OldMachineTerm::var(Variable(989_980));
             let shifted = |n| {
                 OldMachineTerm::uint64_add(endpoint.clone(), OldMachineTerm::uint64_constant(n))
             };
@@ -4572,7 +4569,7 @@ fn symbolic_fold_does_not_scan_incident_order_bounds() {
         for count in [4u32, 16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
             let (instance, mut definition, _) = instance_memory_fixture();
-            let endpoint = OldMachineTerm::Variable(Variable(989_980));
+            let endpoint = OldMachineTerm::var(Variable(989_980));
             let shifted = |n| OldMachineTerm::add(endpoint.clone(), OldMachineTerm::constant(n));
             let bound = |n| ProgramExpression::value(ProgramValue::Int32(shifted(n)));
             definition.contains = vec![ResourceSpec::owned_memory(MemorySegment {
@@ -4642,7 +4639,7 @@ fn symbolic_fold_does_not_scan_incident_order_bounds() {
             for index in 0..count {
                 facts = facts.assume_condition_field(
                     StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::Variable(Variable(990_000 + u64::from(index))),
+                        OldMachineTerm::var(Variable(990_000 + u64::from(index))),
                         endpoint.clone(),
                     ),
                     true,
@@ -4689,7 +4686,7 @@ fn symbolic_consumption_scales_with_selected_pieces() {
     let mut samples = Vec::new();
     for count in [4u32, 16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let index = OldMachineTerm::Variable(Variable(989_981));
+        let index = OldMachineTerm::var(Variable(989_981));
         let facts = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::signed_less_than(0u32.into(), index.clone()),
@@ -4753,7 +4750,7 @@ fn symbolic_ownership_query_does_not_scan_incident_order_bounds() {
         let mut samples = Vec::new();
         for count in [4u32, 16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
-            let endpoint = OldMachineTerm::Variable(Variable(989_980));
+            let endpoint = OldMachineTerm::var(Variable(989_980));
             let shifted = |n| OldMachineTerm::add(endpoint.clone(), OldMachineTerm::constant(n));
             let base = Address::symbolic(Variable(991_000));
             let piece = |start: u32, end: u32| {
@@ -4805,7 +4802,7 @@ fn symbolic_ownership_query_does_not_scan_incident_order_bounds() {
             for index in 0..count {
                 facts = facts.assume_condition_field(
                     StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::Variable(Variable(990_000 + u64::from(index))),
+                        OldMachineTerm::var(Variable(990_000 + u64::from(index))),
                         endpoint.clone(),
                     ),
                     true,
@@ -4854,7 +4851,7 @@ fn symbolic_ownership_query_scales_with_selected_pieces() {
     let mut samples = Vec::new();
     for count in [4u32, 16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let index = OldMachineTerm::Variable(Variable(989_981));
+        let index = OldMachineTerm::var(Variable(989_981));
         let facts = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::signed_less_than(0u32.into(), index.clone()),
@@ -4915,7 +4912,7 @@ fn instance_unfold_alias_work() -> Vec<[(usize, usize, usize, usize); 3]> {
             let (instance, definition, state) = instance_memory_fixture();
             let pointer = Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(100)), 4),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(100)), 4),
             );
             let neighbor = Address::symbolic(Variable(9_810_000));
             let mut assumptions = PureFactContext::new();

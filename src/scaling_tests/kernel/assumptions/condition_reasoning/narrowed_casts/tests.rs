@@ -9,7 +9,7 @@ use super::*;
 #[test]
 fn narrowed_cast_identity_work_is_independent_of_unrelated_facts() {
     let _session = crate::kernel::VerificationSession::enter();
-    let x = OldMachineTerm::Variable(Variable(170_004));
+    let x = OldMachineTerm::var(Variable(170_004));
     // The narrowing's widening is its word.
     let byte = OldMachineTerm::machine_integer_cast(
         Ty::UInt8,
@@ -30,7 +30,7 @@ fn narrowed_cast_identity_work_is_independent_of_unrelated_facts() {
         for index in 0..unrelated {
             context = context.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(171_000 + u64::from(index))),
+                    OldMachineTerm::var(Variable(171_000 + u64::from(index))),
                     OldMachineTerm::constant(index),
                 ),
                 true,
@@ -42,7 +42,7 @@ fn narrowed_cast_identity_work_is_independent_of_unrelated_facts() {
         assert_eq!(carrier, Some(x.clone()));
         // Filing an equality that names the conversion relates it to
         // its operand with the same bounded decisions.
-        let name = OldMachineTerm::Variable(Variable(170_005));
+        let name = OldMachineTerm::var(Variable(170_005));
         let (related, filing) = crate::instrumentation::measure_deterministic_work(|| {
             context.clone().assume_condition_field(
                 StoredConditionTerm::int32_equal(name.clone(), byte.clone()),

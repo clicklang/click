@@ -9,7 +9,7 @@ fn certified_fact_merge_work(
         .map(|i| {
             ExecutionPureFact::new(Proposition::condition_is(
                 StoredConditionTerm::signed_less_equal(
-                    OldMachineTerm::Variable(Variable(if related {
+                    OldMachineTerm::var(Variable(if related {
                         1025100
                     } else {
                         1024100 + i as u64
@@ -25,7 +25,7 @@ fn certified_fact_merge_work(
         .map(|i| {
             ExecutionPureFact::certified(Proposition::condition_is(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(1025100 + i as u64)),
+                    OldMachineTerm::var(Variable(1025100 + i as u64)),
                     OldMachineTerm::constant(7),
                 ),
                 true,

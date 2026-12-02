@@ -10,7 +10,7 @@ fn shared_integer_application_substitution_scales_with_dag_size() {
     let mut samples = Vec::new();
     for depth in [8, 16, 32, 64] {
         let mut term: SharedIntegerTerm =
-            IntegerTerm::from_machine(MachineIntegerType::Int32, OldMachineTerm::Variable(from))
+            IntegerTerm::from_machine(MachineIntegerType::Int32, OldMachineTerm::var(from))
                 .unwrap()
                 .into();
         for _ in 0..depth {
@@ -27,7 +27,7 @@ fn shared_integer_application_substitution_scales_with_dag_size() {
             substitute_bitvector_variable_in_integer(
                 &term,
                 from,
-                &OldMachineTerm::Variable(Variable(832)),
+                &OldMachineTerm::var(Variable(832)),
             )
         });
         assert_ne!(&changed, term.as_ref());

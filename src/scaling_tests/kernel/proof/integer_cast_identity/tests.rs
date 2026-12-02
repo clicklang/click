@@ -12,7 +12,7 @@ use crate::kernel::OldMachineTerm;
 /// refused.
 #[test]
 fn integer_cast_identity_identifies_only_the_widening_of_a_narrow_value() {
-    let word = OldMachineTerm::Variable(Variable(168_010));
+    let word = OldMachineTerm::var(Variable(168_010));
     let observation = |ty, value| IntegerTerm::from_machine(ty, value).unwrap();
     let equal = |left, right| {
         Proposition::condition_is(

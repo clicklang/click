@@ -6,23 +6,20 @@ fn executed_body_return_axis(axis: &str) {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(100)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(100)), 4),
         );
         let other = |index| {
             if axis == "same-block aliases" {
                 Address::new(
                     AddressBase::ExternalArgument,
-                    AddressOffset::scale_int32(
-                        OldMachineTerm::Variable(Variable(9_910_000 + index)),
-                        4,
-                    ),
+                    AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_910_000 + index)), 4),
                 )
             } else {
                 Address::symbolic(Variable(9_910_000 + index))
             }
         };
         let neighbor = other(0);
-        let end = OldMachineTerm::Variable(Variable(9_920_000));
+        let end = OldMachineTerm::var(Variable(9_920_000));
         let mut facts = PureFactContext::new()
             .assume_condition_field(
                 OldConditionTerm::address_equal(pointer.clone(), neighbor.clone()),
@@ -215,11 +212,11 @@ fn early_return_group_alias_work(symbolic_end: bool) -> Vec<[usize; 3]> {
             let _session = crate::kernel::VerificationSession::enter();
             let pointer = Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(100)), 4),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(100)), 4),
             );
             let neighbor = Address::symbolic(Variable(9_810_000));
             let mut facts = PureFactContext::new();
-            let end = OldMachineTerm::Variable(Variable(9_820_000));
+            let end = OldMachineTerm::var(Variable(9_820_000));
             if symbolic_end {
                 facts = facts
                     .assume_condition_field(
@@ -1198,7 +1195,7 @@ fn flat_body_admission_ignores_retained_owners_and_aliases_on_hits_refusals_and_
                     frame = frame.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
                         pointer.clone(),
                         0u32.into(),
-                        OldMachineTerm::Variable(Variable(8_839_599)),
+                        OldMachineTerm::var(Variable(8_839_599)),
                     )));
                 }
                 if axis != "cold" {
@@ -1593,7 +1590,7 @@ fn unsupported_body_boundary_does_not_revalidate_the_retained_frame() {
                     frame = frame.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
                         pointer.clone(),
                         0u32.into(),
-                        OldMachineTerm::Variable(Variable(8_849_001)),
+                        OldMachineTerm::var(Variable(8_849_001)),
                     )));
                     frame.synchronize_memory_equalities(&facts);
                 }
@@ -2716,7 +2713,7 @@ fn bounded_body_boundary_does_not_revalidate_the_retained_frame() {
                     frame = frame.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
                         pointer.clone(),
                         1000u32.into(),
-                        OldMachineTerm::Variable(Variable(8_849_001)),
+                        OldMachineTerm::var(Variable(8_849_001)),
                     )));
                     frame.synchronize_memory_equalities(&facts);
                 }
@@ -2786,7 +2783,7 @@ fn output_partitions_and_caller_admission_scale_with_the_delta_not_history() {
         for count in [4u32, 16, 64] {
             let _session = crate::kernel::VerificationSession::enter();
             let p = Address::symbolic(Variable(8_916_000));
-            let n = OldMachineTerm::Variable(Variable(8_916_001));
+            let n = OldMachineTerm::var(Variable(8_916_001));
             let mut facts = PureFactContext::new()
                 .assume_condition_field(
                     StoredConditionTerm::signed_less_equal(1u32.into(), n.clone()),
@@ -2898,7 +2895,7 @@ fn pending_return_refusal_does_not_walk_symbolic_owners() {
                 MemoryRange::new_with_element_width(
                     p.clone(),
                     (index * 4 + 100).into(),
-                    OldMachineTerm::Variable(Variable(8_917_100 + u64::from(index))),
+                    OldMachineTerm::var(Variable(8_917_100 + u64::from(index))),
                     1,
                 ),
             ));

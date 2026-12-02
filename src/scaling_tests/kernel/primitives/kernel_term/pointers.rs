@@ -140,8 +140,7 @@ fn wide_pointer_component_reads_stay_flat() {
     let costs = [8u64, 32, 128].map(|size| {
         let unrelated = (0..size)
             .map(|index| {
-                element_source()
-                    .with_element_count(OldMachineTerm::Variable(Variable(1000200 + index)))
+                element_source().with_element_count(OldMachineTerm::var(Variable(1000200 + index)))
             })
             .collect::<Vec<_>>();
         let mut count =
