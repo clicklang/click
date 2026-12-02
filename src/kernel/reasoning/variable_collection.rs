@@ -592,7 +592,7 @@ fn local_binding_variable_bound(binding: &LocalBinding) -> Option<Variable> {
     };
     if matches!(
         value.written_machine_leaf(),
-        Some(WrittenMachineLeaf::Literal(..))
+        Some(crate::kernel::WrittenMachineLeaf::Literal(..))
     ) {
         return None;
     }
