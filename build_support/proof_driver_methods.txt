@@ -22,6 +22,7 @@ apply_theorem_application
 apply_induction_application
 apply_theorem_at_returned_outcome
 close_scope_with_body_fact_proof
+check_logical_interface
 close_with_unsigned_lemma
 complete_fixed_state_obligations
 complete_fixed_state_obligations_inner
