@@ -912,6 +912,7 @@ impl<'a> ProofScope<'a> {
     /// in its sole reachable arm, after that arm's explicit restoration.
     pub(in crate::surface::proof) fn finish_open_split(
         &self,
+        entry: &Proof<'a>,
         record: &ExecutionProofCaseSplit<'a>,
         terminal: Proof<'a>,
     ) -> Result<Proof<'a>, ClickError> {
@@ -925,13 +926,16 @@ impl<'a> ProofScope<'a> {
             ProofCertificate::from_steps(left)?,
             ProofCertificate::from_steps(right)?,
         );
+        entry.certificate_since(&self.body.checkpoint())?;
+        let mut body = entry.certificate().into_steps();
+        body.push(scope_step);
         let closed = terminal.join_focused_execution_if_terminal(record)?;
         let node = ProofNode::step_child(
             &self.root.node,
             closed.focused_branch_id(),
             Arc::new(ProofStep::Open {
                 resource: resource.clone(),
-                proof: Box::new(ProofCertificate::from_steps(vec![scope_step])?),
+                proof: Box::new(ProofCertificate::from_steps(body)?),
                 deferred_tail: None,
             }),
         );

@@ -186,7 +186,7 @@ enum PendingPostExecutionTactic<'a> {
         usize,
         Option<PersistentBinderMap<SyntaxTerm>>,
     ),
-    EndIfArm {
+    EndPropositionArm {
         choice: usize,
         bindings_before_arm: usize,
         finishes: bool,
@@ -196,6 +196,8 @@ enum PendingPostExecutionTactic<'a> {
         outer_scope: PersistentBinderMap<SyntaxTerm>,
         source_index: usize,
         assertions: Option<&'a [ProofAssertion]>,
+        routes_finish: bool,
+        finishes: bool,
     },
 }
 
@@ -339,7 +341,7 @@ fn next_checked_post_execution_tactic<'a>(
             PendingPostExecutionTactic::Tactic(deferred, call_depth, arm_scope) => {
                 (deferred, call_depth, arm_scope)
             }
-            PendingPostExecutionTactic::EndIfArm {
+            PendingPostExecutionTactic::EndPropositionArm {
                 choice,
                 bindings_before_arm,
                 finishes,
@@ -358,6 +360,8 @@ fn next_checked_post_execution_tactic<'a>(
                 outer_scope,
                 source_index,
                 assertions,
+                routes_finish,
+                finishes,
             } => {
                 locals.enter(proof, usize::MAX, Some(&outer_scope));
                 if let Some(assertions) = assertions {
@@ -365,11 +369,13 @@ fn next_checked_post_execution_tactic<'a>(
                         .clone()
                         .at_source_tactic(source_index);
                     *proof = Some(root.check_sole_arm_interface(assertions)?);
+                }
+                if assertions.is_some() || routes_finish {
                     choices[choice].scope_end = Some(SurfaceScopeEnd {
                         step_offset: surface_tactics.len(),
                         nested_choices: choices.len() - choice - 1,
                         binds_locals: true,
-                        finishes: false,
+                        finishes,
                     });
                 }
                 continue;
@@ -381,7 +387,13 @@ fn next_checked_post_execution_tactic<'a>(
         ) {
             let arm_end = pending
                 .iter()
-                .rposition(|entry| matches!(entry, PendingPostExecutionTactic::EndIfArm { .. }))
+                .rposition(|entry| {
+                    matches!(
+                        entry,
+                        PendingPostExecutionTactic::EndPropositionArm { .. }
+                            | PendingPostExecutionTactic::EndMatchArm { .. }
+                    )
+                })
                 .ok_or_else(|| {
                     ClickError::new("`finish()` requires a selected post-return proof arm")
                 })?;
@@ -389,9 +401,26 @@ fn next_checked_post_execution_tactic<'a>(
             // restorations. The outer proof suffix and its interfaces are
             // only for paths that continue to their joins.
             let mut arm = pending.split_off(arm_end);
-            if let PendingPostExecutionTactic::EndIfArm { finishes, .. } = &mut arm[0] {
-                *finishes = true;
-            }
+            let finish = |entry: &mut PendingPostExecutionTactic<'_>| match entry {
+                PendingPostExecutionTactic::EndPropositionArm { finishes, .. } => {
+                    *finishes = true;
+                    true
+                }
+                PendingPostExecutionTactic::EndMatchArm {
+                    assertions,
+                    finishes,
+                    ..
+                } => {
+                    *assertions = None;
+                    *finishes = true;
+                    true
+                }
+                PendingPostExecutionTactic::Tactic(step, ..) => matches!(
+                    step.tactic,
+                    PostExecutionTactic::CloseOpen { .. } | PostExecutionTactic::ImplicitSolve
+                ),
+            };
+            finish(&mut arm[0]);
             if matches!(
                 arm.get(1),
                 Some(PendingPostExecutionTactic::Tactic(check, ..))
@@ -399,51 +428,55 @@ fn next_checked_post_execution_tactic<'a>(
             ) {
                 arm.remove(1);
             }
-            pending.retain_mut(|entry| match entry {
-                PendingPostExecutionTactic::EndIfArm { finishes, .. } => {
-                    *finishes = true;
-                    true
-                }
-                PendingPostExecutionTactic::EndMatchArm { assertions, .. } => {
-                    *assertions = None;
-                    true
-                }
-                PendingPostExecutionTactic::Tactic(step, ..) => matches!(
-                    step.tactic,
-                    PostExecutionTactic::CloseOpen { .. } | PostExecutionTactic::ImplicitSolve
-                ),
-            });
+            pending.retain_mut(finish);
             pending.extend(arm);
             surface_tactics.push(ProofTactic::Finish);
             continue;
         }
-        if let PostExecutionTactic::Match { source, arms } = &deferred.tactic {
+        if let PostExecutionTactic::Match {
+            source,
+            arms,
+            routes_finish,
+        } = &deferred.tactic
+        {
+            let enclosing = deferred.lexical_bindings.as_ref().or(arm_scope.as_ref());
             let root = required_outcome(proof)?;
+            let mut restore_scope = None;
             let (arm, bindings) =
                 if let Some(selected) = root.checked_outcome_match_arm(deferred.source_index) {
+                    if *routes_finish {
+                        restore_scope = Some(
+                            enclosing
+                                .cloned()
+                                .unwrap_or_else(|| root.surface_local_scope()),
+                        );
+                    }
                     selected
                 } else {
                     // An unpartitioned match checks the state reached by
                     // its preceding proof tactics.
-                    let enclosing = deferred.lexical_bindings.as_ref().or(arm_scope.as_ref());
                     locals.enter(proof, deferred.source_index, enclosing);
                     let root = required_outcome(proof)?
                         .clone()
                         .at_source_tactic(deferred.source_index);
-                    let outer_scope = root.surface_local_scope();
+                    restore_scope = Some(root.surface_local_scope());
                     let (entered, arm, bindings) =
                         root.enter_decided_outcome_match(source).map_err(|error| {
                             error.with_context(format!("post-execution path {path_index}"))
                         })?;
                     *proof = Some(entered);
-                    pending.push(PendingPostExecutionTactic::EndMatchArm {
-                        choice: choices.len(),
-                        outer_scope,
-                        source_index: deferred.source_index,
-                        assertions: source.ensuring.as_deref(),
-                    });
                     (arm, bindings)
                 };
+            if let Some(outer_scope) = restore_scope {
+                pending.push(PendingPostExecutionTactic::EndMatchArm {
+                    choice: choices.len(),
+                    outer_scope,
+                    source_index: deferred.source_index,
+                    assertions: source.ensuring.as_deref(),
+                    routes_finish: *routes_finish,
+                    finishes: false,
+                });
+            }
             choices.push(SurfacePathChoice {
                 occurrence: deferred.source_index,
                 selector: SurfacePathSelector::MatchArm(Arc::clone(source), arm),
@@ -563,7 +596,7 @@ fn next_checked_post_execution_tactic<'a>(
                 | SurfacePathSelector::IfEnsuring(..)
                 | SurfacePathSelector::Disjunction(..)
         ) {
-            pending.push(PendingPostExecutionTactic::EndIfArm {
+            pending.push(PendingPostExecutionTactic::EndPropositionArm {
                 choice: choices.len(),
                 bindings_before_arm: locals.checked_bindings,
                 finishes: false,

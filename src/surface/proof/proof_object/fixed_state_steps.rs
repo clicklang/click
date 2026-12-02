@@ -99,7 +99,7 @@ fn outcome_case_region_in_scope<'a>(
                 }));
                 next = Some(nodes.len() - 1);
             }
-            PostExecutionTactic::Match { source, arms } => {
+            PostExecutionTactic::Match { source, arms, .. } => {
                 let arms = arms
                     .iter()
                     .map(|arm| {

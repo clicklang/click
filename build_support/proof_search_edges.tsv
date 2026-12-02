@@ -83,9 +83,10 @@ src/surface/proof/driver/execution.rs	driver	::defer_post_execution_case_split	d
 src/surface/proof/driver/execution.rs	driver	::defer_post_execution_match	driver	1
 src/surface/proof/driver/execution.rs	driver	::preservation_smart_step	driver	1
 src/surface/proof/driver/execution.rs	driver	::preservation_smart_step	try_smart_statement_step	1
+src/surface/proof/driver/execution.rs	driver	::prove_execution_disjunction	driver	1
 src/surface/proof/driver/execution.rs	driver	::solve_nested_have	driver	3
 src/surface/proof/driver/execution.rs	driver	::solve_nested_have	try_solve_closure	2
-src/surface/proof/driver/execution.rs	driver	::try_check_structural_function_proof_inner	driver	4
+src/surface/proof/driver/execution.rs	driver	::try_check_structural_function_proof_inner	driver	3
 src/surface/proof/driver/joins.rs	driver	ProofDriver::apply_execution_branch_within	driver	2
 src/surface/proof/driver/joins.rs	driver	ProofDriver::apply_execution_if_within	driver	2
 src/surface/proof/driver/joins.rs	driver	ProofDriver::apply_execution_steps_within	driver	2

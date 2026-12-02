@@ -1636,7 +1636,7 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
                 if paths.is_empty() {
                     Ok(ProofCertificate::pruned_execution_arm())
                 } else if scoped {
-                    let (body, rest) = synthesize_scoped_body(paths, false)?;
+                    let (body, rest) = synthesize_scoped_body(paths, true)?;
                     continuations.extend(rest);
                     Ok(*body)
                 } else {
@@ -1660,7 +1660,9 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
     // separately, including resource restoration before the contract close.
     if matches!(
         &first_choice.selector,
-        SurfacePathSelector::Proposition(_) | SurfacePathSelector::IfEnsuring(..)
+        SurfacePathSelector::Proposition(_)
+            | SurfacePathSelector::IfEnsuring(..)
+            | SurfacePathSelector::Disjunction(..)
     ) && (then_paths.is_empty() || else_paths.is_empty())
     {
         let chosen = if then_paths.is_empty() {
@@ -1924,6 +1926,7 @@ pub(super) enum PostExecutionTactic {
     Match {
         source: Arc<ProofMatch>,
         arms: Vec<DeferredArm>,
+        routes_finish: bool,
     },
     /// `solve` closing the pending claims: `solve`, then the rest of
     /// `solve`'s search on each claim `solve` leaves open.
