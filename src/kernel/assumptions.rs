@@ -7481,7 +7481,7 @@ impl PureFactContext {
         }
         if let Some((format, relation, operands)) = condition.written_comparison_operands() {
             return self
-                .fast_machine_comparison(format, relation, operands, || {
+                .fast_machine_comparison(view, format, relation, operands, || {
                     Cow::Borrowed(self.condition_difference_graph())
                 })
                 .or_else(|| self.tagged_comparison_decision(format, relation, operands));
@@ -7533,7 +7533,13 @@ impl PureFactContext {
             return Some(true);
         }
         if let Some((format, relation, operands)) = condition.written_comparison_operands() {
-            return self.fast_machine_comparison(format, relation, operands, graph);
+            return self.fast_machine_comparison(
+                condition.into(),
+                format,
+                relation,
+                operands,
+                graph,
+            );
         }
         let graph = graph();
         let written = BooleanOperandView::Native(condition);
@@ -7556,6 +7562,7 @@ impl PureFactContext {
 
     fn fast_machine_comparison<'a>(
         &self,
+        view: BooleanOperandView<'_>,
         format: MachineIntegerType,
         relation: CompareRelation,
         operands: [&OldMachineTerm; 2],
@@ -7575,11 +7582,8 @@ impl PureFactContext {
                 relation,
                 operands.map(MachineOperandView::Old),
                 false,
-            ) || self.numeric_addresses_separated(
-                format,
-                relation,
-                operands.map(MachineOperandView::Old),
-            ) {
+            ) || self.indexed_address_separation(view)
+            {
                 return Some(false);
             }
         }
@@ -8062,7 +8066,7 @@ impl PureFactContext {
                     && relation != CompareRelation::Equal
                     && known(relation.mirrored(), [b, a]))
                 || sign_bit_known(self.sign_bit_equivalent_conditions(view))
-                || (!value && self.numeric_addresses_separated(format, relation, [a, b].map(MachineOperandView::Old)));
+                || (!value && self.indexed_address_separation(view));
         }
         if let Some(condition) = field.try_old_form() {
             self.equality_graph.knows_condition(condition, value)
@@ -8082,34 +8086,11 @@ impl PureFactContext {
         if self.stated_pointer_disequality(condition) == Some(false) {
             return true;
         }
-        if let Some([a, b]) = condition.written_address_operands() {
-            return self.separated_address_classes(a, b);
-        }
-        let Some((format, relation, operands)) = condition.comparison() else {
-            return false;
-        };
-        self.numeric_addresses_separated(format, relation, operands)
+        self.indexed_address_separation(condition)
     }
 
-    fn numeric_addresses_separated(
-        &self,
-        format: MachineIntegerType,
-        relation: CompareRelation,
-        [a, b]: [MachineOperandView<'_>; 2],
-    ) -> bool {
-        format == MachineIntegerType::Int64
-            && relation == CompareRelation::Equal
-            && a.integer_address()
-                .and_then(|address| address.written().ok())
-                .zip(
-                    b.integer_address()
-                        .and_then(|address| address.written().ok()),
-                )
-                .is_some_and(|(a, b)| self.separated_address_classes(a, b))
-    }
-
-    fn separated_address_classes(&self, a: &Address, b: &Address) -> bool {
-        let Some(source) = self.equality_graph.address_separation_source(a, b) else {
+    fn indexed_address_separation(&self, condition: BooleanOperandView<'_>) -> bool {
+        let Some(source) = self.equality_graph.address_separation_source(condition) else {
             return false;
         };
         record_implicit_consulted_premises(self, &source);
