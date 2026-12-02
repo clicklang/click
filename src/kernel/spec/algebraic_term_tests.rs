@@ -338,7 +338,32 @@ fn symbolic_scalar_matches_retain_float_and_boolean_arm_producers() {
             crate::kernel::execution_value::storage_keys::ProgramStorageKey::for_value(&path.value);
         assert_eq!(exports(), before);
 
+        let truth = path.value.boolean();
+        if bodies[0].program_type() == ProgramType::Bool {
+            assert!(truth.is_some());
+            path.value.program_truth_claim().unwrap();
+            for other in [
+                SpecValue::from(ProgramValue::bool_constant(true)),
+                SpecValue::from(bool_call.clone()),
+            ] {
+                path.value
+                    .comparison_in(ComparisonOperator::Equal, &other, false)
+                    .unwrap()
+                    .expect("Bool equality");
+            }
+            assert_eq!(exports(), before);
+        }
+
         let written = path.value.clone().into_native();
+        if let Some(truth) = truth {
+            assert!(
+                crate::kernel::BooleanOperandView::Shared(&truth).syntax_equal(
+                    crate::kernel::BooleanOperandView::Shared(
+                        &SpecValue::from(written.clone()).boolean().unwrap()
+                    )
+                )
+            );
+        }
         assert_eq!(written.program_type(), bodies[0].program_type());
         assert_eq!(
             key,

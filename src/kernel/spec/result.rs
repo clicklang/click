@@ -7,10 +7,10 @@ pub(in crate::kernel) use crate::kernel::execution_value::ExecutionValue as Spec
 
 impl SpecValue {
     pub(super) fn program_truth_claim(&self) -> ExecutionResult<Proposition> {
-        if let Self::Shared(root) = self
-            && root.ty() == &KernelType::Bool
+        if matches!(self, Self::Shared(_))
+            && let Some(truth) = self.boolean()
         {
-            return Ok(crate::kernel::BooleanOperandView::Shared(root).truth_claim(true));
+            return Ok(crate::kernel::BooleanOperandView::Shared(&truth).truth_claim(true));
         }
         let float = match self {
             Self::Native(value) => FloatOperandView::from_value(value.numeric_value()),
@@ -344,24 +344,56 @@ impl SpecValue {
                 Self::Native(ProgramValue::Bool(word)) => word.bool_constant_value(),
                 _ => None,
             };
-            let logical_root = |value: &Self| {
+            let shared_truth = |value: &Self| {
                 value
                     .shared()
-                    .filter(|root| {
-                        root.ty() == &KernelType::Bool
-                            && !matches!(root.node(), KernelTermNode::BoolLiteral(_))
-                    })
-                    .cloned()
+                    .filter(|root| !matches!(root.node(), KernelTermNode::BoolLiteral(_)))?;
+                value.boolean()
             };
-            if let Some((root, literal)) = logical_root(self)
-                .zip(literal(right))
-                .or_else(|| logical_root(right).zip(literal(self)))
+            if let Some((literal, root)) = literal(right)
+                .and_then(|literal| Some((literal, shared_truth(self)?)))
+                .or_else(|| Some((literal(self)?, shared_truth(right)?)))
             {
                 return Ok(Some(
                     crate::kernel::BooleanOperandView::Shared(&root)
                         .truth_claim(literal == (op == ComparisonOperator::Equal)),
                 ));
             }
+        }
+        // When a match is compared to another nonliteral Bool, C equality
+        // reads both written bytes, including a BoolCast on the other side.
+        if self.program_type() == ProgramType::Bool
+            && right.program_type() == ProgramType::Bool
+            && [self, right].iter().any(|value| {
+                value.shared().is_some_and(|root| {
+                    root.ty() == &KernelType::Program(ProgramType::Bool)
+                        && matches!(root.node(), KernelTermNode::Match(_))
+                })
+            })
+        {
+            let equal = match op {
+                ComparisonOperator::Equal => true,
+                ComparisonOperator::NotEqual => false,
+                _ => return Err(ExecutionLimit::BoolOrdered),
+            };
+            let byte_truth = |value: &Self| -> Option<KernelTerm> {
+                if let Some(truth) = value.shared().and_then(KernelTerm::boolean_match_truth) {
+                    return Some(truth);
+                }
+                let native = value.native();
+                let ProgramValue::Bool(word) = native.as_ref() else {
+                    return None;
+                };
+                Some(StoredConditionTerm::nonzero_bool_word(word).kernel_operand())
+            };
+            let truth = KernelTerm::boolean_equal([
+                byte_truth(self).ok_or(ExecutionLimit::Paths)?,
+                byte_truth(right).ok_or(ExecutionLimit::Paths)?,
+            ]);
+            return Ok(Some(Proposition::condition_is(
+                StoredConditionTerm::from_root(truth).expect("Boolean equality"),
+                equal,
+            )));
         }
         // Logical Bool equality builds its common operands before the explicit
         // proposition output boundary. Raw C words retain their nonzero policy.

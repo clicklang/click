@@ -314,6 +314,7 @@ impl ExecutionValue {
     pub(in crate::kernel) fn boolean(&self) -> Option<KernelTerm> {
         match self {
             Self::Shared(root) if root.ty() == &KernelType::Bool => Some(root.clone()),
+            Self::Shared(root) => root.boolean_match_truth(),
             Self::Native(ProgramValue::Bool(word)) => {
                 Some(KernelTermImport::default().truth_of_bool_word(word))
             }

@@ -96,6 +96,52 @@ impl KernelTermImport {
     }
 }
 
+impl KernelTerm {
+    /// Reading the truth of a C bool match observes its written arms at UInt8.
+    /// The scrutinee and declarations stay outside this change of carrier.
+    pub(in crate::kernel) fn boolean_match_truth(&self) -> Option<Self> {
+        if self.ty() != &KernelType::Program(ProgramType::Bool)
+            || !matches!(self.node(), KernelTermNode::Match(_))
+        {
+            return None;
+        }
+        let byte = MachineIntegerType::UInt8;
+        let word = self
+            .map_children_cached(
+                |_| None,
+                |term| match term.node() {
+                    KernelTermNode::Match(matched) => Some(&matched.arguments[1..]),
+                    _ => None,
+                },
+                |body| {
+                    let word = match body.node() {
+                        KernelTermNode::ImportedScalar(input) => input.value(),
+                        _ => {
+                            let Some(ProgramValue::Bool(word)) = body.boolean_value() else {
+                                return Err("expected Boolean arm");
+                            };
+                            return Ok(Self::retained_machine_operand(byte, (&word).into()));
+                        }
+                    };
+                    Ok(Self::retained_machine_operand(byte, word.into()))
+                },
+                |term, bodies| {
+                    let KernelTermNode::Match(matched) = term.node() else {
+                        unreachable!()
+                    };
+                    Ok(KernelMatch::new(
+                        KernelType::Program(byte.program_type()),
+                        matched.arguments[0].clone(),
+                        matched.arms.iter().cloned().zip(bodies).collect(),
+                    )?
+                    .into_term())
+                },
+            )
+            .ok()?;
+        Some(Self::nonzero_byte(word))
+    }
+}
+
 impl KernelMatchArm {
     pub(crate) fn import(
         import: &mut KernelTermImport,
