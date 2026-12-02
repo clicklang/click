@@ -2510,14 +2510,16 @@ fn alpha_program_value_key_with_bindings<const ALLOW_LOADS: bool>(
                 )),
                 None => None,
             },
-            count: crate::kernel::PointerMetadataKey(match pointer.len() {
-                Some(count) => Some(alpha_machine_key::<ALLOW_LOADS>(
-                    crate::kernel::MachineOperandView::Old(count),
-                    bindings,
-                    next_binder,
-                )?),
-                None => None,
-            }),
+            count: crate::kernel::PointerMetadataKey(
+                match pointer.shared().element_count_operand() {
+                    Some(count) => Some(alpha_machine_key::<ALLOW_LOADS>(
+                        count,
+                        bindings,
+                        next_binder,
+                    )?),
+                    None => None,
+                },
+            ),
         },
         other => {
             let (ty, term) = match other.numeric_value() {

@@ -2735,6 +2735,10 @@ impl Pointer {
         if !matches!(self.address().offset.view(), OffsetView::Constant(0)) {
             return None;
         }
+        let count = self.shared().element_count_operand()?;
+        if count.read_kind() != Some(LoadKind::SliceCount) {
+            return None;
+        }
         let OldMachineTerm::MemoryLoad(_, read, LoadKind::SliceCount) = self.len()? else {
             return None;
         };
@@ -2995,6 +2999,13 @@ impl Pointer {
             return self;
         }
         self.with_replaced_element_count(mapped)
+    }
+
+    /// Wide pointer metadata as the selected machine operand, retaining an application's arguments.
+    pub(in crate::kernel) fn metadata_operands(
+        &self,
+    ) -> impl Iterator<Item = MachineOperandView<'_>> {
+        self.shared().element_count_operand().into_iter()
     }
 
     /// Every numeric term a wide pointer's metadata holds, for variable

@@ -517,7 +517,10 @@ impl SharedMachineIntegerTerm {
             ),
 
             MachineIntegerOperand::Shared { term, .. }
-                if matches!(term.node(), KernelTermNode::Call { .. }) =>
+                if matches!(
+                    term.node(),
+                    KernelTermNode::Call { .. } | KernelTermNode::ApplicationCount(_)
+                ) =>
             {
                 MachineOperandView::Shared(term)
             }
@@ -672,6 +675,23 @@ impl<'a> MachineOperandView<'a> {
                     arms,
                 })
             }
+            _ => None,
+        }
+    }
+
+    /// The exact written producer of a slice length.
+    pub(crate) fn counted_application(self) -> Option<&'a SharedPureApplication> {
+        let written = match self {
+            Self::Shared(root) => match root.node() {
+                KernelTermNode::ApplicationCount(count) => return Some(&count.application),
+                _ => root
+                    .written_machine_input()
+                    .or_else(|| root.retained_machine_input())?,
+            },
+            Self::Old(written) => written,
+        };
+        match written {
+            OldMachineTerm::PureApplicationCount(application) => Some(application),
             _ => None,
         }
     }

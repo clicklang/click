@@ -1023,6 +1023,11 @@ argument slots. The alpha key keeps the enclosing binder environment and the
 application name. The free-variable, capture, scope and connection readers
 also consume those slots directly.
 
+Pointer alpha keys, storage keys, equality-graph counts, and Surface slice
+construction read the retained count. Naming a slice checks the written
+producers of both its data and count. Logical pointer equality still compares
+application identity.
+
 Step 18 still has a written count reader. `Pointer::len` returns
 `Option<&OldMachineTerm>`. For a pure slice application it reaches
 `PointerMetadata::from_kernel`, then `MachineComponent::try_written`, then
@@ -1049,6 +1054,11 @@ maps each retained result through `ExecutionValue::into_native`. Returning
 a stored word works for resource substitution through `StoredMachineTerm::from_root`.
 The native evaluator and rewrite signatures still require the boxed output.
 [PR 4933](https://github.com/clicklang/click/pull/4933)
+
+Surface normalization of a stored machine fold visits its bounds, initial
+value and body as typed operands, preserving both callback identities.
+Conditional and nested fold operands share the normalizer's DAG cache.
+The native `normalize_bitvector` result still requires a written word.
 
 After the Step 11 handoff, disabling only the machine exporter's fold arm
 still breaks `pure_short_int32_range_folds_keep_structure.md`.

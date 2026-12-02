@@ -257,6 +257,18 @@ pub(super) fn source_value(
     )
 }
 
+pub(in crate::surface) fn source_application_count(
+    application: &crate::kernel::SharedPureApplication,
+    parameters: crate::surface::ParameterBinding<'_>,
+) -> String {
+    let mut labels = MemoryStateLabels::naming(parameters);
+    bounded(
+        printer(&mut labels, Mode::Source)
+            .application_count(application, 0)
+            .map_or_else(|| "…".into(), |word| word.text),
+    )
+}
+
 /// The total source spelling of one exact-arithmetic term.
 pub(super) fn integer(value: &IntegerTerm, labels: &mut MemoryStateLabels) -> String {
     bounded(
@@ -1574,6 +1586,9 @@ impl Printer<'_> {
         }
         let depth = depth + 1;
         let view = Renderer::written_machine_view(view);
+        if let Some(application) = view.counted_application() {
+            return self.application_count(application, depth);
+        }
         if let Some(leaf) = view.written_leaf() {
             return self.machine_leaf(leaf, hint, depth);
         }
@@ -1664,9 +1679,9 @@ impl Printer<'_> {
         let value = written.as_ref();
         use OldMachineTerm as B;
         match value {
-            B::PureApplicationCount(_) => return self.slice_count(value, depth),
-            B::MemoryLoad(_, _, crate::kernel::LoadKind::SliceCount) => {
-                return self.slice_count(value, depth);
+            B::MemoryLoad(_, read, crate::kernel::LoadKind::SliceCount) => {
+                let place = self.place_at(read.load().cell(), depth);
+                return Some(atom(slice_component("len", &place, false)));
             }
             B::MemoryLoad(memory, pointer, kind) => {
                 if self.source_mode()
@@ -2861,36 +2876,42 @@ impl Printer<'_> {
                 named,
             ));
         }
-        let count = slice.len()?;
         let thin = slice.as_ptr();
         let address = thin.address();
-        if matches!(address.offset.view(), OffsetView::Constant(0)) {
-            match (&address.base, count) {
-                (
-                    crate::kernel::AddressBase::Symbolic(variable),
-                    OldMachineTerm::Variable(counted),
-                ) if counted.counted_slice() == Some(*variable) => {
-                    let named = self.slice_bound.get(variable).map_or(string, |element| {
-                        *element == crate::kernel::SliceElement::Str
-                    });
-                    // A slice a recorded state held is that local, not its
-                    // data pointer's spelling.
-                    if let Some((name, _)) = self.labels.recorded_slice_name(count) {
-                        return Some((atom(name), named));
+        let mut count = slice.shared().element_count_operand()?;
+        if count.counted_application().is_none() {
+            let written = slice.len()?;
+            count = MachineOperandView::Old(written);
+            if matches!(address.offset.view(), OffsetView::Constant(0)) {
+                match (&address.base, written) {
+                    (
+                        crate::kernel::AddressBase::Symbolic(variable),
+                        OldMachineTerm::Variable(counted),
+                    ) if counted.counted_slice() == Some(*variable) => {
+                        let named = self.slice_bound.get(variable).map_or(string, |element| {
+                            *element == crate::kernel::SliceElement::Str
+                        });
+                        // A slice a recorded state held is that local, not its
+                        // data pointer's spelling.
+                        if let Some((name, _)) = self.labels.recorded_slice_name(counted) {
+                            return Some((atom(name), named));
+                        }
+                        return Some((self.pointer(address, depth)?, named));
                     }
-                    return Some((self.pointer(address, depth)?, named));
+                    (
+                        crate::kernel::AddressBase::SliceData(load),
+                        OldMachineTerm::MemoryLoad(_, read, crate::kernel::LoadKind::SliceCount),
+                    ) if read.load() == load => {
+                        return Some((atom(self.place_at(load.cell(), depth)), string));
+                    }
+                    _ => {}
                 }
-                (
-                    crate::kernel::AddressBase::SliceData(load),
-                    OldMachineTerm::MemoryLoad(_, read, crate::kernel::LoadKind::SliceCount),
-                ) if read.load() == load => {
-                    return Some((atom(self.place_at(load.cell(), depth)), string));
-                }
-                _ => {}
             }
         }
         let data = self.slice_data(address, depth)?.text;
-        let count = self.bitvector(count, Some(Hint::UInt64), depth)?.text;
+        let count = self
+            .bitvector_operand(count, Some(Hint::UInt64), depth)?
+            .text;
         // A subslice the kernel recorded where it was built, whose bounds
         // were owed there, is spelled as written.
         if crate::surface::diagnostics::rust_spelling()
@@ -2919,25 +2940,15 @@ impl Printer<'_> {
         self.pointer(address, depth)
     }
 
-    /// A slice's count, `s.len()` of the slice that names it: a slice a
-    /// variable names, a slice-valued pure call, or a slice cell's place.
-    fn slice_count(&mut self, count: &OldMachineTerm, depth: usize) -> Option<Spelled> {
-        let (slice, string) = match count {
-            OldMachineTerm::Variable(variable) => {
-                return self.slice_count_variable(*variable, depth);
-            }
-            OldMachineTerm::PureApplicationCount(application) => (
-                self.call(application.name(), application.arguments(), depth + 1)?
-                    .text,
-                crate::surface::diagnostics::slice_result_element(application.name())
-                    == Some(crate::kernel::SliceElement::Str),
-            ),
-            OldMachineTerm::MemoryLoad(_, read, crate::kernel::LoadKind::SliceCount) => {
-                (self.place_at(read.load().cell(), depth), false)
-            }
-            _ => return None,
-        };
-        Some(atom(slice_component("len", &slice, string)))
+    fn application_count(
+        &mut self,
+        application: &crate::kernel::SharedPureApplication,
+        depth: usize,
+    ) -> Option<Spelled> {
+        let slice = self.call(application.name(), application.arguments(), depth + 1)?;
+        let string = crate::surface::diagnostics::slice_result_element(application.name())
+            == Some(crate::kernel::SliceElement::Str);
+        Some(atom(slice_component("len", &slice.text, string)))
     }
 
     fn slice_count_variable(&mut self, count: Variable, depth: usize) -> Option<Spelled> {
@@ -2950,13 +2961,8 @@ impl Printer<'_> {
                 element == crate::kernel::SliceElement::Str,
             )));
         }
-        if let Some((_, point, name, string)) = self
-            .labels
-            .recorded_slices
-            .iter()
-            .find(|(known, _, _, _)| MachineOperandView::from(known).variable() == Some(&count))
-        {
-            let value = slice_component("len", name, *string);
+        if let Some((point, name, string)) = self.labels.recorded_slice(&count) {
+            let value = slice_component("len", name, string);
             return Some(atom(match point {
                 Some(point) => format!("at({point}, {value})"),
                 None => value,
@@ -2986,6 +2992,7 @@ impl Printer<'_> {
                 crate::kernel::ProgramExpression::Value(crate::kernel::ProgramValue::Pointer(
                     base,
                 )) if base == pointer
+                    && (!pointer.is_wide() || base.same_written_slice_components(pointer))
                     && base.program_type() == pointer.program_type()
                     && name.name().len() <= 256 =>
                 {
@@ -3290,8 +3297,11 @@ impl Printer<'_> {
             IntegerTerm::Machine(value) => {
                 let hint = Hint::of_machine(value.ty());
                 let value = if let Some(root) = value.shared_operand()
-                    && matches!(root.node(), crate::kernel::KernelTermNode::Fold(_))
-                {
+                    && matches!(
+                        root.node(),
+                        crate::kernel::KernelTermNode::Fold(_)
+                            | crate::kernel::KernelTermNode::ApplicationCount(_)
+                    ) {
                     self.bitvector_operand(MachineOperandView::Shared(root), hint, depth)?
                 } else {
                     self.operand_as(value.value(), hint, depth)?
@@ -4341,10 +4351,11 @@ fn counted_slice_name(
         .zip(&naming.1)
         .find_map(|(name, value)| match value {
             crate::kernel::ProgramExpression::Value(crate::kernel::ProgramValue::Pointer(held))
-                if held.is_wide()
-                    && held.len().is_some_and(|word| {
-                        MachineOperandView::from(word).variable() == Some(&count)
-                    })
+                if held
+                    .shared()
+                    .element_count_operand()
+                    .and_then(|word| word.written_input_view().variable())
+                    == Some(&count)
                     && name.name().len() <= 256 =>
             {
                 let crate::kernel::ProgramType::SlicePointer(element) = held.program_type() else {

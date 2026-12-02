@@ -108,13 +108,6 @@ impl KernelTerm {
 
     /// Borrow a selected operand already owned by its machine input.
     pub(crate) fn retained_machine_input(&self) -> Option<&OldMachineTerm> {
-        if let KernelTermNode::ApplicationCount(count) = self.node() {
-            return Some(
-                self.0.machine_leaf.get_or_init(|| {
-                    OldMachineTerm::PureApplicationCount(count.application.clone())
-                }),
-            );
-        }
         retained_machine_input(self.node())
     }
 
@@ -187,6 +180,13 @@ impl KernelTerm {
     /// mathematical integer conversion. The surrounding machine DAG is never
     /// exported; conversion Integer payloads stay shared.
     pub(crate) fn machine_conversion_leaf(&self) -> Option<&OldMachineTerm> {
+        if let KernelTermNode::ApplicationCount(count) = self.node() {
+            return Some(
+                self.0.machine_leaf.get_or_init(|| {
+                    OldMachineTerm::PureApplicationCount(count.application.clone())
+                }),
+            );
+        }
         if let KernelTermNode::IntegerAddress {
             address,
             object_class,

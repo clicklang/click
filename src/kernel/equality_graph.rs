@@ -1998,7 +1998,8 @@ impl EqualityGraph {
                         | N::BoolCast { .. }
                         | N::Fold(_)
                         | N::Match(_)
-                        | N::FloatConvert { .. } => {}
+                        | N::FloatConvert { .. }
+                        | N::ApplicationCount(_) => {}
                         N::IntegerToMachine { operand, .. }
                             if let N::MachineObservation { operand: word, .. } = operand.node()
                                 && word.is_shared_machine_operand() =>
@@ -2007,7 +2008,6 @@ impl EqualityGraph {
                         }
                         N::IntegerToMachine { .. }
                         | N::MachineObservationInput { .. }
-                        | N::ApplicationCount(_)
                         | N::WrittenMachine(_)
                         | N::Call { .. }
                         | N::IntegerAddress { .. } => pending.push(Work::Machine(
@@ -2339,9 +2339,7 @@ impl EqualityGraph {
                 if a.is_wide() || b.is_wide() {
                     self.register_expression_operands(
                         state,
-                        a.metadata_terms()
-                            .chain(b.metadata_terms())
-                            .map(MachineOperandView::Old),
+                        a.metadata_operands().chain(b.metadata_operands()),
                         [],
                         [],
                     );
