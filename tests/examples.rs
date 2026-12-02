@@ -42,10 +42,6 @@ const SOURCE_METADATA: &str = "SOURCE.md";
 /// remove entries as they are fixed (see docs/internals/testing.md).
 const QUARANTINED: &[(&str, &str)] = &[
     (
-        "bounded-pool",
-        "point-named reads: proof needs an explicit step the memory walk supplied",
-    ),
-    (
         "concurrency-fork-join",
         "point-named reads: proof needs an explicit step the memory walk supplied",
     ),
