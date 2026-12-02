@@ -238,7 +238,7 @@ mod tests {
                 } else {
                     point.clone().for_indexed_cell_read()
                 };
-                let native = OldMachineTerm::read_named(at, addr.clone(), LoadKind::UInt64);
+                let native = OldMachineTerm::read_named(at, addr.clone(), LoadKind::Bits64);
                 let stored = StoredMachineTerm::new(MachineIntegerType::UInt64, native.clone());
                 fn hash(value: &impl Hash) -> u64 {
                     let mut state = std::collections::hash_map::DefaultHasher::new();
