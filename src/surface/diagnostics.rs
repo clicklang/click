@@ -5983,7 +5983,8 @@ fn written_diagnostic_index(view: MachineOperandView<'_>) -> OldMachineTerm {
     match view {
         MachineOperandView::Old(word) => word.clone(),
         MachineOperandView::Shared(root) => root.retained_machine_leaf().unwrap_or_else(|| {
-            crate::kernel::KernelTermExport::machine(root).expect("written diagnostic address index")
+            crate::kernel::KernelTermExport::machine(root)
+                .expect("written diagnostic address index")
         }),
     }
 }
