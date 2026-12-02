@@ -483,6 +483,12 @@ pub(crate) enum SurfaceResource {
         end: Option<SurfaceTerm>,
         element_width: u32,
     },
+    /// A contract segment as the front end resolved it, at the element
+    /// width its declared base gives it.
+    Memory {
+        segment: Box<super::ContractSegment>,
+        element_width: u32,
+    },
     /// A declared resource applied to native arguments.
     Declared {
         kind: super::ResourceKind,

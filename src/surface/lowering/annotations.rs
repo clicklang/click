@@ -8858,7 +8858,7 @@ impl AnnotationLowerer<'_> {
         }
     }
 
-    fn spec_segment_environment(
+    pub(super) fn spec_segment_environment(
         &self,
         segment: &ContractSegment,
         environment: &SpecElaborationContext,
@@ -8871,7 +8871,7 @@ impl AnnotationLowerer<'_> {
         }
     }
 
-    fn contract_segment_element_width(
+    pub(super) fn contract_segment_element_width(
         &self,
         segment: &ContractSegment,
         environment: &SpecElaborationContext,
@@ -8948,7 +8948,7 @@ impl AnnotationLowerer<'_> {
         }
     }
 
-    fn lower_contract_segment_base_to_spec(
+    pub(super) fn lower_contract_segment_base_to_spec(
         &self,
         expression: &ProgramExpression,
         environment: &SpecElaborationContext,
