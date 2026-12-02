@@ -335,8 +335,10 @@ range carries its endpoints as native terms, and lowering ranges over the
 item type elaboration chose (`lower_range_binder`, shared with the Syntax
 lowering) instead of choosing it again. Debug
 builds check at every binder lowering binds that elaborating the body with
-the binder declared gives the Surface its lowered body context gives
-(`check_binder_body_elaboration`).
+the binder declared refines the Surface its lowered body context gives
+(`check_binder_body_elaboration`): the declared binder may type what the
+lowered context leaves `Untyped`, such as a read through a pointer binder
+at its declared pointee, and where both type a node they agree.
 
 Function contracts are elaborated before they are lowered. For each
 requires, ensures and exceptional ensures clause, `function_contract_summary`
