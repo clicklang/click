@@ -13647,7 +13647,7 @@ fn shared_rebased_wide_bounds(
 
 /// MemoryRange still owns native endpoints. Convert only a final output;
 /// neither range checks nor coordinate reconstruction call this adapter.
-fn wide_endpoint_output(endpoint: SharedMachineIntegerTerm) -> OldMachineTerm {
+fn range_endpoint_output(endpoint: SharedMachineIntegerTerm) -> OldMachineTerm {
     endpoint
         .operand_view()
         .literal()
@@ -13737,8 +13737,8 @@ pub(in crate::kernel) fn split_memory_range(
             residues.push(
                 MemoryRange::new_wide(
                     available.base().clone(),
-                    wide_endpoint_output(start),
-                    wide_endpoint_output(first),
+                    range_endpoint_output(start),
+                    range_endpoint_output(first),
                     available.element_width(),
                 )
                 .with_carrier_of(available),
@@ -13748,8 +13748,8 @@ pub(in crate::kernel) fn split_memory_range(
             residues.push(
                 MemoryRange::new_wide(
                     available.base().clone(),
-                    wide_endpoint_output(last),
-                    wide_endpoint_output(end),
+                    range_endpoint_output(last),
+                    range_endpoint_output(end),
                     available.element_width(),
                 )
                 .with_carrier_of(available),
@@ -13875,13 +13875,13 @@ pub(in crate::kernel) fn split_memory_range(
         residues.push(available.with_bounds(
             available.base().clone(),
             available.start().clone(),
-            required_start.structural_value().clone(),
+            range_endpoint_output(required_start),
         ));
     }
     if keeps_suffix {
         residues.push(available.with_bounds(
             available.base().clone(),
-            required_end.structural_value().clone(),
+            range_endpoint_output(required_end),
             available.end().clone(),
         ));
     }
@@ -14699,8 +14699,8 @@ fn merge_abutting_memory_ranges(
         let output = |start, end| {
             MemoryRange::new_wide(
                 base.clone(),
-                wide_endpoint_output(start),
-                wide_endpoint_output(end),
+                range_endpoint_output(start),
+                range_endpoint_output(end),
                 left.element_width(),
             )
             .with_carrier_of(left)

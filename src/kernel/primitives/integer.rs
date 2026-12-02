@@ -1982,6 +1982,13 @@ impl SharedIntegerTerm {
                 continue;
             }
             let reading = match root.node() {
+                // Rule W relates values through conversions. A retained
+                // read already names its value at the written format.
+                KernelTermNode::MachineObservation { operand, .. }
+                    if matches!(operand.node(), KernelTermNode::MemoryLoad { .. }) =>
+                {
+                    None
+                }
                 KernelTermNode::MachineObservation { .. } => root
                     .exact_shared_integer_observation()
                     .and_then(|observation| observation.value_reading().cloned())
