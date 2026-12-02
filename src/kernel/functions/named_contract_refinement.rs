@@ -425,9 +425,9 @@ pub(in crate::kernel) fn function_contract_refinement_entry_state(
         .iter()
         .zip(context.contract.value_arguments())
     {
-        state.locals.set_typed_with_all_qualifiers(
-            parameter.name().to_string(),
-            value.clone(),
+        state.locals.set_retained_typed_with_all_qualifiers(
+            parameter.binding_name().clone(),
+            value.value().clone(),
             parameter.program_type(),
             false,
             false,
@@ -454,9 +454,9 @@ pub(super) fn function_contract_refinement_implementation_state(
         .iter()
         .zip(&context.function_value_arguments)
     {
-        state.locals.set_typed_with_all_qualifiers(
-            parameter.name().to_string(),
-            value.clone(),
+        state.locals.set_retained_typed_with_all_qualifiers(
+            parameter.binding_name().clone(),
+            value.value().clone(),
             parameter.program_type(),
             false,
             false,

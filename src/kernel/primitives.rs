@@ -7843,7 +7843,7 @@ pub struct FunctionContract {
     pub(super) interface: FunctionContractInterface,
     /// The values a fact fixed for the interface's value parameters, when
     /// this contract was found through one; empty for the declaration.
-    pub(super) value_arguments: Vec<ProgramValue>,
+    pub(super) value_arguments: Vec<StoredProgramValue>,
 }
 
 impl PartialEq for FunctionContract {
@@ -10379,7 +10379,7 @@ pub(crate) struct CallRequirementSite {
     pub(crate) reference_binding: Option<ReferenceBindingContract>,
     /// Original indirect invocation, distinct from the selected concrete target.
     pub(crate) source_callee: Option<std::sync::Arc<str>>,
-    pub(crate) value_arguments: std::sync::Arc<[(String, ProgramValue)]>,
+    pub(crate) value_arguments: std::sync::Arc<[(String, StoredProgramValue)]>,
     pub(crate) resource_arguments: std::sync::Arc<[(String, ResourceBinder, ResourceBinder)]>,
     pub(crate) interface: std::sync::Arc<str>,
     pub(crate) candidate_ordinal: usize,
@@ -15817,7 +15817,7 @@ pub struct FunctionContractRefinementContext {
     pub(super) source_contract: Option<FunctionContract>,
     /// The values a fact fixed for the implementation side's own value
     /// parameters, when that side is a named contract found through one.
-    pub(super) function_value_arguments: Vec<ProgramValue>,
+    pub(super) function_value_arguments: Vec<StoredProgramValue>,
     pub(super) argument_values: Vec<ProgramValue>,
     pub(super) result_variable: Variable,
     /// The mark the budget that invented `argument_values` reached,

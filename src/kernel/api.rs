@@ -7826,7 +7826,7 @@ pub(crate) fn program_function_contract_refinement_context_reporting(
     environment: &ExecutionEnvironment,
     contract_name: &str,
     target_name: &str,
-    values: &[ProgramValue],
+    values: &[impl crate::kernel::functions::ContractArgumentValue],
 ) -> Result<FunctionContractRefinementContext, ConcreteRefinementRefusal> {
     use ConcreteRefinementRefusal::*;
     let contract = environment
@@ -8006,6 +8006,24 @@ pub fn contract_refinement_context(
     source_values: &[ProgramValue],
     pointer: &ProgramValue,
 ) -> Option<FunctionContractRefinementContext> {
+    contract_refinement_context_with_values(
+        environment,
+        target_contract_name,
+        target_values,
+        source_contract_name,
+        source_values,
+        pointer,
+    )
+}
+
+pub(crate) fn contract_refinement_context_with_values(
+    environment: &ExecutionEnvironment,
+    target_contract_name: &str,
+    target_values: &[impl crate::kernel::functions::ContractArgumentValue],
+    source_contract_name: &str,
+    source_values: &[impl crate::kernel::functions::ContractArgumentValue],
+    pointer: &ProgramValue,
+) -> Option<FunctionContractRefinementContext> {
     let target = environment
         .get_function_contract(target_contract_name)?
         .instantiated(target_values)?;
@@ -8095,9 +8113,10 @@ pub(crate) fn prove_program_function_contract_refinement(
         || pointer != &context.pointer
         || pointer.program_type() != context.contract.function_pointer_type()
         || values.len() != context.contract.value_arguments().len()
-        || !values.iter().zip(context.contract.value_arguments()).all(
-            |(term, value)| matches!(term, Term::ProgramValue(term) if term.old_form() == value),
-        )
+        || !values
+            .iter()
+            .zip(context.contract.value_arguments())
+            .all(|(term, value)| matches!(term, Term::ProgramValue(term) if term == value))
     {
         return None;
     }
@@ -8156,7 +8175,7 @@ mod contract_interface_identity;
 /// parameter in order. No target-contract assumption authorizes this call.
 pub(crate) fn prove_executed_contract_refinement(
     environment: &ExecutionEnvironment,
-    sources: &[(&str, Vec<ProgramValue>)],
+    sources: &[(&str, Vec<StoredProgramValue>)],
     target_name: &str,
     conclusion: Proposition,
     rule: &VerifiedFunctionRule,
@@ -8278,7 +8297,7 @@ pub(crate) fn prove_executed_contract_refinement(
 fn executed_conclusion_values(
     conclusion: &Proposition,
     target: &FunctionContract,
-) -> Option<Vec<ProgramValue>> {
+) -> Option<Vec<StoredProgramValue>> {
     let Proposition::Predicate { arguments, .. } = conclusion else {
         return None;
     };
@@ -8286,7 +8305,7 @@ fn executed_conclusion_values(
         .get(2..)?
         .iter()
         .map(|argument| match argument {
-            Term::ProgramValue(value) => Some(value.old_form().clone()),
+            Term::ProgramValue(value) => Some(value.clone()),
             _ => None,
         })
         .collect::<Option<Vec<_>>>()?;
@@ -8298,7 +8317,10 @@ fn executed_conclusion_values(
 /// conclusion's value by a trailing requirement `parameter == value`: the
 /// wrapper is verified for every value that equals it, which is the target
 /// contract at those values. Pops and checks the pins.
-fn pop_executed_value_pins(function: &mut ProgramFunction, values: &[ProgramValue]) -> Option<()> {
+fn pop_executed_value_pins(
+    function: &mut ProgramFunction,
+    values: &[StoredProgramValue],
+) -> Option<()> {
     let call_count = function.parameters().len().checked_sub(values.len())?;
     let parameters = function.parameters()[call_count..].to_vec();
     for (parameter, value) in parameters.iter().zip(values).rev() {
