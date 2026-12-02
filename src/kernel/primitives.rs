@@ -1067,6 +1067,24 @@ impl LoadKind {
         })
     }
 
+    /// The integer format written by a read without an enclosing program carrier.
+    /// A raw eight-byte word uses its signed reading. A slice count is unsigned.
+    pub(in crate::kernel) fn written_integer_format(self) -> Option<MachineIntegerType> {
+        match self {
+            Self::Int8 => Some(MachineIntegerType::Int8),
+            Self::UInt8 => Some(MachineIntegerType::UInt8),
+            Self::Int16 => Some(MachineIntegerType::Int16),
+            Self::UInt16 => Some(MachineIntegerType::UInt16),
+            Self::Int32 => Some(MachineIntegerType::Int32),
+            Self::UInt32 => Some(MachineIntegerType::UInt32),
+            Self::Bits64 => Some(MachineIntegerType::Int64),
+            Self::SliceCount => Some(MachineIntegerType::UInt64),
+            Self::Int128 => Some(MachineIntegerType::Int128),
+            Self::UInt128 => Some(MachineIntegerType::UInt128),
+            Self::Float32 | Self::Float64 | Self::Algebraic(_) => None,
+        }
+    }
+
     /// The kind of read that returns exactly `value`, a cell's stored value:
     /// a read of any other kind at the cell's address does not.
     pub fn of_value(value: &ProgramValue) -> Option<Self> {

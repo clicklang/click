@@ -1724,9 +1724,14 @@ impl KernelTerm {
                     format,
                     operation_format,
                     op,
-                    children.map(|child| {
-                        Self::retained_machine_operand_in(import, operation_format, child)
-                    }),
+                    [
+                        Self::retained_machine_operand_in(import, operation_format, children[0]),
+                        Self::retained_machine_operand_in(
+                            import,
+                            children[1].binary_right_format(op, operation_format),
+                            children[1],
+                        ),
+                    ],
                 )
             }
             MachineOperandView::Old(_) if operand.unary().is_some() => {

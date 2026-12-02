@@ -11,10 +11,17 @@ fn operand(format: MachineIntegerType, value: &SpecValue) -> Option<KernelTerm> 
     if source != MachineIntegerType::Int32 {
         return None;
     }
-    let literal = view.literal()?;
-    let integer = source.constant_from_term(&literal)?.to_integer();
-    let word = crate::kernel::machine_integer::range::constant_word(format, &integer)?;
-    Some(KernelTerm::retained_native_machine_operand(format, &word))
+    let (MachineIntegerType::Int32, bits) = view.written_literal_bits()? else {
+        return None;
+    };
+    let literal = crate::kernel::MachineIntegerConstant::from_term_bits(
+        source.format(),
+        u128::from(crate::kernel::constant_u32(bits)),
+    );
+    Some(KernelTerm::machine_word(
+        format,
+        literal.checked_convert(format.format())?.bits(),
+    ))
 }
 
 pub(super) fn apply(
@@ -40,9 +47,9 @@ pub(super) fn apply(
     let right = operand(format, right)?;
     let value = if let (KernelTermNode::MachineLiteral(a), KernelTermNode::MachineLiteral(b)) =
         (left.node(), right.node())
+        && let Some(bits) = a.logical_result(format, op, b)
     {
-        let word = OldMachineTerm::machine_binary(format, op, a.old_term(), b.old_term());
-        KernelTerm::retained_native_machine_operand(format, &word)
+        KernelTerm::machine_word(format, bits)
     } else {
         KernelTerm::machine_binary_shared(format, op, [left, right])
     };
@@ -53,19 +60,73 @@ pub(super) fn apply(
     })
 }
 
-pub(super) fn not(format: MachineIntegerType, value: &SpecValue) -> Option<KernelTerm> {
+/// An annotated program shift uses the target's narrow modular operation and
+/// a separate 32-bit count. The count keeps the producer used to evaluate it.
+pub(super) fn execution_shift_left(
+    format: MachineIntegerType,
+    left: &SpecValue,
+    count: &SpecValue,
+) -> Option<KernelTerm> {
+    if !crate::kernel::eval::is_narrow_format(format) {
+        return None;
+    }
+    let left = operand(format, left)?;
+    let written = match count {
+        SpecValue::Native(value) => Some(value),
+        SpecValue::Shared(root) => match root.written_argument() {
+            Some(PureFunctionArgument::Value(value)) => Some(value),
+            _ => None,
+        },
+    };
+    let (count_format, count) = match written.map(ProgramValue::numeric_value) {
+        Some(ProgramValue::Int32(count)) => (MachineIntegerType::Int32, count.into()),
+        Some(ProgramValue::UInt32(count)) => (MachineIntegerType::UInt32, count.into()),
+        Some(_) => return None,
+        None => count.machine()?,
+    };
+    if !matches!(
+        count_format,
+        MachineIntegerType::Int32 | MachineIntegerType::UInt32
+    ) {
+        return None;
+    }
+    let op = MachineBinaryOp::ShiftLeft;
+    if let Some((written_format, bits)) = MachineOperandView::Shared(&left).written_literal_bits()
+        && written_format == format
+    {
+        let count_bits = count
+            .written_literal_bits()
+            .and_then(|(ty, n)| (ty == format).then_some(n))
+            .or_else(|| {
+                count
+                    .written_word32()
+                    .or_else(|| count.word32_constant())
+                    .map(u128::from)
+            });
+        if let Some(result) = count_bits.and_then(|n| op.evaluate_narrow(format, bits, n)) {
+            return Some(KernelTerm::machine_word(format, result));
+        }
+    }
+    Some(KernelTerm::machine_binary_shared(
+        format,
+        op,
+        [
+            left,
+            KernelTerm::retained_machine_operand(count_format, count),
+        ],
+    ))
+}
+
+pub(in crate::kernel) fn not(format: MachineIntegerType, value: &SpecValue) -> Option<KernelTerm> {
     if !crate::kernel::eval::is_narrow_format(format) {
         return None;
     }
     let operand = operand(format, value)?;
     Some(
-        if let KernelTermNode::MachineLiteral(literal) = operand.node() {
-            let word = OldMachineTerm::machine_unary(
-                format,
-                crate::kernel::MachineUnaryOp::BitwiseNot,
-                literal.old_term(),
-            );
-            KernelTerm::retained_native_machine_operand(format, &word)
+        if let KernelTermNode::MachineLiteral(literal) = operand.node()
+            && let Some(value) = literal.constant_at(format)
+        {
+            KernelTerm::machine_word(format, !value.bits())
         } else {
             KernelTerm::machine_unary_shared(
                 format,

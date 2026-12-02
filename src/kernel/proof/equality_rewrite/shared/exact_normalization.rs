@@ -20,8 +20,8 @@ pub(in crate::kernel) fn normalize_node(
             ..
         } if matches!(ty, T::Int32 | T::UInt32) => {
             let operand = children.first()?;
-            if let Some(native) = leaf(operand) {
-                retained(*ty, &OldMachineTerm::machine_unary(*ty, *operator, native))
+            if let Some(bits) = word(operand) {
+                constant(*ty, u64::from(!bits))
             } else if let KernelTermNode::MachineUnary {
                 format: inner,
                 operator: inner_op,
@@ -41,13 +41,13 @@ pub(in crate::kernel) fn normalize_node(
 }
 
 fn binary32(ty: T, op: O, left: KernelTerm, right: KernelTerm) -> KernelTerm {
-    if let (Some(a), Some(b)) = (leaf(&left), leaf(&right)) {
-        return retained(ty, &OldMachineTerm::machine_binary(ty, op, a, b));
+    if let (Some(a), Some(b)) = (left.machine_literal(), right.machine_literal()) {
+        return KernelTerm::checked_word32_literal_binary(ty, op, (&left, &a), (&right, &b));
     }
     if matches!(op, O::Add | O::Subtract) {
         return sum32(ty, op, left, right);
     }
-    let (left, right) = (restyle(ty, left), restyle(ty, right));
+    let (left, right) = (restyle(ty, left), restyle_binary_right(ty, op, right));
     let (a, b) = (word(&left), word(&right));
     match op {
         O::Divide if b == Some(1) => return left,
@@ -72,117 +72,11 @@ fn binary32(ty: T, op: O, left: KernelTerm, right: KernelTerm) -> KernelTerm {
     binary(ty, op, left, right)
 }
 
-// Match OldMachineTerm's derived ordering without exporting shared children. The
-// header contains only the variant's scalar fields; equal headers are followed
-// by a lexicographic comparison of children. Opaque leaves retain native order.
 fn syntax_cmp(left: &KernelTerm, right: &KernelTerm) -> std::cmp::Ordering {
-    fn header(node: &KernelTerm) -> OldMachineTerm {
-        let zero = || Box::new(OldMachineTerm::constant(0));
-        match node.node() {
-            KernelTermNode::MachineIf { arguments } => OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::from_root(arguments[0].clone())
-                    .expect("conditional guard"),
-                then_term: zero(),
-                else_term: zero(),
-            },
-            KernelTermNode::MachineBinary {
-                format, operator, ..
-            } => OldMachineTerm::Binary {
-                format: *format,
-                op: *operator,
-                left: zero(),
-                right: zero(),
-            },
-            KernelTermNode::MachineUnary {
-                format, operator, ..
-            } => OldMachineTerm::Unary {
-                format: *format,
-                op: *operator,
-                operand: zero(),
-            },
-            KernelTermNode::MachineCast {
-                encoding,
-                source,
-                destination,
-                ..
-            } => OldMachineTerm::Cast {
-                spelling: *encoding,
-                from: *source,
-                to: *destination,
-                value: zero(),
-            },
-            KernelTermNode::FloatConvert { .. } => {
-                // This selected native-order boundary preserves pure-call ordering.
-                KernelTermExport::machine(node).expect("float conversion order")
-            }
-            _ => leaf(node).expect("retained machine leaf"),
-        }
-    }
-    enum Task<'a> {
-        Nodes(&'a KernelTerm, &'a KernelTerm),
-        Order(std::cmp::Ordering),
-    }
-    let mut pending = vec![Task::Nodes(left, right)];
-    let mut seen = std::collections::HashSet::new();
-    while let Some(task) = pending.pop() {
-        let (a, b) = match task {
-            Task::Order(order) if !order.is_eq() => return order,
-            Task::Order(_) => continue,
-            Task::Nodes(a, b) => (a, b),
-        };
-        crate::instrumentation::record_deterministic_work(1);
-        if a == b || !seen.insert((a.id(), b.id())) {
-            continue;
-        }
-        if matches!(a.node(), KernelTermNode::MachineWordCall { .. })
-            || matches!(b.node(), KernelTermNode::MachineWordCall { .. })
-        {
-            let order = crate::kernel::machine_operand_syntax_cmp(
-                crate::kernel::MachineOperandView::Shared(a),
-                crate::kernel::MachineOperandView::Shared(b),
-            );
-            if !order.is_eq() {
-                return order;
-            }
-            continue;
-        }
-        // Cast's native declaration compares its child before its formats.
-        if let (
-            KernelTermNode::MachineCast {
-                encoding: ae,
-                source: af,
-                destination: at,
-                operand: av,
-            },
-            KernelTermNode::MachineCast {
-                encoding: be,
-                source: bf,
-                destination: bt,
-                operand: bv,
-            },
-        ) = (a.node(), b.node())
-        {
-            let order = ae.cmp(be);
-            if !order.is_eq() {
-                return order;
-            }
-            pending.push(Task::Order(af.cmp(bf).then(at.cmp(bt))));
-            pending.push(Task::Nodes(av, bv));
-            continue;
-        }
-        let order = header(a).cmp(&header(b));
-        if !order.is_eq() {
-            return order;
-        }
-        pending.extend(
-            children(a)
-                .into_iter()
-                .zip(children(b))
-                .rev()
-                .map(|(a, b)| Task::Nodes(a, b)),
-        );
-    }
-    std::cmp::Ordering::Equal
+    crate::kernel::machine_operand_syntax_cmp(
+        MachineOperandView::Shared(left),
+        MachineOperandView::Shared(right),
+    )
 }
 
 fn xor(ty: T, left: KernelTerm, right: KernelTerm) -> KernelTerm {

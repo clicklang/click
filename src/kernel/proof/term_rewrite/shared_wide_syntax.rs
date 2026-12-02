@@ -1,5 +1,7 @@
 //! Fact-free checking readings of wide arithmetic. Stored syntax is unchanged.
-use super::shared_comparison::{binary, imported, literal};
+use super::shared_comparison::binary;
+#[cfg(test)]
+use super::shared_comparison::imported;
 use super::*;
 
 thread_local! {
@@ -60,12 +62,13 @@ impl TermRewrite<'_> {
                     operand,
                 } if format.format().bits() == 64 => {
                     let operand = get(operand).unwrap();
-                    match literal(&operand) {
-                        Some(value) => imported(
-                            *format,
-                            OldMachineTerm::machine_unary(*format, *operator, value),
-                        ),
-                        None => KernelTerm::machine_unary_shared(*format, *operator, operand),
+                    if let Some(bits) = operand
+                        .machine_literal()
+                        .and_then(|v| v.complement_at(*format))
+                    {
+                        KernelTerm::machine_word(*format, bits)
+                    } else {
+                        KernelTerm::machine_unary_shared(*format, *operator, operand)
                     }
                 }
                 _ => term.clone(),
@@ -87,10 +90,7 @@ fn wide(term: &KernelTerm) -> Option<u64> {
     MachineOperandView::Shared(term).uint64_constant()
 }
 fn word(value: u64) -> KernelTerm {
-    imported(
-        MachineIntegerType::UInt64,
-        OldMachineTerm::uint64_constant(value),
-    )
+    KernelTerm::machine_word(MachineIntegerType::UInt64, u128::from(value))
 }
 fn binary_read(
     format: MachineIntegerType,
@@ -120,27 +120,24 @@ fn binary_uncached(
     use MachineBinaryOp as O;
     use MachineIntegerType as T;
     let raw = |left, right| KernelTerm::machine_binary_shared(format, op, [left, right]);
-    if let (Some(a), Some(b)) = (literal(&left), literal(&right)) {
-        return imported(format, OldMachineTerm::machine_binary(format, op, a, b));
+    if let (Some(a), Some(b)) = (
+        MachineOperandView::Shared(&left).written_literal(),
+        MachineOperandView::Shared(&right).written_literal(),
+    ) {
+        return KernelTerm::checked_wide_literal_binary(format, op, (&left, &a), (&right, &b));
     }
     // Preserve the native constructor's atomic-only unsigned subtraction rule.
     if op == O::Subtract
         && left == right
         && (format == T::Int64 || MachineOperandView::Shared(&left).variable().is_some())
     {
-        return imported(
-            format,
-            if format == T::Int64 {
-                OldMachineTerm::int64_constant(0)
-            } else {
-                OldMachineTerm::uint64_constant(0)
-            },
-        );
+        return KernelTerm::machine_word(format, 0);
     }
     if op == O::Multiply {
         let number = |term: &KernelTerm| {
-            literal(term)
-                .and_then(|v| format.constant_from_term(&v))
+            MachineOperandView::Shared(term)
+                .written_literal()
+                .and_then(|v| v.constant_at(format))
                 .and_then(|v| v.to_i128())
         };
         if number(&left) == Some(1) {
@@ -150,14 +147,7 @@ fn binary_uncached(
             return left;
         }
         if number(&left) == Some(0) || number(&right) == Some(0) {
-            return imported(
-                format,
-                if format == T::Int64 {
-                    OldMachineTerm::int64_constant(0)
-                } else {
-                    OldMachineTerm::uint64_constant(0)
-                },
-            );
+            return KernelTerm::machine_word(format, 0);
         }
     }
     if format != T::UInt64 {
@@ -291,6 +281,72 @@ mod tests {
                         );
                         // A checking reading never replaces the written term.
                         assert_eq!(root, imported(format, native));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wide_checking_keeps_the_spelling_of_mixed_literals_and_shift_counts() {
+        use MachineBinaryOp as Op;
+        use MachineIntegerType as Ty;
+        let _session = VerificationSession::enter();
+        let cases = [
+            (Ty::UInt64, i64::MAX as u128, Ty::Int32, 1),
+            (
+                Ty::Int64,
+                i64::MIN as u64 as u128,
+                Ty::UInt64,
+                u64::MAX as u128,
+            ),
+            (Ty::UInt64, 7, Ty::UInt32, 64),
+            (Ty::Int8, 5, Ty::UInt64, 1),
+            (Ty::UInt64, 0, Ty::UInt128, 1 << 90),
+            (Ty::Int16, 9, Ty::Int16, 9),
+        ];
+        for format in [Ty::Int64, Ty::UInt64] {
+            for (left_format, left_bits, right_format, right_bits) in cases {
+                let left = KernelTerm::machine_word(left_format, left_bits);
+                let right = KernelTerm::machine_word(right_format, right_bits);
+                let a = left.machine_literal().unwrap().old_term();
+                let b = right.machine_literal().unwrap().old_term();
+                for op in [
+                    Op::Add,
+                    Op::Subtract,
+                    Op::Multiply,
+                    Op::Divide,
+                    Op::Remainder,
+                    Op::ShiftLeft,
+                    Op::ShiftRight,
+                    Op::BitwiseAnd,
+                    Op::BitwiseOr,
+                    Op::BitwiseXor,
+                ] {
+                    let root = KernelTerm::machine_binary_shared(
+                        format,
+                        op,
+                        [
+                            left.with_machine_observation_type(format),
+                            right.with_machine_observation_type(if op.is_shift() {
+                                right_format
+                            } else {
+                                format
+                            }),
+                        ],
+                    );
+                    let exports = KernelTermExport::machine_export_count();
+                    let result = TermRewrite::checking_wide_syntax(&root);
+                    assert_eq!(KernelTermExport::machine_export_count(), exports);
+                    assert_eq!(
+                        KernelTermExport::machine(&result).unwrap(),
+                        OldMachineTerm::machine_binary(format, op, a.clone(), b.clone()),
+                        "{format:?} {op:?}: {a:?}, {b:?}"
+                    );
+                    if op.is_shift()
+                        && let KernelTermNode::MachineBinary { arguments, .. } = result.node()
+                    {
+                        assert_eq!(arguments[1].ty(), right.ty());
                     }
                 }
             }

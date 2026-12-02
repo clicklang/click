@@ -6,6 +6,7 @@ use super::*;
 mod bitwise;
 mod casts;
 mod narrow;
+pub(in crate::kernel) use narrow::not as execution_narrow_not;
 mod shifts;
 mod wide;
 use casts::cast;
@@ -44,6 +45,9 @@ pub(in crate::kernel) fn execution_narrow_binary(
     left: &SpecValue,
     right: &SpecValue,
 ) -> Option<KernelTerm> {
+    if op == MachineBinaryOp::ShiftLeft {
+        return narrow::execution_shift_left(format, left, right);
+    }
     narrow::apply(format, op, left, right).map(|result| result.value)
 }
 
@@ -168,7 +172,7 @@ pub(super) fn result_facts(
     facts
 }
 
-pub(super) fn bitwise_not(
+pub(in crate::kernel) fn bitwise_not(
     value: &SpecValue,
     narrow: Option<MachineIntegerType>,
 ) -> Option<KernelTerm> {
@@ -304,16 +308,14 @@ pub(super) fn apply(
     let left_view = MachineOperandView::Shared(&left);
     let right_view = MachineOperandView::Shared(&right);
     let mut domain = Vec::new();
-    let shift = matches!(op, MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight);
+    let shift = op.is_shift();
     if shift {
-        let constant = |n: u64| {
-            crate::kernel::machine_integer::range::constant_word(format, &n.into()).unwrap()
-        };
-        let compare = |value, relation, n| {
+        let compare = |value, relation, n: u64| {
+            let bound = KernelTerm::machine_word(format, n.into());
             crate::kernel::machine_integer::comparison::condition_for_operand_views(
                 format,
                 relation,
-                [value, MachineOperandView::Old(&constant(n))],
+                [value, MachineOperandView::Shared(&bound)],
             )
         };
         let mut require_false = |condition: StoredConditionTerm| {
@@ -382,29 +384,75 @@ fn logical_binary(
     left: KernelTerm,
     right: KernelTerm,
 ) -> KernelTerm {
-    // Literal-only folding is the native producer's policy. For a symbolic
-    // 32-bit operation, normalize literal spellings at the immediate roots.
+    let count_format = MachineOperandView::Shared(&right).binary_right_format(op, format);
+    let right_format = if op.is_shift() && count_format.format().bits() == format.format().bits() {
+        // The checked word operator normalizes 32-bit literals and supplies
+        // the carrier for untyped words. A cast or compound count keeps the
+        // format of its own written operation.
+        match right.node() {
+            KernelTermNode::MachineBinary { format, .. }
+            | KernelTermNode::MachineUnary { format, .. } => *format,
+            KernelTermNode::MachineCast { destination, .. }
+            | KernelTermNode::BoolCast { destination, .. }
+            | KernelTermNode::IntegerToMachine { destination, .. } => *destination,
+            KernelTermNode::MemoryLoad { kind, .. } => {
+                kind.written_integer_format().unwrap_or(count_format)
+            }
+            KernelTermNode::MachineLiteral(literal) if format.format().bits() != 32 => {
+                literal.written_bits().0
+            }
+            _ => format,
+        }
+    } else {
+        count_format
+    };
     if let (KernelTermNode::MachineLiteral(a), KernelTermNode::MachineLiteral(b)) =
         (left.node(), right.node())
     {
-        let value = OldMachineTerm::logical_machine_binary(format, op, a.old_term(), b.old_term());
-        KernelTermImport::default().argument(&PureFunctionArgument::Value(wrap(format, value)))
-    } else {
-        let operand = |root: KernelTerm| {
-            if format.format().bits() == 32
-                && let KernelTermNode::MachineLiteral(literal) = root.node()
-            {
-                let word = OldMachineTerm::operand32(format, literal.old_term());
-                return KernelTerm::retained_native_machine_operand(format, &word);
+        let word_count = op.is_shift() && matches!(b.written_bits().0.format().bits(), 32 | 64);
+        if a.constant_at(format).is_some() && (b.constant_at(format).is_some() || word_count) {
+            if let Some(bits) = a.logical_result(format, op, b) {
+                return KernelTerm::machine_word(format, bits);
             }
-            // Native import gives both children the operator's reading.
-            // Count guards retain their independent type before this point.
-            root.with_machine_observation_type(format)
-        };
-        KernelTerm::machine_binary_shared(format, op, [operand(left), operand(right)])
+        } else if [a, b]
+            .iter()
+            .all(|literal| matches!(literal.written_bits().0.format().bits(), 32 | 64))
+        {
+            if format.format().bits() == 64 {
+                return KernelTerm::checked_wide_literal_binary(
+                    format,
+                    op,
+                    (&left, a),
+                    (&right, b),
+                );
+            }
+            if format.format().bits() == 32 {
+                return KernelTerm::checked_word32_literal_binary(
+                    format,
+                    op,
+                    (&left, a),
+                    (&right, b),
+                );
+            }
+        }
     }
+    let operand = |carrier: MachineIntegerType, root: KernelTerm| {
+        if carrier.format().bits() == 32
+            && let KernelTermNode::MachineLiteral(literal) = root.node()
+            && let Some(bits) = literal.word32()
+        {
+            return KernelTerm::machine_word(carrier, bits.into());
+        }
+        root.with_machine_observation_type(carrier)
+    };
+    KernelTerm::machine_binary_shared(
+        format,
+        op,
+        [operand(format, left), operand(right_format, right)],
+    )
 }
 
+#[cfg(test)]
 fn wrap(format: MachineIntegerType, value: OldMachineTerm) -> ProgramValue {
     match format {
         MachineIntegerType::Int32 => ProgramValue::Int32(value),

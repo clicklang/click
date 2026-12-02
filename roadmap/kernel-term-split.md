@@ -274,7 +274,10 @@ deleting `OldMachineTerm::Variable` left nine production errors in
   typed machine result can use `StoredMachineTerm::from_root(root)` and
   `into_value()` as described above.
 
-After deletion, a native word field that names a declaration uses
+[PR 5112](https://github.com/clicklang/click/pull/5112) deleted the last
+old machine leaf after the fold and match callers migrated in PRs 5102
+and 5104. Step 11 is verified on master at `5b045df912`.
+A native word field that names a declaration uses
 `OldMachineTerm::var(id)`. The word holds a typed variable root. Its
 equality, ordering and hash use the declaration ID. A field that knows its
 carrier wraps the word with `machine::wrap_exact(format, word)`, including
@@ -283,6 +286,15 @@ for `Int128` and `UInt128`. Read the declaration with
 registered the same ID. Execution callers that select a read keep the
 selected read root. Typed callers can pass their original root through
 `StoredMachineTerm::from_root`.
+
+Step 12 arithmetic keeps the result carrier, written operand formats and
+shift count separate. A checking operation over two literal roots uses
+`KernelTerm::checked_word32_literal_binary` or
+`KernelTerm::checked_wide_literal_binary` for its width. On a refused
+operation these retain the operand spelling required for replay. Exact
+memory-index normalization and framed transport use the typed operands of
+`MachineBinary` and `MachineUnary`. Narrow complements retain their
+operand through both program execution and specification lowering.
 
 The step 4a deletion probe at `cb12c0a370` removed only the enum arm and ran
 `cargo check --all-targets --features fast-gate`. The compiler reported the

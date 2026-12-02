@@ -11,7 +11,8 @@ mod quantifier_polarity;
 pub(in crate::kernel) mod required_constructions;
 mod shared_machine;
 pub(in crate::kernel) use shared_machine::{
-    bitwise_tag_equation, execution_machine_cast, execution_narrow_binary, execution_rust_shift,
+    bitwise_not, bitwise_tag_equation, execution_machine_cast, execution_narrow_binary,
+    execution_narrow_not, execution_rust_shift,
 };
 mod operation_defined;
 pub(in crate::kernel) mod walk;

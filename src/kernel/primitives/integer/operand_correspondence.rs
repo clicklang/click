@@ -330,6 +330,32 @@ pub(crate) fn machine_operand_syntax_cmp(
 ) -> std::cmp::Ordering {
     use MachineOperandView as V;
     use std::cmp::Ordering;
+    // The first four native discriminants. Their fields are compared in
+    // declaration order. All other families follow both arithmetic operators.
+    #[derive(Eq, PartialEq, Ord, PartialOrd)]
+    enum Prefix {
+        Literal(MachineIntegerType, u128),
+        Variable(Variable),
+        Binary(MachineBinaryOp, MachineIntegerType),
+        Unary(MachineIntegerType, MachineUnaryOp),
+        Other,
+    }
+    fn prefix(view: V<'_>) -> Prefix {
+        match view.written_leaf() {
+            Some(WrittenMachineLeaf::Literal(format, bits)) => Prefix::Literal(format, bits),
+            Some(WrittenMachineLeaf::Variable(variable)) => Prefix::Variable(variable),
+            Some(WrittenMachineLeaf::ThreadHandle(_)) => Prefix::Other,
+            None => {
+                if let Some((format, op, _)) = view.binary() {
+                    Prefix::Binary(op, format)
+                } else if let Some((format, op, _)) = view.unary() {
+                    Prefix::Unary(format, op)
+                } else {
+                    Prefix::Other
+                }
+            }
+        }
+    }
     fn header(view: V<'_>) -> OldMachineTerm {
         let zero = || Box::new(OldMachineTerm::constant(0));
         if let Some((name, _)) = view.word_call() {
@@ -356,19 +382,6 @@ pub(crate) fn machine_operand_syntax_cmp(
                 accumulator: Variable(0),
                 item: Variable(0),
                 body: zero(),
-            }
-        } else if let Some((format, op, _)) = view.binary() {
-            OldMachineTerm::Binary {
-                format,
-                op,
-                left: zero(),
-                right: zero(),
-            }
-        } else if let Some((format, op, _)) = view.unary() {
-            OldMachineTerm::Unary {
-                format,
-                op,
-                operand: zero(),
             }
         } else if let Some((spelling, from, to, _)) = view.cast() {
             OldMachineTerm::Cast {
@@ -398,6 +411,38 @@ pub(crate) fn machine_operand_syntax_cmp(
             Task::Pair(a, b) => (a, b),
         };
         crate::instrumentation::record_deterministic_work(1);
+        if let (V::Old(a), V::Old(b)) = (a, b) {
+            let order = a.cmp(b);
+            if !order.is_eq() {
+                return order;
+            }
+            continue;
+        }
+        if let (V::Shared(a), V::Shared(b)) = (a, b)
+            && (a == b || !seen.insert((a.id(), b.id())))
+        {
+            continue;
+        }
+        let (left_prefix, right_prefix) = (prefix(a), prefix(b));
+        let order = left_prefix.cmp(&right_prefix);
+        if !order.is_eq() {
+            return order;
+        }
+        match left_prefix {
+            Prefix::Binary(..) => {
+                let (_, _, [al, ar]) = a.binary().unwrap();
+                let (_, _, [bl, br]) = b.binary().unwrap();
+                pending.push(Task::Pair(ar, br));
+                pending.push(Task::Pair(al, bl));
+                continue;
+            }
+            Prefix::Unary(..) => {
+                pending.push(Task::Pair(a.unary().unwrap().2, b.unary().unwrap().2));
+                continue;
+            }
+            Prefix::Literal(..) | Prefix::Variable(_) => continue,
+            Prefix::Other => {}
+        }
         if matches!(a, V::Shared(root) if matches!(root.node(), KernelTermNode::FloatConvert { .. }))
             || matches!(b, V::Shared(root) if matches!(root.node(), KernelTermNode::FloatConvert { .. }))
         {
@@ -412,18 +457,6 @@ pub(crate) fn machine_operand_syntax_cmp(
             if !order.is_eq() {
                 return order;
             }
-            continue;
-        }
-        if let (V::Old(a), V::Old(b)) = (a, b) {
-            let order = a.cmp(b);
-            if !order.is_eq() {
-                return order;
-            }
-            continue;
-        }
-        if let (V::Shared(a), V::Shared(b)) = (a, b)
-            && (a == b || !seen.insert((a.id(), b.id())))
-        {
             continue;
         }
         if let (Some((ag, [at, ae])), Some((bg, [bt, be]))) =
@@ -486,12 +519,6 @@ pub(crate) fn machine_operand_syntax_cmp(
         let order = header(a).cmp(&header(b));
         if !order.is_eq() {
             return order;
-        }
-        if let (Some((_, _, [al, ar])), Some((_, _, [bl, br]))) = (a.binary(), b.binary()) {
-            pending.push(Task::Pair(ar, br));
-            pending.push(Task::Pair(al, bl));
-        } else if let (Some((_, _, av)), Some((_, _, bv))) = (a.unary(), b.unary()) {
-            pending.push(Task::Pair(av, bv));
         }
     }
     Ordering::Equal

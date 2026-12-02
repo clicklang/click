@@ -161,7 +161,7 @@ fn check_shift_parity(rust: bool) {
                             {
                                 assert_eq!(
                                     result.value, imported,
-                                    "native shared identity {a:?}/{b:?} {op:?}"
+                                    "native shared identity {a:?}/{b:?} {op:?} for {expected_word:?}"
                                 );
                             }
                             assert_eq!(
@@ -287,4 +287,144 @@ fn rust_shift_evaluator_retains_narrow_result_and_count_refusals() {
 
 mod scaling_tests {
     include!("../../../scaling_tests/kernel/spec/shared_machine_shifts.rs");
+}
+
+#[test]
+fn literal_operations_keep_signed_refusals_and_independent_count_widths() {
+    use MachineBinaryOp::*;
+    use MachineIntegerType::*;
+    let _session = VerificationSession::enter();
+    for format in [Int32, UInt32, Int64, UInt64] {
+        let width = format.format().bits();
+        let high = 1u128 << (width - 1);
+        for op in [
+            Add, Subtract, Multiply, Divide, Remainder, ShiftLeft, ShiftRight,
+        ] {
+            for (a, b) in [
+                (high, 1),
+                (high - 1, 2),
+                (high, format.format().mask()),
+                (7, 0),
+                (3, width.into()),
+            ] {
+                let left = KernelTerm::machine_word(format, a);
+                let test = |count_format| {
+                    let right = KernelTerm::machine_word(count_format, b);
+                    let expected = OldMachineTerm::logical_machine_binary(
+                        format,
+                        op,
+                        left.machine_literal().unwrap().old_term(),
+                        right.machine_literal().unwrap().old_term(),
+                    );
+                    let exports = KernelTermExport::machine_export_count();
+                    let result = logical_binary(format, op, left.clone(), right);
+                    assert_eq!(KernelTermExport::machine_export_count(), exports);
+                    assert_eq!(
+                        KernelTermExport::machine(&result).unwrap(),
+                        expected,
+                        "{format:?} {a} {op:?} {b} at {count_format:?}"
+                    );
+                    if count_format.format().bits() != width
+                        && let KernelTermNode::MachineBinary { arguments, .. } = result.node()
+                    {
+                        assert_eq!(
+                            arguments[1].ty(),
+                            &KernelType::Program(count_format.program_type())
+                        );
+                    }
+                };
+                test(format);
+                if matches!(op, ShiftLeft | ShiftRight) {
+                    test(if width == 64 { UInt32 } else { UInt64 });
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn shifts_keep_the_literal_count_root_when_its_width_has_no_word_evaluation() {
+    use MachineIntegerType::*;
+    let _session = VerificationSession::enter();
+    for format in [Int32, UInt32, Int64, UInt64] {
+        let left = KernelTerm::machine_word(format, 7);
+        for count_format in [Int8, UInt16, UInt128] {
+            for bits in [1, count_format.format().mask()] {
+                let count = KernelTerm::machine_word(count_format, bits);
+                for operator in [MachineBinaryOp::ShiftLeft, MachineBinaryOp::ShiftRight] {
+                    let exports = KernelTermExport::machine_export_count();
+                    let result = logical_binary(format, operator, left.clone(), count.clone());
+                    let KernelTermNode::MachineBinary { arguments, .. } = result.node() else {
+                        panic!("shift with {count_format:?} count");
+                    };
+                    assert_eq!(arguments[1], count);
+                    assert_eq!(KernelTermExport::machine_export_count(), exports);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn signed_shift_discarding_high_bits_preserves_the_unfolded_operation() {
+    use MachineIntegerType::{Int64, UInt32};
+    let _session = VerificationSession::enter();
+    let left = KernelTerm::machine_word(Int64, 1 << 62);
+    let count = KernelTerm::machine_word(UInt32, 2);
+    let result = logical_binary(Int64, MachineBinaryOp::ShiftLeft, left, count);
+    assert!(matches!(
+        result.node(),
+        KernelTermNode::MachineBinary { .. }
+    ));
+    assert_eq!(MachineOperandView::Shared(&result).int64_constant(), None);
+    let native = OldMachineTerm::int64_shift_left(
+        OldMachineTerm::int64_constant(1 << 62),
+        OldMachineTerm::uint32_constant(2),
+    );
+    assert!(matches!(native, OldMachineTerm::Binary { .. }));
+    assert_eq!(native.int64_as_const(), None);
+    assert_eq!(KernelTermExport::machine(&result).unwrap(), native);
+}
+
+#[test]
+fn shifts_admit_the_signed_word_reading_and_preserve_independent_operand_spellings() {
+    use MachineIntegerType::*;
+    let _session = VerificationSession::enter();
+    for (format, left_format, count_format) in [
+        (Int64, UInt64, UInt32),
+        (Int64, UInt64, Int64),
+        (UInt64, Int64, UInt32),
+        (Int32, Int64, Int32),
+        (UInt32, UInt64, UInt32),
+    ] {
+        for (bits, count) in [
+            (7, 0),
+            (7, 2),
+            (i64::MAX as u128, 1),
+            (1_u128 << 63, 2),
+            (7, 64),
+        ] {
+            let left = KernelTerm::machine_word(left_format, bits);
+            let right = KernelTerm::machine_word(count_format, count);
+            for operator in [MachineBinaryOp::ShiftLeft, MachineBinaryOp::ShiftRight] {
+                let expected = OldMachineTerm::logical_machine_binary(
+                    format,
+                    operator,
+                    left.machine_literal().unwrap().old_term(),
+                    right.machine_literal().unwrap().old_term(),
+                );
+                let exports = KernelTermExport::machine_export_count();
+                let result = logical_binary(format, operator, left.clone(), right.clone());
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                assert_eq!(
+                    KernelTermExport::machine(&result).unwrap(),
+                    expected,
+                    "{format:?} {left_format:?} {bits:#x} {operator:?} {count_format:?} {count}"
+                );
+                if let KernelTermNode::MachineBinary { arguments, .. } = result.node() {
+                    assert_eq!(arguments[1].ty(), right.ty());
+                }
+            }
+        }
+    }
 }

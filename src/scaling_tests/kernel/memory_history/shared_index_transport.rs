@@ -171,6 +171,7 @@ fn exact_index_normalization_rewrites_shared_read_dags_without_exports() {
 #[test]
 fn exact_index_normalization_orders_xor_atoms_without_expanding_their_dags() {
     let mut samples = Vec::new();
+    let mut prefix_work = None;
     for size in [16, 64, 256] {
         let _session = VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
@@ -185,6 +186,21 @@ fn exact_index_normalization_orders_xor_atoms_without_expanding_their_dags() {
             MachineBinaryOp::BitwiseXor,
             [b.clone(), a.clone()],
         );
+        // Operator order is decided at this root even when the two operands
+        // own deep, different DAGs.
+        let exports = KernelTermExport::machine_export_count();
+        let (order, work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::machine_operand_syntax_cmp(
+                crate::kernel::MachineOperandView::Shared(&root),
+                crate::kernel::MachineOperandView::Shared(&a),
+            )
+        });
+        assert_eq!(
+            order,
+            MachineBinaryOp::BitwiseXor.cmp(&MachineBinaryOp::Add)
+        );
+        assert_eq!(work, *prefix_work.get_or_insert(work));
+        assert_eq!(exports, KernelTermExport::machine_export_count());
         let value = SharedMachineIntegerTerm::from_shared(ty, root).unwrap();
         let expected = KernelTerm::machine_binary_shared(ty, MachineBinaryOp::BitwiseXor, [a, b]);
         let facts = PureFactContext::new();

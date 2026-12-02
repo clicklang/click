@@ -435,29 +435,22 @@ impl TermRewrite<'_> {
                     if self.comparison_arithmetic {
                         comparison_binary(*operation_format, *operator, left, right)
                     } else if self.conditions.is_some()
-                        && let (Some(a), Some(b)) = (literal(&left), literal(&right))
+                        && let Some(folded) =
+                            selected_literal_binary(*operation_format, *operator, &left, &right)
                     {
-                        // Selected conditions can turn opaque If operands into
-                        // literals. Fold only those fixed-size children, as the
-                        // native conditional rewriter does; retain symbolic DAGs.
-                        let folded =
-                            OldMachineTerm::machine_binary(*operation_format, *operator, a, b);
-                        // The root may be a signed word-equality reading of an
-                        // unsigned operation. Interpret a folded word in that
-                        // root's format before observing its mathematical value.
-                        let folded =
-                            OldMachineTerm::machine_integer_cast(*operation_format, format, folded);
-                        imported(format, folded)
+                        // The comparison may read an unsigned operation as a signed word.
+                        folded.checking_machine_cast(*operation_format, format)
                     } else {
-                        // As in BitvectorBinaryOp::build_raw, spell literal
-                        // children in the written 32-bit operator's format.
+                        // The native 32-bit operators restyle only 32-bit literals.
+                        // A differently sized shift count keeps its original producer.
                         let arguments = [left, right].map(|child| {
                             if matches!(
                                 operation_format,
                                 MachineIntegerType::Int32 | MachineIntegerType::UInt32
-                            ) && let Some(value) = literal(&child)
+                            ) && let Some(bits) =
+                                child.machine_literal().and_then(|a| a.word32())
                             {
-                                imported(*operation_format, value.constant_in32(*operation_format))
+                                KernelTerm::machine_word(*operation_format, u128::from(bits))
                             } else {
                                 child
                             }
@@ -828,6 +821,43 @@ pub(super) fn binary(
         _ => None,
     }
 }
+/// The two literal children selected by conditional rewriting follow the
+/// native checking constructor, including the spelling of refused operations.
+fn selected_literal_binary(
+    format: MachineIntegerType,
+    op: MachineBinaryOp,
+    left: &KernelTerm,
+    right: &KernelTerm,
+) -> Option<KernelTerm> {
+    use MachineIntegerType as T;
+    let a = left.machine_literal()?;
+    let b = right.machine_literal()?;
+    if matches!(format, T::Int64 | T::UInt64) {
+        return Some(KernelTerm::checked_wide_literal_binary(
+            format,
+            op,
+            (left, &a),
+            (right, &b),
+        ));
+    }
+    if matches!(format, T::Int32 | T::UInt32) {
+        return Some(KernelTerm::checked_word32_literal_binary(
+            format,
+            op,
+            (left, &a),
+            (right, &b),
+        ));
+    }
+    if let Some(bits) = a.logical_result(format, op, &b) {
+        return Some(KernelTerm::machine_word(format, bits));
+    }
+    Some(KernelTerm::machine_binary_shared(
+        format,
+        op,
+        [left.clone(), right.clone()],
+    ))
+}
+
 fn comparison_binary(
     format: MachineIntegerType,
     op: MachineBinaryOp,
@@ -858,13 +888,18 @@ fn comparison_binary_uncached(
     use MachineIntegerType as T;
     let word32 = matches!(format, T::Int32 | T::UInt32);
     let restyle = |term: KernelTerm| {
-        if word32 && let Some(value) = literal(&term) {
-            imported(format, value.constant_in32(format))
+        if word32
+            && let Some((written @ (T::Int32 | T::UInt32), bits)) =
+                MachineOperandView::Shared(&term).written_literal_bits()
+            && written != format
+        {
+            KernelTerm::machine_word(format, u128::from(bits as u32))
         } else {
             term.with_machine_observation_type(format)
         }
     };
-    let (left, right) = (restyle(left), restyle(right));
+    let left = restyle(left);
+    let right = if op.is_shift() { right } else { restyle(right) };
     let raw = |left, right| KernelTerm::machine_binary_shared(format, op, [left, right]);
     if op == O::Subtract && left == right {
         return constant(format, 0);
@@ -881,10 +916,28 @@ fn comparison_binary_uncached(
     ) {
         return raw(left, right);
     }
-    // Reuse the established evaluator only for two fixed-size literal leaves.
-    // No symbolic child is exported or temporarily represented as a native tree.
-    if let (Some(a), Some(b)) = (literal(&left), literal(&right)) {
-        return imported(format, OldMachineTerm::machine_binary(format, op, a, b));
+    if let (Some(a), Some(b)) = (left.machine_literal(), right.machine_literal()) {
+        if matches!(format, T::Int64 | T::UInt64) {
+            return KernelTerm::checked_wide_literal_binary(format, op, (&left, &a), (&right, &b));
+        }
+        if word32 && a.word32().is_some() && b.word32().is_some() {
+            return match a.logical_result(format, op, &b) {
+                Some(bits) => KernelTerm::machine_word(format, bits),
+                None => raw(left, right),
+            };
+        }
+        if word32 {
+            return KernelTerm::checked_word32_literal_binary(
+                format,
+                op,
+                (&left, &a),
+                (&right, &b),
+            );
+        }
+        return match a.logical_result(format, op, &b) {
+            Some(bits) => KernelTerm::machine_word(format, bits),
+            None => raw(left, right),
+        };
     }
     if word32 {
         match op {
@@ -1048,6 +1101,136 @@ fn comparison_read_fixture(value: OldMachineTerm) -> (Variable, Variable) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comparison_shifts_preserve_the_count_root_and_signed_result() {
+        use MachineBinaryOp::{ShiftLeft, ShiftRight};
+        use MachineIntegerType as T;
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in [T::Int64, T::UInt64] {
+            let left = KernelTerm::machine_word(format, u128::from(i64::MIN as u64));
+            for (count_format, bits) in [(T::UInt32, 2), (T::UInt16, 64), (T::UInt128, 1 << 90)] {
+                let count = KernelTerm::machine_word(count_format, bits);
+                for op in [ShiftLeft, ShiftRight] {
+                    let expected = OldMachineTerm::machine_binary(
+                        format,
+                        op,
+                        left.machine_literal().unwrap().old_term(),
+                        count.machine_literal().unwrap().old_term(),
+                    );
+                    let before = KernelTermExport::machine_export_count();
+                    let results = [
+                        comparison_binary(format, op, left.clone(), count.clone()),
+                        selected_literal_binary(format, op, &left, &count).unwrap(),
+                    ];
+                    assert_eq!(KernelTermExport::machine_export_count(), before);
+                    for rewritten in results {
+                        if let KernelTermNode::MachineBinary { arguments, .. } = rewritten.node() {
+                            assert_eq!(arguments[1], count);
+                        }
+                        assert_eq!(KernelTermExport::machine(&rewritten).unwrap(), expected);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn selected_narrow_literals_fold_at_the_operator_width_and_keep_invalid_counts() {
+        use MachineBinaryOp::{BitwiseAnd, Multiply, ShiftLeft};
+        use MachineIntegerType as T;
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in [T::Int8, T::UInt8, T::Int16, T::UInt16] {
+            let left = KernelTerm::machine_word(format, format.format().mask());
+            for (op, right_format, bits) in [
+                (Multiply, format, 2),
+                (BitwiseAnd, format, 7),
+                (ShiftLeft, T::Int32, 3),
+                (ShiftLeft, T::UInt32, u128::from(format.format().bits())),
+                (ShiftLeft, T::UInt64, 1),
+            ] {
+                let right = KernelTerm::machine_word(right_format, bits);
+                let expected = OldMachineTerm::machine_binary(
+                    format,
+                    op,
+                    left.machine_literal().unwrap().old_term(),
+                    right.machine_literal().unwrap().old_term(),
+                );
+                let before = KernelTermExport::machine_export_count();
+                let folded = selected_literal_binary(format, op, &left, &right).unwrap();
+                assert_eq!(KernelTermExport::machine_export_count(), before);
+                if let KernelTermNode::MachineBinary { arguments, .. } = folded.node() {
+                    assert_eq!(arguments[1], right);
+                }
+                assert_eq!(KernelTermExport::machine(&folded).unwrap(), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn selected_word32_literal_operators_keep_native_identities_refusals_and_count_widths() {
+        use MachineBinaryOp as Op;
+        use MachineIntegerType as T;
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in [T::Int32, T::UInt32] {
+            for (left_type, bits) in [
+                (T::UInt32, 0x8000_0000),
+                (T::Int32, 7),
+                (T::UInt32, 0),
+                (T::Int32, 1),
+                (T::Int32, u32::MAX.into()),
+                (T::UInt64, 9),
+                (T::UInt8, 1),
+            ] {
+                let left = KernelTerm::machine_word(left_type, bits);
+                for (right_type, count) in [
+                    (T::UInt32, 0),
+                    (T::UInt32, 1),
+                    (T::Int32, 31),
+                    (T::UInt32, 32),
+                    (T::Int32, u32::MAX.into()),
+                    (T::UInt8, 1),
+                    (T::UInt64, 1),
+                    (T::UInt128, 1 << 79),
+                ] {
+                    let right = KernelTerm::machine_word(right_type, count);
+                    for op in [
+                        Op::Add,
+                        Op::Subtract,
+                        Op::Multiply,
+                        Op::Divide,
+                        Op::Remainder,
+                        Op::ShiftLeft,
+                        Op::ShiftRight,
+                        Op::BitwiseAnd,
+                        Op::BitwiseOr,
+                        Op::BitwiseXor,
+                    ] {
+                        let expected = OldMachineTerm::machine_binary(
+                            format,
+                            op,
+                            left.machine_literal().unwrap().old_term(),
+                            right.machine_literal().unwrap().old_term(),
+                        );
+                        let before = KernelTermExport::machine_export_count();
+                        let result = selected_literal_binary(format, op, &left, &right).unwrap();
+                        assert_eq!(KernelTermExport::machine_export_count(), before);
+                        if op.is_shift()
+                            && right_type.format().bits() != 32
+                            && let KernelTermNode::MachineBinary { arguments, .. } = result.node()
+                        {
+                            assert_eq!(arguments[1], right);
+                        }
+                        assert_eq!(
+                            KernelTermExport::machine(&result).unwrap(),
+                            expected,
+                            "{format:?} {left_type:?} {op:?} {right_type:?} {count}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     fn check_conditional_parity(
         format: MachineIntegerType,

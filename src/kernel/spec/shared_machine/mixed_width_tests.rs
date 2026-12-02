@@ -205,3 +205,33 @@ fn mixed_arithmetic_evaluator_preserves_nested_results_and_refusals() {
 mod scaling_tests {
     include!("../../../scaling_tests/kernel/spec/shared_machine_mixed_width.rs");
 }
+
+#[test]
+fn mixed_literal_arithmetic_preserves_native_identities_and_signed_refusals() {
+    use MachineBinaryOp::{Add, Divide, Multiply, Remainder, Subtract};
+    use MachineIntegerType::{Int32, Int64, UInt32, UInt64};
+
+    let _session = VerificationSession::enter();
+    for (format, left_format, right_format) in [
+        (Int32, Int64, Int64),
+        (UInt32, UInt64, Int32),
+        (Int64, UInt64, UInt32),
+        (Int64, UInt64, Int64),
+        (Int64, Int64, UInt64),
+        (UInt64, Int64, UInt64),
+    ] {
+        for (a, b) in [(0, 7), (7, 0), (1, 7), (7, 1), (7, 7), (i64::MAX as u128, 2), (1_u128 << 63, u64::MAX.into())] {
+            let left = KernelTerm::machine_word(left_format, a);
+            let right = KernelTerm::machine_word(right_format, b);
+            for op in [Add, Subtract, Multiply, Divide, Remainder] {
+                let expected = OldMachineTerm::logical_machine_binary(
+                    format, op, left.machine_literal().unwrap().old_term(), right.machine_literal().unwrap().old_term(),
+                );
+                let exports = KernelTermExport::machine_export_count();
+                let result = logical_binary(format, op, left.clone(), right.clone());
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                assert_eq!(KernelTermExport::machine(&result).unwrap(), expected, "{format:?} {left_format:?} {a} {op:?} {right_format:?} {b}");
+            }
+        }
+    }
+}
