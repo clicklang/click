@@ -1939,7 +1939,7 @@ mod borrowed_comparison_tests {
                 );
                 assert_eq!(
                     comparison_view_at_format_from_operands(
-                        Relation::LessThan,
+                        Relation::Less,
                         &term,
                         &IntegerTerm::constant_i64(2)
                     )
