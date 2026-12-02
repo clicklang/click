@@ -4513,7 +4513,7 @@ fn checked_max_minus_comparison(
             return None;
         };
         if format != view.format
-            || format.constant_from_term(&base.literal()?)?.to_integer() != maximum.into()
+            || base.written_literal()?.constant_at(format)?.to_integer() != maximum.into()
             || subtracted.variable().is_none()
         {
             return None;

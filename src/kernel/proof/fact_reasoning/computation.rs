@@ -435,9 +435,7 @@ fn stored_uint8_observation(term: &IntegerTerm) -> Option<num_bigint::BigInt> {
 }
 
 fn literal_word_bits(operand: MachineOperandView<'_>, width: u32) -> Option<u128> {
-    let OldMachineTerm::Constant { format, bits } = operand.literal()? else {
-        return None;
-    };
+    let (format, bits) = operand.written_literal()?.written_bits();
     (format.format().bits() == width).then_some(bits)
 }
 
@@ -735,7 +733,7 @@ fn int32_conditional_guard(guard: BooleanOperandView<'_>) -> Option<bool> {
         {
             Some(true)
         }
-        _ => Some(left.literal()?.as_const()? == right.literal()?.as_const()?),
+        _ => Some(left.written_word32()? == right.written_word32()?),
     }
 }
 

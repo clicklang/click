@@ -40,9 +40,6 @@ use crate::kernel::machine_integer::{
     },
 };
 use crate::kernel::{MachineCastSpelling as Encoding, MachineOperandView as View};
-use crate::kernel::{
-    bits32_constant, constant_i64, constant_u32, constant_u64, int64_constant, uint64_constant,
-};
 
 thread_local! {
     static DECIDING_SIGN_BIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -85,21 +82,19 @@ fn retain(format: Ty, operand: View<'_>) -> ComparisonOperand<'static> {
 
 /// Read only a literal root, preserving the native rule's carrier convention.
 fn constant(term: View<'_>) -> Option<i64> {
-    match term.literal()? {
-        bits32_constant!(value) => Some(i64::from(constant_u32(value))),
-        int64_constant!(value) => Some(constant_i64(value)),
-        uint64_constant!(value) => i64::try_from(constant_u64(value)).ok(),
+    let (format, bits) = term.written_literal()?.written_bits();
+    match format {
+        Ty::Int32 | Ty::UInt32 => Some(i64::from(bits as u32)),
+        Ty::Int64 => Some(bits as i64),
+        Ty::UInt64 => i64::try_from(bits).ok(),
         _ => None,
     }
 }
 
 /// The rule reads one inverse sign pair; it does not rewrite stored terms.
 fn sign_cast(source: Ty, destination: Ty, operand: View<'_>) -> ComparisonOperand<'static> {
-    if let Some(bits32_constant!(bits)) = operand.literal() {
-        return ComparisonOperand::Owned(OldMachineTerm::constant_at32(
-            destination,
-            constant_u32(bits),
-        ));
+    if let Some(bits) = operand.written_word32() {
+        return ComparisonOperand::Owned(OldMachineTerm::constant_at32(destination, bits));
     }
     if let Some((Encoding::Generic, inner_source, inner_destination, value)) = operand.cast()
         && inner_source == destination

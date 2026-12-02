@@ -71,6 +71,8 @@ fn descriptor_leaf_keys_do_not_materialize_written_outputs() {
             std::cmp::Ordering::Equal
         );
         assert_eq!(hash(stored.storage_key()), hash(typed.storage_key()));
+        let source = crate::kernel::StoredProgramValue::from(stored.clone());
+        assert_eq!(source.producer_root().as_ref(), typed.root());
         let StoredProgramPayload::Machine { output, .. } = &stored.0.value else {
             panic!("written machine producer");
         };

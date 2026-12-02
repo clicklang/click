@@ -70,8 +70,7 @@ pub(super) fn from_tokens(tokens: Vec<Token>) -> Option<SignedArithmeticAtom> {
             Token::Variable(value) => variable(value),
             Token::Narrow64Variable(value) => low_word(variable(value)),
             Token::Narrow64Expression => low_word(pending.pop()?),
-            Token::NativeConstant(bits) => KernelTermImport::default()
-                .machine(T::UInt64, &OldMachineTerm::uint64_constant(bits)),
+            Token::NativeConstant(bits) => KernelTerm::machine_word(T::UInt64, u128::from(bits)),
             Token::Binary(BitvectorBinaryOp::Machine(format, operator))
             | Token::NativeBinary(BitvectorBinaryOp::Machine(format, operator)) => {
                 let left = pending.pop()?;
@@ -146,7 +145,6 @@ enum Head {
     Cast(T, T),
 }
 fn shape(term: &KernelTerm, reading: Reading) -> Option<(Head, Vec<(&KernelTerm, Reading)>)> {
-    use crate::kernel::MachineOperandView as V;
     use KernelTermNode as N;
     let child = |value| vec![(value, reading)];
     match term.node() {
@@ -159,13 +157,10 @@ fn shape(term: &KernelTerm, reading: Reading) -> Option<(Head, Vec<(&KernelTerm,
         }
         N::Variable(value) => Some((Head::Variable(*value), vec![])),
         N::MemoryLoad { .. } => Some((Head::Read(term.clone()), vec![])),
-        N::MachineLiteral(_) => {
-            let literal = V::Shared(term).literal()?;
-            match reading {
-                Reading::Signed => Some((Head::Constant(literal.constant32()?), vec![])),
-                Reading::Native => Some((Head::NativeConstant(literal.uint64_as_const()?), vec![])),
-            }
-        }
+        N::MachineLiteral(literal) => match reading {
+            Reading::Signed => Some((Head::Constant(literal.word32()?), vec![])),
+            Reading::Native => Some((Head::NativeConstant(literal.unsigned64()?), vec![])),
+        },
         N::MachineBinary {
             format,
             operator,

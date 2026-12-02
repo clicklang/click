@@ -306,7 +306,7 @@ pub(crate) fn literal_mask_bounds(observed: &SharedMachineIntegerTerm) -> Option
         return None;
     }
     let mask = [left, right].into_iter().find_map(|operand| {
-        let mask = ty.constant_from_term(&operand.literal()?)?.to_integer();
+        let mask = operand.written_literal()?.constant_at(ty)?.to_integer();
         (mask >= BigInt::zero()).then_some(mask)
     })?;
     let value = IntegerTerm::Machine(observed.clone());

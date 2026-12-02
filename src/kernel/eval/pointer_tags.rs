@@ -714,7 +714,7 @@ pub(in crate::kernel) fn tag_bound(term: MachineOperandView<'_>) -> Option<u64> 
     }
     // Match the native rule's literal roots. A constant arithmetic expression
     // is simplified by checking elsewhere, not by this tag-bound rule.
-    let literal = |term: MachineOperandView<'_>| term.literal()?.uint64_as_const();
+    let literal = |term: MachineOperandView<'_>| term.written_literal()?.unsigned64();
     SHARED_TAG_BOUNDS.with(|cache| {
         let mut cache = cache.borrow_mut();
         let mut pending = vec![Task::Read(term)];
