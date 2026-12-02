@@ -9585,6 +9585,11 @@ impl PureFactContext {
             // arithmetic guard in the surface spelling of a call requirement.
             return true;
         }
+        // An exact stated fact can be checked by its existing membership key.
+        // Only a miss needs the deferred identity index.
+        if self.contains_assumed_exact(goal) {
+            return true;
+        }
         // Loads emitted from a callee contract may retain its entry state
         // while the caller's retained fact uses the registered load variable.
         // Canonicalize a condition leaf through the kernel's load naming law
@@ -9605,9 +9610,7 @@ impl PureFactContext {
             // cannot silently broaden this query.
             return crate::kernel::proof::propositions_are_alpha_equal(candidate, goal);
         }
-        // Unsupported proposition forms retain the old exact route.  This is
-        // still a named fact check and never scans for a related proposition.
-        self.contains_assumed_exact(goal)
+        false
     }
 
     /// One checked restriction: a context carrying exactly the named
