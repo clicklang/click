@@ -13314,18 +13314,25 @@ impl Parser {
     /// The arguments of a `call` step after its `(`: `j)` for the `j`th
     /// call of any function, or `f, j)` for the `j`th call of `f`. A Rust
     /// sidecar writes `f` as its path, which arrives as the address of the
-    /// function the importer names.
+    /// function the importer names when the import has that function. Any
+    /// other Rust path is written as a diagnostic prints it, with its type
+    /// arguments, `Box::drop<box_fields::Cell>`, and read as the importer
+    /// names it.
     fn parse_call_step(&mut self) -> Result<SourcePathStep, ClickError> {
         if matches!(self.peek(), Some(Token::Number(_))) {
             let index = self.expect_index("call index")?;
             self.expect(Token::RParen)?;
             return Ok(SourcePathStep::AnyCall(index));
         }
-        if self.peek() == Some(&Token::Amp) && matches!(self.peek_next(), Some(Token::Ident(_))) {
+        let addressed =
+            self.peek() == Some(&Token::Amp) && matches!(self.peek_next(), Some(Token::Ident(_)));
+        if addressed {
             self.position += 1;
         }
         let mut function = self.expect_ident("called function")?;
-        if self.verifies_cpp() && self.peek() == Some(&Token::ColonColon) {
+        if self.verifies_rust() && !addressed {
+            function = self.rust_call_selector_function(function)?;
+        } else if self.verifies_cpp() && self.peek() == Some(&Token::ColonColon) {
             let mut path = vec![function];
             while self.peek() == Some(&Token::ColonColon) {
                 self.position += 1;

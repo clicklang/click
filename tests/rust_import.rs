@@ -4603,6 +4603,50 @@ fn charon_box_fields_take_and_assign_through_self() {
     }
 }
 
+// A proof names a call of a library function as a diagnostic prints it,
+// `call(Box::new<box_fields::Cell>, 0)`, type arguments included, with or
+// without a turbofish; the path alone names no instance the function calls.
+// `rust_syntax::call_selector_tests` keeps the spelling in the gate.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.3s focused"]
+fn charon_a_library_call_is_selected_as_a_diagnostic_prints_it() {
+    let p = Project::from_fixture("design/charon-trial/box-fields");
+    fs::write(p.root.join("borrow.click"), BOX_FIELD_SIDECAR).unwrap();
+    let prepared = p.prepared().unwrap();
+    let clauses = "        ensures self.slot.value == x;\n    }";
+    assert!(BOX_FIELD_SIDECAR.contains(clauses));
+    let proof = |selector: &str| {
+        BOX_FIELD_SIDECAR.replacen(
+            clauses,
+            &format!(
+                "        ensures self.slot.value == x;\n    }} by {{\n        step_until(call({selector}).entry);\n    }}"
+            ),
+            1,
+        )
+    };
+    for selector in [
+        "Box::new<box_fields::Cell>, 0",
+        "Box::new::<box_fields::Cell>, 0",
+    ] {
+        verify_rust_proof_after(&proof(selector), &prepared, "fn put(")
+            .unwrap_or_else(|error| panic!("{selector}: {error:?}"));
+    }
+    for (selector, expected) in [
+        (
+            "Box::new<box_fields::Cell>, 1",
+            "calls `Box::new<box_fields::Cell>` 1 time(s)",
+        ),
+        ("Box::drop, 0", "calls `Box::drop` 0 time(s)"),
+    ] {
+        let error = verify_rust_proof_after(&proof(selector), &prepared, "fn put(")
+            .expect_err("a call the function does not make is refused");
+        let rendered =
+            click::languages::rust::names::display_rust_names(&format!("{error}")).into_owned();
+        assert!(rendered.contains(expected), "{selector}: {rendered}");
+    }
+}
+
 const RECURSIVE_DROP_SIDECAR: &str =
     include_str!("../design/charon-trial/recursive-drop/list.click");
 
