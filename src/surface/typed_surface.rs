@@ -644,6 +644,12 @@ pub(crate) enum SurfaceProposition<'s> {
         arguments: Vec<SurfaceArgument>,
         body: Box<SurfaceProposition<'static>>,
     },
+    /// `loadable(segment)`: the segment as the front end resolved it, at the
+    /// element width its declared base gives it.
+    Loadable {
+        segment: Box<super::ContractSegment>,
+        element_width: u32,
+    },
     /// `held(mutex)` of a native mutex pointer.
     MutexHeld {
         mutex: SurfaceTerm,
@@ -873,6 +879,15 @@ impl<'s> SurfaceProposition<'s> {
                         definition,
                         arguments,
                         body,
+                    });
+                }
+                Frame::Visit(SurfaceProposition::Loadable {
+                    segment,
+                    element_width,
+                }) => {
+                    built.push(SurfaceProposition::Loadable {
+                        segment,
+                        element_width,
                     });
                 }
                 Frame::Visit(SurfaceProposition::LittleEndian) => {
