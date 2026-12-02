@@ -829,13 +829,13 @@ fn overflow_condition_match_key(
     if format != MachineIntegerType::Int32 || operation != OverflowOperation::Add {
         return None;
     }
-    let [left, right] = operands
-        .map(|operand| crate::kernel::eval::canonical_term(&operand.written_predicate_operand()));
-    Some(if left <= right {
-        ConditionMatchKey::OverflowAdd(left, right)
-    } else {
-        ConditionMatchKey::OverflowAdd(right, left)
-    })
+    let mut sides = operands.map(|operand| {
+        NumericWordKey::written(&crate::kernel::eval::canonical_term(
+            &operand.written_predicate_operand(),
+        ))
+    });
+    sides.sort();
+    Some(ConditionMatchKey::OverflowAdd(sides))
 }
 
 fn word_comparison_match_key(
@@ -853,19 +853,18 @@ fn word_comparison_match_key(
         CompareRelation::GreaterEqual => (false, right, left),
         CompareRelation::Equal => {
             // A 32-bit equality compares bits through either signedness (K6).
-            let side = |term: &OldMachineTerm| canonical(term.sign_cast32_bits()).constant_word32();
-            let (left, right) = (side(left), side(right));
-            return if left <= right {
-                ConditionMatchKey::Equal(left, right)
-            } else {
-                ConditionMatchKey::Equal(right, left)
-            };
+            let mut sides = [left, right].map(|operand| {
+                NumericWordKey::written(&canonical(operand.sign_cast32_bits()).constant_word32())
+            });
+            sides.sort();
+            return ConditionMatchKey::Equal(sides);
         }
     };
+    let sides = [lower, upper].map(|operand| NumericWordKey::written(&canonical(operand)));
     if format == MachineIntegerType::UInt32 {
-        ConditionMatchKey::UnsignedOrder(strict, canonical(lower), canonical(upper))
+        ConditionMatchKey::UnsignedOrder(strict, sides)
     } else {
-        ConditionMatchKey::Order(strict, canonical(lower), canonical(upper))
+        ConditionMatchKey::Order(strict, sides)
     }
 }
 
@@ -1719,11 +1718,7 @@ enum ConditionDecisionKey {
     Pointer(StoredConditionTerm),
     Written(OldConditionTerm),
     Comparison(std::sync::Arc<AtomicConditionKey>),
-    Overflow(
-        MachineIntegerType,
-        OverflowOperation,
-        std::sync::Arc<[OldMachineTerm; 2]>,
-    ),
+    Overflow(MachineIntegerType, OverflowOperation, [NumericWordKey; 2]),
     SharedBoolean(u64),
 }
 

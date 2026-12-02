@@ -340,14 +340,13 @@ impl PureFactContext {
             return Some(value);
         }
         if let Some((format, op, operands)) = condition.overflow() {
-            let operands = std::sync::Arc::new(
-                operands.map(|operand| operand.written_predicate_operand().into_owned()),
-            );
+            let written = operands.map(MachineOperandView::written_predicate_operand);
+            let operands = written.each_ref().map(|operand| operand.as_ref());
             return self.memoized_condition_decision(
-                ConditionDecisionKey::Overflow(format, op, operands.clone()),
+                ConditionDecisionKey::Overflow(format, op, operands.map(NumericWordKey::written)),
                 || {
                     let input = condition.stored_field();
-                    self.decide_overflow_as_written(&input, format, op, operands.each_ref())
+                    self.decide_overflow_as_written(&input, format, op, operands)
                         .or_else(|| {
                             let resolved = condition_after_read(&input)?;
                             if resolved.matches_written_field(&input) {

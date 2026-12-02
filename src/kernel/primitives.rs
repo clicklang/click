@@ -1,6 +1,7 @@
 use super::api::{
     int8, int16, int32, normalize_exact_memory_loads_in_pointer_offset, uint8, uint16, uint32,
 };
+use super::assumptions::NumericWordKey;
 use super::memory_history::{AddressOffsetEqualityEvidence, AtomicMemoryLoadEqualityEvidence};
 use super::reasoning::{
     collect_or_cases, memory_states_proven_equal_at_pointer,
@@ -12627,15 +12628,15 @@ pub(super) struct ResourceContextIndex {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum ConditionMatchKey {
     /// A 32-bit equality, sides in ascending order.
-    Equal(OldMachineTerm, OldMachineTerm),
+    Equal([NumericWordKey; 2]),
     /// An offset equality, sides in ascending order.
     OffsetEqual(AddressOffset, AddressOffset),
     /// A signed order: strict, then its lower and its upper side.
-    Order(bool, OldMachineTerm, OldMachineTerm),
+    Order(bool, [NumericWordKey; 2]),
     /// An unsigned 32-bit order, separate from signed order facts.
-    UnsignedOrder(bool, OldMachineTerm, OldMachineTerm),
+    UnsignedOrder(bool, [NumericWordKey; 2]),
     /// Signed addition overflow, with commutative operands ordered.
-    OverflowAdd(OldMachineTerm, OldMachineTerm),
+    OverflowAdd([NumericWordKey; 2]),
 }
 
 /// The block and first symbolic atom (canonical) of a memory base; see
