@@ -1182,9 +1182,14 @@ fn cached_pointer_reads_retain_their_current_cell_identity() {
                 OldConditionTerm::address_equal(alias.clone(), address.clone()),
                 true,
             );
-        let initial = intern_memory_ref(&memory);
-        let initial_read = Address::loaded_value(&initial, &address);
-        context.register_checked_pointer_read_at(&initial_read, &initial, None, &address);
+        let initial = ProgramPoint::starting_at(&memory);
+        let initial_read = Address::loaded_value_at(&initial, &address);
+        context.register_checked_pointer_read_at(
+            &initial_read,
+            initial.shared_memory(),
+            &initial,
+            &address,
+        );
         assert!(context.pointers_known_equal(&stored, &initial_read));
         for index in 0..count {
             let before = memory.clone();
@@ -1267,10 +1272,11 @@ fn cached_pointer_reads_retain_their_current_cell_identity() {
         );
         let changed = logical_pointer_read(&later, &address, &context);
         let later_read = Address::symbolic(Variable(98_000 + count));
+        let later_point = ProgramPoint::starting_at(&later);
         context.register_checked_pointer_read_at(
             &later_read,
-            &intern_memory_ref(&later),
-            None,
+            later_point.shared_memory(),
+            &later_point,
             &address,
         );
         assert!(proven_equal(&changed, &replacement, &context));
