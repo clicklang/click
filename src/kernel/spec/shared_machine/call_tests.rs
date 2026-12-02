@@ -915,7 +915,7 @@ fn external_array_entry_crosses_checked_local_calls_with_bounded_cold_work() {
         "local:other-callee-write".into(),
         AddressOffset::constant(0),
     );
-    let argument = ProgramValue::typed_pointer(array.clone(), ProgramType::Int32Pointer);
+    let argument = ProgramValue::typed_pointer(array.clone(), ProgramType::Int32Pointer).into();
     let entry = ExecutionState::new().begin_function_entry_memory();
     let expected = array_ref_argument_point(&entry.program_point(), &argument);
     assert_eq!(expected.read_version_id(), entry.observation_point_id());
@@ -1010,8 +1010,8 @@ fn static_array_versions_select_their_own_write_across_disjoint_calls() {
     let g = SymbolicMemory::global_pointer("g");
     let h = SymbolicMemory::global_pointer("h");
     let pointer = |address| ProgramValue::typed_pointer(address, ProgramType::Int32Pointer);
-    let g_argument = pointer(g.clone());
-    let h_argument = pointer(h.clone());
+    let g_argument = pointer(g.clone()).into();
+    let h_argument = pointer(h.clone()).into();
     let entry = ExecutionState::new()
         .with_memory(
             SymbolicMemory::new()
@@ -1093,7 +1093,7 @@ fn heap_array_versions_ignore_disjoint_local_stores() {
     let written = allocated
         .clone()
         .with_memory(allocated.memory().clone().store(array.clone(), int32(7)));
-    let argument = ProgramValue::typed_pointer(array.clone(), ProgramType::Int32Pointer);
+    let argument = ProgramValue::typed_pointer(array.clone(), ProgramType::Int32Pointer).into();
     let expected = written.observation_point_id();
     let samples = [1, 8, 64, 256].map(|count| {
         let mut state = written.clone();
@@ -1142,7 +1142,7 @@ fn automatic_array_versions_select_writes_across_disjoint_local_effects() {
     let _session = VerificationSession::enter();
     let array = SymbolicMemory::local_pointer("array");
     let other = SymbolicMemory::local_pointer("other");
-    let argument = ProgramValue::typed_pointer(array.clone(), ProgramType::Int32Pointer);
+    let argument = ProgramValue::typed_pointer(array.clone(), ProgramType::Int32Pointer).into();
     let entry = ExecutionState::new().begin_function_entry_memory();
     let declared = entry.clone().with_memory(
         entry
@@ -1214,26 +1214,27 @@ fn automatic_array_versions_select_writes_across_disjoint_local_effects() {
 fn pure_function_array_keeps_its_selected_point_without_an_indexed_version() {
     let _session = VerificationSession::enter();
     let array = Address::symbolic(Variable(1013811));
+    let pointer = SpecValue::retain_formed_pointer(ProgramValue::typed_pointer(
+        array.clone(),
+        ProgramType::Int32Pointer,
+    ));
     let argument = SpecPureFunctionArgument::ArrayRef {
         point: Some(SpecPoint::Current),
-        pointer: SpecExpression::value(ProgramValue::typed_pointer(
-            array.clone(),
-            ProgramType::Int32Pointer,
-        )),
+        pointer: SpecExpression::value(pointer.clone()),
         element_type: ProgramType::Int32,
     };
     let first = ExecutionState::new().begin_function_entry_memory();
     let second = ExecutionState::new().begin_function_entry_memory();
     assert_eq!(first.memory(), second.memory());
 
-    for state in [&first, &second] {
-        assert!(
-            state
-                .program_point()
-                .indexed_array_version(&array.base)
-                .is_none()
-        );
-        for native in [false, true] {
+    for native in [false, true] {
+        for state in [&first, &second] {
+            assert!(
+                state
+                    .program_point()
+                    .indexed_array_version(&array.base)
+                    .is_none()
+            );
             let mut execution = ExecutionBudget::new();
             let mut budget = SpecEvaluation::logical(&mut execution);
             budget.machine_result_production_disabled = native;
@@ -1247,14 +1248,26 @@ fn pure_function_array_keeps_its_selected_point_without_an_indexed_version() {
             let [path] = paths.as_slice() else {
                 panic!("one array argument path");
             };
-            let argument = match &path.value {
-                SpecCallArgument::Native(argument) => argument.clone(),
-                SpecCallArgument::Shared(root) => {
-                    KernelTermExport::default().argument(root).unwrap()
+            let point = match &path.value {
+                SpecCallArgument::Native(PureFunctionArgument::ArrayRef { point, .. })
+                    if native =>
+                {
+                    point
                 }
-            };
-            let PureFunctionArgument::ArrayRef { point, .. } = argument else {
-                panic!("array argument retains a point");
+                SpecCallArgument::Shared(root) if !native => {
+                    let KernelTermNode::ArrayReference {
+                        point,
+                        pointer: selected,
+                        ..
+                    } = root.node()
+                    else {
+                        panic!("retained array reference");
+                    };
+                    assert_eq!(Some(selected), pointer.shared());
+                    assert!(!selected.has_cached_native_argument());
+                    point
+                }
+                _ => panic!("expected the requested array argument representation"),
             };
             assert_eq!(
                 point.as_ref().unwrap().read_version_id(),

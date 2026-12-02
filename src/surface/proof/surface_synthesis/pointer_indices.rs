@@ -99,35 +99,40 @@ pub(super) fn load_free(root: V<'_>) -> bool {
         } else if let Some((_, _, operands)) = view.fold() {
             pending.extend(operands);
         } else {
-            match view {
+            let address = match view {
                 V::Shared(root) => match root.node() {
-                    N::MachineLiteral(_) | N::Variable(_) => {}
-                    N::IntegerAddress { .. } => match root.machine_conversion_leaf() {
-                        Some(value) => pending.push(V::Old(value)),
-                        None => return false,
-                    },
+                    N::MachineLiteral(_) | N::Variable(_) => continue,
+                    N::IntegerAddress { address, .. } => {
+                        let Ok(address) = address.written() else {
+                            return false;
+                        };
+                        address
+                    }
                     _ => return false,
                 },
                 V::Old(term) => match term {
                     OldMachineTerm::SharedLeaf(_)
                     | OldMachineTerm::RetainedLiteral(_)
-                    | OldMachineTerm::Variable(_) => {}
-                    OldMachineTerm::IntegerAddress(pointer, _) => pending.extend(
-                        pointer
-                            .offset
-                            .scaled_operands()
-                            .into_iter()
-                            .map(|v| v.operand_view()),
-                    ),
+                    | OldMachineTerm::Variable(_) => continue,
+                    OldMachineTerm::IntegerAddress(pointer, _) => pointer,
                     OldMachineTerm::FloatArithmetic(operation) => {
                         pending.extend(operation.written_operands().map(V::Old));
+                        continue;
                     }
                     OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-                        pending.extend(arguments.iter().map(V::Old))
+                        pending.extend(arguments.iter().map(V::Old));
+                        continue;
                     }
                     _ => return false,
                 },
-            }
+            };
+            pending.extend(
+                address
+                    .offset
+                    .scaled_operands()
+                    .into_iter()
+                    .map(|index| index.operand_view()),
+            );
         }
     }
     true
@@ -205,6 +210,36 @@ mod tests {
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
+    #[test]
+    fn numeric_address_indices_check_the_selected_operands_without_materializing_the_word() {
+        use crate::kernel::{AddressObjectClass, LoadKind, ProgramPoint};
+
+        let _session = VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let base = Address::symbolic(Variable(1014030));
+        let point = ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new()));
+        let format = MachineIntegerType::Int32;
+        let read = KernelTerm::scalar_read_descriptor(format, &point, &base, LoadKind::Int32)
+            .expect("typed int32 cell");
+        for (index, expected) in [(KernelTerm::int32_literal(3), true), (read, false)] {
+            let index = SharedMachineIntegerTerm::from_shared(format, index).unwrap();
+            let address = base.with_offset(AddressOffset::raw_add(
+                AddressOffset::constant(2),
+                AddressOffset::int32_scaled(index.clone(), 4),
+            ));
+            let word = KernelTerm::shared_pointer_address_observation(
+                MachineIntegerType::UInt64,
+                address.shared().clone(),
+                AddressObjectClass::NONE,
+            );
+            let exports = KernelTermExport::machine_export_count();
+            assert_eq!(load_free(V::Shared(&word)), expected);
+            assert!(!word.has_cached_machine_leaf());
+            assert!(!index.has_boxed_operand());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
+    }
+
     #[test]
     fn wide_source_index_only_removes_the_existing_unsigned32_widening() {
         let _session = VerificationSession::enter();

@@ -3298,6 +3298,42 @@ fn pure_sequence_membership_round_trips_its_operands_and_negation() {
 }
 
 #[test]
+fn sequence_raising_and_diagnostics_keep_the_captured_word_in_each_slot() {
+    use crate::kernel::{
+        ExecutionValue, KernelTerm, KernelTermExport, SequenceTerm, SequenceTermNode,
+        SequenceValues,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let root = KernelTerm::machine_binary_shared(
+        MachineIntegerType::Int32,
+        MachineBinaryOp::Add,
+        [KernelTerm::int32_literal(3), KernelTerm::int32_literal(4)],
+    );
+    let sequence = SequenceTerm {
+        element_type: Some(ProgramType::Int32),
+        node: std::sync::Arc::new(SequenceTermNode::Literal(SequenceValues::from_values([
+            ExecutionValue::Shared(root.clone()),
+            ExecutionValue::Native(int32(9)),
+        ]))),
+    };
+    let proposition = Proposition::SequenceMembership {
+        element: int32(9).into(),
+        sequence,
+    };
+    let state = ExecutionState::new();
+    let exports = KernelTermExport::machine_export_count();
+    let raised = synthesize_surface_proposition(&proposition, ParameterBinding::default(), &state)
+        .expect("captured sequence membership");
+    let source = crate::surface::printing::source_click_proposition(&raised);
+    assert_eq!(source, "9 in [(3 + 4), 9]");
+    let diagnostic = crate::surface::proof_diagnostics::render::render_proposition(&proposition);
+    assert_eq!(diagnostic, "9 in [3 + 4, 9]");
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert!(!root.has_cached_native_argument());
+}
+
+#[test]
 fn pure_sequence_equality_round_trips_empty_and_nested_concatenation() {
     let literal = |value| {
         SyntaxTerm::SequenceLiteral(vec![SyntaxTerm::ProgramExpression(
@@ -5597,6 +5633,48 @@ fn typed_word_reads_round_trip_their_observation_without_a_sign_cast() {
             ),
             "{source}\n{lowered:?}\n{goal:?}"
         );
+    }
+}
+
+#[test]
+fn raising_captured_word_and_float_literals_keeps_the_selected_root() {
+    use crate::kernel::{
+        ExecutionValue, KernelFloatType, KernelTerm, KernelTermExport, KernelTermImport,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new();
+    let float = KernelTermImport::default().float(
+        KernelFloatType::Float64,
+        &OldMachineTerm::uint64_constant(0x7ff8_0000_0000_0107),
+    );
+    let word = KernelTerm::written_machine_literal(MachineIntegerType::UInt8, 17);
+    for (root, expected) in [
+        (word, "17u8"),
+        (float, "float64_from_bits(0x7ff8000000000107u64)"),
+    ] {
+        let exports = (
+            KernelTermExport::machine_export_count(),
+            KernelTermExport::float_export_count(),
+        );
+        let value = crate::kernel::StoredProgramValue::from(ExecutionValue::Shared(root.clone()));
+        let surface = synthesize_stored_surface_value(&value, ParameterBinding::default(), &state)
+            .expect("captured literal");
+        let SyntaxTerm::ProgramExpression(ProgramExpression::Value(selected)) = &surface else {
+            panic!("a program literal")
+        };
+        assert_eq!(selected.value().shared(), Some(&root));
+        assert_eq!(
+            diagnostics::describe_contract_expression(&surface),
+            expected
+        );
+        assert_eq!(
+            (
+                KernelTermExport::machine_export_count(),
+                KernelTermExport::float_export_count()
+            ),
+            exports
+        );
+        assert!(!root.has_cached_native_argument());
     }
 }
 
