@@ -737,7 +737,7 @@ impl ThreadHandle {
         value: &super::ExecutionValue,
         assumptions: &PureFactContext,
     ) -> Option<Self> {
-        if let Some((MachineIntegerType::UInt64, operand)) = value.machine()
+        if let Some((crate::kernel::MachineIntegerType::UInt64, operand)) = value.machine()
             && let Some(id) = operand.thread_handle()
         {
             return Some(id);

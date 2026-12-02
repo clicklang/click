@@ -4825,9 +4825,10 @@ pub fn proposition_and_all(mut propositions: Vec<Proposition>) -> Proposition {
 pub fn substitute_int32_variable_in_proposition(
     proposition: &Proposition,
     variable: Variable,
-    value: OldMachineTerm,
+    value: impl Into<StoredMachineTerm>,
 ) -> Proposition {
-    substitute_bitvector_variable_in_proposition(proposition, variable, &value)
+    let value = value.into();
+    substitute_bitvector_variable_in_proposition(proposition, variable, value.operand_view())
 }
 
 /// Planning evidence for certificate lowering: the guided instantiation

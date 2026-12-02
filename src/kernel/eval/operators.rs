@@ -2087,8 +2087,16 @@ fn pointer_difference_offsets<'a>(
 /// elements, so the truncating quotient is exact.
 fn symbolic_pointer_difference(left: &Address, right: &Address, byte_width: u32) -> OldMachineTerm {
     let bytes = OldMachineTerm::int64_from_uint64_bits(OldMachineTerm::uint64_subtract(
-        OldMachineTerm::object_pointer_address(left.clone(), None),
-        OldMachineTerm::object_pointer_address(right.clone(), None),
+        crate::kernel::KernelTerm::written_object_pointer_word(
+            MachineIntegerType::UInt64,
+            left,
+            None,
+        ),
+        crate::kernel::KernelTerm::written_object_pointer_word(
+            MachineIntegerType::UInt64,
+            right,
+            None,
+        ),
     ));
     if byte_width == 1 {
         bytes
@@ -6487,10 +6495,7 @@ pub(in crate::kernel) fn program_pointer_comparison_condition(
     if left == Address::null() || right == Address::null() {
         return pointer_equality_condition(left, right);
     }
-    StoredConditionTerm::uint64_equal(
-        OldMachineTerm::integer_address(left),
-        OldMachineTerm::integer_address(right),
-    )
+    StoredConditionTerm::numeric_pointer_address_equal(&left, &right)
 }
 
 pub(in crate::kernel) fn pointer_is_null_condition(pointer: Address) -> StoredConditionTerm {
