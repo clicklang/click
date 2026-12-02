@@ -6346,9 +6346,18 @@ impl ResourceContext {
         let mut inserted = Vec::new();
         for fact in facts {
             let entry = self.storage.next_entry_id;
-            self.insert_fact(fact.clone());
+            self.insert_fact_with_support_at_entry(
+                fact.clone(),
+                None,
+                None,
+                None,
+                None,
+                entry,
+                false,
+            );
             inserted.push((fact, self.occurrence(entry)));
         }
+        self.prepare_boundary_footprints();
         (self, inserted)
     }
 
@@ -6861,12 +6870,8 @@ impl ResourceContext {
         if frame.storage.facts.is_empty() {
             frame.synchronize_memory_equalities(assumptions);
         }
-        let mut inserted = Vec::new();
-        for fact in outputs.facts() {
-            let entry = frame.storage.next_entry_id;
-            frame.insert_fact(fact.clone());
-            inserted.push((fact.clone(), frame.occurrence(entry)));
-        }
+        let (frame, inserted) =
+            frame.unchecked_with_facts_and_occurrences(outputs.facts().iter().cloned());
         frame.advance_prepared_memory_equalities(assumptions);
         (frame, inserted)
     }
@@ -8361,6 +8366,32 @@ impl ResourceContext {
             self.without_fact_incrementally_impl(fact, assumptions, Some(&mut next_origins))?;
         *origins = next_origins;
         Some(next)
+    }
+
+    /// Remove a selected, exact independent memory owner inside an unpublished
+    /// reservation batch. The caller prepares the resulting footprint before
+    /// publishing the context or using it for a different kind of reservation.
+    pub(in crate::kernel) fn take_exact_memory_owner_without_footprint(
+        &mut self,
+        occurrence: ResourceOccurrenceId,
+        required: &ResourceFact,
+        origins: &mut MemorySplitOrigins,
+    ) -> bool {
+        let Some(&entry) = self.storage.entry_by_occurrence.get(&occurrence) else {
+            return false;
+        };
+        if required.memory_own_range().is_none()
+            || required.owned_quantity() != Some(1)
+            || !required.has_valid_exclusive_access()
+            || self.fact(entry) != required
+            || !self.delta_normalization_eligible(entry)
+        {
+            return false;
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        origins.origins.remove(&occurrence);
+        self.remove_entry_only_preparing_footprint(entry, false);
+        true
     }
 
     /// Consume one already selected occurrence. The caller supplies its

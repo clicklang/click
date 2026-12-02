@@ -198,7 +198,7 @@ impl ResourceContext {
     }
 
     /// Publish the final owned footprint after all checked occurrence deltas.
-    pub(super) fn prepare_boundary_footprints(&self) {
+    pub(in crate::kernel) fn prepare_boundary_footprints(&self) {
         self.storage.index.boundary_memory.prepare_footprint();
         if let Some(view) = self
             .observable_projection
