@@ -1456,6 +1456,18 @@ impl WrittenLeafBinary {
         }
     }
 
+    pub(in crate::kernel) fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.op
+            .cmp(&other.op)
+            .then_with(|| self.format.cmp(&other.format))
+            .then_with(|| {
+                self.operands
+                    .each_ref()
+                    .map(WrittenBinaryLeaf::leaf)
+                    .cmp(&other.operands.each_ref().map(WrittenBinaryLeaf::leaf))
+            })
+    }
+
     pub(in crate::kernel) fn word32_constant(&self) -> Option<u32> {
         if !matches!(
             self.format,

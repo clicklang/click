@@ -133,6 +133,11 @@ impl PartialOrd for StoredMachineTerm {
 }
 impl Ord for StoredMachineTerm {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        if let (Some(left), Some(right)) =
+            (self.0.written_leaf_binary(), other.0.written_leaf_binary())
+        {
+            return left.cmp(right);
+        }
         use WrittenMachineLeaf::{Literal, Variable};
         match (
             self.0.written_machine_leaf(),
