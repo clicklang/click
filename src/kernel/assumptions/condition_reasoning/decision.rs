@@ -329,6 +329,7 @@ impl PureFactContext {
             let operands = written.each_ref().map(|operand| operand.as_ref());
             return self.memoized_condition_decision(
                 ConditionDecisionKey::Overflow(format, op, operands.map(NumericWordKey::written)),
+                None,
                 || {
                     let input = condition.stored_field();
                     self.decide_overflow_as_written(&input, format, op, operands)
@@ -354,7 +355,7 @@ impl PureFactContext {
         if condition.is_value_predicate() {
             let field = condition.stored_field();
             let key = ConditionDecisionKey::SharedBoolean(condition.root().id());
-            return self.memoized_condition_decision(key, || {
+            return self.memoized_condition_decision(key, None, || {
                 self.decide_value_predicate_as_written(&field).or_else(|| {
                     let resolved = condition_after_read(&field)?;
                     (!resolved.matches_written_field(&field))
@@ -370,6 +371,7 @@ impl PureFactContext {
             let field = condition.stored_field();
             return self.memoized_condition_decision(
                 ConditionDecisionKey::Pointer(field.clone()),
+                None,
                 || {
                     field
                         .with_written_pointer_equality(|pair| {
@@ -391,6 +393,7 @@ impl PureFactContext {
     fn memoized_condition_decision(
         &self,
         condition: ConditionDecisionKey,
+        comparison_format: Option<MachineIntegerType>,
         read: impl FnOnce() -> Option<bool>,
     ) -> Option<bool> {
         // Resolve the memo identity from an enclosing scope, or establish
@@ -406,14 +409,14 @@ impl PureFactContext {
             .map(|scope| scope.id)
             .or_else(|| ambient_assumptions_memo_id(self));
         let Some(memo_id) = memo_id else {
-            let _decision_guard = ConditionDecisionGuard::enter_key(&condition)?;
+            let _decision_guard = ConditionDecisionGuard::enter_key(&condition, comparison_format)?;
             return read();
         };
         let key = (memo_id, condition);
         if let Some(hit) = DECIDE_MEMO.with(|memo| memo.borrow().get(&key).copied()) {
             return hit;
         }
-        let _decision_guard = ConditionDecisionGuard::enter_key(&key.1)?;
+        let _decision_guard = ConditionDecisionGuard::enter_key(&key.1, comparison_format)?;
         let epoch_before = INCOMPLETE_REASONING_EPOCH.with(Cell::get);
         let result = read();
         if result.is_some() || INCOMPLETE_REASONING_EPOCH.with(Cell::get) == epoch_before {
@@ -1138,6 +1141,7 @@ impl PureFactContext {
                 }
                 self.memoized_condition_decision(
                     ConditionDecisionKey::SharedBoolean(root.id()),
+                    None,
                     || {
                         let field = view.stored_field();
                         if is_integer {
@@ -1197,12 +1201,8 @@ impl PureFactContext {
         relation: CompareRelation,
         [left, right]: [&OldMachineTerm; 2],
     ) -> Option<bool> {
-        let key = ConditionDecisionKey::from_written_comparison(
-            format,
-            relation,
-            [left.clone(), right.clone()],
-        );
-        self.memoized_condition_decision(key, || {
+        let key = ConditionDecisionKey::from_written_comparison(format, relation, [left, right]);
+        self.memoized_condition_decision(key, Some(format), || {
             self.decide_machine_as_written(view, format, relation, [left, right])
                 .or_else(|| {
                     let input = view.stored_field();
@@ -3109,7 +3109,7 @@ fn stored_comparison_memoizes_the_selected_read_over_write_answer() {
     let scope = PureFactContextIdScope::enter(&context);
     let key = (
         scope.id,
-        ConditionDecisionKey::from_written_comparison(format, relation, [load, limit]),
+        ConditionDecisionKey::from_written_comparison(format, relation, [&load, &limit]),
     );
     assert!(!DECIDE_MEMO.with(|memo| memo.borrow().contains_key(&key)));
     assert_eq!(context.decide_boolean_operand(view), Some(true));
