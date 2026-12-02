@@ -326,7 +326,7 @@ fn defer_post_execution_case_split<'a>(
 ) -> Driven<Proof<'a>> {
     let has_finishing_arm = [then_branch, else_branch]
         .into_iter()
-        .any(|arm| direct_finish_position(arm).is_some());
+        .any(|arm| direct_finish_site(arm).is_some());
     if ensuring.is_none() {
         let join = if disjunction {
             return_cases_fact_join(condition, None, then_branch, else_branch)
@@ -1158,7 +1158,7 @@ fn deferred_region_with_bindings(
                     && !ends_after_split(continuation)
                     && [then_branch.as_ref(), else_branch.as_ref()]
                         .into_iter()
-                        .all(|arm| direct_finish_position(arm).is_none())
+                        .all(|arm| direct_finish_site(arm).is_none())
                 {
                     return Err(Decline::TerminalIfContinuation(*source_index));
                 }
@@ -1220,7 +1220,7 @@ fn deferred_region_with_bindings(
                 }
                 let has_finishing_arm = [then_branch.as_ref(), else_branch.as_ref()]
                     .into_iter()
-                    .any(|arm| direct_finish_position(arm).is_some());
+                    .any(|arm| direct_finish_site(arm).is_some());
                 if !has_finishing_arm && ensuring.is_some() {
                     return Err(Decline::Shape);
                 }
