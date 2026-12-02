@@ -10069,7 +10069,8 @@ impl ExecutionState {
                     .map_err(|_| "Requires a current authority count")?
             } else {
                 events
-                    .observe_current_symbolic_count(&description)
+                    .observe_symbolic(&description)
+                    .map(|count| count.into_current_count())
                     .ok_or("Requires a current authority count")?
             };
             counts.push(count);

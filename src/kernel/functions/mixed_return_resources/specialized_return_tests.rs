@@ -417,7 +417,7 @@ fn authority_returns_retain_ledger_counts_and_refuse_a_duplicate_held_authority(
         .unwrap()
         .observe_symbolic(description)
         .unwrap()
-        .entry_count;
+        .written_entry_count();
     assert!(evidence.authorities[0].1.root().is_some());
     assert_eq!(evidence.authorities[0].1.old_form(), &expected);
     assert_eq!(evidence.authorities[0].0, body.transfers[1].source);

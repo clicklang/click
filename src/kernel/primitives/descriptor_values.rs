@@ -1354,9 +1354,19 @@ impl StoredConditionTerm {
         left: &OldMachineTerm,
         right: &OldMachineTerm,
     ) -> Self {
+        Self::signed_int32_at_least_views(left.into(), right.into())
+    }
+
+    pub(in crate::kernel) fn signed_int32_at_least_views(
+        left: MachineOperandView<'_>,
+        right: MachineOperandView<'_>,
+    ) -> Self {
         let format = MachineIntegerType::Int32;
         let mut import = KernelTermImport::for_exact_field_inputs();
-        let operands = [left, right].map(|operand| import.machine(format, operand));
+        let operands = [left, right].map(|operand| match operand {
+            MachineOperandView::Shared(root) => root.clone(),
+            MachineOperandView::Old(word) => import.machine(format, word),
+        });
         Self::from_root(KernelTerm::boolean_comparison(
             format,
             CompareRelation::GreaterEqual,
