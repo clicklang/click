@@ -5638,8 +5638,11 @@ fn describe_parameter_struct_field_pointer(
         if byte_width.is_some_and(|byte_width| pointee_width != byte_width) {
             return None;
         }
-        let field_offset = diagnostic_pointer_element_index_from_base(&loaded_at, base, 1)?;
-        (field.offset().bytes().map(OldMachineTerm::constant) == Some(field_offset)).then(|| {
+        let bytes = field.offset().bytes()?;
+        let matches_offset = with_diagnostic_pointer_index(&loaded_at, base, 1, |index| {
+            index.written_literal_bits() == Some((MachineIntegerType::Int32, u128::from(bytes)))
+        })?;
+        matches_offset.then(|| {
             describe_field_place(
                 &crate::surface::surface_parameter_binding(parameter.binding_name()).to_string(),
                 name,
@@ -5979,8 +5982,9 @@ fn with_diagnostic_pointer_index<R>(
 fn written_diagnostic_index(view: MachineOperandView<'_>) -> OldMachineTerm {
     match view {
         MachineOperandView::Old(word) => word.clone(),
-        MachineOperandView::Shared(root) => crate::kernel::KernelTermExport::machine(root)
-            .expect("written diagnostic address index"),
+        MachineOperandView::Shared(root) => root.retained_machine_leaf().unwrap_or_else(|| {
+            crate::kernel::KernelTermExport::machine(root).expect("written diagnostic address index")
+        }),
     }
 }
 
