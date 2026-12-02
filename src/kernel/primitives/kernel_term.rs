@@ -4,6 +4,7 @@
 use super::integer::{IntegerIdentity, IntegerRangeIdentity, IntegerShallowKey};
 use super::*;
 use crate::kernel::MachineCastSpelling;
+use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
 mod boolean;
 pub(crate) use boolean::BooleanOperandView;
 pub use boolean::KernelPointerEquality;
@@ -345,6 +346,21 @@ impl KernelImportedScalar {
                 Self::call_input(argument).expect("scalar call argument").1
             }
         }
+    }
+
+    pub(in crate::kernel) fn stored_word_key(&self) -> Option<ScalarStorageKey> {
+        let (ImportedScalarSource::Exact(word) | ImportedScalarSource::Observed(word)) =
+            &self.source
+        else {
+            return None;
+        };
+        Some(match word.as_ref() {
+            WrittenWordInput::Word(slot) => ScalarStorageKey::for_written_slot(slot),
+            WrittenWordInput::Call(call) => {
+                let (name, slots) = call.parts();
+                ScalarStorageKey::for_written_call(name, slots)
+            }
+        })
     }
 
     fn call_input(argument: &KernelCallArgument) -> Option<(ProgramType, &OldMachineTerm)> {
@@ -2038,12 +2054,16 @@ impl KernelTerm {
     }
 
     fn imported_scalar(ty: ProgramType, value: &OldMachineTerm) -> Self {
+        Self::owned_imported_scalar(ty, value.clone())
+    }
+
+    pub(in crate::kernel) fn owned_imported_scalar(ty: ProgramType, value: OldMachineTerm) -> Self {
         Self::intern(
             KernelType::Program(ty),
             KernelTermNode::ImportedScalar(KernelImportedScalar {
                 carrier: ty,
                 machine_key: None,
-                source: ImportedScalarSource::Exact(Arc::new(WrittenWordInput::new(value.clone()))),
+                source: ImportedScalarSource::Exact(Arc::new(WrittenWordInput::new(value))),
             }),
         )
     }
