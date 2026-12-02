@@ -1363,6 +1363,11 @@ impl StoredProgramPayload {
             read @ OldMachineTerm::MemoryLoad(..) => WrittenMachineProducer::Read(
                 WrittenMachineRead::from_word(read).expect("matched read"),
             ),
+            OldMachineTerm::IntegerToMachine { value, destination } => {
+                let root = KernelTerm::integer_to_machine(destination, value.root().clone())
+                    .expect("stored Integer operand");
+                return Self::Value(root.with_machine_observation_type(carrier).into());
+            }
             OldMachineTerm::IntegerAddress(address, class) => {
                 WrittenMachineProducer::Address(address, class)
             }
