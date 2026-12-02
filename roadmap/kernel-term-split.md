@@ -1308,6 +1308,15 @@ cell descriptor. Floating certificate comparisons retain the read's point,
 address and load kind and distinguish literal carriers with equal bits.
 [Specification cells](https://github.com/clicklang/click/pull/5041)
 
+Read-over-write replay keeps the captured outcome and diagnostic cell.
+Surface raising carries the stored integer and floating literal, and a
+sequence literal raises and renders each captured slot in order. Array
+arguments retain their recorded point when the specification selects the
+array block. The floating read regressions cover both widths, selected
+points sharing a memory, load kind and cold native output.
+[Proof outcomes](https://github.com/clicklang/click/pull/5047),
+[combined floating-read checks](https://github.com/clicklang/click/pull/5039#issuecomment-7337373198)
+
 The slice-entry span and coverage expose two downstream dependencies.
 Filing the slice local reaches the native pointer through `held_address_base`.
 Indexing its comparison reaches the written operands through
@@ -1334,6 +1343,16 @@ Surface normalization retains word calls and their ordered arguments.
 Its remaining arithmetic compatibility call is in the child visit in
 `checking::normalization::machine::normalize`, which passes
 `field.old_form()` to `normalize_bitvector` for the native operator rules.
+
+The graph and comparison interfaces still constrain three callers.
+Different floating outcomes in `retained_values_equal_for_memory_resolution`
+reach `bitvector_terms_proven_equal_for_memory_resolution`, whose memo key
+takes two native words. `materialized_load_is_unchanged` reaches
+`checked_atomic_load_equality` with two written read leaves. The checked
+sequence predicates in `sequence_member_comparisons` and
+`finite_sequence_equalities` use `program_value_comparison_proposition`,
+including the canonical 64-bit equality from `distinct_word64_equality`.
+A retained replacement must preserve the same reductions and refusals.
 
 The regular fact-stability audit at master `88b15397d5` checked 1,425,032
 lowerings and reported 110 differences. The recorded differences occur at

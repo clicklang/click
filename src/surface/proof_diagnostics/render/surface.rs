@@ -1510,7 +1510,7 @@ impl Printer<'_> {
         match sequence.node.as_ref() {
             SequenceTermNode::Literal(values) => {
                 let mut elements = Vec::new();
-                for value in values.iter() {
+                for index in 0..values.len() {
                     if self.remaining == 0 {
                         if !self.source_mode() {
                             return None;
@@ -1518,7 +1518,11 @@ impl Printer<'_> {
                         elements.push("…".into());
                         break;
                     }
-                    elements.push(self.cvalue(value, depth + 1)?.text);
+                    let value = match values.retained_element(index) {
+                        Some(value) => self.stored_cvalue(&value.clone().into(), depth + 1),
+                        None => self.cvalue(values.get(index)?, depth + 1),
+                    }?;
+                    elements.push(value.text);
                 }
                 Some(atom(format!("[{}]", elements.join(", "))))
             }
@@ -1690,16 +1694,7 @@ impl Printer<'_> {
         if let Some((point, address, kind)) = view.written_read_point()
             && kind != crate::kernel::LoadKind::SliceCount
         {
-            if self.source_mode()
-                && !self.labels.source_read_names.is_empty()
-                && let Some(name) = self.labels.source_read_name_for((
-                    crate::kernel::KernelMemoryRead::at(point.clone(), &address),
-                    kind,
-                ))
-            {
-                return Some(atom(name.to_owned()));
-            }
-            return self.load_at(point, &address, kind, depth);
+            return self.named_load_at(point, &address, kind, depth);
         }
         if let Some((format, op, [left, right])) = view.binary() {
             use MachineBinaryOp as Op;
@@ -1951,6 +1946,25 @@ impl Printer<'_> {
             Some(address) => dereference(address),
             None => "…".into(),
         }
+    }
+
+    fn named_load_at(
+        &mut self,
+        point: &crate::kernel::ProgramPoint,
+        address: &Address,
+        kind: crate::kernel::LoadKind,
+        depth: usize,
+    ) -> Option<Spelled> {
+        if self.source_mode()
+            && !self.labels.source_read_names.is_empty()
+            && let Some(name) = self.labels.source_read_name_for((
+                crate::kernel::KernelMemoryRead::at(point.clone(), address),
+                kind,
+            ))
+        {
+            return Some(atom(name.to_owned()));
+        }
+        self.load_at(point, address, kind, depth)
     }
 
     fn load_at(
@@ -2868,6 +2882,35 @@ impl Printer<'_> {
         value: &crate::kernel::StoredProgramValue,
         depth: usize,
     ) -> Option<Spelled> {
+        if let Some(root) = value.retained().root()
+            && let Some(float) = crate::kernel::FloatOperandView::from_shared(root)
+        {
+            if let Some(spelling) = crate::surface::diagnostics::exact_float_operand_spelling(float)
+            {
+                if let Err(elided) = self.enter(depth) {
+                    return elided;
+                }
+                return self.source_mode().then(|| atom(spelling));
+            }
+            if let crate::kernel::KernelTermNode::FloatRead(read) = root.node() {
+                if let Err(elided) = self.enter(depth) {
+                    return elided;
+                }
+                if !self.source_mode() {
+                    return None;
+                }
+                if let Err(elided) = self.enter(depth + 1) {
+                    return elided;
+                }
+                let (point, cell) = read.parts();
+                return self.named_load_at(
+                    point,
+                    cell.written().ok()?,
+                    float.format().load_kind(),
+                    depth + 2,
+                );
+            }
+        }
         let Some((format, word)) = value.value().written_machine() else {
             return self.cvalue(value.old_form(), depth);
         };
@@ -4248,6 +4291,57 @@ mod tests {
         let now = source(&defined_at(&current), &mut labels);
         assert!(now.starts_with("defined("), "{now}");
         assert!(now.contains("current_ptr"), "{now}");
+    }
+
+    #[test]
+    fn retained_float_reads_take_the_name_for_the_selected_point_and_load_kind() {
+        use crate::kernel::{
+            ExecutionValue, KernelFloatType, KernelMemoryRead, KernelTerm, KernelTermImport,
+        };
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+        let mut labels = MemoryStateLabels::ambient();
+        let points = [(); 2].map(|()| {
+            ExecutionState::new()
+                .begin_function_entry_memory()
+                .program_point()
+                .entry_integer_version(&cell, LoadKind::Int32)
+                .unwrap()
+        });
+        assert_ne!(points[0].read_version_id(), points[1].read_version_id());
+        for (i, point) in points.iter().enumerate() {
+            for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+                labels.fallback_read_name(
+                    (
+                        KernelMemoryRead::at(point.clone(), &cell),
+                        format.load_kind(),
+                    ),
+                    format!("point_{i}_{format:?}"),
+                );
+            }
+        }
+        for (i, point) in points.iter().enumerate().rev() {
+            for format in [KernelFloatType::Float64, KernelFloatType::Float32] {
+                let root = KernelTerm::float_read(format, point.clone(), cell.shared().clone());
+                let value = ExecutionValue::Shared(root.clone()).into();
+                assert_eq!(
+                    source_stored_value(&value, &mut labels),
+                    format!("point_{i}_{format:?}")
+                );
+                assert!(!root.has_cached_native_argument());
+            }
+        }
+        let root = KernelTermImport::default().float(
+            KernelFloatType::Float64,
+            &OldMachineTerm::uint64_constant(0x7ff8_0000_0000_0412),
+        );
+        let value = ExecutionValue::Shared(root.clone()).into();
+        assert_eq!(
+            source_stored_value(&value, &mut labels),
+            "float64_from_bits(0x7ff8000000000412u64)"
+        );
+        assert!(!root.has_cached_native_argument());
     }
 
     #[test]

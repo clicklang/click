@@ -1473,7 +1473,9 @@ pub(in crate::surface) fn synthesize_stored_surface_value(
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
     let Some(root) = value.producer_root().filter(|root| {
-        matches!(root.ty(), crate::kernel::KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some())
+        matches!(root.ty(), crate::kernel::KernelType::Program(ty)
+            if MachineIntegerType::from_program_type(*ty).is_some()
+                || crate::kernel::KernelFloatType::from_program_type(*ty).is_some())
     }) else {
         return synthesize_surface_value(value.old_form(), parameter_binding, state);
     };
@@ -2988,21 +2990,12 @@ fn synthesize_surface_atomic_proposition(
         });
     }
     if let Proposition::SequenceMembership { element, sequence } = proposition {
-        if !matches!(
-            element.program_type(),
-            ProgramType::Int32 | ProgramType::UInt64
-        ) {
-            return None;
-        }
-        let element = match element.producer_root() {
-            Some(root) => raise_kernel_term(&root, parameter_binding, state, bound_variables)?,
-            None => synthesize_surface_sequence_element(
-                element.old_form(),
-                parameter_binding,
-                state,
-                bound_variables,
-            )?,
-        };
+        let element = synthesize_retained_sequence_element(
+            element.retained(),
+            parameter_binding,
+            state,
+            bound_variables,
+        )?;
         return Some(SyntaxProposition::Comparison {
             left: element,
             operator: ComparisonOperator::In,
@@ -5162,17 +5155,9 @@ fn raise_kernel_term_dispatch(
             };
             raise_float_read(read, *value_type, parameter_binding, state, bound_variables)?
         }
-        Node::FloatLiteral { .. } => SyntaxTerm::ProgramExpression(ProgramExpression::value(
-            crate::kernel::KernelTermExport::float(term).ok()?,
-        )),
-        Node::MachineLiteral(literal) => {
-            let KernelType::Program(ty) = term.ty() else {
-                return None;
-            };
-            SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                literal.value_at(MachineIntegerType::from_program_type(*ty)?),
-            ))
-        }
+        Node::FloatLiteral { .. } | Node::MachineLiteral(_) => SyntaxTerm::ProgramExpression(
+            ProgramExpression::value(crate::kernel::ExecutionValue::Shared(term.clone())),
+        ),
         Node::MachineBinary { .. } => unreachable!("machine binary operation dispatch"),
         Node::MachineUnary { operand, .. } => SyntaxTerm::BitwiseNot(Box::new(recurse(operand)?)),
         Node::IntegerAddress { .. } | Node::ThreadHandle(_) => {
@@ -6500,6 +6485,24 @@ fn synthesize_typed_word_read(
     })
 }
 
+fn synthesize_retained_sequence_element(
+    value: &crate::kernel::RetainedProgramValue,
+    parameters: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    if !matches!(
+        value.program_type(),
+        ProgramType::Int32 | ProgramType::UInt64
+    ) {
+        return None;
+    }
+    match value.producer_root() {
+        Some(root) => raise_kernel_term(&root, parameters, state, bound),
+        None => synthesize_surface_sequence_element(value.old_form(), parameters, state, bound),
+    }
+}
+
 fn synthesize_surface_sequence_element(
     value: &ProgramValue,
     parameter_binding: ParameterBinding<'_>,
@@ -6523,10 +6526,17 @@ fn synthesize_surface_sequence(
     let _frame = SurfaceSynthesisFrame::enter("sequence")?;
     Some(match value.node.as_ref() {
         crate::kernel::SequenceTermNode::Literal(values) => SyntaxTerm::SequenceLiteral(
-            values
-                .iter()
-                .map(|value| {
-                    synthesize_surface_sequence_element(value, parameter_binding, state, bound)
+            (0..values.len())
+                .map(|index| match values.retained_element(index) {
+                    Some(value) => {
+                        synthesize_retained_sequence_element(value, parameter_binding, state, bound)
+                    }
+                    None => synthesize_surface_sequence_element(
+                        values.get(index)?,
+                        parameter_binding,
+                        state,
+                        bound,
+                    ),
                 })
                 .collect::<Option<Vec<_>>>()?,
         ),

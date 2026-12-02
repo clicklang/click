@@ -6028,7 +6028,9 @@ pub(in crate::surface) fn exact_float_literal_spelling(value: &ProgramValue) -> 
     exact_float_operand_spelling(crate::kernel::FloatOperandView::from_value(value)?)
 }
 
-fn exact_float_operand_spelling(value: crate::kernel::FloatOperandView<'_>) -> Option<String> {
+pub(in crate::surface) fn exact_float_operand_spelling(
+    value: crate::kernel::FloatOperandView<'_>,
+) -> Option<String> {
     use crate::kernel::{KernelFloatType, MachineIntegerType};
     let (carrier, bits) = value.literal()?;
     match (value.format(), carrier) {

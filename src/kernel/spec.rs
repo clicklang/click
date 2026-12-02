@@ -9012,11 +9012,9 @@ fn evaluate_spec_pure_function_argument_paths_in(
             )?
             .into_iter()
             .map(|path| {
-                // Preserve the existing selected state; retain the pointer
-                // expression separately from its native descriptor reading.
                 let version = source
                     .as_ref()
-                    .map(|source| array_ref_argument_point(source, &path.value.native()));
+                    .map(|source| array_ref_argument_point(source, &path.value));
                 let value = if budget.machine_result_production_disabled
                     || !path.value.program_type().is_pointer()
                 {
@@ -9045,11 +9043,19 @@ fn evaluate_spec_pure_function_argument_paths_in(
 
 /// Use an indexed external array version when the recorded suffix preserves
 /// it, including across calls confined to automatic objects.
-fn array_ref_argument_point(source: &ProgramPoint, pointer: &ProgramValue) -> ProgramPoint {
-    let ProgramValue::Pointer(pointer) = pointer else {
+fn array_ref_argument_point(source: &ProgramPoint, value: &SpecValue) -> ProgramPoint {
+    let pointer = value.shared_pointer().or_else(|| {
+        let PureFunctionArgument::Value(ProgramValue::Pointer(pointer)) =
+            value.shared()?.written_argument()?
+        else {
+            return None;
+        };
+        Some(pointer.shared())
+    });
+    let Some(pointer) = pointer else {
         return source.clone();
     };
-    let block = &pointer.address().base;
+    let block = pointer.node().address.atom();
     if let Some(version) = indexed_array_version(source, block) {
         return version;
     }

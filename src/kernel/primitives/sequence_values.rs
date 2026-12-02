@@ -46,13 +46,15 @@ impl SequenceValues {
                 .map(RetainedProgramValue::into_value),
         }
     }
-    pub(crate) fn retained_value_ref(&self, index: usize) -> Option<&ExecutionValue> {
+    pub(crate) fn retained_element(&self, index: usize) -> Option<&RetainedProgramValue> {
         match self.0.as_ref() {
             SequenceValuesStorage::Input(_) => None,
-            SequenceValuesStorage::Retained(values) => {
-                values.get(index).map(RetainedProgramValue::value)
-            }
+            SequenceValuesStorage::Retained(values) => values.get(index),
         }
+    }
+    pub(crate) fn retained_value_ref(&self, index: usize) -> Option<&ExecutionValue> {
+        self.retained_element(index)
+            .map(RetainedProgramValue::value)
     }
     pub(crate) fn map_values(
         &self,
