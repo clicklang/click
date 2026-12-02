@@ -100,10 +100,10 @@ fn stored_binary_values_keep_the_operation_format_and_the_written_bits_of_each_l
         let StoredProgramPayload::Machine {
             carrier: MachineIntegerType::UInt32,
             written:
-                WrittenMachineProducer::Binary {
+                WrittenMachineProducer::Binary(WrittenLeafBinary {
                     format: MachineIntegerType::Int32,
                     ..
-                },
+                }),
             output,
         } = &stored.0.value
         else {

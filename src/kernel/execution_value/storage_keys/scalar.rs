@@ -263,6 +263,7 @@ impl ScalarStorageKey {
                 Self::integer_conversion(value, *destination)
             }
             WrittenWordSlot::FloatArithmetic(operation, _) => operation.storage_key().clone(),
+            WrittenWordSlot::Binary(operation, _) => operation.key(),
             WrittenWordSlot::Produced(producer) => producer.storage_key().clone(),
             WrittenWordSlot::Other(word) => Self::native(word),
         }

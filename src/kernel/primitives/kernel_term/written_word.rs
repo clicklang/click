@@ -1,5 +1,6 @@
 //! Written machine inputs whose argument formats need not be known.
 use super::*;
+use crate::kernel::execution_value::WrittenLeafBinary;
 use std::sync::OnceLock;
 
 #[derive(Debug)]
@@ -87,6 +88,7 @@ pub(crate) enum WrittenWordSlot {
         OnceLock<OldMachineTerm>,
     ),
     FloatArithmetic(StoredFloatArithmetic, OnceLock<OldMachineTerm>),
+    Binary(WrittenLeafBinary, OnceLock<OldMachineTerm>),
     Other(OldMachineTerm),
 }
 
@@ -113,6 +115,10 @@ impl From<OldMachineTerm> for WrittenWordSlot {
             OldMachineTerm::FloatArithmetic(operation) => {
                 Self::FloatArithmetic(operation, OnceLock::new())
             }
+            word @ OldMachineTerm::Binary { .. } => match WrittenLeafBinary::from_word(&word) {
+                Some(operation) => Self::Binary(operation, OnceLock::new()),
+                None => Self::Other(word),
+            },
             OldMachineTerm::PureFunctionApplication { name, arguments } => {
                 Self::untyped_call(name, arguments.into_iter().map(Self::from))
             }
@@ -177,6 +183,7 @@ impl WrittenWordSlot {
             Self::FloatArithmetic(operation, word) => {
                 word.get_or_init(|| OldMachineTerm::FloatArithmetic(operation.clone()))
             }
+            Self::Binary(operation, word) => word.get_or_init(|| operation.word()),
             Self::Other(word) => word,
         }
     }
@@ -253,6 +260,50 @@ mod tests {
                 assert!(output.get().is_none());
                 assert_eq!(selected.class(), Some(CAccessClass::Scalar(class)));
             }
+        }
+    }
+
+    #[test]
+    fn unsized_binary_slots_build_keys_without_reconstructing_other_words() {
+        use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
+
+        for first in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let second = if first == MachineIntegerType::Int32 {
+                MachineIntegerType::UInt32
+            } else {
+                MachineIntegerType::Int32
+            };
+            let arguments = [first, second].map(|format| OldMachineTerm::Binary {
+                op: MachineBinaryOp::Subtract,
+                format,
+                left: Box::new(OldMachineTerm::Variable(Variable(997552))),
+                right: Box::new(OldMachineTerm::literal_word(
+                    MachineIntegerType::UInt8,
+                    0x101,
+                )),
+            });
+            let word = OldMachineTerm::PureFunctionApplication {
+                name: "subtract_slots".into(),
+                arguments: arguments.to_vec(),
+            };
+            let before = ScalarStorageKey::native(&word);
+            let producer =
+                KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt64, word);
+            assert_eq!(producer.scalar_storage_key(), before);
+            let (_, slots) = producer.node().written_word_slots().unwrap();
+            let [
+                WrittenWordSlot::Binary(a, a_output),
+                WrittenWordSlot::Binary(b, b_output),
+            ] = slots
+            else {
+                panic!("binary operands");
+            };
+            assert_ne!(a.key(), b.key());
+            assert!(a_output.get().is_none());
+            assert!(b_output.get().is_none());
+            assert_eq!(slots[1].word(), &arguments[1]);
+            assert!(a_output.get().is_none());
         }
     }
 
