@@ -346,7 +346,7 @@ mod tests {
                 .reference_observation
                 .is_borrow()
         );
-        assert!(root.cached_condition_output().is_none());
+
         assert!(
             !fact
                 .with_proposition(Proposition::condition_is(

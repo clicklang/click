@@ -1,5 +1,5 @@
 use super::*;
-use crate::kernel::{MemoryRange, OldConditionTerm, OldMachineTerm, Resource, Variable};
+use crate::kernel::{MemoryRange, OldMachineTerm, Resource, StoredConditionTerm, Variable};
 
 #[test]
 fn stated_symbolic_write_separation_ignores_nearby_facts_and_aliases() {
@@ -31,14 +31,14 @@ fn stated_symbolic_write_separation_ignores_nearby_facts_and_aliases() {
     let mut samples = Vec::new();
     for count in [4, 16, 64, 256] {
         let mut facts = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::address_equal(write.clone(), alias.clone()),
+            StoredConditionTerm::address_equal(&write.clone(), &alias.clone()),
             true,
         );
         for candidate in 0..count {
             facts = facts.assume_condition_field(
-                OldConditionTerm::address_equal(
-                    write.clone(),
-                    Address::symbolic(Variable(71_000 + candidate)),
+                StoredConditionTerm::address_equal(
+                    &write.clone(),
+                    &Address::symbolic(Variable(71_000 + candidate)),
                 ),
                 true,
             );
@@ -55,9 +55,9 @@ fn stated_symbolic_write_separation_ignores_nearby_facts_and_aliases() {
         let mut cold = fixed.clone();
         for candidate in 0..count {
             cold = cold.assume_condition_field(
-                OldConditionTerm::address_equal(
-                    write.clone(),
-                    Address::symbolic(Variable(73_000 + candidate)),
+                StoredConditionTerm::address_equal(
+                    &write.clone(),
+                    &Address::symbolic(Variable(73_000 + candidate)),
                 ),
                 true,
             );

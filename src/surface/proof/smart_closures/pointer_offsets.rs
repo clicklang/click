@@ -356,7 +356,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         };
         if let (Some((condition, true)), [a], [b]) = (
-            input.goal().and_then(Proposition::old_condition),
+            input.goal().and_then(|goal| match goal {
+                Proposition::ConditionIs(condition, true) => Some((condition, true)),
+                _ => None,
+            }),
             left.indices.as_slice(),
             right.indices.as_slice(),
         ) && crate::kernel::proof::fact_reasoning::pointer_projection_source(condition).is_some()

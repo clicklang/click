@@ -18,7 +18,7 @@ fn unsupported_admission_never_discovers_related_owners_or_aliases() {
             for index in 1..count {
                 if aliases {
                     facts = facts.assume_condition_field(
-                        OldConditionTerm::address_equal(pointer(0), pointer(index)),
+                        StoredConditionTerm::address_equal(&pointer(0), &pointer(index)),
                         true,
                     );
                 } else {
@@ -151,9 +151,9 @@ fn certified_group_and_loop_exchange_keep_fixed_memory_boundaries_as_aliases_gro
             for index in 0..count {
                 if aliases {
                     assumptions = assumptions.assume_condition_field(
-                        OldConditionTerm::address_equal(
-                            base.clone(),
-                            Address::symbolic(Variable(8_798_000 + u64::from(index))),
+                        StoredConditionTerm::address_equal(
+                            &base.clone(),
+                            &Address::symbolic(Variable(8_798_000 + u64::from(index))),
                         ),
                         true,
                     );
@@ -278,7 +278,7 @@ fn symbolic_boundaries_are_bounded_as_owners_aliases_and_explicit_frames_grow() 
                             base.with_offset(AddressOffset::variable(Variable(8_799_000 + index)))
                         };
                         facts = facts.assume_condition_field(
-                            OldConditionTerm::address_equal(base.clone(), other),
+                            StoredConditionTerm::address_equal(&base.clone(), &other),
                             true,
                         );
                     }
@@ -546,9 +546,9 @@ fn cold_automatic_return_boundaries_do_not_visit_other_allocations() {
             let mut facts = PureFactContext::new();
             for index in 0..count {
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::address_equal(
-                        local(0),
-                        Address::symbolic(Variable(8_920_000 + u64::from(index))),
+                    StoredConditionTerm::address_equal(
+                        &local(0),
+                        &Address::symbolic(Variable(8_920_000 + u64::from(index))),
                     ),
                     true,
                 );
@@ -606,7 +606,7 @@ fn legacy_composition_cost_tracks_the_delta_and_written_neighbors() {
                 match axis {
                     "aliases" => {
                         facts = facts.assume_condition_field(
-                            OldConditionTerm::address_equal(pointer.clone(), other),
+                            StoredConditionTerm::address_equal(&pointer.clone(), &other),
                             true,
                         )
                     }

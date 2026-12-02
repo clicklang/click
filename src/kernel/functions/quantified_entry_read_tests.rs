@@ -228,13 +228,7 @@ fn symbolic_quantity_keeps_the_entry_field_read_through_materialization() {
     let Proposition::ConditionIs(condition, true) = &bound else {
         panic!("expected a positive resource quantity bound");
     };
-    assert!(
-        condition
-            .root()
-            .unwrap()
-            .cached_condition_output()
-            .is_none()
-    );
+
     assert_eq!(
         bound.machine_comparison_kind(),
         Some((

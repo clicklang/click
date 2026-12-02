@@ -399,9 +399,9 @@ fn offset_premise_shallow_decision_and_forks_scale() {
             crate::instrumentation::measure_deterministic_work(|| {
                 for i in 0..size {
                     parent = parent.clone().assume_condition_field(
-                        OldConditionTerm::address_offset_equal(
-                            AddressOffset::scale_int32(var(i), 4),
-                            AddressOffset::scale_int32(var(i + 1), 4),
+                        StoredConditionTerm::address_offset_equal(
+                            &AddressOffset::scale_int32(var(i), 4),
+                            &AddressOffset::scale_int32(var(i + 1), 4),
                         ),
                         true,
                     );
@@ -470,13 +470,15 @@ fn exact_alias_enumeration_ignores_unrelated_sources() {
         let _session = VerificationSession::enter();
         let a = Address::symbolic(Variable(960_000));
         let b = Address::symbolic(Variable(960_001));
-        let mut context = PureFactContext::new()
-            .assume_condition_field(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
+        let mut context = PureFactContext::new().assume_condition_field(
+            StoredConditionTerm::address_equal(&a.clone(), &b.clone()),
+            true,
+        );
         for i in 0..size {
             context = context.assume_condition_field(
-                OldConditionTerm::address_equal(
-                    Address::symbolic(Variable(970_000 + 2 * i)),
-                    Address::symbolic(Variable(970_001 + 2 * i)),
+                StoredConditionTerm::address_equal(
+                    &Address::symbolic(Variable(970_000 + 2 * i)),
+                    &Address::symbolic(Variable(970_001 + 2 * i)),
                 ),
                 true,
             );
@@ -546,9 +548,9 @@ fn unrelated_offset_inputs_preserve_the_selected_parameter_partition() {
             PureFactContext::new().assume_proposition(Proposition::ResourceComposition(resources));
         for i in 0..size {
             context = context.assume_condition_field(
-                OldConditionTerm::address_offset_equal(
-                    AddressOffset::scale_int32(var(i), 4),
-                    AddressOffset::scale_int32(var(i + 10_000), 4),
+                StoredConditionTerm::address_offset_equal(
+                    &AddressOffset::scale_int32(var(i), 4),
+                    &AddressOffset::scale_int32(var(i + 10_000), 4),
                 ),
                 true,
             );
@@ -588,7 +590,7 @@ fn complete_pointer_scalar_evidence_ignores_unrelated_inputs() {
         };
         for (a, b) in [(941_010, 941_011), (941_011, 941_012)] {
             context = context.assume_condition_field(
-                OldConditionTerm::pointer_equal(pointer(a), pointer(b)),
+                StoredConditionTerm::reduced_pointer_equal(&pointer(a), &pointer(b)),
                 true,
             );
         }

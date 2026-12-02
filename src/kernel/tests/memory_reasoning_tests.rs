@@ -679,8 +679,11 @@ fn a_sixty_four_bit_displacement_is_exact_only_where_a_fact_pins_it() {
     let wide = |unsigned: bool| AddressOffset::scaled_int64_node(value.clone(), 8, unsigned);
     let decide = |assumptions: &PureFactContext, unsigned: bool, target: i64| {
         assumptions.decide_boolean_operand(
-            OldConditionTerm::address_offset_equal(wide(unsigned), AddressOffset::constant(target))
-                .producer_view(),
+            StoredConditionTerm::address_offset_equal(
+                &wide(unsigned),
+                &AddressOffset::constant(target),
+            )
+            .producer_view(),
         )
     };
 
@@ -988,7 +991,7 @@ fn target_directed_transport_preserves_pointer_field_across_disjoint_buffer_writ
     let source =
         Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
     let target = Proposition::condition_is(
-        OldConditionTerm::address_offset_equal(current_offset, old_offset),
+        StoredConditionTerm::address_offset_equal(&current_offset, &old_offset),
         true,
     );
 
@@ -1152,7 +1155,7 @@ fn exact_separation_resolves_contained_symbolic_ranges_without_general_search() 
     let loaded_data = data.with_offset(loaded_data_offset.clone());
     let assumptions = assumptions
         .assume_proposition(Proposition::condition_is(
-            OldConditionTerm::address_offset_equal(loaded_data_offset, data.offset.clone()),
+            StoredConditionTerm::address_offset_equal(&loaded_data_offset, &data.offset.clone()),
             true,
         ))
         .assume_proposition(Proposition::condition_is(
@@ -1202,9 +1205,9 @@ fn direct_resource_match_uses_exact_field_load_equalities() {
 
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::address_offset_equal(
-                loaded_data.offset.clone(),
-                named_data.offset.clone(),
+            StoredConditionTerm::address_offset_equal(
+                &loaded_data.offset.clone(),
+                &named_data.offset.clone(),
             ),
             true,
         )
@@ -1669,7 +1672,7 @@ fn equivalent_field_derived_bases_frame_symbolic_index_store() {
     .expect("initializing the local preserves the owner's data field");
     // First connect the two explicit spellings of the array base.
     let address_equality = Proposition::condition_is(
-        OldConditionTerm::address_equal(execution_data.clone(), resource_data.clone()),
+        StoredConditionTerm::address_equal(&execution_data.clone(), &resource_data.clone()),
         true,
     );
     let base_premises = [base_equality.clone()];
@@ -1900,7 +1903,7 @@ fn direct_transport_rewrites_loads_inside_pointer_equality() {
         AddressOffset::constant(0),
     );
     let fact = Proposition::condition_is(
-        OldConditionTerm::address_equal(field_value, local_value.clone()),
+        StoredConditionTerm::address_equal(&field_value, &local_value.clone()),
         true,
     );
     let after = before.clone().with_block("local:result", 8);
@@ -1929,7 +1932,7 @@ fn direct_transport_rewrites_loads_inside_pointer_equality() {
     assert_eq!(
         target.as_ref(),
         &Proposition::condition_is(
-            OldConditionTerm::address_equal(transported_field_value, local_value),
+            StoredConditionTerm::address_equal(&transported_field_value, &local_value),
             true,
         )
     );
@@ -1957,7 +1960,7 @@ fn packed_word_pointer_transport_requires_all_eight_bytes() {
         ProgramType::VoidPointer,
     );
     let source = Proposition::condition_is(
-        OldConditionTerm::PointerEqual(Box::new(pointer), Box::new(parent)),
+        StoredConditionTerm::written_pointer_equal(&pointer, &parent),
         true,
     );
     let context = PureFactContext::new().assume_proposition(source.clone());
@@ -2027,16 +2030,7 @@ fn overflow_transport_keeps_exact_target_authority_and_written_operands() {
         ("source", guard),
         ("reversed target", reversed),
         ("subtraction target", subtract),
-    ] {
-        assert!(
-            condition
-                .root()
-                .unwrap()
-                .cached_condition_output()
-                .is_none(),
-            "{description} exported a condition"
-        );
-    }
+    ] {}
 }
 
 #[test]
@@ -2063,7 +2057,6 @@ fn direct_transport_rewrites_loads_inside_signed_add_overflow_guard() {
     };
     assert_eq!(source.as_ref(), &fact);
     assert_eq!(program_condition_fact_memories(target), vec![after]);
-    assert!(guard.root().unwrap().cached_condition_output().is_none());
 }
 
 #[test]
@@ -2082,18 +2075,18 @@ fn simple_pointer_equality_composes_interleaved_aliases_in_the_graph() {
     );
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::address_offset_equal(
-                final_pointer.offset.clone(),
-                state_pointer.offset.clone(),
+            StoredConditionTerm::address_offset_equal(
+                &final_pointer.offset.clone(),
+                &state_pointer.offset.clone(),
             ),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::address_equal(state_pointer, local_pointer.clone()),
+            StoredConditionTerm::address_equal(&state_pointer, &local_pointer.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::address_equal(local_pointer, Address::null()),
+            StoredConditionTerm::address_equal(&local_pointer, &Address::null()),
             true,
         );
 
@@ -2102,7 +2095,7 @@ fn simple_pointer_equality_composes_interleaved_aliases_in_the_graph() {
     assert!(assumptions.pointers_known_equal(&final_pointer, &Address::null()));
     assert_eq!(
         assumptions.decide_boolean_operand(
-            OldConditionTerm::address_equal(final_pointer, Address::null()).producer_view()
+            StoredConditionTerm::address_equal(&final_pointer, &Address::null()).producer_view()
         ),
         Some(true)
     );
@@ -2415,16 +2408,16 @@ fn equality_fact_matching_transports_both_pointer_offset_endpoints() {
         )
     };
     let fact = Proposition::condition_is(
-        OldConditionTerm::address_offset_equal(
-            load_offset(&before, &left),
-            load_offset(&before, &right),
+        StoredConditionTerm::address_offset_equal(
+            &load_offset(&before, &left),
+            &load_offset(&before, &right),
         ),
         true,
     );
     let target = Proposition::condition_is(
-        OldConditionTerm::address_offset_equal(
-            load_offset(&after, &left),
-            load_offset(&after, &right),
+        StoredConditionTerm::address_offset_equal(
+            &load_offset(&after, &left),
+            &load_offset(&after, &right),
         ),
         true,
     );
@@ -2470,9 +2463,9 @@ fn memory_load_equality_combines_equal_pointer_base_and_zero_index() {
     );
     let assumptions = PureFactContext::new()
         .assume_proposition(Proposition::condition_is(
-            OldConditionTerm::address_offset_equal(
-                AddressOffset::scale_int32(data_load, 4),
-                AddressOffset::scale_int32(data, 4),
+            StoredConditionTerm::address_offset_equal(
+                &AddressOffset::scale_int32(data_load, 4),
+                &AddressOffset::scale_int32(data, 4),
             ),
             true,
         ))
@@ -2511,7 +2504,7 @@ fn pointer_offset_equality_combines_equal_base_and_zero_index() {
     let target_offset = AddressOffset::scale_int32(target, 4);
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::address_offset_equal(base_offset.clone(), target_offset.clone()),
+            StoredConditionTerm::address_offset_equal(&base_offset.clone(), &target_offset.clone()),
             true,
         )
         .assume_condition_field(
@@ -2521,9 +2514,9 @@ fn pointer_offset_equality_combines_equal_base_and_zero_index() {
 
     assert_eq!(
         assumptions.decide_boolean_operand(
-            OldConditionTerm::address_offset_equal(
-                AddressOffset::add(base_offset, AddressOffset::scale_int32(index, 4),),
-                target_offset,
+            StoredConditionTerm::address_offset_equal(
+                &AddressOffset::add(base_offset, AddressOffset::scale_int32(index, 4),),
+                &target_offset
             )
             .producer_view()
         ),
@@ -2541,7 +2534,10 @@ fn a_struct_field_offset_is_distinct_from_offsets_off_its_stride_residue() {
     );
     for other in [0, 8, -8, 13] {
         assert_eq!(
-            OldConditionTerm::address_offset_equal(field.clone(), AddressOffset::constant(other)),
+            StoredConditionTerm::address_offset_equal(
+                &field.clone(),
+                &AddressOffset::constant(other)
+            ),
             crate::kernel::StoredConditionTerm::constant(false),
             "offset {other}",
         );
@@ -2550,23 +2546,23 @@ fn a_struct_field_offset_is_distinct_from_offsets_off_its_stride_residue() {
     // strides allow it: `y * 4` can be `x * 8 + 4`, `y * 8` cannot.
     let other_index = OldMachineTerm::var(Variable(94));
     assert_eq!(
-        OldConditionTerm::address_offset_equal(
-            field.clone(),
-            AddressOffset::scale_int32(other_index.clone(), 8),
+        StoredConditionTerm::address_offset_equal(
+            &field.clone(),
+            &AddressOffset::scale_int32(other_index.clone(), 8)
         ),
         crate::kernel::StoredConditionTerm::constant(false),
     );
     assert!(
-        OldConditionTerm::address_offset_equal(
-            field.clone(),
-            AddressOffset::scale_int32(other_index, 4)
+        StoredConditionTerm::address_offset_equal(
+            &field.clone(),
+            &AddressOffset::scale_int32(other_index, 4)
         )
         .producer_view()
         .pointer_offsets()
         .is_some()
     );
     assert!(
-        OldConditionTerm::address_offset_equal(field, AddressOffset::constant(12))
+        StoredConditionTerm::address_offset_equal(&field, &AddressOffset::constant(12))
             .producer_view()
             .pointer_offsets()
             .is_some()
@@ -2580,7 +2576,7 @@ fn a_struct_field_offset_at_a_constant_is_decided_by_its_index() {
         AddressOffset::scale_int32(index.clone(), 8),
         AddressOffset::constant(4),
     );
-    let at_twelve = OldConditionTerm::address_offset_equal(field, AddressOffset::constant(12));
+    let at_twelve = StoredConditionTerm::address_offset_equal(&field, &AddressOffset::constant(12));
     for (value, decided) in [(true, true), (false, false)] {
         let assumptions = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::int32_equal(index.clone(), OldMachineTerm::constant(1)),
@@ -3400,7 +3396,7 @@ fn one_exact_pointer_equality_resolves_an_unresolved_pointer_and_nothing_else_do
     let local = Address::new("local:q".into(), AddressOffset::constant(0));
     let equal = |left: &Address, right: &Address| {
         Proposition::condition_is(
-            OldConditionTerm::address_equal(left.clone(), right.clone()),
+            StoredConditionTerm::address_equal(&left.clone(), &right.clone()),
             true,
         )
     };
@@ -3443,7 +3439,7 @@ fn one_exact_pointer_equality_resolves_an_unresolved_pointer_and_nothing_else_do
 
     // A disequality is not an alias.
     let disequal = PureFactContext::new().assume_proposition(Proposition::condition_is(
-        OldConditionTerm::address_equal(symbolic.clone(), global.clone()),
+        StoredConditionTerm::address_equal(&symbolic.clone(), &global.clone()),
         false,
     ));
     assert!(!pointers_proven_distinct_for_memory_resolution(
@@ -4608,9 +4604,9 @@ fn assumptions_resolve_materialized_symbolic_memory_load_aliases() {
     for (index, pointer) in src_pointers.into_iter().enumerate() {
         let assumptions = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::address_offset_equal(
-                    symbolic_src.offset.clone(),
-                    pointer.offset.clone(),
+                StoredConditionTerm::address_offset_equal(
+                    &symbolic_src.offset.clone(),
+                    &pointer.offset.clone(),
                 ),
                 true,
             )
@@ -4701,9 +4697,9 @@ fn assumptions_reject_forall_based_on_a_shadowed_materialized_load_index() {
     );
     let proposition = Proposition::Implies(
         Box::new(Proposition::condition_is(
-            OldConditionTerm::address_offset_equal(
-                symbolic_src.offset.clone(),
-                src_pointers[0].offset.clone(),
+            StoredConditionTerm::address_offset_equal(
+                &symbolic_src.offset.clone(),
+                &src_pointers[0].offset.clone(),
             ),
             false,
         )),
@@ -4714,9 +4710,9 @@ fn assumptions_reject_forall_based_on_a_shadowed_materialized_load_index() {
             )),
             Box::new(Proposition::Implies(
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::address_offset_equal(
-                        symbolic_src.offset.clone(),
-                        src_pointers[1].offset.clone(),
+                    StoredConditionTerm::address_offset_equal(
+                        &symbolic_src.offset.clone(),
+                        &src_pointers[1].offset.clone(),
                     ),
                     true,
                 )),
@@ -4813,9 +4809,9 @@ fn assumptions_reject_forall_based_on_a_shadowed_prefix_index() {
         )),
         Box::new(Proposition::Implies(
             Box::new(Proposition::condition_is(
-                OldConditionTerm::address_offset_equal(
-                    symbolic_src.offset.clone(),
-                    AddressOffset::scaled_int32_node(i_bits.clone(), 4),
+                StoredConditionTerm::address_offset_equal(
+                    &symbolic_src.offset.clone(),
+                    &AddressOffset::scaled_int32_node(i_bits.clone(), 4),
                 ),
                 true,
             )),
@@ -4997,7 +4993,7 @@ fn wrapped_index_sum_does_not_decide_pointer_offsets_equal() {
     let sum = AddressOffset::raw_add(scaled(&i), scaled(&j));
     assert_ne!(
         assumptions.decide_boolean_operand(
-            OldConditionTerm::address_offset_equal(sum, scaled(&k)).producer_view()
+            StoredConditionTerm::address_offset_equal(&sum, &scaled(&k)).producer_view()
         ),
         Some(true),
         "a wrapped index sum must not affirm pointer-offset equality"
@@ -5013,9 +5009,9 @@ fn wrapped_index_sum_does_not_decide_pointer_offsets_equal() {
     );
     assert_eq!(
         k_is_two.decide_boolean_operand(
-            OldConditionTerm::address_offset_equal(
-                with_base(scaled(&k)),
-                with_base(AddressOffset::constant(8)),
+            StoredConditionTerm::address_offset_equal(
+                &with_base(scaled(&k)),
+                &with_base(AddressOffset::constant(8))
             )
             .producer_view()
         ),
@@ -5027,9 +5023,9 @@ fn wrapped_index_sum_does_not_decide_pointer_offsets_equal() {
     );
     assert_eq!(
         k_is_three.decide_boolean_operand(
-            OldConditionTerm::address_offset_equal(
-                with_base(scaled(&k)),
-                with_base(AddressOffset::constant(8)),
+            StoredConditionTerm::address_offset_equal(
+                &with_base(scaled(&k)),
+                &with_base(AddressOffset::constant(8))
             )
             .producer_view()
         ),
@@ -5042,7 +5038,7 @@ fn wrapped_index_sum_does_not_decide_pointer_offsets_equal() {
         .assume_condition_field(StoredConditionTerm::int32_equal(i.clone(), m.clone()), true);
     assert_eq!(
         same.decide_boolean_operand(
-            OldConditionTerm::address_offset_equal(scaled(&i), scaled(&m)).producer_view()
+            StoredConditionTerm::address_offset_equal(&scaled(&i), &scaled(&m)).producer_view()
         ),
         Some(true)
     );
@@ -6414,7 +6410,7 @@ fn memory_resolution_requires_the_loaded_cell_width() {
         .with_block("typed-cell", 8)
         .store(stored.clone(), uint16(7));
     let assumptions = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::address_equal(alias.clone(), stored.clone()),
+        StoredConditionTerm::address_equal(&alias.clone(), &stored.clone()),
         true,
     );
     for pointer in [&stored, &alias] {
@@ -6505,7 +6501,7 @@ fn symbolic_run_load_selection_checks_aliases_holes_and_width() {
             None
         );
         let alias = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::address_equal(read.clone(), base.offset_by_bytes(12)),
+            StoredConditionTerm::address_equal(&read.clone(), &base.offset_by_bytes(12)),
             true,
         );
         assert_eq!(
@@ -6521,7 +6517,7 @@ fn symbolic_run_load_selection_checks_aliases_holes_and_width() {
             AddressOffset::constant(0),
         );
         let base_alias = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::address_equal(other_base.clone(), base.clone()),
+            StoredConditionTerm::address_equal(&other_base.clone(), &base.clone()),
             true,
         );
         assert_eq!(
@@ -7053,9 +7049,10 @@ fn a_cached_parameter_partition_does_not_hide_aliases_or_wide_cells() {
             .known_value(&q),
         Some(int32(5))
     );
-    let alias = assumptions
-        .clone()
-        .assume_condition_field(OldConditionTerm::address_equal(p.clone(), q.clone()), true);
+    let alias = assumptions.clone().assume_condition_field(
+        StoredConditionTerm::address_equal(&p.clone(), &q.clone()),
+        true,
+    );
     assert!(
         !memory
             .without_possible_aliasing_cells(&p, 4, &alias)
@@ -7179,11 +7176,11 @@ fn a_parameter_partition_follows_transitive_interior_address_aliases() {
         original
             .clone()
             .assume_condition_field(
-                OldConditionTerm::address_equal(write.clone(), foreign.clone()),
+                StoredConditionTerm::address_equal(&write.clone(), &foreign.clone()),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::address_equal(foreign.clone(), q.clone()),
+                StoredConditionTerm::address_equal(&foreign.clone(), &q.clone()),
                 true,
             )
             .assume_condition_field(
@@ -7245,7 +7242,7 @@ fn a_parameter_partition_detects_exact_edges_reachable_through_numeric_aliases()
         equal(&p, &parameter(991_016)),
         equal(&foreign, &through),
     ];
-    let exact = OldConditionTerm::address_equal(foreign, q.clone());
+    let exact = StoredConditionTerm::address_equal(&foreign, &q.clone());
     let bridge = equal(&p, &through);
     for facts in [
         numeric.iter().chain([&exact]).collect::<Vec<_>>(),
@@ -7479,7 +7476,7 @@ fn stated_separation_decides_pointer_forms_with_scoped_nonempty_evidence() {
             left: Box::new(Resource::Memory(memory_range(left.clone(), 0, end.clone()))),
             right: Box::new(Resource::Memory(memory_range(right.clone(), 0, end))),
         };
-        let comparison = OldConditionTerm::address_equal(left.clone(), right.clone());
+        let comparison = StoredConditionTerm::address_equal(&left.clone(), &right.clone());
         assert!(comparison.producer_view().pointer_addresses().is_some());
         let bare = PureFactContext::new();
         let fact = separation(1u32.into());
@@ -7502,7 +7499,7 @@ fn stated_separation_decides_pointer_forms_with_scoped_nonempty_evidence() {
         assert!(!bare.contains_known(&unequal));
         assert_eq!(
             branch.decide_boolean_operand(
-                OldConditionTerm::address_equal(right.clone(), left.clone()).producer_view()
+                StoredConditionTerm::address_equal(&right.clone(), &left.clone()).producer_view()
             ),
             Some(false)
         );
@@ -7516,7 +7513,7 @@ fn stated_separation_decides_pointer_forms_with_scoped_nonempty_evidence() {
             branch
         };
         assert_eq!(
-            rebuilt.decide_pointer_disequality(comparison.old_form()),
+            rebuilt.decide_pointer_disequality(comparison.operand_view()),
             Some(false)
         );
         for end in [0u32.into(), OldMachineTerm::var(Variable(940_004))] {
@@ -7530,9 +7527,9 @@ fn stated_separation_decides_pointer_forms_with_scoped_nonempty_evidence() {
         if left.base != right.base {
             assert_eq!(
                 branch.decide_boolean_operand(
-                    OldConditionTerm::address_offset_equal(
-                        left.offset.clone(),
-                        right.offset.clone()
+                    StoredConditionTerm::address_offset_equal(
+                        &left.offset.clone(),
+                        &right.offset.clone()
                     )
                     .producer_view()
                 ),
@@ -7555,12 +7552,13 @@ fn kept_call_frame_uses_transitive_model_pointer_classes() {
     let middle = pointer(950_002);
     let owner = pointer(950_003);
     let first_link = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::address_equal(first.clone(), middle.clone()),
+        StoredConditionTerm::address_equal(&first.clone(), &middle.clone()),
         true,
     );
-    let assumptions = first_link
-        .clone()
-        .assume_condition_field(OldConditionTerm::address_equal(middle, owner.clone()), true);
+    let assumptions = first_link.clone().assume_condition_field(
+        StoredConditionTerm::address_equal(&middle, &owner.clone()),
+        true,
+    );
     assert!(assumptions.pointers_known_equal(&first, &owner));
     let ranges = ResourceContext::new_with_equalities(&assumptions).unchecked_with_fact(
         ResourceFact::own_memory(MemoryRange::new(owner.clone(), 2u32.into(), 4u32.into())),
@@ -7601,11 +7599,11 @@ fn kept_call_frame_with_loaded_owner_survives_equivalent_input_lineages() {
     let inputs = || {
         PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::address_equal(queried.clone(), middle.clone()),
+                StoredConditionTerm::address_equal(&queried.clone(), &middle.clone()),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::address_equal(middle.clone(), owner.clone()),
+                StoredConditionTerm::address_equal(&middle.clone(), &owner.clone()),
                 true,
             )
     };

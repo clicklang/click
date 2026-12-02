@@ -1500,7 +1500,7 @@ fn known_compound_comparison_work_is_linear_in_selected_clauses() {
 fn automatic_object_separation_ignores_ambient_address_facts() {
     use crate::kernel::{
         Address, AddressBase, AddressOffset, LocalBindingId, LocalFunctionId, LocalStorageInstance,
-        MemoryRange, OldConditionTerm, Resource, Variable,
+        MemoryRange, Resource, StoredConditionTerm, Variable,
     };
 
     let _session = crate::kernel::VerificationSession::enter();
@@ -1541,12 +1541,15 @@ fn automatic_object_separation_ignores_ambient_address_facts() {
     ];
     let samples = [4u64, 16, 64, 256].map(|size| {
         let mut facts = vec![Proposition::condition_is(
-            OldConditionTerm::address_equal(selected.clone(), alias.clone()),
+            StoredConditionTerm::address_equal(&selected.clone(), &alias.clone()),
             true,
         )];
         for i in 0..size {
             facts.push(Proposition::condition_is(
-                OldConditionTerm::address_equal(alias.clone(), Address::symbolic(Variable(10 + i))),
+                StoredConditionTerm::address_equal(
+                    &alias.clone(),
+                    &Address::symbolic(Variable(10 + i)),
+                ),
                 true,
             ));
             facts.push(Proposition::Predicate {
@@ -1647,15 +1650,16 @@ fn selected_match_conditionals_known_work_ignores_context_growth() {
 fn pointer_index_projection_looks_up_only_its_full_width_bound() {
     use crate::kernel::OffsetTree;
     use crate::kernel::proof::fact_reasoning::{known_bridge_leaf, pointer_projection_source};
-    use crate::kernel::{AddressOffset, OldConditionTerm, VerificationSession};
+    use crate::kernel::{AddressOffset, StoredConditionTerm, VerificationSession};
     let _session = VerificationSession::enter();
     let index = OldMachineTerm::var(Variable(970_020));
     let narrow = AddressOffset::scaled_int32_node(OldMachineTerm::uint32_from_64(index.clone()), 4);
     let wide = AddressOffset::scaled_int64_node(index.clone(), 4, true);
     let at_parameter =
         |offset| AddressOffset::add(AddressOffset::variable(Variable(970_021)), offset);
-    let compare = OldConditionTerm::address_offset_equal(at_parameter(narrow), at_parameter(wide));
-    let wide = pointer_projection_source(compare.old_form()).unwrap();
+    let compare =
+        StoredConditionTerm::address_offset_equal(&at_parameter(narrow), &at_parameter(wide));
+    let wide = pointer_projection_source(&compare).unwrap();
     let goal = Proposition::condition_is(compare, true);
     let exact = Proposition::condition_is(
         crate::kernel::IntegerComparisonOperator::LessEqual.written(

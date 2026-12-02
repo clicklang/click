@@ -131,7 +131,10 @@ fn bounded_symbolic_tag_lookup_ignores_unrelated_facts() {
                 StoredConditionTerm::signed_less_equal(tag.clone(), 1u32.into()),
                 true,
             )
-            .assume_condition_field(OldConditionTerm::pointer_aligned(pointer.clone(), 8), true);
+            .assume_condition_field(
+                StoredConditionTerm::pointer_aligned(pointer.clone(), 8),
+                true,
+            );
         for index in 0..size {
             context = context.assume_condition_field(
                 StoredConditionTerm::uint64_equal(

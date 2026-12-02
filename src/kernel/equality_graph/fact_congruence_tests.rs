@@ -79,8 +79,6 @@ fn overflow_congruence_reads_exact_scalar_arguments_in_written_order() {
     assert!(graph.knows_bool_value(BooleanOperandView::Shared(&written), false));
     assert!(!graph.knows_bool_value(BooleanOperandView::Shared(&written), true));
     assert!(!graph.knows_bool_value(BooleanOperandView::Shared(&reversed), false));
-    assert!(written.cached_condition_output().is_none());
-    assert!(reversed.cached_condition_output().is_none());
 }
 
 #[test]
@@ -177,14 +175,14 @@ fn pure_application_arguments_keep_states_types_and_argument_order() {
     let context = PureFactContext::new()
         .assume_proposition(held)
         .assume_condition(
-            OldConditionTerm::AddressEqual(Box::new(pointer("p")), Box::new(pointer("q"))),
+            StoredConditionTerm::written_address_equal(&pointer("p"), &pointer("q")),
             true,
         );
     assert!(!context.contains_known(&eq(f(&memory, pointer("q"), ProgramType::Int32), var(30))));
     let context = context.assume_condition(
-        OldConditionTerm::PointerEqual(
-            Box::new(Pointer::new(pointer("p"), ProgramType::Int32Pointer)),
-            Box::new(Pointer::new(pointer("q"), ProgramType::Int32Pointer)),
+        StoredConditionTerm::written_pointer_equal(
+            &Pointer::new(pointer("p"), ProgramType::Int32Pointer),
+            &Pointer::new(pointer("q"), ProgramType::Int32Pointer),
         ),
         true,
     );
@@ -254,7 +252,7 @@ fn fact_lookup_uses_pointer_read_congruence_after_a_late_address_alias() {
     let target = eq(f(&b), var(71));
     let context = PureFactContext::new().assume_proposition(source.clone());
     assert!(!context.contains_known(&target));
-    let alias = Proposition::condition_is(OldConditionTerm::address_equal(a, b), true);
+    let alias = Proposition::condition_is(StoredConditionTerm::address_equal(&a, &b), true);
     let context = context.assume_proposition(alias.clone());
     assert!(context.contains_known(&target));
     assert!(
@@ -349,15 +347,18 @@ fn pointer_disequality_projects_only_through_a_witnessed_common_base() {
             let left = coordinate_pointer(block.clone(), 71000);
             let right = coordinate_pointer(block, 71001);
             let alias = Proposition::condition_is(
-                OldConditionTerm::address_equal(source.clone(), left.clone()),
+                StoredConditionTerm::address_equal(&source.clone(), &left.clone()),
                 true,
             );
             let distinct = Proposition::condition_is(
-                OldConditionTerm::address_equal(source.clone(), right.clone()),
+                StoredConditionTerm::address_equal(&source.clone(), &right.clone()),
                 false,
             );
             let goal = Proposition::condition_is(
-                OldConditionTerm::address_offset_equal(left.offset.clone(), right.offset.clone()),
+                StoredConditionTerm::address_offset_equal(
+                    &left.offset.clone(),
+                    &right.offset.clone(),
+                ),
                 false,
             );
             let parent = PureFactContext::new().assume_proposition(if alias_first {
@@ -373,20 +374,23 @@ fn pointer_disequality_projects_only_through_a_witnessed_common_base() {
             });
             assert!(child.contains_known(&goal));
             assert!(child.contains_known(&Proposition::condition_is(
-                OldConditionTerm::address_offset_equal(right.offset.clone(), left.offset.clone()),
+                StoredConditionTerm::address_offset_equal(
+                    &right.offset.clone(),
+                    &left.offset.clone()
+                ),
                 false
             )));
             assert!(!parent.contains_known(&goal));
         }
     }
     let distinct = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::address_equal(pointer("allocation-a"), pointer("allocation-b")),
+        StoredConditionTerm::address_equal(&pointer("allocation-a"), &pointer("allocation-b")),
         false,
     );
     assert!(!distinct.contains_known(&Proposition::condition_is(
-        OldConditionTerm::address_offset_equal(
-            AddressOffset::constant(0),
-            AddressOffset::constant(0)
+        StoredConditionTerm::address_offset_equal(
+            &AddressOffset::constant(0),
+            &AddressOffset::constant(0)
         ),
         false
     )));
@@ -396,26 +400,29 @@ fn pointer_disequality_projects_only_through_a_witnessed_common_base() {
 fn pointer_disequality_follows_a_new_base_witness_on_the_kept_class() {
     let source = Address::symbolic(Variable(71999));
     let mut facts = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::address_equal(
-            source.clone(),
-            coordinate_pointer("storage".into(), 72000),
+        StoredConditionTerm::address_equal(
+            &source.clone(),
+            &coordinate_pointer("storage".into(), 72000),
         ),
         false,
     );
     for i in 0..8 {
         facts = facts.assume_condition_field(
-            OldConditionTerm::address_equal(source.clone(), Address::symbolic(Variable(72100 + i))),
+            StoredConditionTerm::address_equal(
+                &source.clone(),
+                &Address::symbolic(Variable(72100 + i)),
+            ),
             true,
         );
     }
     facts = facts.assume_condition_field(
-        OldConditionTerm::address_equal(source, coordinate_pointer("storage".into(), 72001)),
+        StoredConditionTerm::address_equal(&source, &coordinate_pointer("storage".into(), 72001)),
         true,
     );
     assert!(facts.contains_known(&Proposition::condition_is(
-        OldConditionTerm::address_offset_equal(
-            AddressOffset::variable(Variable(72000)),
-            AddressOffset::variable(Variable(72001))
+        StoredConditionTerm::address_offset_equal(
+            &AddressOffset::variable(Variable(72000)),
+            &AddressOffset::variable(Variable(72001))
         ),
         false
     )));
@@ -429,20 +436,26 @@ fn pointer_disequality_projection_follows_offset_class_merges() {
     let replacement = coordinate_pointer(AddressBase::ExternalArgument, 76003);
     let parent = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::address_equal(source.clone(), left.clone()),
+            StoredConditionTerm::address_equal(&source.clone(), &left.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::address_equal(source, right.clone()),
+            StoredConditionTerm::address_equal(&source, &right.clone()),
             false,
         );
     let goal = Proposition::condition_is(
-        OldConditionTerm::address_offset_equal(replacement.offset.clone(), right.offset.clone()),
+        StoredConditionTerm::address_offset_equal(
+            &replacement.offset.clone(),
+            &right.offset.clone(),
+        ),
         false,
     );
     assert!(!parent.contains_known(&goal));
     let alias = Proposition::condition_is(
-        OldConditionTerm::address_offset_equal(left.offset.clone(), replacement.offset.clone()),
+        StoredConditionTerm::address_offset_equal(
+            &left.offset.clone(),
+            &replacement.offset.clone(),
+        ),
         true,
     );
     let child = parent.clone().assume_proposition(alias.clone());
@@ -463,17 +476,17 @@ fn pointer_comparison_preserves_base_evidence_through_aliases_and_scopes() {
             let right = coordinate_pointer(AddressBase::ExternalArgument, 77002);
             let alias_pointer = Address::symbolic(Variable(77003));
             let source = Proposition::condition_is(
-                OldConditionTerm::address_equal(left.clone(), right.clone()),
+                StoredConditionTerm::address_equal(&left.clone(), &right.clone()),
                 false,
             );
             assert!(matches!(
-                &source, condition_source_0 @ Proposition::ConditionIs(_, false) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::AddressEqual(..), _)))));
+                &source, condition_source_0 @ Proposition::ConditionIs(_, false) if condition_source_0.written_address_equality().is_some()));
             let alias = Proposition::condition_is(
-                OldConditionTerm::address_equal(right.clone(), alias_pointer.clone()),
+                StoredConditionTerm::address_equal(&right.clone(), &alias_pointer.clone()),
                 true,
             );
             let goal = Proposition::condition_is(
-                OldConditionTerm::address_equal(left.clone(), alias_pointer.clone()),
+                StoredConditionTerm::address_equal(&left.clone(), &alias_pointer.clone()),
                 false,
             );
             let parent = PureFactContext::new().assume_proposition(if alias_first {
@@ -491,11 +504,14 @@ fn pointer_comparison_preserves_base_evidence_through_aliases_and_scopes() {
             });
             assert!(child.contains_known(&goal));
             assert!(child.contains_known(&Proposition::condition_is(
-                OldConditionTerm::address_equal(alias_pointer, left.clone()),
+                StoredConditionTerm::address_equal(&alias_pointer, &left.clone()),
                 false
             )));
             assert!(child.contains_known(&Proposition::condition_is(
-                OldConditionTerm::address_offset_equal(left.offset.clone(), right.offset.clone()),
+                StoredConditionTerm::address_offset_equal(
+                    &left.offset.clone(),
+                    &right.offset.clone()
+                ),
                 false
             )));
             assert!(!parent.contains_known(&goal));
@@ -505,7 +521,10 @@ fn pointer_comparison_preserves_base_evidence_through_aliases_and_scopes() {
                     .contains_known(&goal)
             );
             assert!(!child.contains_known(&Proposition::condition_is(
-                OldConditionTerm::address_equal(left, coordinate_pointer("other".into(), 77002)),
+                StoredConditionTerm::address_equal(
+                    &left,
+                    &coordinate_pointer("other".into(), 77002)
+                ),
                 false
             )));
         }
@@ -584,13 +603,13 @@ fn selected_cursor_chain() -> (Proposition, Vec<Proposition>) {
         )));
     let full = |left: Pointer, right: Pointer| {
         Proposition::condition_is(
-            OldConditionTerm::PointerEqual(Box::new(left), Box::new(right)),
+            StoredConditionTerm::written_pointer_equal(&left, &right),
             true,
         )
     };
     let address = |left: Address, right: Address| {
         Proposition::condition_is(
-            OldConditionTerm::AddressEqual(Box::new(left), Box::new(right)),
+            StoredConditionTerm::written_address_equal(&left, &right),
             true,
         )
     };
@@ -653,17 +672,13 @@ fn selected_cursor_chain_needs_its_support_and_displacement() {
             "missing premise {missing}"
         );
     }
-    let Some((OldConditionTerm::PointerEqual(left, right), true)) = goal.old_condition() else {
+    let Some(([left, right], true)) = goal.written_pointer_equality() else {
         unreachable!()
     };
     let wrong = Proposition::condition_is(
-        OldConditionTerm::PointerEqual(
-            Box::new(
-                (**left)
-                    .clone()
-                    .with_address(left.address().offset_by_bytes(1)),
-            ),
-            right.clone(),
+        StoredConditionTerm::written_pointer_equal(
+            &left.clone().with_address(left.address().offset_by_bytes(1)),
+            &right.clone(),
         ),
         true,
     );
@@ -675,20 +690,19 @@ fn selected_cursor_chain_needs_its_support_and_displacement() {
 fn refreshed_address_aliases_do_not_establish_pointer_identity() {
     use crate::kernel::proof::{PureFactStore, fact_reasoning::normalize_using_conditions};
     let (goal, mut premises) = selected_cursor_chain();
-    let Some((OldConditionTerm::PointerEqual(left, right), true)) = premises[0].old_condition()
-    else {
+    let Some(([left, right], true)) = premises[0].written_pointer_equality() else {
         unreachable!()
     };
     premises[0] = Proposition::condition_is(
-        OldConditionTerm::address_equal(left.address().clone(), right.address().clone()),
+        StoredConditionTerm::address_equal(&left.address().clone(), &right.address().clone()),
         true,
     );
-    let Some((OldConditionTerm::PointerEqual(left, right), true)) = goal.old_condition() else {
+    let Some(([left, right], true)) = goal.written_pointer_equality() else {
         unreachable!()
     };
     // Establish the numeric result independently of value identity.
     premises.push(Proposition::condition_is(
-        OldConditionTerm::address_equal(left.address().clone(), right.address().clone()),
+        StoredConditionTerm::address_equal(&left.address().clone(), &right.address().clone()),
         true,
     ));
     let facts = PureFactStore::from_ordered(&premises);
@@ -761,7 +775,7 @@ fn selected_native_cursor_normalization_is_stable_across_context_orders() {
         )));
     let full = |left: Pointer, right: Pointer| {
         Proposition::condition_is(
-            OldConditionTerm::PointerEqual(Box::new(left), Box::new(right)),
+            StoredConditionTerm::written_pointer_equal(&left, &right),
             true,
         )
     };
@@ -769,7 +783,7 @@ fn selected_native_cursor_normalization_is_stable_across_context_orders() {
         full(cursor.clone(), at_second),
         full(batch, at_first),
         Proposition::condition_is(
-            OldConditionTerm::address_equal(sequential, target.address().clone()),
+            StoredConditionTerm::address_equal(&sequential, &target.address().clone()),
             true,
         ),
     ];
@@ -808,7 +822,7 @@ fn checked_pointer_read_retention_keeps_a_simplified_address_equation() {
     let value = Pointer::new(read.clone(), ProgramType::Int32Pointer).with_address(named.clone());
     let fact = crate::kernel::ExecutionPureFact::logical_read_equation(value, read.clone());
     assert!(
-        matches!(&fact.proposition(), condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::AddressEqual(..), _))))
+        matches!(&fact.proposition(), condition_source_0 @ Proposition::ConditionIs(_, true) if condition_source_0.written_address_equality().is_some())
     );
     let context = PureFactContext::new();
     let isolated = context.clone();
@@ -883,7 +897,7 @@ fn structural_pointer_read_definitions_keep_domains_and_reject_partial_writes() 
     );
     let context = PureFactContext::new();
     assert!(context.equality_graph.knows_condition(
-        &OldConditionTerm::PointerEqual(Box::new(named.clone()), Box::new(original)),
+        &StoredConditionTerm::written_pointer_equal(&named.clone(), &original),
         true,
     ));
     let changed = intern_memory(
@@ -899,7 +913,7 @@ fn structural_pointer_read_definitions_keep_domains_and_reject_partial_writes() 
         ProgramType::Int32Pointer,
     );
     assert!(!context.equality_graph.knows_condition(
-        &OldConditionTerm::PointerEqual(Box::new(named), Box::new(changed)),
+        &StoredConditionTerm::written_pointer_equal(&named, &changed),
         true,
     ));
 }
@@ -921,14 +935,14 @@ fn stored_pointer_read_definitions_preserve_bounds_and_reject_partial_overwrites
     assert_ne!(read, stored);
     let facts = PureFactContext::new();
     assert!(facts.equality_graph.knows_condition(
-        &OldConditionTerm::PointerEqual(Box::new(read.clone()), Box::new(stored.clone())),
+        &StoredConditionTerm::written_pointer_equal(&read.clone(), &stored.clone()),
         true
     ));
     let larger = stored
         .clone()
         .with_bounds(Some(SubobjectBounds::new(target, 8u32.into())));
     assert!(!facts.equality_graph.knows_condition(
-        &OldConditionTerm::PointerEqual(Box::new(read), Box::new(larger)),
+        &StoredConditionTerm::written_pointer_equal(&read, &larger),
         true
     ));
     let changed = intern_memory(
@@ -942,7 +956,7 @@ fn stored_pointer_read_definitions_preserve_bounds_and_reject_partial_overwrites
         ProgramType::Int32Pointer,
     );
     assert!(!facts.equality_graph.knows_condition(
-        &OldConditionTerm::PointerEqual(Box::new(changed_read), Box::new(stored)),
+        &StoredConditionTerm::written_pointer_equal(&changed_read, &stored),
         true
     ));
 }
@@ -976,7 +990,7 @@ fn a_fact_retained_pointer_cache_is_not_an_unconditional_read_definition() {
         ProgramType::Int32Pointer,
     );
     assert!(!PureFactContext::new().equality_graph.knows_condition(
-        &OldConditionTerm::PointerEqual(Box::new(read), Box::new(stored)),
+        &StoredConditionTerm::written_pointer_equal(&read, &stored),
         true
     ));
 }

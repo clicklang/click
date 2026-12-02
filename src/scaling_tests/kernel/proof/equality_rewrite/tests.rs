@@ -27,7 +27,7 @@ fn pointer_rewrite_integer_reads_preserves_state_kind_and_scales() {
                 ));
             }
             let cited = Proposition::condition_is(
-                OldConditionTerm::address_equal(p.clone(), q.clone()),
+                StoredConditionTerm::address_equal(&p.clone(), &q.clone()),
                 true,
             );
             let mut memory = SymbolicMemory::new();
@@ -128,7 +128,7 @@ fn pointer_read_rewrite_preserves_value_state_and_scales() {
         let address = owner.offset_by_bytes(16);
         let alias_address = alias.offset_by_bytes(16);
         let cited = Proposition::condition_is(
-            OldConditionTerm::address_equal(owner.clone(), alias.clone()),
+            StoredConditionTerm::address_equal(&owner.clone(), &alias.clone()),
             true,
         );
         let mut facts = PureFactStore::default().with_fact(cited.clone());
@@ -167,7 +167,7 @@ fn pointer_read_rewrite_preserves_value_state_and_scales() {
         let original = read(&memory, &address);
         let leaf = Address::symbolic(Variable(211_003));
         let goal = Proposition::condition_is(
-            OldConditionTerm::address_equal(original.clone(), leaf.clone()),
+            StoredConditionTerm::address_equal(&original.clone(), &leaf.clone()),
             true,
         );
         assert!(
@@ -180,9 +180,7 @@ fn pointer_read_rewrite_preserves_value_state_and_scales() {
                 facts.check_equality_rewrite(&goal, &cited).unwrap()
             })
         });
-        let Some((OldConditionTerm::AddressEqual(actual, rhs), true)) =
-            rewritten.proposition().old_condition()
-        else {
+        let Some(([actual, rhs], true)) = rewritten.proposition().written_address_equality() else {
             panic!("full pointer equality retained");
         };
         assert_eq!(rhs.as_ref(), &leaf);
@@ -203,12 +201,11 @@ fn pointer_read_rewrite_preserves_value_state_and_scales() {
         // A read created after the store must rewrite to the new pointer,
         // while the previously rewritten read above retains its state.
         let stored_goal = Proposition::condition_is(
-            OldConditionTerm::address_equal(read(&later, &address), replacement.clone()),
+            StoredConditionTerm::address_equal(&read(&later, &address), &replacement.clone()),
             true,
         );
         let stored_rewrite = facts.check_equality_rewrite(&stored_goal, &cited).unwrap();
-        let Some((OldConditionTerm::AddressEqual(actual, rhs), true)) =
-            stored_rewrite.proposition().old_condition()
+        let Some(([actual, rhs], true)) = stored_rewrite.proposition().written_address_equality()
         else {
             panic!("the comparison keeps the typed read from the store's state");
         };
@@ -218,8 +215,10 @@ fn pointer_read_rewrite_preserves_value_state_and_scales() {
         let index = OldMachineTerm::var(Variable(211_005));
         assert!(Address::loaded(&index).is_none());
         let indexed = owner.offset_by_int32_elements(index.clone());
-        let arithmetic_goal =
-            Proposition::condition_is(OldConditionTerm::address_equal(indexed, leaf.clone()), true);
+        let arithmetic_goal = Proposition::condition_is(
+            StoredConditionTerm::address_equal(&indexed, &leaf.clone()),
+            true,
+        );
         let arithmetic = facts
             .check_equality_rewrite(&arithmetic_goal, &cited)
             .unwrap();
@@ -227,7 +226,7 @@ fn pointer_read_rewrite_preserves_value_state_and_scales() {
         assert_eq!(
             arithmetic.proposition(),
             &Proposition::condition_is(
-                OldConditionTerm::address_equal(expected_indexed, leaf),
+                StoredConditionTerm::address_equal(&expected_indexed, &leaf),
                 true,
             )
         );
@@ -512,7 +511,7 @@ fn same_block_pointer_view_rewrite_preserves_span_and_selected_work() {
     let source = AddressOffset::scale_int32(OldMachineTerm::var(Variable(192_920)), 1);
     let target = AddressOffset::scale_int32(OldMachineTerm::var(Variable(192_921)), 1);
     let cited = Proposition::condition_is(
-        OldConditionTerm::AddressOffsetEqual(Box::new(source.clone()), Box::new(target.clone())),
+        StoredConditionTerm::written_offset_equal(&source.clone(), &target.clone()),
         true,
     );
     let memory = SymbolicMemory::new().with_block("offset-view-rewrite", 8);
@@ -582,7 +581,7 @@ fn pointer_view_rewrite_preserves_state_span_and_ambient_scaling() {
     let source = Address::symbolic(Variable(192_910));
     let target = Address::symbolic(Variable(192_911));
     let cited = Proposition::condition_is(
-        OldConditionTerm::address_equal(source.clone(), target.clone()),
+        StoredConditionTerm::address_equal(&source.clone(), &target.clone()),
         true,
     );
     let memory = SymbolicMemory::new().with_block("pointer-view-rewrite", 8);
@@ -638,9 +637,9 @@ fn pointer_rewrite_enters_scalar_calls_and_preserves_scope_and_states() {
     let source = Address::symbolic(variable);
     let target = Address::symbolic(Variable(921));
     let cited = Proposition::condition_is(
-        OldConditionTerm::PointerEqual(
-            Box::new(Pointer::new(source.clone(), ProgramType::Int32Pointer)),
-            Box::new(Pointer::new(target.clone(), ProgramType::Int32Pointer)),
+        StoredConditionTerm::written_pointer_equal(
+            &Pointer::new(source.clone(), ProgramType::Int32Pointer),
+            &Pointer::new(target.clone(), ProgramType::Int32Pointer),
         ),
         true,
     );
@@ -692,9 +691,9 @@ fn pointer_rewrite_enters_scalar_calls_and_preserves_scope_and_states() {
         );
     }
     let displaced = Proposition::condition_is(
-        OldConditionTerm::address_equal(
-            source.with_offset(AddressOffset::constant(4)),
-            target.clone(),
+        StoredConditionTerm::address_equal(
+            &source.with_offset(AddressOffset::constant(4)),
+            &target.clone(),
         ),
         true,
     );
@@ -1292,7 +1291,10 @@ fn retained_pointer_index_rewrite_scales_with_distinct_nodes() {
             AddressOffset::int32_scaled(index.clone(), 4),
         );
         let goal = Proposition::condition_is(
-            OldConditionTerm::address_equal(pointer.clone(), Address::symbolic(Variable(1081303))),
+            StoredConditionTerm::address_equal(
+                &pointer.clone(),
+                &Address::symbolic(Variable(1081303)),
+            ),
             true,
         );
         let equality =

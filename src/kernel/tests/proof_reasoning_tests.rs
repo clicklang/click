@@ -573,17 +573,17 @@ fn pointer_substitution_replaces_the_block_and_preserves_the_offset() {
     );
     let occurrence = Address::new(AddressBase::Symbolic(from), AddressOffset::constant(4));
     let proposition = Proposition::condition_is(
-        OldConditionTerm::address_equal(occurrence, Address::null()),
+        StoredConditionTerm::address_equal(&occurrence, &Address::null()),
         true,
     );
 
     let substituted =
         crate::kernel::substitute_pointer_variable_in_proposition(&proposition, from, &replacement);
-    let Some((OldConditionTerm::AddressEqual(left, _), true)) = substituted.old_condition() else {
+    let Some(([left, _], true)) = substituted.written_address_equality() else {
         panic!("pointer substitution changed the proposition shape");
     };
     assert_eq!(
-        **left,
+        *left,
         Address::new(
             AddressBase::Symbolic(Variable(90_101)),
             AddressOffset::constant(12)
@@ -5430,7 +5430,7 @@ fn same_block_pointer_equality_transports_through_equal_offsets() {
         AddressOffset::scale_int32(OldMachineTerm::var(Variable(92)), 4),
     );
     let assumptions = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::address_equal(left.clone(), right.clone()),
+        StoredConditionTerm::address_equal(&left.clone(), &right.clone()),
         true,
     );
 
@@ -5466,7 +5466,7 @@ fn symbolic_pointer_equality_needs_explicit_guarded_arithmetic() {
     );
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::address_equal(source_left, source_right),
+            StoredConditionTerm::address_equal(&source_left, &source_right),
             true,
         )
         .assume_condition_field(
@@ -5492,7 +5492,7 @@ fn symbolic_pointer_equality_needs_explicit_guarded_arithmetic() {
     // the pointer relation and guard in `arithmetic() using` instead.
     assert_eq!(
         assumptions.decide_boolean_operand(
-            OldConditionTerm::address_equal(goal_left, goal_right).producer_view()
+            StoredConditionTerm::address_equal(&goal_left, &goal_right).producer_view()
         ),
         None,
     );
@@ -7416,7 +7416,7 @@ fn bounded_byte_pointer_association_uses_checked_signed_addition() {
         OldMachineTerm::add(i.clone(), OldMachineTerm::constant(4)),
         1,
     );
-    let condition = OldConditionTerm::address_offset_equal(left.clone(), right.clone());
+    let condition = StoredConditionTerm::address_offset_equal(&left.clone(), &right.clone());
     let goal = Proposition::condition_is(condition.clone(), true);
     let defined = Proposition::condition_is(
         StoredConditionTerm::signed_add_overflows(i.clone(), OldMachineTerm::constant(4)),
@@ -7473,8 +7473,8 @@ fn pointer_association_rejects_wrapping_and_incompatible_displacements() {
             AddressOffset::scale_int32(j.clone(), width),
         );
         let right = AddressOffset::scale_int32(OldMachineTerm::add(i.clone(), j.clone()), width);
-        let condition = OldConditionTerm::address_offset_equal(left.clone(), right.clone());
-        let reversed = OldConditionTerm::address_offset_equal(right, left.clone());
+        let condition = StoredConditionTerm::address_offset_equal(&left.clone(), &right.clone());
+        let reversed = StoredConditionTerm::address_offset_equal(&right, &left.clone());
         let no_wrap = HashMap::from([(overflow.clone(), false)]);
         let base = AddressOffset::variable(Variable(198103));
         let based_left = AddressOffset::raw_add(
@@ -7485,17 +7485,17 @@ fn pointer_association_rejects_wrapping_and_incompatible_displacements() {
             base,
             AddressOffset::scale_int32(OldMachineTerm::add(i.clone(), j.clone()), width),
         );
-        let based = OldConditionTerm::address_offset_equal(based_left.clone(), based_right);
-        let different_base = OldConditionTerm::address_offset_equal(
-            based_left,
-            AddressOffset::raw_add(
+        let based = StoredConditionTerm::address_offset_equal(&based_left.clone(), &based_right);
+        let different_base = StoredConditionTerm::address_offset_equal(
+            &based_left,
+            &AddressOffset::raw_add(
                 AddressOffset::variable(Variable(198104)),
                 AddressOffset::scale_int32(OldMachineTerm::add(i.clone(), j.clone()), width),
             ),
         );
         assert_ne!(
             TermRewrite::for_decided_guards(&HashMap::new(), &no_wrap)
-                .condition(different_base.old_form())
+                .condition(&different_base)
                 .operand_view()
                 .constant(),
             Some(true)
@@ -7503,14 +7503,14 @@ fn pointer_association_rejects_wrapping_and_incompatible_displacements() {
         for goal in [&condition, &reversed, &based] {
             assert_eq!(
                 TermRewrite::for_decided_guards(&HashMap::new(), &no_wrap)
-                    .condition(goal.old_form())
+                    .condition(&goal)
                     .operand_view()
                     .constant(),
                 Some(true)
             );
             assert_ne!(
                 TermRewrite::for_conditions(&HashMap::new())
-                    .condition(goal.old_form())
+                    .condition(&goal)
                     .operand_view()
                     .constant(),
                 Some(true)
@@ -7520,19 +7520,19 @@ fn pointer_association_rejects_wrapping_and_incompatible_displacements() {
                     &HashMap::new(),
                     &HashMap::from([(overflow.clone(), true)])
                 )
-                .condition(goal.old_form())
+                .condition(&goal)
                 .operand_view()
                 .constant(),
                 Some(true)
             );
         }
-        let wrong_stride = OldConditionTerm::address_offset_equal(
-            left.clone(),
-            AddressOffset::scale_int32(OldMachineTerm::add(i.clone(), j.clone()), width + 1),
+        let wrong_stride = StoredConditionTerm::address_offset_equal(
+            &left.clone(),
+            &AddressOffset::scale_int32(OldMachineTerm::add(i.clone(), j.clone()), width + 1),
         );
-        let wrong_index = OldConditionTerm::address_offset_equal(
-            left,
-            AddressOffset::scale_int32(
+        let wrong_index = StoredConditionTerm::address_offset_equal(
+            &left,
+            &AddressOffset::scale_int32(
                 OldMachineTerm::add(i.clone(), OldMachineTerm::constant(5)),
                 width,
             ),
@@ -7540,7 +7540,7 @@ fn pointer_association_rejects_wrapping_and_incompatible_displacements() {
         for goal in [wrong_stride, wrong_index] {
             assert_ne!(
                 TermRewrite::for_decided_guards(&HashMap::new(), &no_wrap)
-                    .condition(goal.old_form())
+                    .condition(&goal)
                     .operand_view()
                     .constant(),
                 Some(true)
@@ -7555,7 +7555,7 @@ fn pointer_association_rejects_wrapping_and_incompatible_displacements() {
     );
     let wrapped =
         AddressOffset::scale_int32(OldMachineTerm::add(max, OldMachineTerm::constant(4)), 1);
-    let false_goal = OldConditionTerm::address_offset_equal(exact, wrapped);
+    let false_goal = StoredConditionTerm::address_offset_equal(&exact, &wrapped);
     assert_ne!(
         TermRewrite::for_conditions(&HashMap::new())
             .proposition(&Proposition::condition_is(false_goal, true)),
@@ -8375,16 +8375,16 @@ fn pointer_predicate_matching_preserves_arguments_states_and_scope() {
     let source = fact("Selected", state.clone(), &[a.clone(), c.clone()], ty, 7);
     let goal = fact("Selected", state.clone(), &[b.clone(), d.clone()], ty, 7);
     let ab = Proposition::condition_is(
-        OldConditionTerm::PointerEqual(
-            Box::new(Pointer::new(a.clone(), ty)),
-            Box::new(Pointer::new(b.clone(), ty)),
+        StoredConditionTerm::written_pointer_equal(
+            &Pointer::new(a.clone(), ty),
+            &Pointer::new(b.clone(), ty),
         ),
         true,
     );
     let cd = Proposition::condition_is(
-        OldConditionTerm::PointerEqual(
-            Box::new(Pointer::new(c.clone(), ty)),
-            Box::new(Pointer::new(d.clone(), ty)),
+        StoredConditionTerm::written_pointer_equal(
+            &Pointer::new(c.clone(), ty),
+            &Pointer::new(d.clone(), ty),
         ),
         true,
     );
@@ -8469,7 +8469,7 @@ fn predicate_and_callback_lookup_share_late_pointer_class_merges() {
     let sibling_source = fact(a.clone(), ExecutionState::new().with_local("tag", int32(1)));
     let goal = fact(b.clone(), ExecutionState::new());
     let alias = Proposition::condition_is(
-        OldConditionTerm::AddressEqual(Box::new(a), Box::new(b.clone())),
+        StoredConditionTerm::written_address_equal(&a, &b.clone()),
         true,
     );
     let base = PureFactContext::new()
@@ -8517,9 +8517,9 @@ fn pointer_fact_payloads_are_not_revisited_when_fresh_aliases_join_a_large_class
         EqualityGraph::take_pointer_fact_merge_visits();
         for index in 0..size {
             context = context.assume_condition(
-                OldConditionTerm::AddressEqual(
-                    Box::new(target.clone()),
-                    Box::new(Address::symbolic(Variable(125_000 + index))),
+                StoredConditionTerm::written_address_equal(
+                    &target.clone(),
+                    &Address::symbolic(Variable(125_000 + index)),
                 ),
                 true,
             );
@@ -8847,9 +8847,9 @@ fn offset_and_existential_matches_ignore_unrelated_facts() {
             for index in 0..unrelated {
                 context = context
                     .assume_condition_field(
-                        OldConditionTerm::address_offset_equal(
-                            AddressOffset::variable(Variable(97_100 + index)),
-                            AddressOffset::constant(index as i64),
+                        StoredConditionTerm::address_offset_equal(
+                            &AddressOffset::variable(Variable(97_100 + index)),
+                            &AddressOffset::constant(index as i64),
                         ),
                         true,
                     )

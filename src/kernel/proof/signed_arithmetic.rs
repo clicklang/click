@@ -992,7 +992,7 @@ mod tests {
                 operands.map(MachineOperandView::Old),
             );
             let claim = affine_claim(&Proposition::condition_is(field.clone(), truth));
-            assert!(field.root().unwrap().cached_condition_output().is_none());
+
             claim
         };
         let [a, b] = words.each_ref();

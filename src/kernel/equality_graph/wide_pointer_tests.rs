@@ -12,8 +12,8 @@ pub(super) fn thin(id: u64) -> Pointer {
 pub(super) fn wide(pointer: u64, length: u64) -> Pointer {
     thin(pointer).with_element_count(count(length))
 }
-pub(super) fn complete_equal(a: &Pointer, b: &Pointer) -> OldConditionTerm {
-    OldConditionTerm::PointerEqual(Box::new(a.clone()), Box::new(b.clone()))
+pub(super) fn complete_equal(a: &Pointer, b: &Pointer) -> StoredConditionTerm {
+    StoredConditionTerm::written_pointer_equal(&a.clone(), &b.clone())
 }
 
 #[test]
@@ -51,14 +51,14 @@ fn wide_pointer_equality_merges_the_counts() {
 fn assumed_wide_pointer_equality_gives_count_equality() {
     let _session = crate::kernel::VerificationSession::enter();
     let (s, t) = (wide(950_041, 950_050), wide(950_041, 950_051));
-    let condition = OldConditionTerm::pointer_equal(s.clone(), t.clone());
+    let condition = StoredConditionTerm::reduced_pointer_equal(&s.clone(), &t.clone());
     assert!(
         condition.producer_view().pointer_values().is_some(),
         "{condition:?}"
     );
     // Their thin parts are one pointer, whose equality reduces as before.
     assert!(
-        OldConditionTerm::pointer_equal(s.as_ptr(), t.as_ptr())
+        StoredConditionTerm::reduced_pointer_equal(&s.as_ptr(), &t.as_ptr())
             .producer_view()
             .pointer_values()
             .is_none()

@@ -10,13 +10,13 @@ use crate::kernel::ResourceFact;
 use crate::kernel::binary_node;
 use crate::kernel::{
     Address, AddressOffset, AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, AlgebraicValueType,
-    ExecutionState, ExpressionOutcome, IntegerRangeFoldIndex, IntegerTerm, OldConditionTerm,
-    OldMachineTerm, ProgramValue, Proposition, PureFunctionArgument, Resource, Sort,
-    SpecCaptureRefusal, SymbolicMemory, Term, Variable,
+    ExecutionState, ExpressionOutcome, IntegerRangeFoldIndex, IntegerTerm, OldMachineTerm,
+    ProgramValue, Proposition, PureFunctionArgument, Resource, Sort, SpecCaptureRefusal,
+    StoredConditionTerm, SymbolicMemory, Term, Variable,
 };
 use crate::kernel::{
     BitvectorComparisonOp, BooleanOperandView, MachineCastSpelling, MachineOperandView,
-    StoredConditionTerm, WrittenMachineLeaf,
+    WrittenMachineLeaf,
 };
 use crate::kernel::{CompareRelation, KernelMemoryRead, LoadKind, MachineIntegerType};
 use crate::kernel::{OffsetTree as _, OffsetView};
@@ -2353,7 +2353,6 @@ impl Renderer<'_> {
             self.overflow_condition_bv(operands, format.name(), operation.program_symbol());
             return;
         }
-        let view = crate::surface::diagnostics::written_predicate_view(view);
         if let Some((format, relation, operands)) = view.comparison() {
             let operator = BitvectorComparisonOp::Compare(format, relation);
             let symbol = if relation == CompareRelation::Equal {
@@ -2377,36 +2376,40 @@ impl Renderer<'_> {
             self.push("condition(<bounded operation>)");
             return;
         }
-        match view.native().as_ref() {
-            OldConditionTerm::AddressOffsetEqual(a, b) => {
-                self.offset(a, 0);
-                self.push(" = ");
-                self.offset(b, 0);
-            }
-            // A wide pointer is the slice of its address and element count,
-            // as Rust spells an unrecorded construction.
-            OldConditionTerm::PointerEqual(a, b) if a.is_wide() || b.is_wide() => {
-                self.pointer_value(a);
-                self.push(" == ");
-                self.pointer_value(b);
-            }
-            OldConditionTerm::PointerEqual(a, b) => {
-                if distinct_pointers_at_one_address(a, b) {
-                    self.push("pointer equality at ");
-                    self.pointer(a.address());
-                    self.push(" (the two pointers have different provenance)");
-                } else {
-                    self.pointer(a.address());
-                    self.push(" == ");
-                    self.pointer(b.address());
+        view.pointer_equality()
+            .expect("pointer equality")
+            .with_written(|pair| match pair {
+                crate::kernel::WrittenPointerEquality::Offset([a, b]) => {
+                    self.offset(a, 0);
+                    self.push(" = ");
+                    self.offset(b, 0);
                 }
-            }
-            OldConditionTerm::AddressEqual(a, b) => {
-                self.pointer(a);
-                self.push(" = ");
-                self.pointer(b);
-            }
-        }
+                // A wide pointer is the slice of its address and element count,
+                // as Rust spells an unrecorded construction.
+                crate::kernel::WrittenPointerEquality::Pointer([a, b])
+                    if a.is_wide() || b.is_wide() =>
+                {
+                    self.pointer_value(a);
+                    self.push(" == ");
+                    self.pointer_value(b);
+                }
+                crate::kernel::WrittenPointerEquality::Pointer([a, b]) => {
+                    if distinct_pointers_at_one_address(a, b) {
+                        self.push("pointer equality at ");
+                        self.pointer(a.address());
+                        self.push(" (the two pointers have different provenance)");
+                    } else {
+                        self.pointer(a.address());
+                        self.push(" == ");
+                        self.pointer(b.address());
+                    }
+                }
+                crate::kernel::WrittenPointerEquality::Address([a, b]) => {
+                    self.pointer(a);
+                    self.push(" = ");
+                    self.pointer(b);
+                }
+            })
     }
     /// A predicate may carry an explicit machine argument whose program wrapper
     /// determines its written literal or variable spelling.
@@ -3504,7 +3507,6 @@ mod tests {
             crate::surface::diagnostics::describe_bitvector(&word),
             "overflow(7 + 2)"
         );
-        assert!(root.cached_condition_output().is_none());
     }
 
     #[test]
@@ -3539,7 +3541,7 @@ mod tests {
                 [left, right].map(MachineOperandView::Old),
             );
             let root = condition.root().unwrap().clone();
-            assert!(root.cached_condition_output().is_none());
+
             let fact = Proposition::condition_is(condition.clone(), false);
             assert!(!pointer_comparison_needs_source(&fact));
             let internal =
@@ -3568,7 +3570,6 @@ mod tests {
                 let (before, after) = text.split_once(a).unwrap_or_else(|| panic!("{text}"));
                 assert!(!before.contains(b) && after.contains(b), "{text}");
             }
-            assert!(root.cached_condition_output().is_none());
         }
     }
 
@@ -3610,9 +3611,6 @@ mod tests {
             crate::surface::diagnostics::describe_bitvector(&word),
             "(if guard(<typed Click arguments>) { false } else { true }) == (guard(<typed Click arguments>))"
         );
-        for root in [call, negated, equation] {
-            assert!(root.cached_condition_output().is_none());
-        }
     }
 
     #[test]
@@ -3625,7 +3623,7 @@ mod tests {
             OldMachineTerm::uint64_constant(4),
         )));
         let goal = Proposition::condition_is(
-            OldConditionTerm::PointerEqual(Box::new(left), Box::new(right)),
+            StoredConditionTerm::written_pointer_equal(&left, &right),
             true,
         );
         let mut labels = MemoryStateLabels::ambient();

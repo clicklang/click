@@ -24,7 +24,10 @@ fn different(a: &Address, b: &Address) -> Proposition {
     Proposition::condition_is(numeric(a, b), false)
 }
 fn alias(a: &Address, b: &Address) -> Proposition {
-    Proposition::condition_is(OldConditionTerm::address_equal(a.clone(), b.clone()), true)
+    Proposition::condition_is(
+        StoredConditionTerm::address_equal(&a.clone(), &b.clone()),
+        true,
+    )
 }
 
 #[test]
@@ -142,9 +145,9 @@ fn empty_unknown_ranges_views_and_pointer_value_inequality_supply_no_address_sep
             .unchecked_with_fact(ResourceFact::view_memory(range(&b, 0, 1))),
     );
     let unequal = Proposition::condition_is(
-        OldConditionTerm::PointerEqual(
-            Box::new(Pointer::new(a.clone(), ProgramType::Int32Pointer)),
-            Box::new(Pointer::new(b.clone(), ProgramType::Int32Pointer)),
+        StoredConditionTerm::written_pointer_equal(
+            &Pointer::new(a.clone(), ProgramType::Int32Pointer),
+            &Pointer::new(b.clone(), ProgramType::Int32Pointer),
         ),
         false,
     );
@@ -177,9 +180,5 @@ fn constant_anchor_comparisons_do_not_require_an_application_node() {
     let _session = VerificationSession::enter();
     let p = Address::null();
     let context = PureFactContext::new().assume_proposition(separate(&p, &p));
-    assert!(
-        !numeric(&p, &p)
-            .try_old_form()
-            .is_some_and(|v| context.addresses_separated_by_class(v))
-    );
+    assert!(!context.addresses_separated_by_class(&numeric(&p, &p)));
 }

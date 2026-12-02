@@ -1435,7 +1435,7 @@ mod tests {
             )
             .unwrap()
         );
-        assert!(root.cached_condition_output().is_none());
+
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         let memory_load = Proposition::condition_is(
             raw_machine_comparison(

@@ -29,9 +29,9 @@ fn free_uses_the_owned_base_and_retires_every_proven_alias() {
     let base = Address::new(AddressBase::Heap(973_000), AddressOffset::constant(0));
     let alias = Address::symbolic(Variable(973_001));
     let facts = PureFactContext::new().assume_proposition(Proposition::condition_is(
-        OldConditionTerm::pointer_equal(
-            Pointer::new(alias.clone(), ProgramType::Int32Pointer),
-            Pointer::new(base.clone(), ProgramType::Int32Pointer),
+        StoredConditionTerm::reduced_pointer_equal(
+            &Pointer::new(alias.clone(), ProgramType::Int32Pointer),
+            &Pointer::new(base.clone(), ProgramType::Int32Pointer),
         ),
         true,
     ));
@@ -77,11 +77,11 @@ fn free_does_not_treat_an_unproved_or_interior_alias_as_a_base() {
         .with_local("q", ProgramValue::pointer(alias.clone()));
     let none = PureFactContext::new();
     let interior = none.clone().assume_proposition(Proposition::condition_is(
-        OldConditionTerm::address_equal(alias.clone(), base.offset_by_bytes(2)),
+        StoredConditionTerm::address_equal(&alias.clone(), &base.offset_by_bytes(2)),
         true,
     ));
     let numeric_only = none.clone().assume_proposition(Proposition::condition_is(
-        OldConditionTerm::address_equal(alias, base),
+        StoredConditionTerm::address_equal(&alias, &base),
         true,
     ));
     for facts in [&none, &interior, &numeric_only] {
@@ -104,9 +104,9 @@ fn free_alias_cannot_bypass_an_unresolved_reallocation() {
     let alias = Address::symbolic(Variable(973_021));
     let pending = Address::symbolic(Variable(973_022));
     let facts = PureFactContext::new().assume_proposition(Proposition::condition_is(
-        OldConditionTerm::pointer_equal(
-            Pointer::new(alias.clone(), ProgramType::Int32Pointer),
-            Pointer::new(base.clone(), ProgramType::Int32Pointer),
+        StoredConditionTerm::reduced_pointer_equal(
+            &Pointer::new(alias.clone(), ProgramType::Int32Pointer),
+            &Pointer::new(base.clone(), ProgramType::Int32Pointer),
         ),
         true,
     ));

@@ -724,58 +724,11 @@ fn written_machine_comparison(
     ))
 }
 
-impl From<OldConditionTerm> for StoredConditionTerm {
-    fn from(value: OldConditionTerm) -> Self {
-        Self::from_native_input(value)
-    }
-}
 /// Exact operands of a stored pointer-domain equality, in written order.
 pub(crate) enum PointerEquality<'a> {
     Address(&'a [SharedAddress; 2]),
     Offset(&'a [SharedAddressOffset; 2]),
     Pointer(&'a [SharedPointer; 2]),
-}
-
-// A borrowed lookup in the existing native fact map. Both the stored key
-// and the query hash and compare through OldConditionTerm's written identity.
-trait BorrowedConditionKey {
-    fn written_identity(&self) -> ConditionIdentity<'_>;
-}
-impl BorrowedConditionKey for OldConditionTerm {
-    fn written_identity(&self) -> ConditionIdentity<'_> {
-        self.identity()
-    }
-}
-impl BorrowedConditionKey for ConditionIdentity<'_> {
-    fn written_identity(&self) -> ConditionIdentity<'_> {
-        *self
-    }
-}
-impl PartialEq for dyn BorrowedConditionKey + '_ {
-    fn eq(&self, other: &Self) -> bool {
-        self.written_identity() == other.written_identity()
-    }
-}
-impl Eq for dyn BorrowedConditionKey + '_ {}
-impl PartialOrd for dyn BorrowedConditionKey + '_ {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-impl Ord for dyn BorrowedConditionKey + '_ {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.written_identity().cmp(&other.written_identity())
-    }
-}
-impl std::hash::Hash for dyn BorrowedConditionKey + '_ {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.written_identity().hash(state);
-    }
-}
-impl<'a> std::borrow::Borrow<dyn BorrowedConditionKey + 'a> for OldConditionTerm {
-    fn borrow(&self) -> &(dyn BorrowedConditionKey + 'a) {
-        self
-    }
 }
 
 impl ConditionFacts {
@@ -806,13 +759,6 @@ pub(crate) enum WrittenPointerEquality<'a> {
 }
 
 impl<'a> WrittenPointerEquality<'a> {
-    pub(crate) fn from_condition(value: &'a OldConditionTerm) -> Option<Self> {
-        match value {
-            OldConditionTerm::AddressEqual(a, b) => Some(Self::Address([a, b])),
-            OldConditionTerm::AddressOffsetEqual(a, b) => Some(Self::Offset([a, b])),
-            OldConditionTerm::PointerEqual(a, b) => Some(Self::Pointer([a, b])),
-        }
-    }
     pub(in crate::kernel) fn stored(self) -> StoredConditionTerm {
         let root = match self {
             Self::Address(pair) => KernelTerm::address_equal_raw(pair.map(|a| a.shared().clone())),
@@ -863,21 +809,23 @@ impl<'a> WrittenPointerEquality<'a> {
         let key = constant.map_or_else(|| reversed.identity(), ConditionIdentity::Constant);
         facts.get_atomic(key)
     }
-
-    pub(crate) fn cited_value(
-        self,
-        facts: &std::collections::HashMap<OldConditionTerm, bool>,
-    ) -> Option<bool> {
-        let lookup = |pair: Self| {
-            facts
-                .get(&pair.identity() as &dyn BorrowedConditionKey)
-                .copied()
-        };
-        lookup(self).or_else(|| lookup(self.reversed()))
-    }
 }
 
 impl PointerEquality<'_> {
+    pub(in crate::kernel) fn atomic_key(&self) -> AtomicConditionKey {
+        self.with_written(|pair| match pair {
+            WrittenPointerEquality::Address(pair) => {
+                AtomicConditionKey::AddressEquality(pair.map(Clone::clone))
+            }
+            WrittenPointerEquality::Offset(pair) => {
+                AtomicConditionKey::OffsetEquality(pair.map(Clone::clone))
+            }
+            WrittenPointerEquality::Pointer(pair) => {
+                AtomicConditionKey::PointerEquality(pair.map(Clone::clone))
+            }
+        })
+    }
+
     pub(crate) fn with_written<R>(&self, read: impl FnOnce(WrittenPointerEquality<'_>) -> R) -> R {
         match self {
             Self::Address(pair) => read(WrittenPointerEquality::Address(
@@ -896,10 +844,6 @@ impl PointerEquality<'_> {
                 read(WrittenPointerEquality::Pointer(written.each_ref()))
             }
         }
-    }
-    pub(crate) fn matches_condition(&self, from: &OldConditionTerm) -> bool {
-        WrittenPointerEquality::from_condition(from)
-            .is_some_and(|from| self.with_written(|pair| pair.identity() == from.identity()))
     }
     pub(crate) fn is_reflexive(&self) -> bool {
         match self {
@@ -995,12 +939,6 @@ impl StoredConditionTerm {
         ))
     }
 
-    pub(crate) fn from_native_input(value: OldConditionTerm) -> Self {
-        WrittenPointerEquality::from_condition(&value)
-            .expect("native pointer-domain equality")
-            .stored()
-    }
-
     pub(in crate::kernel) fn address_offset_equal(
         left: &AddressOffset,
         right: &AddressOffset,
@@ -1057,33 +995,26 @@ impl StoredConditionTerm {
 
     pub(crate) fn is_pointer_equality(&self) -> bool {
         self.pointer_equality().is_some()
-            || self
-                .operand_view()
-                .native_leaf()
-                .and_then(WrittenPointerEquality::from_condition)
-                .is_some()
     }
 
-    pub(in crate::kernel) fn with_written_pointer_equality<R>(
+    pub(crate) fn with_written_pointer_equality<R>(
         &self,
         read: impl FnOnce(WrittenPointerEquality<'_>) -> R,
     ) -> Option<R> {
-        if let Some(pair) = self.pointer_equality() {
-            return Some(pair.with_written(read));
-        }
-        WrittenPointerEquality::from_condition(self.operand_view().native_leaf()?).map(read)
+        Some(self.pointer_equality()?.with_written(read))
     }
 
     pub(crate) fn mirrored_pointer_equality(&self) -> Option<Self> {
-        if let Some(pair) = self.pointer_equality() {
-            return Some(pair.mirrored());
-        }
-        let written = self.operand_view().native_leaf()?;
-        Some(
-            WrittenPointerEquality::from_condition(written)?
-                .reversed()
-                .stored(),
-        )
+        Some(self.pointer_equality()?.mirrored())
+    }
+
+    pub(crate) fn reflexive_value(&self) -> Option<bool> {
+        self.with_written_pointer_equality(|pair| match pair {
+            WrittenPointerEquality::Address([a, b]) => a == b,
+            WrittenPointerEquality::Offset([a, b]) => a == b,
+            WrittenPointerEquality::Pointer([a, b]) => a == b,
+        })?
+        .then_some(true)
     }
 
     pub(crate) fn is_reflexive_pointer_equality(&self) -> bool {
@@ -1135,6 +1066,10 @@ impl StoredConditionTerm {
                 ),
         };
         Self(root)
+    }
+
+    pub(crate) fn written_pointer_equal(left: &Pointer, right: &Pointer) -> Self {
+        WrittenPointerEquality::Pointer([left, right]).stored()
     }
 
     pub(crate) fn written_offset_equal(left: &AddressOffset, right: &AddressOffset) -> Self {
@@ -1475,17 +1410,8 @@ impl StoredConditionTerm {
     pub(crate) fn root(&self) -> Option<&KernelTerm> {
         Some(&self.0)
     }
-    /// An exact input or an output already supplied by this producer.
-    pub(in crate::kernel) fn available_written(&self) -> Option<&OldConditionTerm> {
-        self.0.cached_condition_output()
-    }
-
-    /// Inspect a stored condition at its producer boundary. Prefer its exact
-    /// supplied spelling and leave an unwritten shared root intact.
     pub(crate) fn producer_view(&self) -> BooleanOperandView<'_> {
-        self.available_written()
-            .map(BooleanOperandView::Native)
-            .unwrap_or_else(|| self.operand_view())
+        self.operand_view()
     }
 
     /// Logical calls, connectives and typed value predicates match by written syntax. Other
@@ -1537,14 +1463,6 @@ impl StoredConditionTerm {
     /// Stable across clones while the premise-selection walk holds the fact.
     pub(super) fn producer_address(&self) -> usize {
         std::ptr::from_ref(self.0.node()) as usize
-    }
-    pub(crate) fn try_old_form(&self) -> Option<&OldConditionTerm> {
-        self.0.compatibility_condition_output()
-    }
-
-    pub(crate) fn old_form(&self) -> &OldConditionTerm {
-        self.try_old_form()
-            .expect("condition has a legacy representation")
     }
 }
 
@@ -1739,9 +1657,6 @@ impl StoredConditionTerm {
     /// already hold the operands that the identity borrows.
     fn with_atomic_identity<R>(&self, read: impl FnOnce(ConditionIdentity<'_>) -> R) -> R {
         let root = &self.0;
-        if let Some(written) = root.cached_condition_output() {
-            return read(written.identity());
-        }
         match root.node() {
             KernelTermNode::BoolLiteral(value) => read(ConditionIdentity::Constant(*value)),
             KernelTermNode::Variable(variable) => read(ConditionIdentity::Variable(variable)),
@@ -1850,11 +1765,6 @@ impl PartialEq for StoredConditionTerm {
                 && a_no == b_no
             {
                 if let (Some(a), Some(b)) = (byte_local_guard(a), byte_local_guard(b)) {
-                    return a == b;
-                }
-                if let (Some(a), Some(b)) =
-                    (a.cached_condition_output(), b.cached_condition_output())
-                {
                     return a == b;
                 }
             }
@@ -2046,16 +1956,16 @@ mod protocol_value_tests {
         );
         let binder = StoredConditionTerm::variable(Variable(10993642));
         assert_eq!(binder.operand_view().variable(), Some(&Variable(10993642)));
-        assert!(binder.try_old_form().is_none());
+
         let literals = [false, true].map(StoredConditionTerm::constant);
         assert!(literals[0] < literals[1] && literals[1] < binder);
         for (value, field) in [false, true].into_iter().zip(&literals) {
             assert_eq!(field.root(), Some(&KernelTerm::boolean_literal(value)));
-            assert!(field.try_old_form().is_none());
+
             assert_eq!(hash(field), hash(&ConditionIdentity::Constant(value)));
         }
         assert!(binder < comparison);
-        assert!(comparison.try_old_form().is_none());
+
         let equality = crate::kernel::StoredConditionTerm::boolean_equal_raw(
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::UInt32,
@@ -2142,7 +2052,7 @@ mod protocol_value_tests {
         let p = Pointer::new(a.clone(), ProgramType::Int32Pointer);
         let q = Pointer::new(b.clone(), ProgramType::Int32Pointer);
         let facts = [(
-            OldConditionTerm::PointerEqual(Box::new(p.clone()), Box::new(q.clone())),
+            StoredConditionTerm::written_pointer_equal(&p.clone(), &q.clone()),
             false,
         )]
         .into_iter()
@@ -2150,7 +2060,6 @@ mod protocol_value_tests {
         for (pair, expected) in [([&p, &q], Some(false)), ([&q, &p], None)] {
             let query = WrittenPointerEquality::Pointer(pair).stored();
             assert_eq!(facts.stored_value(&query), expected);
-            assert!(query.root().unwrap().cached_condition_output().is_none());
         }
         let x = AddressOffset::variable(Variable(982863));
         let y = AddressOffset::constant(3);
@@ -2158,7 +2067,7 @@ mod protocol_value_tests {
         for (pair, expected) in [
             (
                 WrittenPointerEquality::Address([&a, &b]),
-                OldConditionTerm::address_equal(b.clone(), a.clone()),
+                StoredConditionTerm::address_equal(&b.clone(), &a.clone()),
             ),
             (
                 WrittenPointerEquality::Address([&a, &a]),
@@ -2166,7 +2075,7 @@ mod protocol_value_tests {
             ),
             (
                 WrittenPointerEquality::Offset([&x, &y]),
-                OldConditionTerm::address_offset_equal(y.clone(), x.clone()),
+                StoredConditionTerm::address_offset_equal(&y.clone(), &x.clone()),
             ),
             (
                 WrittenPointerEquality::Offset([&y, &z]),
@@ -2174,11 +2083,11 @@ mod protocol_value_tests {
             ),
             (
                 WrittenPointerEquality::Pointer([&p, &q]),
-                OldConditionTerm::PointerEqual(Box::new(q.clone()), Box::new(p.clone())).into(),
+                StoredConditionTerm::written_pointer_equal(&q.clone(), &p.clone()).into(),
             ),
             (
                 WrittenPointerEquality::Pointer([&p, &p]),
-                OldConditionTerm::PointerEqual(Box::new(p.clone()), Box::new(p.clone())).into(),
+                StoredConditionTerm::written_pointer_equal(&p.clone(), &p.clone()).into(),
             ),
         ] {
             assert_eq!(pair.reversed_exact_value(&Default::default()), None);
@@ -2220,7 +2129,6 @@ mod protocol_value_tests {
             assert_eq!(indexed.stored_value(&stated), expected);
             assert_eq!(indexed.stored_value(&query), Some(false));
             assert_eq!(facts.stored_value(&stored), expected);
-            assert!(root.cached_condition_output().is_none());
         }
     }
 
@@ -2270,13 +2178,6 @@ mod protocol_value_tests {
             ),
         ] {
             assert_eq!(facts.stored_value(&condition), expected);
-            assert!(
-                condition
-                    .root()
-                    .unwrap()
-                    .cached_condition_output()
-                    .is_none()
-            );
         }
     }
 
@@ -2288,13 +2189,14 @@ mod protocol_value_tests {
         let x = AddressOffset::variable(Variable(982868));
         let y = AddressOffset::constant(7);
         let written = [
-            OldConditionTerm::AddressEqual(Box::new(a.clone()), Box::new(b.clone())),
-            OldConditionTerm::AddressEqual(Box::new(b), Box::new(a)),
-            OldConditionTerm::AddressOffsetEqual(Box::new(x.clone()), Box::new(y.clone())),
-            OldConditionTerm::AddressOffsetEqual(Box::new(y), Box::new(x)),
+            StoredConditionTerm::written_address_equal(&a.clone(), &b.clone()),
+            StoredConditionTerm::written_address_equal(&b, &a),
+            StoredConditionTerm::written_offset_equal(&x.clone(), &y.clone()),
+            StoredConditionTerm::written_offset_equal(&y, &x),
         ];
         let stored = written.each_ref().map(|value| {
-            StoredConditionTerm::from_root(KernelTermImport::default().condition(value)).unwrap()
+            StoredConditionTerm::from_root(KernelTermImport::default().stored_condition(value))
+                .unwrap()
         });
         for (i, left) in stored.iter().enumerate() {
             assert!(StoredConditionTerm::constant(false) < *left);
@@ -2340,7 +2242,6 @@ mod protocol_value_tests {
             assert!(indexed.iter_stored().map(|(key, _)| key).eq(ordered));
             for (i, query) in written.iter().enumerate() {
                 assert_eq!(indexed.stored_value(query), Some(i == 1));
-                assert!(query.root().unwrap().cached_condition_output().is_none());
             }
             assert_eq!(indexed.literal_value(false), None);
             indexed = indexed.with_inserted(StoredConditionTerm::constant(false), true);
@@ -2431,7 +2332,6 @@ mod protocol_value_tests {
                     field.cmp(other),
                 );
             }
-            assert!(guards[i].cached_condition_output().is_none());
         }
     }
 
@@ -2551,7 +2451,6 @@ mod protocol_value_tests {
                     written.written_comparison_operands(),
                     Some((unsigned, relation, [left, right]))
                 );
-                assert!(written.root().unwrap().cached_condition_output().is_none());
             }
         }
     }
@@ -2606,7 +2505,6 @@ mod protocol_value_tests {
                 };
                 let written = condition(cast.clone());
                 assert_eq!(written.written_comparison_operands().unwrap().2[0], &cast);
-                assert!(written.try_old_form().is_none());
             }
         }
     }
@@ -2650,7 +2548,7 @@ mod protocol_value_tests {
             let stored = StoredConditionTerm::from(written.clone());
             let root = stored.root().expect("shared equality");
             assert_eq!(stored.written_comparison_operands().unwrap().2[0], &operand);
-            assert!(root.cached_condition_output().is_none());
+
             let numeric = SharedMachineIntegerTerm::import_arithmetic(format, &operand).unwrap();
             assert!(numeric.shared_operand().unwrap().has_machine_reads());
         }
@@ -2731,7 +2629,7 @@ mod protocol_value_tests {
                     Some((format, relation, [&left, &right]))
                 );
                 let root = field.root().unwrap();
-                assert!(root.cached_condition_output().is_none());
+
                 assert!(!root.has_cached_native_argument());
             }
             assert_eq!(hash(&fresh), hash(&written));
@@ -2756,7 +2654,7 @@ mod protocol_value_tests {
         assert_eq!(relation, CompareRelation::LessEqual);
         assert_eq!(left, &value);
         assert_eq!(right, &OldMachineTerm::constant(9));
-        assert!(native.try_old_form().is_none());
+
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
@@ -2792,7 +2690,6 @@ mod protocol_value_tests {
                 assert_eq!(shared.cmp(&native), std::cmp::Ordering::Equal);
                 assert_eq!(hash(&shared), hash(&native));
                 assert_eq!(format!("{shared:?}"), format!("{native:?}"));
-                assert_eq!(shared.old_condition(), native.old_condition());
             }
         }
     }

@@ -177,7 +177,7 @@ mod tests {
             ),
             (
                 Proposition::condition_is(
-                    OldConditionTerm::AddressEqual(Box::new(p.clone()), Box::new(Address::null())),
+                    StoredConditionTerm::written_address_equal(&p.clone(), &Address::null()),
                     false,
                 ),
                 "is false",
@@ -191,9 +191,9 @@ mod tests {
             ),
             (
                 Proposition::condition_is(
-                    OldConditionTerm::AddressOffsetEqual(
-                        Box::new(p.offset.clone()),
-                        Box::new(AddressOffset::constant(16)),
+                    StoredConditionTerm::written_offset_equal(
+                        &p.offset.clone(),
+                        &AddressOffset::constant(16),
                     ),
                     true,
                 ),

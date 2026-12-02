@@ -534,9 +534,7 @@ fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64
                     {
                         guard_view.stored_field()
                     } else {
-                        StoredConditionTerm::from_native_input(
-                            KernelTermExport::condition(&arguments[0]).ok()?,
-                        )
+                        StoredConditionTerm::from_root(arguments[0].clone())?
                     };
                     let guard = OldMachineTerm::BoolCast {
                         to: T::UInt8,
@@ -647,9 +645,7 @@ fn rewrite_guard(
     to: MachineOperandView<'_>,
     rewrite_leaf: &impl Fn(&OldMachineTerm) -> OldMachineTerm,
 ) -> Option<KernelTerm> {
-    if matches!(root.node(), KernelTermNode::Call { .. })
-        && root.cached_condition_output().is_none()
-    {
+    if matches!(root.node(), KernelTermNode::Call { .. }) {
         let guard = OldMachineTerm::BoolCast {
             to: T::UInt8,
             value: StoredConditionTerm::from_root(root.clone())?,
@@ -669,7 +665,7 @@ fn rewrite_guard(
     }
     let guard = OldMachineTerm::BoolCast {
         to: T::UInt8,
-        value: root.written_boolean_atom()?,
+        value: crate::kernel::StoredConditionTerm::from_root(root.clone())?,
     };
     let rewritten = rewrite_leaf(&guard);
     Some(if rewritten == guard {
@@ -1470,7 +1466,6 @@ mod tests {
             if expected_word == cast {
                 assert_eq!(arguments[0], call);
             }
-            assert!(call.cached_condition_output().is_none());
         }
     }
 

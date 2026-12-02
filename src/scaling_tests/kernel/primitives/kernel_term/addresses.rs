@@ -37,7 +37,7 @@ fn storing_address_equality_retains_displacements_without_walking_them() {
         let local = Address::new(AddressBase::Symbolic(Variable(999042)), offset);
         let null = Address::null();
         let expected = [local.shared().clone(), null.shared().clone()];
-        let equality = OldConditionTerm::AddressEqual(Box::new(local), Box::new(null));
+        let equality = StoredConditionTerm::written_address_equal(&local, &null);
         let (stored, work) = crate::instrumentation::measure_deterministic_work(|| {
             StoredConditionTerm::from(equality)
         });
@@ -46,7 +46,7 @@ fn storing_address_equality_retains_displacements_without_walking_them() {
             panic!("expected the stored address equality");
         };
         assert_eq!(arguments, &expected);
-        assert!(root.cached_condition_output().is_none());
+
         assert_eq!(work, 1, "size={size}");
     }
 }

@@ -378,7 +378,6 @@ fn written_comparison_reads_keep_the_point_of_a_scalar_call_argument() {
         left.written_read_point(),
         Some((&point, address.clone(), LoadKind::UInt32))
     );
-    assert!(root.cached_condition_output().is_none());
 }
 
 #[test]

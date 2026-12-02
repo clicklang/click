@@ -2672,12 +2672,6 @@ fn completion_truth(proposition: &Proposition) -> Option<bool> {
 }
 
 fn reflexive_completion_condition(condition: BooleanOperandView<'_>) -> bool {
-    let condition = match condition {
-        BooleanOperandView::Shared(root) => root
-            .cached_condition_output()
-            .map_or(condition, BooleanOperandView::Native),
-        BooleanOperandView::Native(_) => condition,
-    };
     if let Some((
         MachineIntegerType::Int32 | MachineIntegerType::UInt32,
         CompareRelation::Equal,
@@ -2711,27 +2705,9 @@ fn reflexive_completion_condition(condition: BooleanOperandView<'_>) -> bool {
             _ => unreachable!("a comparison has one operand representation"),
         };
     }
-    match condition {
-        BooleanOperandView::Shared(root) => match root.node() {
-            KernelTermNode::AddressEqual {
-                arguments: [left, right],
-                ..
-            } => left.syntax_equal(right),
-            KernelTermNode::PointerEqual(pair) => {
-                let [left, right] = pair.arguments();
-                left.condition_syntax_equal(right)
-            }
-            KernelTermNode::AddressOffsetEqual {
-                arguments: [left, right],
-            } => left.syntax_equal(right),
-            _ => false,
-        },
-        BooleanOperandView::Native(condition) => match condition {
-            OldConditionTerm::AddressEqual(left, right) => left == right,
-            OldConditionTerm::PointerEqual(left, right) => left == right,
-            OldConditionTerm::AddressOffsetEqual(left, right) => left == right,
-        },
-    }
+    condition
+        .pointer_equality()
+        .is_some_and(|pair| pair.is_reflexive())
 }
 
 /// The form in which a completed proposition is matched against a lowered
@@ -3965,10 +3941,7 @@ mod completion_operand_tests {
             (compare(MachineIntegerType::UInt32, other_variable), None),
             (compare(MachineIntegerType::Int64, variable.clone()), None),
             (
-                StoredConditionTerm::from_native_input(OldConditionTerm::AddressEqual(
-                    Box::new(address.clone()),
-                    Box::new(address),
-                )),
+                StoredConditionTerm::written_address_equal(&address.clone(), &address),
                 Some(true),
             ),
         ];

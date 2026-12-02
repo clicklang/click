@@ -145,8 +145,8 @@ fn same_block_offset_rewrite_work(
             );
             [
                 Proposition::condition_is(
-                    OldConditionTerm::address_equal(
-                        base.with_offset(AddressOffset::raw_add(
+                    StoredConditionTerm::address_equal(
+                        &base.with_offset(AddressOffset::raw_add(
                             base.offset.clone(),
                             AddressOffset::scaled_int32_node(
                                 binary_node!(
@@ -158,7 +158,7 @@ fn same_block_offset_rewrite_work(
                                 4,
                             ),
                         )),
-                        base.clone(),
+                        &base.clone(),
                     ),
                     true,
                 ),
@@ -217,7 +217,7 @@ fn same_block_offset_rewrite_work(
         let mut shifted_value = base_value.clone();
         shifted_value.replace_pointer(shifted.clone());
         let relation = Proposition::condition_is(
-            OldConditionTerm::pointer_equal(cursor_value.clone(), shifted_value),
+            StoredConditionTerm::reduced_pointer_equal(&cursor_value.clone(), &shifted_value),
             true,
         );
         let relation_surface = fixture.theorem_definitions()[0].requires[1]
@@ -259,7 +259,10 @@ fn same_block_offset_rewrite_work(
         0,
         &facts,
         Proposition::condition_is(
-            OldConditionTerm::address_equal(if from_cursor { cursor } else { shifted }, base),
+            StoredConditionTerm::address_equal(
+                &(if from_cursor { cursor } else { shifted }),
+                &base,
+            ),
             true,
         ),
         ParameterBinding::default(),

@@ -77,7 +77,7 @@ fn aliased_memory_consumption_does_not_walk_the_pointer_class() {
             .unchecked_with_fact(ResourceFact::own_memory(cell(pointer(size))));
         for i in 1..=size {
             assumptions = assumptions.assume_condition_field(
-                OldConditionTerm::address_equal(pointer(0), pointer(i)),
+                StoredConditionTerm::address_equal(&pointer(0), &pointer(i)),
                 true,
             );
         }
@@ -119,9 +119,9 @@ fn paired_memory_index_updates_move_the_smaller_resource_payload() {
         let (assumptions, work) = crate::instrumentation::measure_deterministic_work(|| {
             for i in 1..=size {
                 assumptions = assumptions.assume_condition_field(
-                    OldConditionTerm::address_equal(
-                        root.clone(),
-                        Address::symbolic(Variable(820_000 + i)),
+                    StoredConditionTerm::address_equal(
+                        &root.clone(),
+                        &Address::symbolic(Variable(820_000 + i)),
                     ),
                     true,
                 );
@@ -166,8 +166,10 @@ fn paired_memory_consumption_indexes_disjoint_spans_at_one_base() {
                 OldMachineTerm::constant(i as u32 * 2 + 1),
             )));
         }
-        let assumptions = PureFactContext::new()
-            .assume_condition_field(OldConditionTerm::address_equal(owner, alias.clone()), true);
+        let assumptions = PureFactContext::new().assume_condition_field(
+            StoredConditionTerm::address_equal(&owner, &alias.clone()),
+            true,
+        );
         resources.synchronize_memory_equalities(&assumptions);
         let required = ResourceFact::own_memory(MemoryRange::new(
             alias,
@@ -278,9 +280,10 @@ fn write_candidates_do_not_scan_unrelated_memory_ranges() {
         }
         let empty = PureFactContext::new();
         resources.synchronize_memory_equalities(&empty);
-        let facts = empty
-            .clone()
-            .assume_condition_field(OldConditionTerm::address_equal(owner, alias.clone()), true);
+        let facts = empty.clone().assume_condition_field(
+            StoredConditionTerm::address_equal(&owner, &alias.clone()),
+            true,
+        );
         resources.synchronize_memory_equalities(&facts);
         let at = |offset| alias.with_offset(AddressOffset::constant(offset));
         let query = |offset| {
@@ -396,8 +399,10 @@ fn specification_read_candidates_do_not_scan_unrelated_memory_ranges() {
         }
         let facts = PureFactContext::new();
         resources.synchronize_memory_equalities(&facts);
-        let facts = facts
-            .assume_condition_field(OldConditionTerm::address_equal(owner, alias.clone()), true);
+        let facts = facts.assume_condition_field(
+            StoredConditionTerm::address_equal(&owner, &alias.clone()),
+            true,
+        );
         resources.synchronize_memory_equalities(&facts);
         let at = |index| alias.with_offset(AddressOffset::constant(index * 4));
         let ((allowed, work), map_work) = crate::persistent::measure_persistent_work(|| {
@@ -1184,9 +1189,9 @@ fn nonexact_composite_entailment_ignores_unrelated_instances_of_the_shape() {
         let context = ResourceContext::new()
             .unchecked_with_facts((0..size).map(|index| boxed(object(index))));
         let assumptions = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::pointer_equal(
-                Pointer::new(alias.clone(), ProgramType::Int32Pointer),
-                Pointer::new(object(size - 1), ProgramType::Int32Pointer),
+            StoredConditionTerm::reduced_pointer_equal(
+                &Pointer::new(alias.clone(), ProgramType::Int32Pointer),
+                &Pointer::new(object(size - 1), ProgramType::Int32Pointer),
             ),
             true,
         );
@@ -1528,9 +1533,9 @@ fn constant_neighbor_overlap_checks_do_not_walk_pointer_alias_pairs() {
             let mut assumptions = PureFactContext::new();
             for i in 0..size {
                 assumptions = assumptions.assume_condition_field(
-                    OldConditionTerm::address_equal(
-                        p.clone(),
-                        Address::symbolic(Variable(995_851 + i as u64)),
+                    StoredConditionTerm::address_equal(
+                        &p.clone(),
+                        &Address::symbolic(Variable(995_851 + i as u64)),
                     ),
                     true,
                 );
@@ -1595,9 +1600,9 @@ fn owner_insertion_does_not_walk_aliases_into_unowned_blocks() {
         let mut assumptions = PureFactContext::new();
         for i in 0..size {
             assumptions = assumptions.assume_condition_field(
-                OldConditionTerm::address_equal(
-                    p.clone(),
-                    Address::symbolic(Variable(995_731 + i as u64)),
+                StoredConditionTerm::address_equal(
+                    &p.clone(),
+                    &Address::symbolic(Variable(995_731 + i as u64)),
                 ),
                 true,
             );
@@ -1655,7 +1660,10 @@ fn ownership_alias_checks_do_not_filter_read_only_views() {
             let index = OldMachineTerm::var(Variable(995_702));
             let end = OldMachineTerm::add(index.clone(), 1u32.into());
             let assumptions = PureFactContext::new()
-                .assume_condition_field(OldConditionTerm::address_equal(p.clone(), q.clone()), true)
+                .assume_condition_field(
+                    StoredConditionTerm::address_equal(&p.clone(), &q.clone()),
+                    true,
+                )
                 .assume_condition_field(
                     StoredConditionTerm::signed_less_than(4u32.into(), end.clone()),
                     true,
@@ -1719,7 +1727,7 @@ fn exact_pointer_alias_ownership_checks_select_interval_neighbors() {
             let p = Address::symbolic(Variable(995_600));
             let q = Address::symbolic(Variable(995_601));
             let assumptions = PureFactContext::new().assume_condition_field(
-                OldConditionTerm::address_equal(p.clone(), q.clone()),
+                StoredConditionTerm::address_equal(&p.clone(), &q.clone()),
                 true,
             );
             let owned = |base: Address, start: u32| {
@@ -2034,7 +2042,7 @@ fn cross_block_alias_owner_lookup_ignores_unrelated_bases() {
     );
     let argument = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
     let assumptions = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::address_equal(target.clone(), argument.clone()),
+        StoredConditionTerm::address_equal(&target.clone(), &argument.clone()),
         true,
     );
     let query = ResourceFact::own_memory(memory_range(argument, 0, 1));
@@ -3337,9 +3345,9 @@ fn owned_range_validity_is_linear_in_stated_aliases_of_its_base() {
             let owned = parameter(41_000);
             let assumptions = (0..size).fold(PureFactContext::new(), |assumptions, index| {
                 assumptions.assume_condition_field(
-                    OldConditionTerm::address_equal(
-                        parameter(41_100 + index as u64),
-                        owned.clone(),
+                    StoredConditionTerm::address_equal(
+                        &parameter(41_100 + index as u64),
+                        &owned.clone(),
                     ),
                     true,
                 )
@@ -3388,9 +3396,9 @@ fn checked_child_read_definitions_scale_with_exchanges_not_ambient_facts() {
         let mut context = PureFactContext::new();
         for i in 0..unrelated {
             context = context.assume_condition_field(
-                OldConditionTerm::address_equal(
-                    Address::symbolic(Variable(980_000 + i * 2)),
-                    Address::symbolic(Variable(980_001 + i * 2)),
+                StoredConditionTerm::address_equal(
+                    &Address::symbolic(Variable(980_000 + i * 2)),
+                    &Address::symbolic(Variable(980_001 + i * 2)),
                 ),
                 true,
             );
@@ -4918,9 +4926,9 @@ fn instance_unfold_alias_work() -> Vec<[(usize, usize, usize, usize); 3]> {
             let mut assumptions = PureFactContext::new();
             for index in 0..size {
                 assumptions = assumptions.assume_condition_field(
-                    OldConditionTerm::address_equal(
-                        pointer.clone(),
-                        Address::symbolic(Variable(9_810_000 + index)),
+                    StoredConditionTerm::address_equal(
+                        &pointer.clone(),
+                        &Address::symbolic(Variable(9_810_000 + index)),
                     ),
                     true,
                 );

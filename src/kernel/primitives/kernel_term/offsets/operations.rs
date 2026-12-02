@@ -360,7 +360,7 @@ mod tests {
             assert_eq!(shared.as_const(), a.as_const());
             for b in &values {
                 let root = KernelTerm::address_offset_equal([shared.clone(), b.shared().clone()]);
-                let expected = OldConditionTerm::address_offset_equal(a.clone(), b.clone());
+                let expected = StoredConditionTerm::address_offset_equal(&a.clone(), &b.clone());
                 assert_eq!(
                     KernelTermExport::stored_condition(&root).unwrap(),
                     expected,
@@ -379,14 +379,14 @@ mod tests {
             left = AddressOffset::raw_add(left, AddressOffset::constant(0));
         }
         assert_eq!(
-            OldConditionTerm::address_offset_equal(left.clone(), right.clone()),
+            StoredConditionTerm::address_offset_equal(&left.clone(), &right.clone()),
             crate::kernel::StoredConditionTerm::constant(false)
         );
         // The extra sum and its zero bring the walk from 63 occurrences to 65.
         let left = AddressOffset::raw_add(left, AddressOffset::constant(0));
         assert_eq!(
-            OldConditionTerm::address_offset_equal(left.clone(), right.clone()),
-            OldConditionTerm::AddressOffsetEqual(Box::new(left), Box::new(right)).into()
+            StoredConditionTerm::address_offset_equal(&left.clone(), &right.clone()),
+            StoredConditionTerm::written_offset_equal(&left, &right).into()
         );
     }
 
@@ -394,20 +394,20 @@ mod tests {
     fn offset_conditions_keep_raw_shape_and_substitution_policy() {
         let _session = crate::kernel::VerificationSession::enter();
         for offset in sources() {
-            let source = OldConditionTerm::AddressOffsetEqual(
-                Box::new(AddressOffset::raw_add(AddressOffset::constant(0), offset)),
-                Box::new(AddressOffset::constant(5)),
+            let source = StoredConditionTerm::written_offset_equal(
+                &AddressOffset::raw_add(AddressOffset::constant(0), offset),
+                &AddressOffset::constant(5),
             );
-            let root = KernelTermImport::default().condition(&source);
+            let root = KernelTermImport::default().stored_condition(&source);
             assert!(matches!(
                 root.node(),
                 KernelTermNode::AddressOffsetEqual { .. }
             ));
             assert_eq!(
-                format!("{:?}", KernelTermExport::condition(&root).unwrap()),
+                format!("{:?}", KernelTermExport::stored_condition(&root).unwrap()),
                 format!("{source:?}")
             );
-            assert!(B::Shared(&root).syntax_equal(B::Native(&source)));
+            assert!(B::Shared(&root).syntax_equal(source.operand_view()));
             for from in [Variable(998002), Variable(998099)] {
                 let to = OldMachineTerm::constant(3);
                 let native = crate::kernel::reasoning::substitute_bitvector_variable_in_condition(
@@ -465,15 +465,12 @@ mod tests {
                 } else {
                     AddressOffset::scaled_int32_node(value, 4)
                 };
-                OldConditionTerm::AddressOffsetEqual(
-                    Box::new(offset),
-                    Box::new(AddressOffset::constant(0)),
-                )
+                StoredConditionTerm::written_offset_equal(&offset, &AddressOffset::constant(0))
             };
             let a = condition(ProgramPoint::at(&memory_a));
             let b = condition(ProgramPoint::at(&memory_b));
-            let ar = KernelTermImport::default().condition(&a);
-            let br = KernelTermImport::default().condition(&b);
+            let ar = KernelTermImport::default().stored_condition(&a);
+            let br = KernelTermImport::default().stored_condition(&b);
             for allowed in [false, true] {
                 let loads = |_: &OldMachineTerm, _: &OldMachineTerm| allowed;
                 let expected =
@@ -489,7 +486,7 @@ mod tests {
                 assert_eq!(
                     crate::kernel::assumptions::boolean_operands_equal_with_load_atoms(
                         B::Shared(&ar),
-                        B::Native(&b),
+                        b.operand_view(),
                         &loads
                     ),
                     expected
@@ -514,21 +511,21 @@ mod identity_tests {
         use crate::kernel::effective_type::{CAccessClass, CScalarClass};
         let _session = crate::kernel::VerificationSession::enter();
         let sources = [CScalarClass::Int, CScalarClass::Char].map(|class| {
-            OldConditionTerm::AddressOffsetEqual(
-                Box::new(AddressOffset::scaled_int64_node(
+            StoredConditionTerm::written_offset_equal(
+                &AddressOffset::scaled_int64_node(
                     OldMachineTerm::IntegerAddress(
                         Box::new(Address::symbolic(Variable(998400))),
                         crate::kernel::AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
                     ),
                     1,
                     true,
-                )),
-                Box::new(AddressOffset::constant(0)),
+                ),
+                &AddressOffset::constant(0),
             )
         });
         let roots = sources
             .each_ref()
-            .map(|source| KernelTermImport::default().condition(source));
+            .map(|source| KernelTermImport::default().stored_condition(source));
         assert_eq!(sources[0], sources[1]);
         assert_ne!(roots[0], roots[1]);
         assert!(
@@ -565,7 +562,7 @@ mod identity_tests {
         }
         for (root, source) in roots.iter().zip(&sources) {
             assert_eq!(
-                format!("{:?}", KernelTermExport::condition(root).unwrap()),
+                format!("{:?}", KernelTermExport::stored_condition(root).unwrap()),
                 format!("{source:?}")
             );
         }

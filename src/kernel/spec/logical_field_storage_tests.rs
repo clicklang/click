@@ -134,6 +134,4 @@ fn stored_boolean_calls_keep_integer_scope_without_materializing_the_guard() {
         &Proposition::condition_is(constant, true),
         variable,
     ));
-    assert!(guard.cached_condition_output().is_none());
-    assert!(call.cached_condition_output().is_none());
 }

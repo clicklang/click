@@ -160,7 +160,7 @@ fn conditional_overflow_obligations_keep_the_shared_arithmetic_operands() {
         let expected = Proposition::signed_arithmetic_domain_views(format, op, left, right);
         assert_eq!(obligation.proposition, expected);
         assert!(obligation.signed_arithmetic_bound);
-        assert!(source.available_written().is_none());
+
         assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 }
@@ -2481,13 +2481,16 @@ fn pointer_subtraction_same_array(left: &Pointer, right: &Pointer) -> SameArray 
                 // Symbolic widths that are not the same term: the bounds are
                 // the same subobject only if both parts agree.
                 return SameArray::When(vec![
-                    OldConditionTerm::address_equal(left.start().clone(), right.start().clone()),
+                    StoredConditionTerm::address_equal(
+                        &left.start().clone(),
+                        &right.start().clone(),
+                    ),
                     StoredConditionTerm::int32_equal(left.width().clone(), right.width().clone()),
                 ]);
             }
-            SameArray::When(vec![OldConditionTerm::address_equal(
-                left.start().clone(),
-                right.start().clone(),
+            SameArray::When(vec![StoredConditionTerm::address_equal(
+                &left.start().clone(),
+                &right.start().clone(),
             )])
         }
         // A member subobject and a whole object are different arrays.
@@ -7090,7 +7093,7 @@ mod pointer_domain_tests {
             4u32.into(),
         )));
         let facts = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::pointer_equal(value.clone(), selected.clone()),
+            StoredConditionTerm::reduced_pointer_equal(&value.clone(), &selected.clone()),
             true,
         );
         let state = ExecutionState::new();

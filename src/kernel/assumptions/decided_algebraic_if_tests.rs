@@ -141,7 +141,6 @@ fn decided_overflow_guard_reads_its_selected_branch_without_export() {
         context.reduce_by_decided_conditions(&equal(result.clone(), view)),
         Some(equal(result, some(985208)))
     );
-    assert!(guard.root().unwrap().cached_condition_output().is_none());
 }
 
 #[cfg(test)]
@@ -167,7 +166,6 @@ fn decided_machine_guard_preserves_its_stored_comparison() {
         context.reduce_by_decided_conditions(&equal(result.clone(), view)),
         Some(equal(result, some(985212)))
     );
-    assert!(guard.available_written().is_none());
 }
 
 #[test]

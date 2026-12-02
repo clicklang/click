@@ -14581,7 +14581,7 @@ fn checked_callback_statement_publishes_its_typed_read_evidence() {
             PersistentSequence::default(),
         ),
         vec![Proposition::condition_is(
-            OldConditionTerm::address_equal(argument, table),
+            StoredConditionTerm::address_equal(&argument, &table),
             true,
         )],
         ExecutionProofConstants {
@@ -14628,7 +14628,7 @@ fn checked_callback_statement_publishes_its_typed_read_evidence() {
             .facts()
             .assumptions()
             .contains_known(&Proposition::condition_is(
-                OldConditionTerm::address_equal(read.address().clone(), target),
+                StoredConditionTerm::address_equal(&read.address().clone(), &target),
                 true
             )),
         "typed read did not reach proof facts: {:?}",
@@ -15346,7 +15346,7 @@ fn generated_pointer_requirement_retains_lexical_binder_without_capturing_a_shad
     locals.set_values(locals.values.with_inserted("identity", expression));
     let state = ExecutionState::new();
     let goal = Proposition::condition_is(
-        OldConditionTerm::address_equal(pointer.address().clone(), Address::null()),
+        StoredConditionTerm::address_equal(&pointer.address().clone(), &Address::null()),
         false,
     );
     let synthesize = || {

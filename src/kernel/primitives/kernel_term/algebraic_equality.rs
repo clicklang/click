@@ -284,7 +284,7 @@ mod tests {
         for (condition, shared) in conditions.iter().zip([false, true]) {
             let root = condition.root().expect("shared constructor equality");
             assert_eq!(facts.stored_value(condition), Some(false));
-            assert!(root.cached_condition_output().is_none());
+
             let exported = KernelTermExport::stored_condition(root).unwrap();
             for written in [condition, &exported] {
                 let [left, _] = written.operand_view().written_algebraic_equality().unwrap();

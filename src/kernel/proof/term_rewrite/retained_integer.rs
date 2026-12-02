@@ -393,7 +393,9 @@ impl TermRewrite<'_> {
                         let (guard, preserve) = if fold_child {
                             // Keep the native guard check and its collection
                             // rules while the Integer arms stay in the DAG.
-                            let original = arguments[0].written_boolean_atom()?;
+                            let original = crate::kernel::StoredConditionTerm::from_root(
+                                arguments[0].clone(),
+                            )?;
                             let preserve =
                                 self.preserves_closed_value_conditional(original.producer_view());
                             let guard = self.rewrite_conditional_guard(&original, preserve);

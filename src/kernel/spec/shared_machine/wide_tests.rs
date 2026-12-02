@@ -56,7 +56,7 @@ fn domain(value: &Proposition) -> Proposition {
         }
         Proposition::ConditionIs(condition, truth)
             if !condition.producer_view().is_integer_comparison()
-                && let Some(written) = condition.try_old_form() =>
+                && let Some(written) = condition.is_pointer_equality().then_some(condition) =>
         {
             Proposition::condition_is(written.clone(), *truth)
         }

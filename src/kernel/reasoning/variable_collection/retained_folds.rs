@@ -125,36 +125,6 @@ pub(crate) fn collect_boolean_variables(
         );
         return;
     }
-    let condition = condition.native_leaf().expect("native condition");
-    let mut seen = SeenTerms::default();
-    match mode {
-        FoldVariableRead::IntegerFree => {
-            checked_collection_checkpoint();
-        }
-        FoldVariableRead::ExpressionFree => {
-            collect_condition_bitvector_variables(condition, variables)
-        }
-        FoldVariableRead::MachineCapture => collect_condition_capture_variables(
-            crate::kernel::BooleanOperandView::Native(condition),
-            variables,
-            &mut seen,
-        ),
-        FoldVariableRead::IntegerBinders | FoldVariableRead::MachineBinders => {
-            let mut integers = BTreeSet::new();
-            let mut machines = BTreeSet::new();
-            collect_condition_binder_variables(
-                crate::kernel::BooleanOperandView::Native(condition),
-                &mut integers,
-                &mut machines,
-                &mut seen,
-            );
-            variables.extend(if mode == FoldVariableRead::IntegerBinders {
-                integers
-            } else {
-                machines
-            });
-        }
-    }
 }
 
 /// Algebraic argument readers count Integer carriers, including declarations;
@@ -288,19 +258,6 @@ pub(super) fn common_variables(
                 collect_machine_term_variables(
                     MachineOperandView::Shared(operand),
                     EXECUTION_CEILING_ONLY.with(std::cell::Cell::get),
-                    &mut leaf_variables,
-                );
-            }
-            KernelTermNode::IntegerCompare { .. } if term.cached_condition_output().is_some() => {
-                // This compatibility consumer already owns the exact native
-                // Integer operands. Reuse their existing variable reader rather
-                // than rebuilding common summaries of the same prefix.
-                collect_boolean_variables(
-                    crate::kernel::BooleanOperandView::Native(
-                        term.cached_condition_output()
-                            .expect("retained condition output"),
-                    ),
-                    mode,
                     &mut leaf_variables,
                 );
             }
@@ -1372,7 +1329,7 @@ mod tests {
             checked_variables(V::Shared(&common)),
             (capture, integers, machines, scope.max)
         );
-        assert!(common.cached_condition_output().is_none());
+
         struct Restore(bool);
         impl Drop for Restore {
             fn drop(&mut self) {
@@ -1397,7 +1354,7 @@ mod tests {
                 })
             );
             assert_eq!(from_stored, from_native);
-            assert!(common.cached_condition_output().is_none());
+
             for mode in [
                 FoldVariableRead::IntegerFree,
                 FoldVariableRead::ExpressionFree,
@@ -1487,22 +1444,20 @@ mod tests {
             assert_eq!(actual, expected, "{mode:?}");
         }
         for source in [
-            OldConditionTerm::PointerEqual(
-                Box::new(
-                    Pointer::new(
-                        Address::symbolic(Variable(970_010)),
-                        ProgramType::Int32Pointer,
-                    )
-                    .with_bounds(Some(SubobjectBounds::new(
-                        Address::symbolic(Variable(970_011)),
-                        OldMachineTerm::var(Variable(970_012)),
-                    )))
-                    .with_element_count(OldMachineTerm::var(Variable(970_013))),
-                ),
-                Box::new(Pointer::new(Address::null(), ProgramType::Int32Pointer)),
+            StoredConditionTerm::written_pointer_equal(
+                &Pointer::new(
+                    Address::symbolic(Variable(970_010)),
+                    ProgramType::Int32Pointer,
+                )
+                .with_bounds(Some(SubobjectBounds::new(
+                    Address::symbolic(Variable(970_011)),
+                    OldMachineTerm::var(Variable(970_012)),
+                )))
+                .with_element_count(OldMachineTerm::var(Variable(970_013))),
+                &Pointer::new(Address::null(), ProgramType::Int32Pointer),
             ),
-            OldConditionTerm::AddressOffsetEqual(
-                Box::new(AddressOffset::raw_add(
+            StoredConditionTerm::written_offset_equal(
+                &AddressOffset::raw_add(
                     AddressOffset::variable(Variable(970_005)),
                     AddressOffset::scaled_int32_node(
                         OldMachineTerm::IntegerToMachine {
@@ -1511,15 +1466,11 @@ mod tests {
                         },
                         4,
                     ),
-                )),
-                Box::new(AddressOffset::scaled_int64_node(
-                    OldMachineTerm::var(Variable(970_007)),
-                    8,
-                    true,
-                )),
+                ),
+                &AddressOffset::scaled_int64_node(OldMachineTerm::var(Variable(970_007)), 8, true),
             ),
-            OldConditionTerm::AddressEqual(
-                Box::new(Address::new(
+            StoredConditionTerm::written_address_equal(
+                &Address::new(
                     AddressBase::PureFunctionApplication(SharedPureApplication::intern(
                         "raw_pointer_dependency".into(),
                         vec![PureFunctionArgument::Integer(
@@ -1527,18 +1478,18 @@ mod tests {
                         )],
                     )),
                     AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(970_009)), 4),
-                )),
-                Box::new(Address::new(
+                ),
+                &Address::new(
                     AddressBase::ExternalObject(Variable(970_010)),
                     AddressOffset::scaled_int64_node(
                         OldMachineTerm::var(Variable(970_011)),
                         8,
                         false,
                     ),
-                )),
+                ),
             ),
         ] {
-            let root = KernelTermImport::default().condition(&source);
+            let root = KernelTermImport::default().stored_condition(&source);
             for mode in [
                 FoldVariableRead::IntegerFree,
                 FoldVariableRead::ExpressionFree,
@@ -1548,7 +1499,7 @@ mod tests {
             ] {
                 let mut native = BTreeSet::new();
                 let mut common = BTreeSet::new();
-                collect_boolean_variables(V::Native(&source), mode, &mut native);
+                collect_boolean_variables(source.operand_view(), mode, &mut native);
                 collect_boolean_variables(V::Shared(&root), mode, &mut common);
                 assert_eq!(common, native, "{mode:?}");
             }

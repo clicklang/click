@@ -23,7 +23,10 @@ fn source(name: &str, pointer: &Address) -> Proposition {
     }
 }
 fn equal(a: &Address, b: &Address) -> Proposition {
-    Proposition::condition_is(OldConditionTerm::address_equal(a.clone(), b.clone()), true)
+    Proposition::condition_is(
+        StoredConditionTerm::address_equal(&a.clone(), &b.clone()),
+        true,
+    )
 }
 fn can_type(context: &PureFactContext, pointer: &Address) -> bool {
     crate::kernel::spec::refine_object_pointer_argument(
@@ -244,7 +247,7 @@ fn checked_pointer_value_equalities_retain_their_scoped_type_receipts() {
         unreachable!()
     };
     let equality = Proposition::condition_is(
-        OldConditionTerm::PointerEqual(Box::new(p_value), Box::new(q_value)),
+        StoredConditionTerm::written_pointer_equal(&p_value, &q_value),
         true,
     );
     let parent = PureFactContext::new();

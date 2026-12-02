@@ -4390,7 +4390,7 @@ fn decide_program_guard(
     let view = condition.producer_view();
     if view.overflow().is_some() {
         crate::kernel::reasoning::decide_stored_with_facts(assumptions, facts, condition)
-    } else if let Some(native) = condition.try_old_form() {
+    } else if let Some(native) = condition.is_pointer_equality().then_some(condition) {
         decide_with_facts(assumptions, facts, native)
     } else {
         assumptions.decide_boolean_operand(view).or_else(|| {
@@ -5111,8 +5111,10 @@ mod pointer_integer_cast_identity_tests {
             panic!("pointer")
         };
         assert_eq!(first.address(), second.address());
-        let context = context
-            .assume_condition_field(OldConditionTerm::pointer_equal(first, source.clone()), true);
+        let context = context.assume_condition_field(
+            StoredConditionTerm::reduced_pointer_equal(&first, &source.clone()),
+            true,
+        );
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
             MemoryRange::from_pointer_value(&source, 0u32.into(), 1u32.into(), 4),
         ));
@@ -5208,18 +5210,15 @@ mod packed_word_contract_tests {
             4u32.into(),
         )));
         let numeric = empty.assume_condition_field(
-            OldConditionTerm::address_equal(
-                reconstructed.address().clone(),
-                target.address().clone(),
+            StoredConditionTerm::address_equal(
+                &reconstructed.address().clone(),
+                &target.address().clone(),
             ),
             true,
         );
         assert!(!numeric.pointer_provenance_match(&reconstructed, &target));
         let relation = Proposition::condition_is(
-            OldConditionTerm::PointerEqual(
-                Box::new(reconstructed.clone()),
-                Box::new(target.clone()),
-            ),
+            StoredConditionTerm::written_pointer_equal(&reconstructed.clone(), &target.clone()),
             true,
         );
         let full = numeric.assume_proposition(relation.clone());

@@ -29,7 +29,7 @@ fn boolean_calls_keep_shared_arguments_across_selected_native_readings() {
             assert_eq!(arguments[0], operand);
             for _ in 0..size {
                 let native = root.boolean_call_application().unwrap();
-                assert!(root.cached_condition_output().is_none());
+
                 let PureFunctionArgument::SharedMachine(value) = &native.arguments()[0] else {
                     panic!();
                 };
@@ -71,7 +71,7 @@ fn nested_boolean_argument_handoffs_retain_linear_shared_prefixes() {
                     "nested_bool".into(),
                     vec![root.clone(), root.clone()],
                 );
-                assert!(root.cached_condition_output().is_none());
+
                 let KernelTermNode::Call { arguments, .. } = next.node() else {
                     panic!()
                 };
@@ -82,7 +82,6 @@ fn nested_boolean_argument_handoffs_retain_linear_shared_prefixes() {
             assert_eq!(key, root.condition_storage_key());
             let mut prefix = &root;
             while let KernelTermNode::Call { arguments, .. } = prefix.node() {
-                assert!(prefix.cached_condition_output().is_none());
                 assert!(matches!(
                     prefix.0.machine_leaf.0.get(),
                     Some(MachineLeaf::BooleanApplication(_))

@@ -142,7 +142,7 @@ pub(in crate::kernel) fn explicit_frame_between(
             StoredConditionTerm::algebraic_equal(a, b)
         }
         (ProgramValue::Pointer(a), ProgramValue::Pointer(b)) => {
-            OldConditionTerm::pointer_equal(a.clone(), b.clone())
+            StoredConditionTerm::reduced_pointer_equal(&a.clone(), &b.clone())
         }
         (ProgramValue::Int32(a), ProgramValue::Int32(b)) => {
             StoredConditionTerm::int32_equal(a.clone(), b.clone())

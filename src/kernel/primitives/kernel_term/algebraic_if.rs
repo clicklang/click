@@ -151,10 +151,7 @@ mod tests {
             let stored_root = nested
                 .root()
                 .expect("shared equality over an algebraic conditional");
-            let exact_guard = condition
-                .try_old_form()
-                .map(|v| KernelTermImport::for_exact_field_inputs().condition(v))
-                .unwrap_or_else(|| condition.kernel_operand());
+            let exact_guard = condition.kernel_operand();
             let conditional = &stored_root.children()[0].children()[0];
             let KernelTermNode::AlgebraicIf { arguments } = conditional.node() else {
                 panic!("expected written conditional");

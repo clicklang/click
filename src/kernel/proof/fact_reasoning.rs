@@ -611,7 +611,7 @@ fn normalize_condition_selection(
             machine_citations = machine_citations.with_inserted(condition.clone(), truth);
         } else if view.overflow().is_none()
             && view.float_predicate().is_none()
-            && let Some(written) = condition.try_old_form()
+            && let Some(written) = condition.is_pointer_equality().then_some(condition)
         {
             native_conditions.insert(written.clone(), truth);
         }
@@ -1192,9 +1192,7 @@ fn polarity_forms_by(proposition: &Proposition, families: OrderFamilies) -> Vec<
                 condition.clone(),
                 *value,
             )) {
-                Some(Proposition::ConditionIs(condition, value)) => {
-                    Some((condition.old_form().clone(), value))
-                }
+                Some(Proposition::ConditionIs(condition, value)) => Some((condition, value)),
                 _ => None,
             }
         })
@@ -1509,8 +1507,7 @@ fn shared_orders_match(left: &Proposition, right: &Proposition, word32_only: boo
                 format,
                 relation,
                 arguments,
-            } if root.cached_condition_output().is_none()
-                && matches!(format.format().bits(), 8 | 16 | 32 | 64)
+            } if matches!(format.format().bits(), 8 | 16 | 32 | 64)
                 && (!word32_only || format.format().bits() == 32) =>
             {
                 (
@@ -1638,9 +1635,9 @@ fn polarity_equivalent_by(
     // claim. Read their syntax identities; never export a shared operand or
     // consult proof facts to recover the native spelling.
     retained_comparison_equivalent(
-        BooleanOperandView::Native(&left_condition),
+        left_condition.operand_view(),
         left_value,
-        BooleanOperandView::Native(&right_condition),
+        right_condition.operand_view(),
         right_value,
         false,
     )
@@ -2288,7 +2285,6 @@ mod tests {
             &negated,
             &Proposition::condition_is(mirrored, false)
         ));
-        assert!(field.root().unwrap().cached_condition_output().is_none());
     }
 
     #[test]
@@ -2309,7 +2305,7 @@ mod tests {
         assert_eq!(bounds.len(), 2);
         let facts = crate::kernel::proof::PureFactStore::from_ordered(&bounds);
         assert!(normalize_condition_selection(&goal, &bounds, &facts).is_ok());
-        assert!(field.root().unwrap().cached_condition_output().is_none());
+
         for bound in &bounds {
             assert!(
                 normalize_condition_selection(&goal, std::slice::from_ref(bound), &facts).is_err()
@@ -2350,7 +2346,6 @@ mod tests {
                             assert_eq!(stored.root(), Some(&expected));
                             assert_eq!(actual, truth ^ (i % 2 == 1));
                         }
-                        assert!(expected.cached_condition_output().is_none());
                     }
                 }
             }
@@ -2375,7 +2370,7 @@ mod tests {
                 );
                 let orders = order_claim_forms(&source);
                 assert_eq!(orders.len(), 8);
-                assert!(shared.root().unwrap().cached_condition_output().is_none());
+
                 for form in &orders {
                     let (field, polarity) = condition_claim(form).unwrap();
                     let (selected, args) =
@@ -2439,8 +2434,6 @@ mod tests {
                 panic!("expected both orientations")
             };
             assert_eq!(mirrored.root(), Some(&expected));
-            assert!(expected.cached_condition_output().is_none());
-            assert!(root.cached_condition_output().is_none());
         }
     }
 
@@ -2491,7 +2484,6 @@ mod tests {
                     assert!(!order_claim_equivalent(&claim, &wrong));
                     assert!(!order_claim_forms(&claim).contains(&wrong));
                 }
-                assert!(field.root().unwrap().cached_condition_output().is_none());
             }
 
             // An imported opaque scalar has an exact producer handle. Exporting
@@ -2567,8 +2559,6 @@ mod tests {
                     assert_eq!(truth, value);
                 }
             }
-            assert!(root.cached_condition_output().is_none());
-            assert!(expected.cached_condition_output().is_none());
         }
     }
 
@@ -2611,10 +2601,7 @@ mod tests {
             );
             for form in &order_forms {
                 let (stored, _) = condition_claim(form).unwrap();
-                assert!(stored.available_written().is_none());
             }
-            assert!(less.cached_condition_output().is_none());
-            assert!(reverse.cached_condition_output().is_none());
         }
     }
 
@@ -2697,13 +2684,6 @@ mod tests {
             assert_eq!(
                 OldMachineTerm::equality_sides(&fact),
                 accepts.then(|| (right.clone(), left.clone()))
-            );
-            assert!(
-                condition
-                    .root()
-                    .unwrap()
-                    .cached_condition_output()
-                    .is_none()
             );
         }
     }
@@ -2891,7 +2871,7 @@ mod tests {
         (
             goal,
             separation,
-            Proposition::condition_is(OldConditionTerm::address_equal(actual, named), true),
+            Proposition::condition_is(StoredConditionTerm::address_equal(&actual, &named), true),
         )
     }
 
@@ -3571,9 +3551,9 @@ mod tests {
         // denote one offset, and the loaded pointer's field is separate from
         // the written cell range.
         let offsets_equal = Proposition::condition_is(
-            OldConditionTerm::AddressOffsetEqual(
-                Box::new(cell_element_offset(&havoc)),
-                Box::new(cell_element_offset(&entry)),
+            StoredConditionTerm::written_offset_equal(
+                &cell_element_offset(&havoc),
+                &cell_element_offset(&entry),
             ),
             true,
         );
@@ -4354,7 +4334,7 @@ mod integer_reflexivity_tests {
 
     fn normalization_pointer_equality(left: &Address, right: &Address) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::address_equal(left.clone(), right.clone()),
+            StoredConditionTerm::address_equal(&left.clone(), &right.clone()),
             true,
         )
     }
@@ -5186,7 +5166,7 @@ mod index_sum_offset_tests {
         );
         let whole = AddressOffset::raw_add(common, scaled(3, width));
         Proposition::condition_is(
-            OldConditionTerm::AddressEqual(Box::new(pointer(summed)), Box::new(pointer(whole))),
+            StoredConditionTerm::written_address_equal(&pointer(summed), &pointer(whole)),
             true,
         )
     }
@@ -5223,12 +5203,12 @@ mod index_sum_offset_tests {
         );
         // Indices at different element widths are different displacements.
         let mixed = Proposition::condition_is(
-            OldConditionTerm::AddressEqual(
-                Box::new(Address::new(
+            StoredConditionTerm::written_address_equal(
+                &Address::new(
                     AddressBase::ExternalArgument,
                     AddressOffset::raw_add(scaled(1, 4), scaled(2, 8)),
-                )),
-                Box::new(Address::new(AddressBase::ExternalArgument, scaled(3, 4))),
+                ),
+                &Address::new(AddressBase::ExternalArgument, scaled(3, 4)),
             ),
             true,
         );

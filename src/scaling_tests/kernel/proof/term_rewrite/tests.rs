@@ -1095,14 +1095,14 @@ fn native_unsigned_offset_projection_checks_full_width_bounds_and_scopes() {
         Variable(989_100),
         Sort::ProgramInteger(MachineIntegerType::UInt64),
         Proposition::condition_is(
-            OldConditionTerm::address_offset_equal(native.clone(), narrow.clone()),
+            StoredConditionTerm::address_offset_equal(&native.clone(), &narrow.clone()),
             true,
         ),
     );
     assert_eq!(rewrite.proposition(&binder), binder);
     assert!(rewrite.refusal().is_none());
     let goal = Proposition::condition_is(
-        OldConditionTerm::address_offset_equal(native.clone(), narrow),
+        StoredConditionTerm::address_offset_equal(&native.clone(), &narrow),
         true,
     );
     let premise = Proposition::condition_is(bound, true);

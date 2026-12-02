@@ -326,9 +326,9 @@ fn scalar_array_write_borrow_requirement_ignores_alias_and_borrow_counts() {
             if grow_aliases {
                 for i in 0..count {
                     assumptions = assumptions.assume_condition_field(
-                        OldConditionTerm::address_equal(
-                            source.clone(),
-                            Address::symbolic(Variable(913_000 + i)),
+                        StoredConditionTerm::address_equal(
+                            &source.clone(),
+                            &Address::symbolic(Variable(913_000 + i)),
                         ),
                         true,
                     );

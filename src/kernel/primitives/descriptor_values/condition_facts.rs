@@ -14,10 +14,6 @@ enum WrittenFactKey<'a> {
 }
 
 impl<'a> WrittenFactKey<'a> {
-    fn native(term: &'a OldConditionTerm) -> Self {
-        Self::Atomic(term.identity())
-    }
-
     fn compare(self, other: WrittenFactKey<'_>) -> Ordering {
         match (self, other) {
             (Self::Atomic(left), WrittenFactKey::Atomic(right)) => left.cmp(&right),
@@ -29,19 +25,12 @@ impl<'a> WrittenFactKey<'a> {
 }
 
 impl StoredConditionTerm {
-    pub(in crate::kernel) fn matches_written_condition(&self, written: &OldConditionTerm) -> bool {
-        self.with_written_key(|key| key.compare(WrittenFactKey::native(written)).is_eq())
-    }
-
     pub(in crate::kernel) fn matches_written_field(&self, other: &Self) -> bool {
         self.with_written_key(|left| other.with_written_key(|right| left.compare(right).is_eq()))
     }
 
     fn with_written_key<R>(&self, read: impl FnOnce(WrittenFactKey<'_>) -> R) -> R {
         let root = &self.0;
-        if let Some(written) = root.cached_condition_output() {
-            return read(WrittenFactKey::native(written));
-        }
         if matches!(
             root.node(),
             KernelTermNode::BoolIf { .. } | KernelTermNode::BoolEqual { .. }
@@ -78,8 +67,8 @@ impl ConditionFacts {
         Self(self.0.with_inserted(WrittenConditionKey(key), value))
     }
 
-    pub(in crate::kernel) fn get(&self, key: &OldConditionTerm) -> Option<&bool> {
-        self.get_key(WrittenFactKey::native(key))
+    pub(in crate::kernel) fn get(&self, condition: &StoredConditionTerm) -> Option<&bool> {
+        condition.with_written_key(|key| self.get_key(key))
     }
 
     fn get_key(&self, key: WrittenFactKey<'_>) -> Option<&bool> {
@@ -200,18 +189,12 @@ impl ConditionFacts {
 }
 
 #[cfg(test)]
-impl FromIterator<(OldConditionTerm, bool)> for ConditionFacts {
-    fn from_iter<I: IntoIterator<Item = (OldConditionTerm, bool)>>(facts: I) -> Self {
-        Self(
-            facts
-                .into_iter()
-                .map(|(key, value)| {
-                    (
-                        WrittenConditionKey(StoredConditionTerm::from_native_input(key)),
-                        value,
-                    )
-                })
-                .collect(),
-        )
+impl FromIterator<(StoredConditionTerm, bool)> for ConditionFacts {
+    fn from_iter<I: IntoIterator<Item = (StoredConditionTerm, bool)>>(facts: I) -> Self {
+        facts
+            .into_iter()
+            .fold(Self::default(), |facts, (condition, value)| {
+                facts.with_inserted(condition, value)
+            })
     }
 }

@@ -3324,13 +3324,17 @@ pub(crate) fn condition_holds_by_memory_resolution(
             || assumptions
                 .has_matching_stored_condition_fact_for_memory_resolution(condition, value);
     }
-    match (condition.try_old_form(), value) {
+    match (condition.pointer_equality(), value) {
         // Two complete reads of one cell carry one value even where each spells
         // its coordinate from its own base (`n + 8` and `old(n) + 8`), as the
         // state-modulo condition matchers already accept.
-        (Some(OldConditionTerm::PointerEqual(left, right)), true) => assumptions
+        (Some(crate::kernel::PointerEquality::Pointer([left, right])), true) => {
+            let (Ok(left), Ok(right)) = (left.export(), right.export()) else {
+                return false;
+            };
+            assumptions
             .contains_known(&Proposition::condition_is(condition.clone(), true))
-            || (assumptions.pointer_provenance_match(left, right)
+            || (assumptions.pointer_provenance_match(&left, &right)
                 && (pointers_proven_equal_for_memory_resolution(
                     left.address(),
                     right.address(),
@@ -3339,13 +3343,23 @@ pub(crate) fn condition_holds_by_memory_resolution(
                     left.address(),
                     right.address(),
                     assumptions,
-                ))),
-        (Some(OldConditionTerm::AddressEqual(left, right)), true) => {
+                )))
+        }
+        (Some(crate::kernel::PointerEquality::Address([left, right])), true) => {
+            let (Ok(left), Ok(right)) = (left.written(), right.written()) else {
+                return false;
+            };
             pointers_proven_equal_for_memory_resolution(left, right, assumptions)
                 || assumptions.pointers_known_equal(left, right)
                 || pointer_read_has_recorded_value(left, right, assumptions)
         }
-        (Some(OldConditionTerm::AddressOffsetEqual(left, right)), true) => {
+        (Some(crate::kernel::PointerEquality::Offset([left, right])), true) => {
+            let (Ok(left), Ok(right)) = (
+                AddressOffset::try_from_ref(left),
+                AddressOffset::try_from_ref(right),
+            ) else {
+                return false;
+            };
             pointer_offsets_proven_equal_for_memory_resolution(left, right, assumptions)
                 || pointer_offsets_equal_with_resolved_atoms(left, right, assumptions)
         }

@@ -1005,7 +1005,7 @@ mod tests {
             unreachable!()
         };
         let result = Proposition::condition_is(
-            OldConditionTerm::pointer_equal(after_value, before_value),
+            StoredConditionTerm::reduced_pointer_equal(&after_value, &before_value),
             true,
         );
         (
@@ -1119,17 +1119,14 @@ mod tests {
             Some(goal)
         );
         let mut wrong_domain = preservation.clone();
-        let Some((condition, true)) = wrong_domain.result.old_condition() else {
+        let Some(([left, right], true)) = wrong_domain.result.written_pointer_equality() else {
             panic!("distinct complete read domains");
         };
-        let mut condition = condition.clone();
-        let OldConditionTerm::PointerEqual(left, _) = &mut condition else {
-            panic!("distinct complete read domains");
-        };
-        **left = (**left)
-            .clone()
-            .with_provenance(Address::symbolic(Variable(8_399_099)));
-        wrong_domain.result = Proposition::condition_is(condition, true);
+        let left = left.with_provenance(Address::symbolic(Variable(8_399_099)));
+        wrong_domain.result = Proposition::condition_is(
+            StoredConditionTerm::written_pointer_equal(&left, &right),
+            true,
+        );
         assert!(
             wrong_domain
                 .apply(|_| true)
@@ -1138,9 +1135,9 @@ mod tests {
         );
         let result = &mut preservation.result;
         *result = Proposition::condition_is(
-            OldConditionTerm::AddressEqual(
-                Box::new(Address::symbolic(Variable(8_399_000))),
-                Box::new(Address::symbolic(Variable(8_399_001))),
+            StoredConditionTerm::written_address_equal(
+                &Address::symbolic(Variable(8_399_000)),
+                &Address::symbolic(Variable(8_399_001)),
             ),
             true,
         );

@@ -107,9 +107,9 @@ fn pointer_disequality_projection_ignores_unrelated_pointer_predicates() {
         let mut facts = PureFactContext::new();
         for i in 0..size {
             facts = facts.assume_condition_field(
-                OldConditionTerm::address_equal(
-                    Address::symbolic(Variable(74000 + i)),
-                    Address::symbolic(Variable(75000 + i)),
+                StoredConditionTerm::address_equal(
+                    &Address::symbolic(Variable(74000 + i)),
+                    &Address::symbolic(Variable(75000 + i)),
                 ),
                 false,
             );
@@ -118,23 +118,23 @@ fn pointer_disequality_projection_ignores_unrelated_pointer_predicates() {
             crate::instrumentation::measure_deterministic_work(|| {
                 let source = Address::symbolic(Variable(72999));
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::address_equal(
-                        source.clone(),
-                        coordinate_pointer("storage".into(), 73000),
+                    StoredConditionTerm::address_equal(
+                        &source.clone(),
+                        &coordinate_pointer("storage".into(), 73000),
                     ),
                     false,
                 );
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::address_equal(
-                        source,
-                        coordinate_pointer("storage".into(), 73001),
+                    StoredConditionTerm::address_equal(
+                        &source,
+                        &coordinate_pointer("storage".into(), 73001),
                     ),
                     true,
                 );
                 assert!(facts.contains_known(&Proposition::condition_is(
-                    OldConditionTerm::address_offset_equal(
-                        AddressOffset::variable(Variable(73000)),
-                        AddressOffset::variable(Variable(73001))
+                    StoredConditionTerm::address_offset_equal(
+                        &AddressOffset::variable(Variable(73000)),
+                        &AddressOffset::variable(Variable(73001))
                     ),
                     false
                 )));
@@ -155,9 +155,9 @@ fn pointer_comparison_evidence_work_ignores_unrelated_facts() {
         let mut facts = PureFactContext::new();
         for i in 0..size {
             facts = facts.assume_condition_field(
-                OldConditionTerm::address_equal(
-                    coordinate_pointer(AddressBase::ExternalArgument, 79000 + i * 2),
-                    coordinate_pointer(AddressBase::ExternalArgument, 79001 + i * 2),
+                StoredConditionTerm::address_equal(
+                    &coordinate_pointer(AddressBase::ExternalArgument, 79000 + i * 2),
+                    &coordinate_pointer(AddressBase::ExternalArgument, 79001 + i * 2),
                 ),
                 false,
             );
@@ -170,16 +170,19 @@ fn pointer_comparison_evidence_work_ignores_unrelated_facts() {
                 // Registering the query before the premise must not choose a
                 // canonical base that later loses the admitted comparison.
                 let goal = Proposition::condition_is(
-                    OldConditionTerm::address_equal(left.clone(), alias.clone()),
+                    StoredConditionTerm::address_equal(&left.clone(), &alias.clone()),
                     false,
                 );
                 assert!(!facts.contains_known(&goal));
                 facts = facts
                     .assume_condition_field(
-                        OldConditionTerm::address_equal(left, right.clone()),
+                        StoredConditionTerm::address_equal(&left, &right.clone()),
                         false,
                     )
-                    .assume_condition_field(OldConditionTerm::address_equal(right, alias), true);
+                    .assume_condition_field(
+                        StoredConditionTerm::address_equal(&right, &alias),
+                        true,
+                    );
                 assert!(facts.contains_known(&goal));
             })
         });
@@ -387,7 +390,7 @@ fn complete_pointer_read_registration_scales_with_new_definitions() {
                     ProgramType::Int32Pointer,
                 );
                 assert!(facts.equality_graph.knows_condition(
-                    &OldConditionTerm::PointerEqual(Box::new(next.clone()), Box::new(value)),
+                    &StoredConditionTerm::written_pointer_equal(&next.clone(), &value),
                     true
                 ));
                 value = next;

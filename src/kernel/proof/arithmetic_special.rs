@@ -2,7 +2,7 @@
 //! plans selecting those rules for ordinary proof expansion.
 use super::super::{
     Address, AddressBase, AddressOffset, ComparisonOperator, FloatClassification, FloatOperandView,
-    KernelFloatType, OldConditionTerm, OldMachineTerm, Pointer, Proposition, SignedDefinedWidth,
+    KernelFloatType, OldMachineTerm, Pointer, Proposition, SignedDefinedWidth, StoredConditionTerm,
 };
 use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
 
@@ -958,26 +958,25 @@ fn pointer_sides(
     &AddressOffset,
     Option<(&AddressBase, &AddressBase)>,
 )> {
-    match proposition {
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::PointerEqual(left, right), _)) =
-                condition_source_0.old_condition() =>
-        {
+    let Proposition::ConditionIs(field, true) = proposition else {
+        return None;
+    };
+    match field.pointer_equality()? {
+        crate::kernel::PointerEquality::Pointer([left, right]) => {
+            let left = left.node().address.written().ok()?;
+            let right = right.node().address.written().ok()?;
             Some((&left.offset, &right.offset, Some((&left.base, &right.base))))
         }
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::AddressEqual(left, right), _)) =
-                condition_source_0.old_condition() =>
-        {
+        crate::kernel::PointerEquality::Address([left, right]) => {
+            let left = left.written().ok()?;
+            let right = right.written().ok()?;
             Some((&left.offset, &right.offset, Some((&left.base, &right.base))))
         }
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::AddressOffsetEqual(left, right), _)) =
-                condition_source_0.old_condition() =>
-        {
-            Some((left, right, None))
-        }
-        _ => None,
+        crate::kernel::PointerEquality::Offset([left, right]) => Some((
+            AddressOffset::try_from_ref(left).ok()?,
+            AddressOffset::try_from_ref(right).ok()?,
+            None,
+        )),
     }
 }
 
@@ -1377,18 +1376,17 @@ fn pointer_translation(
     bound_propositions: &[&Proposition],
     goal: &Proposition,
 ) -> bool {
-    if let Some((OldConditionTerm::PointerEqual(left, right), true)) = (goal).old_condition() {
+    if let Some(([left, right], true)) = (goal).written_pointer_equality() {
         let same_domain =
             |a: &Pointer, b: &Pointer| a.same_provenance_as(b) && a.same_metadata_as(b);
         let linked = match relation {
             condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((OldConditionTerm::PointerEqual(a, b), _)) =
-                    condition_source_0.old_condition() =>
+                if let Some(([a, b], _)) = condition_source_0.written_pointer_equality() =>
             {
-                (same_domain(left, a) && same_domain(right, b))
-                    || (same_domain(left, b) && same_domain(right, a))
+                (same_domain(&left, &a) && same_domain(&right, &b))
+                    || (same_domain(&left, &b) && same_domain(&right, &a))
             }
-            _ => same_domain(left, right),
+            _ => same_domain(&left, &right),
         };
         if !linked {
             return false;
@@ -3155,11 +3153,7 @@ fn with_shifted_one_count<R>(
     };
     // The bound must have the same written count as the divisor. An
     // observation of a shared shift can have a different comparison spelling.
-    let view = condition
-        .root()
-        .and_then(crate::kernel::KernelTerm::cached_condition_output)
-        .map(crate::kernel::BooleanOperandView::Native)
-        .unwrap_or_else(|| condition.operand_view());
+    let view = condition.operand_view();
     let comparison = structural_boolean_comparison_view(view)?;
     if comparison.relation != CompareRelation::Equal || *expected != comparison.negated {
         return None;
@@ -3364,7 +3358,6 @@ pub(crate) fn odd_product_nonzero_requirement(goal: &Proposition) -> Option<Prop
             }
             _ => return None,
         },
-        BooleanOperandView::Native(_) => return None,
     };
     [(left, right), (right, left)]
         .into_iter()
@@ -5214,7 +5207,6 @@ mod tests {
                         &Proposition::condition_is(field.clone(), !truth),
                         std::slice::from_ref(&cited)
                     ));
-                    assert!(field.root().unwrap().cached_condition_output().is_none());
                 }
             }
             // An identical application remains outside this certificate's scalar fragment.
@@ -5321,7 +5313,7 @@ mod tests {
             StoredConditionTerm::written_overflow(format, OverflowOperation::Subtract, sides);
         let exports = KernelTermExport::machine_export_count();
         let goal = Proposition::condition_is(condition.clone(), false);
-        assert!(goal.old_condition().is_none());
+
         let (width, actual, subtract) = signed_definedness_query(&goal).unwrap();
         assert_eq!(width, SignedDefinedWidth::Int32);
         assert!(subtract);
@@ -5331,7 +5323,7 @@ mod tests {
                 expected.retain(format)
             );
         }
-        assert!(condition.available_written().is_none());
+
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
@@ -5654,13 +5646,6 @@ mod tests {
                 .get(&shared.scalar_storage_key()),
             Some(&(8, SIGNED_MAX))
         );
-        assert!(
-            condition
-                .root()
-                .unwrap()
-                .cached_condition_output()
-                .is_none()
-        );
     }
 
     #[test]
@@ -5694,7 +5679,8 @@ mod tests {
             ),
             true,
         );
-        let alignment = Proposition::condition_is(OldConditionTerm::pointer_aligned(next, 8), true);
+        let alignment =
+            Proposition::condition_is(StoredConditionTerm::pointer_aligned(next, 8), true);
         let goal = Proposition::condition_is(
             crate::kernel::StoredConditionTerm::uint64_equal(
                 address,

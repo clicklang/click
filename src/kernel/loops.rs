@@ -1878,7 +1878,7 @@ fn condition_path_is_ruled_out(
 /// condition, not a logical proof search over unrelated ambient facts.
 pub(super) fn condition_is_decided(
     assumptions: &PureFactContext,
-    condition: &OldConditionTerm,
+    condition: &StoredConditionTerm,
 ) -> Option<bool> {
     assumptions
         .exact_condition_value(condition)
@@ -1903,7 +1903,7 @@ pub(super) fn stored_condition_is_decided(
             .or_else(|| PureFactContext::decide_intrinsic_operand(view))
             .or_else(|| assumptions.stored_difference_decision(condition));
     }
-    if let Some(native) = condition.try_old_form() {
+    if let Some(native) = condition.is_pointer_equality().then_some(condition) {
         return condition_is_decided(assumptions, native);
     }
     assumptions
@@ -3018,20 +3018,16 @@ fn indexed_loop_exit_load_equality(
         };
         return Some(constant(left)? == constant(right)?);
     }
-    let Some(native) = condition.try_old_form() else {
+    let Some(native) = condition.is_pointer_equality().then_some(&condition) else {
         return context
             .exact_stored_condition_value(&condition)
             .map(|answer| answer == expected);
     };
-    if let Some(answer) = context.exact_condition_value(native) {
+    if let Some(answer) = context.exact_condition_value(&native) {
         return Some(answer == expected);
     }
-    match native {
-        OldConditionTerm::AddressEqual(left, right) if expected => {
-            context.pointers_known_equal(left, right).then_some(true)
-        }
-        _ => None,
-    }
+    let [left, right] = native.operand_view().written_address_operands()?;
+    (expected && context.pointers_known_equal(left, right)).then_some(true)
 }
 
 fn is_loop_exit_state_marker(block: &AddressBase) -> bool {
@@ -9976,7 +9972,7 @@ mod pointer_domain_clause_tests {
             4u32.into(),
         )));
         let context = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::pointer_equal(base.clone(), selected),
+            StoredConditionTerm::reduced_pointer_equal(&base.clone(), &selected),
             true,
         );
         for (end, refused) in [(0, false), (1, false), (2, true)] {

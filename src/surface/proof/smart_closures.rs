@@ -5448,13 +5448,6 @@ mod synthesized_literal_tests {
                     candidate.written_machine_comparison(),
                     Some((candidate_format, reversed, [&b, &a], false))
                 );
-                assert!(
-                    condition
-                        .root()
-                        .unwrap()
-                        .cached_condition_output()
-                        .is_none()
-                );
             }
         }
     }

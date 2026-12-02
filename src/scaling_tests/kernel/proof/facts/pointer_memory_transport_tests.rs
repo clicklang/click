@@ -22,7 +22,7 @@ fn full_pointer_fact_transport_checks_provenance_and_the_whole_read() {
     );
     let fact = |pointer| {
         Proposition::condition_is(
-            OldConditionTerm::PointerEqual(Box::new(pointer), Box::new(rhs.clone())),
+            StoredConditionTerm::written_pointer_equal(&pointer, &rhs.clone()),
             true,
         )
     };
@@ -57,7 +57,7 @@ fn full_pointer_fact_transport_checks_provenance_and_the_whole_read() {
                 OldMachineTerm::constant(u32::try_from(index + 1).unwrap()),
             )));
             facts = facts.with_fact(Proposition::condition_is(
-                OldConditionTerm::PointerEqual(Box::new(selected.clone()), Box::new(selected)),
+                StoredConditionTerm::written_pointer_equal(&selected.clone(), &selected),
                 true,
             ));
         }

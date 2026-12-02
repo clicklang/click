@@ -416,7 +416,7 @@ fn consumed_scalar_transfer_preserves_output_spelling_and_partial_residual() {
             original.clone()
         };
         let facts = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::address_equal(original.clone(), returned.clone()),
+            StoredConditionTerm::address_equal(&original.clone(), &returned.clone()),
             true,
         );
         let caller =
@@ -1555,7 +1555,7 @@ fn flat_body_admission_keeps_selected_alias_diagnostics_and_branch_isolation() {
     let pointer = Address::symbolic(Variable(8_819_100));
     let alias = Address::symbolic(Variable(8_819_101));
     let facts = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::address_equal(pointer.clone(), alias.clone()),
+        StoredConditionTerm::address_equal(&pointer.clone(), &alias.clone()),
         true,
     );
     let (evaluated, bodies) = constructed_flat_return(&pointer, 2, &facts);

@@ -70,9 +70,6 @@ fn in_range(
 // A native guard is already explicit input. Shared comparisons retain their
 // operand DAGs through observation handles; never export a shared guard tree.
 fn written_guard(view: BooleanOperandView<'_>) -> Option<StoredConditionTerm> {
-    if let Some(native) = view.native_leaf() {
-        return Some(native.clone().into());
-    }
     if let Some((format, relation, operands)) = view.comparison() {
         return Some(
             crate::kernel::machine_integer::comparison::condition_for_operand_views(
@@ -774,8 +771,10 @@ pub(crate) fn known_bridge_leaf(
         }
         Proposition::ConditionIs(condition, true)
             if condition.pointer_equality().is_some()
-                && let Some(wide) =
-                    condition.try_old_form().and_then(pointer_projection_source) =>
+                && let Some(wide) = condition
+                    .is_pointer_equality()
+                    .then_some(condition)
+                    .and_then(pointer_projection_source) =>
         {
             comparison_holds(
                 Op::LessEqual.written(
@@ -859,10 +858,12 @@ pub(crate) fn known_bridge_leaf(
 /// Read the full-width source of a signed low-word projection at the same
 /// base and stride. A bound on that source gives equality of the offsets.
 /// Raw complete pointer comparisons retain their own domain requirements.
-pub(crate) fn pointer_projection_source(condition: &OldConditionTerm) -> Option<IntegerTerm> {
+pub(crate) fn pointer_projection_source(condition: &StoredConditionTerm) -> Option<IntegerTerm> {
     if !matches!(
-        condition,
-        OldConditionTerm::AddressEqual(..) | OldConditionTerm::AddressOffsetEqual(..)
+        condition.pointer_equality(),
+        Some(
+            crate::kernel::PointerEquality::Address(_) | crate::kernel::PointerEquality::Offset(_)
+        )
     ) {
         return None;
     }

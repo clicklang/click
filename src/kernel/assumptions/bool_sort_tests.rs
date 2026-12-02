@@ -265,8 +265,6 @@ fn cold_equation_partner_lookup_keeps_call_roots() {
             context.decide_boolean_operand(written_call.operand_view()),
             Some(polarity)
         );
-        assert!(equation.cached_condition_output().is_none());
-        assert!(call.cached_condition_output().is_none());
     }
 }
 
@@ -286,7 +284,6 @@ fn selected_implication_retains_its_boolean_call_conclusion() {
         assert!(context.proposition_proves_condition(&implication, call.producer_view(), value));
         assert!(!context.proposition_proves_condition(&implication, call.producer_view(), !value));
         assert!(!context.proposition_proves_condition(&implication, other.producer_view(), value));
-        assert!(call.root().unwrap().cached_condition_output().is_none());
     }
 }
 
@@ -330,8 +327,6 @@ fn float_load_index_keeps_the_written_fact_and_skips_boolean_call_arguments() {
             .next()
             .is_none()
     );
-    assert!(equality.cached_condition_output().is_none());
-    assert!(call.cached_condition_output().is_none());
 }
 
 #[test]
@@ -354,7 +349,6 @@ fn admission_indexes_keep_boolean_calls_exact_inside_compound_comparison_keys() 
     };
     assert!(matches!(*left, PropositionKey::Exact(source) if source == fact));
     assert!(matches!(*right, PropositionKey::Comparison(_)));
-    assert!(call.cached_condition_output().is_none());
 }
 
 #[test]
@@ -368,15 +362,12 @@ fn first_call_admission_keeps_its_root_and_matches_native_graph_truth() {
         let condition = StoredConditionTerm::from_root(call.clone()).unwrap();
         let source = Proposition::condition_is(condition.clone(), truth);
         let mut context = PureFactContext::new().assume_proposition(source.clone());
-        assert!(
-            call.cached_condition_output().is_none(),
-            "first call admission"
-        );
+
         let fingerprint = context.content_fingerprint;
         context.recompute_content_fingerprint();
         context.rebuild_condition_match_indexes();
         assert_eq!(context.content_fingerprint, fingerprint);
-        assert!(call.cached_condition_output().is_none());
+
         let native = applied(name, 597);
         assert!(
             context

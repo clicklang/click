@@ -97,15 +97,9 @@ fn child_witness_aliases_use_the_published_point_index() {
         resources.synchronize_memory_equalities(&assumptions);
         let state = state.with_resource_context(resources);
         let aliased = assumptions.assume_proposition(Proposition::condition_is(
-            OldConditionTerm::PointerEqual(
-                Box::new(Pointer::new(
-                    Address::symbolic(Variable(2)),
-                    ProgramType::Int32Pointer,
-                )),
-                Box::new(Pointer::new(
-                    Address::symbolic(Variable(50)),
-                    ProgramType::Int32Pointer,
-                )),
+            StoredConditionTerm::written_pointer_equal(
+                &Pointer::new(Address::symbolic(Variable(2)), ProgramType::Int32Pointer),
+                &Pointer::new(Address::symbolic(Variable(50)), ProgramType::Int32Pointer),
             ),
             true,
         ));

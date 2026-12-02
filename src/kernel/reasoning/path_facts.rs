@@ -1300,11 +1300,11 @@ fn add_path_fact_with_visibility_after_effect(
                 certified_after_effect,
             );
         }
-        if let Some(native) = condition.try_old_form() {
+        if condition.is_pointer_equality() {
             return add_condition_path_fact_with_visibility(
                 facts,
                 assumptions,
-                native.clone(),
+                condition,
                 value,
                 public,
                 certified_after_effect,
@@ -1657,14 +1657,6 @@ fn call_input_equality_needs_indexed_evidence(condition: &StoredConditionTerm) -
             _,
         ))
     ) || condition.pointer_equality().is_some()
-        || matches!(
-            view.native_leaf(),
-            Some(
-                OldConditionTerm::PointerEqual(..)
-                    | OldConditionTerm::AddressEqual(..)
-                    | OldConditionTerm::AddressOffsetEqual(..)
-            )
-        )
 }
 
 /// Retain logical input evidence from the incoming checked context only.
@@ -2299,7 +2291,7 @@ pub(in crate::kernel) fn decide_stored_with_facts(
     if view.comparison().is_some() {
         return decide_machine_comparison_with_facts(assumptions, facts, condition);
     }
-    if let Some(written) = condition.try_old_form() {
+    if let Some(written) = condition.is_pointer_equality().then_some(condition) {
         return decide_with_facts(assumptions, facts, written);
     }
     if view.is_integer_comparison()
@@ -2491,7 +2483,9 @@ fn difference_graph_with_path_facts<'a>(
             graph
                 .to_mut()
                 .assume_overflow_operands(format, operation, operands, *value);
-        } else if field.producer_view().comparison().is_some() || field.try_old_form().is_some() {
+        } else if field.producer_view().comparison().is_some()
+            || field.is_pointer_equality().then_some(field).is_some()
+        {
             graph.to_mut().assume_stored_condition(field, *value);
         }
     }
@@ -2501,7 +2495,7 @@ fn difference_graph_with_path_facts<'a>(
 pub(in crate::kernel) fn decide_with_facts(
     assumptions: &PureFactContext,
     facts: &(impl ExecutionFactSource + ?Sized),
-    condition: &OldConditionTerm,
+    condition: &StoredConditionTerm,
 ) -> Option<bool> {
     [true, false]
         .into_iter()
@@ -2513,11 +2507,11 @@ pub(in crate::kernel) fn decide_with_facts(
             // comparison reading. Recurse only when that reading changes the
             // condition, keeping execution's bounded query and cycle boundary.
             let view = crate::kernel::machine_integer::comparison::native_comparison_view(
-                crate::kernel::BooleanOperandView::Native(condition),
+                condition.operand_view(),
                 true,
             )?;
             let (reading, truth) = view.retained_condition();
-            if reading.try_old_form() == Some(condition) {
+            if reading == *condition {
                 return None;
             }
             decide_stored_with_facts(assumptions, facts, &reading).map(|value| value == truth)
@@ -2531,7 +2525,8 @@ pub(in crate::kernel) fn decide_with_facts(
             facts.fact_iter().find_map(|fact| match fact.proposition() {
                 Proposition::ConditionIs(existing, value)
                     if existing.producer_view().overflow().is_none()
-                        && existing.try_old_form() == Some(condition) =>
+                        && existing.is_pointer_equality().then_some(existing)
+                            == Some(condition) =>
                 {
                     Some(*value)
                 }
@@ -2700,13 +2695,6 @@ mod mandatory_integer_obligation_tests {
             &assumptions,
             &Proposition::condition_is(condition.clone(), false),
         ));
-        assert!(
-            condition
-                .root()
-                .unwrap()
-                .cached_condition_output()
-                .is_none()
-        );
     }
 
     #[test]
@@ -2734,7 +2722,7 @@ mod mandatory_integer_obligation_tests {
             &assumptions,
             &Proposition::condition_is(signed.clone(), true),
         ));
-        assert!(signed.root().unwrap().cached_condition_output().is_none());
+
         assert!(!bare_condition_is_decided(
             &assumptions,
             &Proposition::condition_is(signed.clone(), false),
@@ -3091,9 +3079,6 @@ mod native_observation_guard_tests {
             decide_stored_with_facts(&context, &ExecutionFacts::new(), &guard),
             None
         );
-        for field in [written, reversed, guard] {
-            assert!(field.root().unwrap().cached_condition_output().is_none());
-        }
     }
 
     #[test]
@@ -3126,7 +3111,6 @@ mod native_observation_guard_tests {
             decide_stored_with_facts(&context, &facts, &guard),
             Some(false)
         );
-        assert!(guard.root().unwrap().cached_condition_output().is_none());
     }
 
     #[test]
@@ -3173,7 +3157,6 @@ mod native_observation_guard_tests {
             kept.proposition(),
             &Proposition::condition_is(guard.clone(), false)
         );
-        assert!(guard.root().unwrap().cached_condition_output().is_none());
     }
 
     #[test]
@@ -3210,7 +3193,6 @@ mod native_observation_guard_tests {
                 Some(false)
             );
         }
-        assert!(guard.root().unwrap().cached_condition_output().is_none());
     }
 
     #[test]
@@ -3250,10 +3232,8 @@ mod native_observation_guard_tests {
             &crate::kernel::ProgramPoint::starting_at((&later).memory()),
             &right,
         );
-        let alias = OldConditionTerm::AddressOffsetEqual(
-            Box::new(left.offset.clone()),
-            Box::new(right.offset.clone()),
-        );
+        let alias =
+            StoredConditionTerm::written_offset_equal(&left.offset.clone(), &right.offset.clone());
         let empty = PureFactContext::new();
         let context = empty.clone().assume_condition(alias.clone(), true);
         let guard =
@@ -3278,7 +3258,6 @@ mod native_observation_guard_tests {
         ))]);
         assert_eq!(decide_stored_with_facts(&empty, &path, &guard), Some(false));
         assert_eq!(empty.fast_overflow_decision(guard.producer_view()), None);
-        assert!(guard.root().unwrap().cached_condition_output().is_none());
     }
 
     #[test]

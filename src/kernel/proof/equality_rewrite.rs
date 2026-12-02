@@ -2282,7 +2282,10 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 if condition.producer_view().comparison().is_some()
                     || condition.operand_view().float_predicate().is_some()
                     || condition.operand_view().algebraic_equality().is_some()
-                    || condition.try_old_form().is_some() =>
+                    || condition
+                        .is_pointer_equality()
+                        .then_some(condition)
+                        .is_some() =>
             {
                 return pointer_congruence_rewrite(goal, left, right).ok_or_else(|| {
                     AtomicRewriteRefusal::Absent(
@@ -2853,13 +2856,6 @@ mod tests {
             assert_eq!(selected.point, point);
             assert_eq!(&selected.pointer, to);
             assert_eq!((selected.kind, selected.bytes), (kind, bytes));
-            assert!(
-                rewritten
-                    .root()
-                    .unwrap()
-                    .cached_condition_output()
-                    .is_none()
-            );
         }
     }
 
@@ -2878,7 +2874,6 @@ mod tests {
         assert_eq!(op, OverflowOperation::Subtract);
         assert_eq!(left.word32_constant(), Some(7));
         assert_eq!(right.word32_constant(), Some(4));
-        assert!(goal.root().unwrap().cached_condition_output().is_none());
     }
 
     #[test]
@@ -2904,9 +2899,9 @@ mod tests {
                 },
             );
             let goal = Proposition::condition_is(
-                OldConditionTerm::address_equal(
-                    pointer.clone(),
-                    Address::symbolic(Variable(1081003)),
+                StoredConditionTerm::address_equal(
+                    &pointer.clone(),
+                    &Address::symbolic(Variable(1081003)),
                 ),
                 true,
             );
@@ -2983,7 +2978,7 @@ mod tests {
         let other = from.clone();
         let rewritten_other = to.clone();
         let cited = Proposition::condition_is(
-            OldConditionTerm::address_equal(from.clone(), to.clone()),
+            StoredConditionTerm::address_equal(&from.clone(), &to.clone()),
             true,
         );
         let facts = PureFactStore::default().with_fact(cited.clone());
@@ -3002,12 +2997,12 @@ mod tests {
             input = read(&input);
             expected = read(&expected);
             let goal = Proposition::condition_is(
-                OldConditionTerm::address_equal(input.clone(), other.clone()),
+                StoredConditionTerm::address_equal(&input.clone(), &other.clone()),
                 true,
             );
             let result = facts.check_equality_rewrite(&goal, &cited).unwrap();
             let wanted = Proposition::condition_is(
-                OldConditionTerm::address_equal(expected.clone(), rewritten_other.clone()),
+                StoredConditionTerm::address_equal(&expected.clone(), &rewritten_other.clone()),
                 true,
             );
             assert_eq!(result.proposition(), &wanted, "read depth {depth}");
@@ -3023,7 +3018,7 @@ mod tests {
         let memory = SymbolicMemory::new().store(to.clone(), stored);
         let memory = crate::kernel::intern_memory(memory);
         let cited = Proposition::condition_is(
-            OldConditionTerm::address_equal(from.clone(), to.clone()),
+            StoredConditionTerm::address_equal(&from.clone(), &to.clone()),
             true,
         );
         let facts = PureFactStore::default().with_fact(cited.clone());
@@ -3033,11 +3028,11 @@ mod tests {
             input = Address::version_read(&memory, &input);
             expected = Address::version_read(&memory, &expected);
             let goal = Proposition::condition_is(
-                OldConditionTerm::address_equal(input.clone(), from.clone()),
+                StoredConditionTerm::address_equal(&input.clone(), &from.clone()),
                 true,
             );
             let wanted = Proposition::condition_is(
-                OldConditionTerm::address_equal(expected.clone(), to.clone()),
+                StoredConditionTerm::address_equal(&expected.clone(), &to.clone()),
                 true,
             );
             assert_eq!(
@@ -3059,11 +3054,11 @@ mod tests {
             ProgramType::Int32Pointer,
         );
         let goal = Proposition::condition_is(
-            OldConditionTerm::address_equal(input.offset_by_bytes(8), from.clone()),
+            StoredConditionTerm::address_equal(&input.offset_by_bytes(8), &from.clone()),
             true,
         );
         let wanted = Proposition::condition_is(
-            OldConditionTerm::address_equal(expected.offset_by_bytes(8), to.clone()),
+            StoredConditionTerm::address_equal(&expected.offset_by_bytes(8), &to.clone()),
             true,
         );
         assert_eq!(
@@ -3097,12 +3092,14 @@ mod tests {
         let input = read(&from);
         let expected = read(&to);
         let cited = Proposition::condition_is(
-            OldConditionTerm::address_equal(from.clone(), to.clone()),
+            StoredConditionTerm::address_equal(&from.clone(), &to.clone()),
             true,
         );
         let facts = PureFactStore::default().with_fact(cited.clone());
-        let goal = Proposition::condition_is(OldConditionTerm::address_equal(input, from), true);
-        let wanted = Proposition::condition_is(OldConditionTerm::address_equal(expected, to), true);
+        let goal =
+            Proposition::condition_is(StoredConditionTerm::address_equal(&input, &from), true);
+        let wanted =
+            Proposition::condition_is(StoredConditionTerm::address_equal(&expected, &to), true);
         assert_eq!(
             facts
                 .check_equality_rewrite(&goal, &cited)
@@ -3663,7 +3660,6 @@ mod tests {
             } else {
                 assert!(reverse.is_none());
             }
-            assert!(root.cached_condition_output().is_none());
         }
     }
 
@@ -4793,10 +4789,7 @@ mod wide_range_reader_tests {
             child: Box::new(Resource::Memory(wide.clone())),
         };
         let equality = Proposition::condition_is(
-            OldConditionTerm::AddressOffsetEqual(
-                Box::new(offset),
-                Box::new(AddressOffset::constant(0)),
-            ),
+            StoredConditionTerm::written_offset_equal(&offset, &AddressOffset::constant(0)),
             true,
         );
         let rewritten = rewrite_atomic_proposition_by_exact_equality(&goal, &equality).unwrap();

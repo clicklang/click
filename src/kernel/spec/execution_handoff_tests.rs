@@ -947,7 +947,6 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
             };
             let root = value.root().expect("retained call in the native result");
             assert_eq!(value.producer_view().call_name(), Some("mixed_roots"));
-            assert!(root.cached_condition_output().is_none());
         }
         assert_eq!(actual.facts, old.facts);
         assert_eq!(actual.obligations, old.obligations);
@@ -992,10 +991,7 @@ fn intrinsic_call_equations_keep_reflexivity_and_leave_unknown_truth_open() {
                 reflexive.then_some(expected)
             );
         }
-        assert!(equation.cached_condition_output().is_none());
     }
-    assert!(p.cached_condition_output().is_none());
-    assert!(q.cached_condition_output().is_none());
 }
 
 #[test]
@@ -1051,7 +1047,7 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
             panic!("expected the outer Boolean call");
         };
         assert_eq!(arguments[0].id(), inner_root.id());
-        assert!(inner_root.cached_condition_output().is_none());
+
         assert_eq!(
             arguments[1].written_argument(),
             Some(&PureFunctionArgument::ArrayRef {
@@ -1068,7 +1064,7 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
         constant_spec_condition_value(&Proposition::condition_is(guard, true)),
         None
     );
-    assert!(outer_root.cached_condition_output().is_none());
+
     let rewritten = crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
         &outer_root,
         variable,
@@ -1091,7 +1087,7 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
             panic!("expected Boolean call");
         };
         assert_eq!(arguments[0].id(), inner_root.id());
-        assert!(inner_root.cached_condition_output().is_none());
+
         KernelTermExport::default().argument(&arguments[1]).unwrap()
     };
     let PureFunctionArgument::ArrayRef { point, .. } = array(&array_call) else {
@@ -1148,6 +1144,5 @@ fn spec_if_retention_keeps_raw_machine_guards_cold_at_each_width() {
         );
         assert_eq!(spec_if_comparison_retention(&guard, false), logical);
         assert_eq!(spec_if_comparison_retention(&guard, true), checked);
-        assert!(guard.root().unwrap().cached_condition_output().is_none());
     }
 }

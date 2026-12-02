@@ -198,7 +198,7 @@ fn callback_contract_availability_uses_scoped_pointer_equality() {
         interface_type,
     );
     let alias = Proposition::condition_is(
-        OldConditionTerm::address_equal(callback.clone(), target),
+        StoredConditionTerm::address_equal(&callback.clone(), &target),
         true,
     );
     let mut samples = Vec::new();
@@ -1396,12 +1396,12 @@ fn pointer_association_selected_guard_work_ignores_ambient_facts() {
         false,
     );
     let goal = Proposition::condition_is(
-        OldConditionTerm::address_offset_equal(
-            AddressOffset::raw_add(
+        StoredConditionTerm::address_offset_equal(
+            &AddressOffset::raw_add(
                 AddressOffset::scale_int32(i.clone(), 1),
                 AddressOffset::constant(4),
             ),
-            AddressOffset::scale_int32(OldMachineTerm::add(i, OldMachineTerm::constant(4)), 1),
+            &AddressOffset::scale_int32(OldMachineTerm::add(i, OldMachineTerm::constant(4)), 1),
         ),
         true,
     );
@@ -1446,12 +1446,12 @@ fn pointer_association_selected_guard_work_ignores_ambient_facts() {
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn uint64_pointer_association_selected_guard_work_ignores_other_facts() {
     let i = OldMachineTerm::var(Variable(198301));
-    let goal_condition = OldConditionTerm::address_offset_equal(
-        AddressOffset::raw_add(
+    let goal_condition = StoredConditionTerm::address_offset_equal(
+        &AddressOffset::raw_add(
             AddressOffset::scale_int64(i.clone(), 1, true),
             AddressOffset::constant(4),
         ),
-        AddressOffset::scale_int64(
+        &AddressOffset::scale_int64(
             OldMachineTerm::uint64_add(i, OldMachineTerm::uint64_constant(4)),
             1,
             true,
@@ -1470,12 +1470,12 @@ fn uint64_pointer_association_selected_guard_work_ignores_other_facts() {
     let bound = bound_of(&goal_condition);
     let other_bound = |n: u64| {
         let j = OldMachineTerm::var(Variable(199500 + n));
-        bound_of(&OldConditionTerm::address_offset_equal(
-            AddressOffset::raw_add(
+        bound_of(&StoredConditionTerm::address_offset_equal(
+            &AddressOffset::raw_add(
                 AddressOffset::scale_int64(j.clone(), 1, true),
                 AddressOffset::constant(4),
             ),
-            AddressOffset::scale_int64(
+            &AddressOffset::scale_int64(
                 OldMachineTerm::uint64_add(j, OldMachineTerm::uint64_constant(4)),
                 1,
                 true,
@@ -1953,7 +1953,7 @@ fn equality_aware_pointer_fact_queries_ignore_unrelated_facts_and_old_states() {
             ));
         }
         context = context.assume_condition(
-            OldConditionTerm::AddressEqual(Box::new(target.clone()), Box::new(alias.clone())),
+            StoredConditionTerm::written_address_equal(&target.clone(), &alias.clone()),
             true,
         );
         assert!(context.contains_known(&goal)); // warm selected registration

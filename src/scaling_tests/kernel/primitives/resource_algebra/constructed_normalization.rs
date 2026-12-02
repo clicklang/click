@@ -9,9 +9,9 @@ fn constructed_normalization_bounds_neighbours_and_ignores_alias_classes() {
             if axis == "aliases" {
                 for index in 0..count {
                     facts = facts.assume_condition_field(
-                        OldConditionTerm::address_equal(
-                            pointer.clone(),
-                            Address::symbolic(Variable(8_853_100 + u64::from(index))),
+                        StoredConditionTerm::address_equal(
+                            &pointer.clone(),
+                            &Address::symbolic(Variable(8_853_100 + u64::from(index))),
                         ),
                         true,
                     );
@@ -56,9 +56,9 @@ fn singleton_normalization_retains_occurrences_without_alias_discovery() {
         let p = Address::symbolic(Variable(8_963_000));
         let facts = (0..count).fold(PureFactContext::new(), |facts, i| {
             facts.assume_condition_field(
-                OldConditionTerm::address_equal(
-                    p.clone(),
-                    Address::symbolic(Variable(8_963_100 + i)),
+                StoredConditionTerm::address_equal(
+                    &p.clone(),
+                    &Address::symbolic(Variable(8_963_100 + i)),
                 ),
                 true,
             )

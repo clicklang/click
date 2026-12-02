@@ -324,7 +324,6 @@ impl<'a> BooleanOperandView<'a> {
                 .read_float_condition(|operand| Ok(FloatOperandView::Shared(operand)))
                 .ok()
                 .map(|(_, predicate)| predicate),
-            Self::Native(_) => None,
         }
     }
 
@@ -568,7 +567,6 @@ mod tests {
                         predicate.map_operands(Box::as_ref)
                     );
                     assert_eq!(KernelTermExport::machine_export_count(), before);
-                    assert!(query.try_old_form().is_none());
                 }
             }
         }

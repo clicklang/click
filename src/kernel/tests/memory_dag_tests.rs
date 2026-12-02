@@ -283,7 +283,7 @@ fn checked_load_equality_retains_canonical_projection_derivation() {
         &Proposition::condition_is(comparison(crate::kernel::MachineIntegerType::UInt64), true),
         &assumptions,
     ));
-    assert!(goal.root().unwrap().cached_condition_output().is_none());
+
     assert!(equality.checks(&PureFactContext::new()));
 
     let mut retargeted = projection.clone();
@@ -784,14 +784,17 @@ fn entry_separation_does_not_frame_a_store_after_its_bases_become_equal() {
     .expect("the entry-time partition initially supplies the hop");
     let assumptions = entry_assumptions
         .assume_condition_field(
-            OldConditionTerm::address_equal(left.clone(), bridge.clone()),
+            StoredConditionTerm::address_equal(&left.clone(), &bridge.clone()),
             true,
         )
-        .assume_condition_field(OldConditionTerm::address_equal(bridge, right.clone()), true);
+        .assume_condition_field(
+            StoredConditionTerm::address_equal(&bridge, &right.clone()),
+            true,
+        );
     assert_eq!(
-        assumptions.exact_written_condition_value(&OldConditionTerm::address_equal(
-            left.clone(),
-            right.clone()
+        assumptions.exact_written_condition_value(&StoredConditionTerm::address_equal(
+            &left.clone(),
+            &right.clone()
         )),
         None,
         "the alias is established through the intermediate pointer, not a direct fact"
@@ -853,7 +856,7 @@ fn equal_range_bases_keep_a_separation_for_disjoint_byte_intervals() {
     };
     let assumptions = PureFactContext::new()
         .assume_proposition(separation)
-        .assume_condition_field(OldConditionTerm::address_equal(left, right), true);
+        .assume_condition_field(StoredConditionTerm::address_equal(&left, &right), true);
 
     assert!(
         !assumptions.memory_ranges_overlap_after_base_equality(&left_range, &right_range),
@@ -1628,7 +1631,7 @@ fn call_havoc_retains_exact_separation_and_positive_offset_steps() {
     let left_offset = AddressOffset::scale_int32(load(&called), 4);
     let right_offset = AddressOffset::scale_int32(load(&base), 4);
     let offset_goal = Proposition::condition_is(
-        OldConditionTerm::address_offset_equal(left_offset.clone(), right_offset.clone()),
+        StoredConditionTerm::address_offset_equal(&left_offset.clone(), &right_offset.clone()),
         true,
     );
     let offset_derivation = with_extended_dag_bridging(|| {
@@ -2814,7 +2817,7 @@ fn seeded_pointer_read_context(
     alias: &Address,
 ) -> (PureFactContext, Address, Address) {
     let context = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::address_equal(address.clone(), alias.clone()),
+        StoredConditionTerm::address_equal(&address.clone(), &alias.clone()),
         true,
     );
     let left = Address::loaded_value(old, alias);
@@ -2925,23 +2928,20 @@ fn direct_pointer_reads_retain_their_projection_definitions() {
     let context = PureFactContext::new();
     assert!(!context.pointers_known_equal(&named, &observed));
     let context = context.assume_condition_field(
-        OldConditionTerm::address_equal(address.clone(), alias),
+        StoredConditionTerm::address_equal(&address.clone(), &alias),
         true,
     );
     assert!(
         context.pointers_known_equal(&named, &observed),
         "direct read names must use their producer-recorded projection edge"
     );
-    assert!(
-        context.equality_graph.knows_condition(
-            OldConditionTerm::pointer_equal(
-                Pointer::new(named.clone(), ProgramType::Int32Pointer),
-                Pointer::new(observed.clone(), ProgramType::Int32Pointer),
-            )
-            .old_form(),
-            true
-        )
-    );
+    assert!(context.equality_graph.knows_condition(
+        &StoredConditionTerm::reduced_pointer_equal(
+            &Pointer::new(named.clone(), ProgramType::Int32Pointer),
+            &Pointer::new(observed.clone(), ProgramType::Int32Pointer)
+        ),
+        true
+    ));
     let shifted = context.clone();
     assert!(shifted.pointers_known_equal(&named.offset_by_bytes(8), &observed.offset_by_bytes(8)));
     assert!(!shifted.pointers_known_equal(&named.offset_by_bytes(8), &observed));
@@ -2975,8 +2975,10 @@ fn pointer_read_producer_closes_seeded_state_equality_in_the_shared_graph() {
     assert!(!context.pointers_known_equal(&left, &right));
     // Source normalization precedes the address alias. Ordinary congruence
     // must propagate this later fact, with no producer retry or fold hook.
-    let context =
-        context.assume_condition_field(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
+    let context = context.assume_condition_field(
+        StoredConditionTerm::address_equal(&a.clone(), &b.clone()),
+        true,
+    );
     assert!(
         context.pointers_known_equal(&left, &right),
         "producer evidence should power the ordinary graph query without a fold-specific rule"
@@ -3077,7 +3079,7 @@ fn pointer_read_single_store_uses_only_its_branch_address_equality() {
     context.register_pointer_read(&right, &current, &read);
     let sibling = context.clone();
     let branch = context.clone().assume_condition_field(
-        OldConditionTerm::address_equal(write, read.offset_by_bytes(16)),
+        StoredConditionTerm::address_equal(&write, &read.offset_by_bytes(16)),
         true,
     );
     assert!(!pointers_proven_equal_for_memory_resolution(
@@ -3116,7 +3118,7 @@ fn pointer_read_single_store_preservation_propagates_late_read_aliases() {
     context.register_pointer_read(&right, &current, &address);
     assert!(!context.pointers_known_equal(&left, &right));
     let context =
-        context.assume_condition_field(OldConditionTerm::address_equal(address, alias), true);
+        context.assume_condition_field(StoredConditionTerm::address_equal(&address, &alias), true);
     assert!(context.pointers_known_equal(&left, &right));
 }
 
@@ -3159,7 +3161,7 @@ fn pointer_read_producer_admits_recorded_cache_forgetting() {
     let alias_read = Address::loaded_value(&forgotten, &alias);
     branch.register_pointer_read(&alias_read, &forgotten, &alias);
     let branch =
-        branch.assume_condition_field(OldConditionTerm::address_equal(address, alias), true);
+        branch.assume_condition_field(StoredConditionTerm::address_equal(&address, &alias), true);
     assert!(branch.pointers_known_equal(&left, &alias_read));
 }
 
@@ -3534,8 +3536,8 @@ fn two_edge_pointer_alias_witness_rechecks_each_named_premise() {
         crate::kernel::eval::declare_load_access_width(pointer, 4);
     }
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
-    let first = OldConditionTerm::address_equal(left.clone(), middle.clone());
-    let second = OldConditionTerm::address_equal(middle, right.clone());
+    let first = StoredConditionTerm::address_equal(&left.clone(), &middle.clone());
+    let second = StoredConditionTerm::address_equal(&middle, &right.clone());
     let assumptions = PureFactContext::new()
         .assume_condition_field(first.clone(), true)
         .assume_condition_field(second.clone(), true);
@@ -3838,7 +3840,7 @@ fn full_pointer_read_survives_a_join_of_stores_to_its_sibling() {
         panic!("pointer load")
     };
     let facts = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::pointer_equal(child.clone(), q.clone()),
+        StoredConditionTerm::reduced_pointer_equal(&child.clone(), &q.clone()),
         true,
     );
     let beside = child.address().with_offset(AddressOffset::add(
@@ -4196,7 +4198,7 @@ fn seeded_mixed_width_aliases_still_invalidate_overlapping_reads() {
         .with_seeded_cells(word.clone(), 8, ProgramType::UInt64, 0, 1, source);
     assert!(memory.cells.contains_key(&word));
     let assumptions = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::address_equal(word.clone(), bytes.clone()),
+        StoredConditionTerm::address_equal(&word.clone(), &bytes.clone()),
         true,
     );
     let written = bytes.offset_by_bytes(4);
@@ -4223,11 +4225,13 @@ fn equal_object_origins_frame_neighbor_fields_without_equating_index_atoms() {
     let right = origin(9_882_102);
     let parent = Address::symbolic(Variable(9_882_103));
     let first = Proposition::condition_is(
-        OldConditionTerm::address_equal(left.clone(), parent.clone()),
+        StoredConditionTerm::address_equal(&left.clone(), &parent.clone()),
         true,
     );
-    let second =
-        Proposition::condition_is(OldConditionTerm::address_equal(parent, right.clone()), true);
+    let second = Proposition::condition_is(
+        StoredConditionTerm::address_equal(&parent, &right.clone()),
+        true,
+    );
     let context = PureFactContext::new()
         .assume_proposition(first.clone())
         .assume_proposition(second.clone());
@@ -4284,11 +4288,13 @@ fn stated_separation_frames_equal_model_and_program_origins() {
     let bridge = Address::symbolic(Variable(9_883_103));
     let node = origin(9_883_104);
     let first = Proposition::condition_is(
-        OldConditionTerm::address_equal(parent.clone(), bridge.clone()),
+        StoredConditionTerm::address_equal(&parent.clone(), &bridge.clone()),
         true,
     );
-    let second =
-        Proposition::condition_is(OldConditionTerm::address_equal(bridge, entry.clone()), true);
+    let second = Proposition::condition_is(
+        StoredConditionTerm::address_equal(&bridge, &entry.clone()),
+        true,
+    );
     let separation = Proposition::ResourceSeparate {
         left: Box::new(Resource::Memory(memory_range(
             parent.offset_by_bytes(8),
@@ -4505,7 +4511,7 @@ fn abstract_reads_follow_address_equalities_in_the_shared_graph() {
     let context = PureFactContext::new();
     assert!(!context.equality_graph.are_algebraic_equal(&a, &b));
     let context = context.assume_condition_field(
-        OldConditionTerm::address_equal(left.clone(), right.clone()),
+        StoredConditionTerm::address_equal(&left.clone(), &right.clone()),
         true,
     );
     assert!(

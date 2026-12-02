@@ -338,7 +338,6 @@ mod tests {
             right.written_predicate_operand().as_ref(),
             &OldMachineTerm::uint64_constant(i8::MAX as u64),
         );
-        assert!(bound.root().unwrap().cached_condition_output().is_none());
 
         for source in SOURCES {
             for destination in NARROW {

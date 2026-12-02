@@ -60,7 +60,7 @@ fn a_literal_span_is_checked_in_the_selected_memory() {
     ));
     let alias = Address::symbolic(Variable(92_002));
     let facts = facts.assume_condition_field(
-        OldConditionTerm::address_equal(alias.clone(), pointer.clone()),
+        StoredConditionTerm::address_equal(&alias.clone(), &pointer.clone()),
         true,
     );
     assert!(facts.proves_memory_loadable(&memory, &Default::default(), &alias, &bytes));

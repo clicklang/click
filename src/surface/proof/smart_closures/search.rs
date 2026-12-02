@@ -5726,15 +5726,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         {
                             return *truth && field.operand_view().float_classification().is_some();
                         }
-                        matches!(
-                            premise.old_condition(),
-                            Some((
-                                OldConditionTerm::PointerEqual(..)
-                                    | OldConditionTerm::AddressEqual(..)
-                                    | OldConditionTerm::AddressOffsetEqual(..),
-                                true
-                            ))
-                        )
+                        matches!(premise, Proposition::ConditionIs(field, true) if field.is_pointer_equality())
                     })
                     .chain(crate::kernel::search::ProofSearch::select_arithmetic_bound(
                         search_input.facts().assumptions(),
@@ -6393,7 +6385,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if matches!(&search_input.goal(), Some(condition_source_0 @ Proposition::ConditionIs(
                 _,
                 true
-            )) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::AddressEqual(..) | OldConditionTerm::PointerEqual(..), _))))
+            )) if (condition_source_0.written_address_equality().is_some() || condition_source_0.written_pointer_equality().is_some()))
             && let Ok(Some(proof)) = Self::try_local_checked_closure(search_input, Some(Vec::new()))
             && proof.is_complete()
         {
@@ -8672,13 +8664,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 operator: ComparisonOperator::Equal,
                 right,
             } if matches!(right, SyntaxTerm::IntegerLiteral(value) if value == "0")
-                && matches!(
-                    search_input.goal().and_then(Proposition::old_condition),
-                    Some((
-                        OldConditionTerm::PointerEqual(..) | OldConditionTerm::AddressEqual(..),
-                        true
-                    ))
-                ) =>
+                && matches!(search_input.goal(), Some(Proposition::ConditionIs(field, true))
+                    if matches!(field.pointer_equality(), Some(crate::kernel::PointerEquality::Pointer(_) | crate::kernel::PointerEquality::Address(_)))) =>
             {
                 Some(read)
             }
@@ -14375,12 +14362,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_selected_pointer_inequality_rewrite");
-        if !matches!(&goal, condition_source_0 @ Proposition::ConditionIs(_, false) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::AddressEqual(_, _), _))))
+        if !matches!(&goal, condition_source_0 @ Proposition::ConditionIs(_, false) if condition_source_0.written_address_equality().is_some())
         {
             return None;
         }
         for (kernel, source) in premises {
-            if !matches!(&kernel, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::AddressEqual(_, _), _))))
+            if !matches!(&kernel, condition_source_0 @ Proposition::ConditionIs(_, true) if condition_source_0.written_address_equality().is_some())
             {
                 continue;
             }

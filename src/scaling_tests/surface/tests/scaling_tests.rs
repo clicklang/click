@@ -2450,8 +2450,8 @@ fn read_defined_and_separation_selection_try_indexed_sources_first() {
     use crate::kernel::OffsetTree;
     use crate::kernel::search::proposition_search::{candidate_visits, reset_candidate_visits};
     use crate::kernel::{
-        Address, AddressOffset, MemoryRange, OldConditionTerm, OldMachineTerm, ProgramType,
-        Proposition, PureFactContext, Resource, SymbolicMemory, Variable,
+        Address, AddressOffset, MemoryRange, OldMachineTerm, ProgramType, Proposition,
+        PureFactContext, Resource, StoredConditionTerm, SymbolicMemory, Variable,
     };
 
     let memory = SymbolicMemory::new().with_block("goal", 64);
@@ -2493,7 +2493,7 @@ fn read_defined_and_separation_selection_try_indexed_sources_first() {
             vec![
                 read_defined(address.clone()),
                 Proposition::condition_is(
-                    OldConditionTerm::address_equal(alias.clone(), address),
+                    StoredConditionTerm::address_equal(&alias.clone(), &address),
                     true,
                 ),
             ],
@@ -7222,7 +7222,7 @@ fn the_automatic_loop_closer_joins_c_branches_instead_of_walking_every_path() {
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn atomic_memory_evidence_cites_only_connected_conditions() {
     use crate::kernel::{
-        Address, AddressOffset, OldConditionTerm, OldMachineTerm, Proposition, PureFactContext,
+        Address, AddressOffset, OldMachineTerm, Proposition, PureFactContext, StoredConditionTerm,
         SymbolicMemory, Variable,
     };
 
@@ -7265,9 +7265,9 @@ fn atomic_memory_evidence_cites_only_connected_conditions() {
             vec![
                 loadable(Address::symbolic(Variable(470_002)), 16),
                 Proposition::condition_is(
-                    OldConditionTerm::address_equal(
-                        Address::symbolic(Variable(470_002)),
-                        Address::null(),
+                    StoredConditionTerm::address_equal(
+                        &Address::symbolic(Variable(470_002)),
+                        &Address::null(),
                     ),
                     false,
                 ),
@@ -7297,9 +7297,9 @@ fn atomic_memory_evidence_cites_only_connected_conditions() {
                     context = context
                         .assume_proposition(equal(471_000 + 2 * index, 471_001 + 2 * index))
                         .assume_proposition(Proposition::condition_is(
-                            OldConditionTerm::address_equal(
-                                Address::symbolic(Variable(475_000 + index)),
-                                Address::null(),
+                            StoredConditionTerm::address_equal(
+                                &Address::symbolic(Variable(475_000 + index)),
+                                &Address::null(),
                             ),
                             false,
                         ))

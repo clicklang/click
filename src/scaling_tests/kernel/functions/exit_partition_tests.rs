@@ -30,9 +30,9 @@ fn constructed_exit_and_observation_do_not_revisit_the_ambient_partition() {
             for index in 0..count {
                 if axis == "aliases" {
                     facts = facts.assume_condition_field(
-                        OldConditionTerm::address_equal(
-                            pointer.clone(),
-                            Address::symbolic(Variable(8_918_200 + u64::from(index))),
+                        StoredConditionTerm::address_equal(
+                            &pointer.clone(),
+                            &Address::symbolic(Variable(8_918_200 + u64::from(index))),
                         ),
                         true,
                     );

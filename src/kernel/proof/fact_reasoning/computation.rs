@@ -346,13 +346,6 @@ pub(in crate::kernel) fn literal_value_if_guard(guard: BooleanOperandView<'_>) -
     if let Some((operator, [left, right])) = written_integer_comparison(guard) {
         return literal_integer_order(operator, &left, &right);
     }
-    let guard = match guard {
-        BooleanOperandView::Shared(root) => root
-            .cached_condition_output()
-            .map(BooleanOperandView::Native)
-            .unwrap_or(guard),
-        _ => guard,
-    };
     let (format, relation, [left, right]) = guard.comparison()?;
     literal_machine_comparison(format, relation, [left, right])
 }
@@ -630,12 +623,7 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
         // In particular, this key must never canonicalize a memory read.
         return machine_affine_equality(format, relation, [left, right], ScalarStorageKey::native);
     }
-    match condition.try_old_form()? {
-        OldConditionTerm::AddressEqual(left, right) if left == right => Some(true),
-        OldConditionTerm::PointerEqual(left, right) if left == right => Some(true),
-        OldConditionTerm::AddressOffsetEqual(left, right) if left == right => Some(true),
-        _ => None,
-    }
+    condition.reflexive_value()
 }
 
 pub(in crate::kernel) fn reduce_known_int32_match_comparison(
@@ -2124,7 +2112,6 @@ mod tests {
             assert!(!computes_leaf(&Proposition::condition_is(
                 condition, !expected
             )));
-            assert!(root.cached_condition_output().is_none());
         }
     }
 

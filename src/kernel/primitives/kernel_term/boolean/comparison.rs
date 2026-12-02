@@ -180,7 +180,7 @@ mod tests {
             );
             let word = OldMachineTerm::constant(0);
             let stored = compare(word.clone(), zero.clone());
-            assert!(stored.available_written().is_none());
+
             let (ty, relation, [left, right]) = stored.producer_view().comparison().unwrap();
             assert_eq!((ty, relation), (format, CompareRelation::LessThan));
             assert_eq!(left.literal(), Some(word));
@@ -267,7 +267,7 @@ mod tests {
                 Some(relation.holds(5, 4))
             );
             let mixed = compare(x.clone(), minimum);
-            assert!(mixed.available_written().is_none());
+
             let (ty, actual, [left, right]) = mixed.producer_view().comparison().unwrap();
             assert_eq!((ty, actual), (MachineIntegerType::Int32, relation));
             assert_eq!(left.variable(), Some(&Variable(971_110)));
@@ -328,13 +328,6 @@ mod tests {
                     literal.written_literal_bits(),
                     Some((MachineIntegerType::UInt32, 0x8000_0000))
                 );
-                assert!(
-                    condition
-                        .root()
-                        .unwrap()
-                        .cached_condition_output()
-                        .is_none()
-                );
             }
         }
         let negated = StoredConditionTerm::signed_word32_comparison(
@@ -369,7 +362,7 @@ mod tests {
         let above = StoredConditionTerm::unsigned_greater_than(masked.clone(), bound(255));
         assert_eq!(above.operand_view().constant(), Some(false));
         let boundary = StoredConditionTerm::unsigned_less_than(masked, bound(255));
-        assert!(boundary.available_written().is_none());
+
         let (format, relation, _) = boundary.producer_view().comparison().unwrap();
         assert_eq!(
             (format, relation),
@@ -381,7 +374,6 @@ mod tests {
             (&signed, MachineIntegerType::Int32),
             (&unsigned, MachineIntegerType::UInt32),
         ] {
-            assert!(condition.available_written().is_none());
             let (format, relation, [_, right]) = condition.producer_view().comparison().unwrap();
             assert_eq!((format, relation), (expected, CompareRelation::Equal));
             assert_eq!(right.literal(), Some(OldMachineTerm::constant(u32::MAX)));

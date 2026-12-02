@@ -259,8 +259,6 @@ mod tests {
         collect_proposition_bitvector_atoms(&fact, &mut atoms);
         assert!(atoms.contains(&BitvectorEqualityAtomKey::Variable(visible)));
         assert!(!atoms.contains(&BitvectorEqualityAtomKey::Variable(hidden)));
-        assert!(root.cached_condition_output().is_none());
-        assert!(call.cached_condition_output().is_none());
     }
 
     #[test]
@@ -287,13 +285,6 @@ mod tests {
             let mut query_atoms = BTreeSet::new();
             collect_condition_bitvector_atoms(comparison.producer_view(), &mut query_atoms);
             assert!(query_atoms.contains(&key));
-            assert!(
-                comparison
-                    .root()
-                    .unwrap()
-                    .cached_condition_output()
-                    .is_none()
-            );
         }
     }
 

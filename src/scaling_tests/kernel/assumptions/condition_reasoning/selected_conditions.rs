@@ -12,9 +12,9 @@ fn exact_memory_condition_matches_ignore_other_facts() {
                 crate::kernel::IntegerTerm::var(Variable(right)).into(),
             )
             .into(),
-        1 => OldConditionTerm::address_equal(
-            Address::symbolic(Variable(left)),
-            Address::symbolic(Variable(right)),
+        1 => StoredConditionTerm::address_equal(
+            &Address::symbolic(Variable(left)),
+            &Address::symbolic(Variable(right)),
         ),
         2 => StoredConditionTerm::uint64_less_than(var(left), var(right)),
         3 => StoredConditionTerm::signed_less_than(
@@ -137,9 +137,9 @@ fn equivalent_equality_spellings_use_bounded_lookups() {
                 )
             };
             let offset = |left, right| {
-                OldConditionTerm::AddressOffsetEqual(
-                    Box::new(AddressOffset::variable(Variable(left))),
-                    Box::new(AddressOffset::variable(Variable(right))),
+                StoredConditionTerm::written_offset_equal(
+                    &AddressOffset::variable(Variable(left)),
+                    &AddressOffset::variable(Variable(right)),
                 )
                 .into()
             };

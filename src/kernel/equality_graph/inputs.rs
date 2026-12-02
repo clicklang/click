@@ -442,13 +442,13 @@ impl EqualityGraph {
 #[cfg(test)]
 mod read_trace_tests {
     use super::*;
-    use crate::kernel::{OldConditionTerm, Proposition};
+    use crate::kernel::{Proposition, StoredConditionTerm};
 
     fn pointer(id: u64) -> Address {
         Address::symbolic(Variable(id))
     }
     fn equality(left: Address, right: Address) -> Proposition {
-        Proposition::condition_is(OldConditionTerm::address_equal(left, right), true)
+        Proposition::condition_is(StoredConditionTerm::address_equal(&left, &right), true)
     }
 
     #[test]
@@ -539,7 +539,6 @@ mod read_trace_tests {
                 field.written_comparison_operands(),
                 Some((format, CompareRelation::Equal, expected))
             );
-            assert!(field.root().unwrap().cached_condition_output().is_none());
         }
     }
 
@@ -626,7 +625,6 @@ mod read_trace_tests {
                     premise.written_comparison_operands(),
                     Some((format, CompareRelation::Equal, [&value, &selected]))
                 );
-                assert!(premise.root().unwrap().cached_condition_output().is_none());
             }
         }
     }
@@ -676,8 +674,8 @@ mod read_trace_tests {
         let root = stored.root().expect("retained offset equality");
         assert!(!root.has_cached_native_argument());
         assert_eq!(
-            stored.old_form(),
-            &OldConditionTerm::AddressOffsetEqual(Box::new(read), Box::new(target))
+            stored,
+            &StoredConditionTerm::written_offset_equal(&read, &target)
         );
     }
 

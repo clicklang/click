@@ -14,7 +14,7 @@ fn memory_resolution_graph_offset_queries_scale_without_legacy_fact_index() {
         let offset = |id| AddressOffset::scale_int32(scalar(id), 4);
         let named = AddressOffset::variable(Variable(94_000));
         let mut context = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::address_offset_equal(offset(0), named.clone()),
+            StoredConditionTerm::address_offset_equal(&offset(0), &named.clone()),
             true,
         );
         for index in 0..size {
@@ -50,7 +50,7 @@ fn stored_load_alias_lookup_ignores_unrelated_cells() {
         AddressOffset::scale_int32(OldMachineTerm::var(Variable(8_991_002)), 4),
     );
     let assumptions = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::address_offset_equal(target.offset.clone(), alias.offset.clone()),
+        StoredConditionTerm::address_offset_equal(&target.offset.clone(), &alias.offset.clone()),
         true,
     );
     let mut samples = Vec::new();
@@ -100,7 +100,7 @@ fn interior_base_alias_frames_only_distinct_objects_and_is_indexed() {
         "local:interior-alias-store".into(),
         AddressOffset::constant(0),
     );
-    let equality = OldConditionTerm::address_equal(alias.clone(), base.clone());
+    let equality = StoredConditionTerm::address_equal(&alias.clone(), &base.clone());
     // A byte gap can frame the load only after the address query rules out
     // aliases that invalidate the gap.
     let separated = |write: &Address, read: &Address, facts: &PureFactContext| {
@@ -112,12 +112,12 @@ fn interior_base_alias_frames_only_distinct_objects_and_is_indexed() {
         let mut facts = PureFactContext::new();
         for index in 0..size {
             facts = facts.assume_condition_field(
-                OldConditionTerm::address_equal(
-                    Address::new(
+                StoredConditionTerm::address_equal(
+                    &Address::new(
                         AddressBase::Symbolic(Variable(930_000 + index)),
                         AddressOffset::constant(0),
                     ),
-                    Address::new(
+                    &Address::new(
                         AddressBase::Heap(940_000 + index),
                         AddressOffset::constant(0),
                     ),

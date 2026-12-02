@@ -2262,15 +2262,7 @@ pub(crate) fn connected_equalities(
             }
             continue;
         }
-        if matches!(
-            fact.old_condition(),
-            Some((
-                OldConditionTerm::PointerEqual(..)
-                    | OldConditionTerm::AddressEqual(..)
-                    | OldConditionTerm::AddressOffsetEqual(..),
-                true
-            ))
-        ) {
+        if matches!(&fact, Proposition::ConditionIs(field, _) if field.is_pointer_equality()) {
             equalities.push(fact);
         }
     }

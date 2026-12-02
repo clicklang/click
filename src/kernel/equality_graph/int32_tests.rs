@@ -573,11 +573,11 @@ fn int32_restriction_and_contradiction_preserve_support() {
     let ab = eq(&a, &b);
     let bc = eq(&b, &c);
     let offset = |i| AddressOffset::variable(Variable(i));
-    let pq = OldConditionTerm::address_equal(
-        Address::symbolic(Variable(20)),
-        Address::symbolic(Variable(21)),
+    let pq = StoredConditionTerm::address_equal(
+        &Address::symbolic(Variable(20)),
+        &Address::symbolic(Variable(21)),
     );
-    let xy = OldConditionTerm::address_offset_equal(offset(30), offset(31));
+    let xy = StoredConditionTerm::address_offset_equal(&offset(30), &offset(31));
     let context = PureFactContext::new()
         .assume_condition_field(ab.clone(), true)
         .assume_condition_field(bc.clone(), true)
@@ -650,9 +650,9 @@ fn int32_load_identity_keeps_states_separate() {
 fn offset_premises_support_scalar_graph_edges() {
     let (a, b, c) = (var(70), var(71), var(72));
     let offset_eq = |left: OldMachineTerm, right: OldMachineTerm| {
-        OldConditionTerm::address_offset_equal(
-            AddressOffset::scale_int32(left, 4),
-            AddressOffset::scale_int32(right, 4),
+        StoredConditionTerm::address_offset_equal(
+            &AddressOffset::scale_int32(left, 4),
+            &AddressOffset::scale_int32(right, 4),
         )
     };
     let scaled = offset_eq(a.clone(), b.clone());
@@ -669,9 +669,9 @@ fn offset_premises_support_scalar_graph_edges() {
     let mut context = PureFactContext::new();
     for width in [0, 1, 8] {
         context = context.assume_condition_field(
-            OldConditionTerm::address_offset_equal(
-                AddressOffset::scaled_int32_node(a.clone(), width),
-                AddressOffset::scaled_int32_node(b.clone(), width),
+            StoredConditionTerm::address_offset_equal(
+                &AddressOffset::scaled_int32_node(a.clone(), width),
+                &AddressOffset::scaled_int32_node(b.clone(), width),
             ),
             true,
         );
@@ -691,9 +691,9 @@ mod scaling_tests {
 fn parameter_shortcuts_notice_byte_coordinates_inside_an_alias_expression() {
     let _session = VerificationSession::enter();
     let offset = |i: u64| AddressOffset::variable(Variable(995_000 + i));
-    let input = OldConditionTerm::AddressOffsetEqual(
-        Box::new(AddressOffset::raw_add(offset(0), offset(1))),
-        Box::new(offset(2)),
+    let input = StoredConditionTerm::written_offset_equal(
+        &AddressOffset::raw_add(offset(0), offset(1)),
+        &offset(2),
     );
     let facts = PureFactContext::new().assume_condition(input.clone(), true);
     assert!(
@@ -724,10 +724,10 @@ fn complete_pointer_equalities_supply_only_their_true_numeric_consequences() {
     let equality = StoredConditionTerm::reduced_pointer_equal(&left, &right);
     assert!(equality.pointer_offset_sides().is_none());
     let mut graph = EqualityGraph::default();
-    assert!(equality.available_written().is_none());
+
     assert!(!graph.add_condition(&equality, true));
     assert!(graph.add_condition(&equality, false));
-    assert!(equality.available_written().is_none());
+
     let context = PureFactContext::new().assume_condition_field(equality.clone(), true);
     assert!(
         context
@@ -769,9 +769,9 @@ fn recorded_shared_index_members_keep_source_order_without_exporting() {
     };
     let left = shared(&x);
     let right = shared(&y);
-    let equality = OldConditionTerm::AddressOffsetEqual(
-        Box::new(AddressOffset::int32_scaled(left.clone(), 4)),
-        Box::new(AddressOffset::int32_scaled(right.clone(), 4)),
+    let equality = StoredConditionTerm::written_offset_equal(
+        &AddressOffset::int32_scaled(left.clone(), 4),
+        &AddressOffset::int32_scaled(right.clone(), 4),
     );
     let empty = PureFactContext::new();
     let facts = empty.clone().assume_condition(equality.clone(), true);

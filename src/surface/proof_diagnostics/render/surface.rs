@@ -879,7 +879,6 @@ impl Printer<'_> {
             )));
         }
         use crate::kernel::{BitvectorComparisonOp, MachineOperandView};
-        let view = crate::surface::diagnostics::written_predicate_view(view);
         if let Some((format, relation, operands)) = view.comparison() {
             let [left, right] = operands.map(MachineOperandView::written_input_view);
             let operator = BitvectorComparisonOp::Compare(format, relation);
@@ -956,102 +955,98 @@ impl Printer<'_> {
                 }
             };
         }
-        let written = view.native();
-        let condition = written.as_ref();
-        match condition {
-            OldConditionTerm::PointerEqual(left, right) => {
-                if self.source_mode()
-                    && !left.is_wide()
-                    && !right.is_wide()
-                    && distinct_pointers_at_one_address(left, right)
-                {
-                    if let Some(naming) = &self.labels.naming
-                        && let (Some(left), Some(right)) = (
-                            self.exact_pointer_value(left, naming),
-                            self.exact_pointer_value(right, naming),
-                        )
+        view.pointer_equality()
+            .expect("pointer equality")
+            .with_written(|pair| match pair {
+                crate::kernel::WrittenPointerEquality::Pointer([left, right]) => {
+                    if self.source_mode()
+                        && !left.is_wide()
+                        && !right.is_wide()
+                        && distinct_pointers_at_one_address(left, right)
                     {
-                        let operator = if polarity { "==" } else { "!=" };
-                        return Some(atom(format!("{left} {operator} {right}")));
-                    }
-                    self.labels.count_placeholder();
-                    let address = self.pointer(left.address(), depth)?;
-                    return Some(atom(describe_pointer_comparison(&address.text, polarity)));
-                }
-                let left = self.cvalue(
-                    &crate::kernel::ProgramValue::Pointer((**left).clone()),
-                    depth,
-                )?;
-                let right = self.cvalue(
-                    &crate::kernel::ProgramValue::Pointer((**right).clone()),
-                    depth,
-                )?;
-                return Some(atom(format!(
-                    "{} {} {}",
-                    operand(left, SHIFT),
-                    if polarity { "==" } else { "!=" },
-                    operand(right, SHIFT)
-                )));
-            }
-            OldConditionTerm::AddressEqual(left, right) => {
-                if !self.source_mode() {
-                    if self.mode == Mode::ExactIdentity
-                        && [left, right]
-                            .iter()
-                            .any(|p| crate::surface::proof_trace::pointer_definition(p).is_some())
-                    {
-                        return None;
-                    }
-                    // Without retained pointee types, do not claim two
-                    // different named pointers form a well-typed source
-                    // comparison.
-                    if left != right && **left != Address::null() && **right != Address::null() {
-                        return None;
-                    }
-                    let pointer = |p: &Address, labels: &MemoryStateLabels| {
-                        if p == &Address::null() {
-                            Some("0".to_owned())
-                        } else {
-                            labels.pointer_sources.get(p).cloned()
+                        if let Some(naming) = &self.labels.naming
+                            && let (Some(left), Some(right)) = (
+                                self.exact_pointer_value(left, naming),
+                                self.exact_pointer_value(right, naming),
+                            )
+                        {
+                            let operator = if polarity { "==" } else { "!=" };
+                            return Some(atom(format!("{left} {operator} {right}")));
                         }
-                    };
+                        self.labels.count_placeholder();
+                        let address = self.pointer(left.address(), depth)?;
+                        return Some(atom(describe_pointer_comparison(&address.text, polarity)));
+                    }
+                    let left =
+                        self.cvalue(&crate::kernel::ProgramValue::Pointer(left.clone()), depth)?;
+                    let right =
+                        self.cvalue(&crate::kernel::ProgramValue::Pointer(right.clone()), depth)?;
                     return Some(atom(format!(
                         "{} {} {}",
-                        pointer(left, self.labels)?,
+                        operand(left, SHIFT),
                         if polarity { "==" } else { "!=" },
-                        pointer(right, self.labels)?
+                        operand(right, SHIFT)
                     )));
                 }
-                let address_only = **left != Address::null() && **right != Address::null();
-                let left = self.pointer(left, depth)?;
-                let right = self.pointer(right, depth)?;
-                return Some(atom(format!(
-                    "{} {} {}",
-                    if address_only {
-                        format!("address({})", left.text)
-                    } else {
-                        operand(left, SHIFT)
-                    },
-                    if polarity { "==" } else { "!=" },
-                    if address_only {
-                        format!("address({})", right.text)
-                    } else {
-                        operand(right, SHIFT)
+                crate::kernel::WrittenPointerEquality::Address([left, right]) => {
+                    if !self.source_mode() {
+                        if self.mode == Mode::ExactIdentity
+                            && [left, right].iter().any(|p| {
+                                crate::surface::proof_trace::pointer_definition(p).is_some()
+                            })
+                        {
+                            return None;
+                        }
+                        // Without retained pointee types, do not claim two
+                        // different named pointers form a well-typed source
+                        // comparison.
+                        if left != right && *left != Address::null() && *right != Address::null() {
+                            return None;
+                        }
+                        let pointer = |p: &Address, labels: &MemoryStateLabels| {
+                            if p == &Address::null() {
+                                Some("0".to_owned())
+                            } else {
+                                labels.pointer_sources.get(p).cloned()
+                            }
+                        };
+                        return Some(atom(format!(
+                            "{} {} {}",
+                            pointer(left, self.labels)?,
+                            if polarity { "==" } else { "!=" },
+                            pointer(right, self.labels)?
+                        )));
                     }
-                )));
-            }
-            OldConditionTerm::AddressOffsetEqual(left, right) => {
-                if !self.source_mode() {
-                    return None;
+                    let address_only = *left != Address::null() && *right != Address::null();
+                    let left = self.pointer(left, depth)?;
+                    let right = self.pointer(right, depth)?;
+                    return Some(atom(format!(
+                        "{} {} {}",
+                        if address_only {
+                            format!("address({})", left.text)
+                        } else {
+                            operand(left, SHIFT)
+                        },
+                        if polarity { "==" } else { "!=" },
+                        if address_only {
+                            format!("address({})", right.text)
+                        } else {
+                            operand(right, SHIFT)
+                        }
+                    )));
                 }
-                let left = self.offset(left, depth);
-                let right = self.offset(right, depth);
-                return Some(atom(format!(
-                    "{left} {} {right}",
-                    if polarity { "==" } else { "!=" }
-                )));
-            }
-        }
+                crate::kernel::WrittenPointerEquality::Offset([left, right]) => {
+                    if !self.source_mode() {
+                        return None;
+                    }
+                    let left = self.offset(left, depth);
+                    let right = self.offset(right, depth);
+                    return Some(atom(format!(
+                        "{left} {} {right}",
+                        if polarity { "==" } else { "!=" }
+                    )));
+                }
+            })
     }
 
     fn integer_comparison_operand(
@@ -4141,7 +4136,6 @@ mod tests {
             let fact = Proposition::condition_is(field, truth);
             assert_eq!(source(&fact, &mut labels), expected);
             assert_eq!(render(&fact, &mut labels).as_deref(), Some(expected));
-            assert!(root.cached_condition_output().is_none());
         }
     }
 

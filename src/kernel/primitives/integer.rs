@@ -2778,15 +2778,11 @@ impl IntegerTerm {
     /// `AlgebraicTerm::if_then_else` builds an algebraic conditional.
     #[cfg(test)]
     pub(crate) fn if_then_else(
-        condition: OldConditionTerm,
+        condition: StoredConditionTerm,
         then_term: Self,
         else_term: Self,
     ) -> Self {
-        Self::if_then_else_stored(
-            crate::kernel::StoredConditionTerm::from_native_input(condition),
-            then_term,
-            else_term,
-        )
+        Self::if_then_else_stored(condition, then_term, else_term)
     }
 
     pub(crate) fn if_then_else_stored(

@@ -50,7 +50,7 @@ fn pointer_values_do_not_adopt_fact_supplied_bounds() {
         .with_bounds(Some(SubobjectBounds::new(pointer, 4u32.into())));
     let empty = PureFactContext::new();
     let facts = empty.assume_condition(
-        OldConditionTerm::PointerEqual(Box::new(value.clone()), Box::new(bounded)),
+        StoredConditionTerm::written_pointer_equal(&value.clone(), &bounded),
         true,
     );
     assert!(matches!(
@@ -1844,9 +1844,9 @@ fn pointer_cast_retags_the_view_but_pointer_type_mismatch_is_not_implicit() {
 fn spec_pointer_equality_lowers_to_a_pure_fact() {
     let left = Address::symbolic(Variable(22_100));
     let right = Address::symbolic(Variable(22_101));
-    let equality = OldConditionTerm::PointerEqual(
-        Box::new(Pointer::new(left.clone(), ProgramType::Int32Pointer)),
-        Box::new(Pointer::new(right.clone(), ProgramType::Int32Pointer)),
+    let equality = StoredConditionTerm::written_pointer_equal(
+        &Pointer::new(left.clone(), ProgramType::Int32Pointer),
+        &Pointer::new(right.clone(), ProgramType::Int32Pointer),
     );
 
     assert_eq!(

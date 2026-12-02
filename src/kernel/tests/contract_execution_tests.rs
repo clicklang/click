@@ -1701,7 +1701,7 @@ fn verified_function_rule_does_not_publish_one_spec_alias_path() {
         path.obligations()
     );
     assert!(!path.facts().iter().any(|fact| {
-        matches!(&fact.proposition(), condition_source_0 @ Proposition::ConditionIs(_, _) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::AddressOffsetEqual(_, _), _))))
+        matches!(&fact.proposition(), condition_source_0 @ Proposition::ConditionIs(_, _) if condition_source_0.written_offset_equality().is_some())
     }));
 }
 
@@ -1786,7 +1786,7 @@ fn opaque_pointer_result_can_alias_its_argument() {
     assert!(crate::kernel::search::ProofSearch::proves(
         &(assumptions),
         &Proposition::condition_is(
-            OldConditionTerm::address_equal(result.address().clone(), argument),
+            StoredConditionTerm::address_equal(&result.address().clone(), &argument),
             true,
         )
     ));

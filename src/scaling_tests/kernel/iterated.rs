@@ -43,7 +43,7 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                             base.with_offset(AddressOffset::variable(Variable(9_980_000 + index)))
                         };
                         facts = facts.assume_condition_field(
-                            OldConditionTerm::address_equal(base.clone(), alias),
+                            StoredConditionTerm::address_equal(&base.clone(), &alias),
                             true,
                         );
                     }

@@ -364,7 +364,7 @@ mod tests {
         let before = PureFactContext::new();
         let after = before
             .clone()
-            .assume_condition_field(OldConditionTerm::address_equal(a, b), true);
+            .assume_condition_field(StoredConditionTerm::address_equal(&a, &b), true);
         for (facts, expected) in [(&before, false), (&after, true)] {
             let selected =
                 Selected::new(facts, &[(&left, &sl), (&right, &sr), (&wrong_width, &sw)]);
@@ -401,15 +401,15 @@ mod tests {
         )));
         let held = MemoryRange::new(base.clone(), 0u32.into(), 8u32.into());
         let before = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::address_equal(read.address().clone(), base),
+            StoredConditionTerm::address_equal(&read.address().clone(), &base),
             true,
         );
         let after = before.clone().assume_condition_field(
-            OldConditionTerm::pointer_equal(read.clone(), stored.clone()),
+            StoredConditionTerm::reduced_pointer_equal(&read.clone(), &stored.clone()),
             true,
         );
         let bounded_facts = before.clone().assume_condition_field(
-            OldConditionTerm::pointer_equal(read.clone(), bounded.clone()),
+            StoredConditionTerm::reduced_pointer_equal(&read.clone(), &bounded.clone()),
             true,
         );
         let sr = read.shared().clone();
@@ -470,9 +470,9 @@ mod value_equality_tests {
                 &parameter, &block,
             ))
             .assume_proposition(Proposition::condition_is(
-                OldConditionTerm::address_equal(
-                    parameter.address().clone(),
-                    block.address().clone(),
+                StoredConditionTerm::address_equal(
+                    &parameter.address().clone(),
+                    &block.address().clone(),
                 ),
                 true,
             ));
@@ -492,7 +492,8 @@ mod value_equality_tests {
             ProgramType::Int32Pointer,
         );
         let view = parameter.clone().with_root_bounds();
-        let condition = OldConditionTerm::pointer_equal(parameter.clone(), view.clone());
+        let condition =
+            StoredConditionTerm::reduced_pointer_equal(&parameter.clone(), &view.clone());
         let context = PureFactContext::new();
         assert_ne!(
             context.decide_boolean_operand(condition.producer_view()),
@@ -511,7 +512,7 @@ mod value_equality_tests {
         );
         let view = parameter.clone().with_root_bounds();
         let context = PureFactContext::new().assume_proposition(Proposition::condition_is(
-            OldConditionTerm::pointer_equal(parameter.clone(), view.clone()),
+            StoredConditionTerm::reduced_pointer_equal(&parameter.clone(), &view.clone()),
             false,
         ));
         let unrelated = crate::kernel::StoredConditionTerm::variable(Variable(4_211_022));
@@ -521,9 +522,9 @@ mod value_equality_tests {
         );
         assert_eq!(
             context.decide_boolean_operand(
-                OldConditionTerm::address_equal(
-                    parameter.address().clone(),
-                    view.address().clone()
+                StoredConditionTerm::address_equal(
+                    &parameter.address().clone(),
+                    &view.address().clone()
                 )
                 .producer_view()
             ),

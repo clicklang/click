@@ -3,7 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
-use crate::kernel::{CompareRelation, MachineOperandView, OldConditionTerm};
+use crate::kernel::{CompareRelation, MachineOperandView, StoredConditionTerm};
 
 const DEPTHS: [u64; 4] = [8, 32, 128, 512];
 
@@ -152,9 +152,9 @@ fn narrow_store_equation_query_scaling(sizes: [u64; 4]) {
                 for i in 1..=size {
                     memory = memory.store(cell(i as i64), narrow_stored_value(format, 3));
                     facts = facts.assume_condition_field(
-                        OldConditionTerm::address_equal(
-                            Address::symbolic(Variable(995000 + i)),
-                            if related { cell(0) } else { cell(i as i64) },
+                        StoredConditionTerm::address_equal(
+                            &Address::symbolic(Variable(995000 + i)),
+                            &(if related { cell(0) } else { cell(i as i64) }),
                         ),
                         true,
                     );
@@ -162,7 +162,7 @@ fn narrow_store_equation_query_scaling(sizes: [u64; 4]) {
                 memory = memory.store(cell(0), stored.clone());
                 let query = Address::symbolic(Variable(999999));
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::address_equal(query.clone(), cell(0)),
+                    StoredConditionTerm::address_equal(&query.clone(), &cell(0)),
                     true,
                 );
                 facts = facts.assume_proposition(

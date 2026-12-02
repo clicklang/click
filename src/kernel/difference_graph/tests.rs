@@ -930,7 +930,6 @@ fn a_load_spelled_as_itself_reads_facts_about_its_load_variable() {
             sides.map(crate::kernel::MachineOperandView::Old),
         );
         assert_eq!(context.stored_difference_decision(&field), Some(expected));
-        assert!(field.root().unwrap().cached_condition_output().is_none());
     }
     assert_eq!(
         context.stored_difference_decision(&le(&constant(0), &load)),
@@ -951,7 +950,7 @@ fn pointer_offsets_of_int32_elements_compare_as_indices() {
     use crate::kernel::AddressOffset as O;
     let (i, j) = (variable(0), variable(1));
     let scaled = |value: &OldMachineTerm| O::scaled_int32_node(value.clone(), 4);
-    let offsets_equal = |a: O, b: O| OldConditionTerm::AddressOffsetEqual(Box::new(a), Box::new(b));
+    let offsets_equal = |a: O, b: O| StoredConditionTerm::written_offset_equal(&a, &b);
     let ordered = graph(&[(lt(&i, &j), true)]);
     assert_eq!(
         ordered.decide(&offsets_equal(scaled(&i), scaled(&j))),
@@ -1502,11 +1501,11 @@ fn an_unsigned_quotient_of_words_is_bounded() {
 fn field_offsets_from_equal_bases_are_equal() {
     use crate::kernel::{AddressOffset as O, OffsetTree};
     let field = |index| O::raw_add(O::scale_int32(variable(index), 4), O::constant(8));
-    let same_field = OldConditionTerm::AddressOffsetEqual(Box::new(field(0)), Box::new(field(1)));
+    let same_field = StoredConditionTerm::written_offset_equal(&field(0), &field(1));
     let equal = graph(&[(
-        OldConditionTerm::AddressOffsetEqual(
-            Box::new(O::scale_int32(variable(0), 4)),
-            Box::new(O::scale_int32(variable(1), 4)),
+        StoredConditionTerm::written_offset_equal(
+            &O::scale_int32(variable(0), 4),
+            &O::scale_int32(variable(1), 4),
         )
         .into(),
         true,
@@ -1522,9 +1521,9 @@ fn field_offsets_from_equal_bases_are_equal() {
     )]);
     assert_eq!(ordered.decide(&same_field), Some(false));
     // Different fields of equal bases are not compared this way.
-    let other_field = OldConditionTerm::AddressOffsetEqual(
-        Box::new(field(0)),
-        Box::new(O::raw_add(O::scale_int32(variable(1), 4), O::constant(12))),
+    let other_field = StoredConditionTerm::written_offset_equal(
+        &field(0),
+        &O::raw_add(O::scale_int32(variable(1), 4), O::constant(12)),
     );
     assert_eq!(graph(&[]).decide(&other_field), None);
 }
@@ -1542,15 +1541,11 @@ fn field_offsets_from_pointers_stated_equal_are_equal() {
     let field = |index, bytes| O::raw_add(base(index), O::constant(bytes));
     let pointers = |a, b, value| {
         (
-            crate::kernel::StoredConditionTerm::from_native_input(OldConditionTerm::AddressEqual(
-                Box::new(argument(a)),
-                Box::new(argument(b)),
-            )),
+            StoredConditionTerm::written_address_equal(&argument(a), &argument(b)),
             value,
         )
     };
-    let same_field =
-        OldConditionTerm::AddressOffsetEqual(Box::new(field(0, 8)), Box::new(field(1, 8)));
+    let same_field = StoredConditionTerm::written_offset_equal(&field(0, 8), &field(1, 8));
     assert_eq!(
         graph(&[pointers(0, 1, true)]).decide(&same_field),
         Some(true)
@@ -1561,8 +1556,7 @@ fn field_offsets_from_pointers_stated_equal_are_equal() {
     );
     assert_eq!(graph(&[pointers(0, 2, true)]).decide(&same_field), None);
     // Different fields of equal pointers are not compared this way.
-    let other_field =
-        OldConditionTerm::AddressOffsetEqual(Box::new(field(0, 8)), Box::new(field(1, 12)));
+    let other_field = StoredConditionTerm::written_offset_equal(&field(0, 8), &field(1, 12));
     assert_eq!(graph(&[pointers(0, 1, true)]).decide(&other_field), None);
 }
 
@@ -1584,10 +1578,10 @@ fn pointer_equalities_and_disequalities_compose() {
         O::constant(0),
     );
     let equal = |a: &Address, b: &Address| {
-        OldConditionTerm::AddressEqual(Box::new(a.clone()), Box::new(b.clone()))
+        StoredConditionTerm::written_address_equal(&a.clone(), &b.clone())
     };
     let offsets = |a: &Address, b: &Address| {
-        OldConditionTerm::AddressOffsetEqual(Box::new(a.offset.clone()), Box::new(b.offset.clone()))
+        StoredConditionTerm::written_offset_equal(&a.offset.clone(), &b.offset.clone())
     };
     let (p, q, r) = (argument(0), argument(1), argument(2));
     let split = graph(&[
@@ -1965,7 +1959,7 @@ fn wide_offset_equalities_retain_the_full_index_in_both_polarities() {
     let i = variable(989_980);
     for unsigned in [false, true] {
         let scaled = |value: OldMachineTerm| O::scaled_int64_node(value, 8, unsigned);
-        let equal = OldConditionTerm::address_offset_equal(scaled(i.clone()), O::constant(8));
+        let equal = StoredConditionTerm::address_offset_equal(&scaled(i.clone()), &O::constant(8));
         for polarity in [false, true] {
             let facts = graph(&[(equal.clone(), polarity)]);
             assert_eq!(
@@ -1980,9 +1974,9 @@ fn wide_offset_equalities_retain_the_full_index_in_both_polarities() {
         let facts = graph(&[(StoredConditionTerm::int64_equal(i.clone(), high), true)]);
         assert_eq!(facts.decide_stored(&equal), Some(false));
         assert_eq!(
-            graph(&[(equal, true)]).decide_stored(&OldConditionTerm::address_offset_equal(
-                scaled(i.clone()),
-                O::constant(16)
+            graph(&[(equal, true)]).decide_stored(&StoredConditionTerm::address_offset_equal(
+                &scaled(i.clone()),
+                &O::constant(16)
             )),
             Some(false)
         );
@@ -2001,13 +1995,13 @@ fn excluding_one_masked_wide_table_slot_selects_the_other() {
     let offset = O::scaled_int64_node(index, 8, true);
     for first in [0, 8] {
         let facts = graph(&[(
-            OldConditionTerm::address_offset_equal(offset.clone(), O::constant(first)),
+            StoredConditionTerm::address_offset_equal(&offset.clone(), &O::constant(first)),
             false,
         )]);
         assert_eq!(
-            facts.decide_stored(&OldConditionTerm::address_offset_equal(
-                offset.clone(),
-                O::constant(8 - first)
+            facts.decide_stored(&StoredConditionTerm::address_offset_equal(
+                &offset.clone(),
+                &O::constant(8 - first)
             )),
             Some(true)
         );
@@ -2432,7 +2426,7 @@ fn a_rounded_down_value_stays_below_the_bound_of_its_dividend() {
         nested,
         length.clone(),
     );
-    assert!(stored.root().unwrap().cached_condition_output().is_none());
+
     let context = PureFactContext::new().assume_condition_field(positive.0.clone(), true);
     assert_eq!(
         context.decide_boolean_operand(stored.producer_view()),
@@ -2479,9 +2473,8 @@ fn offset_sources_retain_shared_indices_and_full_width() {
         let a = offset(x.clone());
         let b = offset(y.clone());
         let exports = KernelTermExport::machine_export_count();
-        let equality =
-            offset_equality(OldConditionTerm::address_offset_equal(a.clone(), b).old_form())
-                .expect("same stride");
+        let equality = offset_equality(&StoredConditionTerm::address_offset_equal(&a, &b))
+            .expect("same stride");
         let view = crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
             equality.producer_view(),
         )
@@ -2495,10 +2488,11 @@ fn offset_sources_retain_shared_indices_and_full_width() {
             }
         );
         assert!(
-            OldConditionTerm::address_offset_equal(a, AddressOffset::constant(3))
-                .try_old_form()
-                .and_then(offset_equality)
-                .is_none()
+            offset_equality(&StoredConditionTerm::address_offset_equal(
+                &a,
+                &AddressOffset::constant(3)
+            ))
+            .is_none()
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }

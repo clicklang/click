@@ -247,7 +247,7 @@ fn integer_comparison_storage_preserves_shared_operands() {
                     (term, restored)
                 });
             assert_eq!(restored.root(), Some(&term));
-            assert!(term.cached_condition_output().is_none());
+
             let (operator, restored_operands) =
                 crate::kernel::machine_integer::comparison::written_integer_comparison(
                     restored.producer_view(),

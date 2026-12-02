@@ -43,7 +43,7 @@ fn typed_held_observation_does_not_search_a_growing_alias_class() {
                 AddressOffset::constant(0),
             );
             assumptions = assumptions.assume_proposition(Proposition::condition_is(
-                OldConditionTerm::AddressEqual(Box::new(address(0)), Box::new(alias)),
+                StoredConditionTerm::written_address_equal(&address(0), &alias),
                 true,
             ));
         }

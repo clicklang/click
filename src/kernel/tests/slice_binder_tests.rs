@@ -41,7 +41,7 @@ fn body_over(slice: &Pointer, other: Variable) -> Proposition {
             true,
         )),
         Box::new(Proposition::condition_is(
-            OldConditionTerm::pointer_equal(slice.clone(), named(other)),
+            StoredConditionTerm::reduced_pointer_equal(&slice.clone(), &named(other)),
             true,
         )),
     )
@@ -203,7 +203,7 @@ fn aligning_slice_binders_respects_their_counts() {
             true,
         )),
         Box::new(Proposition::condition_is(
-            OldConditionTerm::pointer_equal(named(target), named(other)),
+            StoredConditionTerm::reduced_pointer_equal(&named(target), &named(other)),
             true,
         )),
     );

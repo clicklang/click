@@ -3321,8 +3321,9 @@ impl PureFactContext {
             return self.decide_boolean_operand(view) == Some(true);
         }
         field
-            .try_old_form()
-            .is_some_and(|condition| self.decide(condition) == Some(true))
+            .is_pointer_equality()
+            .then_some(field)
+            .is_some_and(|condition| self.decide(&condition) == Some(true))
     }
 
     pub(in crate::kernel) fn pointer_in_range_with_width(
@@ -7006,9 +7007,10 @@ mod separation_pointer_copy_tests {
             right: Box::new(bytes(q.clone(), 4)),
         };
         let root = PureFactContext::new().assume_proposition(stated);
-        let branch = root
-            .clone()
-            .assume_condition_field(OldConditionTerm::address_equal(copied.clone(), p), true);
+        let branch = root.clone().assume_condition_field(
+            StoredConditionTerm::address_equal(&copied.clone(), &p),
+            true,
+        );
         assert!(branch.proves_resource_separate(&bytes(copied.clone(), 1), &bytes(q.clone(), 4)));
         assert!(branch.contains_known(&Proposition::ResourceSeparate {
             left: Box::new(bytes(copied.clone(), 1)),
@@ -7026,9 +7028,9 @@ mod separation_pointer_copy_tests {
         let q = Address::symbolic(Variable(9_924_003));
         let context = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::address_equal(
-                    early.clone(),
-                    Address::symbolic(Variable(9_924_004)),
+                StoredConditionTerm::address_equal(
+                    &early.clone(),
+                    &Address::symbolic(Variable(9_924_004)),
                 ),
                 true,
             )
@@ -7036,8 +7038,8 @@ mod separation_pointer_copy_tests {
                 left: Box::new(bytes(p.clone(), 1)),
                 right: Box::new(bytes(q.clone(), 4)),
             });
-        let branch =
-            context.assume_condition_field(OldConditionTerm::address_equal(q, early.clone()), true);
+        let branch = context
+            .assume_condition_field(StoredConditionTerm::address_equal(&q, &early.clone()), true);
         assert!(branch.proves_resource_separate(&bytes(p.clone(), 1), &bytes(early.clone(), 4)));
         assert!(branch.proves_resource_separate(&bytes(early, 4), &bytes(p, 1)));
     }
@@ -7063,13 +7065,15 @@ mod separation_pointer_copy_tests {
                 ))),
             })
             .assume_condition_field(
-                OldConditionTerm::address_equal(copied.clone(), p.clone()),
+                StoredConditionTerm::address_equal(&copied.clone(), &p.clone()),
                 true,
             );
         assert!(context.proves_resource_separate(&bytes(copied.clone(), 4), &bytes(q.clone(), 8)));
         assert!(!context.proves_resource_separate(&bytes(copied, 5), &bytes(q.clone(), 8)));
-        let conflicting = context
-            .assume_condition_field(OldConditionTerm::address_equal(p.clone(), q.clone()), true);
+        let conflicting = context.assume_condition_field(
+            StoredConditionTerm::address_equal(&p.clone(), &q.clone()),
+            true,
+        );
         assert!(!conflicting.proves_resource_separate(&bytes(p, 4), &bytes(q, 8)));
     }
 }

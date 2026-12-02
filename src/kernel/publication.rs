@@ -237,7 +237,7 @@ fn initialize(
         ));
     }
     if assumptions.decide_boolean_operand(
-        OldConditionTerm::pointer_aligned(flag.clone(), u64::from(FLAG_BYTES)).producer_view(),
+        StoredConditionTerm::pointer_aligned(flag.clone(), u64::from(FLAG_BYTES)).producer_view(),
     ) != Some(true)
     {
         return Err(StatementOutcome::RuntimeError(

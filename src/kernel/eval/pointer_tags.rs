@@ -285,7 +285,8 @@ impl PureFactContext {
                 self.stored_difference_decision(condition)
             } else {
                 condition
-                    .try_old_form()
+                    .is_pointer_equality()
+                    .then_some(condition)
                     .and_then(|condition| self.fast_leaf_decision(condition, &[]))
             }
         } else {
@@ -367,7 +368,7 @@ fn require(
 ) -> Result<bool, Refuted> {
     let conditions = [
         (
-            OldConditionTerm::pointer_aligned(form.pointer.clone(), alignment),
+            StoredConditionTerm::pointer_aligned(form.pointer.clone(), alignment),
             format!("the pointer aligned to {alignment} bytes"),
         ),
         (
@@ -1060,8 +1061,8 @@ mod exact_word_address_tests {
         let bare = PureFactContext::new();
         let aligned = bare
             .clone()
-            .assume_condition_field(OldConditionTerm::pointer_aligned(p.clone(), 8), true)
-            .assume_condition_field(OldConditionTerm::pointer_aligned(q.clone(), 8), true);
+            .assume_condition_field(StoredConditionTerm::pointer_aligned(p.clone(), 8), true)
+            .assume_condition_field(StoredConditionTerm::pointer_aligned(q.clone(), 8), true);
         let word = |pointer: Address, tag| {
             OldMachineTerm::uint64_add(
                 OldMachineTerm::integer_address(pointer),
@@ -1181,8 +1182,10 @@ mod exact_word_address_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::symbolic(Variable(980010));
         let class = CAccessClass::Scalar(CScalarClass::Int);
-        let assumptions = PureFactContext::new()
-            .assume_condition_field(OldConditionTerm::pointer_aligned(pointer.clone(), 4), true);
+        let assumptions = PureFactContext::new().assume_condition_field(
+            StoredConditionTerm::pointer_aligned(pointer.clone(), 4),
+            true,
+        );
         let mut obligations = Vec::new();
         let encoded = cast_program_value_to_type(
             ProgramValue::Pointer(
@@ -1471,7 +1474,10 @@ mod exact_word_address_tests {
         let context = PureFactContext::new()
             .assume_condition_field(lower.clone(), true)
             .assume_condition_field(upper.clone(), true)
-            .assume_condition_field(OldConditionTerm::pointer_aligned(pointer.clone(), 8), true);
+            .assume_condition_field(
+                StoredConditionTerm::pointer_aligned(pointer.clone(), 8),
+                true,
+            );
         let tagged = OldMachineTerm::uint64_bitwise_or(
             OldMachineTerm::integer_address(pointer.clone()),
             converted,
@@ -1585,7 +1591,7 @@ mod retained_tag_tests {
                 ),
             )
         };
-        let equality = OldConditionTerm::address_equal(p.clone(), q.clone());
+        let equality = StoredConditionTerm::address_equal(&p.clone(), &q.clone());
         let context = PureFactContext::new()
             .assume_condition_field(source(x.clone(), p), true)
             .assume_condition_field(source(y.clone(), q), true)
@@ -1713,7 +1719,7 @@ mod retained_tag_tests {
         let class = CAccessClass::Scalar(CScalarClass::Int);
         let address = OldMachineTerm::object_pointer_address(p.clone(), Some(class.clone()));
         let aligned = PureFactContext::new()
-            .assume_condition_field(OldConditionTerm::pointer_aligned(p.clone(), 8), true);
+            .assume_condition_field(StoredConditionTerm::pointer_aligned(p.clone(), 8), true);
         let bare = KernelTerm::retained_machine_operand(
             ty,
             MachineOperandView::Old(&OldMachineTerm::integer_address(p.clone())),

@@ -20,7 +20,7 @@ fn with_unrelated_slices(body: Proposition, size: u64, base: u64) -> Proposition
                     true,
                 )),
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::pointer_equal(named(t), named(u)),
+                    StoredConditionTerm::reduced_pointer_equal(&named(t), &named(u)),
                     true,
                 )),
             )),

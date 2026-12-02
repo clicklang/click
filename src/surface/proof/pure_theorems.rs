@@ -3358,15 +3358,6 @@ mod tests {
             ))))),
         );
         assert_eq!(oriented_order_comparisons(&greater), less);
-        for condition in [&signed_greater, &unsigned_at_least] {
-            assert!(
-                condition
-                    .root()
-                    .unwrap()
-                    .cached_condition_output()
-                    .is_none()
-            );
-        }
         assert_eq!(oriented_order_comparisons(&less), less);
         // Orientation swaps operands; it does not reverse the order.
         let reversed = fact(raw_machine_comparison(

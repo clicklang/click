@@ -28,7 +28,7 @@ fn equal_pointer_arguments(graph: &mut EqualityGraph, p: &Address, q: &Address) 
 
 fn equal(a: &Address, b: &Address) -> Proposition {
     Proposition::condition_is(
-        OldConditionTerm::AddressEqual(Box::new(a.clone()), Box::new(b.clone())),
+        StoredConditionTerm::written_address_equal(&a.clone(), &b.clone()),
         true,
     )
 }
@@ -150,7 +150,7 @@ fn pointer_call_address_equality_does_not_merge_result_domains() {
     let context = PureFactContext::new().assume_proposition(equal(&a, &b));
     assert!(!context.pointer_provenance_match(&left, &right));
     let complete = context.clone().assume_condition_field(
-        OldConditionTerm::pointer_equal(left.clone(), right.clone()),
+        StoredConditionTerm::reduced_pointer_equal(&left.clone(), &right.clone()),
         true,
     );
     assert!(complete.pointer_provenance_match(&left, &right));

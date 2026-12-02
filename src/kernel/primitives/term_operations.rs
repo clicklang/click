@@ -1245,12 +1245,8 @@ impl OldMachineTerm {
         }
     }
 
-    pub fn if_then_else(condition: OldConditionTerm, then_term: Self, else_term: Self) -> Self {
-        Self::if_then_else_stored(
-            StoredConditionTerm::from_native_input(condition),
-            then_term,
-            else_term,
-        )
+    pub fn if_then_else(condition: StoredConditionTerm, then_term: Self, else_term: Self) -> Self {
+        Self::if_then_else_stored(condition, then_term, else_term)
     }
 
     pub(crate) fn if_then_else_stored(
@@ -2790,28 +2786,6 @@ impl OldMachineTerm {
     }
 }
 
-impl OldConditionTerm {
-    /// The value this condition has because its two operands are the same
-    /// term, when it is a comparison of that kind.
-    ///
-    /// A term compared with itself is equal to itself, and no less or
-    /// greater than itself, whatever value it denotes: `t <= t`, `t >= t`
-    /// and `t == t` are true, `t < t`, `t > t` and `t != t` are false. The
-    /// check is syntactic identity only, never simplification, so it costs
-    /// one structural comparison. Floating-point comparisons are excluded
-    /// because a NaN is not equal to itself, and overflow conditions are not
-    /// comparisons. Algebraic equality is excluded too: an algebraic term can
-    /// be a malformed application the kernel deliberately leaves undecided.
-    pub(crate) fn reflexive_value(&self) -> Option<bool> {
-        match self {
-            Self::PointerEqual(left, right) => (left == right).then_some(true),
-
-            Self::AddressOffsetEqual(left, right) => (left == right).then_some(true),
-            Self::AddressEqual(left, right) => (left == right).then_some(true),
-        }
-    }
-}
-
 impl CompareRelation {
     /// Checked full-width guards for truncated index bounds and order.
     /// Order requires the upper endpoint to fit in the signed word range;
@@ -3159,7 +3133,7 @@ impl StoredConditionTerm {
     }
 }
 
-impl OldConditionTerm {
+impl StoredConditionTerm {
     /// The pointer condition that decides an address comparison. Equal
     /// pointers have equal addresses, and an address is zero exactly when its
     /// pointer is null. Equal addresses do not make equal pointers (a pointer
@@ -3189,15 +3163,6 @@ impl OldConditionTerm {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn flipped(&self) -> Self {
-        match self {
-            Self::AddressEqual(a, b) => Self::AddressEqual(b.clone(), a.clone()),
-            Self::PointerEqual(a, b) => Self::PointerEqual(b.clone(), a.clone()),
-            Self::AddressOffsetEqual(a, b) => Self::AddressOffsetEqual(b.clone(), a.clone()),
-        }
-    }
-
     /// `address(pointer) & (alignment - 1) == 0`: the low address bits are
     /// zero. This is the kernel form of the spec proposition
     /// `aligned(pointer, alignment)`; `alignment` must be a power of two.
@@ -3208,44 +3173,6 @@ impl OldConditionTerm {
         }
         StoredConditionTerm::from_root(KernelTerm::word64_pointer_alignment(&pointer, alignment))
             .expect("alignment is Boolean")
-    }
-
-    /// Recognizes the alignment shape in either operand order and with any
-    /// constant spelling of the mask and the zero.
-    pub(in crate::kernel) fn address_offset_equal(
-        left: AddressOffset,
-        right: AddressOffset,
-    ) -> StoredConditionTerm {
-        StoredConditionTerm::address_offset_equal(&left, &right)
-    }
-
-    /// The numeric consequence of an established true pointer equality.
-    /// Unlike `pointer_offset_sides`, this does not describe an equivalent
-    /// proposition: equal addresses alone cannot prove full-value equality.
-    pub(crate) fn true_pointer_offset_sides(&self) -> Option<(&AddressOffset, &AddressOffset)> {
-        match self {
-            Self::PointerEqual(a, b) if a.base == b.base => Some((&a.offset, &b.offset)),
-            _ => self.pointer_offset_sides(),
-        }
-    }
-
-    /// A common-base comparison's offset view, retaining the original
-    /// condition as the supporting premise in callers' indexes.
-    pub(crate) fn pointer_offset_sides(&self) -> Option<(&AddressOffset, &AddressOffset)> {
-        match self {
-            Self::AddressOffsetEqual(a, b) => Some((a, b)),
-            Self::AddressEqual(a, b) if a.base == b.base => Some((&a.offset, &b.offset)),
-            Self::PointerEqual(a, b) => a.equality_offset_sides(b),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn pointer_equal(left: Pointer, right: Pointer) -> StoredConditionTerm {
-        StoredConditionTerm::reduced_pointer_equal(&left, &right)
-    }
-
-    pub fn address_equal(left: Address, right: Address) -> StoredConditionTerm {
-        StoredConditionTerm::address_equal(&left, &right)
     }
 }
 
@@ -5231,7 +5158,7 @@ mod shift_overflow_refusal_tests {
 /// Whether a proposition holds with no facts at all, by a constant structural
 /// check: a condition that is the ground constant it asserts, a closed native
 /// comparison, or a comparison of a term with itself whose value
-/// ([`OldConditionTerm::reflexive_value`]) is the one asserted.
+/// ([`StoredConditionTerm::reflexive_value`]) is the one asserted.
 ///
 /// Every `using` list consults this one rule, so a premise that states such a
 /// fact needs no fact behind it wherever it is listed, and the kernel's
@@ -5271,10 +5198,7 @@ pub(crate) fn proposition_holds_without_facts(proposition: &Proposition) -> bool
                     .zip(right.literal_bits())
                     .is_some_and(|(a, b)| format.compare_bits(a, b, op) == *value);
             }
-            condition
-                .try_old_form()
-                .and_then(OldConditionTerm::reflexive_value)
-                == Some(*value)
+            condition.reflexive_value() == Some(*value)
         }
         _ => false,
     }
@@ -5411,18 +5335,11 @@ impl StoredConditionTerm {
         else {
             return None;
         };
-        // A native producer can attach a different written spelling to its root.
-        if root.cached_condition_output().is_some() {
-            return None;
-        }
         let reversed = KernelTerm::boolean_comparison_raw(
             *format,
             CompareRelation::Equal,
             [right.clone(), left.clone()],
         );
-        if reversed.cached_condition_output().is_some() {
-            return None;
-        }
         Self::from_root(reversed)
     }
 }

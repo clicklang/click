@@ -479,9 +479,9 @@ fn established_callback_frame_rule_ignores_unrelated_owners_and_aliases() {
             if aliases {
                 for i in 0..count {
                     facts = facts.assume_condition_field(
-                        OldConditionTerm::address_equal(
-                            Address::symbolic(Variable(8_960_000)),
-                            Address::symbolic(Variable(8_962_000 + i)),
+                        StoredConditionTerm::address_equal(
+                            &Address::symbolic(Variable(8_960_000)),
+                            &Address::symbolic(Variable(8_962_000 + i)),
                         ),
                         true,
                     );

@@ -1399,7 +1399,7 @@ mod store_source_tests {
                     ],
                 );
                 let root = condition.root().unwrap().clone();
-                assert!(root.cached_condition_output().is_none());
+
                 let equation = Proposition::condition_is(condition, truth);
                 let actual = StoreReadKey::of(&equation);
                 assert_eq!(
@@ -1412,7 +1412,6 @@ mod store_source_tests {
                         address.clone()
                     ))
                 );
-                assert!(root.cached_condition_output().is_none());
             };
         let word = read(&address, LoadKind::UInt32);
         let equal = CompareRelation::Equal;

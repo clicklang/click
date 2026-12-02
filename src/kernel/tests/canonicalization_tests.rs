@@ -609,11 +609,9 @@ fn atomic_canonicalization_reaches_loads_in_every_condition_region() {
         else_term: Box::new(OldMachineTerm::constant(3)),
     };
     let pointer_offset = OldMachineTerm::If {
-        condition: crate::kernel::StoredConditionTerm::from_native_input(
-            OldConditionTerm::AddressOffsetEqual(
-                Box::new(AddressOffset::scaled_int32_node(load.clone(), 4)),
-                Box::new(AddressOffset::constant(28)),
-            ),
+        condition: StoredConditionTerm::written_offset_equal(
+            &AddressOffset::scaled_int32_node(load.clone(), 4),
+            &AddressOffset::constant(28),
         ),
         then_term: Box::new(OldMachineTerm::constant(4)),
         else_term: Box::new(OldMachineTerm::constant(5)),
@@ -628,16 +626,15 @@ fn atomic_canonicalization_reaches_loads_in_every_condition_region() {
     assert_eq!(operation, OverflowOperation::Add);
     assert_eq!(left.word32_constant(), Some(7));
     assert_eq!(right.word32_constant(), Some(1));
-    assert!(guard.root().unwrap().cached_condition_output().is_none());
 
     let canonical_pointer_offset = crate::kernel::api::canonicalize_atomic_loads(&pointer_offset);
     let OldMachineTerm::If { condition, .. } = canonical_pointer_offset else {
         panic!("expected conditional term");
     };
     assert!(matches!(
-        condition.old_form(),
-        OldConditionTerm::AddressOffsetEqual(left, _)
-            if left.as_ref() == &AddressOffset::scaled_int32_node(load.clone(), 4)
+        condition.producer_view().written_offset_operands(),
+        Some([left, _])
+            if left == &AddressOffset::scaled_int32_node(load.clone(), 4)
     ));
 }
 

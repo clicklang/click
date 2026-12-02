@@ -192,7 +192,6 @@ mod tests {
                 .syntax_equal(StoredConditionTerm::from_written_call(&written).producer_view())
         );
         for root in [&inner, &outer] {
-            assert!(root.cached_condition_output().is_none());
             assert!(matches!(
                 root.0.machine_leaf.0.get(),
                 Some(MachineLeaf::BooleanApplication(_))
@@ -226,17 +225,16 @@ mod tests {
             };
             assert_eq!(*to, MachineIntegerType::UInt8);
             assert_eq!(value.root(), Some(&guard));
-            assert!(guard.cached_condition_output().is_none());
+
             assert!(
                 value
                     .producer_view()
                     .syntax_equal(BooleanOperandView::Shared(&guard))
             );
-            assert!(KernelTermExport::condition(&guard).is_err());
-            assert!(Term::Condition(value.clone()).old_condition().is_none());
+
             for truth in [true, false] {
                 let proposition = Proposition::condition_is(value.clone(), truth);
-                assert!(proposition.old_condition().is_none());
+
                 let Proposition::ConditionIs(field, actual) = proposition else {
                     unreachable!()
                 };
@@ -385,7 +383,7 @@ mod tests {
                 matches!(repeated.condition_facts.stored_premise(&query, truth),
                 Some(Proposition::ConditionIs(source, _)) if source.root() == first.root())
             );
-            assert!(query.root().unwrap().cached_condition_output().is_none());
+
             let opposite = repeated.assume_proposition(Proposition::ConditionIs(query, !truth));
             assert!(opposite.contains_assumed_exact(&Proposition::condition_is(
                 crate::kernel::StoredConditionTerm::constant(false),
@@ -441,7 +439,6 @@ mod tests {
                 KernelTerm::machine_if_shared(MachineIntegerType::Int32, [root.clone(), yes, no]);
             assert_eq!(&guarded.children()[0], root);
             assert!(root.0.machine_leaf.0.get().is_none());
-            assert!(root.cached_condition_output().is_none());
         }
         // Capture the admitted producer when another written call has the same fact key.
         let mut context = crate::kernel::PureFactContext::new();
@@ -458,21 +455,16 @@ mod tests {
             matches!(used.as_slice(), [Proposition::ConditionIs(source, false)]
             if source.root() == Some(&roots[0]))
         );
-        assert!(
-            roots
-                .iter()
-                .all(|root| root.cached_condition_output().is_none())
-        );
+
         for (root, application) in roots.iter().zip(&applications) {
             let query = StoredConditionTerm::from_root(root.clone()).unwrap();
             assert_eq!(facts.stored_value(&query), Some(false));
-            assert!(root.cached_condition_output().is_none());
+
             assert_eq!(
                 format!("{:?}", query),
                 format!("BoolApplication({application:?})")
             );
             assert!(root.old_boolean_argument().is_none());
-            assert!(root.cached_condition_output().is_none());
         }
         assert!(
             BooleanOperandView::Shared(&roots[0])
@@ -486,7 +478,7 @@ mod tests {
         let query = StoredConditionTerm::from_root(renamed.clone()).unwrap();
         assert!(renamed.written_boolean_application().is_none());
         assert_eq!(facts.stored_value(&query), None);
-        assert!(renamed.cached_condition_output().is_none());
+
         assert!(matches!(
             renamed.0.machine_leaf.0.get(),
             Some(MachineLeaf::BooleanApplication(_))
@@ -505,12 +497,12 @@ mod tests {
         assert_eq!(stored[0], stored[1]);
         for (condition, application) in stored.iter().zip(&applications) {
             let root = condition.root().expect("stored Boolean call");
-            assert!(root.cached_condition_output().is_none());
+
             let output = condition
                 .producer_view()
                 .written_call()
                 .expect("written Boolean call");
-            assert!(root.cached_condition_output().is_none());
+
             assert_eq!(output.payload_id(), application.payload_id());
             let KernelTermNode::Call { arguments, .. } = root.node() else {
                 panic!("expected call")

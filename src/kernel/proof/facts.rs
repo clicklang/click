@@ -2737,28 +2737,18 @@ fn collect_equality_atoms(
         }
         return;
     }
-    let condition = if let Some(written) = stored.available_written() {
-        written
-    } else if stored.pointer_equality().is_some() {
-        stored.old_form()
-    } else {
-        return;
-    };
-    match condition {
-        OldConditionTerm::AddressOffsetEqual(left, right) => {
-            let (
-                OffsetView::Int32Scaled { index: left, .. },
-                OffsetView::Int32Scaled { index: right, .. },
-            ) = (left.view(), right.view())
-            else {
-                return;
-            };
-            selected_atoms::collect(&left, atoms);
-            selected_atoms::collect(&right, atoms);
-        }
-        OldConditionTerm::AddressEqual(..) | OldConditionTerm::PointerEqual(..) => {
-            collect_written_predicate_atoms(condition, atoms);
-        }
+    if let Some([left, right]) = stored.operand_view().written_offset_operands() {
+        let (
+            OffsetView::Int32Scaled { index: left, .. },
+            OffsetView::Int32Scaled { index: right, .. },
+        ) = (left.view(), right.view())
+        else {
+            return;
+        };
+        selected_atoms::collect(&left, atoms);
+        selected_atoms::collect(&right, atoms);
+    } else if let Some(pair) = stored.pointer_equality() {
+        pair.with_written(|pair| collect_written_predicate_atoms(pair, atoms));
     }
 }
 
@@ -3141,8 +3131,8 @@ fn collect_condition_bitvector_atoms(
                     }
                 });
             }
-        } else if let Some(written) = leaf.written_predicate_field() {
-            collect_written_predicate_atoms(&written, atoms);
+        } else if let Some(pair) = leaf.pointer_equality() {
+            pair.with_written(|pair| collect_written_predicate_atoms(pair, atoms));
         }
     });
 }
@@ -3158,11 +3148,11 @@ fn collect_integer_comparison_atoms(
 }
 
 fn collect_written_predicate_atoms(
-    condition: &OldConditionTerm,
+    condition: WrittenPointerEquality<'_>,
     atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
 ) {
     match condition {
-        OldConditionTerm::PointerEqual(left, right) => {
+        WrittenPointerEquality::Pointer([left, right]) => {
             for pointer in left.pointers().chain(right.pointers()) {
                 collect_pointer_bitvector_atoms(pointer, atoms);
             }
@@ -3176,11 +3166,11 @@ fn collect_written_predicate_atoms(
             }
         }
 
-        OldConditionTerm::AddressOffsetEqual(left, right) => {
+        WrittenPointerEquality::Offset([left, right]) => {
             collect_pointer_offset_bitvector_atoms(left, atoms);
             collect_pointer_offset_bitvector_atoms(right, atoms);
         }
-        OldConditionTerm::AddressEqual(left, right) => {
+        WrittenPointerEquality::Address([left, right]) => {
             collect_pointer_bitvector_atoms(left, atoms);
             collect_pointer_bitvector_atoms(right, atoms);
         }
@@ -3694,8 +3684,10 @@ mod integer_equality_fact_index_tests {
     fn opaque_pointer_alias_selection_ignores_unrelated_facts() {
         let read = Address::symbolic(Variable(949_001));
         let target = Address::symbolic(Variable(949_002));
-        let alias =
-            Proposition::condition_is(OldConditionTerm::address_equal(read.clone(), target), true);
+        let alias = Proposition::condition_is(
+            StoredConditionTerm::address_equal(&read.clone(), &target),
+            true,
+        );
         let goal = Proposition::condition_is(
             StoredConditionTerm::int32_equal(
                 OldMachineTerm::read_named(
@@ -3711,9 +3703,9 @@ mod integer_equality_fact_index_tests {
             let mut facts = PureFactStore::default();
             for index in 0..size {
                 facts = facts.with_kernel_checked_fact(Proposition::condition_is(
-                    OldConditionTerm::address_equal(
-                        Address::symbolic(Variable(950_000 + 2 * u64::from(index))),
-                        Address::symbolic(Variable(950_001 + 2 * u64::from(index))),
+                    StoredConditionTerm::address_equal(
+                        &Address::symbolic(Variable(950_000 + 2 * u64::from(index))),
+                        &Address::symbolic(Variable(950_001 + 2 * u64::from(index))),
                     ),
                     true,
                 ));
@@ -4832,7 +4824,7 @@ mod held_separation_tests {
         };
         let link = |a, b| {
             Proposition::condition_is(
-                OldConditionTerm::address_equal(pointer(a), pointer(b)),
+                StoredConditionTerm::address_equal(&pointer(a), &pointer(b)),
                 true,
             )
         };
@@ -4891,9 +4883,9 @@ mod held_separation_tests {
             unreachable!()
         };
         let facts = PureFactStore::from_ordered(&[Proposition::condition_is(
-            OldConditionTerm::AddressEqual(
-                Box::new(alias.base().clone()),
-                Box::new(owner.base().clone()),
+            StoredConditionTerm::written_address_equal(
+                &alias.base().clone(),
+                &owner.base().clone(),
             ),
             true,
         )]);
@@ -4938,10 +4930,7 @@ mod held_separation_tests {
             unreachable!()
         };
         let facts = PureFactStore::from_ordered(&[Proposition::condition_is(
-            OldConditionTerm::AddressEqual(
-                Box::new(left.base().clone()),
-                Box::new(right.base().clone()),
-            ),
+            StoredConditionTerm::written_address_equal(&left.base().clone(), &right.base().clone()),
             true,
         )]);
         let state = ExecutionState::new().with_resource_context(
@@ -4989,9 +4978,9 @@ mod held_separation_tests {
             unreachable!()
         };
         let alias = Proposition::condition_is(
-            OldConditionTerm::AddressEqual(
-                Box::new(left_range.base().clone()),
-                Box::new(right_range.base().clone()),
+            StoredConditionTerm::written_address_equal(
+                &left_range.base().clone(),
+                &right_range.base().clone(),
             ),
             true,
         );
@@ -5306,7 +5295,7 @@ mod retained_match_root_tests {
             &mut actual,
         );
         assert_eq!(actual, expected);
-        assert!(cold.root().unwrap().cached_condition_output().is_none());
+
         assert_eq!(
             crate::kernel::KernelTermExport::machine_export_count(),
             exports

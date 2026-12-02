@@ -132,7 +132,7 @@ impl<'a> MachineSourceMatcher<'a> {
                         .map(|child| self.nodes[&child.id()]),
                 ),
                 KernelTermNode::MachineIf { arguments } => Shape::If(
-                    arguments[0].written_boolean_atom()?,
+                    crate::kernel::StoredConditionTerm::from_root(arguments[0].clone())?,
                     [
                         self.nodes[&arguments[1].id()],
                         self.nodes[&arguments[2].id()],

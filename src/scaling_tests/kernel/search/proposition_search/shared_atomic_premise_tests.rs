@@ -58,7 +58,7 @@ fn solve_reduces_connected_pointer_premises_before_spelling() {
         let middle = pointer(2);
         let right = pointer(3);
         let equality = |left, right| {
-            Proposition::condition_is(OldConditionTerm::address_equal(left, right), true)
+            Proposition::condition_is(StoredConditionTerm::address_equal(&left, &right), true)
         };
         let first = equality(left.clone(), middle.clone());
         let second = equality(middle.clone(), right.clone());
@@ -232,7 +232,7 @@ fn solve_retains_common_base_pointer_equality_for_load_congruence() {
             )
         };
         let equality = |left, right| {
-            Proposition::condition_is(OldConditionTerm::address_equal(left, right), true)
+            Proposition::condition_is(StoredConditionTerm::address_equal(&left, &right), true)
         };
         let required = equality(pointer(0), pointer(1));
         let mut context = PureFactContext::new().assume_proposition(required.clone());

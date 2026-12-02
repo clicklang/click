@@ -78,12 +78,12 @@ impl PureFactContext {
 
     pub(in crate::kernel) fn decide_from_overflow_facts(
         &self,
-        condition: &OldConditionTerm,
+        condition: &StoredConditionTerm,
     ) -> Option<bool> {
         if let Some(value) = self.exact_condition_value(condition) {
             return Some(value);
         }
-        self.decide_positive_decrement(BooleanOperandView::Native(condition))
+        self.decide_positive_decrement(condition.operand_view())
     }
 
     pub(super) fn decide_positive_decrement(
@@ -2751,7 +2751,6 @@ mod shared_overflow_query_tests {
             Some(false)
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert!(condition.available_written().is_none());
     }
 
     #[test]

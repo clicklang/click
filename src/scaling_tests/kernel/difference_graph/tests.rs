@@ -106,12 +106,15 @@ fn unsigned_work_is_flat_beside_values_bounded_by_its_hub() {
                 true,
             );
             selected.assume_stored_condition(
-                &OldConditionTerm::address_offset_equal(offset.clone(), AddressOffset::constant(0)),
+                &StoredConditionTerm::address_offset_equal(
+                    &offset.clone(),
+                    &AddressOffset::constant(0),
+                ),
                 false,
             );
-            selected.decide_stored(&OldConditionTerm::address_offset_equal(
-                offset,
-                AddressOffset::constant(8),
+            selected.decide_stored(&StoredConditionTerm::address_offset_equal(
+                &offset,
+                &AddressOffset::constant(8),
             ))
         });
         assert_eq!(answer, Some(true));

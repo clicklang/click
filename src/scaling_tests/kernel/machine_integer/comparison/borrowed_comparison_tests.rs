@@ -228,7 +228,6 @@ fn reflexive_variable_comparisons_do_not_walk_arithmetic_operands() {
                     R::Equal,
                     [V::Shared(&arithmetic), V::Shared(&arithmetic)],
                 );
-                assert!(other.try_old_form().is_none());
             });
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(

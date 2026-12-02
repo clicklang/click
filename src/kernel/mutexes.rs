@@ -24,7 +24,6 @@ pub(super) use direct_loop_guard::{
 };
 pub(super) use loop_protocol::abstract_loop_mutex;
 
-use crate::kernel::StoredConditionTerm;
 use std::cmp::Ordering as CmpOrdering;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -74,7 +73,9 @@ use super::borrows::MutexUseBorrow;
 use super::borrows::{BorrowHoldId, BorrowLedger, BorrowParticipantId, MutexUseBinding};
 use crate::persistent::PersistentMap;
 
-use super::{Address, ExecutionState, OldConditionTerm, PureFactContext, Resource, ResourceFact};
+use super::{
+    Address, ExecutionState, PureFactContext, Resource, ResourceFact, StoredConditionTerm,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum MutexTransitionError {
@@ -910,7 +911,7 @@ pub(super) fn initialization_storage_refusal(
         });
     }
     if assumptions.decide_boolean_operand(
-        OldConditionTerm::pointer_aligned(mutex.clone(), u64::from(alignment)).producer_view(),
+        StoredConditionTerm::pointer_aligned(mutex.clone(), u64::from(alignment)).producer_view(),
     ) != Some(true)
     {
         return Some(super::RuntimeError::MissingMutexStorageAlignment {
@@ -3714,8 +3715,10 @@ mod tests {
     fn initialization_requires_the_complete_owned_storage_and_alignment() {
         use super::super::*;
         let pointer = Address::symbolic(Variable(91_000));
-        let aligned = PureFactContext::new()
-            .assume_condition_field(OldConditionTerm::pointer_aligned(pointer.clone(), 8), true);
+        let aligned = PureFactContext::new().assume_condition_field(
+            StoredConditionTerm::pointer_aligned(pointer.clone(), 8),
+            true,
+        );
         let state_for = |bytes, owned| {
             let range = allocation_range(pointer.clone(), bytes);
             ExecutionState::new().with_resource_context(ResourceContext::new().unchecked_with_fact(

@@ -368,15 +368,12 @@ mod tests {
             Some(MutexTransitionError::MissingInvariant(original))
         );
         let equality = assumptions.assume_condition(
-            crate::kernel::OldConditionTerm::PointerEqual(
-                Box::new(crate::kernel::Pointer::new(
+            crate::kernel::StoredConditionTerm::written_pointer_equal(
+                &crate::kernel::Pointer::new(
                     Address::symbolic(Variable(70)),
                     ProgramType::Int32Pointer,
-                )),
-                Box::new(crate::kernel::Pointer::new(
-                    other,
-                    ProgramType::Int32Pointer,
-                )),
+                ),
+                &crate::kernel::Pointer::new(other, ProgramType::Int32Pointer),
             ),
             true,
         );

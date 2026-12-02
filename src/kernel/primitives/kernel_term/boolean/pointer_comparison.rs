@@ -104,23 +104,20 @@ mod tests {
         for a in &values {
             for b in &values {
                 let shared = [a.shared().clone(), b.shared().clone()];
-                let expected = OldConditionTerm::address_equal(a.clone(), b.clone());
+                let expected = StoredConditionTerm::address_equal(&a.clone(), &b.clone());
                 let actual = KernelTerm::address_equal(shared);
                 assert_eq!(
                     KernelTermExport::stored_condition(&actual).unwrap(),
                     expected
                 );
-                let raw = OldConditionTerm::AddressEqual(Box::new(a.clone()), Box::new(b.clone()));
-                let root = KernelTermImport::default().condition(&raw);
+                let raw = StoredConditionTerm::written_address_equal(&a.clone(), &b.clone());
+                let root = KernelTermImport::default().stored_condition(&raw);
                 assert!(matches!(root.node(), KernelTermNode::AddressEqual { .. }));
                 assert_eq!(
-                    format!("{:?}", KernelTermExport::condition(&root).unwrap()),
+                    format!("{:?}", KernelTermExport::stored_condition(&root).unwrap()),
                     format!("{raw:?}")
                 );
-                assert!(
-                    BooleanOperandView::Shared(&root)
-                        .syntax_equal(BooleanOperandView::Native(&raw))
-                );
+                assert!(BooleanOperandView::Shared(&root).syntax_equal(raw.operand_view()));
             }
         }
     }
@@ -133,8 +130,7 @@ mod tests {
             AddressOffset::raw_add(AddressOffset::constant(1), AddressOffset::constant(2)),
         );
         for pointer in pointers() {
-            let source =
-                OldConditionTerm::AddressEqual(Box::new(pointer), Box::new(Address::null()));
+            let source = StoredConditionTerm::written_address_equal(&pointer, &Address::null());
             for nested in [false, true] {
                 let wrap = |atom: KernelTerm| {
                     if nested {
@@ -143,7 +139,8 @@ mod tests {
                         atom
                     }
                 };
-                let root = wrap(KernelTermImport::for_exact_field_inputs().condition(&source));
+                let root =
+                    wrap(KernelTermImport::for_exact_field_inputs().stored_condition(&source));
                 let bits = OldMachineTerm::constant(3);
                 let expected = crate::kernel::reasoning::substitute_bitvector_variable_in_condition(
                     &source,
@@ -224,11 +221,11 @@ mod tests {
                     ),
                 ))],
             ));
-            let source = OldConditionTerm::AddressEqual(
-                Box::new(Address::new(block, AddressOffset::constant(0))),
-                Box::new(Address::null()),
+            let source = StoredConditionTerm::written_address_equal(
+                &Address::new(block, AddressOffset::constant(0)),
+                &Address::null(),
             );
-            KernelTermImport::default().condition(&source)
+            KernelTermImport::default().stored_condition(&source)
         });
         assert_ne!(roots[0], roots[1]);
         assert!(
@@ -281,18 +278,15 @@ mod tests {
                 } else {
                     AddressOffset::scaled_int32_node(value, 4)
                 };
-                OldConditionTerm::AddressEqual(
-                    Box::new(Address::new(
-                        AddressBase::Symbolic(Variable(999030)),
-                        offset,
-                    )),
-                    Box::new(Address::null()),
+                StoredConditionTerm::written_address_equal(
+                    &Address::new(AddressBase::Symbolic(Variable(999030)), offset),
+                    &Address::null(),
                 )
             };
             let a = condition(ProgramPoint::at(&memory_a));
             let b = condition(ProgramPoint::at(&memory_b));
-            let ar = KernelTermImport::default().condition(&a);
-            let br = KernelTermImport::default().condition(&b);
+            let ar = KernelTermImport::default().stored_condition(&a);
+            let br = KernelTermImport::default().stored_condition(&b);
             for allowed in [false, true] {
                 let loads = |_: &OldMachineTerm, _: &OldMachineTerm| allowed;
                 let expected =
@@ -308,7 +302,7 @@ mod tests {
                 assert_eq!(
                     crate::kernel::assumptions::boolean_operands_equal_with_load_atoms(
                         BooleanOperandView::Shared(&ar),
-                        BooleanOperandView::Native(&b),
+                        b.operand_view(),
                         &loads
                     ),
                     expected

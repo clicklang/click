@@ -104,7 +104,7 @@ pub(in crate::kernel) fn map_index_with_fold_and_cache(
         |condition| {
             let guard = OldMachineTerm::BoolCast {
                 to: MachineIntegerType::UInt8,
-                value: condition.written_boolean_atom()?,
+                value: crate::kernel::StoredConditionTerm::from_root(condition.clone())?,
             };
             let mapped = map_leaf(&guard)?;
             Some(if mapped == guard {
@@ -990,9 +990,9 @@ mod tests {
         let value = retained(
             ty,
             &OldMachineTerm::If {
-                condition: OldConditionTerm::address_equal(
-                    Address::symbolic(Variable(1007510)),
-                    Address::symbolic(Variable(1007511)),
+                condition: StoredConditionTerm::address_equal(
+                    &Address::symbolic(Variable(1007510)),
+                    &Address::symbolic(Variable(1007511)),
                 ),
                 then_term: Box::new(OldMachineTerm::constant(1)),
                 else_term: Box::new(OldMachineTerm::constant(0)),

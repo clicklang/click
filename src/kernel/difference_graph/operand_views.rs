@@ -701,7 +701,7 @@ impl<'a> Query<'a> {
                 {
                     self.graph.decide_stored(&condition.stored_field())
                 } else {
-                    self.graph.decide(&condition.native())
+                    self.graph.decide_stored(&condition.stored_field())
                 }
             });
             return match decision {
@@ -1136,7 +1136,6 @@ mod tests {
         );
         assert_eq!(Query::new(&graph).interval(Domain::Int32, view), (9, 9));
         assert_eq!(KernelTermExport::machine_export_count(), before);
-        assert!(guard.cached_condition_output().is_none());
     }
 
     #[test]
@@ -1232,8 +1231,7 @@ mod tests {
         child.assume_stored_condition(&source, false);
         assert_eq!(child.decide_stored(&swapped), Some(false));
         assert_eq!(parent.decide_stored(&swapped), None);
-        assert!(source.available_written().is_none());
-        assert!(swapped.available_written().is_none());
+
         assert_eq!(KernelTermExport::machine_export_count(), before);
         let shared = |term: &OldMachineTerm| {
             SharedMachineIntegerTerm::from_shared(

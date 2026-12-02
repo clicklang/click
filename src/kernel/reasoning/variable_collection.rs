@@ -2574,13 +2574,6 @@ pub(in crate::kernel) fn collect_condition_coordinate_index_variables(
 /// Collect the ordinary condition variables, stopping at each state.
 /// Returns whether a state was encountered. If so, the caller must defer
 /// the whole fact to the complete collector to preserve its connections.
-pub(in crate::kernel) fn collect_condition_index_variables(
-    condition: &OldConditionTerm,
-    variables: &mut BTreeSet<Variable>,
-) -> bool {
-    with_deferred_condition_states(|| collect_condition_bitvector_variables(condition, variables))
-}
-
 pub(in crate::kernel) fn collect_stored_condition_index_variables(
     condition: &StoredConditionTerm,
     variables: &mut BTreeSet<Variable>,
@@ -2623,16 +2616,6 @@ fn collect_stored_condition_bitvector_variables(
     retained_folds::collect_boolean_variables(
         condition.operand_view(),
         retained_folds::FoldVariableRead::ExpressionFree,
-        variables,
-    );
-}
-
-pub(crate) fn collect_condition_bitvector_variables(
-    condition: &OldConditionTerm,
-    variables: &mut BTreeSet<Variable>,
-) {
-    collect_boolean_bitvector_variables(
-        crate::kernel::BooleanOperandView::Native(condition),
         variables,
     );
 }
@@ -2681,39 +2664,12 @@ pub(in crate::kernel) fn collect_boolean_bitvector_variables(
             for side in sides {
                 collect_algebraic_term_bitvector_variables(side, variables);
             }
-        } else if let Some(predicate) = leaf.written_predicate_field() {
-            collect_predicate_bitvector_variables(&predicate, variables);
         }
     };
     if view.is_bool_value_form() {
         view.for_each_dependency_leaf(read);
     } else {
         read(view);
-    }
-}
-
-fn collect_predicate_bitvector_variables(
-    condition: &OldConditionTerm,
-    variables: &mut BTreeSet<Variable>,
-) {
-    match condition {
-        OldConditionTerm::PointerEqual(left, right) => {
-            for pointer in left.pointers().chain(right.pointers()) {
-                collect_pointer_bitvector_variables(pointer, variables);
-            }
-            for count in left.metadata_operands().chain(right.metadata_operands()) {
-                collect_machine_term_variables(count, false, variables);
-            }
-        }
-
-        OldConditionTerm::AddressOffsetEqual(left, right) => {
-            collect_pointer_offset_bitvector_variables(left, variables);
-            collect_pointer_offset_bitvector_variables(right, variables);
-        }
-        OldConditionTerm::AddressEqual(left, right) => {
-            collect_pointer_bitvector_variables(left, variables);
-            collect_pointer_bitvector_variables(right, variables);
-        }
     }
 }
 
@@ -4108,7 +4064,6 @@ pub(super) enum ConditionInput<'a> {
     PointerEquality(&'a KernelTerm),
     FloatOperand(&'a OldMachineTerm),
     AlgebraicOperand(&'a AlgebraicTerm),
-    Predicate(&'a OldConditionTerm),
     Argument(&'a PureFunctionArgument),
 }
 
@@ -4168,11 +4123,6 @@ pub(super) fn visit_checked_condition_inputs(
                 }
                 visit(ConditionInput::AlgebraicOperand(side));
             }
-        } else {
-            let written = leaf
-                .written_predicate_field()
-                .unwrap_or_else(|| leaf.native());
-            visit(ConditionInput::Predicate(&written));
         }
         Ok(())
     };
@@ -4206,9 +4156,6 @@ fn collect_condition_capture_variables(
         }
         ConditionInput::AlgebraicOperand(value) => {
             collect_capture_variables_in_algebraic_term(value, variables, integer_seen)
-        }
-        ConditionInput::Predicate(value) => {
-            collect_predicate_capture_variables(value, variables, integer_seen)
         }
         ConditionInput::Argument(value) => {
             collect_capture_variables_in_pure_argument(value, variables, integer_seen)
@@ -4251,38 +4198,6 @@ fn collect_machine_predicate_capture_variables(
         }
         if crate::instrumentation::checked_collection_exhausted() {
             return;
-        }
-    }
-}
-
-fn collect_predicate_capture_variables(
-    condition: &OldConditionTerm,
-    variables: &mut BTreeSet<Variable>,
-    integer_seen: &mut SeenTerms,
-) {
-    match condition {
-        OldConditionTerm::PointerEqual(left, right) => {
-            for pointer in left.pointers().chain(right.pointers()) {
-                collect_pointer_capture_variables(pointer, variables, integer_seen);
-            }
-            for count in left.metadata_operands().chain(right.metadata_operands()) {
-                collect_machine_capture_variables_seen(count, variables, integer_seen);
-            }
-        }
-
-        OldConditionTerm::AddressOffsetEqual(left, right) => {
-            collect_pointer_offset_capture_variables(left, variables, integer_seen);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_pointer_offset_capture_variables(right, variables, integer_seen);
-        }
-        OldConditionTerm::AddressEqual(left, right) => {
-            collect_pointer_capture_variables(left, variables, integer_seen);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_pointer_capture_variables(right, variables, integer_seen);
         }
     }
 }
@@ -5448,7 +5363,6 @@ fn collect_condition_scope_summary(
             ConditionInput::AlgebraicOperand(value) => {
                 collect_algebraic_scope_summary(value, summaries)
             }
-            ConditionInput::Predicate(value) => collect_predicate_scope_summary(value, summaries),
             ConditionInput::Argument(value) => collect_scope_summary_in_argument(value, summaries),
         });
     });
@@ -5481,41 +5395,6 @@ fn collect_machine_predicate_scope_summary(
     }
     summary.merge(collect_machine_operand_scope_summary(right, summaries));
     summary
-}
-
-fn collect_predicate_scope_summary(
-    condition: &OldConditionTerm,
-    summaries: &mut ScopeSummaries,
-) -> IntegerScopeSummary {
-    match condition {
-        OldConditionTerm::PointerEqual(left, right) => {
-            let mut summary = IntegerScopeSummary::default();
-            for pointer in left.pointers().chain(right.pointers()) {
-                summary.merge(collect_pointer_scope_summary(pointer, summaries));
-            }
-            for count in left.metadata_operands().chain(right.metadata_operands()) {
-                summary.merge(collect_machine_operand_scope_summary(count, summaries));
-            }
-            summary
-        }
-
-        OldConditionTerm::AddressOffsetEqual(left, right) => {
-            let mut summary = collect_pointer_offset_scope_summary(left, summaries);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return IntegerScopeSummary::default();
-            }
-            summary.merge(collect_pointer_offset_scope_summary(right, summaries));
-            summary
-        }
-        OldConditionTerm::AddressEqual(left, right) => {
-            let mut summary = collect_pointer_scope_summary(left, summaries);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return IntegerScopeSummary::default();
-            }
-            summary.merge(collect_pointer_scope_summary(right, summaries));
-            summary
-        }
-    }
 }
 
 fn collect_scope_summary_in_argument(
@@ -6149,12 +6028,6 @@ fn collect_condition_binder_variables(
             bitvector_variables,
             integer_seen,
         ),
-        ConditionInput::Predicate(value) => collect_predicate_binder_variables(
-            value,
-            integer_variables,
-            bitvector_variables,
-            integer_seen,
-        ),
         ConditionInput::Argument(value) => collect_binder_variables_in_pure_argument(
             value,
             integer_variables,
@@ -6225,69 +6098,6 @@ fn collect_machine_predicate_binder_variables(
         }
         if crate::instrumentation::checked_collection_exhausted() {
             return;
-        }
-    }
-}
-
-fn collect_predicate_binder_variables(
-    condition: &OldConditionTerm,
-    integer_variables: &mut BTreeSet<Variable>,
-    bitvector_variables: &mut BTreeSet<Variable>,
-    integer_seen: &mut SeenTerms,
-) {
-    match condition {
-        OldConditionTerm::PointerEqual(left, right) => {
-            for pointer in left.pointers().chain(right.pointers()) {
-                collect_pointer_binder_variables(
-                    pointer,
-                    integer_variables,
-                    bitvector_variables,
-                    integer_seen,
-                );
-            }
-            for count in left.metadata_operands().chain(right.metadata_operands()) {
-                collect_machine_binder_variables_seen(
-                    count,
-                    integer_variables,
-                    bitvector_variables,
-                    integer_seen,
-                );
-            }
-        }
-
-        OldConditionTerm::AddressOffsetEqual(left, right) => {
-            collect_pointer_offset_binder_variables(
-                left,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_pointer_offset_binder_variables(
-                right,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-        }
-        OldConditionTerm::AddressEqual(left, right) => {
-            collect_pointer_binder_variables(
-                left,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_pointer_binder_variables(
-                right,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
         }
     }
 }
@@ -7959,9 +7769,9 @@ mod shared_read_walker_tests {
             for cached in [false, true] {
                 for (condition, (name, ty)) in conditions.iter().zip(order) {
                     if cached {
-                        condition.old_form();
+                        let _ = format!("{:?}", condition.producer_view());
                     }
-                    assert_eq!(condition.available_written().is_some(), cached);
+
                     let view = condition.variable_collection_view();
                     assert!(visit_checked_condition_inputs(view, |input| {
                         let ConditionInput::PointerEquality(root) = input else {
