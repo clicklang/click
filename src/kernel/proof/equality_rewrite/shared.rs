@@ -643,8 +643,8 @@ pub(in crate::kernel) fn canonical_index(
 
 fn rewrite_guard(
     root: &KernelTerm,
-    from: &OldMachineTerm,
-    to: &OldMachineTerm,
+    from: MachineOperandView<'_>,
+    to: MachineOperandView<'_>,
     rewrite_leaf: &impl Fn(&OldMachineTerm) -> OldMachineTerm,
 ) -> Option<KernelTerm> {
     if matches!(root.node(), KernelTermNode::Call { .. })
@@ -654,16 +654,18 @@ fn rewrite_guard(
             to: T::UInt8,
             value: StoredConditionTerm::from_root(root.clone())?,
         };
-        if super::matches_rewrite_source(&guard, from) {
-            return Some(if to == &guard {
+        let from = from.written_predicate_operand();
+        let to = to.written_predicate_operand();
+        if super::matches_rewrite_source(&guard, &from) {
+            return Some(if to.as_ref() == &guard {
                 root.clone()
             } else {
-                KernelTermImport::default().truth_of_bool_word(to)
+                KernelTermImport::default().truth_of_bool_word(&to)
             });
         }
         let call = KernelTermExport::written_boolean_call(root).ok()?;
         return Some(super::super::term_rewrite::TermRewrite::rewrite_call_guard(
-            root, &call, from, to,
+            root, &call, &from, &to,
         ));
     }
     let guard = OldMachineTerm::BoolCast {
@@ -681,13 +683,14 @@ fn rewrite_guard(
 /// The only native callback receives an atomic leaf, including a retained
 /// Integer-conversion payload. Shared arithmetic is matched and rebuilt here.
 /// Opaque native replacements remain exact leaves beneath shared parents.
-pub(super) fn rewrite(
+pub(super) fn rewrite<'a>(
     root: &KernelTerm,
-    from: &OldMachineTerm,
-    to: &OldMachineTerm,
+    from: impl Into<MachineOperandView<'a>>,
+    to: impl Into<MachineOperandView<'a>>,
     rewrite_leaf: impl Fn(&OldMachineTerm) -> OldMachineTerm,
 ) -> Option<KernelTerm> {
-    let from_has_load = crate::kernel::eval::term_mentions_a_memory_load(from);
+    let (from, to) = (from.into(), to.into());
+    let from_has_load = crate::kernel::eval::operand_mentions_a_memory_load(from);
     let root_has_load = root.has_machine_reads()
         || if root.has_machine_conversions() {
             crate::kernel::shared_machine_conversion_leaves(root, || {
@@ -715,17 +718,32 @@ pub(super) fn rewrite(
     } else {
         None
     };
-    let canonical_from = canonical_values
-        .as_ref()
-        .map(|_| crate::kernel::eval::canonical_term(from));
-    let mut opaque_sources = super::super::machine_source_match::MachineSourceMatcher::new(
-        MachineOperandView::Old(from),
-    );
-    let mut opaque_canonical_sources = canonical_from.as_ref().map(|source| {
-        super::super::machine_source_match::MachineSourceMatcher::new(MachineOperandView::Old(
-            source,
-        ))
-    });
+    let canonical_native;
+    let canonical_shared;
+    let canonical_from = if canonical_values.is_some() {
+        Some(match from {
+            MachineOperandView::Old(written) => {
+                canonical_native = crate::kernel::eval::canonical_term(written);
+                MachineOperandView::Old(&canonical_native)
+            }
+            MachineOperandView::Shared(_) if !from_has_load => from,
+            MachineOperandView::Shared(root) => {
+                canonical_shared = canonical(root)?.0.remove(&root.id())?;
+                MachineOperandView::Shared(&canonical_shared)
+            }
+        })
+    } else {
+        None
+    };
+    let mut opaque_sources = super::super::machine_source_match::MachineSourceMatcher::new(from);
+    let mut opaque_canonical_sources =
+        canonical_from.map(super::super::machine_source_match::MachineSourceMatcher::new);
+    let source_root = |ty, operand| match operand {
+        MachineOperandView::Old(written) => {
+            KernelTermImport::default().machine_arithmetic(ty, written)
+        }
+        MachineOperandView::Shared(root) => Some(root.with_machine_observation_type(ty)),
+    };
     let mut sources = HashMap::<T, Option<KernelTerm>>::new();
     let mut canonical_sources = HashMap::<T, Option<KernelTerm>>::new();
     let mut replacements = HashMap::<T, KernelTerm>::new();
@@ -739,22 +757,18 @@ pub(super) fn rewrite(
             continue;
         }
         let ty = format(term);
-        let source = sources
-            .entry(ty)
-            .or_insert_with(|| KernelTermImport::default().machine_arithmetic(ty, from));
+        let source = sources.entry(ty).or_insert_with(|| source_root(ty, from));
         let direct_match = source.as_ref() == Some(term)
-            || super::same_address_observation(
-                MachineOperandView::Shared(term),
-                MachineOperandView::Old(from),
-            )
-            || (source.is_none()
-                && root.has_machine_conversions()
+            || super::same_address_observation(MachineOperandView::Shared(term), from)
+            || (root.has_machine_conversions()
+                && (source.is_none()
+                    || matches!(from, MachineOperandView::Shared(value) if value.has_machine_conversions()))
                 && opaque_sources.matches(ty, term)?);
         let cache_key = if canonical_values.is_none() && static_syntax(term)? {
             source.clone().map(|from| {
                 let to = replacements
                     .entry(ty)
-                    .or_insert_with(|| retained(ty, to))
+                    .or_insert_with(|| KernelTerm::retained_machine_operand(ty, to))
                     .clone();
                 (from, to, term.id())
             })
@@ -768,12 +782,12 @@ pub(super) fn rewrite(
             values.insert(term.id(), found);
             continue;
         }
-        let canonical_match = if let Some(from) = canonical_from.as_ref() {
+        let canonical_match = if let Some(from) = canonical_from {
             let (values, loads) = canonical_values.as_ref().expect("canonical source");
             if from_has_load || loads[&term.id()] {
                 let source = canonical_sources
                     .entry(ty)
-                    .or_insert_with(|| KernelTermImport::default().machine_arithmetic(ty, from));
+                    .or_insert_with(|| source_root(ty, from));
                 match source {
                     Some(source) => Some(&*source) == values.get(&term.id()),
                     None => opaque_canonical_sources
@@ -790,7 +804,7 @@ pub(super) fn rewrite(
         if direct_match || canonical_match {
             let replacement = replacements
                 .entry(ty)
-                .or_insert_with(|| retained(ty, to))
+                .or_insert_with(|| KernelTerm::retained_machine_operand(ty, to))
                 .clone();
             values.insert(term.id(), replacement);
             continue;
