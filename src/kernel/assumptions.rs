@@ -3261,6 +3261,9 @@ fn collect_memory_read_descriptor(
             .or_else(|| {
                 point.read_version_id()?;
                 crate::kernel::eval::observed_scalar_read_width(point, pointer, kind)
+                    // A read named at a point reads its own kind's bytes; a
+                    // wider comparison carrier around it reads no more memory.
+                    .or(Some(kind.byte_width()))
             })
             .or(width)
             .ok_or_else(|| "current memory load has no statically known byte width".to_string())?;
