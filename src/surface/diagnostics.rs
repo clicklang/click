@@ -3533,6 +3533,20 @@ pub(super) fn same_cell_at_different_points(
     left: &StoredProgramValue,
     right: &StoredProgramValue,
 ) -> bool {
+    if left.program_type().is_pointer() || right.program_type().is_pointer() {
+        if left.program_type() != right.program_type() {
+            return false;
+        }
+        let (Some(left), Some(right)) = (
+            left.value().pointer_read_cell(),
+            right.value().pointer_read_cell(),
+        ) else {
+            return false;
+        };
+        let (left_point, left_cell) = left.parts();
+        let (right_point, right_cell) = right.parts();
+        return left_cell == right_cell && left_point != right_point;
+    }
     let (Some((left, left_kind)), Some((right, right_kind))) =
         (unresolved_load(left), unresolved_load(right))
     else {
