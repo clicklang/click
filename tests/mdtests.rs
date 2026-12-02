@@ -38,16 +38,8 @@ const PROMPT_EXPLICIT_FRAME_FAILURE_WORK_LIMIT: usize = 250_000;
 /// they are fixed (see docs/internals/testing.md).
 const QUARANTINED: &[(&str, &str)] = &[
     (
-        "a_branch_that_writes_calloc_storage_forgets_its_zero_reading.md",
-        "point-named reads: still refused, with a changed refusal message",
-    ),
-    (
         "a_returned_pointer_reads_across_stores_to_caller_locals.md",
         "point-named reads: proof needs an explicit step the memory walk supplied",
-    ),
-    (
-        "an_allocation_element_is_spelled_from_the_local_that_held_it.md",
-        "point-named reads: still refused, with a changed refusal message",
     ),
     (
         "an_interface_resource_argument_reads_through_a_model_pointer.md",
@@ -56,18 +48,6 @@ const QUARANTINED: &[(&str, &str)] = &[
     (
         "c_decreases_resource_witness_child.md",
         "point-named reads: proof needs an explicit step the memory walk supplied",
-    ),
-    (
-        "calloc_byte_store_inside_symbolically_indexed_load_is_not_zero.md",
-        "point-named reads: still refused, with a changed refusal message",
-    ),
-    (
-        "calloc_byte_store_inside_wider_load_is_not_zero.md",
-        "point-named reads: still refused, with a changed refusal message",
-    ),
-    (
-        "calloc_wide_store_over_narrower_load_is_not_zero.md",
-        "point-named reads: still refused, with a changed refusal message",
     ),
     (
         "cstr_at_owner_rewrites_a_byte_and_refolds_the_same_length.md",
