@@ -5,6 +5,7 @@ use crate::kernel::CompareRelation;
 #[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::execution_value::storage_keys::OffsetKey;
+use crate::kernel::primitives::{ApplicationSlot, WrittenCompoundPart, WrittenWordSlot};
 
 use crate::kernel::*;
 use crate::kernel::{
@@ -898,6 +899,8 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
                         float.written_operand().expect("written float operand"),
                         variables,
                     );
+                } else if let Some(slot) = term.node().written_word_slot() {
+                    collect_written_word_carriers(slot, variables);
                 } else if let Some(written) = term.retained_machine_input() {
                     collect_bitvector_carriers(written, variables);
                 } else {
@@ -908,6 +911,105 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
                 }
             }
         }
+    }
+}
+
+fn collect_written_word_carriers(slot: &WrittenWordSlot, variables: &mut CarrierVariables) {
+    match slot {
+        WrittenWordSlot::Compound(compound) => {
+            collect_written_compound_carriers(&mut compound.parts().iter(), variables);
+        }
+        WrittenWordSlot::MixedCall(call) => {
+            if !variables.visit() {
+                return;
+            }
+            let mut seen = BTreeSet::new();
+            for slot in call.parts().1 {
+                match slot {
+                    ApplicationSlot::Input(argument) => {
+                        collect_argument_carriers(argument, variables, &mut seen);
+                    }
+                    ApplicationSlot::Scalar { producer, .. } => {
+                        if !variables.visit() {
+                            return;
+                        }
+                        if let Some(root) = producer.root() {
+                            collect_numeric_program_carriers(root, variables);
+                        } else {
+                            collect_program_value_carriers(producer.old_form(), variables);
+                        }
+                    }
+                }
+                if variables.exhausted() {
+                    return;
+                }
+            }
+        }
+        WrittenWordSlot::Call(call) => {
+            if !variables.visit() {
+                return;
+            }
+            for slot in call.parts().1 {
+                collect_written_word_carriers(slot, variables);
+                if variables.exhausted() {
+                    return;
+                }
+            }
+        }
+        _ => collect_bitvector_carriers(slot.written(), variables),
+    }
+}
+
+fn collect_written_compound_carriers(
+    parts: &mut std::slice::Iter<'_, WrittenCompoundPart>,
+    variables: &mut CarrierVariables,
+) {
+    use WrittenCompoundPart as Part;
+    let part = parts.next().expect("written compound operand");
+    if let Part::Leaf(slot) = part {
+        collect_written_word_carriers(slot, variables);
+        return;
+    }
+    if !variables.visit() {
+        return;
+    }
+    let children = match part {
+        Part::Binary(..) => 2,
+        Part::Unary(..) | Part::Cast(..) => 1,
+        Part::Choice(condition) => {
+            collect_stored_condition_carriers(condition, variables);
+            2
+        }
+        Part::Fold(..) => 4,
+        Part::Match(scrutinee, arms) => {
+            let mut seen = BTreeSet::new();
+            collect_algebraic_carriers_seen(scrutinee.old_form(), variables, &mut seen);
+            for arm in arms {
+                if variables.exhausted() {
+                    return;
+                }
+                for binding in &arm.bindings {
+                    collect_algebraic_value_carriers(&binding.written(), variables, &mut seen);
+                    if variables.exhausted() {
+                        return;
+                    }
+                }
+                collect_written_compound_carriers(parts, variables);
+            }
+            return;
+        }
+        Part::Leaf(_) => unreachable!("selected written leaf"),
+    };
+    for _ in 0..children {
+        if variables.exhausted() {
+            return;
+        }
+        collect_written_compound_carriers(parts, variables);
+    }
+    if !variables.exhausted()
+        && let Part::Fold(accumulator, item) = part
+    {
+        variables.program_values.extend([*accumulator, *item]);
     }
 }
 

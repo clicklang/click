@@ -1,7 +1,7 @@
 //! Scalar storage identity follows the native variant and field order.
 //! Shared arithmetic projects each selected DAG node once.
 use super::*;
-use crate::kernel::primitives::{WrittenCompoundPart, WrittenWordSlot};
+use crate::kernel::primitives::{ApplicationSlot, WrittenCompoundPart, WrittenWordSlot};
 use crate::kernel::{MachineCastSpelling, MachineUnaryOp};
 
 #[derive(Clone, Debug)]
@@ -299,7 +299,16 @@ impl ScalarStorageKey {
                 let (name, slots) = call.parts();
                 Self::new(Self::written_call_shape(name, slots))
             }
-            WrittenWordSlot::MixedCall(call) => Self::native(call),
+            WrittenWordSlot::MixedCall(call) => {
+                let (name, slots) = call.parts();
+                let keys = slots.iter().map(|slot| match slot {
+                    ApplicationSlot::Scalar { producer, .. } => {
+                        ArgumentKey::Program(producer.storage_key().clone())
+                    }
+                    ApplicationSlot::Input(argument) => ArgumentKey::native(argument),
+                });
+                Self::new(ScalarShape::Call(name.into(), keys.collect()))
+            }
             WrittenWordSlot::SharedLeaf(leaf, _) => Self::written_leaf(leaf.written()),
             WrittenWordSlot::Count(application, _) => {
                 Self::from_atom(ScalarAtom::ApplicationCount(application.identity()))

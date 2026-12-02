@@ -45,6 +45,34 @@ impl WrittenWordCall {
     }
 }
 
+/// A mixed call in an unsized word slot owns its selected arguments.
+#[derive(Debug)]
+pub(crate) struct WrittenMixedCall {
+    name: String,
+    slots: Box<[ApplicationSlot]>,
+    native: OnceLock<OldMachineTerm>,
+}
+
+impl WrittenMixedCall {
+    pub(in crate::kernel) fn parts(&self) -> (&str, &[ApplicationSlot]) {
+        (&self.name, &self.slots)
+    }
+
+    fn word(&self) -> &OldMachineTerm {
+        self.native.get_or_init(|| {
+            crate::instrumentation::record_deterministic_work(self.slots.len() + 1);
+            OldMachineTerm::ClickFunctionApplication {
+                name: self.name.clone(),
+                arguments: self
+                    .slots
+                    .iter()
+                    .map(|slot| slot.written().clone())
+                    .collect(),
+            }
+        })
+    }
+}
+
 impl WrittenWordInput {
     pub(super) fn new(word: OldMachineTerm) -> Self {
         match word {
@@ -83,7 +111,7 @@ pub(crate) enum WrittenWordSlot {
     /// A call builder already owns this argument and knows its result carrier.
     Produced(StoredMachineTerm),
     Call(WrittenWordCall),
-    MixedCall(Box<OldMachineTerm>),
+    MixedCall(WrittenMixedCall),
     Variable(RetainedMachineVariable, OnceLock<OldMachineTerm>),
     SharedLeaf(SharedMachineLeaf, OnceLock<OldMachineTerm>),
     Count(SharedPureApplication, OnceLock<OldMachineTerm>),
@@ -140,8 +168,12 @@ impl From<OldMachineTerm> for WrittenWordSlot {
             OldMachineTerm::PureFunctionApplication { name, arguments } => {
                 Self::untyped_call(name, arguments.into_iter().map(Self::from))
             }
-            call @ OldMachineTerm::ClickFunctionApplication { .. } => {
-                Self::MixedCall(Box::new(call))
+            OldMachineTerm::ClickFunctionApplication { name, arguments } => {
+                Self::MixedCall(WrittenMixedCall {
+                    name,
+                    slots: arguments.into_iter().map(ApplicationSlot::new).collect(),
+                    native: OnceLock::new(),
+                })
             }
             read @ OldMachineTerm::MemoryLoad(..) => Self::Read(
                 WrittenMachineRead::from_word(read).expect("matched read"),
@@ -212,7 +244,7 @@ impl WrittenWordSlot {
         match self {
             Self::Produced(producer) => producer.old_form(),
             Self::Call(call) => call.word(),
-            Self::MixedCall(call) => call,
+            Self::MixedCall(call) => call.word(),
             Self::SharedLeaf(leaf, word) => word.get_or_init(|| {
                 leaf.root()
                     .retained_machine_leaf()
@@ -283,6 +315,68 @@ impl KernelTermNode {
 mod tests {
     use super::*;
     use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
+
+    #[test]
+    fn unsized_mixed_calls_keep_their_selected_argument_reads() {
+        for exact_first in [false, true] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let point = ExecutionState::new()
+                .begin_function_entry_memory()
+                .program_point();
+            let pointer = ProgramValue::Pointer(Pointer::new(
+                Address::symbolic(Variable(997553)),
+                ProgramType::Int32Pointer,
+            ));
+            let roots = [exact_first, !exact_first].map(|exact| {
+                let point = if exact {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone().for_indexed_cell_read()
+                };
+                let word = OldMachineTerm::PureFunctionApplication {
+                    name: "outer".into(),
+                    arguments: vec![OldMachineTerm::ClickFunctionApplication {
+                        name: "inner".into(),
+                        arguments: vec![
+                            PureFunctionArgument::Value(ProgramValue::UInt32(
+                                OldMachineTerm::uint32_constant(7),
+                            )),
+                            PureFunctionArgument::ArrayRef {
+                                point: Some(point),
+                                pointer: pointer.clone(),
+                                element_type: ProgramType::Int32,
+                            },
+                        ],
+                    }],
+                };
+                let expected = ScalarStorageKey::native(&word);
+                let root =
+                    KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt64, word);
+                assert_eq!(root.scalar_storage_key(), expected);
+                root
+            });
+            assert_eq!(roots[0].scalar_storage_key(), roots[1].scalar_storage_key());
+            for (root, exact) in [(&roots[1], !exact_first), (&roots[0], exact_first)] {
+                let (_, slots) = root.node().written_word_slots().unwrap();
+                let [WrittenWordSlot::MixedCall(call)] = slots else {
+                    panic!("retained mixed call");
+                };
+                assert!(call.native.get().is_none());
+                let OldMachineTerm::ClickFunctionApplication { arguments, .. } = slots[0].word()
+                else {
+                    panic!("written mixed call");
+                };
+                let PureFunctionArgument::ArrayRef {
+                    point: Some(point), ..
+                } = &arguments[1]
+                else {
+                    panic!("written array read");
+                };
+                assert_eq!(point.is_exact_read(), exact);
+                assert!(!root.node().written_call_has_native_output());
+            }
+        }
+    }
 
     #[test]
     fn observed_imported_addresses_share_the_numeric_key_without_opening_their_written_slot() {

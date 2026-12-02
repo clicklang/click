@@ -241,6 +241,7 @@ pub(crate) use contracts::{
     stated_loadable_span_guard_spellings, stated_loadable_span_guards, wide_loadable_element_count,
 };
 mod integer;
+pub(in crate::kernel) use integer::ApplicationSlot;
 pub(crate) use integer::clear_machine_observation_memo;
 mod kernel_term;
 pub(crate) use kernel_term::{

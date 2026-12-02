@@ -129,7 +129,8 @@ struct SharedPureApplicationNode {
     common_arguments: Mutex<Option<PreparedApplicationArguments>>,
 }
 
-enum ApplicationSlot {
+#[derive(Debug)]
+pub(in crate::kernel) enum ApplicationSlot {
     Scalar {
         producer: crate::kernel::RetainedProgramValue,
         output: OnceLock<PureFunctionArgument>,
@@ -138,7 +139,7 @@ enum ApplicationSlot {
 }
 
 impl ApplicationSlot {
-    fn new(argument: PureFunctionArgument) -> Self {
+    pub(in crate::kernel) fn new(argument: PureFunctionArgument) -> Self {
         match argument {
             PureFunctionArgument::Value(value) if Self::retains_scalar(&value) => Self::Scalar {
                 producer: value.into(),
@@ -158,7 +159,7 @@ impl ApplicationSlot {
         )
     }
 
-    fn written(&self) -> &PureFunctionArgument {
+    pub(in crate::kernel) fn written(&self) -> &PureFunctionArgument {
         match self {
             Self::Scalar { producer, output } => {
                 output.get_or_init(|| PureFunctionArgument::Value(producer.old_form().clone()))
