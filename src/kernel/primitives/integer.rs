@@ -3063,7 +3063,7 @@ mod tests {
                 let (selected, _, _) = MachineOperandView::Old(word)
                     .written_read_point()
                     .expect("selected read");
-                assert_eq!(selected.written_read_key(), point.written_read_key());
+                assert!(selected.written_read_key() == point.written_read_key());
             }
         }
     }
