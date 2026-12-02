@@ -24,6 +24,12 @@ slow-timeout = { period = "10s", terminate-after = 3 }
 filter = "binary(mdtests) | (binary(examples) & test(=example_projects)) | test(gate_tests::mdtests::) | test(=gate_tests::examples::example_projects)"
 slow-timeout = { period = "60s", terminate-after = 20 }
 
+# The Charon loop fixture checks a valid proof and four rejected mutations.
+# Keep the 10-second slow reports and allow 60 seconds on loaded runners.
+[[profile.default.overrides]]
+filter = "test(=gate_tests::rust_import::early_exits::charon_loop_early_exits_verify)"
+slow-timeout = { period = "10s", terminate-after = 6 }
+
 # The nightly gate (`scripts/check.sh --nightly`) runs what the budgeted gate
 # leaves out, including tests marked `#[ignore = "nightly: ..."]`. It has no
 # time budget; this is hang containment only.
