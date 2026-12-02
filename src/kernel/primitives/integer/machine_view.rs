@@ -465,6 +465,11 @@ pub(crate) enum MachineOperandView<'a> {
 }
 
 impl OldMachineTerm {
+    /// The exact literal format and payload in a still-native word field.
+    pub(crate) fn written_literal_bits(&self) -> Option<(MachineIntegerType, u128)> {
+        MachineOperandView::from(self).written_literal_bits()
+    }
+
     /// Borrow a binder or a registered read name from a written word slot.
     pub(crate) fn written_variable(&self) -> Option<&Variable> {
         MachineOperandView::from(self).variable()
@@ -1538,6 +1543,7 @@ mod tests {
                 format: source,
                 bits,
             };
+            assert_eq!(native.written_literal_bits(), Some((source, bits)));
             let typed = KernelTerm::machine_word(source, bits);
             let before = KernelTermExport::machine_export_count();
             for view in [
