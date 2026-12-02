@@ -3271,7 +3271,9 @@ impl PureFactContext {
         };
         Self::guided_forall_condition_candidates(**var, body, condition)
             .into_iter()
-            .map(|candidate| substitute_bitvector_variable_in_proposition(body, **var, candidate.old_form()))
+            .map(|candidate| {
+                substitute_bitvector_variable_in_proposition(body, **var, candidate.old_form())
+            })
             .collect()
     }
 
@@ -3421,8 +3423,10 @@ impl PureFactContext {
                 }
                 if pattern.variable() == Some(&bound) {
                     let selected = match target {
-                        MachineOperandView::Shared(root) => StoredMachineTerm::from_root(root.clone())
-                            .expect("guided machine operand"),
+                        MachineOperandView::Shared(root) => {
+                            StoredMachineTerm::from_root(root.clone())
+                                .expect("guided machine operand")
+                        }
                         MachineOperandView::Old(word) => StoredMachineTerm::from(word.clone()),
                     };
                     candidates.insert(selected);
@@ -3593,7 +3597,11 @@ impl PureFactContext {
             for operand in operands {
                 collect_bitvector_variables(operand, &mut variables);
             }
-            candidates.extend(variables.into_iter().map(|var| StoredMachineTerm::from(OldMachineTerm::Variable(var))));
+            candidates.extend(
+                variables
+                    .into_iter()
+                    .map(|var| StoredMachineTerm::from(OldMachineTerm::Variable(var))),
+            );
             if format != MachineIntegerType::Int32 {
                 return candidates;
             }
@@ -3625,7 +3633,11 @@ impl PureFactContext {
                 for operand in operands {
                     collect_bitvector_variables(operand, &mut variables);
                 }
-                candidates.extend(variables.into_iter().map(|var| StoredMachineTerm::from(OldMachineTerm::Variable(var))));
+                candidates.extend(
+                    variables
+                        .into_iter()
+                        .map(|var| StoredMachineTerm::from(OldMachineTerm::Variable(var))),
+                );
             }
             // Compare a narrow condition at the signed int32 widening of its exact
             // operands (K8). Promotion may fold the whole comparison to a literal.
@@ -3683,7 +3695,11 @@ impl PureFactContext {
         let condition = target.native();
         let mut variables = BTreeSet::new();
         collect_condition_bitvector_variables(&condition, &mut variables);
-        candidates.extend(variables.into_iter().map(|var| StoredMachineTerm::from(OldMachineTerm::Variable(var))));
+        candidates.extend(
+            variables
+                .into_iter()
+                .map(|var| StoredMachineTerm::from(OldMachineTerm::Variable(var))),
+        );
         if matches!(
             condition.as_ref(),
             OldConditionTerm::AddressEqual(..) | OldConditionTerm::AddressOffsetEqual(..)

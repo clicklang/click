@@ -4899,7 +4899,10 @@ pub fn forall_instantiation_candidate_values(
             candidates.insert(range.constant(value).into());
         }
     }
-    candidates.into_iter().map(|value| value.old_form().clone()).collect()
+    candidates
+        .into_iter()
+        .map(|value| value.old_form().clone())
+        .collect()
 }
 
 /// Returns only target-guided universal-instantiation values.
