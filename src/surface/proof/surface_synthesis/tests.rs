@@ -8602,6 +8602,58 @@ fn narrow_comparison_literals_preserve_format_polarity_and_builtin_truth() {
 }
 
 #[test]
+fn retained_narrow_literal_comparisons_raise_without_filing_native_operands() {
+    use crate::kernel::{
+        KernelTerm, KernelTermImport, MachineIntegerType as T, StoredConditionTerm,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new();
+    for format in [T::Int8, T::UInt8, T::Int16, T::UInt16] {
+        let mut import = KernelTermImport::for_exact_field_inputs();
+        let operands = [format.format().mask(), 0]
+            .map(|bits| import.machine(format, &OldMachineTerm::literal_word(format, bits)));
+        let root = KernelTerm::boolean_comparison_raw(
+            format,
+            CompareRelation::LessEqual,
+            operands.clone(),
+        );
+        let cases = [false, true].map(|truth| {
+            let proposition = Proposition::condition_is(
+                StoredConditionTerm::from_root(root.clone()).unwrap(),
+                truth,
+            );
+            let raised =
+                synthesize_surface_proposition(&proposition, ParameterBinding::default(), &state)
+                    .expect("a typed narrow literal comparison");
+            assert!(!root.has_cached_machine_leaf());
+            assert!(
+                operands
+                    .iter()
+                    .all(|operand| !operand.has_cached_machine_leaf())
+            );
+            (proposition, raised)
+        });
+        for (proposition, raised) in cases {
+            let text = crate::surface::printing::source_click_proposition(&raised);
+            let file = parser::parse(&format!(
+                "theorem probe() {{ requires {text}; ensures true; }}"
+            ))
+            .unwrap();
+            let Requirement::Proposition(written) = &file.theorem_definitions()[0].requires()[0]
+            else {
+                panic!("a narrow comparison requirement");
+            };
+            assert_eq!(
+                relower_written_proposition(written, &state).unwrap(),
+                proposition,
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
 fn narrow_symbolic_comparisons_keep_their_existing_normal_forms() {
     use crate::kernel::MachineIntegerType as T;
     for format in [T::Int8, T::UInt8, T::Int16, T::UInt16] {
