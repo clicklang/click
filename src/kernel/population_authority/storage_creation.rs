@@ -153,10 +153,10 @@ struct OpaqueImport {
     entry_owned_members: u32,
     owned_members: u32,
     /// Symbolic cardinality is admitted only through a checked control wrapper.
-    entry_symbolic_members: Option<OldMachineTerm>,
+    entry_symbolic_members: Option<StoredMachineTerm>,
     /// Whole-batch custody is independent of the authority holder.
     symbolic_member_holder: Option<Holder>,
-    symbolic_delta: Option<(bool, OldMachineTerm)>,
+    symbolic_delta: Option<(bool, StoredMachineTerm)>,
     /// Occurrences consumed by checked named rewrites, independent of count observations.
     consumed_named: PersistentMap<crate::kernel::InstanceId, Arc<crate::kernel::ResourceInstance>>,
     /// Named births remain distinct from entry occurrences, even after death.
@@ -221,6 +221,11 @@ impl SymbolicPopulationCount {
 }
 
 impl OpaqueImport {
+    fn symbolic_delta_word(&self) -> Option<(bool, OldMachineTerm)> {
+        let (produce, word) = self.symbolic_delta.as_ref()?;
+        Some((*produce, word.old_form().clone()))
+    }
+
     fn has_composable_symbolic_birth(&self) -> bool {
         self.entry_symbolic_members.is_none()
             && self.entry_owned_members == 0
@@ -910,7 +915,11 @@ impl CreationEvents {
         if let Some(existing) = self.0.opaque_imports.get(description) {
             if existing.owned_members == owned_members
                 && existing.entry_count == entry_count
-                && existing.entry_symbolic_members == symbolic_members
+                && existing
+                    .entry_symbolic_members
+                    .as_ref()
+                    .map(StoredMachineTerm::old_form)
+                    == symbolic_members.as_ref()
                 && existing.control == control
                 && existing.wildcard_member == wildcard_member
             {
@@ -966,8 +975,8 @@ impl CreationEvents {
                 control,
                 entry_owned_members: owned_members,
                 owned_members,
-                entry_symbolic_members: symbolic_members.clone(),
                 symbolic_member_holder: symbolic_members.as_ref().map(|_| self.0.opaque_actor),
+                entry_symbolic_members: symbolic_members.map(StoredMachineTerm::from),
                 symbolic_delta: None,
                 consumed_named: PersistentMap::default(),
                 born_named: PersistentMap::default(),
@@ -1287,12 +1296,12 @@ impl CreationEvents {
             return Some((
                 true,
                 OldMachineTerm::add(
-                    import.symbolic_delta.as_ref()?.1.clone(),
+                    import.symbolic_delta.as_ref()?.1.old_form().clone(),
                     OldMachineTerm::constant(import.owned_members),
                 ),
             ));
         }
-        import.symbolic_delta.clone().or_else(|| {
+        import.symbolic_delta_word().or_else(|| {
             if import.entry_symbolic_members.is_some()
                 || (import.entry_count.is_none()
                     && import.owned_members == import.entry_owned_members)
@@ -1471,8 +1480,11 @@ impl CreationEvents {
                     .get(description)
                     .map_or(0, |change| change.entry_deaths),
             ),
-            entry_symbolic_members: import.entry_symbolic_members.clone(),
-            symbolic_delta: import.symbolic_delta.clone(),
+            entry_symbolic_members: import
+                .entry_symbolic_members
+                .as_ref()
+                .map(|word| word.old_form().clone()),
+            symbolic_delta: import.symbolic_delta_word(),
         })
     }
 
@@ -1548,7 +1560,7 @@ impl CreationEvents {
         });
         let symbolic_batch = !authority_fact && symbolic_quantity.is_some() && !numeric_custody;
         let quantity = if symbolic_batch {
-            if !same_quantity(symbolic_quantity.unwrap(), quantity, assumptions) {
+            if !same_quantity(symbolic_quantity.unwrap().old_form(), quantity, assumptions) {
                 return Err(CreationRefusal::InvalidQuantity);
             }
             // Numeric batches are bounded by i32::MAX. This disjoint cache tag
@@ -2376,9 +2388,12 @@ impl CreationEvents {
                 if assumptions.exact_signed_add_overflow(&current, quantity) != Some(false) {
                     return Err(CreationRefusal::InvalidQuantity);
                 }
-                Some((true, OldMachineTerm::add(prior.clone(), quantity.clone())))
+                Some((
+                    true,
+                    OldMachineTerm::add(prior.old_form().clone(), quantity.clone()).into(),
+                ))
             } else {
-                if !same_quantity(prior, quantity, assumptions) {
+                if !same_quantity(prior.old_form(), quantity, assumptions) {
                     return Err(CreationRefusal::InvalidQuantity);
                 }
                 // Retiring the entire owned birth cancels only its symbolic delta.
@@ -2386,7 +2401,7 @@ impl CreationEvents {
                 None
             }
         } else {
-            Some((produce, quantity.clone()))
+            Some((produce, quantity.clone().into()))
         };
         let Some([crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))]) =
             (description.arguments()).fixed_values::<1>()
@@ -2400,7 +2415,11 @@ impl CreationEvents {
             if import.owned_members != 0 || import.entry_symbolic_members.is_some() {
                 return Err(CreationRefusal::MissingMembers);
             }
-        } else if (import.entry_symbolic_members.as_ref() != Some(quantity)
+        } else if (import
+            .entry_symbolic_members
+            .as_ref()
+            .map(StoredMachineTerm::old_form)
+            != Some(quantity)
             && !import.has_composable_symbolic_birth())
             || import.symbolic_member_holder != Some(self.0.opaque_actor)
         {
@@ -2588,7 +2607,7 @@ impl CreationEvents {
                     symbolic_delta: (aggregate.delta != 0).then(|| {
                         (
                             aggregate.delta > 0,
-                            OldMachineTerm::constant(aggregate.delta.unsigned_abs()),
+                            StoredMachineTerm::from(aggregate.delta.unsigned_abs()),
                         )
                     }),
                     consumed_named,
