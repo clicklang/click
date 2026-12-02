@@ -64,6 +64,10 @@ enum Grant {
         resource: &'static TypeResource,
         arguments: Vec<Vec<Token>>,
     },
+    /// A value of a type parameter moved in or out, `x: T`: what it owns,
+    /// `T(x)`, consumed from the caller or produced for it. The type
+    /// resource writer reads it as nothing where `T` is `Copy`.
+    Owned { parameter: String },
 }
 
 /// A type resource the library declares, `type Box<T> { owns
@@ -306,8 +310,8 @@ fn rewrite_function(
     types: Types<'_>,
     output: &mut Vec<Spanned>,
 ) -> Result<Option<usize>, ClickError> {
-    // The name, a plain path: a generic function and a written instance
-    // name type arguments with `<`.
+    // The name, a plain path, then a generic function's type parameters or
+    // a written instance's type arguments, `<T>`.
     let mut after_name = index + 1;
     if !matches!(source.get(after_name), Some((Token::Ident(_), _))) {
         return Ok(None);
@@ -318,6 +322,12 @@ fn rewrite_function(
             return Ok(None);
         }
         after_name += 2;
+    }
+    if source.get(after_name).map(|(token, _)| token) == Some(&Token::LessThan) {
+        let Some(close) = matching(source, after_name) else {
+            return Ok(None);
+        };
+        after_name = close + 1;
     }
     if source.get(after_name).map(|(token, _)| token) != Some(&Token::LParen) {
         return Ok(None);
@@ -334,16 +344,16 @@ fn rewrite_function(
     let body_close = matching(source, body_open)
         .ok_or_else(|| error_at(&source[body_open].1, "unterminated `fn` contract"))?;
     let mut parameters = reference_parameters(&source[after_name + 1..list_close], types);
-    // A box result, `-> Box<R>`, is produced for the caller.
+    // A box result, `-> Box<R>`, or a type parameter's, `-> T`, is produced
+    // for the caller.
+    let result_type = source[(list_close + 2).min(body_open)..body_open]
+        .iter()
+        .take_while(|(token, _)| !matches!(token, Token::Ident(word) if word == "diverges"))
+        .cloned()
+        .collect::<Vec<_>>();
     if source.get(list_close + 1).map(|(token, _)| token) == Some(&Token::Arrow)
-        && let Some(grant) = typed_value(
-            &source[list_close + 2..body_open]
-                .iter()
-                .take_while(|(token, _)| !matches!(token, Token::Ident(word) if word == "diverges"))
-                .cloned()
-                .collect::<Vec<_>>(),
-            types,
-        )
+        && let Some(grant) =
+            typed_value(&result_type, types).or_else(|| owned_value(&result_type, types))
     {
         parameters.push(ReferenceParameter {
             name: "result".into(),
@@ -446,7 +456,7 @@ fn reference_parameter(tokens: &[Spanned], types: Types<'_>) -> Option<Reference
     if name == "self" {
         return None;
     }
-    if let Some(grant) = typed_value(rest, types) {
+    if let Some(grant) = typed_value(rest, types).or_else(|| owned_value(rest, types)) {
         return Some(ReferenceParameter {
             name: name.clone(),
             grant,
@@ -582,6 +592,25 @@ fn typed_value(tokens: &[Spanned], types: Types<'_>) -> Option<Grant> {
     })
 }
 
+/// A value of a type parameter, `T`: one name that is no crate type or
+/// scalar, written as Rust writes type parameters.
+fn owned_value(tokens: &[Spanned], types: Types<'_>) -> Option<Grant> {
+    let [(Token::Ident(name), _)] = tokens else {
+        return None;
+    };
+    (name
+        .chars()
+        .next()
+        .is_some_and(|first| first.is_ascii_uppercase())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && rust_syntax::rust_scalar_type(name).is_none()
+        && !types.structs.contains_key(name)
+        && !types.enums.contains_key(name))
+    .then(|| Grant::Owned {
+        parameter: name.clone(),
+    })
+}
+
 /// A struct whose every field is one scalar value or an embedded struct of
 /// them: `*x` names all of it.
 fn scalar_record(layout: &RecordLayout, structs: &BTreeMap<String, RecordLayout>) -> bool {
@@ -680,6 +709,14 @@ fn clause_for(parameter: &ReferenceParameter) -> Vec<Spanned> {
                 }
             }
             return at(&parameter.position, tokens);
+        }
+        Grant::Owned { parameter: owner } => {
+            tokens.push(ident(if parameter.name == "result" {
+                "produces"
+            } else {
+                "consumes"
+            }));
+            tokens.extend([ident(owner), Token::LParen, name(), Token::RParen]);
         }
         Grant::Reference { mutable, referent } => {
             tokens.push(ident(if *mutable { "owns" } else { "views" }));
@@ -835,8 +872,9 @@ mod tests {
         assert_eq!(
             derived("fn f(b: Box<m::Cell>) -> Box<m::Cell> { }").unwrap(),
             "fn f ( b : Box < m :: Cell > ) -> Box < m :: Cell > { consumes allocation ( b , \
-             sizeof ( m :: Cell ) ) ; consumes * b ; produces allocation ( result , sizeof ( m \
-             :: Cell ) ) ; produces * result ; }"
+             sizeof ( m :: Cell ) ) ; consumes * b ; consumes m :: Cell ( * b ) ; produces \
+             allocation ( result , sizeof ( m :: Cell ) ) ; produces * result ; produces m :: \
+             Cell ( * result ) ; }"
         );
         let written = "fn f ( b : Box < m :: Cell > ) { consumes * b ; }";
         assert_eq!(derived(written).unwrap(), written);

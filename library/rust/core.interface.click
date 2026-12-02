@@ -119,14 +119,17 @@ fn Result::unwrap_or<T, E>(r: Result<T, E>, d: T) -> T {
     ensures result == click::rust::result::unwrap_or(r, d);
 }
 
-// What holding a `Box<T>` holds: its allocation, `sizeof(T)` bytes, and the
-// `T` in it. `self` is the box, its address. A box moved into a function is
-// consumed from the caller, and one moved out is produced for it. A box of a
+// What holding a `Box<T>` holds: its allocation, `sizeof(T)` bytes, the `T`
+// in it, and what that `T` owns, `T(*self)`: nothing for a scalar or a `Copy`
+// type, the inner box's resource for a box of a box. `self` is the box, its
+// address. A box moved into a function is consumed from the caller, and one
+// moved out is produced for it. A box of a
 // zero-sized `T` owns a zero-byte allocation, and its `*self` is the empty
 // range.
 type Box<T> {
     owns allocation(self, sizeof(T));
     owns *self;
+    owns T(*self);
 }
 
 // A `Box<T>` owns its allocation, `sizeof(T)` bytes, and the value in it,
@@ -137,7 +140,9 @@ type Box<T> {
 // owns nothing and whose address may be another zero-sized box's.
 fn Box::new<T>(x: T) -> Box<T> {
     allocates(result, sizeof(T));
+    consumes T(x);
     produces *result;
+    produces T(*result);
     ensures result != 0;
     ensures aligned(result, alignof(T));
     ensures *result == x;

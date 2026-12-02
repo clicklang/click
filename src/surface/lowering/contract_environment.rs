@@ -247,7 +247,11 @@ fn fixed_value_type_matches(ty: ProgramType, pointer: bool, interface_type: Inte
         && (crate::kernel::MachineIntegerType::from_program_type(ty).is_some()
             || matches!(
                 ty,
-                ProgramType::Bool | ProgramType::Float32 | ProgramType::Float64
+                ProgramType::Bool
+                    | ProgramType::Float32
+                    | ProgramType::Float64
+                    // A value of an abstract type, `v: T`.
+                    | ProgramType::Parameter(_)
             ))
 }
 
