@@ -43,24 +43,24 @@ impl IntegerFoldIndexResult {
                 } else {
                     MachineIntegerType::UInt64
                 };
-                let item = OldMachineTerm::Variable(item);
+                let item = KernelTerm::variable(KernelType::Program(format.program_type()), item);
                 let lower = if kind == KernelFoldIndex::Int32 {
                     condition_for_operand_views(
                         format,
                         R::GreaterEqual,
-                        [V::Old(&item), V::Shared(start)],
+                        [V::Shared(&item), V::Shared(start)],
                     )
                 } else {
                     condition_for_operand_views(
                         format,
                         R::LessEqual,
-                        [V::Shared(start), V::Old(&item)],
+                        [V::Shared(start), V::Shared(&item)],
                     )
                 };
                 let upper = condition_for_operand_views(
                     format,
                     R::LessThan,
-                    [V::Old(&item), V::Shared(end)],
+                    [V::Shared(&item), V::Shared(end)],
                 );
                 (
                     if kind == KernelFoldIndex::Int32 {
@@ -118,6 +118,56 @@ impl From<IntegerRangeFoldIndex> for IntegerFoldIndexResult {
 mod tests {
     use super::*;
     use crate::kernel::VerificationSession;
+
+    #[test]
+    fn machine_fold_item_domain_keeps_the_declared_index_carrier() {
+        use crate::kernel::CompareRelation as R;
+        let _session = VerificationSession::enter();
+        let [start, end, item] = [Variable(1011103), Variable(1011104), Variable(1011105)];
+        for (kind, format, expected_sort, lower_relation, lower_variables) in [
+            (
+                KernelFoldIndex::Int32,
+                MachineIntegerType::Int32,
+                Sort::ProgramInt32,
+                R::GreaterEqual,
+                [item, start],
+            ),
+            (
+                KernelFoldIndex::UInt64,
+                MachineIntegerType::UInt64,
+                Sort::ProgramInteger(MachineIntegerType::UInt64),
+                R::LessEqual,
+                [start, item],
+            ),
+        ] {
+            let index = IntegerFoldIndexResult {
+                kind,
+                bounds: [start, end].map(|variable| KernelTerm::variable(kind.ty(), variable)),
+            };
+            let (sort, domain) = index.item_domain(item);
+            assert_eq!(sort, expected_sort);
+            let Proposition::And(lower, upper) = domain else {
+                panic!("two item bounds");
+            };
+            for (bound, relation, variables) in [
+                (lower, lower_relation, lower_variables),
+                (upper, R::LessThan, [item, end]),
+            ] {
+                let Proposition::ConditionIs(condition, true) = *bound else {
+                    panic!("asserted machine bound");
+                };
+                let (actual_format, actual_relation, operands) = condition
+                    .producer_view()
+                    .comparison()
+                    .expect("machine comparison");
+                assert_eq!((actual_format, actual_relation), (format, relation));
+                assert_eq!(
+                    operands.map(|word| word.variable().copied()),
+                    variables.map(Some)
+                );
+            }
+        }
+    }
 
     #[test]
     fn retained_integer_binding_keeps_children_retained_and_restores_on_error() {
