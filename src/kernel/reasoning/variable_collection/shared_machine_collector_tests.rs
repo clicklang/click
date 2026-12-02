@@ -155,6 +155,54 @@ fn conditional_conversion_capture_and_scope_use_written_operands() {
 }
 
 #[test]
+fn a_conditional_index_and_comparison_capture_the_guard_and_both_scoped_arms() {
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let guard = Variable(990041);
+    let limit = Variable(990042);
+    let otherwise = Variable(990043);
+    let accumulator = Variable(990044);
+    let item = Variable(990045);
+    let word = OldMachineTerm::If {
+        condition: StoredConditionTerm::variable(guard),
+        then_term: Box::new(OldMachineTerm::RangeFold {
+            start: OldMachineTerm::constant(0).into(),
+            end: OldMachineTerm::Variable(limit).into(),
+            initial: OldMachineTerm::constant(0).into(),
+            accumulator,
+            item,
+            body: OldMachineTerm::Variable(item).into(),
+        }),
+        else_term: OldMachineTerm::Variable(otherwise).into(),
+    };
+    let machine = shared(&word, format);
+    let comparison = KernelTerm::boolean_comparison_raw(
+        format,
+        CompareRelation::Equal,
+        [
+            machine.shared_operand().unwrap().clone(),
+            KernelTermImport::default().machine(format, &OldMachineTerm::constant(0)),
+        ],
+    );
+    let offset = AddressOffset::int32_scaled(machine, 4);
+    let mut expected = BTreeSet::new();
+    collect_bitvector_capture_variables_seen(&word, &mut expected, &mut SeenTerms::default());
+    assert_eq!(expected, BTreeSet::from([guard, limit, otherwise]));
+    let exports = KernelTermExport::machine_export_count();
+    let mut actual = BTreeSet::new();
+    collect_pointer_offset_capture_variables(&offset, &mut actual, &mut SeenTerms::default());
+    assert_eq!(actual, expected);
+    actual.clear();
+    collect_condition_capture_variables(
+        BooleanOperandView::Shared(&comparison),
+        &mut actual,
+        &mut SeenTerms::default(),
+    );
+    assert_eq!(actual, expected);
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
 fn shared_fold_endpoint_collectors_keep_outer_variables_and_inner_binders() {
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::Int32;
