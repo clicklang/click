@@ -3112,9 +3112,10 @@ the shared returned state can rejoin inside the scope as well. See
 A direct `finish()` arm of `if`, `cases`, or
 `match` can prove the enclosing function's goals when the remaining execution
 of each path is proved within the scope. The resource is restored on every
-exit. In a named resource scope, a direct proof `if` or binary `cases` can
-leave one continuing arm that restores the resource before carrying on
-outside the block. See `mdtests/finishing_inside_with_checks_resource_restoration.md`
+exit. In a named resource scope, a direct proof `if`, binary `cases`, or C
+`branch` can leave one continuing arm that restores the resource before
+carrying on outside the block. Tactics before the split run with the
+resource open. See `mdtests/finishing_inside_with_checks_resource_restoration.md`
 and `mdtests/a_finishing_cases_arm_leaves_a_resource_scope.md`.
 
 **Failure, checking, and tools:**
