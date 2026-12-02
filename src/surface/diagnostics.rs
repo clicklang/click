@@ -6166,18 +6166,18 @@ pub(super) fn describe_execution_value(
         if let Some(spelling) = exact_float_operand_spelling(float) {
             return spelling;
         }
-        if let crate::kernel::FloatOperandView::Shared(root) = float
-            && let crate::kernel::KernelTermNode::FloatRead(read) = root.node()
-        {
-            let (point, address) = read.parts();
-            if let Some(name) = describe_matching_parameter(parameter_binding, |operand| {
-                operand.reads_written_cell(point, address, float.format().load_kind())
-            }) {
-                return name;
-            }
-            if let Ok(cell) = address.written() {
-                return describe_load_at(cell, parameter_binding);
-            }
+        if let Some(read) = describe_retained_float_read(float, parameter_binding) {
+            return read;
+        }
+        if float.negate().is_some() || float.binary().is_some() {
+            let suffix = match float.format() {
+                crate::kernel::KernelFloatType::Float32 => "f32",
+                crate::kernel::KernelFloatType::Float64 => "f64",
+            };
+            return typed_literal_spelling(
+                describe_float_diagnostic_operand(float, parameter_binding),
+                suffix,
+            );
         }
     }
     let Some((format, word)) = value.written_machine() else {
@@ -9287,6 +9287,7 @@ pub(super) fn describe_binary_condition(
 fn describe_float_condition(
     condition: FloatCondition<crate::kernel::FloatOperandView<'_>>,
 ) -> String {
+    let binding = ParameterBinding::default();
     match condition {
         FloatCondition::Comparison {
             operator,
@@ -9303,8 +9304,8 @@ fn describe_float_condition(
             };
             format!(
                 "{} {operator} {}",
-                describe_float_diagnostic_operand(left),
-                describe_float_diagnostic_operand(right)
+                describe_float_diagnostic_operand(left, binding),
+                describe_float_diagnostic_operand(right, binding)
             )
         }
         FloatCondition::Classification {
@@ -9312,15 +9313,35 @@ fn describe_float_condition(
             value,
         } => format!(
             "is{classification:?}({})",
-            describe_float_diagnostic_operand(value)
+            describe_float_diagnostic_operand(value, binding)
         ),
     }
 }
 
-fn describe_float_diagnostic_operand(operand: crate::kernel::FloatOperandView<'_>) -> String {
-    use crate::kernel::{BitvectorBinaryOp, FloatOperandView, KernelFloatType, KernelTermNode};
+fn describe_retained_float_read(
+    operand: crate::kernel::FloatOperandView<'_>,
+    binding: ParameterBinding<'_>,
+) -> Option<String> {
+    let crate::kernel::FloatOperandView::Shared(root) = operand else {
+        return None;
+    };
+    let crate::kernel::KernelTermNode::FloatRead(read) = root.node() else {
+        return None;
+    };
+    let (point, address) = read.parts();
+    describe_matching_parameter(binding, |candidate| {
+        candidate.reads_written_cell(point, address, operand.format().load_kind())
+    })
+    .or_else(|| Some(describe_load_at(address.written().ok()?, binding)))
+}
+
+fn describe_float_diagnostic_operand(
+    operand: crate::kernel::FloatOperandView<'_>,
+    binding: ParameterBinding<'_>,
+) -> String {
+    use crate::kernel::{BitvectorBinaryOp, FloatOperandView, KernelFloatType};
     if let Some(child) = operand.negate() {
-        return format!("-{}", describe_float_diagnostic_operand(child));
+        return format!("-{}", describe_float_diagnostic_operand(child, binding));
     }
     if let Some((operator, [left, right])) = operand.binary() {
         let operator = match operand.format() {
@@ -9329,26 +9350,24 @@ fn describe_float_diagnostic_operand(operand: crate::kernel::FloatOperandView<'_
         };
         return format!(
             "({} {} {})",
-            describe_float_diagnostic_operand(left),
+            describe_float_diagnostic_operand(left, binding),
             operator.program_symbol(),
-            describe_float_diagnostic_operand(right)
+            describe_float_diagnostic_operand(right, binding)
         );
     }
-    let binding = ParameterBinding::default();
+    if let Some(read) = describe_retained_float_read(operand, binding) {
+        return read;
+    }
     if let FloatOperandView::Shared(root) = operand {
-        if let KernelTermNode::FloatRead(read) = root.node()
-            && let Ok(address) = read.parts().1.written()
-        {
-            return describe_load_at(address, binding);
-        }
         if let Some((carrier, bits)) = operand.literal() {
             return describe_written_machine_literal(carrier, bits);
         }
         if let Some(variable) = operand.variable() {
-            return describe_machine_variable(variable, binding);
+            return describe_parameter_machine_operand(MachineOperandView::Shared(root), binding)
+                .unwrap_or_else(|| describe_machine_variable(variable, binding));
         }
     }
-    describe_bitvector(operand.written_operand().expect("float operand"))
+    describe_bitvector_with_context(operand.written_operand().expect("float operand"), binding)
 }
 
 #[cfg(test)]
@@ -9401,6 +9420,18 @@ mod float_diagnostic_tests {
             let classify_sum =
                 KernelTerm::float_classify(format, FloatClassification::Finite, sum.clone())
                     .unwrap();
+            let sum_spelling = format!(
+                "(-{} + {})",
+                describe_bitvector(&supplied_read),
+                describe_bitvector(&bits)
+            );
+            assert_eq!(
+                describe_execution_value(
+                    &crate::kernel::ExecutionValue::Shared(sum.clone()),
+                    names,
+                ),
+                sum_spelling
+            );
             for (root, expected) in [
                 (
                     compare,
@@ -9410,14 +9441,7 @@ mod float_diagnostic_tests {
                     classify,
                     format!("isFinite({})", describe_bitvector(&declared)),
                 ),
-                (
-                    classify_sum,
-                    format!(
-                        "isFinite((-{} + {}))",
-                        describe_bitvector(&supplied_read),
-                        describe_bitvector(&bits)
-                    ),
-                ),
+                (classify_sum, format!("isFinite({sum_spelling})")),
             ] {
                 let stored = StoredConditionTerm::from_root(root).unwrap();
                 assert_eq!(
@@ -9429,6 +9453,18 @@ mod float_diagnostic_tests {
                 assert!(!root.has_cached_native_argument());
             }
         }
+        let format = KernelFloatType::Float32;
+        let literal = KernelTermImport::default().float(format, &OldMachineTerm::constant(1));
+        let negate = KernelTerm::float_negate(format, literal.clone()).unwrap();
+        assert_eq!(
+            describe_execution_value(
+                &crate::kernel::ExecutionValue::Shared(negate.clone()),
+                names,
+            ),
+            "-1f32"
+        );
+        assert!(!literal.has_cached_native_argument());
+        assert!(!negate.has_cached_native_argument());
     }
 }
 
