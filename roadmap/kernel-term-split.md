@@ -1084,13 +1084,22 @@ Step 22 consumes the selected operand and premise together.
 [graph query handoff](https://github.com/clicklang/click/pull/4949#issuecomment-7329361113)
 
 A pending thread creation keeps its selected status word through memory deltas
-and substitution. Its zero and nonzero outcomes select the existing success
-and failure states. [Substitution interface](https://github.com/clicklang/click/pull/4981#issuecomment-7331176601)
+and substitution. Zero and nonzero statuses select the existing success and
+failure states. The substitution visitor maps the stored word directly.
+[Status mapper and caller](https://github.com/clicklang/click/pull/4981#issuecomment-7334340362)
 
-The [retained status and citation indexes](https://github.com/clicklang/click/pull/4966)
-are on master. A word-only call with an unsized argument also stores the
-written literal bits, thread leaf or counted application in its selected slot.
-Looking up the call identity leaves those slots’ compatibility outputs cold.
+A word-only call with an unsized argument stores the written literal bits,
+thread leaf or counted application in its selected slot. Looking up the call
+leaves the slots’ compatibility outputs cold. A count stored in a memory cell
+or a machine observation retains the slice application that produced it.
+[PR 4999](https://github.com/clicklang/click/pull/4999),
+[PR 5013](https://github.com/clicklang/click/pull/5013)
+
+Guided int32 instantiation keeps the chosen candidate’s written read point.
+Signed 32-bit and unsigned 64-bit proof bounds use typed scalar keys. Their
+pointer-translation reader looks up just the selected operand.
+[PR 5007](https://github.com/clicklang/click/pull/5007),
+[PR 5013](https://github.com/clicklang/click/pull/5013)
 
 Step 21 remains open for stored compound values, observation inputs and the
 remaining machine-keyed maps.
