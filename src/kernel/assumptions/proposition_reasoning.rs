@@ -3313,7 +3313,14 @@ impl PureFactContext {
         if target.constant().is_some() {
             return BTreeSet::new();
         }
-        if target.is_bool_value_form() || target.is_integer_comparison() {
+        // Value predicates (an algebraic equality such as `*p == Node { .. }`,
+        // a float predicate) have no old condition form; their variables are
+        // read from the view, as a Boolean value's are.
+        if target.is_bool_value_form()
+            || target.is_integer_comparison()
+            || target.algebraic_equality().is_some()
+            || target.float_predicate().is_some()
+        {
             let mut variables = BTreeSet::new();
             crate::kernel::reasoning::collect_boolean_bitvector_variables(target, &mut variables);
             return variables
@@ -5268,6 +5275,57 @@ mod guided_condition_instantiation_tests {
             assert!(target.root().unwrap().cached_condition_output().is_none());
         }
         assert!(pattern.root().unwrap().cached_condition_output().is_none());
+    }
+
+    // An equality of two model values (`node == Node(x)`, as a generic
+    // stack's `push` states it) has no old condition form. Its candidates
+    // are its scalar variables, read from the term itself.
+    #[test]
+    fn guided_condition_instantiation_reads_a_value_equality() {
+        use std::sync::Arc;
+        let _session = crate::kernel::VerificationSession::enter();
+        let name = "GuidedNode";
+        let variants: Arc<[AlgebraicVariantType]> = vec![AlgebraicVariantType {
+            name: "Node".into(),
+            fields: vec![AlgebraicValueType::Program(ProgramType::Int32)],
+        }]
+        .into();
+        let ty = AlgebraicType {
+            rigid: false,
+            name: name.into(),
+            arguments: vec![],
+            variants: variants.clone(),
+            schemas: Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([(
+                AlgebraicValueType::Algebraic {
+                    name: name.into(),
+                    arguments: vec![],
+                },
+                variants,
+            )]))),
+        };
+        let node = AlgebraicTerm {
+            algebraic_type: ty.clone(),
+            node: AlgebraicTermNode::Variable(Variable(998_102)),
+        };
+        let built = AlgebraicTerm {
+            algebraic_type: ty,
+            node: AlgebraicTermNode::Constructor {
+                variant: "Node".into(),
+                fields: vec![AlgebraicValue::Program(ProgramValue::Int32(variable(
+                    998_103,
+                )))],
+            },
+        };
+        let target = StoredConditionTerm::algebraic_equal(&node, &built);
+        assert!(target.producer_view().algebraic_equality().is_some());
+        assert_eq!(
+            PureFactContext::guided_forall_condition_candidates(
+                Variable(998_100),
+                &body(),
+                target.producer_view()
+            ),
+            BTreeSet::from([variable(998_103).into()])
+        );
     }
 
     mod scaling_tests {
