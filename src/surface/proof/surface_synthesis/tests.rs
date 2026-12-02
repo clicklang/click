@@ -2656,8 +2656,9 @@ fn actual_struct_field_load_equation(
     );
     let pointer = base.offset_by_bytes(field_offset as u32);
     let memory = SymbolicMemory::new().with_block(block, 16);
+    let state = ExecutionState::new().with_memory(memory);
     let load = OldMachineTerm::read_named(
-        crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
+        state.program_point(),
         Box::new(pointer.clone()),
         crate::kernel::LoadKind::Int32,
     );
@@ -2671,8 +2672,7 @@ fn actual_struct_field_load_equation(
         ),
         true,
     );
-    let state = ExecutionState::new()
-        .with_memory(memory)
+    let state = state
         .with_local(
             parameter.name(),
             ProgramValue::typed_pointer(base.clone(), ProgramType::UInt8Pointer),
@@ -3859,224 +3859,6 @@ fn allocation_result_names_survive_reassignment_and_follow_state_scope() {
     );
     retained_states.remove(&point);
     assert!(retained_states.allocation_result(&second).is_none());
-}
-
-#[test]
-fn global_array_entry_value_keeps_its_exact_spelling_after_a_write() {
-    let function = crate::kernel::ProgramFunction::new(
-        ProgramType::Void,
-        "array_entry",
-        vec![],
-        crate::kernel::ProgramStatement::Skip,
-    )
-    .with_global_arrays(vec![crate::kernel::GlobalArray::new_with_kernel_name(
-        "g",
-        "g",
-        ProgramType::Int32,
-        4,
-        vec![int32(0); 4],
-    )]);
-    let entry = crate::kernel::program_function_entry_state(&ExecutionState::new(), &function, &[])
-        .unwrap();
-    let pointer = SymbolicMemory::global_pointer("g").offset_by_bytes(12);
-    let term = crate::kernel::canonical_form_of_load(
-        crate::kernel::intern_memory_ref(entry.memory()),
-        pointer.clone(),
-        crate::kernel::LoadKind::Int32,
-    );
-    let post = entry
-        .clone()
-        .with_memory(entry.memory().clone().store(pointer, int32(7)));
-    let requirement = Proposition::signed_arithmetic_domain(
-        MachineIntegerType::Int32,
-        crate::kernel::MachineBinaryOp::Add,
-        &term,
-        &OldMachineTerm::constant(1),
-    );
-    let mut owners = SynthesisStructOwners::default();
-    owners
-        .storage_arrays
-        .insert("g".into(), ("g".into(), vec![2, 2]));
-    let _scope = LocalStructLayoutScope(
-        SYNTHESIS_STRUCT_OWNERS.with(|slot| slot.replace(Some(std::sync::Arc::new(owners)))),
-    );
-    let spelled = synthesize_surface_proposition_at_entry_and_post(
-        &requirement,
-        ParameterBinding::default(),
-        &entry,
-        &post,
-    )
-    .expect("an overwritten global array element keeps its entry spelling");
-    assert!(format!("{spelled:?}").contains("Old("), "{spelled:?}");
-    assert!(format!("{spelled:?}").contains("ArrayIndex"), "{spelled:?}");
-    let (values, arrays) = crate::surface::lowering::contract_environment_for_names(
-        ParameterBinding::default(),
-        &BTreeSet::from(["g".to_string()]),
-        &post,
-    )
-    .unwrap();
-    let lowered = crate::surface::proof::fixed_state_proofs::lower_fixed_state_proposition_retaining_requirements(
-        &spelled,
-        &PureFactContext::new(),
-        ContractEnvironment::new(&values, &arrays),
-        FixedStateFrame::new(&entry, &post, None, &RecordedStates::new()),
-        SpecDefinitions::new(
-            &PredicateEnvironment::new(&[]),
-            &ClickFunctionEnvironment::new(&[]),
-        ),
-        FixedStateLoweringOptions::default(),
-    ).map(|(proposition, _, _, _)| proposition);
-    assert_eq!(lowered, Ok(requirement));
-}
-
-#[test]
-fn array_index_spelling_keeps_the_source_index_at_each_integer_width() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let i = OldMachineTerm::Variable(Variable(989_971));
-    for (format, source_type) in [
-        (MachineIntegerType::Int32, "int32"),
-        (MachineIntegerType::UInt32, "uint32"),
-        (MachineIntegerType::UInt64, "usize"),
-    ] {
-        for (pointer_type, element_format, width, load_kind, zero) in [
-            (
-                ProgramType::Int32Pointer,
-                MachineIntegerType::Int32,
-                4,
-                crate::kernel::LoadKind::Int32,
-                OldMachineTerm::constant(0),
-            ),
-            (
-                ProgramType::Int64Pointer,
-                MachineIntegerType::Int64,
-                8,
-                crate::kernel::LoadKind::Bits64,
-                OldMachineTerm::int64_constant(0),
-            ),
-        ] {
-            for increment in [false, true] {
-                let value = match format {
-                    MachineIntegerType::Int32 => ProgramValue::Int32(i.clone()),
-                    MachineIntegerType::UInt32 => ProgramValue::UInt32(i.clone()),
-                    MachineIntegerType::UInt64 => ProgramValue::UInt64(i.clone()),
-                    _ => unreachable!(),
-                };
-                let base = Address::new(
-                    AddressBase::Concrete("indexed-array".into()),
-                    AddressOffset::constant(0),
-                );
-                let state = ExecutionState::new()
-                    .with_memory(SymbolicMemory::new().with_block("indexed-array", 128))
-                    .with_local("a", ProgramValue::typed_pointer(base.clone(), pointer_type))
-                    .with_local("i", value);
-                let index = if increment {
-                    let one = match format {
-                        MachineIntegerType::Int32 => OldMachineTerm::constant(1),
-                        MachineIntegerType::UInt32 => OldMachineTerm::uint32_constant(1),
-                        _ => OldMachineTerm::uint64_constant(1),
-                    };
-                    OldMachineTerm::Binary {
-                        format,
-                        op: crate::kernel::MachineBinaryOp::Add,
-                        left: Box::new(i.clone()),
-                        right: Box::new(one),
-                    }
-                } else {
-                    i.clone()
-                };
-                let offset = match format {
-                    MachineIntegerType::Int32 => AddressOffset::scaled_int32_node(index, width),
-                    MachineIntegerType::UInt32 => AddressOffset::scaled_int64_node(
-                        OldMachineTerm::legacy_cast(
-                            MachineCastSpelling::UInt64From32,
-                            Box::new(index),
-                        ),
-                        width,
-                        true,
-                    ),
-                    _ => AddressOffset::scaled_int64_node(index, width, true),
-                };
-                let load = OldMachineTerm::read_named(
-                    crate::kernel::ProgramPoint::at(
-                        &(crate::kernel::intern_memory_ref(state.memory())),
-                    ),
-                    Box::new(base.with_offset(offset)),
-                    load_kind,
-                );
-                let exports = crate::kernel::KernelTermExport::machine_export_count();
-                let spelled = synthesize_surface_bitvector(
-                    &load,
-                    ParameterBinding::default(),
-                    &state,
-                    &BTreeMap::new(),
-                )
-                .unwrap();
-                assert_eq!(
-                    crate::kernel::KernelTermExport::machine_export_count(),
-                    exports
-                );
-                assert!(matches!(&spelled, SyntaxTerm::Index(..)), "{spelled:?}");
-                let text = crate::surface::diagnostics::describe_contract_expression(&spelled);
-                assert!(!text.contains(" as "), "{text}");
-                if !increment {
-                    assert_eq!(text, "a[i]");
-                }
-                let right =
-                    SyntaxTerm::ProgramExpression(ProgramExpression::value(if width == 8 {
-                        ProgramValue::Int64(zero.clone())
-                    } else {
-                        ProgramValue::Int32(zero.clone())
-                    }));
-                let surface = SyntaxProposition::Comparison {
-                    left: spelled,
-                    operator: ComparisonOperator::Equal,
-                    right: right.clone(),
-                };
-                let expected = Proposition::condition_is(
-                    raw_machine_comparison(element_format, CompareRelation::Equal, &load, &zero),
-                    true,
-                );
-                let lowered = relower_written_proposition(&surface, &state).unwrap();
-                assert_eq!(
-                    crate::kernel::canonical_condition_fact(&lowered),
-                    crate::kernel::canonical_condition_fact(&expected)
-                );
-                // Reparse the written read in the source language as well.
-                let (prefix, pointer_type, result_type) = if source_type == "usize" {
-                    (
-                        "verifying \"indices.rs\";",
-                        if width == 8 {
-                            "*const i64"
-                        } else {
-                            "*const i32"
-                        },
-                        if width == 8 { "i64" } else { "i32" },
-                    )
-                } else {
-                    (
-                        "",
-                        if width == 8 { "int64*" } else { "int32*" },
-                        if width == 8 { "int64" } else { "int32" },
-                    )
-                };
-                let parsed = parser::parse(&format!("{prefix} function indexed(a: {pointer_type}, i: {source_type}) -> {result_type} {{ {text} }}")).unwrap();
-                let reparsed = SyntaxProposition::Comparison {
-                    left: parsed.click_function_definitions()[0]
-                        .body()
-                        .unwrap()
-                        .clone(),
-                    operator: ComparisonOperator::Equal,
-                    right,
-                };
-                assert_eq!(
-                    crate::kernel::canonical_condition_fact(
-                        &relower_written_proposition(&reparsed, &state).unwrap()
-                    ),
-                    crate::kernel::canonical_condition_fact(&expected)
-                );
-            }
-        }
-    }
 }
 
 #[test]

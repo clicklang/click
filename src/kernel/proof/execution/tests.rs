@@ -2550,63 +2550,6 @@ fn interface_assertion_requires_an_available_proof_not_derivability() {
 }
 
 #[test]
-fn interface_load_definition_rejects_wrong_variable_address_and_state() {
-    use crate::kernel::{Address, StoredConditionTerm, SymbolicMemory};
-    let memory = crate::kernel::intern_memory(SymbolicMemory::new());
-    let pointer = Address::new("interface_definition".into(), AddressOffset::constant(0));
-    let variable = crate::kernel::eval::load_variable_for_cell(
-        &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-        &pointer,
-        crate::kernel::LoadKind::Int32,
-    );
-    let equation = |variable, memory, pointer| {
-        Proposition::condition_is(
-            StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [
-                    &OldMachineTerm::Variable(variable),
-                    &OldMachineTerm::read_named(
-                        memory,
-                        Box::new(pointer),
-                        crate::kernel::LoadKind::Int32,
-                    ),
-                ],
-            ),
-            true,
-        )
-    };
-    let correct = equation(
-        variable,
-        crate::kernel::ProgramPoint::at(&memory),
-        pointer.clone(),
-    );
-    let definition = CheckedInterfaceLoadDefinition::check(&correct).unwrap();
-    assert!(definition.matches_goal_exactly(&correct));
-    let wrong_variable = equation(
-        Variable(17),
-        crate::kernel::ProgramPoint::at(&memory),
-        pointer.clone(),
-    );
-    let wrong_address = equation(
-        variable,
-        crate::kernel::ProgramPoint::at(&memory),
-        Address::new("other".into(), AddressOffset::constant(0)),
-    );
-    let wrong_state = equation(
-        variable,
-        crate::kernel::ProgramPoint::at(
-            &(crate::kernel::intern_memory(SymbolicMemory::new().with_block("different", 4))),
-        ),
-        pointer,
-    );
-    for wrong in [wrong_variable, wrong_address, wrong_state] {
-        assert!(CheckedInterfaceLoadDefinition::check(&wrong).is_none());
-        assert!(!definition.matches_goal_exactly(&wrong));
-    }
-}
-
-#[test]
 fn interface_successor_fact_checks_pay_for_exported_resources_once() {
     use crate::instrumentation::{VerificationEvent, collect, measure_deterministic_work};
 

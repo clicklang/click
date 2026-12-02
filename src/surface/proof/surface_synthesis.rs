@@ -6006,6 +6006,19 @@ fn synthesize_spelled_point_read(
             state,
             bound_variables,
         )
+        .or_else(|| {
+            // A cell the proof spelled through a qualified name keeps it.
+            SYNTHESIS_QUALIFIED_SOURCES
+                .with(|slot| {
+                    slot.borrow()
+                        .as_ref()?
+                        .storage
+                        .qualified_load_sources
+                        .get(pointer)
+                        .cloned()
+                })
+                .map(|source| (source, value_type))
+        })
     };
     // The version the place's own read selects at `state`, read at the type
     // it is spelled at: an untyped nested load is spelled at its place's
@@ -6018,8 +6031,21 @@ fn synthesize_spelled_point_read(
             .as_ref()
             == Some(version)
     };
+    // The plain read of the place at `state` is named at the newest point
+    // after which nothing changed the cell; when that is this version, the
+    // plain read lowers back to this load.
+    let unchanged_at = |state: &ExecutionState| {
+        state
+            .program_point()
+            .unchanged_since(pointer, value_type.byte_width())
+            .as_ref()
+            == Some(version)
+    };
     let expression = |state: &ExecutionState| {
         let (expression, ty) = place(state)?;
+        if unchanged_at(state) {
+            return Some((expression, ty));
+        }
         if untyped && !version.is_exact_read() && !selects_at(state, ty) {
             return None;
         }
@@ -6037,7 +6063,9 @@ fn synthesize_spelled_point_read(
     };
     let selects_version = |state: &ExecutionState| {
         let point = state.program_point();
-        if version.is_exact_read() {
+        if unchanged_at(state) {
+            true
+        } else if version.is_exact_read() {
             point.names_exact_read(version)
         } else if untyped {
             // A nested load has no decoding of its own; a version selected
@@ -6075,8 +6103,10 @@ fn synthesize_spelled_point_read(
         let (expression, ty) = place(&entry)?;
         return Some((SyntaxTerm::Old(Box::new(expression)), ty));
     }
-    SYNTHESIS_RECORDED_POINTS.with(|slot| {
-        use crate::surface::proof::raise_lower_audit::note_reason;
+    use crate::surface::proof::raise_lower_audit::note_reason;
+    // Spelling the place can raise nested reads, which consult the recorded
+    // points again; release the borrow before spelling.
+    let (selector, recorded) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
         let points = slot.borrow();
         let points = points.as_ref()?;
         let Some(selector) = points.point_name(version.read_version_id()?) else {
@@ -6087,6 +6117,11 @@ fn synthesize_spelled_point_read(
             note_reason(|| "point read: its named point has no recorded state".to_string());
             return None;
         };
+        Some((selector.clone(), recorded.clone()))
+    })?;
+    let recorded = &recorded;
+    let selector = &selector;
+    {
         if !selects_version(recorded) {
             note_reason(|| {
                 "point read: the recorded state at its point selects another version".to_string()
@@ -6104,7 +6139,7 @@ fn synthesize_spelled_point_read(
             },
             ty,
         ))
-    })
+    }
 }
 
 fn scalar_read_in_state(read: &OldMachineTerm, state: &ExecutionState) -> Option<OldMachineTerm> {

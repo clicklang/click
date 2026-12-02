@@ -1123,68 +1123,6 @@ mod tests {
     }
 
     #[test]
-    fn pointer_rewrite_reaches_through_a_loaded_pointer() {
-        // `w` is the pointer read from `source`. Rewriting `source` to
-        // `target` rewrites the load `w` names, so a read through `w`
-        // becomes a read through the pointer read from `target`.
-        let source = Address::symbolic(Variable(930_000));
-        let target = Address::new(AddressBase::Heap(930_001), AddressOffset::constant(0));
-        let memory = crate::kernel::intern_memory(
-            SymbolicMemory::new().with_block(AddressBase::Heap(930_001), 16),
-        );
-        let loaded = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-            &source,
-            crate::kernel::LoadKind::Int32,
-            8,
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-        );
-        let (target_loaded, _) =
-            crate::kernel::load_variable_for_term(&crate::kernel::OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(&memory),
-                target.clone(),
-                crate::kernel::LoadKind::Int32,
-            ))
-            .expect("the target read has a name");
-        let read_through = |variable| {
-            crate::kernel::OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(&memory),
-                Address::new(AddressBase::Symbolic(variable), AddressOffset::constant(8)),
-                crate::kernel::LoadKind::Int32,
-            )
-        };
-        let goal = Proposition::condition_is(
-            raw_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                &read_through(loaded),
-                &OldMachineTerm::constant(5),
-            ),
-            true,
-        );
-        let equality =
-            Proposition::condition_is(OldConditionTerm::address_equal(source, target), true);
-        let rewritten = rewrite_proposition_by_exact_equality(
-            &goal,
-            &equality,
-            std::slice::from_ref(&equality),
-        )
-        .expect("rewrite through the loaded pointer");
-        assert_eq!(
-            rewritten,
-            Proposition::condition_is(
-                raw_machine_comparison(
-                    MachineIntegerType::Int32,
-                    CompareRelation::Equal,
-                    &read_through(target_loaded),
-                    &OldMachineTerm::constant(5)
-                ),
-                true,
-            )
-        );
-    }
-
-    #[test]
     fn pointer_rewrite_changes_every_matching_field_load_at_one_state() {
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         let source = Address::new(

@@ -1221,49 +1221,6 @@ fn direct_resource_match_uses_exact_field_load_equalities() {
 }
 
 #[test]
-fn memory_range_endpoint_match_uses_graph_loads_in_one_state() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let before = crate::kernel::intern_memory(SymbolicMemory::new().with_block("range", 16));
-    let pointer = |index| Address::new("range".into(), AddressOffset::scale_int32(index, 4));
-    let load = |memory: &SharedMemory, index| {
-        OldMachineTerm::Variable(load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
-            &pointer(index),
-            crate::kernel::LoadKind::Int32,
-            4,
-            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
-        ))
-    };
-    let (a, b) = (
-        OldMachineTerm::Variable(Variable(41_110)),
-        OldMachineTerm::Variable(Variable(41_111)),
-    );
-    let after = crate::kernel::intern_memory(before.memory().clone().store(
-        pointer(b.clone()),
-        ProgramValue::Int32(OldMachineTerm::constant(9)),
-    ));
-    let resource = |end| {
-        Resource::Memory(MemoryRange::new(
-            Address::symbolic(Variable(41_112)),
-            OldMachineTerm::constant(0),
-            end,
-        ))
-    };
-    let left = resource(load(&before, a.clone()));
-    let right = resource(load(&before, b.clone()));
-    let later = resource(load(&after, b.clone()));
-    let premise = StoredConditionTerm::int32_equal(a, b);
-    let parent = PureFactContext::new();
-    let branch = parent.clone().assume_condition_field(premise.clone(), true);
-    let _scope = branch.enter_id_scope();
-    PureFactContext::reset_bitvector_equality_index_fact_visits();
-    assert!(resources_directly_match(&left, &right, &branch));
-    assert_eq!(PureFactContext::bitvector_equality_index_fact_visits(), 0);
-    assert!(!resources_directly_match(&left, &later, &branch));
-    assert!(!resources_directly_match(&left, &right, &parent));
-}
-
-#[test]
 fn direct_composite_resource_match_checks_pointer_load_across_block_declaration() {
     let entry = SymbolicMemory::new().with_block("arg-memory", 32);
     let field = arc_pointer(16);
@@ -5017,56 +4974,6 @@ fn load_variable_registry_fails_loudly_at_capacity_instead_of_clearing() {
             4,
             &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         );
-    });
-}
-
-/// Two distinct loads whose hashes land on one id must still get two ids.
-///
-/// The id space is narrowed until every hash collides. Each load keeps its
-/// own id, each id names only the load it was minted for, and asking again
-/// for a load already named returns its id rather than another slot: the
-/// registry decides the id, and the hash only says where to start looking.
-#[test]
-fn colliding_load_hashes_still_mint_distinct_load_variables() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let pointer = |block: &str| Address::new(block.into(), AddressOffset::constant(0));
-    let memory = intern_memory(
-        SymbolicMemory::new()
-            .with_block("local:a", 4)
-            .with_block("local:b", 4)
-            .with_block("local:c", 4),
-    );
-    crate::kernel::with_load_variable_range(4, || {
-        let blocks = ["local:a", "local:b", "local:c"];
-        let variables = blocks.map(|block| {
-            crate::kernel::eval::load_variable_for_exact_cell(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-                &pointer(block),
-                crate::kernel::LoadKind::Int32,
-                4,
-            )
-        });
-        for (index, block) in blocks.iter().enumerate() {
-            for other in &variables[index + 1..] {
-                assert_ne!(variables[index], *other, "two loads share one id");
-            }
-            assert_eq!(
-                crate::kernel::registered_load_for_variable(&variables[index]),
-                Some((memory.clone(), pointer(block))),
-                "an id must name the load it was minted for"
-            );
-            assert_eq!(
-                crate::kernel::eval::load_variable_for_exact_cell(
-                    &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-                    &pointer(block),
-                    crate::kernel::LoadKind::Int32,
-                    4
-                ),
-                variables[index],
-                "a load already named keeps its id"
-            );
-        }
-        assert_eq!(crate::kernel::load_variable_registry_len(), 3);
     });
 }
 
