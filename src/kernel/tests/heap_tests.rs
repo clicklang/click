@@ -656,7 +656,7 @@ fn realloc_preserves_zeroed_prefix_and_leaves_growth_uninitialized() {
             .pending_reallocations
             .get(pending_pointer)
             .and_then(|pending| pending.zeroed_prefix.as_ref()),
-        Some(&OldMachineTerm::constant(8))
+        Some(&8)
     );
     assert!(pending.memory().live_heap_block_size(old_pointer).is_some());
 
