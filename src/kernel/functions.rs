@@ -13206,6 +13206,15 @@ fn prepare_contract_resource_transfer_unexplained(
         .as_ref()
         .map(|plan| plan.caller_resources_after_requirements.clone())
         .unwrap_or_else(|| caller_state.resources().clone());
+    // The checked clauses still name the exact input members before
+    // normalization joined adjacent ranges. At a function boundary consume
+    // those members directly when each has a distinct exact supplier.
+    let consumed_exact_inputs = purpose == ResourceTransitionPurpose::FunctionBoundary
+        && !has_explicit_representation
+        && return_resources.try_consume_exact_memory_members(
+            checked_required_resources.iter().map(|input| &input.fact),
+            assumptions,
+        );
     // The requirements the plan did not reserve are consumed here, off the
     // residual the plan published, by the definitional route. Everything else
     // the plan already removed.
@@ -13218,10 +13227,11 @@ fn prepare_contract_resource_transfer_unexplained(
         .map(|requirement| requirement.fact.resource().clone())
         .collect::<BTreeSet<_>>();
     for resource in required_resource_list.iter().filter(|resource| {
-        stable_view_plan.is_none()
-            || (resource.is_own()
-                && (population_quantity_resources.contains(resource.resource())
-                    || definitionally_empty_owned_resources.contains(resource.resource())))
+        !consumed_exact_inputs
+            && (stable_view_plan.is_none()
+                || (resource.is_own()
+                    && (population_quantity_resources.contains(resource.resource())
+                        || definitionally_empty_owned_resources.contains(resource.resource()))))
     }) {
         // A borrowed view of the caller's own stack object needs no resource
         // from the caller, but it still has to name storage that object has.
