@@ -5843,7 +5843,7 @@ void copy_into(std::span<std::byte> dst, uint64 i) {
     let (result, samples) =
         instrumentation::collect_tactic_work(|| verify_program_prepared_project(&project, &import));
     result.unwrap();
-    quick_solve::check_quick_solve(&samples, &Ok(())).unwrap();
+    quick_solve::check_quick_solve(&samples, &Ok(()), quick_solve::QUICK_SOLVE_WORK_LIMIT).unwrap();
     fs::remove_dir_all(root).unwrap();
 }
 

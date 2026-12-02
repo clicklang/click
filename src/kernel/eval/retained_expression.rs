@@ -2265,6 +2265,68 @@ mod tests {
         }
     }
 
+    #[test]
+    fn bool_local_keeps_the_range_facts_of_its_written_comparison() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let check = |root: KernelTerm, ty: ProgramType, word: ProgramValue| {
+            let expected = crate::kernel::program_bool_cast_range_facts(&word).unwrap();
+            let mut state = ExecutionState::new();
+            state.locals.set_retained_typed_with_all_qualifiers(
+                "flag",
+                ExecutionValue::from(root),
+                ty,
+                false,
+                false,
+                false,
+                false,
+            );
+            let exports = KernelTermExport::machine_export_count();
+            let paths = evaluate_expression_value_paths(
+                &state,
+                &ProgramExpression::Variable("flag".into()),
+                &PureFactContext::new(),
+                &mut ExecutionBudget::new(),
+            )
+            .unwrap();
+            let actual = paths[0]
+                .facts
+                .iter()
+                .map(|fact| {
+                    crate::kernel::proof::proposition_identity_key(fact.proposition()).unwrap()
+                })
+                .collect::<Vec<_>>();
+            let expected = expected
+                .iter()
+                .map(|fact| crate::kernel::proof::proposition_identity_key(fact).unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(actual, expected);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        };
+        // A Bool local holds the comparison at its written operands even when
+        // both operands are identical. Its byte-sized cast still has range facts.
+        let value = OldMachineTerm::constant(3);
+        let format = MachineIntegerType::Int32;
+        let relation = crate::kernel::CompareRelation::Equal;
+        let stored = StoredConditionTerm::written_machine_comparison(
+            format,
+            relation,
+            [&value, &value].map(MachineOperandView::Old),
+        );
+        let root = stored.kernel_operand();
+        let written = OldConditionTerm::Compare {
+            format,
+            relation,
+            left: Box::new(value.clone()),
+            right: Box::new(value),
+        };
+        let word = ProgramValue::Bool(OldMachineTerm::bool_cast_raw(
+            MachineIntegerType::UInt8,
+            written,
+        ));
+        check(root.clone(), ProgramType::Bool, word);
+        assert!(root.cached_condition_output().is_none());
+    }
+
     mod scaling_tests {
         include!("../../scaling_tests/kernel/eval/retained_expression/tests.rs");
     }

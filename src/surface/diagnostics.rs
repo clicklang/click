@@ -3453,13 +3453,9 @@ fn unresolved_load_kind(value: &ProgramValue) -> Option<crate::kernel::LoadKind>
         | ProgramValue::UInt64(term) => term,
         _ => return None,
     };
-    match widened_word(term) {
-        OldMachineTerm::MemoryLoad(_, _, kind) => Some(*kind),
-        OldMachineTerm::Variable(variable) => {
-            crate::kernel::registered_load_kind_for_variable(variable)
-        }
-        _ => None,
-    }
+    let word = crate::kernel::MachineOperandView::Old(widened_word(term));
+    word.read_kind()
+        .or_else(|| crate::kernel::registered_load_kind_for_variable(word.variable()?))
 }
 
 /// A read's kind in the reader's words.
@@ -6116,7 +6112,7 @@ fn describe_machine_word(
                     first = Some(parameter.name());
                     break;
                 }
-                if first.is_none() && held.same_predicate_operand(written) {
+                if first.is_none() && same_named_machine_operand(written, held) {
                     first = Some(parameter.name());
                 }
             }
@@ -8616,10 +8612,46 @@ pub(super) fn describe_bitvector(term: &OldMachineTerm) -> String {
     describe_bitvector_with_context(term, ParameterBinding::default())
 }
 
+fn describe_machine_cell(
+    operand: MachineOperandView<'_>,
+    binding: ParameterBinding<'_>,
+) -> Option<String> {
+    let (address, read) = if let Some((_, address, _)) = operand.written_read_parts() {
+        (address, true)
+    } else {
+        (operand.integer_address()?.written().ok()?, false)
+    };
+    if let Some(name) =
+        describe_matching_parameter(binding, |candidate| operand.same_written_cell(candidate))
+    {
+        return Some(name);
+    }
+    Some(if read {
+        describe_load_at(address, binding)
+    } else {
+        format!(
+            "({})",
+            click_cast(&describe_pointer(address, binding), "uint64")
+        )
+    })
+}
+
+fn describe_machine_operand(
+    operand: MachineOperandView<'_>,
+    binding: ParameterBinding<'_>,
+) -> String {
+    describe_machine_cell(operand, binding).unwrap_or_else(|| {
+        describe_bitvector_with_context(&operand.written_predicate_operand(), binding)
+    })
+}
+
 pub(super) fn describe_bitvector_with_context(
     term: &OldMachineTerm,
     parameter_binding: ParameterBinding<'_>,
 ) -> String {
+    if let Some(cell) = describe_machine_cell(MachineOperandView::Old(term), parameter_binding) {
+        return cell;
+    }
     if let Some(name) = describe_parameter_bitvector(term, parameter_binding) {
         return name;
     }
@@ -8776,12 +8808,8 @@ pub(super) fn describe_bitvector_with_context(
             )
         }
         OldMachineTerm::AlgebraicMatch { .. } => "match <algebraic value> { ... }".to_string(),
-        OldMachineTerm::MemoryLoad(_, pointer, _) => describe_load_at(pointer, parameter_binding),
-        OldMachineTerm::IntegerAddress(pointer, _) => {
-            format!(
-                "({})",
-                click_cast(&describe_pointer(pointer, parameter_binding), "uint64")
-            )
+        OldMachineTerm::MemoryLoad(..) | OldMachineTerm::IntegerAddress(..) => {
+            unreachable!("described from the cell above")
         }
         OldMachineTerm::IntegerToMachine { value, destination } => format!(
             "to_{}({})",
@@ -8829,6 +8857,15 @@ pub(super) fn describe_parameter_bitvector(
     if matches!(term, OldMachineTerm::Constant { .. }) {
         return None;
     }
+    describe_matching_parameter(parameter_binding, |value| {
+        value.same_predicate_operand(term.into())
+    })
+}
+
+fn describe_matching_parameter(
+    parameter_binding: ParameterBinding<'_>,
+    matches: impl Fn(MachineOperandView<'_>) -> bool,
+) -> Option<String> {
     for (parameter, argument) in parameter_binding
         .parameters
         .iter()
@@ -8836,11 +8873,15 @@ pub(super) fn describe_parameter_bitvector(
     {
         if let ProgramExpression::Value(value) = argument
             && value.program_type() == parameter.interface_type().to_kernel_type()
-            && crate::kernel::MachineIntegerType::from_program_type(value.program_type())
-                .is_some_and(|format| format.format().bits() <= 64)
-            && value.value().matches_written_integer(term)
+            && let Some(format) = MachineIntegerType::from_program_type(value.program_type())
+            && format.format().bits() <= 64
         {
-            return Some(parameter.name().to_owned());
+            let numeric = value.retained().numeric_value();
+            if let Some((_, word)) = numeric.value().written_machine()
+                && matches(word.written_input_view())
+            {
+                return Some(parameter.name().to_owned());
+            }
         }
     }
     None
@@ -9033,14 +9074,15 @@ fn describe_condition_with_context(
     }
     let view = written_predicate_view(view);
     if let Some((format, relation, operands)) = view.comparison() {
-        let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+        let [left, right] = operands;
         let symbol = relation.program_symbol();
         if format == MachineIntegerType::UInt32 && relation != CompareRelation::Equal {
-            let operand = |term: &OldMachineTerm| match term.as_const() {
-                Some(value) => value.to_string(),
-                None => describe_bitvector_with_context(term, parameter_binding),
-            };
-            return format!("{} {symbol} {} (unsigned)", operand(&left), operand(&right));
+            let operand =
+                |term: MachineOperandView<'_>| match term.literal().and_then(|v| v.as_const()) {
+                    Some(value) => value.to_string(),
+                    None => describe_machine_operand(term, parameter_binding),
+                };
+            return format!("{} {symbol} {} (unsigned)", operand(left), operand(right));
         }
         // These are the word comparisons whose operands are spelled through C parameters.
         let binding = match (format, relation) {
@@ -9059,8 +9101,8 @@ fn describe_condition_with_context(
         };
         return format!(
             "{} {symbol} {}",
-            describe_bitvector_with_context(&left, binding),
-            describe_bitvector_with_context(&right, binding)
+            describe_machine_operand(left, binding),
+            describe_machine_operand(right, binding)
         );
     }
     if view.algebraic_equality().is_some() {
@@ -9269,6 +9311,101 @@ mod assembly_fact_tests {
 #[cfg(test)]
 mod wide_pointer_description_tests {
     use super::*;
+
+    #[test]
+    fn typed_read_and_integer_address_diagnostics_name_the_written_local() {
+        use crate::kernel::{
+            AddressObjectClass, KernelTerm, LoadKind, LocalBindingId, LocalFunctionId,
+            LocalStorageInstance, ProgramPoint,
+        };
+        for names in [["first", "second"], ["second", "first"]] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+            let cells = names.map(|name| {
+                let binding = LocalBindingId::new(
+                    LocalFunctionId::new(None, "inspect".into()),
+                    false,
+                    0,
+                    Some(name.into()),
+                );
+                binding.initialize_program_type(ProgramType::Int32);
+                Address::new(
+                    AddressBase::AutomaticLocal {
+                        binding,
+                        instance: LocalStorageInstance::Implicit,
+                    },
+                    AddressOffset::constant(0),
+                )
+            });
+            for (ty, word) in [
+                (ProgramType::Int32, "int32"),
+                (ProgramType::UInt64, "uint64"),
+            ] {
+                let [first, second] = names;
+                let signature = syntax::parse_function(&format!(
+                    "void inspect({word} {first}, {word} {second}) {{}}"
+                ))
+                .unwrap();
+                let arguments = cells.each_ref().map(|address| {
+                    ProgramExpression::value(if ty == ProgramType::Int32 {
+                        ProgramValue::Int32(OldMachineTerm::read_named(
+                            point.clone(),
+                            address.clone(),
+                            LoadKind::Int32,
+                        ))
+                    } else {
+                        ProgramValue::UInt64(OldMachineTerm::integer_address(address.clone()))
+                    })
+                });
+                let roots = cells.each_ref().map(|cell| {
+                    if ty == ProgramType::Int32 {
+                        KernelTerm::scalar_read_descriptor(
+                            MachineIntegerType::Int32,
+                            &point,
+                            cell,
+                            LoadKind::Int32,
+                        )
+                        .unwrap()
+                    } else {
+                        KernelTerm::shared_pointer_address_observation(
+                            MachineIntegerType::UInt64,
+                            cell.shared().clone(),
+                            AddressObjectClass::NONE,
+                        )
+                    }
+                });
+                let captured = roots.each_ref().map(|root| {
+                    ProgramExpression::value(crate::kernel::ExecutionValue::Shared(root.clone()))
+                });
+                for arguments in [&arguments, &captured] {
+                    let parameters = ParameterBinding::new(signature.parameters(), arguments);
+                    let naming = std::sync::Arc::new(ParameterNaming::new(
+                        signature.parameters(),
+                        arguments,
+                    ));
+                    for i in [0, 1] {
+                        let root = &roots[i];
+                        assert_eq!(
+                            describe_machine_operand(MachineOperandView::Shared(root), parameters),
+                            names[i]
+                        );
+                        let format = MachineIntegerType::from_program_type(ty).unwrap();
+                        for binding in [parameters, parameters.with_naming(&naming)] {
+                            assert_eq!(
+                                describe_machine_word(
+                                    MachineOperandView::Shared(root),
+                                    format,
+                                    binding
+                                ),
+                                names[i]
+                            );
+                        }
+                        assert!(!root.has_cached_machine_leaf());
+                    }
+                }
+            }
+        }
+    }
 
     /// A slice in a described equality keeps its count, spelled as an
     /// unrecorded construction, and a refusal names `.as_ptr()`.

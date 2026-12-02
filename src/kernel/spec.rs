@@ -2875,11 +2875,9 @@ fn integer_carrier_in_bitvector(term: &OldMachineTerm, variable: Variable) -> bo
     let Some(kind) = crate::kernel::eval::registered_load_kind_for_variable(load) else {
         return true;
     };
-    let selected_load = crate::kernel::OldMachineTerm::read_named(
-        ProgramPoint::viewing(&memory, &registered),
-        pointer,
-        kind,
-    );
+    let selected_load =
+        crate::kernel::KernelMemoryRead::at(ProgramPoint::viewing(&memory, &registered), &pointer)
+            .written_scalar(kind);
     let mut pointer_variables = BTreeSet::new();
     collect_bitvector_integer_variables(&selected_load, &mut pointer_variables);
     if pointer_variables.contains(&variable) {
@@ -9948,21 +9946,11 @@ fn spec_if_comparison_retention(
     }) {
         return (true, false);
     }
-    if view.comparison().is_none() {
-        return (false, false);
-    }
     if crate::kernel::machine_integer::comparison::is_bounded_machine_comparison(view) {
         return (true, false);
     }
-    let written = condition.old_form();
-    let OldConditionTerm::Compare {
-        format,
-        relation,
-        left,
-        right,
-    } = written
-    else {
-        unreachable!("machine comparison");
+    let Some((format, relation, [left, right])) = condition.written_comparison_operands() else {
+        return (false, false);
     };
     if !matches!(
         format,
@@ -9973,11 +9961,11 @@ fn spec_if_comparison_retention(
     ) {
         return (false, false);
     }
-    if matches!((left.as_ref(), right.as_ref()), (OldMachineTerm::Variable(a), OldMachineTerm::Variable(b)) if a == b)
+    if matches!((left, right), (OldMachineTerm::Variable(a), OldMachineTerm::Variable(b)) if a == b)
     {
         return (true, false);
     }
-    if format.format().bits() == 64 && *relation == CompareRelation::Equal {
+    if format.format().bits() == 64 && relation == CompareRelation::Equal {
         return (
             left.bitvector64_as_const().is_some() && right.bitvector64_as_const().is_some(),
             false,
@@ -9986,7 +9974,7 @@ fn spec_if_comparison_retention(
     let closed =
         format.constant_from_term(left).is_some() && format.constant_from_term(right).is_some();
     let closed_word_equality =
-        closed && format.format().bits() == 32 && *relation == CompareRelation::Equal;
+        closed && format.format().bits() == 32 && relation == CompareRelation::Equal;
     (
         closed && (!closed_word_equality || !checked_reads),
         closed_word_equality,

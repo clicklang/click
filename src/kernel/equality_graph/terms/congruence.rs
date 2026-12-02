@@ -2218,18 +2218,12 @@ impl TermClasses {
         self.knows_condition_node(node, value, None)
     }
 
-    pub(in crate::kernel::equality_graph) fn condition_node(
+    pub(in crate::kernel::equality_graph) fn written_equality_node(
         &mut self,
         condition: &C,
     ) -> Option<u64> {
         if let Some(pair) = WrittenPointerEquality::from_condition(condition) {
             return Some(self.pointer_equation_node(pair));
-        }
-        if let Some((operator, left, right)) = condition.as_bitvector_comparison() {
-            return self.machine_predicate_node(
-                operator,
-                [left, right].map(crate::kernel::MachineOperandView::Old),
-            );
         }
         self.algebraic_condition_node(
             crate::kernel::BooleanOperandView::Native(condition).written_algebraic_equality()?,
@@ -2329,13 +2323,7 @@ impl TermClasses {
         node
     }
 
-    fn condition_kind(condition: &C) -> Option<ConditionKind> {
-        if let C::Compare {
-            format, relation, ..
-        } = condition
-        {
-            return Self::machine_comparison_kind(*format, *relation);
-        }
+    fn written_equality_kind(condition: &C) -> Option<ConditionKind> {
         Some(match condition {
             C::AddressEqual(..) => ConditionKind::AddressEq,
             C::PointerEqual(..) => ConditionKind::PointerEq,
@@ -2454,7 +2442,7 @@ impl TermClasses {
         if operand.float_predicate().is_some() {
             return None;
         }
-        self.condition_node(operand.written_predicate_field()?.as_ref())
+        self.written_equality_node(operand.written_predicate_field()?.as_ref())
     }
 
     /// Admit a fact about a `Bool` value: its class's truth, and for a true
@@ -2609,12 +2597,12 @@ impl TermClasses {
         self.may_know_kind(Self::pointer_equation_kind(pair), value)
     }
 
-    pub(in crate::kernel::equality_graph) fn may_know_condition(
+    pub(in crate::kernel::equality_graph) fn may_know_written_equality(
         &self,
         condition: &C,
         value: bool,
     ) -> bool {
-        Self::condition_kind(condition).is_some_and(|kind| self.may_know_kind(kind, value))
+        Self::written_equality_kind(condition).is_some_and(|kind| self.may_know_kind(kind, value))
     }
 
     pub(in crate::kernel::equality_graph) fn may_know_machine_comparison(
@@ -2695,31 +2683,16 @@ impl TermClasses {
         true
     }
 
-    pub(in crate::kernel::equality_graph) fn admit_condition(
+    pub(in crate::kernel::equality_graph) fn admit_written_equality(
         &mut self,
         condition: &C,
         value: bool,
     ) -> bool {
-        if let C::Compare {
-            format,
-            relation,
-            left,
-            right,
-        } = condition
-        {
-            use crate::kernel::MachineOperandView as V;
-            return self.admit_machine_comparison(
-                *format,
-                *relation,
-                [V::Old(left), V::Old(right)],
-                value,
-            );
-        }
-        let Some(node) = self.condition_node(condition) else {
+        let Some(node) = self.written_equality_node(condition) else {
             return false;
         };
         self.condition_kinds = self.condition_kinds.with_value((
-            Self::condition_kind(condition).expect("supported condition"),
+            Self::written_equality_kind(condition).expect("supported condition"),
             value,
         ));
         self.register_pending_loads();
@@ -2920,27 +2893,12 @@ impl TermClasses {
             .is_some_and(|known| known & truth != 0)
     }
 
-    pub(in crate::kernel::equality_graph) fn knows_condition(
+    pub(in crate::kernel::equality_graph) fn knows_written_equality(
         &mut self,
         condition: &C,
         value: bool,
     ) -> bool {
-        if let C::Compare {
-            format,
-            relation,
-            left,
-            right,
-        } = condition
-        {
-            use crate::kernel::MachineOperandView as V;
-            return self.knows_machine_comparison(
-                *format,
-                *relation,
-                [V::Old(left), V::Old(right)],
-                value,
-            );
-        }
-        let Some(node) = self.condition_node(condition) else {
+        let Some(node) = self.written_equality_node(condition) else {
             return false;
         };
         let offsets = match condition {

@@ -1857,6 +1857,21 @@ impl std::fmt::Debug for StoredConditionTerm {
     }
 }
 impl StoredConditionTerm {
+    /// Compare this borrowed machine query with a stored fact key in index order.
+    pub(in crate::kernel) fn machine_comparison_lookup(
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        [left, right]: [&OldMachineTerm; 2],
+    ) -> impl Fn(&Self) -> std::cmp::Ordering + '_ {
+        let query = ConditionIdentity::comparison(format, relation, left, right);
+        move |stored| {
+            if stored.connective_key().is_some() {
+                return std::cmp::Ordering::Less;
+            }
+            stored.with_atomic_identity(|key| query.cmp(&key))
+        }
+    }
+
     /// The same ordering and hash as the written condition. Address comparisons
     /// already hold the operands that the identity borrows.
     fn with_atomic_identity<R>(&self, read: impl FnOnce(ConditionIdentity<'_>) -> R) -> R {
@@ -1866,6 +1881,9 @@ impl StoredConditionTerm {
         };
         if let Some(written) = root.cached_condition_output() {
             return read(written.identity());
+        }
+        if let Some((operator, operands)) = root.cached_predicate_operands() {
+            return read(ConditionIdentity::machine_predicate(operator, operands));
         }
         match root.node() {
             KernelTermNode::BoolLiteral(value) => read(ConditionIdentity::Constant(*value)),
@@ -2856,6 +2874,12 @@ mod protocol_value_tests {
             let fresh = KernelTermImport::for_exact_field_inputs().condition(&written);
             let fresh_condition = StoredConditionTerm::from_root(fresh.clone()).unwrap();
             assert_eq!(hash(&fresh_condition), hash(&written));
+            assert_eq!(
+                fresh_condition.written_comparison_operands(),
+                Some((format, relation, [&left, &right]))
+            );
+            assert_eq!(hash(&fresh_condition), hash(&written));
+            assert!(fresh.cached_condition_output().is_none());
             assert!(!fresh.has_cached_native_argument());
             let stored = StoredConditionTerm::from(written.clone());
             let root = stored.root().expect("shared machine comparison");

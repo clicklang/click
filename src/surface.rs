@@ -8312,13 +8312,24 @@ impl<'a> ParameterBinding<'a> {
     }
 }
 
+fn same_named_machine_operand(
+    written: crate::kernel::MachineOperandView<'_>,
+    candidate: crate::kernel::MachineOperandView<'_>,
+) -> bool {
+    if written.written_read_parts().is_some() || written.integer_address_parts().is_some() {
+        written.same_written_cell(candidate)
+    } else {
+        written.same_predicate_operand(candidate)
+    }
+}
+
 /// One copy of a proof's parameter declarations and argument expressions,
 /// shared by every diagnostic the proof captures.
 pub(crate) struct ParameterNaming {
     pub(crate) parameters: std::sync::Arc<[crate::languages::interface::ImportedParameter]>,
     pub(crate) arguments: std::sync::Arc<[ProgramExpression]>,
     pointer_sources: BTreeMap<Address, usize>,
-    machine_sources: BTreeMap<(ProgramType, ScalarStorageKey), usize>,
+    machine_sources: BTreeMap<(ProgramType, ScalarStorageKey), Vec<usize>>,
     machine_producers: BTreeMap<(ProgramType, u64), usize>,
     float_sources: BTreeMap<(ProgramType, Variable), usize>,
 }
@@ -8330,7 +8341,7 @@ impl ParameterNaming {
     ) -> Self {
         crate::instrumentation::record_deterministic_work(parameters.len() + arguments.len());
         let mut pointer_sources = BTreeMap::new();
-        let mut machine_sources = BTreeMap::new();
+        let mut machine_sources = BTreeMap::<_, Vec<_>>::new();
         let mut machine_producers = BTreeMap::new();
         let mut float_sources = BTreeMap::new();
         for (index, argument) in arguments.iter().enumerate() {
@@ -8345,7 +8356,8 @@ impl ParameterNaming {
                     let ty = format.program_type();
                     machine_sources
                         .entry((ty, word.written_input_view().written_scalar_key()))
-                        .or_insert(index);
+                        .or_default()
+                        .push(index);
                     if let Some(root) = value.root() {
                         machine_producers.entry((ty, root.id())).or_insert(index);
                     }
@@ -8390,9 +8402,22 @@ impl ParameterNaming {
             }
             _ => None,
         };
+        let written = word.written_input_view();
         let index = producer.or_else(|| {
-            self.machine_sources
-                .get(&(ty, word.written_input_view().written_scalar_key()))
+            let candidates = self
+                .machine_sources
+                .get(&(ty, written.written_scalar_key()))?;
+            if written.written_read_parts().is_none() && written.integer_address_parts().is_none() {
+                return candidates.first();
+            }
+            candidates.iter().find(|&&index| {
+                let ProgramExpression::Value(value) = &self.arguments[index] else {
+                    return false;
+                };
+                value
+                    .machine_word(format)
+                    .is_some_and(|candidate| written.same_written_cell(candidate))
+            })
         })?;
         Some(self.parameters[*index].name())
     }

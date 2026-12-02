@@ -3382,16 +3382,19 @@ fn names_of_one_cell_framed(
         return false;
     };
     let (
-        OldMachineTerm::MemoryLoad(left_memory, left_pointer, left_kind),
-        OldMachineTerm::MemoryLoad(right_memory, right_pointer, right_kind),
-    ) = (&left, &right)
+        Some((left_memory, left_pointer, left_kind)),
+        Some((right_memory, right_pointer, right_kind)),
+    ) = (
+        crate::kernel::MachineOperandView::Old(&left).read_point(),
+        crate::kernel::MachineOperandView::Old(&right).read_point(),
+    )
     else {
         return false;
     };
     if left_kind != right_kind {
         return false;
     }
-    if left_pointer.address() == right_pointer.address() {
+    if left_pointer == right_pointer {
         return crate::kernel::explicit_atomic_equality_from_memory_derivations(
             &left,
             &right,
@@ -3404,8 +3407,10 @@ fn names_of_one_cell_framed(
     pointers_proven_equal_for_memory_resolution(left_pointer, right_pointer, assumptions)
         && [left_pointer, right_pointer].into_iter().any(|pointer| {
             crate::kernel::explicit_atomic_equality_from_memory_derivations(
-                &OldMachineTerm::read_named(left_memory.clone(), pointer.clone(), *left_kind),
-                &OldMachineTerm::read_named(right_memory.clone(), pointer.clone(), *right_kind),
+                &crate::kernel::KernelMemoryRead::at(left_memory.clone(), pointer)
+                    .written_scalar(left_kind),
+                &crate::kernel::KernelMemoryRead::at(right_memory.clone(), pointer)
+                    .written_scalar(right_kind),
                 assumptions,
             )
         })
