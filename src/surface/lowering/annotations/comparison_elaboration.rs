@@ -1079,6 +1079,16 @@ impl AnnotationLowerer<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 self.lower_resource_count(name, arguments, environment)
             }
+            // As the Syntax lowering reads a region's recorded result.
+            SurfaceTerm::RegionResult { region, .. } => {
+                let retained_states = self
+                    .retained_states
+                    .ok_or("`.result` names a region of a function body being executed")?;
+                Ok(SpecExpression::value(
+                    retained_states
+                        .region_result_value_at(region, environment.call_result_point.as_ref())?,
+                ))
+            }
             // As the Syntax lowering reads a C name the program binds.
             SurfaceTerm::ProgramBinding { name, .. } => {
                 self.lower_program_binding_to_spec(name, environment)
@@ -1392,6 +1402,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::ResourceField { .. }
             | SurfaceTerm::ResourceCount { .. }
             | SurfaceTerm::ProgramBinding { .. }
+            | SurfaceTerm::RegionResult { .. }
             | SurfaceTerm::Program { .. }
             | SurfaceTerm::AlgebraicConstructor { .. }
             | SurfaceTerm::AlgebraicApply { .. }
@@ -2614,6 +2625,18 @@ impl Elaborator<'_> {
                     kind: ArithmeticKind::Native,
                     operand: Box::new(self.native_surface_term(*operand, typing)),
                 }
+            }
+            // A region's result, at the type of the value its call
+            // recorded; one with no recorded value here stays `Untyped`.
+            SyntaxTerm::RegionResult(region)
+                if let Some(ty) = self.retained_states.and_then(|states| {
+                    states
+                        .region_result_value_at(&region, typing.call_result_point())
+                        .ok()
+                        .map(|value| value.value().program_type())
+                }) =>
+            {
+                SurfaceTerm::RegionResult { region, ty }
             }
             // A C name the program binds, at the type its declaration
             // gives it; one with no known type stays `Untyped`.
