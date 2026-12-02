@@ -580,7 +580,7 @@ impl<'a> Proof<'a> {
         context: &ExecutionProofContext<'_>,
         expression: &SyntaxTerm,
         what: &str,
-    ) -> Result<ProgramValue, ClickError> {
+    ) -> Result<crate::kernel::ExecutionValue, ClickError> {
         let execution = self
             .execution()
             .ok_or_else(|| self.step_error(format!("{what} needs an execution state")))?;
@@ -594,11 +594,12 @@ impl<'a> Proof<'a> {
             &state.program_point(),
         );
         let (values, array_refs) = contract_environment_at_state(&values, &array_refs, state);
-        evaluate_fixed_state_expression_through_kernel(
+        evaluate_fixed_state_program_value(
             &expression,
             self.facts().assumptions(),
             ContractEnvironment::new(&values, &array_refs)
                 .with_parameters(context.parameter_binding()),
+            BTreeMap::new(),
             FixedStateFrame::new(
                 pre_state,
                 state,
@@ -864,7 +865,7 @@ impl<'a> Proof<'a> {
                     expression,
                     &format!("call map value `{parameter}`"),
                 )?;
-                selected_values.push((parameter.clone(), value));
+                selected_values.push((parameter.clone(), value.into()));
             }
             let mut environment = context.function_environment.clone();
             if !selected_values.is_empty() {

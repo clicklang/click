@@ -1386,11 +1386,18 @@ fn memory_havoc_write_set_fingerprint(mutable_ranges: &[MemoryRange]) -> u32 {
 pub(crate) fn resource_context_has_symbolic_range_read(
     resources: &ResourceContext,
     base: &Address,
-    bytes: &OldMachineTerm,
+    bytes: MachineOperandView<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
+    let end = match bytes {
+        MachineOperandView::Old(word) => StoredMachineTerm::from(word.clone()),
+        MachineOperandView::Shared(root) => StoredMachineTerm::from_root(
+            root.with_machine_observation_type(MachineIntegerType::Int32),
+        )
+        .expect("int32 byte extent"),
+    };
     let footprint =
-        MemoryRange::new_with_element_width(base.clone(), 0u32.into(), bytes.clone(), 1);
+        MemoryRange::from_bound_operands(base.clone(), 0u32.into(), end, 1, RangeIndexKind::Int32);
     resources
         .symbolic_range_read_supported(&footprint, assumptions, None)
         .unwrap_or(false)

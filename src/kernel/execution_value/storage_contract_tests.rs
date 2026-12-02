@@ -1063,3 +1063,61 @@ fn memory_hash_collisions_still_compare_values() {
         );
     }
 }
+
+#[test]
+fn mixed_call_storage_keys_keep_each_arguments_written_read() {
+    let _session = VerificationSession::enter();
+    let point = ExecutionState::new()
+        .begin_function_entry_memory()
+        .program_point();
+    let address = Address::symbolic(Variable(998807));
+    let store = |exact| {
+        let point = if exact {
+            point.clone().for_exact_read()
+        } else {
+            point.clone().for_indexed_cell_read()
+        };
+        let read = OldMachineTerm::read_named(point, address.clone(), LoadKind::Bits64);
+        let call = OldMachineTerm::ClickFunctionApplication {
+            name: "observe".into(),
+            arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt64(read))],
+        };
+        let value = ProgramValue::UInt8(call);
+        let key = ProgramStorageKey::native(&value);
+        let stored = RetainedProgramValue::from(value);
+        assert_eq!(stored.storage_key(), &key);
+        let StoredProgramPayload::Machine {
+            written: WrittenMachineProducer::MixedCall(_),
+            output,
+            ..
+        } = &stored.0.value
+        else {
+            panic!("selected mixed call")
+        };
+        assert!(output.get().is_none());
+        stored
+    };
+    for first in [false, true] {
+        let a = store(first);
+        let b = store(!first);
+        assert_eq!(a.storage_key(), b.storage_key());
+        for (stored, exact) in [(b, !first), (a, first)] {
+            let ProgramValue::UInt8(OldMachineTerm::ClickFunctionApplication { arguments, .. }) =
+                stored.old_form()
+            else {
+                panic!("stored call")
+            };
+            let [
+                PureFunctionArgument::Value(ProgramValue::UInt64(OldMachineTerm::MemoryLoad(
+                    point,
+                    _,
+                    _,
+                ))),
+            ] = arguments.as_slice()
+            else {
+                panic!("written read")
+            };
+            assert_eq!(point.is_exact_read(), exact);
+        }
+    }
+}

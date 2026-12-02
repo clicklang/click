@@ -2,9 +2,7 @@
 
 use super::*;
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::kernel::{
-    constant_u64, int32_constant, int64_constant, uint32_constant, uint64_constant,
-};
+use crate::kernel::{constant_u64, uint64_constant};
 
 pub(in crate::surface::proof) struct CheckedBothSurfaceChild {
     surface: Option<SyntaxProposition>,

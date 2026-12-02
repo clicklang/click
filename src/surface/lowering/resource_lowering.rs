@@ -36,10 +36,10 @@ pub(in crate::surface) fn construction_result_resource(
         }
         // A symbolic struct's result is its `sizeof` bytes, as a value of
         // the struct held whole reaches.
-        size @ crate::kernel::LayoutSize::Of(_) => MemorySegment::new(
+        crate::kernel::LayoutSize::Of(layout) => MemorySegment::new(
             crate::kernel::program_expression::cast(result, ProgramType::UInt8Pointer),
             crate::kernel::program_expression::uint64_literal(0),
-            ProgramExpression::value(ProgramValue::UInt64(size.term())),
+            layout.size_expression(),
         ),
     };
     Ok(Some(ResourceSpec::owned_memory(
@@ -679,7 +679,7 @@ pub(in crate::surface) fn initial_call_state(
             }
             let scope = crate::kernel::ResourceDescription::new(
                 name.clone(),
-                vec![arguments.get(0).expect("argument index").into_native()].into(),
+                crate::kernel::ResourceArguments::from_stored(arguments.stored_field(0)),
                 ResourceFieldSchema::new(vec![]).expect("empty resource schema"),
             )
             .with_population_arity(arguments.len());

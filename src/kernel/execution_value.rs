@@ -98,13 +98,16 @@ impl ExecutionValue {
             _ => None,
         }
     }
+    pub(in crate::kernel) fn shared_pointer(&self) -> Option<&SharedPointer> {
+        match self {
+            Self::Native(ProgramValue::Pointer(pointer)) => Some(pointer.shared()),
+            Self::Shared(root) => root.pointer_payload(),
+            _ => None,
+        }
+    }
+
     pub(in crate::kernel) fn slice_length(&self) -> Option<Self> {
-        let slice = match self {
-            Self::Native(ProgramValue::Pointer(pointer)) => pointer.shared(),
-            Self::Shared(root) => root.pointer_payload()?,
-            _ => return None,
-        };
-        Some(match slice.element_count_operand()? {
+        Some(match self.shared_pointer()?.element_count_operand()? {
             MachineOperandView::Shared(root) => Self::Shared(root.clone()),
             MachineOperandView::Old(word) => Self::Native(ProgramValue::UInt64(word.clone())),
         })
@@ -1286,6 +1289,7 @@ enum WrittenMachineProducer {
     Leaf(WrittenMachineLeaf),
     Read(WrittenMachineRead),
     Address(Box<Address>, AddressObjectClass),
+    MixedCall(SharedPureApplication),
 }
 
 impl WrittenMachineProducer {
@@ -1301,6 +1305,7 @@ impl WrittenMachineProducer {
             Self::Leaf(WrittenMachineLeaf::ThreadHandle(id)) => KernelTerm::thread_handle(*id)
                 .retained_machine_leaf()
                 .expect("thread handle"),
+            Self::MixedCall(call) => call.native_call().clone(),
             Self::Read(read) => read.clone().into_word(),
             Self::Address(address, class) => {
                 OldMachineTerm::IntegerAddress(address.clone(), class.clone())
@@ -1318,6 +1323,7 @@ impl WrittenMachineProducer {
                 ScalarStorageKey::from_atom(ScalarAtom::Read(load, kind))
             }
             Self::Address(address, _) => ScalarStorageKey::integer_address(address),
+            Self::MixedCall(call) => ScalarStorageKey::mixed_call(call),
         }
     }
 }
@@ -1350,6 +1356,9 @@ impl StoredProgramPayload {
                 let root = KernelTerm::application_count(&application)
                     .with_machine_observation_type(carrier);
                 return Self::Value(root.into());
+            }
+            OldMachineTerm::ClickFunctionApplication { name, arguments } => {
+                WrittenMachineProducer::MixedCall(SharedPureApplication::intern(name, arguments))
             }
             read @ OldMachineTerm::MemoryLoad(..) => WrittenMachineProducer::Read(
                 WrittenMachineRead::from_word(read).expect("matched read"),
@@ -1496,6 +1505,9 @@ impl RetainedProgramValue {
                     KernelTerm::from_written_leaf(*carrier, *leaf)
                 }
                 WrittenMachineProducer::Read(read) => read.producer(*carrier),
+                // A common numeric call can erase the written value envelope.
+                // The selected application slots supply the exact output.
+                WrittenMachineProducer::MixedCall(_) => None,
                 WrittenMachineProducer::Address(address, class) => Some(
                     KernelTerm::numeric_address_term(*carrier, address, class.clone()),
                 ),

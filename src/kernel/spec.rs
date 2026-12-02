@@ -5379,32 +5379,10 @@ fn lower_spec_float_classification_proposition_at_state_in(
 }
 
 #[derive(Clone)]
-struct SpecValuesPath<V = ProgramValue> {
-    values: Vec<V>,
+struct SpecValuesPath {
+    values: Vec<ExecutionValue>,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
-}
-
-fn evaluate_spec_values_at_state_in(
-    scope: SpecScope<'_>,
-    expressions: &[SpecExpression],
-    assumptions: &PureFactContext,
-    budget: &mut SpecEvaluation<'_>,
-) -> ExecutionResult<Vec<SpecValuesPath>> {
-    Ok(
-        evaluate_spec_retained_values_at_state_in(scope, expressions, assumptions, budget)?
-            .into_iter()
-            .map(|path| SpecValuesPath {
-                values: path
-                    .values
-                    .into_iter()
-                    .map(ExecutionValue::into_native)
-                    .collect(),
-                facts: path.facts,
-                obligations: path.obligations,
-            })
-            .collect(),
-    )
 }
 
 fn evaluate_spec_retained_values_at_state_in(
@@ -5412,7 +5390,7 @@ fn evaluate_spec_retained_values_at_state_in(
     expressions: &[SpecExpression],
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
-) -> ExecutionResult<Vec<SpecValuesPath<ExecutionValue>>> {
+) -> ExecutionResult<Vec<SpecValuesPath>> {
     let mut paths = vec![SpecValuesPath {
         values: Vec::new(),
         facts: Vec::new().into(),
@@ -5691,161 +5669,147 @@ fn lower_spec_memory_loadable_at_state_in(
         },
         SpecPoint::At(point) => (point.memory(), point.path_link().clone()),
     };
-    Ok(evaluate_spec_values_at_state_in(
+    Ok(evaluate_spec_retained_values_at_state_in(
         scope,
         &[base.clone(), start.clone(), end.clone()],
         assumptions,
         budget,
     )?
     .into_iter()
-    .filter_map(|path| match path.values.as_slice() {
-        // The proposition describes the same native range as a resource
-        // clause, including its span guards, and states the wide liveness
-        // fact a contract holding it is given. Neither endpoint is a signed
-        // observation of the source count.
-        [ProgramValue::Pointer(base), start, end]
-            if crate::kernel::wide_range_bounds(start, end).is_some() =>
+    .filter_map(|path| {
+        let [base, start, end]: [ExecutionValue; 3] = path.values.try_into().ok()?;
+        let base = base
+            .shared_pointer()?
+            .node()
+            .address
+            .written()
+            .ok()?
+            .clone();
+        // A stated zero-to-uint64 span is wide even when both endpoints
+        // happen to fit an int32 at this state.
+        let start = if end.program_type() == ProgramType::UInt64
+            && matches!(start.written_machine(), Some((MachineIntegerType::Int32, word))
+                if matches!(word.written_input_view().written_leaf(),
+                    Some(WrittenMachineLeaf::Literal(MachineIntegerType::Int32, 0))))
         {
-            let (start, end) = crate::kernel::wide_range_bounds(start, end)?;
-            let range = MemoryRange::new_wide(
+            ExecutionValue::Native(ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)))
+        } else {
+            start
+        };
+        let range =
+            MemoryRange::from_retained_address_bounds(base.clone(), start, end, element_width)?;
+        let mut obligations = path.obligations;
+        if range.kind() == RangeIndexKind::UInt64 {
+            let canonical_bound = |bound: &StoredMachineTerm| match bound.operand_view() {
+                MachineOperandView::Shared(_) => bound.clone(),
+                MachineOperandView::Old(word) => StoredMachineTerm::new(
+                    MachineIntegerType::UInt64,
+                    crate::kernel::eval::canonical_term(word),
+                ),
+            };
+            let (start, end) = range.retained_bounds();
+            let range = MemoryRange::from_bound_operands(
                 base.with_offset(crate::kernel::eval::canonical_offset_term(&base.offset)),
-                crate::kernel::eval::canonical_term(&start),
-                crate::kernel::eval::canonical_term(&end),
+                canonical_bound(start),
+                canonical_bound(end),
                 element_width,
+                RangeIndexKind::UInt64,
             );
-            let mut obligations = path.obligations;
             if enforce_range_guards {
                 for guard in crate::kernel::memory_range_span_guards(&range) {
                     add_proof_obligation(&mut obligations, assumptions, guard)?;
                 }
             }
-            Some(SpecPropositionPath {
+            return Some(SpecPropositionPath {
                 introductions: Vec::new(),
                 proposition: range.loadable_fact(memory, memory_point.clone()),
                 facts: path.facts,
                 obligations,
-            })
+            });
         }
-        // A range from constant zero to a constant unsigned 64-bit bound is
-        // wide here too, so the proposition is the one a symbolic bound
-        // lowers to once that bound is substituted by the constant.
-        [
-            ProgramValue::Pointer(base),
-            ProgramValue::Int32(int32_constant!(0)),
-            ProgramValue::UInt64(end),
-        ] => {
-            let range = MemoryRange::new_wide(
-                base.with_offset(crate::kernel::eval::canonical_offset_term(&base.offset)),
-                OldMachineTerm::uint64_constant(0),
-                crate::kernel::eval::canonical_term(end),
-                element_width,
-            );
-            let mut obligations = path.obligations;
-            if enforce_range_guards {
-                for guard in crate::kernel::memory_range_span_guards(&range) {
-                    add_proof_obligation(&mut obligations, assumptions, guard)?;
-                }
-            }
-            Some(SpecPropositionPath {
-                introductions: Vec::new(),
-                proposition: range.loadable_fact(memory, memory_point.clone()),
-                facts: path.facts,
-                obligations,
-            })
-        }
-        [
-            ProgramValue::Pointer(base),
-            ProgramValue::Int32(start),
-            ProgramValue::Int32(end),
-        ] => {
-            // Terms are canonical at creation: the same segment lowered
-            // anywhere is one proposition.
-            let range_start = start.clone();
-            let range_end = end.clone();
+        let (start, end) = range.retained_bounds();
+        let base = if start.operand_view().written_input_view().written_word32() == Some(0) {
+            base
+        } else {
             let mut discarded_facts = ExecutionFacts::new();
-            let start =
-                crate::kernel::canonicalized_offset_index_term(start.clone(), &mut discarded_facts);
-            let base = base.with_offset(canonical_offset_sum(
+            let start_offset = crate::kernel::canonicalized_offset_index_term(
+                start.old_form().clone(),
+                &mut discarded_facts,
+            );
+            base.with_offset(canonical_offset_sum(
                 base.offset.clone(),
-                canonical_scaled_offset(start, i64::from(element_width)),
-            ));
-            let mut obligations = path.obligations;
-            if enforce_range_guards {
-                match crate::kernel::memory_range_byte_count_span(
-                    range_start.clone(),
-                    range_end.clone(),
-                    element_width,
-                ) {
-                    crate::kernel::MemoryRangeSpan::ConstantValid => {}
-                    // A constant range that is reversed or wider than a `u32`
-                    // byte span prunes this path. Record why: the surviving
-                    // path count alone said only "no path".
-                    crate::kernel::MemoryRangeSpan::ConstantInvalid {
-                        element_count,
-                        byte_limit,
-                    } => {
-                        budget.record_dropped_range_span(element_count, element_width, byte_limit);
-                        return None;
-                    }
-                    // The span half of the stated range. It is owed here
-                    // like any other side condition of the lowering, and a
-                    // site assuming the lowered proposition as a hypothesis
-                    // proved elsewhere assumes it with the rest.
-                    crate::kernel::MemoryRangeSpan::Guards(guards) => {
-                        // Past one-byte elements the unsigned `fits` half is
-                        // the signed count bound, which is the spelling a
-                        // proof can write and a refusal can print.
-                        let guards = if element_width > 1 {
-                            crate::kernel::memory_range_span_guards(
-                                &MemoryRange::new_with_element_width(
-                                    base.clone(),
-                                    range_start.clone(),
-                                    range_end.clone(),
-                                    element_width,
-                                ),
-                            )
-                        } else {
-                            guards
-                        };
-                        let ordered = Proposition::condition_is(
-                            StoredConditionTerm::signed_less_equal(
+                canonical_scaled_offset(start_offset, i64::from(element_width)),
+            ))
+        };
+        if enforce_range_guards {
+            let (range_start, range_end) = (start.old_form().clone(), end.old_form().clone());
+            match crate::kernel::memory_range_byte_count_span(
+                range_start.clone(),
+                range_end.clone(),
+                element_width,
+            ) {
+                crate::kernel::MemoryRangeSpan::ConstantValid => {}
+                // A constant range that is reversed or wider than a `u32`
+                // byte span prunes this path. Record why: the surviving
+                // path count alone said only "no path".
+                crate::kernel::MemoryRangeSpan::ConstantInvalid {
+                    element_count,
+                    byte_limit,
+                } => {
+                    budget.record_dropped_range_span(element_count, element_width, byte_limit);
+                    return None;
+                }
+                // The span half of the stated range. It is owed here
+                // like any other side condition of the lowering, and a
+                // site assuming the lowered proposition as a hypothesis
+                // proved elsewhere assumes it with the rest.
+                crate::kernel::MemoryRangeSpan::Guards(guards) => {
+                    // Past one-byte elements the unsigned `fits` half is
+                    // the signed count bound, which is the spelling a
+                    // proof can write and a refusal can print.
+                    let guards = if element_width > 1 {
+                        crate::kernel::memory_range_span_guards(
+                            &MemoryRange::new_with_element_width(
+                                base.clone(),
                                 range_start.clone(),
                                 range_end.clone(),
+                                element_width,
                             ),
-                            true,
-                        );
-                        for guard in guards {
-                            // A guard this context refutes prunes the path;
-                            // record which, as the constant case does.
-                            let reversed = guard == ordered;
-                            if add_proof_obligation(&mut obligations, assumptions, guard).is_none()
-                            {
-                                budget.record_dropped_refuted_range_span(reversed);
-                                return None;
-                            }
+                        )
+                    } else {
+                        guards
+                    };
+                    let ordered = Proposition::condition_is(
+                        StoredConditionTerm::signed_less_equal(
+                            range_start.clone(),
+                            range_end.clone(),
+                        ),
+                        true,
+                    );
+                    for guard in guards {
+                        // A guard this context refutes prunes the path;
+                        // record which, as the constant case does.
+                        let reversed = guard == ordered;
+                        if add_proof_obligation(&mut obligations, assumptions, guard).is_none() {
+                            budget.record_dropped_refuted_range_span(reversed);
+                            return None;
                         }
                     }
                 }
             }
-            Some(SpecPropositionPath {
-                introductions: Vec::new(),
-                proposition: Proposition::MemoryLoadable {
-                    memory: memory.clone(),
-                    point: memory_point.clone(),
-                    base,
-                    bytes: (crate::kernel::memory_range_byte_count(
-                        range_start,
-                        range_end,
-                        element_width,
-                    ))
-                    .into(),
-                    wide: false,
-                },
-                facts: path.facts,
-                obligations,
-            })
         }
-        _ => None,
+        Some(SpecPropositionPath {
+            introductions: Vec::new(),
+            proposition: Proposition::MemoryLoadable {
+                memory: memory.clone(),
+                point: memory_point.clone(),
+                base,
+                bytes: range.loadable_byte_count(),
+                wide: false,
+            },
+            facts: path.facts,
+            obligations,
+        })
     })
     .collect())
 }
@@ -6229,7 +6193,7 @@ fn lower_mutex_held_at_state_in(
     Ok(paths
         .into_iter()
         .map(|path| {
-            let ProgramValue::Pointer(mutex) = path.value.into_native() else {
+            let Some(mutex) = path.value.pointer() else {
                 return invalid_mutex_held_path(
                     path.facts,
                     path.obligations,
@@ -6396,12 +6360,9 @@ fn lower_spec_predicate_proposition_at_state_in(
                         }
                         SpecPoint::At(point) => point.clone(),
                     };
-                    let point = match argument_path.value.native().as_ref() {
-                        ProgramValue::Pointer(pointer) => {
-                            indexed_array_version(&source, &pointer.address().base)
-                        }
-                        _ => None,
-                    };
+                    let point = argument_path.value.pointer().and_then(|pointer| {
+                        indexed_array_version(&source, &pointer.address().base)
+                    });
                     // A certified source can name the entire array when
                     // the history has no earlier indexed version.
                     let point = point.unwrap_or_else(|| {
@@ -6432,16 +6393,14 @@ fn lower_spec_predicate_proposition_at_state_in(
             };
             let [
                 Term::ExecutionState(_),
-                term_source_0 @ Term::ProgramValue(_),
-                term_source_1 @ Term::ProgramValue(_),
+                Term::ProgramValue(left),
+                Term::ProgramValue(right),
             ] = arguments.as_slice()
             else {
                 return Ok(Vec::new());
             };
-            let (Some(ProgramValue::Pointer(left)), Some(ProgramValue::Pointer(right))) = (
-                term_source_0.program_value_native(),
-                term_source_1.program_value_native(),
-            ) else {
+            let (Some(left), Some(right)) = (left.value().pointer(), right.value().pointer())
+            else {
                 return Ok(Vec::new());
             };
             if !left.program_type().is_object_pointer() || !right.program_type().is_object_pointer()

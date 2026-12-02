@@ -2295,7 +2295,7 @@ impl ProgramPoint {
         Some(entry.settled())
     }
 
-    pub(in crate::kernel) fn is_entry_read(&self) -> bool {
+    pub(crate) fn is_entry_read(&self) -> bool {
         matches!(self.read, ReadSelection::Entry)
             && self.path.matches_indexed_view(self.shared_memory())
     }
@@ -2713,6 +2713,19 @@ impl ProgramPoint {
         }
         version.read = ReadSelection::IndexedWrite(source.clone());
         Some(version)
+    }
+
+    /// The pointer this indexed read's defining store wrote to exactly `cell`.
+    pub(crate) fn indexed_pointer_store(&self, cell: &Address) -> Option<&crate::kernel::Pointer> {
+        match self.indexed_write()? {
+            MemoryDerivation::Store { pointer, value, .. } if pointer == cell => {
+                match value.native() {
+                    ProgramValue::Pointer(stored) => Some(stored),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
 
     /// The recorded value of this indexed read's defining store.

@@ -202,7 +202,6 @@ pub(crate) use eval::read_over_write_value;
 #[cfg(test)]
 pub(crate) use eval::record_load_variable_defining_fact;
 pub(crate) use eval::registered_load_bytes_for_variable;
-pub(crate) use eval::registered_load_for_variable;
 pub(crate) use eval::registered_load_origin_point_for_variable;
 #[cfg(test)]
 pub(crate) use eval::resolve_pending_heap_allocations;
@@ -217,6 +216,7 @@ pub(crate) use eval::{arithmetic_comparison_form, comparison_form};
 pub(crate) use eval::{
     load_variable_registry_len, with_load_variable_range, with_load_variable_registry_capacity,
 };
+pub(crate) use eval::{registered_load_for_variable, registered_load_point_for_variable};
 pub(crate) use eval::{
     registered_load_kind_for_variable, registered_load_origin_term_for_variable,
     registered_load_term_for_variable,

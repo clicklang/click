@@ -46,6 +46,50 @@ fn named_contract_refinement_binds_the_selected_machine_argument() {
     assert!(!capture.has_cached_native_argument());
 }
 
+#[test]
+fn call_map_keeps_the_selected_value_parameter_producer() {
+    use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, KernelType};
+    let _session = crate::kernel::VerificationSession::enter();
+    let function = program_function(
+        ProgramType::Void,
+        "consume",
+        vec![program_parameter("n", ProgramType::UInt32)],
+        ProgramStatement::Skip,
+    )
+    .with_trailing_value_parameters(1)
+    .unwrap();
+    let select = |ty| {
+        let root = KernelTerm::checked_call(KernelType::Program(ty), "selected_n".into(), vec![]);
+        let environment = ExecutionEnvironment::new().with_selected_call_values(
+            "consume",
+            vec![("n".into(), ExecutionValue::Shared(root.clone()).into())],
+        );
+        let state = ExecutionState::new();
+        let exports = KernelTermExport::machine_export_count();
+        let selected = call_value_arguments(
+            "consume",
+            function.contract_interface(),
+            &state,
+            &state,
+            &environment,
+            &PureFactContext::new(),
+            &mut ExecutionBudget::default(),
+        )
+        .unwrap();
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
+        (selected, root)
+    };
+    let (selected, root) = select(ProgramType::UInt32);
+    assert_eq!(selected.unwrap()[0].root(), Some(&root));
+    assert!(
+        select(ProgramType::Int32)
+            .0
+            .unwrap_err()
+            .contains("call map gives `n`")
+    );
+}
+
 // These older interface-algebra fixtures deliberately supply descriptions,
 // without a fact establishing a callback's contract. Keep their raw admission
 // controls separate from the production established-fact entry point.

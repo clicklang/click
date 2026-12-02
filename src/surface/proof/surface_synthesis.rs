@@ -1,5 +1,6 @@
 use super::*;
 use crate::kernel::MachineBinaryOp;
+#[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::{CompareRelation, MachineIntegerType, MachineOperandView, OverflowOperation};
 use crate::kernel::{MachineCastSpelling, cast_term};
@@ -419,11 +420,11 @@ fn range_struct_owners(
 /// pointer instead; a range on the struct pointer would count whole structs.
 fn synthesize_struct_loadable_segment(
     base: &Address,
-    bytes: &OldMachineTerm,
+    bytes: MachineOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> Option<SyntaxProposition> {
-    let bytes = bytes.as_const()?;
+    let bytes = bytes.word32_constant()?;
     for owner in range_struct_owners(parameter_binding, state) {
         let Some(start) = base
             .element_index_from_base_with_width(&owner.pointer, 1)
@@ -1517,7 +1518,7 @@ pub(in crate::surface::proof) fn synthesize_source_projection_proposition_with_b
     if let Proposition::MemoryLoadable { base, bytes, .. } = proposition {
         match synthesize_exact_external_zero_based_byte_range(
             base,
-            bytes.old_form(),
+            bytes.operand_view(),
             parameter_binding,
             state,
             bound_variables,
@@ -1879,12 +1880,38 @@ fn quantifier_name_is_free(
         && !folds::written_name_in_scope(name)
 }
 
+fn raise_written_word(
+    operand: MachineOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    match operand {
+        crate::kernel::MachineOperandView::Shared(root) => {
+            // The predicate can read a literal at a different format than it
+            // was written, such as an unsigned word in a signed guard.
+            if let crate::kernel::KernelTermNode::MachineLiteral(literal) = root.node()
+                && let (format, _) = literal.written_bits()
+                && root.ty() != &crate::kernel::KernelType::Program(format.program_type())
+            {
+                return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                    literal.value_at(format),
+                )));
+            }
+            raise_kernel_term(root, parameter_binding, state, bound_variables)
+        }
+        crate::kernel::MachineOperandView::Old(term) => {
+            synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)
+        }
+    }
+}
+
 /// `loadable(<base>[0..n])`: the whole named region, its byte count a
 /// multiple of the `int32` cell the segment counts in. The start index is
 /// zero, so the pointer's own offset is folded into the printed base.
 fn synthesize_zero_based_loadable_segment(
     base: &Address,
-    bytes: &OldMachineTerm,
+    bytes: MachineOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
@@ -1893,7 +1920,7 @@ fn synthesize_zero_based_loadable_segment(
     // faithful spelling when a folded byte count still identifies the named
     // pointer; otherwise retain the ordinary zero-based fallback for pointer
     // expressions whose offset has no recoverable written range.
-    if bytes.as_const().is_some()
+    if bytes.word32_constant().is_some()
         && let Some(named) = synthesize_named_range_loadable_segment(
             base,
             bytes,
@@ -1904,7 +1931,7 @@ fn synthesize_zero_based_loadable_segment(
     {
         return Some(named);
     }
-    let (element_count, element_pointer_type) = if let Some(byte_count) = bytes.as_const() {
+    let (element_count, element_pointer_type) = if let Some(byte_count) = bytes.word32_constant() {
         // A count that is not a whole number of four-byte units is a byte
         // span, spelled over the base viewed as bytes.
         if !byte_count.is_multiple_of(4) {
@@ -1918,11 +1945,13 @@ fn synthesize_zero_based_loadable_segment(
                 ProgramType::Int32Pointer,
             )
         }
-    } else if let binary_term!(Int32, Multiply, left, right) = bytes {
-        let elements = if right.as_const() == Some(4) {
-            left.as_ref()
-        } else if left.as_const() == Some(4) {
-            right.as_ref()
+    } else if let Some((MachineIntegerType::Int32, MachineBinaryOp::Multiply, [left, right])) =
+        bytes.binary()
+    {
+        let elements = if right.word32_constant() == Some(4) {
+            left
+        } else if left.word32_constant() == Some(4) {
+            right
         } else {
             return None;
         };
@@ -1930,13 +1959,14 @@ fn synthesize_zero_based_loadable_segment(
         // Its nonzero start must remain in the surface spelling; treating the
         // difference as a zero-based element count would lose that endpoint
         // and can accidentally attribute it to an unrelated index.
-        if let binary_term!(Int32, Subtract, _, start) = elements
-            && start.as_const() != Some(0)
+        if let Some((MachineIntegerType::Int32, MachineBinaryOp::Subtract, [_, start])) =
+            elements.binary()
+            && start.word32_constant() != Some(0)
         {
             return None;
         }
         (
-            contract_expression_to_program_expression(&synthesize_surface_bitvector(
+            contract_expression_to_program_expression(&raise_written_word(
                 elements,
                 parameter_binding,
                 state,
@@ -1944,10 +1974,13 @@ fn synthesize_zero_based_loadable_segment(
             )?)?,
             ProgramType::Int32Pointer,
         )
-    } else if !matches!(bytes, binary_term!(Int32, Subtract, _, _)) {
+    } else if !matches!(
+        bytes.binary(),
+        Some((MachineIntegerType::Int32, MachineBinaryOp::Subtract, _))
+    ) {
         // A byte span remains unscaled over an explicit byte pointer.
         (
-            contract_expression_to_program_expression(&synthesize_surface_bitvector(
+            contract_expression_to_program_expression(&raise_written_word(
                 bytes,
                 parameter_binding,
                 state,
@@ -1999,7 +2032,7 @@ fn synthesize_zero_based_loadable_segment(
 /// information to choose one spelling over another.
 fn synthesize_exact_external_zero_based_byte_range(
     base: &Address,
-    bytes: &OldMachineTerm,
+    bytes: MachineOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
@@ -2039,7 +2072,7 @@ fn synthesize_exact_external_zero_based_byte_range(
     if matches.next().is_some() {
         return Err(());
     }
-    let end = synthesize_surface_bitvector(bytes, parameter_binding, state, bound_variables)
+    let end = raise_written_word(bytes, parameter_binding, state, bound_variables)
         .and_then(|end| contract_expression_to_program_expression(&end))
         .ok_or(())?;
     let named = ProgramExpression::Variable(name);
@@ -2072,7 +2105,7 @@ fn synthesize_exact_external_zero_based_byte_range(
 /// is exactly what the caller's round-trip check rejects.
 fn synthesize_named_range_loadable_segment(
     base: &Address,
-    bytes: &OldMachineTerm,
+    bytes: MachineOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
@@ -2104,7 +2137,7 @@ fn synthesize_named_range_loadable_segment(
         } else {
             Some(state)
         };
-    if let Some(byte_count) = bytes.as_const() {
+    if let Some(byte_count) = bytes.word32_constant() {
         let (named, width, start) =
             named_range_bases(parameter_binding, named_pointer_state, state)
                 .into_iter()
@@ -2151,15 +2184,18 @@ fn synthesize_named_range_loadable_segment(
     }
     // The byte count as the segment lowering builds it: the element span,
     // scaled by the element width when that is not one byte.
-    let (span, scale) = match bytes {
-        binary_term!(Int32, Multiply, left, right) => match (left.as_const(), right.as_const()) {
-            (_, Some(scale)) => (left.as_ref(), scale),
-            (Some(scale), _) => (right.as_ref(), scale),
-            _ => return None,
-        },
-        span => (span, 1),
+    let (span, scale) = match bytes.binary() {
+        Some((MachineIntegerType::Int32, MachineBinaryOp::Multiply, [left, right])) => {
+            match (left.word32_constant(), right.word32_constant()) {
+                (_, Some(scale)) => (left, scale),
+                (Some(scale), _) => (right, scale),
+                _ => return None,
+            }
+        }
+        _ => (bytes, 1),
     };
-    let binary_term!(Int32, Subtract, end, start) = span else {
+    let Some((MachineIntegerType::Int32, MachineBinaryOp::Subtract, [end, start])) = span.binary()
+    else {
         return None;
     };
     // The named pointer this range starts from, and the element index the
@@ -2170,15 +2206,21 @@ fn synthesize_named_range_loadable_segment(
             named.width == scale
                 && base
                     .element_index_from_base_with_width(&named.pointer, named.width)
-                    .is_some_and(|index| index == **start)
+                    .is_some_and(|index| {
+                        crate::kernel::machine_operand_syntax_cmp(
+                            MachineOperandView::Old(&index),
+                            start,
+                        )
+                        .is_eq()
+                    })
         })?;
-    let start = contract_expression_to_program_expression(&synthesize_surface_bitvector(
+    let start = contract_expression_to_program_expression(&raise_written_word(
         start,
         parameter_binding,
         state,
         bound_variables,
     )?)?;
-    let end = contract_expression_to_program_expression(&synthesize_surface_bitvector(
+    let end = contract_expression_to_program_expression(&raise_written_word(
         end,
         parameter_binding,
         state,
@@ -2209,7 +2251,7 @@ fn synthesize_named_range_loadable_segment(
 /// `(index + 1) - index` form.
 fn synthesize_external_symbolic_element_range(
     base: &Address,
-    bytes: &OldMachineTerm,
+    bytes: MachineOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
@@ -2259,24 +2301,27 @@ fn synthesize_external_symbolic_element_range(
                 }
                 _ => return None,
             };
-            let one_element = binary_node!(
-                Int32,
-                Subtract,
-                Box::new(OldMachineTerm::add(
-                    index.clone(),
-                    OldMachineTerm::constant(1),
-                )),
-                Box::new(index.clone()),
-            );
-            if !matches!(bytes, bits32_constant!(1)) && bytes != &one_element {
-                return None;
+            if bytes.written_word32() != Some(1) {
+                let (
+                    MachineIntegerType::Int32,
+                    crate::kernel::MachineBinaryOp::Subtract,
+                    [end, start],
+                ) = bytes.binary()?
+                else {
+                    return None;
+                };
+                if !crate::kernel::machine_operand_syntax_cmp(start, index.operand_view()).is_eq()
+                    || !end.is_int32_successor_of(index.operand_view())
+                {
+                    return None;
+                }
             }
-            (!matches!(index, bits32_constant!(_))).then_some((
+            index.operand_view().written_word32().is_none().then_some((
                 crate::surface::surface_parameter_binding(parameter.binding_name()),
                 index,
             ))
         })?;
-    if matches!(bytes, bits32_constant!(1)) {
+    if bytes.written_word32() == Some(1) {
         // Keep the byte count constant in the re-lowered proposition by
         // moving the symbolic index into the named pointer expression and
         // spelling a zero-based one-byte range over that displaced pointer.
@@ -2300,15 +2345,15 @@ fn synthesize_external_symbolic_element_range(
             },
         });
     }
-    let start = contract_expression_to_program_expression(&synthesize_surface_bitvector(
-        &index,
+    let start = contract_expression_to_program_expression(&raise_written_word(
+        index.operand_view(),
         parameter_binding,
         state,
         bound_variables,
     )?)?;
-    let end_term = OldMachineTerm::add(index, OldMachineTerm::constant(1));
-    let end = contract_expression_to_program_expression(&synthesize_surface_bitvector(
-        &end_term,
+    let (_, _, [end, _]) = bytes.binary()?;
+    let end = contract_expression_to_program_expression(&raise_written_word(
+        end,
         parameter_binding,
         state,
         bound_variables,
@@ -2330,22 +2375,24 @@ fn synthesize_external_symbolic_element_range(
     })
 }
 
-fn is_reduced_one_element_byte_count(bytes: &OldMachineTerm) -> bool {
-    let binary_term!(Int32, Subtract, end, start) = bytes else {
+fn is_reduced_one_element_byte_count(bytes: MachineOperandView<'_>) -> bool {
+    let Some((MachineIntegerType::Int32, MachineBinaryOp::Subtract, [end, start])) = bytes.binary()
+    else {
         return false;
     };
-    *end.as_ref() == OldMachineTerm::add(start.as_ref().clone(), OldMachineTerm::constant(1))
+    end.is_int32_successor_of(start)
 }
 
-fn is_one_element_byte_count(bytes: &OldMachineTerm) -> bool {
-    matches!(bytes, bits32_constant!(1)) || is_reduced_one_element_byte_count(bytes)
+fn is_one_element_byte_count(bytes: MachineOperandView<'_>) -> bool {
+    bytes.written_word32() == Some(1) || is_reduced_one_element_byte_count(bytes)
 }
 
-fn int32_scaled_value(offset: &AddressOffset, width: i64) -> Option<OldMachineTerm> {
+fn int32_scaled_value(
+    offset: &AddressOffset,
+    width: i64,
+) -> Option<crate::kernel::SharedMachineIntegerTerm> {
     match offset.view() {
-        OffsetView::Int32Scaled { index, byte_width } if byte_width == width => {
-            Some(index.structural_value().clone())
-        }
+        OffsetView::Int32Scaled { index, byte_width } if byte_width == width => Some(index),
         _ => None,
     }
 }
@@ -2916,10 +2963,10 @@ fn synthesize_surface_atomic_proposition(
         // Type evidence about a pointer is `is_a<T>(p)`. Its class is the one
         // the pointer's evidence carries, and names this exact fact.
         if crate::kernel::is_object_type_predicate_name(name) {
-            let [argument] = kernel_arguments.as_slice() else {
+            let [Term::ProgramValue(argument)] = kernel_arguments.as_slice() else {
                 return None;
             };
-            let Some(ProgramValue::Pointer(pointer)) = argument.program_value_native() else {
+            let Some(pointer) = argument.pointer() else {
                 return None;
             };
             let class = pointer.object_class()?;
@@ -2944,16 +2991,10 @@ fn synthesize_surface_atomic_proposition(
         while index < kernel_arguments.len() {
             match &kernel_arguments[index] {
                 Term::ArrayReadPoint(point) => {
-                    let Some(term_source_0 @ Term::ProgramValue(_)) =
-                        kernel_arguments.get(index + 1)
-                    else {
+                    let Term::ProgramValue(value) = kernel_arguments.get(index + 1)? else {
                         return None;
                     };
-                    let (Some(ProgramValue::Pointer(pointer)),) =
-                        (term_source_0.program_value_native(),)
-                    else {
-                        return None;
-                    };
+                    let pointer = value.pointer()?;
                     call_arguments.push(synthesize_at_read_origin(point, state, |selected| {
                         synthesize_surface_pointer_expression(
                             pointer,
@@ -2964,38 +3005,33 @@ fn synthesize_surface_atomic_proposition(
                     })?);
                     index += 2;
                 }
-                term_source_0 @ Term::ProgramValue(_)
-                    if let Some(ProgramValue::Pointer(pointer)) =
-                        term_source_0.program_value_native() =>
-                {
-                    call_arguments.push(synthesize_surface_pointer_expression(
-                        pointer,
-                        parameter_binding,
-                        state,
-                        bound_variables,
-                    )?);
-                    index += 1;
-                }
-                term_source_0 @ Term::ProgramValue(_)
-                    if let Some(
-                        ProgramValue::Int8(value)
-                        | ProgramValue::UInt8(value)
-                        | ProgramValue::Int16(value)
-                        | ProgramValue::UInt16(value)
-                        | ProgramValue::Int32(value)
-                        | ProgramValue::UInt32(value)
-                        | ProgramValue::Int64(value)
-                        | ProgramValue::UInt64(value)
-                        | ProgramValue::Int128(value)
-                        | ProgramValue::UInt128(value),
-                    ) = term_source_0.program_value_native() =>
-                {
-                    call_arguments.push(synthesize_surface_bitvector(
-                        value,
-                        parameter_binding,
-                        state,
-                        bound_variables,
-                    )?);
+                Term::ProgramValue(value) => {
+                    let expression = if let Some(pointer) = value.pointer() {
+                        synthesize_surface_pointer_expression(
+                            pointer,
+                            parameter_binding,
+                            state,
+                            bound_variables,
+                        )?
+                    } else {
+                        MachineIntegerType::from_program_type(value.program_type())?;
+                        if let Some(root) = value.producer_root() {
+                            raise_kernel_term(&root, parameter_binding, state, bound_variables)?
+                        } else {
+                            let (_, MachineOperandView::Old(word)) =
+                                value.value().written_machine()?
+                            else {
+                                return None;
+                            };
+                            synthesize_surface_bitvector(
+                                word,
+                                parameter_binding,
+                                state,
+                                bound_variables,
+                            )?
+                        }
+                    };
+                    call_arguments.push(expression);
                     index += 1;
                 }
                 _ => return None,
@@ -3148,7 +3184,7 @@ fn synthesize_surface_atomic_proposition(
     {
         let loadable = synthesize_zero_based_loadable_segment(
             base,
-            bytes.old_form(),
+            bytes.operand_view(),
             parameter_binding,
             state,
             bound_variables,
@@ -3156,7 +3192,7 @@ fn synthesize_surface_atomic_proposition(
         .or_else(|| {
             synthesize_named_range_loadable_segment(
                 base,
-                bytes.old_form(),
+                bytes.operand_view(),
                 parameter_binding,
                 state,
                 bound_variables,
@@ -4264,24 +4300,7 @@ fn synthesize_overflow_proposition(
         OverflowOperation::Multiply => SyntaxTerm::Multiply,
         _ => return None,
     };
-    let raise = |operand: crate::kernel::MachineOperandView<'_>| match operand {
-        crate::kernel::MachineOperandView::Shared(root) => {
-            // The predicate can read a literal at a different format than it
-            // was written, such as an unsigned word in a signed guard.
-            if let crate::kernel::KernelTermNode::MachineLiteral(literal) = root.node()
-                && let (format, _) = literal.written_bits()
-                && root.ty() != &crate::kernel::KernelType::Program(format.program_type())
-            {
-                return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                    literal.value_at(format),
-                )));
-            }
-            raise_kernel_term(root, parameter_binding, state, bound_variables)
-        }
-        crate::kernel::MachineOperandView::Old(term) => {
-            synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)
-        }
-    };
+    let raise = |operand| raise_written_word(operand, parameter_binding, state, bound_variables);
     let [left, right] = arguments;
     let left = Box::new(raise(left)?);
     let right = Box::new(raise(right)?);
@@ -5668,13 +5687,12 @@ pub(super) fn synthesize_surface_pointer_offset(
                         state,
                         bound_variables,
                     )?)?;
-                let index =
-                    contract_expression_to_program_expression(&synthesize_surface_bitvector(
-                        index.structural_value(),
-                        parameter_binding,
-                        state,
-                        bound_variables,
-                    )?)?;
+                let index = contract_expression_to_program_expression(&raise_written_word(
+                    index.operand_view(),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?)?;
                 Some(SyntaxTerm::ProgramExpression(ProgramExpression::Add(
                     Box::new(base),
                     Box::new(index),
@@ -5688,8 +5706,8 @@ pub(super) fn synthesize_surface_pointer_offset(
         OffsetView::Int32Scaled {
             index,
             byte_width: 1 | 4,
-        } => synthesize_surface_bitvector(
-            index.structural_value(),
+        } => raise_written_word(
+            index.operand_view(),
             parameter_binding,
             state,
             bound_variables,
@@ -6676,7 +6694,7 @@ fn synthesize_surface_bitvector(
                 return slices::raise_slice_count(term, parameter_binding, state, bound_variables);
             }
             if memory.read_version_id().is_some() {
-                let value_type = load_kind_value_type(*kind)?;
+                let value_type = kind.scalar_read_type()?;
                 return synthesize_point_read(
                     memory,
                     kernel_pointer,
@@ -6898,10 +6916,7 @@ fn synthesize_surface_bitvector(
                         state,
                         bound_variables,
                     )?;
-                    return Some(synthesize_memory_load(
-                        pointer,
-                        load_kind_value_type(*kind)?,
-                    ));
+                    return Some(synthesize_memory_load(pointer, kind.scalar_read_type()?));
                 }
                 let pointer = synthesize_surface_pointer(
                     kernel_pointer,
@@ -6918,7 +6933,7 @@ fn synthesize_surface_bitvector(
                     if kernel_pointer.base == AddressBase::ExternalArgument {
                         return None;
                     }
-                    let value_type = load_kind_value_type(*kind)?;
+                    let value_type = kind.scalar_read_type()?;
                     // The read's memory selects `old(..)`, `at(point, ..)` or
                     // the current state; the call's result names the pointer
                     // in that state.
@@ -7375,17 +7390,17 @@ fn synthesize_parameter_field_indexed_int32_load(
         };
         // The field's value is its load, or the load variable naming that
         // load at this state.
-        let named_load = match value.structural_value() {
-            OldMachineTerm::Variable(variable) => registered_load_in_state(variable, state),
-            _ => None,
-        };
-        let OldMachineTerm::MemoryLoad(_, field_pointer, _) =
-            named_load.as_ref().unwrap_or(value.structural_value())
-        else {
-            return None;
-        };
+        let word = value.operand_view();
+        let named_load = word
+            .variable()
+            .and_then(|variable| registered_load_in_state(variable, state));
+        let (_, field_pointer, _) = named_load
+            .as_ref()
+            .map(MachineOperandView::from)
+            .unwrap_or(word)
+            .written_read_point()?;
         let field = synthesize_struct_field_load(
-            field_pointer,
+            &field_pointer,
             ProgramType::Int32Pointer,
             parameter_binding,
             state,
@@ -7395,8 +7410,8 @@ fn synthesize_parameter_field_indexed_int32_load(
             Some(OffsetView::Int32Scaled {
                 index,
                 byte_width: 4,
-            }) => synthesize_surface_bitvector(
-                index.structural_value(),
+            }) => raise_written_word(
+                index.operand_view(),
                 parameter_binding,
                 state,
                 bound_variables,
@@ -8003,22 +8018,6 @@ fn call_result_pointer_expression(
             bound_variables,
         )?),
     ))
-}
-
-/// The program type a load of `kind` reads.
-fn load_kind_value_type(kind: crate::kernel::LoadKind) -> Option<ProgramType> {
-    Some(match kind {
-        crate::kernel::LoadKind::Int8 => ProgramType::Int8,
-        crate::kernel::LoadKind::UInt8 => ProgramType::UInt8,
-        crate::kernel::LoadKind::Int16 => ProgramType::Int16,
-        crate::kernel::LoadKind::UInt16 => ProgramType::UInt16,
-        crate::kernel::LoadKind::Int32 => ProgramType::Int32,
-        crate::kernel::LoadKind::UInt32 => ProgramType::UInt32,
-        crate::kernel::LoadKind::Bits64 => ProgramType::Int64,
-        crate::kernel::LoadKind::Int128 => ProgramType::Int128,
-        crate::kernel::LoadKind::UInt128 => ProgramType::UInt128,
-        _ => return None,
-    })
 }
 
 fn synthesize_typed_load(pointer: SyntaxTerm, value_type: ProgramType) -> SyntaxTerm {

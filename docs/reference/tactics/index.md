@@ -340,6 +340,7 @@ the one execution transition that fails.
 | `let { result: name } = step()` | simple | Specialized | Bind a checked assignment, call, or scalar step result. | [Reference](#binding-a-statement-result) |
 | `step_until(statement(i).entry)` | smart | Specialized | Execute up to a selected source point, or to `function.exit`, without splitting. | [Reference](#execution-to-a-point) |
 | `branch [ensuring { ... }] { true => { ... } false => { ... } }` | control | Core | Prove and join the arms of source control flow. | [Reference](#source-branches) |
+| `finish()` | control | Core | Continue one C branch arm through the rest of the function to prove its postconditions. | [Reference](#source-branches) |
 | `loop [name] { ... }` | control | Core | Prove a loop from its invariants and ranking obligations. | [Reference](#loop-transitions) |
 | `step(Contract)` | simple | Specialized | Select a named contract for a call. | [Reference](#calls-through-named-contracts) |
 | `step(callee, { binder: instance })` | simple | Specialized | Map a call's instance binders and value parameters, and name what it produces. | [Reference](#calls-with-binder-maps) |
@@ -757,6 +758,13 @@ arms establish. `owns name: resource(...);` in it exports an instance that
 carries fields: each arm supplies the instance it has bound to `name`, the join
 gives `name` a fresh model, and the interface's `fact` entries are what the
 proof knows about it (`mdtests/branch_ensuring_named_resource.md`).
+
+In a function proof, write `finish();` in the initial tactic sequence of a
+direct C branch arm once it reaches the branch's shared continuation. The
+remaining proof in that arm can step through the shared code using the arm's
+facts and prove the function's postconditions. Only an arm that rejoins
+owes the branch's `ensuring` facts. Put any common proof after the branch
+only if an arm reaches that continuation (see `mdtests/branch_arm_finish.md`).
 
 A comparison with `at(mark, ...)` freezes only that marked expression; the
 current side is checked in both arms and the joined state.

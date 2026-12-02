@@ -291,6 +291,11 @@ mod tests {
 /// Exact program payload storage for protocol values and native output DTOs.
 #[derive(Clone)]
 pub struct StoredProgramValue(RetainedProgramValue);
+impl From<StoredMachineTerm> for StoredProgramValue {
+    fn from(value: StoredMachineTerm) -> Self {
+        Self(value.0)
+    }
+}
 impl From<RetainedProgramValue> for StoredProgramValue {
     fn from(value: RetainedProgramValue) -> Self {
         Self(value)
@@ -339,6 +344,13 @@ impl StoredProgramValue {
 
     pub(crate) fn producer_root(&self) -> Option<KernelTerm> {
         self.0.producer_root()
+    }
+
+    pub(crate) fn pointer(&self) -> Option<&Pointer> {
+        if MachineIntegerType::from_program_type(self.program_type()).is_some() {
+            return None;
+        }
+        self.value().pointer()
     }
 
     pub(crate) fn machine_literal(&self) -> Option<MachineIntegerConstant> {

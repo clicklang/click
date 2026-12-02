@@ -501,7 +501,7 @@ pub fn execution_state_justifies_loadability_obligation(
                     None => crate::kernel::resource_context_has_symbolic_range_read(
                         state.resources(),
                         base,
-                        bytes.old_form(),
+                        bytes.operand_view(),
                         assumptions,
                     ),
                 }
@@ -632,9 +632,13 @@ pub fn loadable_covered_by_fact(assumptions: &PureFactContext, goal: &Propositio
                 // The region rule reasons at element granularity and can cover a
                 // constant-size cell even when its symbolic byte offset is too wide
                 // for this rule's signed arithmetic.
-                if assumptions
-                    .simplify_bitvector_under_assumptions(bytes.old_form())
-                    .as_const()
+                let width = assumptions.simplify_machine_operand_under_assumptions(
+                    bytes.operand_view(),
+                    MachineIntegerType::Int32,
+                );
+                if width
+                    .operand_view()
+                    .word32_constant()
                     .is_some_and(|byte_width| {
                         assumptions.proves_loadable_cell_from_region_elements(
                             fact_base,
@@ -653,10 +657,6 @@ pub fn loadable_covered_by_fact(assumptions: &PureFactContext, goal: &Propositio
                 };
                 let delta = assumptions.simplify_machine_operand_under_assumptions(
                     delta_bytes.operand_view(),
-                    MachineIntegerType::Int32,
-                );
-                let width = assumptions.simplify_machine_operand_under_assumptions(
-                    bytes.operand_view(),
                     MachineIntegerType::Int32,
                 );
                 let span = assumptions.simplify_machine_operand_under_assumptions(
@@ -3443,7 +3443,7 @@ pub(super) fn resources_certify_loadability(
             || crate::kernel::resource_context_has_symbolic_range_read(
                 resources,
                 base,
-                bytes.old_form(),
+                bytes.operand_view(),
                 assumptions,
             ))
 }

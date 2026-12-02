@@ -13,7 +13,6 @@
 //! checked steps are retained directly for expansion.
 use super::*;
 use crate::kernel::CompareRelation;
-use crate::kernel::{bits32_constant, int64_constant, uint64_constant};
 
 /// Which integers a goal orders: the 64-bit ones, or `uint32`, whose order
 /// this route reads only for an order goal ([`Carrier::of_order_goal`]).

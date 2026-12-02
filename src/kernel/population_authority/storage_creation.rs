@@ -1720,11 +1720,8 @@ impl CreationEvents {
         &self,
         description: &ResourceDescription,
     ) -> Option<ResourceDescription> {
-        let Some(crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))) =
-            description.arguments().first()
-        else {
-            return None;
-        };
+        let anchor = description.arguments().program_value(0)?;
+        let pointer = anchor.pointer()?;
         if !description.resource_arguments().is_empty() {
             return None;
         }
@@ -1734,14 +1731,9 @@ impl CreationEvents {
         } else if description.arguments().len() > 1 {
             ResourceDescription::new(
                 description.family().into(),
-                vec![
-                    description
-                        .arguments()
-                        .get(0)
-                        .expect("argument index")
-                        .into_native(),
-                ]
-                .into(),
+                crate::kernel::ResourceArguments::from_stored(
+                    description.arguments().stored_field(0),
+                ),
                 description.schema().clone(),
             )
             .with_population_arity(description.arguments().len())

@@ -261,6 +261,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "fact",
     "false",
     "field",
+    "finish",
     "fold",
     "forall",
     "fn",
@@ -5120,8 +5121,8 @@ impl RecordedStates {
         let state = self
             .get(&ProgramPointSelector::ProgramPoint(point))
             .ok_or("`.allocation` names an allocation this proof has not executed yet")?;
-        let result_value = state.locals().get_native(&local);
-        let Some(ProgramValue::Pointer(result)) = result_value.as_deref() else {
+        let result_value = state.locals().get(&local);
+        let Some(result) = result_value.and_then(|value| value.pointer()) else {
             return Err("allocation result was not recorded at its exit".to_string());
         };
         state
@@ -5509,10 +5510,7 @@ impl RecordedStates {
             return;
         };
         let result = |state: &ExecutionState| {
-            let native = state.locals().get_native(local)?;
-            let ProgramValue::Pointer(value) = native.as_ref() else {
-                return None;
-            };
+            let value = state.locals().get(local)?.pointer()?;
             state
                 .memory()
                 .fresh_allocation_identity(value)
@@ -6675,6 +6673,7 @@ pub enum ProofTactic {
     Both(ProofBoth),
     All(ProofAll),
     Branch(ProofBranch),
+    Finish,
     CallOutcomes(ProofCallOutcomes),
     Loop(StructuralClause),
     ObserveResource(ResourceClause),
@@ -6845,6 +6844,7 @@ pub enum ControlTactic {
     If,
     Cases,
     Branch,
+    Finish,
     CallOutcomes,
     Loop,
 }
@@ -7030,6 +7030,11 @@ pub const PUBLIC_TACTIC_FORMS: &[PublicTacticForm] = &[
     PublicTacticForm {
         id: "branch",
         syntax: "branch",
+        class: "control",
+    },
+    PublicTacticForm {
+        id: "finish",
+        syntax: "finish()",
         class: "control",
     },
     PublicTacticForm {
@@ -7282,6 +7287,7 @@ impl ProofTactic {
             Self::Cases(_) => TacticClass::Control(ControlTactic::Cases),
             Self::Both(_) | Self::All(_) => TacticClass::Control(ControlTactic::Both),
             Self::Branch(_) => TacticClass::Control(ControlTactic::Branch),
+            Self::Finish => TacticClass::Control(ControlTactic::Finish),
             Self::CallOutcomes(_) => TacticClass::Control(ControlTactic::CallOutcomes),
             Self::Loop(_) => TacticClass::Control(ControlTactic::Loop),
             Self::Sorry => TacticClass::Sorry,

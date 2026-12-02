@@ -5927,44 +5927,6 @@ pub(super) fn collect_loop_preservation_summary(
     })
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct EvaluatedMemorySegment {
-    pub(super) base: Address,
-    pub(super) provenance: Address,
-    /// The array object of the pointer that names the segment, without
-    /// bounds of its own.
-    pub(super) carrier: crate::kernel::primitives::ArrayObject,
-    pub(super) start: OldMachineTerm,
-    pub(super) end: OldMachineTerm,
-    pub(super) element_width: u32,
-    pub(super) kind: RangeIndexKind,
-    pub(super) formation_coverage: std::sync::Arc<[Proposition]>,
-}
-
-impl EvaluatedMemorySegment {
-    /// The range this segment denotes, in its own index kind.
-    pub(super) fn into_range(self) -> MemoryRange {
-        let provenance = self.provenance;
-        let range = match self.kind {
-            RangeIndexKind::Int32 => MemoryRange::new_with_element_width(
-                self.base,
-                self.start,
-                self.end,
-                self.element_width,
-            ),
-            RangeIndexKind::UInt64 => {
-                MemoryRange::new_wide(self.base, self.start, self.end, self.element_width)
-            }
-        };
-        let mut range = range;
-        range.formation_coverage = self.formation_coverage;
-        range
-            .with_provenance(provenance)
-            .with_carrier_array(self.carrier)
-            .with_typed_carrier()
-    }
-}
-
 fn evaluate_whole_loop_effect_ranges(
     before_state: &ExecutionState,
     effect_checks: &[LoopEffectCheck],
@@ -6004,15 +5966,9 @@ fn evaluate_whole_loop_effect_ranges(
                 let mut ranges = Vec::new();
                 let mut failed = false;
                 for segment in segments {
-                    let element_width = segment.element_width;
                     match evaluate_loop_effect_segment(before_state, segment, assumptions, budget)?
                     {
-                        Ok(segment) => ranges.push(MemoryRange::new_with_element_width(
-                            segment.base,
-                            segment.start,
-                            segment.end,
-                            element_width,
-                        )),
+                        Ok(segment) => ranges.push(segment.spatial_key()),
                         Err(_) => {
                             failed = true;
                             break;
@@ -7931,19 +7887,7 @@ pub(super) fn collect_loop_effect_check_obligations(
         let segments = match check.effect() {
             LoopEffect::Mutable(segments) => {
                 if let Some(validated) = check.validated_ranges() {
-                    validated
-                        .iter()
-                        .map(|range| EvaluatedMemorySegment {
-                            provenance: range.provenance.clone(),
-                            carrier: range.carrier_array().clone(),
-                            base: range.base.clone(),
-                            start: range.bound_terms().0.clone(),
-                            end: range.bound_terms().1.clone(),
-                            element_width: range.element_width,
-                            kind: range.kind(),
-                            formation_coverage: range.formation_coverage.clone(),
-                        })
-                        .collect()
+                    validated.to_vec()
                 } else if matches!(
                     check.origin(),
                     LoopEffectOrigin::InheritedResourceDerived | LoopEffectOrigin::DeclaredResource
@@ -8046,7 +7990,7 @@ pub(super) fn evaluate_loop_effect_segment(
     segment: &MemorySegment,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Result<EvaluatedMemorySegment, ValueRefusal>> {
+) -> ExecutionResult<Result<MemoryRange, ValueRefusal>> {
     Ok(
         evaluate_loop_effect_segment_with_facts(state, segment, assumptions, budget)?.map(
             |(mut segment, facts)| {
@@ -8073,16 +8017,17 @@ pub(super) fn evaluate_loop_effect_segment_with_facts(
     segment: &MemorySegment,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Result<(EvaluatedMemorySegment, ExecutionFacts), ValueRefusal>> {
+) -> ExecutionResult<Result<(MemoryRange, ExecutionFacts), ValueRefusal>> {
     let mut facts = Vec::new();
     let mut evaluate = |expression: &ProgramExpression, label: &str| {
         let local_assumptions = assumptions_with_path_context(assumptions, &facts, &[]);
-        let evaluated = evaluate_loop_effect_segment_value_with_facts(
+        let evaluated = evaluate_loop_effect_segment_value_retained_capturing(
             state,
             expression,
             &local_assumptions,
             label,
             budget,
+            None,
         )?;
         let (value, new_facts) = match evaluated {
             Ok(evaluated) => evaluated,
@@ -8095,88 +8040,50 @@ pub(super) fn evaluate_loop_effect_segment_with_facts(
         }
         Ok(Ok(value))
     };
-    let base = match evaluate(&segment.base, "segment base")? {
-        Ok(ProgramValue::Pointer(pointer)) => pointer,
-        Ok(value) => {
-            return Ok(Err(ValueRefusal::from(format!(
-                "segment base evaluated to a {} value, not a pointer",
-                super::functions::program_type_spelling(value.program_type())
-            ))));
-        }
+    let base_value = match evaluate(&segment.base, "segment base")? {
+        Ok(value) => value,
         Err(message) => return Ok(Err(message)),
     };
-    let base_value = base;
-    let base = base_value.address().clone();
-    let start_value = evaluate(&segment.start, "segment start")?;
-    let end_value = evaluate(&segment.end, "segment end")?;
-    // A range with a 64-bit bound retains that bound's width.
-    // Evaluate each endpoint only once.
-    if let (Ok(start), Ok(end)) = (&start_value, &end_value)
-        && let Some((start, end)) = crate::kernel::wide_range_bounds(start, end)
-    {
-        let evaluated = EvaluatedMemorySegment {
-            provenance: base_value.provenance().clone(),
-            carrier: crate::kernel::primitives::ArrayObject::from_parts(
-                base_value.bounds_are_known(),
-                None,
-                base_value.bounds_owner().cloned(),
-            ),
+    let Some(base) = base_value.pointer() else {
+        return Ok(Err(ValueRefusal::from(format!(
+            "segment base evaluated to a {} value, not a pointer",
+            super::functions::program_type_spelling(base_value.program_type())
+        ))));
+    };
+    let start = evaluate(&segment.start, "segment start")?;
+    let end = evaluate(&segment.end, "segment end")?;
+    let evaluated = if let (Ok(start), Ok(end)) = (&start, &end)
+        && let Some(range) = MemoryRange::from_retained_bounds(
             base,
-            start,
-            end,
-            element_width: segment.element_width,
-            kind: RangeIndexKind::UInt64,
-            formation_coverage: Default::default(),
+            start.clone(),
+            end.clone(),
+            segment.element_width,
+        ) {
+        range
+    } else {
+        let narrow = |value: Result<ExecutionValue, ValueRefusal>, label: &str| {
+            let value = value?;
+            let ty = value.program_type();
+            value.narrow_range_index().ok_or_else(|| {
+                ValueRefusal::from(format!(
+                    "segment {label} evaluated to a {} value, not an int32",
+                    super::functions::program_type_spelling(ty)
+                ))
+            })
         };
-        let context = assumptions_with_path_context(assumptions, &facts, &[]);
-        if let Some(refusal) = segment_bounds_refusal(&base_value, &evaluated, &context) {
-            return Ok(Err(refusal.into()));
-        }
-        return Ok(Ok((evaluated, facts.into())));
-    }
-    let start = match start_value {
-        Ok(ProgramValue::Int32(value)) => value,
-        Ok(value) if crate::kernel::narrow_range_constant(&value).is_some() => {
-            crate::kernel::narrow_range_constant(&value).expect("checked above")
-        }
-        Ok(value) => {
-            return Ok(Err(ValueRefusal::from(format!(
-                "segment start evaluated to a {} value, not an int32",
-                super::functions::program_type_spelling(value.program_type())
-            ))));
-        }
-        Err(message) => return Ok(Err(message)),
-    };
-    let end = match end_value {
-        Ok(ProgramValue::Int32(value)) => value,
-        Ok(value) if crate::kernel::narrow_range_constant(&value).is_some() => {
-            crate::kernel::narrow_range_constant(&value).expect("checked above")
-        }
-        Ok(value) => {
-            return Ok(Err(ValueRefusal::from(format!(
-                "segment end evaluated to a {} value, not an int32",
-                super::functions::program_type_spelling(value.program_type())
-            ))));
-        }
-        Err(message) => return Ok(Err(message)),
-    };
-    let element_width = segment.element_width;
-    let evaluated = EvaluatedMemorySegment {
-        provenance: base_value.provenance().clone(),
-        carrier: crate::kernel::primitives::ArrayObject::from_parts(
-            base_value.bounds_are_known(),
-            None,
-            base_value.bounds_owner().cloned(),
-        ),
-        base,
-        start,
-        end,
-        element_width,
-        kind: RangeIndexKind::Int32,
-        formation_coverage: Default::default(),
+        let start = match narrow(start, "start") {
+            Ok(value) => value,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        let end = match narrow(end, "end") {
+            Ok(value) => value,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        MemoryRange::from_retained_bounds(base, start, end, segment.element_width)
+            .expect("int32 segment bounds")
     };
     let context = assumptions_with_path_context(assumptions, &facts, &[]);
-    if let Some(refusal) = segment_bounds_refusal(&base_value, &evaluated, &context) {
+    if let Some(refusal) = memory_range_bounds_refusal(base, &evaluated, &context) {
         return Ok(Err(refusal.into()));
     }
     Ok(Ok((evaluated, facts.into())))
@@ -8454,7 +8361,7 @@ fn evaluate_loop_effect_segment_value_retained_capturing(
 }
 
 pub(super) fn loop_effect_segment_contains_pointer(
-    segment: &EvaluatedMemorySegment,
+    segment: &MemoryRange,
     pointer: &Address,
     bytes: u32,
     assumptions: &PureFactContext,
@@ -8464,23 +8371,19 @@ pub(super) fn loop_effect_segment_contains_pointer(
     if crate::kernel::primitives::is_unnamed_footprint_base(&segment.base) {
         return true;
     }
-    assumptions.pointer_access_in_memory_range(pointer, bytes, &segment.clone().into_range())
+    assumptions.pointer_access_in_memory_range(pointer, bytes, segment)
 }
 
 pub(super) fn loop_effect_segment_contains_range(
-    segment: &EvaluatedMemorySegment,
+    segment: &MemoryRange,
     range: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
     if crate::kernel::primitives::is_unnamed_footprint_base(&segment.base) {
         return true;
     }
-    if range.wide_bounds().is_some() || segment.kind == RangeIndexKind::UInt64 {
-        return crate::kernel::primitives::wide_memory_range_covers(
-            &segment.clone().into_range(),
-            range,
-            assumptions,
-        );
+    if range.kind() == RangeIndexKind::UInt64 || segment.kind() == RangeIndexKind::UInt64 {
+        return crate::kernel::primitives::wide_memory_range_covers(segment, range, assumptions);
     }
     if range.element_width() != segment.element_width {
         return false;
@@ -8494,18 +8397,18 @@ pub(super) fn loop_effect_segment_contains_range(
     let range_start = crate::kernel::assumptions::index_binary(
         MachineBinaryOp::Add,
         base_index.operand_view(),
-        MachineOperandView::Old(range.start()),
+        range.retained_bounds().0.operand_view(),
     );
     let range_end = crate::kernel::assumptions::index_binary(
         MachineBinaryOp::Add,
         base_index.operand_view(),
-        MachineOperandView::Old(range.end()),
+        range.retained_bounds().1.operand_view(),
     );
     condition_is_decided_true(
         assumptions,
         &crate::kernel::assumptions::index_comparison(
             CompareRelation::LessEqual,
-            MachineOperandView::Old(&segment.start),
+            segment.retained_bounds().0.operand_view(),
             range_start.operand_view(),
         ),
     ) && condition_is_decided_true(
@@ -8513,7 +8416,7 @@ pub(super) fn loop_effect_segment_contains_range(
         &crate::kernel::assumptions::index_comparison(
             CompareRelation::LessEqual,
             range_end.operand_view(),
-            MachineOperandView::Old(&segment.end),
+            segment.retained_bounds().1.operand_view(),
         ),
     )
 }
@@ -8542,7 +8445,7 @@ fn describe_loop_footprint_range(
 
 /// How many mutable segments the loop declared and could evaluate, for a
 /// loop-effect refusal.
-fn describe_loop_footprint_segments(segments: &[EvaluatedMemorySegment]) -> String {
+fn describe_loop_footprint_segments(segments: &[MemoryRange]) -> String {
     match segments.len() {
         0 => "the loop declares no mutable memory".to_string(),
         1 => "no part of its one mutable segment covers it".to_string(),
@@ -9931,48 +9834,9 @@ fn with_retained_bounds(
 /// otherwise let the callee read `pair.second` through it. An empty range
 /// claims nothing. A pointer without bounds is bounded by its complete
 /// object, as before.
-fn segment_bounds_refusal(
-    base: &Pointer,
-    segment: &EvaluatedMemorySegment,
-    assumptions: &PureFactContext,
-) -> Option<String> {
-    range_bounds_refusal(
-        base,
-        &segment.start,
-        &segment.end,
-        segment.element_width,
-        segment.kind,
-        assumptions,
-    )
-}
-
-/// [`segment_bounds_refusal`] for a lowered range: a proof step's clause
-/// names its range through the same pointer value.
 pub(crate) fn memory_range_bounds_refusal(
     base: &Pointer,
     range: &MemoryRange,
-    assumptions: &PureFactContext,
-) -> Option<String> {
-    let (start, end) = match range.wide_bounds() {
-        Some(bounds) => bounds,
-        None => (range.start(), range.end()),
-    };
-    range_bounds_refusal(
-        base,
-        start,
-        end,
-        range.element_width(),
-        range.kind(),
-        assumptions,
-    )
-}
-
-fn range_bounds_refusal(
-    base: &Pointer,
-    start: &OldMachineTerm,
-    end: &OldMachineTerm,
-    element_width: u32,
-    kind: RangeIndexKind,
     assumptions: &PureFactContext,
 ) -> Option<String> {
     let crate::kernel::assumptions::PointerDomain::Selected(bounds) =
@@ -9980,6 +9844,9 @@ fn range_bounds_refusal(
     else {
         return None;
     };
+    let (start, end) = range.bound_terms();
+    let element_width = range.element_width();
+    let kind = range.kind();
     let refusal = || {
         Some(match bounds.constant_width() {
             Some(width) => format!(
@@ -10128,7 +9995,18 @@ mod pointer_domain_clause_tests {
                     )
                 };
                 assert_eq!(
-                    range_bounds_refusal(&base, &start, &end, 4, kind, &context).is_some(),
+                    memory_range_bounds_refusal(
+                        &base,
+                        &MemoryRange::from_bound_operands(
+                            base.address().clone(),
+                            StoredMachineTerm::new(kind.machine_format(), start),
+                            StoredMachineTerm::new(kind.machine_format(), end),
+                            4,
+                            kind
+                        ),
+                        &context
+                    )
+                    .is_some(),
                     refused
                 );
             }

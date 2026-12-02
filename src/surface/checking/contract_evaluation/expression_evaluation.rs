@@ -11,11 +11,12 @@ pub(in crate::surface) fn evaluate_contract_expression_with_environment(
     spec_definitions: SpecDefinitions<'_>,
     recorded_states: &RecordedStates,
     opaque_click_functions: &mut BTreeSet<String>,
-) -> Result<ProgramValue, String> {
-    crate::surface::proof::evaluate_fixed_state_expression_through_kernel(
+) -> Result<crate::kernel::ExecutionValue, String> {
+    crate::surface::proof::evaluate_fixed_state_program_value(
         expression,
         assumptions,
         ContractEnvironment::new(parameter_values, array_refs),
+        BTreeMap::new(),
         FixedStateFrame::from_result(pre_state, post_state, result, recorded_states),
         spec_definitions,
         opaque_click_functions,
