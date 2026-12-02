@@ -3118,6 +3118,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             scope.succeed();
             return Ok(Some(proof));
         }
+        if let Some(proof) = Self::try_loaded_array_frame(search_input, MAX_TRANSPORT_SOURCE_POINTS)? {
+            scope.succeed();
+            return Ok(Some(proof));
+        }
         if let Some(proof) = Self::try_struct_field_equalities(search_input)? {
             scope.succeed();
             return Ok(Some(proof));
