@@ -355,6 +355,10 @@ impl ScalarStorageKey {
         }
     }
 
+    pub(in crate::kernel) fn fingerprint(&self) -> u64 {
+        self.0.fingerprint
+    }
+
     fn new(shape: ScalarShape) -> Self {
         crate::instrumentation::record_deterministic_work(1);
         let mut hash = std::collections::hash_map::DefaultHasher::new();

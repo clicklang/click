@@ -130,7 +130,7 @@ fn selected_call_expression(root: MachineOperandView<'_>) -> bool {
 #[derive(Clone, Debug, Default)]
 pub(in crate::kernel) struct CheckedScalarFacts {
     literals: PersistentMap<ScalarOperandKey, PersistentSet<(StoredConditionTerm, bool)>>,
-    equalities: PersistentMap<ScalarStorageKey, PersistentSet<StoredConditionTerm>>,
+    equalities: PersistentMap<(u64, ScalarStorageKey), PersistentSet<StoredConditionTerm>>,
     exclusions: PersistentMap<ScalarOperandKey, ExcludedIntegers>,
 }
 
@@ -234,11 +234,14 @@ impl CheckedScalarFacts {
         self.literals.get(&key)?.iter().next()
     }
 
-    fn written_key(term: MachineOperandView<'_>) -> ScalarStorageKey {
-        match term {
+    fn written_key(term: MachineOperandView<'_>) -> (u64, ScalarStorageKey) {
+        let key = match term {
             MachineOperandView::Old(word) => ScalarStorageKey::native(word),
             MachineOperandView::Shared(root) => root.scalar_storage_key(),
-        }
+        };
+        // The index matches exact operands. Order its keys by their retained
+        // fingerprints first and compare syntax only on a fingerprint match.
+        (key.fingerprint(), key)
     }
 
     pub(super) fn singleton_equality<'a>(
