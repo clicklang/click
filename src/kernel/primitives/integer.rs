@@ -1325,9 +1325,8 @@ impl SharedMachineIntegerTerm {
                 return Some(shared);
             }
         }
-        if let Some(found) = MachineIntegerKey::indexed_native(ty, value)
-            .and_then(|key| Self::retained_import_key(&key))
-        {
+        let key = MachineIntegerKey::indexed_native(ty, value);
+        if let Some(found) = key.as_ref().and_then(Self::retained_import_key) {
             return Some(found);
         }
         let root = MachineIntegerKey::indexed_native(alternate, value)
@@ -1342,7 +1341,8 @@ impl SharedMachineIntegerTerm {
         // Use the same numeric observation as `intern`, while preserving
         // the exact imported root at its producer boundary.
         let shared = Self::arithmetic_observation(ty, root)?;
-        shared.remember_explicit_import(MachineIntegerKey::native(ty, value));
+        shared
+            .remember_explicit_import(key.unwrap_or_else(|| MachineIntegerKey::native(ty, value)));
         Some(shared)
     }
 
@@ -1800,7 +1800,7 @@ impl MachineIntegerInterner {
             self.values
                 .get(&bucket)?
                 .iter()
-                .filter_map(|(key, node)| {
+                .filter_map(|(key, _)| {
                     let MachineIntegerSourceKey::Compound {
                         arena: candidate_arena,
                         fingerprint: candidate_fingerprint,
@@ -1811,8 +1811,7 @@ impl MachineIntegerInterner {
                     };
                     (key.ty == format
                         && *candidate_arena == arena
-                        && *candidate_fingerprint == fingerprint
-                        && node.strong_count() != 0)
+                        && *candidate_fingerprint == fingerprint)
                         .then(|| value.clone())
                 })
                 .collect(),
