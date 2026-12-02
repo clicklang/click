@@ -773,12 +773,12 @@ mod tests {
         let writes = crate::kernel::MemoryRange::new(
             Address::symbolic(frame_base),
             OldMachineTerm::var(frame_index),
-            OldMachineTerm::Binary {
-                format: crate::kernel::MachineIntegerType::Int32,
-                op: crate::kernel::MachineBinaryOp::Add,
-                left: Box::new(OldMachineTerm::var(frame_index)),
-                right: Box::new(1.into()),
-            },
+            OldMachineTerm::written_binary(
+                crate::kernel::MachineIntegerType::Int32,
+                crate::kernel::MachineBinaryOp::Add,
+                OldMachineTerm::var(frame_index),
+                1.into(),
+            ),
         );
         let observed =
             defining
@@ -1623,15 +1623,15 @@ mod tests {
 
     #[test]
     fn retained_machine_fold_readers_preserve_carrier_specific_scope() {
-        let body = OldMachineTerm::Binary {
-            format: MachineIntegerType::Int32,
-            op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::var(Variable(51))),
-            right: Box::new(OldMachineTerm::IntegerToMachine {
+        let body = OldMachineTerm::written_binary(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            OldMachineTerm::var(Variable(51)),
+            OldMachineTerm::IntegerToMachine {
                 value: IntegerTerm::Variable(Variable(51)).into(),
                 destination: MachineIntegerType::Int32,
-            }),
-        };
+            },
+        );
         let source = OldMachineTerm::RangeFold {
             start: Box::new(OldMachineTerm::var(Variable(52))),
             end: Box::new(OldMachineTerm::var(Variable(53))),

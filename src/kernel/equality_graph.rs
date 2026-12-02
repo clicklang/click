@@ -1805,31 +1805,24 @@ impl EqualityGraph {
         }
         // Arithmetic literals and ordinary binders cannot name a read or an
         // address. Only enqueue children that the pointer walk can register.
-        let machine_child = |term: &'a OldMachineTerm| match term {
-            OldMachineTerm::RetainedLiteral(_) => None,
-            OldMachineTerm::RetainedVariable(variable)
-                if !crate::kernel::is_load_variable(variable.variable()) =>
+        let machine_child = |operand: MachineOperandView<'a>| {
+            if let MachineOperandView::Shared(root) = operand
+                && root.plain_word_depth().is_some()
             {
-                None
+                return None;
             }
-            _ => Some(Work::Machine(term)),
-        };
-        let mut pending: Vec<_> = machine
-            .into_iter()
-            // Only a variable in the reserved load range can name an address
-            // through a written machine leaf.
-            .filter(|operand| match operand.written_leaf() {
-                Some(crate::kernel::WrittenMachineLeaf::Variable(id)) => {
-                    crate::kernel::is_load_variable(&id)
-                }
-                Some(_) => false,
-                None => true,
-            })
-            .map(|operand| match operand {
+            match operand.written_leaf() {
+                Some(crate::kernel::WrittenMachineLeaf::Variable(id))
+                    if crate::kernel::is_load_variable(&id) => {}
+                Some(_) => return None,
+                None => {}
+            }
+            Some(match operand {
                 MachineOperandView::Old(term) => Work::Machine(term),
                 MachineOperandView::Shared(term) => Work::SharedMachine(term),
             })
-            .collect();
+        };
+        let mut pending: Vec<_> = machine.into_iter().filter_map(machine_child).collect();
         pending.extend(algebraic.into_iter().map(Work::Algebraic));
         pending.extend(integer.into_iter().map(Work::Integer));
         for call in pointer_calls {
@@ -1923,7 +1916,7 @@ impl EqualityGraph {
                 },
                 Work::SharedMachine(term) => {
                     use crate::kernel::KernelTermNode as N;
-                    if shared_seen.contains(&term.id()) {
+                    if term.plain_word_depth().is_some() || shared_seen.contains(&term.id()) {
                         continue;
                     }
                     *shared_seen = shared_seen.with_value(term.id());
@@ -2011,18 +2004,17 @@ impl EqualityGraph {
                 Work::Machine(term) => {
                     if let OldMachineTerm::ClickFunctionApplication { arguments, .. } = term {
                         pending.extend(arguments.iter().map(Work::Argument));
-                    } else if let Some((op, a, b)) = term.as_binary()
-                        && !op.is_float()
-                    {
-                        pending.extend([a, b].into_iter().filter_map(machine_child));
-                    } else if let Some((op, value)) = term.as_unary()
-                        && !matches!(
-                            op,
-                            crate::kernel::BitvectorUnaryOp::Float32Negate
-                                | crate::kernel::BitvectorUnaryOp::Float64Negate
-                        )
-                    {
-                        pending.extend(machine_child(value));
+                    } else if let OldMachineTerm::RetainedBinary { left, right, .. } = term {
+                        pending.extend(
+                            [left.root(), right.root()]
+                                .into_iter()
+                                .map(MachineOperandView::Shared)
+                                .filter_map(machine_child),
+                        );
+                    } else if let OldMachineTerm::RetainedUnary(unary) = term {
+                        pending.extend(machine_child(MachineOperandView::Shared(unary.parts().2)));
+                    } else if let OldMachineTerm::Cast { value, .. } = term {
+                        pending.extend(machine_child(MachineOperandView::Old(value)));
                     } else if let OldMachineTerm::IntegerToMachine { value, .. } = term {
                         pending.push(Work::Integer(value));
                     } else if let Some((_, pointer)) =

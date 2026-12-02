@@ -118,12 +118,12 @@ mod tests {
 
     #[test]
     fn written_equality_keeps_closed_arithmetic_while_fact_matching_reads_its_bits() {
-        let operand = OldMachineTerm::Binary {
-            format: MachineIntegerType::Int32,
-            op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::constant(2)),
-            right: Box::new(OldMachineTerm::constant(3)),
-        };
+        let operand = OldMachineTerm::written_binary(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            OldMachineTerm::constant(2),
+            OldMachineTerm::constant(3),
+        );
         let variable = OldMachineTerm::var(Variable(994713));
         let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::UInt32,

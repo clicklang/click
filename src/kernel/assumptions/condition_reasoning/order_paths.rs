@@ -3150,11 +3150,13 @@ mod slice_index_tests {
             StoredConditionTerm::uint64_less_equal(wide, OldMachineTerm::uint64_constant(20)),
             true,
         );
-        let add = |a, b| OldMachineTerm::Binary {
-            format: MachineIntegerType::Int32,
-            op: crate::kernel::MachineBinaryOp::Add,
-            left: Box::new(a),
-            right: Box::new(b),
+        let add = |a, b| {
+            OldMachineTerm::written_binary(
+                MachineIntegerType::Int32,
+                crate::kernel::MachineBinaryOp::Add,
+                a,
+                b,
+            )
         };
         let low = add(
             OldMachineTerm::legacy_cast(MachineCastSpelling::UInt32From64, Box::new(n)),
@@ -4058,18 +4060,18 @@ mod memory_order_view_tests {
     fn memory_order_views_keep_extremes_successors_and_unsigned_domains() {
         let x = OldMachineTerm::var(Variable(993201));
         let y = OldMachineTerm::var(Variable(993202));
-        let sum = OldMachineTerm::Binary {
-            format: MachineIntegerType::Int32,
-            op: MachineBinaryOp::Add,
-            left: Box::new(x.clone()),
-            right: Box::new(1u32.into()),
-        };
-        let square = OldMachineTerm::Binary {
-            format: MachineIntegerType::Int32,
-            op: MachineBinaryOp::Multiply,
-            left: Box::new(x.clone()),
-            right: Box::new(x.clone()),
-        };
+        let sum = OldMachineTerm::written_binary(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            x.clone(),
+            1u32.into(),
+        );
+        let square = OldMachineTerm::written_binary(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Multiply,
+            x.clone(),
+            x.clone(),
+        );
         let le = StoredConditionTerm::signed_less_equal;
         let lt = StoredConditionTerm::signed_less_than;
         let zero = OldMachineTerm::constant(0);

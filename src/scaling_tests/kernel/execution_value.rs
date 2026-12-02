@@ -930,12 +930,12 @@ fn retained_complement_in_a_written_sum_preserves_its_shared_operands() {
         });
         assert_eq!(export_work, 1);
         assert_eq!(KernelTermExport::machine_export_count(), exports + 1);
-        let sum = OldMachineTerm::Binary {
-            op: MachineBinaryOp::Add,
-            format: ty,
-            left: Box::new(unary),
-            right: Box::new(OldMachineTerm::constant(1)),
-        };
+        let sum = OldMachineTerm::written_binary(
+            ty,
+            MachineBinaryOp::Add,
+            unary,
+            OldMachineTerm::constant(1),
+        );
         let (stored, work) = crate::instrumentation::measure_deterministic_work(|| {
             let stored = KernelTerm::owned_written_machine_operand(ty, sum);
             stored
@@ -947,5 +947,66 @@ fn retained_complement_in_a_written_sum_preserves_its_shared_operands() {
         assert!(!stored.has_cached_native_argument());
         assert!(!operand.has_cached_native_argument());
         assert_eq!(KernelTermExport::machine_export_count(), exports + 1);
+    }
+}
+
+#[test]
+fn written_xor_normalization_visits_each_shared_branch_once() {
+    for depth in [16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt32;
+        let var = |id| KernelTerm::variable(KernelType::Program(ProgramType::UInt32), Variable(id));
+        let variable = var(1024924);
+        let other = var(1024925);
+        let mut root = variable.clone();
+        for _ in 0..depth {
+            root = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::BitwiseXor,
+                [root.clone(), root],
+            );
+        }
+        let exports = KernelTermExport::machine_export_count();
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            KernelTerm::checked_word32_xor(format, root, other.clone())
+        });
+        assert_eq!(result, other);
+        assert!(work <= 8 * depth + 16, "depth={depth}, work={work}");
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+}
+
+#[test]
+fn written_comparison_import_visits_shared_arithmetic_once_per_carrier() {
+    for depth in [16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let mut root =
+            KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(1024927));
+        for _ in 0..depth {
+            root = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [root.clone(), root],
+            );
+        }
+        let written = KernelTermExport::machine(&root).unwrap();
+        let zero = OldMachineTerm::literal_word(format, 0);
+        let exports = KernelTermExport::machine_export_count();
+        let (condition, work) = crate::instrumentation::measure_deterministic_work(|| {
+            StoredConditionTerm::from_written_machine_comparison(
+                format,
+                CompareRelation::LessThan,
+                [&written, &zero],
+            )
+        });
+        assert_eq!(condition.root().unwrap().children()[0], root);
+        assert!(work <= 12 * depth + 32, "depth={depth}, work={work}");
+        assert_eq!(
+            crate::kernel::SharedMachineIntegerTerm::read_free_arithmetic_depth(&written),
+            Some(depth + 1),
+        );
+        assert!(root.matches_native_arithmetic(&written));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }

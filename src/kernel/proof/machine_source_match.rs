@@ -172,6 +172,9 @@ impl<'a> MachineSourceMatcher<'a> {
                     name.clone(),
                     arguments.iter().map(|arg| self.nodes[&arg.id()]).collect(),
                 ),
+                KernelTermNode::IntegerAddress { .. } => {
+                    Shape::Native(term.machine_conversion_leaf()?.clone())
+                }
                 KernelTermNode::Call { .. } => Shape::Application(term.machine_call_identity()?),
                 KernelTermNode::MachineObservationInput { .. }
                 | KernelTermNode::ApplicationCount(_)
@@ -179,6 +182,24 @@ impl<'a> MachineSourceMatcher<'a> {
                     let value = term
                         .machine_conversion_leaf()
                         .expect("retained native machine leaf");
+                    if matches!(
+                        value,
+                        OldMachineTerm::If { .. } | OldMachineTerm::Cast { .. }
+                    ) {
+                        // A written operand and a selected goal can store the same
+                        // guard, arms or cast input on opposite sides of this boundary.
+                        let KernelType::Program(ty) = term.ty() else {
+                            return None;
+                        };
+                        let format = MachineIntegerType::from_program_type(*ty)?;
+                        let selected = KernelTerm::retained_machine_operand(
+                            format,
+                            MachineOperandView::Old(value),
+                        );
+                        let key = self.key(&selected)?;
+                        self.nodes.insert(term.id(), key);
+                        continue;
+                    }
                     if let OldMachineTerm::ClickFunctionApplication { name, arguments } = value {
                         Shape::Application(SharedPureApplication::identity_for(name, arguments))
                     } else {

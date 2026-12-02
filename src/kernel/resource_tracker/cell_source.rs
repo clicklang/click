@@ -2031,8 +2031,8 @@ mod wide_range_reader_tests {
         let signed_index = binary_node!(
             Int32,
             Add,
-            Box::new(OldMachineTerm::var(Variable(984_301))),
-            Box::new(OldMachineTerm::var(Variable(984_302))),
+            OldMachineTerm::var(Variable(984_301)),
+            OldMachineTerm::var(Variable(984_302)),
         );
         let signed_access = base.offset_by_elements(signed_index, 4);
         assert!(PointerInRangeEvidence::for_pointer(&signed_access, &wide, &facts).is_none());
@@ -2089,10 +2089,8 @@ mod separated_range_frame_tests {
         let loaded_start = word(9_941_002);
         let end = word(9_941_003);
         let index = word(9_941_004);
-        let model_index =
-            binary_node!(Int32, Add, Box::new(start.clone()), Box::new(index.clone()));
-        let actual_index =
-            binary_node!(Int32, Add, Box::new(loaded_start.clone()), Box::new(index));
+        let model_index = binary_node!(Int32, Add, start.clone(), index.clone());
+        let actual_index = binary_node!(Int32, Add, loaded_start.clone(), index);
         let field = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
         let data = Address::new(
             AddressBase::ExternalArgument,

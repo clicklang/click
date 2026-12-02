@@ -98,7 +98,7 @@ impl<'a> ScalarReadDescriptor<'a> {
         match word {
             MachineOperandView::Old(term) => matches!(
                 term,
-                OldMachineTerm::Binary { .. } | OldMachineTerm::RetainedUnary(_)
+                OldMachineTerm::RetainedBinary { .. } | OldMachineTerm::RetainedUnary(_)
             ),
             MachineOperandView::Shared(term) => matches!(
                 term.node(),

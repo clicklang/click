@@ -479,13 +479,8 @@ fn shifted_constant_view_spans_match_without_ambient_search() {
         binary_node!(
             Int32,
             Subtract,
-            Box::new(binary_node!(
-                Int32,
-                Add,
-                Box::new(index.clone()),
-                Box::new(OldMachineTerm::constant(length)),
-            )),
-            Box::new(index.clone()),
+            binary_node!(Int32, Add, index.clone(), OldMachineTerm::constant(length),),
+            index.clone(),
         )
     };
     let source = |bytes: OldMachineTerm| Proposition::MemoryLoadable {
@@ -499,12 +494,7 @@ fn shifted_constant_view_spans_match_without_ambient_search() {
         let bytes = if width == 1 {
             count(4)
         } else {
-            binary_node!(
-                Int32,
-                Multiply,
-                Box::new(count(4)),
-                Box::new(OldMachineTerm::constant(width)),
-            )
+            binary_node!(Int32, Multiply, count(4), OldMachineTerm::constant(width),)
         };
         let mut costs = Vec::new();
         for size in [0, 16, 64, 256, 1024] {
@@ -553,8 +543,8 @@ fn shifted_constant_view_spans_match_without_ambient_search() {
     let wrapped = binary_node!(
         Int32,
         Multiply,
-        Box::new(count(0x4000_0000)),
-        Box::new(OldMachineTerm::constant(4)),
+        count(0x4000_0000),
+        OldMachineTerm::constant(4),
     );
     assert!(
         !PureFactContext::new()

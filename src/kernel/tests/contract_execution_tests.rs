@@ -996,13 +996,7 @@ fn symbolic_execution_reports_overflow_facts() {
                 state: Box::new(state.clone()),
                 statement: Box::new(statement.clone()),
                 outcome: StatementOutcome::Return {
-                    value: int32(binary_node!(
-                        Int32,
-                        Add,
-                        Box::new(left_bits),
-                        Box::new(right_bits)
-                    ))
-                    .into(),
+                    value: int32(binary_node!(Int32, Add, left_bits, right_bits)).into(),
                     state: Box::new(state.clone()),
                 },
             }),
@@ -1059,13 +1053,7 @@ fn symbolic_execution_uses_no_overflow_fact() {
                 state: Box::new(state.clone()),
                 statement: Box::new(statement),
                 outcome: StatementOutcome::Return {
-                    value: int32(binary_node!(
-                        Int32,
-                        Add,
-                        Box::new(left_bits),
-                        Box::new(right_bits)
-                    ))
-                    .into(),
+                    value: int32(binary_node!(Int32, Add, left_bits, right_bits)).into(),
                     state: Box::new(state),
                 },
             }),
@@ -1114,8 +1102,8 @@ fn symbolic_add_uses_exact_intervals_to_rule_out_overflow() {
                 binary_node!(
                     Int32,
                     Add,
-                    Box::new(OldMachineTerm::var(left)),
-                    Box::new(OldMachineTerm::var(right)),
+                    OldMachineTerm::var(left),
+                    OldMachineTerm::var(right),
                 ),
                 OldMachineTerm::constant(2),
             ),
@@ -1155,8 +1143,8 @@ fn symbolic_increment_uses_int_max_bound_to_rule_out_overflow() {
                     value: int32(binary_node!(
                         Int32,
                         Add,
-                        Box::new(x_bits),
-                        Box::new(OldMachineTerm::constant(1)),
+                        x_bits,
+                        OldMachineTerm::constant(1),
                     ))
                     .into(),
                     state: Box::new(state),

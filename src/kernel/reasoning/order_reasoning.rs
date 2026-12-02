@@ -1645,12 +1645,7 @@ mod retained_fold_endpoint_tests {
     };
 
     fn raw(op: Op, left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
-        OldMachineTerm::Binary {
-            format: MachineIntegerType::Int32,
-            op,
-            left: Box::new(left),
-            right: Box::new(right),
-        }
+        OldMachineTerm::written_binary(MachineIntegerType::Int32, op, left, right)
     }
     fn retained(format: MachineIntegerType, term: &OldMachineTerm) -> SharedMachineIntegerTerm {
         let root = KernelTermImport::default()
@@ -1715,11 +1710,13 @@ mod retained_fold_endpoint_tests {
             )
             .unwrap();
             assert!(!left.has_boxed_operand() && !right.has_boxed_operand());
-            let native = |variable| OldMachineTerm::Binary {
-                format,
-                op: Op::Add,
-                left: Box::new(OldMachineTerm::var(variable)),
-                right: Box::new(OldMachineTerm::var(variable)),
+            let native = |variable| {
+                OldMachineTerm::written_binary(
+                    format,
+                    Op::Add,
+                    OldMachineTerm::var(variable),
+                    OldMachineTerm::var(variable),
+                )
             };
             let source = StoredConditionTerm::machine_compare(
                 format,

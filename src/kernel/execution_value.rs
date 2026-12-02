@@ -529,6 +529,8 @@ impl StoredMemoryValue {
                             | KernelTermNode::IntegerToMachine { .. }
                             | KernelTermNode::ApplicationCount(_)
                             | KernelTermNode::FloatRead(_)
+                            | KernelTermNode::FloatCall(_)
+                            | KernelTermNode::FloatConvert { .. }
                     )
             }
             StoredProgramPayload::PointerInteger { .. } => true,
@@ -1592,7 +1594,7 @@ impl WrittenOperandLeaf {
 
 impl WrittenLeafBinary {
     pub(in crate::kernel) fn from_word(word: &OldMachineTerm) -> Option<Self> {
-        let OldMachineTerm::Binary {
+        let OldMachineTerm::RetainedBinary {
             op,
             format,
             left,
@@ -1605,8 +1607,8 @@ impl WrittenLeafBinary {
             op: *op,
             format: *format,
             operands: [
-                WrittenOperandLeaf::from_word(left)?,
-                WrittenOperandLeaf::from_word(right)?,
+                WrittenOperandLeaf::from_word(&left.root().retained_machine_leaf()?)?,
+                WrittenOperandLeaf::from_word(&right.root().retained_machine_leaf()?)?,
             ],
         })
     }
@@ -1621,12 +1623,7 @@ impl WrittenLeafBinary {
 
     pub(in crate::kernel) fn word(&self) -> OldMachineTerm {
         let [left, right] = self.operands.each_ref().map(WrittenOperandLeaf::word);
-        OldMachineTerm::Binary {
-            op: self.op,
-            format: self.format,
-            left: Box::new(left),
-            right: Box::new(right),
-        }
+        OldMachineTerm::written_binary(self.format, self.op, left, right)
     }
 
     pub(in crate::kernel) fn cmp(&self, other: &Self) -> std::cmp::Ordering {
@@ -1709,6 +1706,9 @@ impl StoredProgramPayload {
         let ExecutionValue::Native(value) = value else {
             return Self::Value(value);
         };
+        if FloatOperandView::from_value(&value).is_some() {
+            return Self::new(value.into());
+        }
         let value = match value {
             ProgramValue::PointerInteger(word) => return Self::pointer_integer(word),
             value => value,
@@ -1756,6 +1756,17 @@ impl StoredProgramPayload {
                 }
                 OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {
                     KernelTermImport::default().float(format, word)
+                }
+                OldMachineTerm::ClickFunctionApplication { .. }
+                | OldMachineTerm::AlgebraicMatch { .. } => {
+                    KernelTermImport::for_exact_field_inputs().float(format, word)
+                }
+                OldMachineTerm::PureFunctionApplication { .. }
+                    if FloatOperandView::Native(format, word)
+                        .conversion()
+                        .is_some() =>
+                {
+                    KernelTermImport::for_exact_field_inputs().float(format, word)
                 }
                 _ => return Self::Value(native.into()),
             };
@@ -1840,10 +1851,12 @@ impl StoredProgramPayload {
             OldMachineTerm::IntegerAddress(address, class) => {
                 WrittenMachineProducer::Address(address, class)
             }
-            word @ OldMachineTerm::Binary { .. } => match WrittenLeafBinary::from_word(&word) {
-                Some(operation) => WrittenMachineProducer::Binary(operation),
-                None => WrittenMachineProducer::Word(Box::new(word.into())),
-            },
+            word @ OldMachineTerm::RetainedBinary { .. } => {
+                match WrittenLeafBinary::from_word(&word) {
+                    Some(operation) => WrittenMachineProducer::Binary(operation),
+                    None => WrittenMachineProducer::Word(Box::new(word.into())),
+                }
+            }
             word => WrittenMachineProducer::Word(Box::new(word.into())),
         };
         Self::Machine {
@@ -2020,6 +2033,18 @@ impl RetainedProgramValue {
         self.0.value.root()
     }
 
+    pub(in crate::kernel) fn written_operand_root(&self) -> Option<&KernelTerm> {
+        if let StoredProgramPayload::Machine {
+            written: WrittenMachineProducer::Word(slot),
+            ..
+        } = &self.0.value
+            && let WrittenWordSlot::Produced(operand) = slot.as_ref()
+        {
+            return operand.root();
+        }
+        self.root()
+    }
+
     /// Recover a captured root or construct the exact descriptor the input names.
     /// A declared variable may name a read elsewhere and still denotes that variable here.
     pub(crate) fn producer_root(&self) -> Option<KernelTerm> {
@@ -2030,12 +2055,14 @@ impl RetainedProgramValue {
                 carrier, written, ..
             } => match written {
                 WrittenMachineProducer::Read(read) => read.producer(*carrier),
+                WrittenMachineProducer::Word(_) => self
+                    .written_operand_root()
+                    .map(|root| root.with_machine_observation_type(*carrier)),
                 // A common numeric call can erase the written value envelope.
                 // The selected application slots supply the exact output.
                 WrittenMachineProducer::MixedCall(_)
                 | WrittenMachineProducer::Binary(_)
-                | WrittenMachineProducer::Leaf(_)
-                | WrittenMachineProducer::Word(_) => None,
+                | WrittenMachineProducer::Leaf(_) => None,
                 WrittenMachineProducer::IntegerConversion(value, destination) => {
                     KernelTerm::integer_to_machine(*destination, value.root().clone())
                         .ok()

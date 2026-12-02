@@ -500,22 +500,22 @@ mod tests {
                     (OldMachineTerm::constant(7), OldMachineTerm::constant(0)),
                     (var(189111), var(189112)),
                     (
-                        OldMachineTerm::Binary {
+                        OldMachineTerm::written_binary(
                             format,
-                            op: Op::Add,
-                            left: Box::new(OldMachineTerm::constant(1)),
-                            right: Box::new(OldMachineTerm::constant(1)),
-                        },
+                            Op::Add,
+                            OldMachineTerm::constant(1),
+                            OldMachineTerm::constant(1),
+                        ),
                         OldMachineTerm::constant(2),
                     ),
                     (
                         var(189111),
-                        OldMachineTerm::Binary {
+                        OldMachineTerm::written_binary(
                             format,
-                            op: Op::Add,
-                            left: Box::new(OldMachineTerm::constant(0)),
-                            right: Box::new(OldMachineTerm::constant(1)),
-                        },
+                            Op::Add,
+                            OldMachineTerm::constant(0),
+                            OldMachineTerm::constant(1),
+                        ),
                     ),
                 ] {
                     let expected = division_at(format, op, left.clone(), right.clone());

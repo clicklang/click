@@ -381,7 +381,7 @@ fn signed_shift_discarding_high_bits_preserves_the_unfolded_operation() {
         OldMachineTerm::int64_constant(1 << 62),
         OldMachineTerm::uint32_constant(2),
     );
-    assert!(matches!(native, OldMachineTerm::Binary { .. }));
+    assert!(matches!(native, OldMachineTerm::RetainedBinary { .. }));
     assert_eq!(native.int64_as_const(), None);
     assert_eq!(KernelTermExport::machine(&result).unwrap(), native);
 }

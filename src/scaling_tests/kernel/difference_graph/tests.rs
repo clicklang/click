@@ -83,12 +83,12 @@ fn unsigned_work_is_flat_beside_values_bounded_by_its_hub() {
         assert_eq!(answer, Some(true));
         let (answer, masked) = graph_work(|| {
             graph.decide_stored(&StoredConditionTerm::uint64_less_than(
-                OldMachineTerm::uint64_from_32(OldMachineTerm::Binary {
-                    format: crate::kernel::MachineIntegerType::UInt32,
-                    op: crate::kernel::MachineBinaryOp::BitwiseAnd,
-                    left: Box::new(unbounded_divisor.clone()),
-                    right: Box::new(OldMachineTerm::uint32_constant(1)),
-                }),
+                OldMachineTerm::uint64_from_32(OldMachineTerm::written_binary(
+                    crate::kernel::MachineIntegerType::UInt32,
+                    crate::kernel::MachineBinaryOp::BitwiseAnd,
+                    unbounded_divisor.clone(),
+                    OldMachineTerm::uint32_constant(1),
+                )),
                 OldMachineTerm::uint64_constant(2),
             ))
         });
@@ -96,12 +96,12 @@ fn unsigned_work_is_flat_beside_values_bounded_by_its_hub() {
         let (answer, selected_slot) = graph_work(|| {
             let mut selected = graph.clone();
             let offset = AddressOffset::scaled_int64_node(
-                OldMachineTerm::uint64_from_32(OldMachineTerm::Binary {
-                    format: crate::kernel::MachineIntegerType::UInt32,
-                    op: crate::kernel::MachineBinaryOp::BitwiseAnd,
-                    left: Box::new(unbounded_divisor.clone()),
-                    right: Box::new(OldMachineTerm::uint32_constant(1)),
-                }),
+                OldMachineTerm::uint64_from_32(OldMachineTerm::written_binary(
+                    crate::kernel::MachineIntegerType::UInt32,
+                    crate::kernel::MachineBinaryOp::BitwiseAnd,
+                    unbounded_divisor.clone(),
+                    OldMachineTerm::uint32_constant(1),
+                )),
                 8,
                 true,
             );

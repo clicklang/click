@@ -296,12 +296,12 @@ fn minted_scalar_comparison_readers_reuse_selected_native_read_work() {
         let _session = VerificationSession::enter();
         let mut offset = OldMachineTerm::var(Variable(979200));
         for n in 1..size {
-            offset = OldMachineTerm::Binary {
-                format: MachineIntegerType::Int32,
-                op: MachineBinaryOp::Add,
-                left: Box::new(offset),
-                right: Box::new(OldMachineTerm::var(Variable(979200 + n))),
-            };
+            offset = OldMachineTerm::written_binary(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Add,
+                offset,
+                OldMachineTerm::var(Variable(979200 + n)),
+            );
         }
         let memory = crate::kernel::intern_memory(crate::kernel::SymbolicMemory::new());
         let pointer = Address::new(

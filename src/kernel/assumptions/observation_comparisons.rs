@@ -702,12 +702,12 @@ mod compound_observation_lookup_tests {
         use crate::kernel::machine_integer::comparison::retained_arithmetic_comparison;
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
             let _session = crate::kernel::VerificationSession::enter();
-            let sum = OldMachineTerm::Binary {
+            let sum = OldMachineTerm::written_binary(
                 format,
-                op: MachineBinaryOp::Add,
-                left: OldMachineTerm::var(Variable(991450)).into(),
-                right: OldMachineTerm::constant_at32(format, 1).into(),
-            };
+                MachineBinaryOp::Add,
+                OldMachineTerm::var(Variable(991450)),
+                OldMachineTerm::constant_at32(format, 1),
+            );
             let fact = |shared, second, truth| {
                 let leaf = |bound, truth| {
                     let native = StoredConditionTerm::machine_compare(
@@ -833,12 +833,12 @@ mod compound_observation_lookup_tests {
         ] {
             for truth in [false, true] {
                 let _session = crate::kernel::VerificationSession::enter();
-                let operand = OldMachineTerm::Binary {
+                let operand = OldMachineTerm::written_binary(
                     format,
-                    op: MachineBinaryOp::Add,
-                    left: OldMachineTerm::var(Variable(989101)).into(),
-                    right: OldMachineTerm::var(Variable(989102)).into(),
-                };
+                    MachineBinaryOp::Add,
+                    OldMachineTerm::var(Variable(989101)),
+                    OldMachineTerm::var(Variable(989102)),
+                );
                 let bound = crate::kernel::machine_integer::range::constant_word(
                     format,
                     &num_bigint::BigInt::from(5),

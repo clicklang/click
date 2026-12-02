@@ -149,6 +149,9 @@ fn shape(term: &KernelTerm, reading: Reading) -> Option<(Head, Vec<(&KernelTerm,
     let child = |value| vec![(value, reading)];
     match term.node() {
         N::MachineObservationInput { .. } | N::WrittenMachine(_) if reading == Reading::Signed => {
+            if let Some(read) = signed_read(MachineOperandView::Shared(term)) {
+                return Some((Head::Read(read), vec![]));
+            }
             let value = canonical_term_budgeted(term.machine_conversion_leaf()?)?;
             Some((
                 Head::Opaque(SignedArithmeticAtom::from_term(&value)?),
@@ -458,16 +461,16 @@ mod tests {
                 MachineBinaryOp::ShiftLeft,
                 MachineBinaryOp::ShiftRight,
             ] {
-                let node = OldMachineTerm::Binary {
+                let node = OldMachineTerm::written_binary(
                     format,
                     op,
-                    left: Box::new(x.clone()),
-                    right: Box::new(if format == T::UInt64 {
+                    x.clone(),
+                    if format == T::UInt64 {
                         OldMachineTerm::uint64_constant(3)
                     } else {
                         OldMachineTerm::constant(3)
-                    }),
-                };
+                    },
+                );
                 terms.push((format, node.clone()));
                 terms.push((
                     T::UInt32,

@@ -147,8 +147,8 @@ fn checked_program_substitution_reserves_free_integer_in_registered_load_pointer
     let replacement_term = binary_node!(
         Int32,
         Add,
-        Box::new(OldMachineTerm::var(load)),
-        Box::new(OldMachineTerm::constant(1)),
+        OldMachineTerm::var(load),
+        OldMachineTerm::constant(1),
     );
     let mut rewrite = TermRewrite::for_bits_checked(&source_term, &replacement_term);
     rewrite.enable_registered_load_resolution();

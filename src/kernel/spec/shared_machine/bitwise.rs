@@ -66,7 +66,7 @@ fn binary(
     use MachineBinaryOp as O;
     use MachineIntegerType as T;
     if format.format().bits() == 32 && op == O::BitwiseXor {
-        return xor32(format, left, right);
+        return KernelTerm::checked_word32_xor(format, left, right);
     }
     if format == T::UInt64 && op == O::BitwiseAnd {
         return and64(left, right);
@@ -183,53 +183,6 @@ fn and64(left: KernelTerm, right: KernelTerm) -> KernelTerm {
     ors.into_iter().rev().fold(result, |value, n| {
         binary(T::UInt64, O::BitwiseOr, value, constant(T::UInt64, n))
     })
-}
-
-fn xor32(format: MachineIntegerType, left: KernelTerm, right: KernelTerm) -> KernelTerm {
-    let mut pending = vec![
-        MachineOperandView::Shared(&right),
-        MachineOperandView::Shared(&left),
-    ];
-    let mut terms = Vec::new();
-    let mut folded = 0;
-    while let Some(value) = pending.pop() {
-        crate::instrumentation::record_deterministic_work(1);
-        if let Some(n) = value.written_word32() {
-            folded ^= u64::from(n);
-        } else if let Some((found, MachineBinaryOp::BitwiseXor, [a, b])) = value.binary()
-            && found == format
-        {
-            pending.push(b);
-            pending.push(a);
-        } else {
-            terms.push(retained_operand(format, value));
-        }
-    }
-    terms.sort_by(|a, b| {
-        machine_operand_syntax_cmp(MachineOperandView::Shared(a), MachineOperandView::Shared(b))
-    });
-    let mut normalized: Vec<KernelTerm> = Vec::new();
-    let mut index = 0;
-    while index < terms.len() {
-        let mut end = index + 1;
-        while end < terms.len() && same(&terms[index], &terms[end]) {
-            end += 1;
-        }
-        if (end - index) % 2 == 1 {
-            normalized.push(terms[index].clone());
-        }
-        index = end;
-    }
-    if folded != 0 {
-        normalized.push(constant(format, folded));
-        normalized.sort_by(|a, b| {
-            machine_operand_syntax_cmp(MachineOperandView::Shared(a), MachineOperandView::Shared(b))
-        });
-    }
-    normalized
-        .into_iter()
-        .reduce(|a, b| node(format, MachineBinaryOp::BitwiseXor, a, b))
-        .unwrap_or_else(|| constant(format, 0))
 }
 
 pub(super) fn not(value: &SpecValue) -> Option<KernelTerm> {

@@ -75,12 +75,12 @@ fn newly_closed_word32_arithmetic_has_the_same_value_for_native_and_shared_sourc
         .zip(expected)
         {
             for shared in [false, true] {
-                let expression = OldMachineTerm::Binary {
+                let expression = OldMachineTerm::written_binary(
                     format,
-                    op: operator,
-                    left: Box::new(variable.clone()),
-                    right: Box::new(word(operand)),
-                };
+                    operator,
+                    variable.clone(),
+                    word(operand),
+                );
                 let exports = KernelTermExport::machine_export_count();
                 assert_eq!(
                     rewrite_observation(format, expression, &variable, word(value), shared),
@@ -118,12 +118,8 @@ fn newly_closed_word32_arithmetic_keeps_undefined_values_opaque() {
             crate::kernel::machine_integer::range::constant_word(format, &n.into()).unwrap()
         };
         for shared in [false, true] {
-            let expression = OldMachineTerm::Binary {
-                format,
-                op: operator,
-                left: Box::new(variable.clone()),
-                right: Box::new(word(operand)),
-            };
+            let expression =
+                OldMachineTerm::written_binary(format, operator, variable.clone(), word(operand));
             let result = rewrite_observation(format, expression, &variable, word(value), shared);
             let Some((crate::kernel::IntegerComparisonOperator::LessEqual, [left, _], true)) =
                 &result.written_integer_comparison()

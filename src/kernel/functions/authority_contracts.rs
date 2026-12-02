@@ -1282,12 +1282,7 @@ pub(super) fn check_quantity_exchange_at_return(
                     let actual = if produce {
                         actual
                     } else {
-                        binary_node!(
-                            Int32,
-                            Subtract,
-                            Box::new(OldMachineTerm::constant(0)),
-                            Box::new(actual),
-                        )
+                        binary_node!(Int32, Subtract, OldMachineTerm::constant(0), actual,)
                     };
                     crate::kernel::quantity_comparison_holds(
                         assumptions,
@@ -1297,8 +1292,8 @@ pub(super) fn check_quantity_exchange_at_return(
                         &binary_node!(
                             Int32,
                             Subtract,
-                            Box::new(produced.old_form().clone()),
-                            Box::new(consumed.old_form().clone()),
+                            produced.old_form().clone(),
+                            consumed.old_form().clone(),
                         ),
                     )
                 })

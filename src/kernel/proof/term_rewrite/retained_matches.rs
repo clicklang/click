@@ -708,12 +708,12 @@ mod tests {
                 bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
                     OldMachineTerm::var(Variable(2)),
                 ))],
-                body: OldMachineTerm::Binary {
-                    format: MachineIntegerType::Int32,
-                    op: MachineBinaryOp::Add,
-                    left: Box::new(OldMachineTerm::var(Variable(1))),
-                    right: Box::new(OldMachineTerm::var(Variable(2))),
-                },
+                body: OldMachineTerm::written_binary(
+                    MachineIntegerType::Int32,
+                    MachineBinaryOp::Add,
+                    OldMachineTerm::var(Variable(1)),
+                    OldMachineTerm::var(Variable(2)),
+                ),
             }],
         };
         let common = KernelMatch::import_machine(
@@ -766,12 +766,12 @@ mod tests {
                     Address::symbolic(bound),
                     ProgramType::Int32Pointer,
                 ))],
-                body: OldMachineTerm::Binary {
-                    format: MachineIntegerType::Int32,
-                    op: MachineBinaryOp::Add,
-                    left: Box::new(read(source)),
-                    right: Box::new(read(bound)),
-                },
+                body: OldMachineTerm::written_binary(
+                    MachineIntegerType::Int32,
+                    MachineBinaryOp::Add,
+                    read(source),
+                    read(bound),
+                ),
             }],
         };
         let common = KernelMatch::import_machine(
@@ -867,12 +867,12 @@ mod tests {
 
     #[test]
     fn common_match_refusal_restores_scope_and_keeps_the_native_refusal() {
-        let source = OldMachineTerm::Binary {
-            format: MachineIntegerType::Int32,
-            op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::var(Variable(1))),
-            right: Box::new(OldMachineTerm::var(Variable(2))),
-        };
+        let source = OldMachineTerm::written_binary(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            OldMachineTerm::var(Variable(1)),
+            OldMachineTerm::var(Variable(2)),
+        );
         let native = OldMachineTerm::AlgebraicMatch {
             scrutinee: Box::new(KernelMatch::test_scrutinee(vec![
                 AlgebraicValueType::Program(ProgramType::Int32),

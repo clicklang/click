@@ -664,20 +664,15 @@ fn exact_symbolic_births_use_numeric_custody_and_scale() {
 
 #[test]
 fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated_state() {
-    let block = AddressBase::ExternalArgument;
-    let description = member_description(block.clone());
-    let first_quantity = OldMachineTerm::var(Variable(992_001));
-    let second_quantity = OldMachineTerm::var(Variable(992_002));
-    let total = OldMachineTerm::add(first_quantity.clone(), second_quantity.clone());
     let samples = [16, 64, 256].map(|size| {
-        // Keep term-bridge imports and canonical forms cold at every sample
-        // size: a sign-bit equivalent names σ, whose canonical form is
-        // built on a cache miss.
-        // Pointer-index fingerprints are syntax-only assumption memos too.
-        crate::kernel::assumptions::clear_assumption_memos();
-        crate::kernel::clear_machine_observation_memo();
-        crate::kernel::eval::clear_load_canonicalization_caches();
-        crate::kernel::memory_history::clear_canonical_form_caches();
+        // Start each sample with cold syntax summaries, observation identities,
+        // and operand keys, including the handles stored in the selected total.
+        let _session = crate::kernel::VerificationSession::enter();
+        let block = AddressBase::ExternalArgument;
+        let description = member_description(block.clone());
+        let first_quantity = OldMachineTerm::var(Variable(992_001));
+        let second_quantity = OldMachineTerm::var(Variable(992_002));
+        let total = OldMachineTerm::add(first_quantity.clone(), second_quantity.clone());
         let mut entry = CreationEvents::new();
         let mut facts = PureFactContext::new();
         for index in 0..size {

@@ -131,16 +131,8 @@ fn shift_definedness_bridges_read_only_the_exact_count_bounds() {
         let width = unsigned.format().bits();
         let maximum = signed.format().bounds().1;
         let observe = |ty, op, left, right| {
-            IntegerTerm::from_machine(
-                ty,
-                OldMachineTerm::Binary {
-                    format: ty,
-                    op,
-                    left: Box::new(left),
-                    right: Box::new(right),
-                },
-            )
-            .unwrap()
+            IntegerTerm::from_machine(ty, OldMachineTerm::written_binary(ty, op, left, right))
+                .unwrap()
         };
         let masked = observe(
             unsigned,

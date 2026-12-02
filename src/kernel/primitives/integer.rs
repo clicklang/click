@@ -3116,7 +3116,7 @@ mod tests {
     /// operands, each operation and cast as its shared node over its children.
     fn shared_root(ty: MachineIntegerType, tree: &OldMachineTerm) -> KernelTerm {
         match tree {
-            OldMachineTerm::Binary {
+            OldMachineTerm::RetainedBinary {
                 format,
                 op,
                 left,
@@ -3534,12 +3534,8 @@ mod tests {
         use MachineIntegerType as Ty;
         let _session = crate::kernel::VerificationSession::enter();
         let variable = |id| OldMachineTerm::var(Variable(id));
-        let binary = |format, op, left, right| OldMachineTerm::Binary {
-            format,
-            op,
-            left: Box::new(left),
-            right: Box::new(right),
-        };
+        let binary =
+            |format, op, left, right| OldMachineTerm::written_binary(format, op, left, right);
         let cases = [
             (Ty::Int64, variable(954000)),
             (
@@ -3626,12 +3622,12 @@ mod tests {
 
     #[test]
     fn boxed_observation_imports_are_session_local_and_released_on_reset() {
-        let value = OldMachineTerm::Binary {
-            format: MachineIntegerType::Int64,
-            op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::var(Variable(953000))),
-            right: Box::new(OldMachineTerm::int64_constant(1)),
-        };
+        let value = OldMachineTerm::written_binary(
+            MachineIntegerType::Int64,
+            MachineBinaryOp::Add,
+            OldMachineTerm::var(Variable(953000)),
+            OldMachineTerm::int64_constant(1),
+        );
         let mut costs = Vec::new();
         let mut previous = Weak::<SharedMachineIntegerNode>::new();
         for _ in 0..3 {
@@ -4630,12 +4626,12 @@ mod explicit_input_after_lookup_tests {
     fn default_observation_output_borrows_the_existing_structural_value() {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
-        let native = OldMachineTerm::Binary {
-            format: ty,
-            op: MachineBinaryOp::Multiply,
-            left: Box::new(OldMachineTerm::var(Variable(993273))),
-            right: Box::new(OldMachineTerm::var(Variable(993274))),
-        };
+        let native = OldMachineTerm::written_binary(
+            ty,
+            MachineBinaryOp::Multiply,
+            OldMachineTerm::var(Variable(993273)),
+            OldMachineTerm::var(Variable(993274)),
+        );
         let observation = SharedMachineIntegerTerm::index(ty, native.clone());
         let structural = observation.structural_value();
         assert_eq!(structural, &native);
@@ -4649,12 +4645,12 @@ mod explicit_input_after_lookup_tests {
     fn native_lookup_keeps_shared_storage_until_a_boxed_input_is_supplied() {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
-        let native = OldMachineTerm::Binary {
-            format: ty,
-            op: MachineBinaryOp::Multiply,
-            left: Box::new(OldMachineTerm::var(Variable(993271))),
-            right: Box::new(OldMachineTerm::var(Variable(993272))),
-        };
+        let native = OldMachineTerm::written_binary(
+            ty,
+            MachineBinaryOp::Multiply,
+            OldMachineTerm::var(Variable(993271)),
+            OldMachineTerm::var(Variable(993272)),
+        );
         let root = KernelTermImport::default()
             .machine_arithmetic(ty, &native)
             .unwrap();
