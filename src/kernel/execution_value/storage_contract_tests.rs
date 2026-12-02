@@ -97,18 +97,22 @@ fn stored_binary_values_keep_the_operation_format_and_the_written_bits_of_each_l
         };
         let original = ProgramValue::UInt32(word);
         let stored = RetainedProgramValue::from(original.clone());
-        let root = stored.root().expect("stored binary");
-        assert!(matches!(
-            root.node(),
-            KernelTermNode::MachineBinary {
-                format: MachineIntegerType::Int32,
-                ..
-            }
-        ));
-        assert_eq!(root.ty(), &KernelType::Program(ProgramType::UInt32));
+        let StoredProgramPayload::Machine {
+            carrier: MachineIntegerType::UInt32,
+            written:
+                WrittenMachineProducer::Binary {
+                    format: MachineIntegerType::Int32,
+                    ..
+                },
+            output,
+        } = &stored.0.value
+        else {
+            panic!("stored binary");
+        };
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(stored.storage_key(), &ProgramStorageKey::native(&original));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(output.get().is_none());
         assert_eq!(stored.old_form(), &original);
     }
 }

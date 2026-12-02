@@ -641,6 +641,25 @@ impl std::hash::Hash for StoredMemoryValue {
             let (load, kind) = read.identity();
             return std::hash::Hash::hash(&storage_keys::ScalarAtom::Read(load, kind), state);
         }
+        if let StoredProgramPayload::Machine {
+            carrier,
+            written:
+                WrittenMachineProducer::Binary {
+                    op,
+                    format,
+                    operands,
+                },
+            ..
+        } = &self.0.value
+        {
+            std::hash::Hash::hash(
+                &isize::from(storage_keys::scalar_carrier_rank(carrier.program_type())),
+                state,
+            );
+            return storage_keys::ScalarStorageKey::hash_written_binary(
+                *op, *format, *operands, state,
+            );
+        }
         // Historical memory IDs include the complete C pointer word's raw hash.
         let complete_word = match &self.0.value {
             StoredProgramPayload::Value(ExecutionValue::Native(value)) => Some(value),
@@ -1346,13 +1365,41 @@ enum WrittenMachineProducer {
     Read(WrittenMachineRead),
     Address(Box<Address>, AddressObjectClass),
     MixedCall(SharedPureApplication),
+    Binary {
+        op: MachineBinaryOp,
+        format: MachineIntegerType,
+        operands: [WrittenMachineLeaf; 2],
+    },
     IntegerConversion(SharedIntegerTerm, MachineIntegerType),
+}
+
+fn written_storage_leaf(leaf: WrittenMachineLeaf) -> OldMachineTerm {
+    match leaf {
+        WrittenMachineLeaf::Literal(format, bits) => OldMachineTerm::literal_word(format, bits),
+        WrittenMachineLeaf::Variable(variable) => OldMachineTerm::var(variable),
+        WrittenMachineLeaf::ThreadHandle(id) => KernelTerm::thread_handle(id)
+            .retained_machine_leaf()
+            .expect("thread handle"),
+    }
 }
 
 impl WrittenMachineProducer {
     fn output(&self, carrier: MachineIntegerType) -> ExecutionValue {
         let word = match self {
             Self::Variable(variable) => OldMachineTerm::var(*variable),
+            Self::Binary {
+                op,
+                format,
+                operands,
+            } => {
+                let [left, right] = operands.map(written_storage_leaf);
+                OldMachineTerm::Binary {
+                    op: *op,
+                    format: *format,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                }
+            }
             Self::MixedCall(call) => call.native_call().clone(),
             Self::IntegerConversion(value, destination) => OldMachineTerm::IntegerToMachine {
                 value: value.clone(),
@@ -1377,6 +1424,11 @@ impl WrittenMachineProducer {
                 ScalarStorageKey::from_atom(ScalarAtom::Read(load, kind))
             }
             Self::Address(address, _) => ScalarStorageKey::integer_address(address),
+            Self::Binary {
+                op,
+                format,
+                operands,
+            } => ScalarStorageKey::word_binary_leaves(*op, *format, *operands),
             Self::MixedCall(call) => ScalarStorageKey::mixed_call(call),
             Self::IntegerConversion(value, destination) => {
                 ScalarStorageKey::integer_conversion(value, *destination)
@@ -1411,27 +1463,6 @@ impl StoredProgramPayload {
             return Self::Value(native.into());
         };
         let carrier = MachineIntegerType::from_program_type(program_type).expect("machine carrier");
-        if let OldMachineTerm::Binary {
-            op,
-            format,
-            left,
-            right,
-        } = &word
-            && let [Some(left), Some(right)] =
-                [left, right].map(|word| MachineOperandView::from(word.as_ref()).written_leaf())
-        {
-            let arguments = [left, right].map(|leaf| match leaf {
-                WrittenMachineLeaf::Literal(literal_format, bits) => {
-                    KernelTerm::written_machine_literal(literal_format, bits)
-                        .with_machine_observation_type(*format)
-                }
-                leaf => KernelTerm::from_written_leaf(*format, leaf)
-                    .expect("written variable or thread handle"),
-            });
-            return Self::Value(
-                KernelTerm::machine_binary_shared_as(carrier, *format, *op, arguments).into(),
-            );
-        }
         let written = match word {
             OldMachineTerm::RetainedLiteral(leaf) | OldMachineTerm::SharedLeaf(leaf) => {
                 return Self::Value(leaf.root().with_machine_observation_type(carrier).into());
@@ -1502,6 +1533,34 @@ impl StoredProgramPayload {
             }
             OldMachineTerm::IntegerAddress(address, class) => {
                 WrittenMachineProducer::Address(address, class)
+            }
+            OldMachineTerm::Binary {
+                op,
+                format,
+                left,
+                right,
+            } => {
+                let operands =
+                    [&*left, &*right].map(|child| MachineOperandView::from(child).written_leaf());
+                let [Some(left_leaf), Some(right_leaf)] = operands else {
+                    return Self::Value(
+                        wrap_exact_machine_value(
+                            carrier,
+                            OldMachineTerm::Binary {
+                                op,
+                                format,
+                                left,
+                                right,
+                            },
+                        )
+                        .into(),
+                    );
+                };
+                WrittenMachineProducer::Binary {
+                    op,
+                    format,
+                    operands: [left_leaf, right_leaf],
+                }
             }
             OldMachineTerm::Variable(variable) => WrittenMachineProducer::Variable(variable),
             other => return Self::Value(wrap_exact_machine_value(carrier, other).into()),
@@ -1643,7 +1702,9 @@ impl RetainedProgramValue {
                 WrittenMachineProducer::Read(read) => read.producer(*carrier),
                 // A common numeric call can erase the written value envelope.
                 // The selected application slots supply the exact output.
-                WrittenMachineProducer::MixedCall(_) => None,
+                WrittenMachineProducer::MixedCall(_) | WrittenMachineProducer::Binary { .. } => {
+                    None
+                }
                 WrittenMachineProducer::IntegerConversion(value, destination) => {
                     KernelTerm::integer_to_machine(*destination, value.root().clone())
                         .ok()

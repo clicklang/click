@@ -66,11 +66,7 @@ impl KernelTerm {
         else {
             return false;
         };
-        isize::from(WORD_BINARY_RANK).hash(state);
-        operator.hash(state);
-        format.hash(state);
-        ScalarAtom::written(left).hash(state);
-        ScalarAtom::written(right).hash(state);
+        ScalarStorageKey::hash_written_binary(*operator, *format, [left, right], state);
         true
     }
 }
@@ -292,6 +288,31 @@ impl ScalarStorageKey {
             _ => unreachable!("float arithmetic"),
         };
         Self::new(shape)
+    }
+
+    pub(in crate::kernel) fn word_binary_leaves(
+        op: MachineBinaryOp,
+        format: MachineIntegerType,
+        operands: [WrittenMachineLeaf; 2],
+    ) -> Self {
+        Self::new(ScalarShape::WordBinary(
+            op,
+            format,
+            operands.map(Self::written_leaf),
+        ))
+    }
+
+    pub(in crate::kernel) fn hash_written_binary(
+        op: MachineBinaryOp,
+        format: MachineIntegerType,
+        [left, right]: [WrittenMachineLeaf; 2],
+        state: &mut impl Hasher,
+    ) {
+        isize::from(WORD_BINARY_RANK).hash(state);
+        op.hash(state);
+        format.hash(state);
+        ScalarAtom::written(left).hash(state);
+        ScalarAtom::written(right).hash(state);
     }
 
     pub(in crate::kernel) fn written_leaf(leaf: WrittenMachineLeaf) -> Self {
