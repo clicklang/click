@@ -96,10 +96,7 @@ mod tests {
         for word in [
             OldMachineTerm::bool_literal_word(MachineIntegerType::UInt8, false),
             OldMachineTerm::bool_literal_word(MachineIntegerType::UInt8, true),
-            OldMachineTerm::Constant {
-                format: MachineIntegerType::UInt8,
-                bits: 255,
-            },
+            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 255),
             OldMachineTerm::constant(1),
             OldMachineTerm::Variable(Variable(999421)),
             OldMachineTerm::bool_cast_stored(

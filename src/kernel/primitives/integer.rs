@@ -5,15 +5,15 @@
 //! and overflow semantics.  Mathematical integers have no C representation.
 
 use super::*;
-use crate::kernel::{MachineCastSpelling, cast_term};
 #[cfg(test)]
-use crate::kernel::{bits32_constant, constant_u32};
+use crate::kernel::constant_u32;
+use crate::kernel::{MachineCastSpelling, cast_term};
 mod machine_view;
 mod operand_correspondence;
 #[cfg(test)]
 use crate::kernel::CompareRelation;
 pub(crate) use machine_view::{
-    MachineOperandView, WrittenMachineLeaf, clear_shared_machine_variable_cache,
+    MachineCallWords, MachineOperandView, WrittenMachineLeaf, clear_shared_machine_variable_cache,
     shared_machine_conversion_leaves, shared_machine_read_leaves, shared_machine_read_uses,
     shared_machine_syntax_variables,
 };
@@ -820,6 +820,12 @@ enum MachineIntegerOperand {
         producer: SharedMachineIntegerTerm,
         _identity: SharedMachineIntegerTerm,
     },
+    Read {
+        identity: SharedMachineIntegerTerm,
+        producer: Option<WrittenMachineRead>,
+        root: OnceLock<KernelTerm>,
+        word: OnceLock<OldMachineTerm>,
+    },
     Legacy(OldMachineTerm),
     // Keep this producer's complete payload even when legacy equality omits
     // annotations. The retained identity keeps the old native key alive.
@@ -959,6 +965,52 @@ impl SharedMachineIntegerTerm {
     }
 
     pub fn intern(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
+        if !matches!(value, OldMachineTerm::MemoryLoad(..)) {
+            return Self::intern_numeric(ty, value);
+        }
+        let identity = Self::intern_numeric(ty, value.clone());
+        let producer = WrittenMachineRead::from_word(value).expect("matched read");
+        Self(Arc::new(SharedMachineIntegerNode {
+            id: identity.id(),
+            ty,
+            operand: MachineIntegerOperand::Read {
+                identity,
+                producer: Some(producer),
+                root: OnceLock::new(),
+                word: OnceLock::new(),
+            },
+            reading: OnceLock::new(),
+        }))
+    }
+
+    pub(super) fn from_selected_read_root(
+        ty: MachineIntegerType,
+        root: KernelTerm,
+    ) -> Option<Self> {
+        let identity = Self::observe_shared(ty, root.clone())?;
+        Some(Self(Arc::new(SharedMachineIntegerNode {
+            id: identity.id(),
+            ty,
+            operand: MachineIntegerOperand::Read {
+                identity,
+                producer: None,
+                root: OnceLock::from(root),
+                word: OnceLock::new(),
+            },
+            reading: OnceLock::new(),
+        })))
+    }
+
+    fn intern_numeric(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
+        if let OldMachineTerm::RetainedLiteral(leaf) = &value {
+            let root = leaf.root().with_machine_observation_type(ty);
+            let shared = Self::from_shared(ty, root).expect("machine literal");
+            let MachineIntegerOperand::Shared { native_source, .. } = &shared.0.operand else {
+                unreachable!("literal observation")
+            };
+            let _ = native_source.set(MachineIntegerNativeSource::Written(value));
+            return shared;
+        }
         // Legacy callers already supply a boxed tree. Reuse its existing
         // interned observation before importing, and retain that explicit tree
         // instead of exporting it again on the first checker read.
@@ -1163,8 +1215,26 @@ impl SharedMachineIntegerTerm {
             .intern(key, fingerprint)
     }
 
+    /// A stored Integer or a raising consumer needs the producer's declared
+    /// address and written point. Numeric queries can keep the existing root.
+    pub(crate) fn written_root(&self) -> Option<&KernelTerm> {
+        if let MachineIntegerOperand::Read { producer, root, .. } = &self.0.operand {
+            return Some(root.get_or_init(|| {
+                let producer = producer.as_ref().expect("selected read input");
+                producer.producer(self.ty()).unwrap_or_else(|| {
+                    KernelTerm::owned_written_machine_operand(
+                        self.ty(),
+                        producer.clone().into_word(),
+                    )
+                })
+            }));
+        }
+        self.shared_operand()
+    }
+
     pub(crate) fn shared_operand(&self) -> Option<&KernelTerm> {
         match &self.0.operand {
+            MachineIntegerOperand::Read { identity, .. } => identity.shared_operand(),
             MachineIntegerOperand::ExactShared { producer, .. } => producer.shared_operand(),
             MachineIntegerOperand::Shared { term, .. } => Some(term),
             MachineIntegerOperand::Legacy(_) | MachineIntegerOperand::ExactLegacy { .. } => None,
@@ -1174,6 +1244,7 @@ impl SharedMachineIntegerTerm {
     /// `value`, this never exports a shared operand or fills its cache.
     pub(crate) fn retained_written_operand(&self) -> Option<&OldMachineTerm> {
         match &self.0.operand {
+            MachineIntegerOperand::Read { word, .. } => word.get(),
             MachineIntegerOperand::ExactShared { producer, .. } => {
                 producer.retained_written_operand()
             }
@@ -1206,6 +1277,16 @@ impl SharedMachineIntegerTerm {
     /// separate written-input cache can contain a registered read name.
     pub(crate) fn structural_value(&self) -> &OldMachineTerm {
         match &self.0.operand {
+            MachineIntegerOperand::Read {
+                producer,
+                root,
+                word,
+                ..
+            } => word.get_or_init(|| match producer {
+                Some(read) => read.clone().into_word(),
+                None => KernelTermExport::machine(root.get().expect("selected read root"))
+                    .expect("selected read"),
+            }),
             MachineIntegerOperand::ExactShared { producer, .. } => producer.structural_value(),
             MachineIntegerOperand::Shared {
                 term, structural, ..
@@ -1218,6 +1299,7 @@ impl SharedMachineIntegerTerm {
 
     pub fn value(&self) -> &OldMachineTerm {
         match &self.0.operand {
+            MachineIntegerOperand::Read { .. } => self.structural_value(),
             MachineIntegerOperand::ExactShared { producer, .. } => producer.value(),
             MachineIntegerOperand::Shared {
                 term,
@@ -2028,7 +2110,7 @@ pub(crate) enum ValueReading<'a> {
 }
 
 fn is_machine_constant(value: &OldMachineTerm) -> bool {
-    matches!(value, OldMachineTerm::Constant { .. })
+    value.written_literal_bits().is_some()
 }
 
 /// The value relations of an Integer observation of a conversion (rule W),
@@ -2288,11 +2370,15 @@ impl IntegerTerm {
         let (start, end) = match index {
             IntegerRangeFoldIndex::Int32 { start, end } => (
                 match start.value() {
-                    bits32_constant!(value) => Some(i64::from(constant_u32(*value) as i32)),
+                    literal_word if let Some(value) = &literal_word.written_word32_bits() => {
+                        Some(i64::from(constant_u32(*value) as i32))
+                    }
                     _ => None,
                 },
                 match end.value() {
-                    bits32_constant!(value) => Some(i64::from(constant_u32(*value) as i32)),
+                    literal_word if let Some(value) = &literal_word.written_word32_bits() => {
+                        Some(i64::from(constant_u32(*value) as i32))
+                    }
                     _ => None,
                 },
             ),
@@ -3450,7 +3536,9 @@ mod tests {
     fn range_fold_append_theorem_evaluates_both_sides_for_both_carriers() {
         fn eval_bits(term: &OldMachineTerm, bits: &BTreeMap<Variable, i64>) -> i64 {
             match term {
-                bits32_constant!(value) => constant_u32(*value) as i32 as i64,
+                literal_word if let Some(value) = &literal_word.written_word32_bits() => {
+                    constant_u32(*value) as i32 as i64
+                }
                 OldMachineTerm::Variable(variable) => bits[variable],
                 binary_term!(Int32, Add, left, right) => {
                     eval_bits(left, bits) + eval_bits(right, bits)

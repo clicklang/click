@@ -4,9 +4,9 @@ use crate::kernel::MachineCastSpelling;
 use crate::kernel::binary_node;
 #[cfg(test)]
 use crate::kernel::binary_term;
-use crate::kernel::int32_constant;
+
+use crate::kernel::constant_i64;
 use crate::kernel::{CompareRelation, MachineIntegerType, MachineOperandView, OverflowOperation};
-use crate::kernel::{constant_i64, int64_constant};
 
 #[cfg(test)]
 thread_local! {
@@ -496,7 +496,10 @@ impl PureFactContext {
             }
             (MachineIntegerType::Int32, Op::Multiply) => {
                 let unit = |operand: MachineOperandView<'_>| {
-                    matches!(operand.literal(), Some(int32_constant!(0 | 1)))
+                    matches!(
+                        operand.written_literal_bits(),
+                        Some((crate::kernel::MachineIntegerType::Int32, 0 | 1))
+                    )
                 };
                 if unit(left) || unit(right) {
                     return Some(false);
@@ -768,7 +771,11 @@ impl PureFactContext {
             return Some(Some(value));
         }
         match term.literal()? {
-            int64_constant!(value) if (0..=u32::MAX as i64).contains(&constant_i64(value)) => {
+            literal_word
+                if let Some((crate::kernel::MachineIntegerType::Int64, value)) =
+                    literal_word.written_literal_bits()
+                    && (0..=u32::MAX as i64).contains(&constant_i64(value)) =>
+            {
                 Some(None)
             }
             _ => None,
@@ -2550,7 +2557,11 @@ mod shared_widened_query_tests {
         ) -> Option<Option<&OldMachineTerm>> {
             match term {
                 cast_term!(Int64FromUInt32, value) => Some(Some(value)),
-                int64_constant!(value) if (0..=u32::MAX as i64).contains(&constant_i64(*value)) => {
+                literal_word
+                    if let Some((crate::kernel::MachineIntegerType::Int64, value)) =
+                        &literal_word.written_literal_bits()
+                        && (0..=u32::MAX as i64).contains(&constant_i64(*value)) =>
+                {
                     Some(None)
                 }
                 _ => None,

@@ -139,7 +139,11 @@ impl ConditionFacts {
         right: &OldMachineTerm,
     ) -> Option<(&StoredConditionTerm, bool)> {
         let normalized_literal = |term: &OldMachineTerm| {
-            matches!(term, crate::kernel::uint32_constant!(_)).then(|| term.clone().into_word32())
+            matches!(
+                term.written_literal_bits(),
+                Some((crate::kernel::MachineIntegerType::UInt32, _))
+            )
+            .then(|| term.clone().into_word32())
         };
         let (a, b) = (normalized_literal(left), normalized_literal(right));
         let (left, right) = (a.as_ref().unwrap_or(left), b.as_ref().unwrap_or(right));

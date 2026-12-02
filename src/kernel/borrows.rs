@@ -11,7 +11,7 @@ mod exclusive_calls;
 pub(crate) mod mutex_calls;
 
 mod return_backing;
-use crate::kernel::{bits32_constant, constant_u32};
+use crate::kernel::constant_u32;
 use exclusive_calls::{ExclusiveCallBinding, ExclusiveCallId, ExclusiveCallRecord};
 use return_backing::PermittedDescriptions;
 
@@ -3276,7 +3276,9 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
         .filter(|requirement| requirement.fact.is_own())
     {
         let clause = match requirement.fact.owned_quantity_term() {
-            Some(bits32_constant!(quantity)) => Some(constant_u32(*quantity)),
+            Some(literal_word) if let Some(quantity) = &literal_word.written_word32_bits() => {
+                Some(constant_u32(*quantity))
+            }
             _ => None,
         };
         let total = demanded_own_quantities
@@ -3293,8 +3295,9 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             .copied()
             .flatten();
         match (demanded, fact.owned_quantity_term()) {
-            (Some(demanded), Some(bits32_constant!(clause)))
-                if demanded > constant_u32(*clause) =>
+            (Some(demanded), Some(literal_word))
+                if let Some(clause) = &literal_word.written_word32_bits()
+                    && demanded > constant_u32(*clause) =>
             {
                 StableViewPlanError::MissingResource(ResourceFact::Own(
                     fact.resource().clone(),

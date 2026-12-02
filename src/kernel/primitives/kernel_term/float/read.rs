@@ -16,6 +16,17 @@ impl KernelTerm {
         point: ProgramPoint,
         address: SharedAddress,
     ) -> Self {
+        // Named as `OldMachineTerm::read_named` names a read.
+        let point = match point.read_version_id() {
+            None => address
+                .export()
+                .ok()
+                .and_then(|pointer| {
+                    point.unchanged_since(&pointer, format.load_kind().byte_width())
+                })
+                .unwrap_or(point),
+            Some(_) => point,
+        };
         Self::intern(
             KernelType::Program(format.program_type()),
             KernelTermNode::FloatRead(KernelMemoryRead::new(point, address)),

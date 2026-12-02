@@ -1918,7 +1918,7 @@ mod retained_capture_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let format = crate::kernel::MachineIntegerType::UInt16;
         let root = crate::kernel::KernelTermImport::for_exact_field_inputs()
-            .machine(format, &OldMachineTerm::Constant { format, bits: 7 });
+            .machine(format, &OldMachineTerm::literal_word(format, 7));
         let mut values = ProgramValueBindings::new();
         values.insert_retained("count".into(), ExecutionValue::Shared(root.clone()));
         let state = ExecutionState::new();

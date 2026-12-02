@@ -23,10 +23,7 @@ fn stored_float_words_keep_exact_literal_bits_and_the_selected_operation() {
             0x7ff8_0000_0000_0001,
         ),
     ] {
-        let literal = OldMachineTerm::Constant {
-            format: carrier,
-            bits,
-        };
+        let literal = OldMachineTerm::literal_word(carrier, bits);
         let operation = format.written_negate(&literal);
         let OldMachineTerm::FloatArithmetic(selected) = &operation else {
             panic!("float operation")
@@ -131,6 +128,17 @@ fn memory_matrix(values: &[ProgramValue]) {
 
 #[test]
 fn descriptor_leaf_keys_do_not_materialize_written_outputs() {
+    fn output_ready(
+        payload: &StoredProgramPayload,
+        word_output: &std::sync::OnceLock<Box<ProgramValue>>,
+    ) -> bool {
+        match payload {
+            StoredProgramPayload::Machine { output, .. } => output.get().is_some(),
+            StoredProgramPayload::Value(ExecutionValue::Shared(_)) => word_output.get().is_some(),
+            _ => panic!("expected a written machine producer"),
+        }
+    }
+
     let _session = VerificationSession::enter();
     for word in [
         OldMachineTerm::constant(19),
@@ -166,28 +174,18 @@ fn descriptor_leaf_keys_do_not_materialize_written_outputs() {
             matches!(&paths[0].outcome, ExpressionOutcome::Value(value) if value.shared() == typed.root())
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        let StoredProgramPayload::Machine { output, .. } = &stored.0.value else {
-            panic!("written machine producer");
-        };
-        assert!(output.get().is_none());
+        assert!(!output_ready(&stored.0.value, &stored.0.word_output));
         let cell = StoredMemoryValue::from(native.clone());
         let shared_cell = StoredMemoryValue::from(typed.value().clone());
         assert_eq!(hash(&cell), hash(&native));
         assert_eq!(hash(&cell), hash(&shared_cell));
         assert_eq!(cell.cmp(&shared_cell), std::cmp::Ordering::Equal);
         assert_eq!(cell, native);
-        let StoredProgramPayload::Machine {
-            output: cell_output,
-            ..
-        } = &cell.0.value
-        else {
-            panic!("written cell producer");
-        };
-        assert!(cell_output.get().is_none());
+        assert!(!output_ready(&cell.0.value, &cell.0.word_output));
         assert_eq!(cell.native(), &native);
-        assert!(cell_output.get().is_some());
+        assert!(output_ready(&cell.0.value, &cell.0.word_output));
         assert_eq!(stored.old_form(), &native);
-        assert!(output.get().is_some());
+        assert!(output_ready(&stored.0.value, &stored.0.word_output));
     }
 }
 
@@ -201,10 +199,7 @@ fn scalar_atom_keys_find_native_and_typed_entries_in_either_direction() {
         OldMachineTerm::uint32_constant(7),
         OldMachineTerm::int64_constant(-1),
         OldMachineTerm::uint64_constant(u64::MAX),
-        OldMachineTerm::Constant {
-            format: MachineIntegerType::UInt128,
-            bits: 1 << 100,
-        },
+        OldMachineTerm::literal_word(MachineIntegerType::UInt128, 1 << 100),
         OldMachineTerm::uint64_constant(7),
         OldMachineTerm::uint64_constant(8),
         OldMachineTerm::Variable(Variable(998801)),
@@ -451,10 +446,7 @@ fn nonnumeric_storage_keys_preserve_native_pairwise_order_and_hash_classes() {
         crate::kernel::KernelTerm::thread_handle(crate::kernel::primitives::ThreadHandleId(998696))
             .retained_machine_leaf()
             .unwrap(),
-        OldMachineTerm::Constant {
-            format: MachineIntegerType::UInt8,
-            bits: 2,
-        },
+        OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
         OldMachineTerm::Variable(Variable(998601)),
         OldMachineTerm::bool_cast_stored(
             MachineIntegerType::UInt8,

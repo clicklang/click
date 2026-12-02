@@ -536,18 +536,12 @@ mod tests {
             assert_eq!(root.node().offset_children().len(), 2);
         }
         let signed = AddressOffset::scaled_int64_node(
-            OldMachineTerm::Constant {
-                format: MachineIntegerType::Int64,
-                bits: u64::MAX as u128,
-            },
+            OldMachineTerm::literal_word(MachineIntegerType::Int64, u64::MAX as u128),
             1,
             false,
         );
         let unsigned = AddressOffset::scaled_int64_node(
-            OldMachineTerm::Constant {
-                format: MachineIntegerType::Int64,
-                bits: u64::MAX as u128,
-            },
+            OldMachineTerm::literal_word(MachineIntegerType::Int64, u64::MAX as u128),
             1,
             true,
         );
@@ -769,10 +763,7 @@ mod tests {
         assert_eq!(scaled.as_const(), Some(12));
         assert!(matches!(scaled.view(), OffsetView::Int32Scaled { .. }));
         let wide = AddressOffset::scaled_int64_node(
-            OldMachineTerm::Constant {
-                format: MachineIntegerType::UInt64,
-                bits: u64::MAX as u128,
-            },
+            OldMachineTerm::literal_word(MachineIntegerType::UInt64, u64::MAX as u128),
             1,
             true,
         );
@@ -888,10 +879,7 @@ mod tests {
             index(MachineIntegerType::UInt64, 994206),
             SharedMachineIntegerTerm::intern(
                 MachineIntegerType::UInt64,
-                OldMachineTerm::Constant {
-                    format: MachineIntegerType::UInt64,
-                    bits: u64::MAX as u128,
-                },
+                OldMachineTerm::literal_word(MachineIntegerType::UInt64, u64::MAX as u128),
             ),
         ];
         for index in &wide_indices {

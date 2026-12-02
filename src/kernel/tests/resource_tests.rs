@@ -3,7 +3,7 @@ use super::*;
 use crate::kernel::BorrowBinding;
 use crate::kernel::binary_node;
 use crate::kernel::borrows::{BorrowBindings, BorrowLedger};
-use crate::kernel::int32_constant;
+
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 /// A fold publishes read authority for the cells it consumed, attached to
@@ -6814,9 +6814,50 @@ fn a_wide_respelling_refusal_names_the_undecided_product() {
     };
     let no_wrap = refusal(&PureFactContext::new()).expect("the product is not decided");
     assert_eq!(no_wrap.range, ResourceFact::own_memory(required.clone()));
-    assert_eq!(no_wrap.count, count);
+    assert_eq!(no_wrap.count.old_form(), &count);
     assert_eq!(no_wrap.factor, 8);
     assert!(refusal(&bounded).is_none());
+}
+
+#[test]
+fn wide_range_respelling_keeps_its_endpoint_in_the_product_and_no_wrap_claim() {
+    use crate::kernel::{
+        KernelTerm, KernelTermExport, KernelType, MachineOperandView, RangeIndexKind,
+        StoredMachineTerm,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::UInt64;
+    let count = KernelTerm::checked_call(
+        KernelType::Program(ProgramType::UInt64),
+        "respelling_count".into(),
+        vec![],
+    );
+    let range = MemoryRange::from_bound_operands(
+        Address::symbolic(Variable(983_442)),
+        StoredMachineTerm::new(format, OldMachineTerm::uint64_constant(0)),
+        StoredMachineTerm::from_root(count.clone()).unwrap(),
+        8,
+        RangeIndexKind::UInt64,
+    );
+    let exports = KernelTermExport::machine_export_count();
+    let byte_range = crate::kernel::primitives::wide_memory_range_respelled(&range, 1).unwrap();
+    let restored =
+        crate::kernel::primitives::wide_memory_range_respelled(&byte_range.range, 8).unwrap();
+    assert_eq!(restored.range.retained_bounds().1.root(), Some(&count));
+    for conversion in [&byte_range, &restored] {
+        let [(endpoint, factor)] = conversion.no_wrap.as_slice() else {
+            panic!("one symbolic product")
+        };
+        assert_eq!(endpoint.root(), Some(&count));
+        assert_eq!(*factor, 8);
+        let condition =
+            crate::kernel::primitives::wide_respelling_no_wrap_condition(endpoint, *factor);
+        assert!(
+            matches!(condition.operand_view().comparison(), Some((MachineIntegerType::UInt64, CompareRelation::LessEqual, [MachineOperandView::Shared(root), _])) if root == &count)
+        );
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert!(!count.has_cached_native_argument());
 }
 
 /// A field of a struct in a held range of `k`-byte structs, and its element

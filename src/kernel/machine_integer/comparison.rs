@@ -711,6 +711,19 @@ fn condition_for_operand_views_in(
     structural: bool,
 ) -> StoredConditionTerm {
     use crate::kernel::{CompareRelation as R, MachineOperandView as V};
+    if !structural
+        && matches!(
+            format,
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32
+        )
+        && let [Some(left), Some(right)] = operands.map(V::written_word32)
+    {
+        return StoredConditionTerm::constant(if format == MachineIntegerType::Int32 {
+            relation.holds(left as i32, right as i32)
+        } else {
+            relation.holds(left, right)
+        });
+    }
     if format == MachineIntegerType::Int64 && relation != R::Equal {
         let holds = |a, b| match relation {
             R::LessThan => a < b,
@@ -773,6 +786,9 @@ fn condition_for_operand_views_in(
         operand => operand,
     });
     let atoms = operands.map(|operand| match operand {
+        V::Shared(root) if matches!(root.node(), KernelTermNode::MachineLiteral(_)) => {
+            root.retained_machine_leaf()
+        }
         V::Shared(root) => root
             .machine_constant_reading()
             .map(|literal| literal.old_term())
@@ -841,13 +857,12 @@ fn condition_for_operand_views_in(
             // Native wide equality uses an Int64 word comparison even when
             // its literals were written as UInt64. Retain the word's bits
             // while giving its Integer observation the comparison's sign.
-            let literal = match &literal {
-                OldMachineTerm::Constant { format: source, .. }
-                    if source.format().bits() == format.format().bits() =>
-                {
-                    OldMachineTerm::machine_integer_cast(*source, format, literal)
-                }
-                _ => literal,
+            let literal = if let Some((source, _)) = operand.written_literal_bits()
+                && source.format().bits() == format.format().bits()
+            {
+                OldMachineTerm::machine_integer_cast(source, format, literal)
+            } else {
+                literal
             };
             IntegerTerm::from_machine(format, literal).expect("typed comparison literal")
         } else {

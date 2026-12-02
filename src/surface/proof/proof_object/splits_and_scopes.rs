@@ -1,8 +1,8 @@
 //! Logical/execution/outcome splits, joins, and `have`/`with` scopes.
 
 use super::*;
+use crate::kernel::constant_u64;
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::kernel::{constant_u64, uint64_constant};
 
 pub(in crate::surface::proof) struct CheckedBothSurfaceChild {
     surface: Option<SyntaxProposition>,
@@ -1088,7 +1088,8 @@ impl<'a> Proof<'a> {
             && let Some((_, start, end)) = segment.surface_range()
             && let Some((MachineIntegerType::UInt64, CompareRelation::LessEqual, [_, limit], true)) =
                 kernel.written_machine_comparison()
-            && let uint64_constant!(limit) = limit
+            && let Some((crate::kernel::MachineIntegerType::UInt64, limit)) =
+                &limit.written_literal_bits()
         {
             // A zero-based span is stored as its end. Its spelling must
             // name that term, rather than introduce a new subtraction node.

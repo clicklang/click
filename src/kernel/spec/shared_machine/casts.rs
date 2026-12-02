@@ -208,7 +208,7 @@ fn cast_root(
         KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_) => {
             root.machine_conversion_leaf().cloned()
         }
-        KernelTermNode::MachineLiteral(literal) => Some(literal.old_term()),
+        KernelTermNode::MachineLiteral(_) => root.retained_machine_leaf(),
         _ => None,
     };
     if let Some(native) = native {

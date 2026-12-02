@@ -1,5 +1,4 @@
 use super::*;
-use crate::kernel::{constant_u32, int32_constant};
 #[cfg(test)]
 thread_local! {
     static SURFACE_LEAF_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -868,8 +867,8 @@ fn match_arm_selection(
     if !matches!(
         right
             .machine_word(MachineIntegerType::Int32)
-            .and_then(|word| word.literal()),
-        Some(int32_constant!(1))
+            .and_then(|word| word.written_literal_bits()),
+        Some((MachineIntegerType::Int32, 1))
     ) || arms.len() != selector_arms.len()
         || selected.as_ref() != scrutinee
     {
@@ -879,10 +878,10 @@ fn match_arm_selection(
         .iter()
         .zip(selector_arms)
         .map(|(arm, selector)| {
-            let int32_constant!(bits) = selector
+            let (MachineIntegerType::Int32, bits) = selector
                 .body
                 .machine_word(MachineIntegerType::Int32)?
-                .literal()?
+                .written_literal_bits()?
             else {
                 return None;
             };

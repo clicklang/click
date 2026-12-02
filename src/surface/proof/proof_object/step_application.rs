@@ -4,10 +4,7 @@ use super::*;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{LoweringIntroduction, MachineOperandView, StoredConditionTerm};
 use crate::kernel::{binary_term, unary_term};
-use crate::kernel::{
-    bits32_constant, constant_i64, constant_u32, constant_u64, int32_constant, int64_constant,
-    uint64_constant,
-};
+use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
 fn is_positive_predecessor_goal(proposition: &crate::kernel::Proposition) -> bool {
     let Some((
@@ -22,7 +19,15 @@ fn is_positive_predecessor_goal(proposition: &crate::kernel::Proposition) -> boo
     let binary_term!(Int32, Subtract, value, amount) = left else {
         return false;
     };
-    signed_atom_matches(value, right) && matches!(amount.as_ref(), bits32_constant!(1))
+    signed_atom_matches(value, right)
+        && matches!(
+            amount.as_ref().written_literal_bits(),
+            Some((
+                crate::kernel::MachineIntegerType::Int32
+                    | crate::kernel::MachineIntegerType::UInt32,
+                1
+            ))
+        )
 }
 
 fn signed_atom_matches(
@@ -39,12 +44,24 @@ fn signed_atom_matches(
             return false;
         }
         match (left, right) {
-            (int32_constant!(left), int32_constant!(right))
-                if constant_u32(*left) == constant_u32(*right) => {}
-            (int64_constant!(left), int64_constant!(right))
-                if constant_i64(*left) == constant_i64(*right) => {}
-            (uint64_constant!(left), uint64_constant!(right))
-                if constant_u64(*left) == constant_u64(*right) => {}
+            (left_word, right_word)
+                if let Some((crate::kernel::MachineIntegerType::Int32, left)) =
+                    &left_word.written_literal_bits()
+                    && let Some((crate::kernel::MachineIntegerType::Int32, right)) =
+                        &right_word.written_literal_bits()
+                    && constant_u32(*left) == constant_u32(*right) => {}
+            (left_word, right_word)
+                if let Some((crate::kernel::MachineIntegerType::Int64, left)) =
+                    &left_word.written_literal_bits()
+                    && let Some((crate::kernel::MachineIntegerType::Int64, right)) =
+                        &right_word.written_literal_bits()
+                    && constant_i64(*left) == constant_i64(*right) => {}
+            (left_word, right_word)
+                if let Some((crate::kernel::MachineIntegerType::UInt64, left)) =
+                    &left_word.written_literal_bits()
+                    && let Some((crate::kernel::MachineIntegerType::UInt64, right)) =
+                        &right_word.written_literal_bits()
+                    && constant_u64(*left) == constant_u64(*right) => {}
             (
                 crate::kernel::OldMachineTerm::Variable(left),
                 crate::kernel::OldMachineTerm::Variable(right),
@@ -94,7 +111,7 @@ fn signed_term_constant_value(term: &crate::kernel::OldMachineTerm) -> Option<i6
     while let Some(task) = pending.pop() {
         match task {
             Task::Visit(term) => match term {
-                bits32_constant!(value) => {
+                literal_word if let Some(value) = &literal_word.written_word32_bits() => {
                     values.push(Some(constant_u32(*value) as i32 as i64));
                 }
                 binary_term!(Int32, Add, left, right) => {

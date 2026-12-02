@@ -1271,7 +1271,7 @@ mod tests {
             let bits = format.format().mask();
             for (value, expected) in [
                 (
-                    format.value_from_term(OldMachineTerm::Constant { format, bits }),
+                    format.value_from_term(OldMachineTerm::literal_word(format, bits)),
                     WrittenMachineLeaf::Literal(format, bits),
                 ),
                 (

@@ -6,10 +6,6 @@ use crate::kernel::{CompareRelation, MachineIntegerType, MachineOperandView, Ove
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{OffsetTree as _, OffsetView};
 use crate::kernel::{binary_term, unary_term};
-use crate::kernel::{
-    bits32_constant, constant_i64, constant_u64, int32_constant, int64_constant, uint32_constant,
-    uint64_constant,
-};
 
 #[cfg(test)]
 mod tests;
@@ -1185,7 +1181,7 @@ fn bitvector_term_exceeds_depth_limit_from(root: &OldMachineTerm, depth: usize) 
                     return true;
                 }
             }
-            OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_) => {}
+            OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {}
         }
     }
     false
@@ -2301,7 +2297,7 @@ fn synthesize_external_symbolic_element_range(
                 }
                 _ => return None,
             };
-            if bytes.written_word32() != Some(1) {
+            if bytes.written_word32_bits() != Some(1) {
                 let (
                     MachineIntegerType::Int32,
                     crate::kernel::MachineBinaryOp::Subtract,
@@ -2321,7 +2317,7 @@ fn synthesize_external_symbolic_element_range(
                 index,
             ))
         })?;
-    if bytes.written_word32() == Some(1) {
+    if bytes.written_word32_bits() == Some(1) {
         // Keep the byte count constant in the re-lowered proposition by
         // moving the symbolic index into the named pointer expression and
         // spelling a zero-based one-byte range over that displaced pointer.
@@ -2384,7 +2380,7 @@ fn is_reduced_one_element_byte_count(bytes: MachineOperandView<'_>) -> bool {
 }
 
 fn is_one_element_byte_count(bytes: MachineOperandView<'_>) -> bool {
-    bytes.written_word32() == Some(1) || is_reduced_one_element_byte_count(bytes)
+    bytes.written_word32_bits() == Some(1) || is_reduced_one_element_byte_count(bytes)
 }
 
 fn int32_scaled_value(
@@ -4675,14 +4671,38 @@ fn raise_machine_word_call(
             crate::kernel::ExecutionValue::Shared(root),
         )));
     }
-    let arguments = words
-        .iter()
-        .map(|word| match word {
-            MachineOperandView::Shared(root) => {
-                raise_kernel_term(root, parameter_binding, state, bound_variables)
+    raise_machine_word_arguments(name, words, parameter_binding, state, bound_variables)
+}
+
+fn raise_machine_word_arguments(
+    name: &str,
+    words: crate::kernel::MachineCallWords<'_>,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    use crate::kernel::MachineOperandView;
+    let arguments = (0..words.len())
+        .map(|index| {
+            if let Some((nested, children)) = words.retained_untyped_call(index)
+                && crate::kernel::layout_term_spelling(nested, children.len()).is_none()
+            {
+                let _frame = SurfaceSynthesisFrame::enter("function-call")?;
+                return raise_machine_word_arguments(
+                    nested,
+                    children,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                );
             }
-            MachineOperandView::Old(word) => {
-                synthesize_surface_bitvector(word, parameter_binding, state, bound_variables)
+            match words.get(index)? {
+                MachineOperandView::Shared(root) => {
+                    raise_kernel_term(root, parameter_binding, state, bound_variables)
+                }
+                MachineOperandView::Old(word) => {
+                    synthesize_surface_bitvector(word, parameter_binding, state, bound_variables)
+                }
             }
         })
         .collect::<Option<_>>()?;
@@ -4995,6 +5015,18 @@ fn raise_kernel_term_dispatch(
             } else {
                 synthesize_surface_value(term.old_pointer_value()?, parameter_binding, state)?
             }
+        }
+        node if node.written_word_slots().is_some()
+            && matches!(term.ty(), KernelType::Program(ty)
+                if *ty != ProgramType::Bool && MachineIntegerType::from_program_type(*ty)
+                    .is_some_and(|format| format.format().bits() >= 32)) =>
+        {
+            raise_machine_word_call(
+                crate::kernel::MachineOperandView::Shared(term),
+                parameter_binding,
+                state,
+                bound_variables,
+            )?
         }
         Node::WrittenMachine(input) => {
             if input.format().format().bits() < 32 {
@@ -6459,14 +6491,20 @@ fn synthesize_surface_bitvector(
             (name.clone()).into(),
         )));
     }
-    if let int32_constant!(_) = term {
+    if matches!(
+        term.written_literal_bits(),
+        Some((crate::kernel::MachineIntegerType::Int32, _))
+    ) {
         return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
             ProgramValue::Int32(term.clone()),
         )));
     }
     // A `uint32` constant keeps its format, so an operator over it spells
     // and lowers back at `uint32`.
-    if let uint32_constant!(_) = term {
+    if matches!(
+        term.written_literal_bits(),
+        Some((crate::kernel::MachineIntegerType::UInt32, _))
+    ) {
         return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
             ProgramValue::UInt32(term.clone()),
         )));
@@ -6628,20 +6666,20 @@ fn synthesize_surface_bitvector(
             raise_kernel_term(&term, parameter_binding, state, bound_variables)
         }
 
-        crate::kernel::native_constant!(format, _) => {
-            let value = if *format == MachineIntegerType::Int128 {
-                ProgramValue::Int128(term.clone())
-            } else if *format == MachineIntegerType::UInt128 {
-                ProgramValue::UInt128(term.clone())
-            } else {
-                return None;
+        OldMachineTerm::RetainedLiteral(_) => {
+            use MachineIntegerType as M;
+            let (format, _) = term.written_literal_bits()?;
+            let value = match format {
+                M::Int64 => ProgramValue::Int64(term.clone()),
+                M::UInt64 => ProgramValue::UInt64(term.clone()),
+                M::Int128 => ProgramValue::Int128(term.clone()),
+                M::UInt128 => ProgramValue::UInt128(term.clone()),
+                M::Int32 | M::UInt32 => unreachable!("constants returned above"),
+                M::Int8 | M::UInt8 | M::Int16 | M::UInt16 => return None,
             };
             Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                 value,
             )))
-        }
-        bits32_constant!(_) => {
-            unreachable!("constants returned above")
         }
         binary_term!(Bits32, Add, left, right) => {
             let (left, right) = binary(left, right)?;
@@ -7097,12 +7135,15 @@ fn synthesize_surface_bitvector(
                     synthesize_load_at_recorded_point(variable, parameter_binding, bound_variables)
                 })
         }
-        int64_constant!(value) => Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-            ProgramValue::Int64(OldMachineTerm::int64_constant(constant_i64(*value))),
-        ))),
-        uint64_constant!(value) => Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(constant_u64(*value))),
-        ))),
+        word if let Some((
+            format @ (MachineIntegerType::Int64 | MachineIntegerType::UInt64),
+            _,
+        )) = word.written_literal_bits() =>
+        {
+            Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                format.value_from_term(word.clone()),
+            )))
+        }
         cast_term!(Int64From32, value)
         | cast_term!(Int64FromUInt32, value)
         | cast_term!(UInt64From32, value)

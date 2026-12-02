@@ -32,8 +32,8 @@
 use super::representation;
 use crate::kernel::MachineCastSpelling;
 use crate::kernel::binary_term;
+use crate::kernel::constant_u32;
 use crate::kernel::{IntegerTerm, MachineIntegerType, OldMachineTerm, ProgramValue};
-use crate::kernel::{bits32_constant, constant_u32};
 
 /// What a language conversion asks of its operand.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -577,8 +577,8 @@ fn cast_through_readings(
     let masked_unsigned_source = match (operand.ty(), operand.value()) {
         (ty, binary_term!(Bits32, BitwiseAnd, left, right)) if narrow_unsigned(ty) => {
             let mask = (1u32 << operand.ty().format().bits()) - 1;
-            matches!(left.as_ref(), bits32_constant!(value) if constant_u32(*value) == mask)
-                || matches!(right.as_ref(), bits32_constant!(value) if constant_u32(*value) == mask)
+            matches!(&left.as_ref().written_literal_bits(), Some((crate::kernel::MachineIntegerType::Int32 | crate::kernel::MachineIntegerType::UInt32, value)) if constant_u32(*value) == mask)
+                || matches!(&right.as_ref().written_literal_bits(), Some((crate::kernel::MachineIntegerType::Int32 | crate::kernel::MachineIntegerType::UInt32, value)) if constant_u32(*value) == mask)
         }
         _ => false,
     };
@@ -875,8 +875,8 @@ mod shared_operand_tests {
         let masked_unsigned_source = match (operand.ty(), operand.value()) {
             (ty, binary_term!(Bits32, BitwiseAnd, left, right)) if narrow_unsigned(ty) => {
                 let mask = (1u32 << operand.ty().format().bits()) - 1;
-                matches!(left.as_ref(), bits32_constant!(value) if constant_u32(*value) == mask)
-                    || matches!(right.as_ref(), bits32_constant!(value) if constant_u32(*value) == mask)
+                matches!(&left.as_ref().written_literal_bits(), Some((crate::kernel::MachineIntegerType::Int32 | crate::kernel::MachineIntegerType::UInt32, value)) if constant_u32(*value) == mask)
+                    || matches!(&right.as_ref().written_literal_bits(), Some((crate::kernel::MachineIntegerType::Int32 | crate::kernel::MachineIntegerType::UInt32, value)) if constant_u32(*value) == mask)
             }
             _ => false,
         };

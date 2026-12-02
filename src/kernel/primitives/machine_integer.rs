@@ -7,8 +7,8 @@
 
 use super::{MachineIntegerType, OldMachineTerm, ProgramValue};
 use crate::kernel::MachineCastSpelling;
+use crate::kernel::constant_u32;
 use crate::kernel::machine_integer::format_audit::{self, WordIdentity};
-use crate::kernel::{bits32_constant, constant_u32, int32_constant, uint32_constant};
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 
@@ -218,7 +218,7 @@ impl MachineIntegerConstant {
         self.format
     }
 
-    /// The constant a term's [`OldMachineTerm::Constant`] node names,
+    /// The constant named by a typed literal,
     /// whose bits its builders already checked. Charges no work: reading the
     /// node's fields does not.
     pub(crate) const fn from_term_bits(format: MachineIntegerFormat, bits: u128) -> Self {
@@ -454,7 +454,7 @@ impl MachineIntegerType {
         loop {
             crate::instrumentation::record_deterministic_work(1);
             match value {
-                OldMachineTerm::Constant { .. } => {
+                OldMachineTerm::RetainedLiteral(_) => {
                     return ty.constant_from_term(value).is_some();
                 }
                 OldMachineTerm::Variable(_) => return true,
@@ -697,7 +697,10 @@ impl OldMachineTerm {
     #[track_caller]
     pub(crate) fn constant_word32(self) -> Self {
         match self {
-            uint32_constant!(value) => {
+            literal_word
+                if let Some((crate::kernel::MachineIntegerType::UInt32, value)) =
+                    literal_word.written_literal_bits() =>
+            {
                 format_audit::record(
                     WordIdentity::UInt32ConstantPeeled,
                     std::panic::Location::caller(),
@@ -714,11 +717,19 @@ impl OldMachineTerm {
     /// it lets a `uint32` constant print as itself. One match on the root.
     pub(crate) fn in_format32(self, ty: MachineIntegerType) -> Self {
         match (ty, self) {
-            (MachineIntegerType::UInt32, int32_constant!(value)) => {
+            (MachineIntegerType::UInt32, literal_word)
+                if let Some((crate::kernel::MachineIntegerType::Int32, value)) =
+                    literal_word.written_literal_bits() =>
+            {
                 Self::uint32_constant(constant_u32(value))
             }
             (MachineIntegerType::UInt32, term) => term,
-            (_, uint32_constant!(value)) => Self::constant(constant_u32(value)),
+            (_, literal_word)
+                if let Some((crate::kernel::MachineIntegerType::UInt32, value)) =
+                    literal_word.written_literal_bits() =>
+            {
+                Self::constant(constant_u32(value))
+            }
             (_, term) => term,
         }
     }
@@ -729,7 +740,10 @@ impl OldMachineTerm {
     /// match on the root.
     pub(crate) fn in_narrow_format(self, ty: MachineIntegerType) -> Self {
         match self {
-            bits32_constant!(word) if ty.format().bits() < 32 => {
+            literal_word
+                if let Some(word) = literal_word.written_word32_bits()
+                    && ty.format().bits() < 32 =>
+            {
                 debug_assert!(
                     ty.constant_from_term(&Self::narrow_constant(
                         ty,
@@ -1190,11 +1204,8 @@ mod tests {
             assert_eq!(format!("{term:?}"), spelling);
         }
         assert_eq!(
-            OldMachineTerm::int64_constant(-1),
-            OldMachineTerm::Constant {
-                format: M::Int64,
-                bits: u128::from(u64::MAX)
-            }
+            OldMachineTerm::int64_constant(-1).written_literal_bits(),
+            Some((M::Int64, u128::from(u64::MAX)))
         );
         assert_eq!(
             OldMachineTerm::machine_constant(wide).as_machine_constant(),
