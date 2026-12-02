@@ -107,7 +107,9 @@ fn outcome_case_region_in_scope<'a>(
                 }));
                 next = Some(nodes.len() - 1);
             }
-            PostExecutionTactic::Have(_) if next.is_some() => {
+            PostExecutionTactic::Have(_) | PostExecutionTactic::ReturnJoin { .. }
+                if next.is_some() =>
+            {
                 nodes.push(OutcomeNode::Have {
                     scope,
                     occurrence: tactic.source_index,
@@ -157,7 +159,7 @@ fn partition_outcome_match(
         &PureFactStore,
         &OutcomeEvidence,
         Option<&OutcomeBindings>,
-    ) -> Result<(Proposition, ProofCertificate), ClickError>,
+    ) -> Result<(Proposition, ProofCertificate, Vec<Proposition>), ClickError>,
     emit: &mut impl FnMut(&[Proposition], OutcomeEvidence),
 ) -> Result<OutcomeEvidenceFork, ClickError> {
     let bindings = node.lexical_bindings.or_else(|| {
@@ -249,7 +251,7 @@ fn descend_outcome_case(
         &PureFactStore,
         &OutcomeEvidence,
         Option<&OutcomeBindings>,
-    ) -> Result<(Proposition, ProofCertificate), ClickError>,
+    ) -> Result<(Proposition, ProofCertificate, Vec<Proposition>), ClickError>,
     emit: &mut impl FnMut(&[Proposition], OutcomeEvidence),
 ) -> Result<OutcomeEvidenceFork, ClickError> {
     let mut child = outcome_evidence;
@@ -302,7 +304,7 @@ fn partition_outcome_cases(
         &PureFactStore,
         &OutcomeEvidence,
         Option<&OutcomeBindings>,
-    ) -> Result<(Proposition, ProofCertificate), ClickError>,
+    ) -> Result<(Proposition, ProofCertificate, Vec<Proposition>), ClickError>,
     emit: &mut impl FnMut(&[Proposition], OutcomeEvidence),
 ) -> Result<OutcomeEvidenceFork, ClickError> {
     // Flat source haves are a sequence, not nested proof branches. Consume
@@ -331,16 +333,17 @@ fn partition_outcome_cases(
         if outcome_evidence.checked_haves.get(occurrence).is_some() {
             continue;
         }
-        let PostExecutionTactic::Have(have) = &source.tactic else {
-            unreachable!("a have node retains its source have")
-        };
+        let (have, _) = source
+            .tactic
+            .have()
+            .expect("a have node retains its source have");
         let bindings = scope.and_then(|scope| {
             outcome_evidence
                 .match_arms
                 .get(&scope)
                 .map(|(_, bindings)| bindings)
         });
-        let (kernel, checked) = prove(
+        let (kernel, checked, common) = prove(
             &have.proposition,
             Some(source),
             &query,
@@ -353,9 +356,11 @@ fn partition_outcome_cases(
         outcome_evidence.checked_haves = outcome_evidence
             .checked_haves
             .with_inserted(*occurrence, Arc::new(checked));
-        facts.push(kernel.clone());
-        authority = authority.with_kernel_checked_fact(kernel.clone());
-        query = query.with_kernel_checked_fact(kernel);
+        for fact in std::iter::once(kernel).chain(common) {
+            facts.push(fact.clone());
+            authority = authority.with_kernel_checked_fact(fact.clone());
+            query = query.with_kernel_checked_fact(fact);
+        }
     };
     let authority = &authority;
     let query = &query;
@@ -526,7 +531,7 @@ fn partition_outcome_cases(
                     .map(|(_, bindings)| bindings)
             })
         });
-        let (kernel, have) = prove(node.condition, None, query, &outcome_evidence, bindings)?;
+        let (kernel, have, _) = prove(node.condition, None, query, &outcome_evidence, bindings)?;
         outcome_evidence
             .surface_propositions
             .record_lowering(node.condition, &kernel)?;

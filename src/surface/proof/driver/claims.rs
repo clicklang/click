@@ -5054,7 +5054,10 @@ pub(super) fn finish_ordered_proof<'a>(
                                     );
                                 }
                             }
-                            PostExecutionTactic::Have(have) => {
+                            PostExecutionTactic::Have(_)
+                            | PostExecutionTactic::ReturnJoin { .. } => {
+                                let (have, return_assertions) =
+                                    post_tactic.have().expect("have or return join");
                                 if let Some(checked) = outcome_proof
                                     .as_ref()
                                     .and_then(|proof| proof.focused_outcome_data())
@@ -5144,6 +5147,12 @@ pub(super) fn finish_ordered_proof<'a>(
                                         // The same checked `have` the execution
                                         // frontier runs, with its diagnostics.
                                         let nested = prepared.driver().open_source_have(have)?;
+                                        if let Some(assertions) = return_assertions {
+                                            let joined = nested.check_return_interface(have, assertions)?;
+                                            let fact = joined.added_facts()[0].clone();
+                                            let certificate = joined.certificate_since(&before)?;
+                                            return Ok(Some((joined, fact, certificate)));
+                                        }
                                         let goal = nested.goal().cloned();
                                         let mut failed_check = None;
                                         let closed = super::checked_drivers::solve_nested_have(

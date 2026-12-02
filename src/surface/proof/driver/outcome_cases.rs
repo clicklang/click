@@ -222,33 +222,41 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         });
                         let kernel =
                             fixed.lower_surface_proposition(surface, "`cases` obligation")?;
-                        let proved = if let Some(source) = written {
-                            let PostExecutionTactic::Have(have) = &source.tactic else {
-                                unreachable!("the obligation retains its source have")
-                            };
+                        let (proved, common) = if let Some(source) = written {
+                            let (have, interface) = source
+                                .tactic
+                                .have()
+                                .expect("a have node retains its source have");
                             let nested = fixed.driver().open_source_have(have)?;
-                            let goal = nested.goal().cloned();
-                            let mut failure = None;
-                            let closed = crate::surface::proof::checked_drivers::solve_nested_have(
-                                nested,
-                                have,
-                                &mut failure,
-                            )?
-                            .ok_or_else(|| {
-                                crate::surface::proof::checked_drivers::source_have_error(
-                                    &fixed,
-                                    have,
-                                    source.tactic_index,
-                                    goal.as_ref(),
-                                    failure,
-                                    true,
-                                )
-                            })?;
-                            closed.join()?
+                            if let Some(assertions) = interface {
+                                let joined = nested.check_return_interface(have, assertions)?;
+                                let common = joined.added_facts()[1..].to_vec();
+                                (joined, common)
+                            } else {
+                                let goal = nested.goal().cloned();
+                                let mut failure = None;
+                                let closed =
+                                    crate::surface::proof::checked_drivers::solve_nested_have(
+                                        nested,
+                                        have,
+                                        &mut failure,
+                                    )?
+                                    .ok_or_else(|| {
+                                        crate::surface::proof::checked_drivers::source_have_error(
+                                            &fixed,
+                                            have,
+                                            source.tactic_index,
+                                            goal.as_ref(),
+                                            failure,
+                                            true,
+                                        )
+                                    })?;
+                                (closed.join()?, Vec::new())
+                            }
                         } else {
-                            fixed.driver().prove_cases_disjunction(surface)?
+                            (fixed.driver().prove_cases_disjunction(surface)?, Vec::new())
                         };
-                        Ok((kernel, proved.certificate()))
+                        Ok((kernel, proved.certificate(), common))
                     })();
                     if result.is_err() {
                         obligation_failed.set(true);

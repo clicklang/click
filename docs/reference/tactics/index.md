@@ -730,9 +730,11 @@ incoming paths are the possible ordinary exits, and Click can express
 shared facts using the values at the joined exit.
 
 An `ensuring` interface names facts or resources each live arm must supply.
-During execution, these assertions are added to what the paths already
-share. After function exit, a logical join over the returned state exports
-the stated interface facts as a `have` proof would.
+These assertions are added to what the paths already share. The same
+rule applies to logical joins over the returned state. A fact established
+by every live arm carries forward if the enclosing proof can express it.
+Bindings introduced by an arm stay inside that arm.
+See [the checked return examples](https://github.com/clicklang/click/blob/master/mdtests/return_joins_keep_common_facts.md).
 
 ### Source branches
 
@@ -2721,9 +2723,9 @@ select a constructor from the current return proof state
 (`mdtests/match_after_deferred_outcome_guard.md`).
 At a returned outcome, a `match ... ensuring` can join arms written with
 `have`, `apply`, and `close()` over the same returned resource state. Each case
-proves the interface facts. The continuation keeps those facts and the
-shared returned state, which must hold any resources listed in the interface.
-Expansion writes the joined fact proof as a `have`.
+proves the interface facts. The continuation keeps the interface facts and
+any facts established by all live arms in the shared returned state. That
+state must hold any resources listed in the interface.
 See [the checked return example](https://github.com/clicklang/click/blob/master/mdtests/match_ensuring_after_return.md).
 
 A `match ... ensuring` in a `maintain` body rejoins before the rest of
@@ -2994,7 +2996,7 @@ still owes any written interface.
 At a returned outcome, `if ... ensuring` can join arms written with `have`,
 `apply`, and `close()` over the same returned resource state. Each arm proves the
 interface facts and the shared state supplies any listed resources. Click
-continues once on that outcome.
+continues once on that outcome, retaining facts shared by the arms.
 See [the checked return example](https://github.com/clicklang/click/blob/master/mdtests/if_ensuring_after_return.md).
 
 At function exit a bare proof `if` splits the contract proof when both
