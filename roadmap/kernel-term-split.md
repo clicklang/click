@@ -711,6 +711,12 @@ source-range capability checks and diagnostics also read stored predicates.
 Both old predicate variants, `Compare` and `Overflows`, still have callers in checking and replay.
 [PR 4799](https://github.com/clicklang/click/pull/4799) · [PR 4803](https://github.com/clicklang/click/pull/4803) · [PR 4805](https://github.com/clicklang/click/pull/4805)
 
+The equality and difference graphs read the written machine comparison in
+operand order. Numeric address equality and separation still cite the original
+premise when object-class annotations differ. Memory receipts, proof publication
+and stated observations now read stored comparisons.
+[PR 4964](https://github.com/clicklang/click/pull/4964)
+
 Step 6 also moved the byte, short, and 128-bit comparison constructors onto
 the shared term store. Signed 32-bit order now has one constructor for all
 four directions on `StoredConditionTerm`. It evaluates closed word
