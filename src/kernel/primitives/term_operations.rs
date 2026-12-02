@@ -196,6 +196,15 @@ impl StoredConditionTerm {
         Self::written_word_comparison(format, relation, &left, &right)
     }
 
+    /// The signed C status test used for conditional resource transfer.
+    pub(in crate::kernel) fn written_int32_zero_test(status: &OldMachineTerm) -> Self {
+        Self::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [status, &OldMachineTerm::constant(0)],
+        )
+    }
+
     pub(in crate::kernel) fn signed_less_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
         Self::word32_compare(
             MachineIntegerType::Int32,
@@ -625,13 +634,13 @@ impl OldMachineTerm {
     /// format, if this term is one. One match on the root; it charges no
     /// work, as matching the constant's node does not.
     pub(crate) fn as_machine_constant(&self) -> Option<MachineIntegerConstant> {
-        match self {
-            Self::Constant { format, bits } => Some(MachineIntegerConstant::from_term_bits(
-                format.format(),
-                *bits,
-            )),
-            _ => None,
-        }
+        let WrittenMachineLeaf::Literal(format, bits) =
+            MachineOperandView::from(self).written_leaf()?
+        else {
+            return None;
+        };
+        (bits <= format.format().mask())
+            .then(|| MachineIntegerConstant::from_term_bits(format.format(), bits))
     }
 }
 
@@ -642,25 +651,18 @@ impl OldMachineTerm {
         if let Some(bits) = pointer.integer_address_bits() {
             return bits.clone();
         }
-        if pointer == Address::null() {
-            Self::uint64_constant(0)
-        } else {
-            Self::IntegerAddress(Box::new(pointer), crate::kernel::AddressObjectClass::NONE)
-        }
+        Self::object_pointer_address(pointer, None)
     }
 
     pub(crate) fn object_pointer_address(
         pointer: Address,
         class: Option<crate::kernel::effective_type::CAccessClass>,
     ) -> Self {
-        if pointer == Address::null() {
-            Self::uint64_constant(0)
-        } else {
-            Self::IntegerAddress(
-                Box::new(pointer),
-                crate::kernel::AddressObjectClass::new(class),
-            )
-        }
+        crate::kernel::KernelTerm::written_object_pointer_word(
+            MachineIntegerType::UInt64,
+            &pointer,
+            class,
+        )
     }
 
     pub(crate) fn address_pointer(&self) -> Option<&Address> {
@@ -805,10 +807,7 @@ impl OldMachineTerm {
 
     /// The bits of a root 32-bit constant, either spelling.
     fn word_constant(&self) -> Option<u32> {
-        match self {
-            bits32_constant!(value) => Some(constant_u32(*value)),
-            _ => None,
-        }
+        MachineOperandView::from(self).written_word32()
     }
 
     /// The 32-bit operator node `left op right` at `format`, unfolded.
@@ -963,19 +962,19 @@ impl OldMachineTerm {
 
     pub(in crate::kernel) fn divide(left: Self, right: Self) -> Self {
         let (left, right) = (left.into_word32(), right.into_word32());
-        match (&left, &right) {
-            (int32_constant!(left), int32_constant!(right)) => {
-                match checked_signed_divide_const(constant_u32(*left), constant_u32(*right)) {
+        match (left.word_constant(), right.word_constant()) {
+            (Some(left_bits), Some(right_bits)) => {
+                match checked_signed_divide_const(left_bits, right_bits) {
                     Some(value) => Self::constant(value),
                     None => binary_node!(
                         Int32,
                         Divide,
-                        Box::new(Self::constant(constant_u32(*left))),
-                        Box::new(Self::constant(constant_u32(*right))),
+                        Box::new(Self::constant(left_bits)),
+                        Box::new(Self::constant(right_bits)),
                     ),
                 }
             }
-            (_, int32_constant!(1)) => left,
+            (_, Some(1)) => left,
             _ => binary_node!(Int32, Divide, Box::new(left), Box::new(right)),
         }
     }
@@ -1000,15 +999,15 @@ impl OldMachineTerm {
 
     pub(in crate::kernel) fn remainder(left: Self, right: Self) -> Self {
         let (left, right) = (left.into_word32(), right.into_word32());
-        match (&left, &right) {
-            (int32_constant!(left), int32_constant!(right)) => {
-                match checked_signed_remainder_const(constant_u32(*left), constant_u32(*right)) {
+        match (left.word_constant(), right.word_constant()) {
+            (Some(left_bits), Some(right_bits)) => {
+                match checked_signed_remainder_const(left_bits, right_bits) {
                     Some(value) => Self::constant(value),
                     None => binary_node!(
                         Int32,
                         Remainder,
-                        Box::new(Self::constant(constant_u32(*left))),
-                        Box::new(Self::constant(constant_u32(*right))),
+                        Box::new(Self::constant(left_bits)),
+                        Box::new(Self::constant(right_bits)),
                     ),
                 }
             }
@@ -1035,15 +1034,15 @@ impl OldMachineTerm {
 
     pub(in crate::kernel) fn shift_left(left: Self, right: Self) -> Self {
         let (left, right) = (left.into_word32(), right.into_word32());
-        match (&left, &right) {
-            (int32_constant!(left), int32_constant!(right)) => {
-                match checked_signed_shift_left_const(constant_u32(*left), constant_u32(*right)) {
+        match (left.word_constant(), right.word_constant()) {
+            (Some(left_bits), Some(right_bits)) => {
+                match checked_signed_shift_left_const(left_bits, right_bits) {
                     Some(value) => Self::constant(value),
                     None => binary_node!(
                         Int32,
                         ShiftLeft,
-                        Box::new(Self::constant(constant_u32(*left))),
-                        Box::new(Self::constant(constant_u32(*right))),
+                        Box::new(Self::constant(left_bits)),
+                        Box::new(Self::constant(right_bits)),
                     ),
                 }
             }
@@ -1053,41 +1052,36 @@ impl OldMachineTerm {
 
     pub(in crate::kernel) fn unsigned_shift_left(left: Self, right: Self) -> Self {
         let (left, right) = (left.into_word32(), right.into_word32());
-        match (&left, &right) {
-            (int32_constant!(left), int32_constant!(right)) => {
-                match checked_shift_count_const(constant_u32(*right)) {
-                    Some(count) => Self::constant(constant_u32(*left).wrapping_shl(count)),
-                    None => binary_node!(
-                        Int32,
-                        ShiftLeft,
-                        Box::new(Self::constant(constant_u32(*left))),
-                        Box::new(Self::constant(constant_u32(*right))),
-                    ),
-                }
-            }
-            (_, int32_constant!(0)) => left,
+        match (left.word_constant(), right.word_constant()) {
+            (Some(left_bits), Some(right_bits)) => match checked_shift_count_const(right_bits) {
+                Some(count) => Self::constant(left_bits.wrapping_shl(count)),
+                None => binary_node!(
+                    Int32,
+                    ShiftLeft,
+                    Box::new(Self::constant(left_bits)),
+                    Box::new(Self::constant(right_bits)),
+                ),
+            },
+            (_, Some(0)) => left,
             _ => binary_node!(Int32, ShiftLeft, Box::new(left), Box::new(right)),
         }
     }
 
     pub(in crate::kernel) fn arithmetic_shift_right(left: Self, right: Self) -> Self {
         let (left, right) = (left.into_word32(), right.into_word32());
-        match (&left, &right) {
-            (int32_constant!(left), int32_constant!(right)) => {
-                match checked_arithmetic_shift_right_const(
-                    constant_u32(*left),
-                    constant_u32(*right),
-                ) {
+        match (left.word_constant(), right.word_constant()) {
+            (Some(left_bits), Some(right_bits)) => {
+                match checked_arithmetic_shift_right_const(left_bits, right_bits) {
                     Some(value) => Self::constant(value),
                     None => binary_node!(
                         Int32,
                         ShiftRight,
-                        Box::new(Self::constant(constant_u32(*left))),
-                        Box::new(Self::constant(constant_u32(*right))),
+                        Box::new(Self::constant(left_bits)),
+                        Box::new(Self::constant(right_bits)),
                     ),
                 }
             }
-            (_, int32_constant!(0)) => left,
+            (_, Some(0)) => left,
             _ => binary_node!(Int32, ShiftRight, Box::new(left), Box::new(right)),
         }
     }
@@ -1285,15 +1279,19 @@ impl OldMachineTerm {
 // the existing C paths.
 fn int64_constant(term: &OldMachineTerm) -> Option<i64> {
     match term {
-        int64_constant!(value) => Some(constant_i64(*value)),
-        cast_term!(Int64From32, value) => match value.as_ref() {
-            bits32_constant!(value) => Some(i64::from(constant_u32(*value) as i32)),
-            _ => int64_constant(value),
-        },
-        cast_term!(Int64FromUInt32, value) => match value.as_ref() {
-            bits32_constant!(value) => Some(i64::from(constant_u32(*value))),
-            _ => int64_constant(value),
-        },
+        word if let Some(WrittenMachineLeaf::Literal(MachineIntegerType::Int64, bits)) =
+            MachineOperandView::from(word).written_leaf() =>
+        {
+            Some(bits as i64)
+        }
+        cast_term!(Int64From32, value) => value
+            .word_constant()
+            .map(|bits| i64::from(bits as i32))
+            .or_else(|| int64_constant(value)),
+        cast_term!(Int64FromUInt32, value) => value
+            .word_constant()
+            .map(i64::from)
+            .or_else(|| int64_constant(value)),
         OldMachineTerm::Binary {
             format: MachineIntegerType::Int64,
             op,
@@ -1328,21 +1326,27 @@ fn int64_constant(term: &OldMachineTerm) -> Option<i64> {
 
 fn uint64_constant(term: &OldMachineTerm) -> Option<u64> {
     match term {
-        uint64_constant!(value) => Some(constant_u64(*value)),
+        word if let Some(WrittenMachineLeaf::Literal(MachineIntegerType::UInt64, bits)) =
+            MachineOperandView::from(word).written_leaf() =>
+        {
+            Some(bits as u64)
+        }
         // Null converts to the integer zero, exactly as evaluating the C
         // cast `(uint64)p` yields it. The address term reaches a proof only
         // when a pointer proved null is substituted into `(uint64)p`.
         OldMachineTerm::IntegerAddress(pointer, _) if **pointer == Address::null() => Some(0),
-        cast_term!(UInt64From32, value) => match value.as_ref() {
-            bits32_constant!(value) => Some(u64::from(constant_u32(*value))),
-            _ => uint64_constant(value),
-        },
-        cast_term!(UInt64FromInt32, value) => match value.as_ref() {
-            bits32_constant!(value) => Some((constant_u32(*value) as i32 as i64) as u64),
-            _ => uint64_constant(value),
-        },
-        cast_term!(UInt64FromInt64, value) => match value.as_ref() {
-            int64_constant!(value) => Some(constant_i64(*value) as u64),
+        cast_term!(UInt64From32, value) => value
+            .word_constant()
+            .map(u64::from)
+            .or_else(|| uint64_constant(value)),
+        cast_term!(UInt64FromInt32, value) => value
+            .word_constant()
+            .map(|bits| i64::from(bits as i32) as u64)
+            .or_else(|| uint64_constant(value)),
+        cast_term!(UInt64FromInt64, value) => match MachineOperandView::from(value.as_ref())
+            .written_leaf()
+        {
+            Some(WrittenMachineLeaf::Literal(MachineIntegerType::Int64, bits)) => Some(bits as u64),
             _ => uint64_constant(value),
         },
         OldMachineTerm::Binary {
@@ -1910,13 +1914,12 @@ fn float_binary_bits(
 }
 
 fn int64_shift_count_constant(term: &OldMachineTerm) -> Option<u32> {
-    let value = match term {
-        bits32_constant!(value) => u64::from(constant_u32(*value)),
-        int64_constant!(value) if constant_i64(*value) >= 0 => constant_i64(*value) as u64,
-        uint64_constant!(value) => constant_u64(*value),
-        _ => return None,
-    };
-    u32::try_from(value).ok()
+    use MachineIntegerType::{Int32, Int64, UInt32, UInt64};
+    match MachineOperandView::from(term).written_leaf()? {
+        WrittenMachineLeaf::Literal(Int32 | UInt32, bits) => Some(bits as u32),
+        WrittenMachineLeaf::Literal(Int64 | UInt64, bits) => u32::try_from(bits as u64).ok(),
+        _ => None,
+    }
 }
 
 impl OldMachineTerm {
@@ -2944,16 +2947,22 @@ impl AddressOffset {
 }
 
 impl StoredConditionTerm {
+    /// Compare the numeric words of two pointers with the ordinary word-equality folds.
+    pub(in crate::kernel) fn numeric_pointer_address_equal(a: &Address, b: &Address) -> Self {
+        Self::from_root(
+            KernelTermImport::for_exact_field_inputs()
+                .integer_address_equality(MachineIntegerType::Int64, [a.shared(), b.shared()]),
+        )
+        .expect("Boolean address comparison")
+    }
+
     /// The program pointer reduction compares integer-derived addresses as unsigned words.
     pub(crate) fn reduced_pointer_equal(left: &Pointer, right: &Pointer) -> StoredConditionTerm {
         if matches!(
             left.equality_kind(right),
             PointerEqualityKind::IntegerAddress
         ) {
-            return StoredConditionTerm::uint64_equal(
-                OldMachineTerm::integer_address(left.address().clone()),
-                OldMachineTerm::integer_address(right.address().clone()),
-            );
+            return Self::numeric_pointer_address_equal(left.address(), right.address());
         }
         StoredConditionTerm::pointer_equal(left, right)
     }
@@ -3118,16 +3127,11 @@ impl OldConditionTerm {
     /// `aligned(pointer, alignment)`; `alignment` must be a power of two.
     pub(crate) fn pointer_aligned(pointer: Address, alignment: u64) -> StoredConditionTerm {
         debug_assert!(alignment.is_power_of_two());
-        StoredConditionTerm::uint64_equal(
-            OldMachineTerm::uint64_bitwise_and(
-                OldMachineTerm::IntegerAddress(
-                    Box::new(pointer),
-                    crate::kernel::AddressObjectClass::NONE,
-                ),
-                OldMachineTerm::uint64_constant(alignment - 1),
-            ),
-            OldMachineTerm::uint64_constant(0),
-        )
+        if alignment == 1 || pointer == Address::null() {
+            return StoredConditionTerm::constant(true);
+        }
+        StoredConditionTerm::from_root(KernelTerm::word64_pointer_alignment(&pointer, alignment))
+            .expect("alignment is Boolean")
     }
 
     /// Recognizes the alignment shape in either operand order and with any
@@ -4340,11 +4344,9 @@ impl Address {
         }
         // Pointer values retain the selected read directly. Observation metadata
         // records the live source independently of the term's identity.
-        let bits = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::read_at(memory, site),
-            address.clone(),
-            LoadKind::Int32,
-        );
+        let bits =
+            crate::kernel::KernelMemoryRead::at(ProgramPoint::read_at(memory, site), address)
+                .written_scalar(LoadKind::Int32);
         Err(Self::loaded(&bits).expect("a pointer read has a structural descriptor"))
     }
 
@@ -5179,20 +5181,18 @@ pub(crate) fn proposition_holds_without_facts(proposition: &Proposition) -> bool
         {
             *value && pair.is_reflexive()
         }
-        condition_source_0 @ Proposition::ConditionIs(_, value)
-            if let Some((
-                condition @ OldConditionTerm::Compare {
-                    format,
-                    left,
-                    right,
-                    ..
-                },
-                _,
-            )) = condition_source_0.old_condition()
-                && (format.constant_from_term(left).is_some()
-                    && format.constant_from_term(right).is_some()) =>
+        Proposition::ConditionIs(condition, value)
+            if let Some((format, relation, [left, right])) =
+                condition.written_comparison_operands() =>
         {
-            PureFactContext::decide_intrinsically(condition) == Some(*value)
+            let actual = if format.constant_from_term(left).is_some()
+                && format.constant_from_term(right).is_some()
+            {
+                PureFactContext::decide_intrinsic_operand(condition.producer_view())
+            } else {
+                (left == right).then(|| relation.holds(0, 0))
+            };
+            actual == Some(*value)
         }
         Proposition::ConditionIs(condition, value) => {
             let operand = condition.producer_view();

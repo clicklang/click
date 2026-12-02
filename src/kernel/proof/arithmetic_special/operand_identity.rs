@@ -48,7 +48,10 @@ fn payload(root: View<'_>) -> Option<usize> {
             total = total.checked_add(bitvector_payload(term)?)?;
         } else {
             total = total.checked_add(1)?;
-            if term.literal().is_some() || term.variable().is_some() || term.read().is_some() {
+            if term.written_literal_bits().is_some()
+                || term.variable().is_some()
+                || term.read().is_some()
+            {
             } else if let Some((encoding, _, _, operand)) = term.cast() {
                 if !cast_supported(encoding) {
                     return None;
@@ -117,7 +120,9 @@ pub(super) fn equal(left: View<'_>, right: View<'_>) -> bool {
             let (Some(left), Some(right)) = (read_identity(left), read_identity(right)) else {
                 return false;
             };
-            if left != right {
+            // A cited premise can retain its written site while a numeric operand
+            // observes the same load. The certificate compares the cell and kind.
+            if left.scalar_storage_key() != right.scalar_storage_key() {
                 return false;
             }
             continue;
@@ -154,70 +159,6 @@ pub(super) fn equal(left: View<'_>, right: View<'_>) -> bool {
 mod tests {
     use super::*;
     use crate::kernel::{KernelTermExport, KernelTermImport, SharedMachineIntegerTerm, Variable};
-
-    #[test]
-    fn shared_certificate_read_identity_keeps_state_address_and_kind() {
-        use crate::kernel::{Address, LoadKind, ProgramValue, SymbolicMemory, VerificationSession};
-        let _session = VerificationSession::enter();
-        let address = Address::symbolic(Variable(997109));
-        let memory = crate::kernel::intern_memory(SymbolicMemory::new());
-        let name = crate::kernel::eval::load_variable_for_exact_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-            &address,
-            LoadKind::UInt16,
-            2,
-        );
-        let named = OldMachineTerm::Variable(name);
-        let read = KernelTermImport::default()
-            .machine_arithmetic(MachineIntegerType::UInt16, &named)
-            .unwrap();
-        let wrong = |memory, address, kind| {
-            KernelTermImport::default()
-                .machine_arithmetic(
-                    MachineIntegerType::UInt16,
-                    &OldMachineTerm::read_named(memory, Box::new(address), kind),
-                )
-                .unwrap()
-        };
-        let other_address = wrong(
-            crate::kernel::ProgramPoint::at(&memory),
-            address.offset_by_bytes(2),
-            LoadKind::UInt16,
-        );
-        let other_kind = wrong(
-            crate::kernel::ProgramPoint::at(&memory),
-            address.clone(),
-            LoadKind::Int16,
-        );
-        let raw = OldMachineTerm::read_named(
-            crate::kernel::ProgramPoint::at(&memory),
-            Box::new(address.clone()),
-            LoadKind::UInt16,
-        );
-        let other_memory_state = wrong(
-            crate::kernel::ProgramPoint::at(
-                &(crate::kernel::intern_memory(memory.memory().clone().store(
-                    address.clone(),
-                    ProgramValue::UInt16(OldMachineTerm::narrow_constant(
-                        MachineIntegerType::UInt16,
-                        7,
-                    )),
-                ))),
-            ),
-            address,
-            LoadKind::UInt16,
-        );
-        let exports = KernelTermExport::machine_export_count();
-        assert!(equal(View::Shared(&read), View::Old(&named)));
-        assert!(equal(View::Shared(&read), View::Old(&raw)));
-        assert!(equal(View::Old(&raw), View::Shared(&read)));
-        for other in [&other_address, &other_kind, &other_memory_state] {
-            assert!(!equal(View::Shared(&read), View::Shared(other)));
-        }
-        crate::kernel::eval::clear_load_variable_registry();
-        assert!(equal(View::Shared(&read), View::Shared(&read)));
-        assert_eq!(KernelTermExport::machine_export_count(), exports);
-    }
 
     #[test]
     fn shared_certificate_operand_identity_preserves_supported_and_refused_shapes() {

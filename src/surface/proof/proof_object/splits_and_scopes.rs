@@ -2,9 +2,7 @@
 
 use super::*;
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::kernel::{
-    constant_u64, int32_constant, int64_constant, uint32_constant, uint64_constant,
-};
+use crate::kernel::{constant_u64, uint64_constant};
 
 pub(in crate::surface::proof) struct CheckedBothSurfaceChild {
     surface: Option<SyntaxProposition>,
@@ -1096,12 +1094,7 @@ impl<'a> Proof<'a> {
             // name that term, rather than introduce a new subtraction node.
             let starts_at_zero = matches!(
                 start,
-                SyntaxTerm::ProgramExpression(ProgramExpression::Value(
-                    ProgramValue::Int32(int32_constant!(0))
-                        | ProgramValue::UInt32(uint32_constant!(0))
-                        | ProgramValue::Int64(int64_constant!(0))
-                        | ProgramValue::UInt64(uint64_constant!(0))
-                ))
+                SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) if matches!(value.value().written_machine(), Some((format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64 | MachineIntegerType::UInt64), word)) if matches!(word.written_input_view().written_leaf(), Some(crate::kernel::WrittenMachineLeaf::Literal(written,0)) if format == written))
             ) || matches!(start, SyntaxTerm::IntegerLiteral(value) if value == "0");
             let candidate = SyntaxProposition::Comparison {
                 left: if starts_at_zero {
@@ -1110,7 +1103,7 @@ impl<'a> Proof<'a> {
                     SyntaxTerm::Subtract(Box::new(end.clone()), Box::new(start.clone()))
                 },
                 operator: ComparisonOperator::LessEqual,
-                right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                right: SyntaxTerm::ProgramExpression(ProgramExpression::value(
                     ProgramValue::UInt64(OldMachineTerm::uint64_constant(constant_u64(*limit))),
                 )),
             };

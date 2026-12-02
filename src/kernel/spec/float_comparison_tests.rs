@@ -24,7 +24,7 @@ fn float_ternary_guards_select_the_branch_for_zero_and_nan() {
         };
         for (guard, expected) in [(zero, 9), (nan, 7), (selected_zero, 9)] {
             let expression = ProgramExpression::Ternary {
-                condition: Box::new(ProgramExpression::Value(format.value(guard))),
+                condition: Box::new(ProgramExpression::value(format.value(guard))),
                 then_branch: Box::new(crate::kernel::program_expression::int32_literal(7)),
                 else_branch: Box::new(crate::kernel::program_expression::int32_literal(9)),
             };

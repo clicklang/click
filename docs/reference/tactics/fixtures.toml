@@ -128,6 +128,11 @@ path = "mdtests/frontier_branch.md"
 needle = "branch ensuring {"
 
 [[form]]
+id = "finish"
+path = "mdtests/branch_arm_finish.md"
+needle = "finish();"
+
+[[form]]
 id = "loop"
 path = "mdtests/count_to_n_loop_invariant.md"
 needle = "loop {"

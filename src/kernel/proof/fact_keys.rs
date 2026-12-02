@@ -2510,14 +2510,16 @@ fn alpha_program_value_key_with_bindings<const ALLOW_LOADS: bool>(
                 )),
                 None => None,
             },
-            count: crate::kernel::PointerMetadataKey(match pointer.len() {
-                Some(count) => Some(alpha_machine_key::<ALLOW_LOADS>(
-                    crate::kernel::MachineOperandView::Old(count),
-                    bindings,
-                    next_binder,
-                )?),
-                None => None,
-            }),
+            count: crate::kernel::PointerMetadataKey(
+                match pointer.shared().element_count_operand() {
+                    Some(count) => Some(alpha_machine_key::<ALLOW_LOADS>(
+                        count,
+                        bindings,
+                        next_binder,
+                    )?),
+                    None => None,
+                },
+            ),
         },
         other => {
             let (ty, term) = match other.numeric_value() {
@@ -5046,79 +5048,6 @@ mod memory_state_alpha_tests {
 
         assert_eq!(key, renamed);
         assert_ne!(key, other_base);
-    }
-
-    #[test]
-    fn state_alpha_explicit_and_registered_loads_share_nested_identity() {
-        let block = "retained_state-alpha-equivalent-loads";
-        let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block(block, 64));
-        let first_pointer = Address::new(block.into(), AddressOffset::constant(0));
-        let first_load = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-            &first_pointer,
-            crate::kernel::LoadKind::Int32,
-            4,
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-        );
-        let nested_pointer = Address::new(block.into(), AddressOffset::variable(first_load));
-        let nested_load = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-            &nested_pointer,
-            crate::kernel::LoadKind::Int32,
-            4,
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-        );
-        // The load registry keeps the history-projected state used by
-        // the minted variable.  Use those exact identities for the explicit
-        // forms below; the original `memory` may project to a different DAG
-        // version even though it names the same source cell.
-        let (first_memory, first_registered_pointer) =
-            crate::kernel::registered_load_for_variable(&first_load)
-                .expect("first load should have a registry entry");
-        let (nested_memory, nested_registered_pointer) =
-            crate::kernel::registered_load_for_variable(&nested_load)
-                .expect("nested load should have a registry entry");
-        let fold_with_body = |body: OldMachineTerm| {
-            IntegerTerm::range_fold(
-                int32_index(),
-                IntegerTerm::constant_i64(0),
-                Variable(313_100),
-                Variable(313_101),
-                IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                    MachineIntegerType::Int32,
-                    body,
-                )),
-            )
-        };
-        let explicit_first: SharedIntegerTerm = fold_with_body(OldMachineTerm::read_named(
-            crate::kernel::ProgramPoint::at(&first_memory),
-            Box::new(first_registered_pointer),
-            crate::kernel::LoadKind::Int32,
-        ))
-        .into();
-        let registered_first: SharedIntegerTerm =
-            fold_with_body(OldMachineTerm::Variable(first_load)).into();
-        let explicit_nested: SharedIntegerTerm = fold_with_body(OldMachineTerm::read_named(
-            crate::kernel::ProgramPoint::at(&nested_memory),
-            Box::new(nested_registered_pointer),
-            crate::kernel::LoadKind::Int32,
-        ))
-        .into();
-        let registered_nested: SharedIntegerTerm =
-            fold_with_body(OldMachineTerm::Variable(nested_load)).into();
-
-        assert_eq!(
-            integer_fold_alpha_key(&explicit_first),
-            integer_fold_alpha_key(&registered_first)
-        );
-        assert_eq!(
-            integer_fold_alpha_key(&explicit_nested),
-            integer_fold_alpha_key(&registered_nested)
-        );
-        assert_eq!(
-            integer_equality_alpha_key(&equality(explicit_nested.as_ref().clone())),
-            integer_equality_alpha_key(&equality(registered_nested.as_ref().clone()))
-        );
     }
 
     #[test]

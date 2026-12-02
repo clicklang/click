@@ -1,11 +1,11 @@
 //! Typed diagnostic forms for facts without an exact source spelling.
 use super::*;
+#[cfg(test)]
 use crate::kernel::OldMachineTerm;
 #[cfg(test)]
 use crate::kernel::binary_node;
 #[cfg(test)]
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineIntegerType};
-use crate::kernel::{binary_term, unary_term};
 
 impl Renderer<'_> {
     pub(super) fn resource_arguments(&mut self, arguments: &[AlgebraicValue]) {
@@ -57,53 +57,39 @@ impl Renderer<'_> {
 
     /// Spell the operator as well as its numeric interpretation. A shared
     /// term arena does not make signed/unsigned or 32/64-bit operations equal.
-    pub(super) fn machine_operation(&mut self, value: &OldMachineTerm) -> bool {
-        use OldMachineTerm::*;
-        let binary = match value {
-            binary_term!(Int32, Divide, a, b) => Some((a, b, "bits32", "sdiv")),
-            binary_term!(UInt32, Divide, a, b) => Some((a, b, "bits32", "udiv")),
-            binary_term!(Int32, Remainder, a, b) => Some((a, b, "bits32", "srem")),
-            binary_term!(UInt32, Remainder, a, b) => Some((a, b, "bits32", "urem")),
-            binary_term!(Int32, ShiftLeft, a, b) => Some((a, b, "bits32", "<<")),
-            binary_term!(Int32, ShiftRight, a, b) => Some((a, b, "bits32", "ashr")),
-            binary_term!(UInt32, ShiftRight, a, b) => Some((a, b, "bits32", "lshr")),
-            binary_term!(Int32, BitwiseAnd, a, b) => Some((a, b, "bits32", "&")),
-            binary_term!(Int32, BitwiseOr, a, b) => Some((a, b, "bits32", "|")),
-            binary_term!(Int32, BitwiseXor, a, b) => Some((a, b, "bits32", "^")),
-            Binary {
-                format,
-                op,
-                left: a,
-                right: b,
-            } => Some((a, b, format.name(), op.program_symbol())),
-            _ => None,
-        };
-        if let Some((a, b, kind, operator)) = binary {
+    pub(super) fn machine_operation(&mut self, value: MachineOperandView<'_>) -> bool {
+        use crate::kernel::{MachineBinaryOp as Op, MachineIntegerType as M, MachineUnaryOp};
+        if let Some((format, op, [left, right])) = value.binary() {
+            let (kind, symbol) = match (format, op) {
+                (M::Int32, Op::Add | Op::Subtract | Op::Multiply) => {
+                    self.binary_bv(op.program_symbol(), left, right);
+                    return true;
+                }
+                (M::Int32, Op::Divide) => ("bits32", "sdiv"),
+                (M::UInt32, Op::Divide) => ("bits32", "udiv"),
+                (M::Int32, Op::Remainder) => ("bits32", "srem"),
+                (M::UInt32, Op::Remainder) => ("bits32", "urem"),
+                (M::Int32, Op::ShiftRight) => ("bits32", "ashr"),
+                (M::UInt32, Op::ShiftRight) => ("bits32", "lshr"),
+                (M::Int32, Op::ShiftLeft | Op::BitwiseAnd | Op::BitwiseOr | Op::BitwiseXor) => {
+                    ("bits32", op.program_symbol())
+                }
+                _ => (format.name(), op.program_symbol()),
+            };
             self.push(kind);
             self.push("(");
-            self.binary_bv(operator, a, b);
+            self.binary_bv(symbol, left, right);
             self.push(")");
             return true;
         }
-        let unary = match value {
-            unary_term!(Int32, BitwiseNot, inner) => Some((inner, "BitwiseNot")),
-            Unary {
-                format,
-                op: crate::kernel::MachineUnaryOp::BitwiseNot,
-                operand: inner,
-            } => Some((
-                inner,
-                match format {
-                    crate::kernel::MachineIntegerType::UInt64 => "UInt64BitwiseNot",
-                    _ => "Int64BitwiseNot",
-                },
-            )),
-            _ => None,
-        };
-        if let Some((inner, name)) = unary {
-            self.push(name);
+        if let Some((format, MachineUnaryOp::BitwiseNot, inner)) = value.unary() {
+            self.push(match format {
+                M::Int32 => "BitwiseNot",
+                M::UInt64 => "UInt64BitwiseNot",
+                _ => "Int64BitwiseNot",
+            });
             self.push("(");
-            self.bitvector(inner);
+            self.bitvector_operand(inner);
             self.push(")");
             return true;
         }

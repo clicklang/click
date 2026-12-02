@@ -1218,24 +1218,8 @@ impl TermClasses {
                     // Rule C1: the cast `b as F`, a head applied to `b`'s
                     // class, linked with it and with the constants 0 and 1.
                     if let T::BoolCast { to, value } = term
-                        && width == W::of_machine_type(*to)
-                        && let Some(condition) = self.stored_bool_node(value)
+                        && let Some(cast) = self.intern_bool_cast(*to, value, width)
                     {
-                        let head = self.intern_node(Node::BoolCast(*to));
-                        let cast = self.intern_node(Node::Apply(head, condition));
-                        let constant = |value: u32| match width {
-                            W::Bits64 if to.format().is_signed() => {
-                                T::int64_constant(i64::from(value))
-                            }
-                            W::Bits64 => T::uint64_constant(u64::from(value)),
-                            W::Bits8 | W::Bits16 => T::narrow_constant(*to, u128::from(value)),
-                            _ => T::constant(value),
-                        };
-                        if width != W::Bits128 {
-                            let zero = self.intern_typed_machine(&constant(0), width);
-                            let one = self.intern_typed_machine(&constant(1), width);
-                            self.link_bool_cast(cast, condition, zero, one);
-                        }
                         values.push(cast);
                         continue;
                     }
@@ -1761,8 +1745,12 @@ impl TermClasses {
         a: &crate::kernel::Pointer,
         b: &crate::kernel::Pointer,
     ) -> Option<(u64, u64)> {
-        let (a, b) = (a.len()?, b.len()?);
-        Some((self.intern_uint64(a), self.intern_uint64(b)))
+        let counts = [
+            a.shared().element_count_operand()?,
+            b.shared().element_count_operand()?,
+        ];
+        let [left, right] = self.machine_classes(W::Bits64, counts);
+        Some((left, right))
     }
 
     pub(in crate::kernel::equality_graph) fn merge_pointer_read_domains(
@@ -2214,18 +2202,12 @@ impl TermClasses {
         self.knows_condition_node(node, value, None)
     }
 
-    pub(in crate::kernel::equality_graph) fn condition_node(
+    pub(in crate::kernel::equality_graph) fn written_equality_node(
         &mut self,
         condition: &C,
     ) -> Option<u64> {
         if let Some(pair) = WrittenPointerEquality::from_condition(condition) {
             return Some(self.pointer_equation_node(pair));
-        }
-        if let Some((operator, left, right)) = condition.as_bitvector_comparison() {
-            return self.machine_predicate_node(
-                operator,
-                [left, right].map(crate::kernel::MachineOperandView::Old),
-            );
         }
         self.algebraic_condition_node(
             crate::kernel::BooleanOperandView::Native(condition).written_algebraic_equality()?,
@@ -2325,19 +2307,44 @@ impl TermClasses {
         node
     }
 
-    fn condition_kind(condition: &C) -> Option<ConditionKind> {
-        if let C::Compare {
-            format, relation, ..
-        } = condition
-        {
-            return Self::machine_comparison_kind(*format, *relation);
-        }
+    fn written_equality_kind(condition: &C) -> Option<ConditionKind> {
         Some(match condition {
             C::AddressEqual(..) => ConditionKind::AddressEq,
             C::PointerEqual(..) => ConditionKind::PointerEq,
             C::AddressOffsetEqual(..) => ConditionKind::OffsetEq,
             _ => return None,
         })
+    }
+
+    pub(super) fn intern_bool_cast(
+        &mut self,
+        destination: MachineIntegerType,
+        guard: &StoredConditionTerm,
+        width: W,
+    ) -> Option<u64> {
+        if width != W::of_machine_type(destination) {
+            return None;
+        }
+        let condition = self.stored_bool_node(guard)?;
+        let head = self.intern_node(Node::BoolCast(destination));
+        let cast = self.intern_node(Node::Apply(head, condition));
+        if width != W::Bits128 {
+            let mut constant = |value: u32| {
+                let word = match width {
+                    W::Bits64 if destination.format().is_signed() => {
+                        T::int64_constant(i64::from(value))
+                    }
+                    W::Bits64 => T::uint64_constant(u64::from(value)),
+                    W::Bits8 | W::Bits16 => T::narrow_constant(destination, u128::from(value)),
+                    _ => T::constant(value),
+                };
+                self.intern_typed_machine(&word, width)
+            };
+            let zero = constant(0);
+            let one = constant(1);
+            self.link_bool_cast(cast, condition, zero, one);
+        }
+        Some(cast)
     }
 
     fn stored_bool_node(&mut self, value: &StoredConditionTerm) -> Option<u64> {
@@ -2450,7 +2457,7 @@ impl TermClasses {
         if operand.float_predicate().is_some() {
             return None;
         }
-        self.condition_node(operand.written_predicate_field()?.as_ref())
+        self.written_equality_node(operand.written_predicate_field()?.as_ref())
     }
 
     /// Admit a fact about a `Bool` value: its class's truth, and for a true
@@ -2605,12 +2612,12 @@ impl TermClasses {
         self.may_know_kind(Self::pointer_equation_kind(pair), value)
     }
 
-    pub(in crate::kernel::equality_graph) fn may_know_condition(
+    pub(in crate::kernel::equality_graph) fn may_know_written_equality(
         &self,
         condition: &C,
         value: bool,
     ) -> bool {
-        Self::condition_kind(condition).is_some_and(|kind| self.may_know_kind(kind, value))
+        Self::written_equality_kind(condition).is_some_and(|kind| self.may_know_kind(kind, value))
     }
 
     pub(in crate::kernel::equality_graph) fn may_know_machine_comparison(
@@ -2691,31 +2698,16 @@ impl TermClasses {
         true
     }
 
-    pub(in crate::kernel::equality_graph) fn admit_condition(
+    pub(in crate::kernel::equality_graph) fn admit_written_equality(
         &mut self,
         condition: &C,
         value: bool,
     ) -> bool {
-        if let C::Compare {
-            format,
-            relation,
-            left,
-            right,
-        } = condition
-        {
-            use crate::kernel::MachineOperandView as V;
-            return self.admit_machine_comparison(
-                *format,
-                *relation,
-                [V::Old(left), V::Old(right)],
-                value,
-            );
-        }
-        let Some(node) = self.condition_node(condition) else {
+        let Some(node) = self.written_equality_node(condition) else {
             return false;
         };
         self.condition_kinds = self.condition_kinds.with_value((
-            Self::condition_kind(condition).expect("supported condition"),
+            Self::written_equality_kind(condition).expect("supported condition"),
             value,
         ));
         self.register_pending_loads();
@@ -2916,27 +2908,12 @@ impl TermClasses {
             .is_some_and(|known| known & truth != 0)
     }
 
-    pub(in crate::kernel::equality_graph) fn knows_condition(
+    pub(in crate::kernel::equality_graph) fn knows_written_equality(
         &mut self,
         condition: &C,
         value: bool,
     ) -> bool {
-        if let C::Compare {
-            format,
-            relation,
-            left,
-            right,
-        } = condition
-        {
-            use crate::kernel::MachineOperandView as V;
-            return self.knows_machine_comparison(
-                *format,
-                *relation,
-                [V::Old(left), V::Old(right)],
-                value,
-            );
-        }
-        let Some(node) = self.condition_node(condition) else {
+        let Some(node) = self.written_equality_node(condition) else {
             return false;
         };
         let offsets = match condition {

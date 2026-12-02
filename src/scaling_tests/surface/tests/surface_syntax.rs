@@ -176,7 +176,7 @@ fn qualified_storage_source_index_preserves_forks_and_scales() {
         let expression = SyntaxTerm::QualifiedC {
             name: format!("file{index}::state"),
             lowered: ProgramExpression::TypedLoad {
-                pointer: Box::new(ProgramExpression::Value(ProgramValue::Pointer(
+                pointer: Box::new(ProgramExpression::value(ProgramValue::Pointer(
                     crate::kernel::Pointer::new(pointer.clone(), ProgramType::UInt64Pointer),
                 ))),
                 value_type: ProgramType::UInt64,

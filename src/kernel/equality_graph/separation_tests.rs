@@ -43,6 +43,18 @@ fn address_separation_follows_checked_graph_aliases_early_and_late() {
             context = context.assume_proposition(source.clone());
         }
         for (a, b) in [(&a, &d), (&d, &a)] {
+            for field in [
+                WrittenPointerEquality::Address([a, b]).stored(),
+                numeric(a, b),
+            ] {
+                assert_eq!(
+                    context
+                        .equality_graph
+                        .address_separation_source(field.producer_view())
+                        .as_ref(),
+                    Some(&source)
+                );
+            }
             assert!(context.contains_known(&different(a, b)));
             assert_eq!(
                 context.decide_boolean_operand(numeric(a, b).producer_view()),

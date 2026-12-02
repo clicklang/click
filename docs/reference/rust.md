@@ -1496,7 +1496,15 @@ call, `call(result_values::ok_if, 0).result`
 (`charon_a_nested_call_result_is_named_by_its_call`). A proof names a
 point by the statements as written, `statement(i)`, `S.statement(j)`,
 `S.call(f, j)` and the rest, as a C proof does; Click reads them from the
-source with `syn` (`src/languages/rust/source_statements.rs`). A source name
+source with `syn` (`src/languages/rust/source_statements.rs`). In
+`call(f, j)`, `f` is written as a diagnostic prints it: a crate function's
+path, or a library function's path with its type arguments,
+`call(Box::drop<box_fields::Cell>, 1)`, `call(str::as_bytes, 0)` or
+`call(Option::unwrap<u32>, 0)`; a turbofish, `Box::drop::<box_fields::Cell>`,
+names the same instance. `Box::drop` without its type arguments selects none
+of the function's calls; the refusal lists the instances it does call,
+`Box::drop<box_fields::Cell>`, as a selector writes them
+(`charon_a_library_call_is_selected_as_a_diagnostic_prints_it`). A source name
 bound more than once, as `word` in two `Some(word)` arms, `x` in two `match`
 arms, or a shadowing `let`, is one declaration per binding, as in C: each
 starts where rustc starts its storage and ends where rustc ends it, so a
@@ -1933,6 +1941,24 @@ verifies `fn boxed<T: Copy>(x: T) -> Box<T>` and `fn unboxed<T: Copy>(b:
 Box<T>) -> T` once, with no written proof, `unboxed(boxed(x)) == x` at `u32`,
 and the same round trip at the zero-sized `Marker`. It refuses a generic claim
 that `sizeof(T) > 0`, and a free of a box the callee does not own.
+
+What a value owns is its type's resource applied to it, `T(v)`, and a box
+owns its value's: `type Box<T>` holds `owns T(*self);`, and `Box::new(x)`
+consumes `T(x)` and produces `T(*result)`. For a scalar, a `Copy` type
+parameter, or a crate struct, `T(v)` is nothing and is not written; a crate
+struct's own type resource is later work. For a box, `Box<u32>(v)`. For an
+unbounded type parameter it is an opaque resource named by the parameter,
+`T(x)`, which only contracts move: a by-value parameter `x: T` consumes
+`T(x)` from its caller, and a result `-> T` produces `T(result)`, with no
+clause written. Click names a type parameter by its name, so a name is `Copy`
+in every function of a sidecar or in none.
+[`design/charon-trial/owned-generics`](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-generics/owned.click)
+verifies `fn boxed<T>(x: T) -> Box<T>` for an unbounded `T`, the box holding
+`T(x)`, and refuses a contract that also keeps `T(x)` for the caller. A box of
+a box, `Box<Box<u32>>`, is a `uint32**`, and `Box::new` of one moves the inner
+box's resource into the outer box; moving it back out of the outer box and
+`unboxed<T>` for an unbounded `T` need reads of one pointer cell at different
+points to name one pointer, which the read-naming work brings.
 
 A function contract may also state clauses under a condition, `if c {
 produces ...; allocates(result, n); consumes ...; }`. A condition that

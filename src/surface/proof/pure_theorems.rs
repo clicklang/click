@@ -280,7 +280,7 @@ impl PureTheoremContext {
             if let Some(value) = self.values.get(&name) {
                 substitutions.insert(
                     name.clone(),
-                    SyntaxTerm::ProgramExpression(ProgramExpression::Value(value.clone())),
+                    SyntaxTerm::ProgramExpression(ProgramExpression::value(value.clone())),
                 );
             } else if let Some(value) = self.integer_values.get(&name) {
                 let captured = SurfaceBinder::fresh();
@@ -1860,7 +1860,7 @@ fn verify_contract_refinement_theorem(
                     "`{claim_label}`: symbolic callback `{binding}` has no theorem value"
                 ))
             })?;
-            contract_refinement_context(
+            crate::kernel::contract_refinement_context_with_values(
                 function_environment,
                 name,
                 &target_values,
@@ -1907,7 +1907,7 @@ fn verify_contract_refinement_theorem(
     let arguments = argument_values
         .iter()
         .cloned()
-        .map(ProgramExpression::Value)
+        .map(ProgramExpression::value)
         .collect::<Vec<_>>();
     let parameters = contract_parameters
         .iter()
@@ -1961,11 +1961,10 @@ fn verify_contract_refinement_theorem(
             _ => surfaces.record_lowering(surface, kernel)?,
         }
     }
-    // FixedStateFrame still has an explicit native result presentation boundary.
     let result = obligations
         .post()
         .locals()
-        .get_native(crate::kernel::CONTRACT_RESULT);
+        .get(crate::kernel::CONTRACT_RESULT);
     let root = Proof::for_contract_refinement_goal(
         claim_label,
         proof_goal,
@@ -1973,7 +1972,7 @@ fn verify_contract_refinement_theorem(
         ParameterBinding::new(&parameters, &arguments),
         obligations.entry(),
         obligations.post(),
-        result.as_deref(),
+        result,
         &retained_states,
         &surfaces,
         spec_definitions,
@@ -2070,7 +2069,7 @@ fn verify_contract_refinement_theorem(
 /// The values a lowered contract fact fixes its contract's value parameters
 /// to, after its function pointer. `None` for any other proposition, or a
 /// value that is not a C value.
-fn contract_fact_values(fact: &Proposition) -> Option<Vec<ProgramValue>> {
+fn contract_fact_values(fact: &Proposition) -> Option<Vec<crate::kernel::StoredProgramValue>> {
     let Proposition::Predicate { arguments, .. } = fact else {
         return None;
     };
@@ -2078,7 +2077,7 @@ fn contract_fact_values(fact: &Proposition) -> Option<Vec<ProgramValue>> {
         .get(2..)?
         .iter()
         .map(|argument| match argument {
-            Term::ProgramValue(value) => Some(value.old_form().clone()),
+            Term::ProgramValue(value) => Some(value.clone()),
             _ => None,
         })
         .collect()
@@ -2349,7 +2348,8 @@ fn verify_kernel_standard_theorem_axiom(
                 "uint32_from_le_bytes requires a uint32 pointer",
             ));
         };
-        crate::kernel::prove_uint32_from_le_bytes(pointer.clone()).map_err(ClickError::new)?
+        crate::kernel::prove_uint32_from_le_bytes(pointer.clone(), &context.point)
+            .map_err(ClickError::new)?
     } else if let Some(
         law @ ("click::separation::separate_elements" | "click::separation::distinct_elements"),
     ) = theorem.name().split("::<").next()
@@ -3037,7 +3037,7 @@ pub(super) fn induction_application_surface_premises(
     setup: &PureInductionSetup,
     argument: &SyntaxTerm,
 ) -> Result<Vec<SyntaxProposition>, ClickError> {
-    let zero = SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0)));
+    let zero = SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0)));
     let current = SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
         (setup.parameter.clone()).into(),
     ));
@@ -4679,9 +4679,7 @@ fn constant_integer(expression: &SyntaxTerm) -> Option<(i128, Option<ConstantTyp
         SyntaxTerm::IntegerContext(inner) => constant_integer(inner),
         SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
             let ty = ConstantType::of(value.program_type())?;
-            let value = MachineIntegerType::from_program_type(value.program_type())?
-                .constant_from_value(value)?
-                .to_i128()?;
+            let value = value.machine_literal()?.to_i128()?;
             Some((value, Some(ty)))
         }
         // A string literal is read-only, so its byte at a constant index is
@@ -4691,10 +4689,7 @@ fn constant_integer(expression: &SyntaxTerm) -> Option<(i128, Option<ConstantTyp
             while let SyntaxTerm::At { expression, .. } = base {
                 base = expression;
             }
-            let SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Pointer(
-                pointer,
-            ))) = base
-            else {
+            let Some(pointer) = base.pointer_literal() else {
                 return None;
             };
             let signed = match pointer.program_type() {
@@ -4834,7 +4829,7 @@ fn constant_expression(value: i128, ty: Option<ConstantType>) -> Option<SyntaxTe
             ProgramValue::UInt64(OldMachineTerm::uint64_constant(u64::try_from(value).ok()?))
         }
     };
-    Some(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+    Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
         value,
     )))
 }

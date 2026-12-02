@@ -869,7 +869,7 @@ pub(in crate::surface) fn pair_instance_body_clause_presentations(
             Some(name) => {
                 SyntaxTerm::ProgramExpression(ProgramExpression::Variable((name.clone()).into()))
             }
-            None => SyntaxTerm::ProgramExpression(ProgramExpression::Value(value.clone())),
+            None => SyntaxTerm::ProgramExpression(ProgramExpression::value(value.clone())),
         };
         substitutions.insert(parameter.name().to_string(), expression);
     }
@@ -1378,7 +1378,7 @@ fn resource_value_substitutions_for_parameters(
                 .ok_or_else(|| format!("resource `{name}` has a non-C argument"))?;
             Ok((
                 parameter.name().to_string(),
-                SyntaxTerm::ProgramExpression(ProgramExpression::Value(argument.clone())),
+                SyntaxTerm::ProgramExpression(ProgramExpression::value(argument.clone())),
             ))
         })
         .collect::<Result<BTreeMap<_, _>, String>>()?;
@@ -1394,7 +1394,7 @@ fn resource_value_substitutions_for_parameters(
         };
         substitutions.insert(
             parameter.name().to_string(),
-            SyntaxTerm::ProgramExpression(ProgramExpression::Value(value.clone())),
+            SyntaxTerm::ProgramExpression(ProgramExpression::value(value.clone())),
         );
     }
     Ok(substitutions)
@@ -1633,7 +1633,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
             (quantity.clone(), resource.as_ref().clone(), true)
         }
         ResourceClause::Declared { .. } => (
-            SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(1))),
+            SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))),
             resource.clone(),
             false,
         ),
@@ -1699,7 +1699,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
             }
         }
         let nonnegative_witness = SyntaxProposition::Comparison {
-            left: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
+            left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
             operator: ComparisonOperator::LessEqual,
             right: observed_quantity.clone(),
         };
@@ -1739,7 +1739,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
         // population fact of the entry, and a certificate that cites it
         // needs this spelling of it.
         let count_nonnegative_witness = SyntaxProposition::Comparison {
-            left: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
+            left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
             operator: ComparisonOperator::LessEqual,
             right: SyntaxTerm::ResourceCount(Box::new(counted_resource.clone())),
         };
@@ -2923,7 +2923,7 @@ fn resource_value_substitutions(
                 .ok_or_else(|| "algebraic resource bodies are not supported yet".to_string())?;
             Ok((
                 parameter.name().to_string(),
-                SyntaxTerm::ProgramExpression(ProgramExpression::Value(argument.clone())),
+                SyntaxTerm::ProgramExpression(ProgramExpression::value(argument.clone())),
             ))
         })
         .collect::<Result<_, String>>()
@@ -2980,7 +2980,7 @@ fn resource_value_substitutions_with_witnesses(
     for (witness, value) in body.witnesses().iter().zip(values) {
         substitutions.insert(
             witness.name().to_string(),
-            SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)),
+            SyntaxTerm::ProgramExpression(ProgramExpression::value(value)),
         );
     }
     Ok(substitutions)
@@ -3108,7 +3108,7 @@ pub(super) fn declared_resource_witness_values(
     spec_definitions: SpecDefinitions<'_>,
     claim_label: &str,
     tactic_index: usize,
-) -> Result<Vec<(String, ProgramValue)>, ClickError> {
+) -> Result<Vec<(String, crate::kernel::StoredProgramValue)>, ClickError> {
     let definition = composite_resource_law_definition(
         resource_environment,
         resource,
@@ -3995,11 +3995,12 @@ fn fold_composite_resources_on_outcome_with_facts(
             let retained_states = RecordedStates::new();
             for argument in arguments {
                 if contains_old_expression(argument) {
-                    let value = evaluate_fixed_state_expression_through_kernel(
+                    let value = evaluate_fixed_state_program_value(
                         argument,
                         pure_facts.assumptions(),
                         ContractEnvironment::new(&values, &array_refs)
                             .with_parameters(parameter_binding),
+                        BTreeMap::new(),
                         FixedStateFrame::from_result(
                             pre_state,
                             &guard_state,
@@ -4010,7 +4011,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                         &BTreeSet::new(),
                     )
                     .map_err(ClickError::new)?;
-                    *argument = SyntaxTerm::ProgramExpression(ProgramExpression::Value(value));
+                    *argument = SyntaxTerm::ProgramExpression(ProgramExpression::value(value));
                 }
             }
         }
@@ -4397,9 +4398,9 @@ fn fold_composite_resources_on_outcome_with_facts(
                     let spelling_state = match (&authority_closing_fact_state, &outcome) {
                         (Some(state), _) => state,
                         (None, FunctionOutcome::Return { state, value }) => {
-                            returned_state = state.as_ref().clone().with_local(
+                            returned_state = state.as_ref().clone().with_retained_local(
                                 crate::kernel::CONTRACT_RESULT,
-                                value.clone().into_native(),
+                                value.clone().into_value(),
                             );
                             &returned_state
                         }
@@ -4409,7 +4410,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                         if let SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) =
                             expression
                             && let Some(spelled) =
-                                crate::surface::proof::surface_synthesis::synthesize_surface_value(
+                                crate::surface::proof::surface_synthesis::synthesize_stored_surface_value(
                                     value,
                                     parameter_binding,
                                     spelling_state,
@@ -5307,7 +5308,7 @@ fn extend_substitutions_with_witnesses(
     for (witness, value) in body.witnesses().iter().zip(values) {
         substitutions.insert(
             witness.name().to_string(),
-            SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)),
+            SyntaxTerm::ProgramExpression(ProgramExpression::value(value)),
         );
     }
     Ok(())
@@ -5315,24 +5316,24 @@ fn extend_substitutions_with_witnesses(
 
 /// Whether `value` is an integer constant, which a requirement spells as its
 /// literal.
-pub(in crate::surface::proof) fn is_integer_constant(value: &ProgramValue) -> bool {
-    matches!(
-        value,
-        ProgramValue::Int8(term)
-            | ProgramValue::Int16(term)
-            | ProgramValue::Int32(term)
-            | ProgramValue::Int64(term)
-            | ProgramValue::UInt8(term)
-            | ProgramValue::UInt16(term)
-            | ProgramValue::UInt32(term)
-            | ProgramValue::UInt64(term)
-            if matches!(
-                term,
-                bits32_constant!(_)
-                    | int64_constant!(_)
-                    | uint64_constant!(_)
-            )
-    )
+pub(in crate::surface::proof) fn is_integer_constant(
+    value: &crate::kernel::StoredProgramValue,
+) -> bool {
+    value
+        .value()
+        .written_machine()
+        .is_some_and(|(format, word)| is_requirement_literal(format, word))
+}
+
+pub(super) fn is_requirement_literal(
+    format: MachineIntegerType,
+    word: crate::kernel::MachineOperandView<'_>,
+) -> bool {
+    format.format().bits() <= 64
+        && matches!(
+            word.written_input_view().literal(),
+            Some(bits32_constant!(_) | int64_constant!(_) | uint64_constant!(_))
+        )
 }
 
 pub(super) fn resource_argument_substitutions(
@@ -6239,7 +6240,7 @@ mod wide_range_reader_tests {
         let segment = ContractSegment {
             uninitialized: false,
             state: ContractSegmentState::Current,
-            base: ProgramExpression::Value(ProgramValue::pointer(base.clone())),
+            base: ProgramExpression::value(ProgramValue::pointer(base.clone())),
             start: crate::kernel::program_expression::uint64_literal(0),
             end: crate::kernel::program_expression::uint64_literal(1 << 33),
             surface: ContractSegmentSurface::Range {
@@ -6484,7 +6485,7 @@ mod guarded_unmatched_materialization_tests {
         let predicates = PredicateEnvironment::new(&[]);
         let specs = SpecDefinitions::new(&predicates, &functions);
         let pointer = Address::symbolic(crate::kernel::Variable(88_023));
-        let arguments = [ProgramExpression::Value(ProgramValue::typed_pointer(
+        let arguments = [ProgramExpression::value(ProgramValue::typed_pointer(
             pointer.clone(),
             ProgramType::Int32Pointer,
         ))];
@@ -6941,7 +6942,7 @@ mod declared_scalar_field_observation_tests {
             let mut samples = Vec::new();
             for padding in [0u32, 16, 64, 256] {
                 let segment = field(
-                    ProgramExpression::Value(ProgramValue::pointer(base.clone())),
+                    ProgramExpression::value(ProgramValue::pointer(base.clone())),
                     ProgramType::Int32,
                 );
                 let range = MemoryRange::new(base.clone(), 0.into(), (1 + padding).into());
@@ -6993,7 +6994,7 @@ mod declared_scalar_field_observation_tests {
         let base = Address::symbolic(Variable(985_803));
         let memory = SymbolicMemory::new();
         let segment = field(
-            ProgramExpression::Value(ProgramValue::pointer(base.clone())),
+            ProgramExpression::value(ProgramValue::pointer(base.clone())),
             ProgramType::Int32Pointer,
         );
         let named = materialize_composite_resource_cells_from_state(
@@ -7039,7 +7040,7 @@ mod declared_scalar_field_observation_tests {
         ));
         let source = stored.program_point();
         let segment = field(
-            ProgramExpression::Value(ProgramValue::pointer(base.clone())),
+            ProgramExpression::value(ProgramValue::pointer(base.clone())),
             ty,
         );
         let named = materialize_composite_resource_cells_from_state(
@@ -7069,7 +7070,7 @@ mod declared_scalar_field_observation_tests {
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
             let ty = format.program_type();
             let segment = field(
-                ProgramExpression::Value(ProgramValue::typed_pointer(
+                ProgramExpression::value(ProgramValue::typed_pointer(
                     base.clone(),
                     ty.pointer_to().unwrap(),
                 )),
@@ -7105,7 +7106,7 @@ mod declared_scalar_field_observation_tests {
         for count in [0, 16, 64, 256] {
             let segment = field(
                 crate::kernel::program_expression::typed_load(
-                    ProgramExpression::Value(ProgramValue::pointer(base.clone())),
+                    ProgramExpression::value(ProgramValue::pointer(base.clone())),
                     ProgramType::Int32Array(count),
                 ),
                 ProgramType::Int32,

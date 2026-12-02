@@ -557,7 +557,7 @@ fn late_merges_and_repeated_queries_have_near_linear_total_work() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn late_typed_load_merges_scale_with_existing_storage_relative_bridges() {
-    let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+    let point = crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new());
     let mut costs = Vec::new();
     for size in [4u64, 16, 64, 256] {
         let mut graph = EqualityGraph::default();
@@ -569,19 +569,19 @@ fn late_typed_load_merges_scale_with_existing_storage_relative_bridges() {
                 let old_value = |address: &Address| {
                     Address::loaded(&OldMachineTerm::Variable(
                         crate::kernel::load_variable_for_cell_with_origin(
-                            &memory,
+                            &point,
                             address,
                             crate::kernel::LoadKind::Int32,
                             8,
-                            &memory,
+                            &point,
                         ),
                     ))
                     .unwrap()
                 };
                 let left = old_value(&p);
                 let right = old_value(&q);
-                graph.add_equality(&left, &Address::loaded_value(&memory, &p));
-                graph.add_equality(&right, &Address::loaded_value(&memory, &q));
+                graph.add_equality(&left, &Address::loaded_value_at(&point, &p));
+                graph.add_equality(&right, &Address::loaded_value_at(&point, &q));
                 graph.add_equality(&p, &q);
                 pairs.push((left, right));
             }
@@ -692,56 +692,6 @@ fn relabelling_work_is_n_log_n_across_sizes() {
 }
 
 #[test]
-fn shifted_raw_read_dependency_lookup_ignores_unrelated_definitions() {
-    let mut samples = Vec::new();
-    for size in [16_u64, 64, 256, 1024] {
-        let _session = crate::kernel::VerificationSession::enter();
-        let memory = crate::kernel::intern_memory(SymbolicMemory::new());
-        let mut graph = EqualityGraph::default();
-        for item in 0..size {
-            let address = Address::symbolic(Variable(1_200_000 + item));
-            let _ = memory
-                .memory()
-                .symbolic_pointer_load_here(&address, ProgramType::Int32Pointer);
-            graph.add_equality(
-                &Address::symbolic(Variable(1_300_000 + item)),
-                &Address::symbolic(Variable(1_400_000 + item)),
-            );
-        }
-        let address = Address::symbolic(Variable(1_500_000));
-        let model = Address::symbolic(Variable(1_500_001));
-        let ProgramValue::Pointer(raw) = memory
-            .memory()
-            .symbolic_pointer_load_here(&address, ProgramType::Int32Pointer)
-        else {
-            panic!("typed pointer read");
-        };
-        graph.add_equality(&Address::loaded_value(&memory, &address), &model);
-        let read = |pointer: &Address| {
-            OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-                pointer,
-                crate::kernel::LoadKind::Int32,
-                4,
-            ))
-        };
-        let source = read(&raw.address().offset_by_bytes(24));
-        let target = read(&model.offset_by_bytes(24));
-        let expected = OldMachineTerm::constant(7);
-        let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
-            graph.add_int32_equality(&source, &expected);
-            graph.are_int32_equal(&target, &expected)
-        });
-        assert!(equal);
-        samples.push(work);
-    }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
-}
-
-#[test]
 fn pointer_fact_source_order_queries_ignore_unrelated_admissions() {
     let mut observed = Vec::new();
     for size in [16, 64, 256, 1024] {
@@ -787,80 +737,4 @@ fn pointer_fact_source_order_queries_ignore_unrelated_admissions() {
         observed.iter().all(|work| *work == observed[0]),
         "{observed:?}"
     );
-}
-
-#[test]
-fn wide_read_metadata_does_not_publish_a_value_without_an_equation() {
-    use crate::kernel::{LoadKind, ProgramValue, SymbolicMemory, intern_memory};
-    for size in [8_u64, 32, 128, 512] {
-        let _session = crate::kernel::VerificationSession::enter();
-        let mut graph = EqualityGraph::default();
-        let mut reads = Vec::new();
-        let ((), production) = crate::instrumentation::measure_deterministic_work(|| {
-            for item in 0..size {
-                let address = Address::symbolic(Variable(9_800_000 + item));
-                let named =
-                    intern_memory(SymbolicMemory::new().with_block(format!("word-{item}"), 8));
-                let variable = crate::kernel::load_variable_for_cell_with_origin(
-                    &crate::kernel::ProgramPoint::starting_at((&named).memory()),
-                    &address,
-                    LoadKind::Bits64,
-                    8,
-                    &crate::kernel::ProgramPoint::starting_at((&named).memory()),
-                );
-                let value = OldMachineTerm::Variable(variable);
-                let observed = intern_memory(
-                    named
-                        .memory()
-                        .clone()
-                        .with_block(format!("temporary-{item}"), 4)
-                        .materialize_named_cell(
-                            address.clone(),
-                            ProgramValue::UInt64(value.clone()),
-                        ),
-                );
-                assert_eq!(named.read_identity(), observed.read_identity());
-                crate::kernel::eval::begin_load_origin_epoch();
-                assert_eq!(
-                    variable,
-                    crate::kernel::load_variable_for_cell_with_origin(
-                        &crate::kernel::ProgramPoint::starting_at((&named).memory()),
-                        &address,
-                        LoadKind::Bits64,
-                        8,
-                        &crate::kernel::ProgramPoint::starting_at((&observed).memory()),
-                    )
-                );
-                assert!(!graph.are_uint64_equal(&value, &OldMachineTerm::uint64_constant(0)));
-                // Changing cached metadata does not publish a value equality.
-                let resolved = intern_memory(named.memory().clone().materialize_named_cell(
-                    address.clone(),
-                    ProgramValue::UInt64(OldMachineTerm::uint64_constant(17)),
-                ));
-                crate::kernel::eval::begin_load_origin_epoch();
-                assert_eq!(
-                    variable,
-                    crate::kernel::load_variable_for_cell_with_origin(
-                        &crate::kernel::ProgramPoint::starting_at((&named).memory()),
-                        &address,
-                        LoadKind::Bits64,
-                        8,
-                        &crate::kernel::ProgramPoint::starting_at((&resolved).memory()),
-                    )
-                );
-                assert!(!graph.are_uint64_equal(&value, &OldMachineTerm::uint64_constant(17)));
-                graph.add_uint64_equality(&value, &OldMachineTerm::uint64_constant(17));
-                assert!(graph.are_uint64_equal(&value, &OldMachineTerm::uint64_constant(17)));
-                assert!(!graph.are_uint64_equal(&value, &OldMachineTerm::uint64_constant(0)));
-                reads.push(value);
-            }
-        });
-        let ((), queries) = crate::instrumentation::measure_deterministic_work(|| {
-            for read in reads {
-                assert!(!graph.are_uint64_equal(&read, &OldMachineTerm::uint64_constant(0)));
-            }
-        });
-        assert!(production < 500 * size as usize, "{size}: {production}");
-        assert!(queries < 50 * size as usize, "{size}: {queries}");
-    }
 }

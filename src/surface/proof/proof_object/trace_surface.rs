@@ -71,9 +71,12 @@ impl Proof<'_> {
             let immutable_name = locals
                 .iter()
                 .find_map(|(name, expression)| match expression {
-                    SyntaxTerm::ProgramExpression(ProgramExpression::Value(
-                        ProgramValue::Pointer(value),
-                    )) if value.address() == pointer => Some(name.clone()),
+                    SyntaxTerm::ProgramExpression(ProgramExpression::Value(literal_value))
+                        if let Some(value) = literal_value.value().pointer()
+                            && value.address() == pointer =>
+                    {
+                        Some(name.clone())
+                    }
                     _ => None,
                 });
             if let Some(text) = immutable_name {
@@ -206,18 +209,19 @@ fn immutable_field_hint(
         | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             crate::kernel::BindingName::Named(name),
         )) => {
-            let SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Pointer(
-                base,
-            ))) = locals.get(name)?
-            else {
+            let Some(base) = locals.get(name)?.pointer_literal() else {
                 return None;
             };
             (SurfaceBinder::from(name), base)
         }
         // Checked surface forms substitute model binders with their exact
         // values. Recover the immutable binder before spelling the field.
-        SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Pointer(base))) => {
-            let (name, _) = locals.iter().find(|(_, value)| matches!(value, SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Pointer(candidate))) if candidate == base))?;
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(literal_value))
+            if let Some(base) = literal_value.value().pointer() =>
+        {
+            let (name, _) = locals
+                .iter()
+                .find(|(_, value)| value.pointer_literal() == Some(base))?;
             (name.clone(), base)
         }
         _ => return None,
@@ -236,7 +240,7 @@ mod pointer_trace_tests {
     fn field_hint_recovers_substituted_immutable_binders_only_at_their_exact_address() {
         let base = Address::symbolic(Variable(990001));
         let value = ProgramValue::typed_pointer(base.clone(), ProgramType::Int32Pointer);
-        let local = SyntaxTerm::ProgramExpression(ProgramExpression::Value(value.clone()));
+        let local = SyntaxTerm::ProgramExpression(ProgramExpression::value(value.clone()));
         let locals: BinderMap<_> = (BTreeMap::from([("zid".to_string(), local.clone())])).into();
         let hint = |base_expression, value_type| SyntaxTerm::Field {
             pointee_struct: None,
@@ -244,7 +248,7 @@ mod pointer_trace_tests {
             field: "left".into(),
             offset_bytes: 8.into(),
             lowered: ProgramExpression::TypedLoad {
-                pointer: Box::new(ProgramExpression::Value(value.clone())),
+                pointer: Box::new(ProgramExpression::value(value.clone())),
                 value_type,
                 volatile: false,
                 pointee_constant: false,
@@ -272,7 +276,7 @@ mod pointer_trace_tests {
         );
         let reassigned: BinderMap<_> = (BTreeMap::from([(
             "zid".to_string(),
-            SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::typed_pointer(
+            SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::typed_pointer(
                 Address::symbolic(Variable(990002)),
                 ProgramType::Int32Pointer,
             ))),

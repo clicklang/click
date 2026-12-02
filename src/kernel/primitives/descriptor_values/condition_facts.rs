@@ -91,6 +91,9 @@ impl ConditionFacts {
     }
 
     pub(in crate::kernel) fn stored_value(&self, condition: &StoredConditionTerm) -> Option<bool> {
+        if self.is_empty() {
+            return None;
+        }
         condition.with_written_key(|key| self.get_key(key).copied())
     }
 

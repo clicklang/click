@@ -2324,7 +2324,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                                 .unwrap_or_else(|| source.clone()),
                         ),
                         lowered: ProgramExpression::Cast {
-                            expression: Box::new(ProgramExpression::Value(int32(0))),
+                            expression: Box::new(ProgramExpression::value(int32(0))),
                             target_type: machine.ty().program_type(),
                             integer_mode: crate::kernel::IntegerCastMode::CConversion,
                             pointee_struct: None,
@@ -2735,7 +2735,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         let Some(witnessed) = attempt::candidate_outcome(search_input.driver().apply_step(
             ProofStep::Witness(ProofWitness::single(SyntaxTerm::ProgramExpression(
-                ProgramExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+                ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0))),
             ))),
         ))?
         else {
@@ -3632,11 +3632,15 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // The source bound is the kernel bound; the successor is spelled in
         // the operand's own type.
         let successor = match &right {
-            SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt32(
-                bits32_constant!(value),
-            ))) if unsigned && constant_u32(*value) == bound => {
-                SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt32(
-                    OldMachineTerm::uint32_constant(constant_u32(*value) + 1),
+            value
+                if unsigned
+                    && value
+                        .machine_word(MachineIntegerType::UInt32)
+                        .and_then(|word| word.written_input_view().written_word32())
+                        == Some(bound) =>
+            {
+                SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt32(
+                    OldMachineTerm::uint32_constant(bound + 1),
                 )))
             }
             SyntaxTerm::IntegerLiteral(literal)
@@ -7551,7 +7555,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     // sums, written as the comparison of their exact
                     // observations: outside `to_integer`, a written `+` is
                     // Integer addition.
-                    let one = SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(1)));
+                    let one = SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1)));
                     let observed_sum = |base: &SyntaxTerm| SyntaxTerm::Call {
                         name: "to_integer".to_string(),
                         arguments: vec![SyntaxTerm::Add(
@@ -7977,8 +7981,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             match expression {
                 SyntaxTerm::IntegerLiteral(_) => true,
                 SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
-                    MachineIntegerType::from_program_type(value.program_type())
-                        .is_some_and(|kind| kind.constant_from_value(value).is_some())
+                    value.machine_literal().is_some()
                 }
                 _ => false,
             }
@@ -9684,7 +9687,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             _ => None,
         };
         let spelled = if constant {
-            Some(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+            Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                 field.clone(),
             )))
         } else if let ProofContext::Pure(context) = search_input.context.as_ref() {
@@ -9751,7 +9754,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         let mut candidates = Vec::new();
         for argument in context.arguments {
-            if matches!(argument, ProgramExpression::Value(ProgramValue::Int32(_))) {
+            if argument.machine_word(MachineIntegerType::Int32).is_some() {
                 candidates.push(SyntaxTerm::ProgramExpression(argument.clone()));
             }
         }
@@ -9760,7 +9763,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // after call arguments to keep this operation useful for other
         // source-backed existential requirements without searching ambient
         // facts.
-        candidates.push(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+        candidates.push(SyntaxTerm::ProgramExpression(ProgramExpression::value(
             ProgramValue::Int32(OldMachineTerm::constant(0)),
         )));
         for value in candidates {
@@ -10019,7 +10022,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .iter()
                 .zip(&binder_types)
                 .map(|(value, ty)| {
-                    SyntaxTerm::ProgramExpression(ProgramExpression::Value(ty.value_from_term(
+                    SyntaxTerm::ProgramExpression(ProgramExpression::value(ty.value_from_term(
                         if *ty == MachineIntegerType::UInt64 {
                             OldMachineTerm::uint64_constant(*value as u64)
                         } else {
@@ -10536,7 +10539,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // checked return value. Name that exact value, then re-lower the
         // candidate so presentation cannot change the cited premise.
         let equality = SyntaxProposition::Comparison {
-            left: SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Pointer(
+            left: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::Pointer(
                 result.clone(),
             ))),
             operator: ComparisonOperator::Equal,
@@ -11269,7 +11272,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let surface = SyntaxProposition::Comparison {
                 left: source.clone(),
                 operator: ComparisonOperator::Equal,
-                right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                right: SyntaxTerm::ProgramExpression(ProgramExpression::value(
                     ProgramValue::Int32(OldMachineTerm::constant(constant_u32(*value))),
                 )),
             };
@@ -11598,7 +11601,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         for constant in candidates {
             let surface_constant =
-                SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(constant as u32)));
+                SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(constant as u32)));
             let bound_surface = SyntaxProposition::Comparison {
                 left: surface_value.clone(),
                 operator,
@@ -11782,7 +11785,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                                 Box::new(lower.clone()),
                             )),
                             lowered: ProgramExpression::Cast {
-                                expression: Box::new(ProgramExpression::Value(int32(0))),
+                                expression: Box::new(ProgramExpression::value(int32(0))),
                                 target_type: ProgramType::UInt32,
                                 integer_mode: crate::kernel::IntegerCastMode::CConversion,
                                 pointee_struct: None,
@@ -11793,7 +11796,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             },
                         };
                         let positive = SyntaxProposition::Comparison {
-                            left: SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                            left: SyntaxTerm::ProgramExpression(ProgramExpression::value(
                                 ProgramValue::UInt32(OldMachineTerm::uint32_constant(0)),
                             )),
                             operator: ComparisonOperator::LessThan,
@@ -11915,7 +11918,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             .find(|(kernel, _)| kernel == &upper_kernel)?;
         let (surface_value, _) = surface_nonstrict_parts(upper_surface)?;
         let nonnegative_surface = SyntaxProposition::Comparison {
-            left: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
+            left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
             operator: ComparisonOperator::LessEqual,
             right: surface_value.clone(),
         };
@@ -12271,14 +12274,16 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     .into_iter()
                     .flat_map(|goal| goal.surface_bindings.iter())
                     .filter_map(|(name, binding)| match binding {
-                        SyntaxTerm::ProgramExpression(ProgramExpression::Value(
-                            ProgramValue::Int32(value),
-                        )) => Some((
-                            value.clone(),
-                            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                                (name.clone()).into(),
-                            )),
-                        )),
+                        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))
+                            if let Some(word) = value.int32_word() =>
+                        {
+                            Some((
+                                word.written_predicate_operand().into_owned(),
+                                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                                    (name.clone()).into(),
+                                )),
+                            ))
+                        }
                         _ => None,
                     })
                     .collect::<Vec<_>>();
@@ -12615,9 +12620,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .surface_bindings
                 .iter()
                 .filter_map(|(name, binding)| match binding {
-                    SyntaxTerm::ProgramExpression(ProgramExpression::Value(
-                        ProgramValue::Int32(OldMachineTerm::Variable(variable)),
-                    )) => Some((*variable, name.clone())),
+                    value
+                        if let Some(variable) = value
+                            .machine_word(MachineIntegerType::Int32)
+                            .and_then(|word| word.variable()) =>
+                    {
+                        Some((*variable, name.clone()))
+                    }
                     _ => None,
                 })
                 .collect::<BTreeMap<_, _>>(),
@@ -12791,15 +12800,15 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 for value in candidate_values.iter() {
                     let argument = match value {
                         bits32_constant!(bits) => {
-                            Some(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                            Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                                 ProgramValue::Int32(OldMachineTerm::constant(constant_u32(*bits))),
                             )))
                         }
                         uint64_constant!(_) => Some(SyntaxTerm::ProgramExpression(
-                            ProgramExpression::Value(ProgramValue::UInt64(value.clone())),
+                            ProgramExpression::value(ProgramValue::UInt64(value.clone())),
                         )),
                         int64_constant!(_) => Some(SyntaxTerm::ProgramExpression(
-                            ProgramExpression::Value(ProgramValue::Int64(value.clone())),
+                            ProgramExpression::value(ProgramValue::Int64(value.clone())),
                         )),
                         OldMachineTerm::Variable(variable) => {
                             let Some(goal) = search_input.proposition_obligation() else {
@@ -12808,11 +12817,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             goal.surface_bindings.iter().find_map(|(name, binding)| {
                                 matches!(
                                     binding,
-                                    SyntaxTerm::ProgramExpression(ProgramExpression::Value(
-                                        ProgramValue::Int32(OldMachineTerm::Variable(bound))
-                                        | ProgramValue::UInt64(OldMachineTerm::Variable(bound))
-                                        | ProgramValue::Int64(OldMachineTerm::Variable(bound))
-                                    )) if bound == variable
+                                    SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) if matches!(value.value().written_machine(), Some((MachineIntegerType::Int32 | MachineIntegerType::UInt64 | MachineIntegerType::Int64, word)) if word.written_input_view().variable() == Some(variable))
                                 )
                                 .then(|| {
                                     SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -13801,8 +13806,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 };
                 let point = match contract_expression_as_program_expression(target_base) {
                     Some(ProgramExpression::AddressOf(element))
-                        if target_segment.start == ProgramExpression::Value(int32(0))
-                            && target_segment.end == ProgramExpression::Value(int32(1)) =>
+                        if target_segment.start == ProgramExpression::value(int32(0))
+                            && target_segment.end == ProgramExpression::value(int32(1)) =>
                     {
                         match *element {
                             ProgramExpression::Index(pointer, index) => Some((

@@ -40,11 +40,9 @@ impl SharedPureApplication {
 
 impl super::StoredConditionTerm {
     pub fn boolean_cell_read(point: super::ProgramPoint, address: super::Address) -> Self {
-        Self::nonzero_bool_word(&super::OldMachineTerm::read_named(
-            point,
-            address,
-            super::LoadKind::UInt8,
-        ))
+        Self::nonzero_bool_word(
+            &super::KernelMemoryRead::at(point, &address).written_scalar(super::LoadKind::UInt8),
+        )
     }
 
     pub(in crate::kernel) fn nonzero_bool_word(word: &super::OldMachineTerm) -> Self {
@@ -157,15 +155,8 @@ impl crate::kernel::OldMachineTerm {
     /// The truth a `Bool` constant carrier holds: the `uint8` constant 0 or
     /// 1 (rule C1). `None` for every other term. One match on the root.
     pub(crate) fn bool_constant_value(&self) -> Option<bool> {
-        match self {
-            Self::Constant {
-                format: crate::kernel::MachineIntegerType::UInt8,
-                bits,
-            } => match bits {
-                0 => Some(false),
-                1 => Some(true),
-                _ => None,
-            },
+        match self.written_literal_bits()? {
+            (crate::kernel::MachineIntegerType::UInt8, bits @ 0..=1) => Some(bits != 0),
             _ => None,
         }
     }

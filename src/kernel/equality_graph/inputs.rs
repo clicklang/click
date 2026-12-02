@@ -28,6 +28,8 @@ pub(super) enum Input {
 pub(super) struct MachineEquality {
     pub(super) format: MachineIntegerType,
     operands: [StoredMachineTerm; 2],
+    /// Exact compound producers whose generic child slots needed different graph coordinates.
+    cited: Option<Box<[Option<crate::kernel::KernelTerm>; 2]>>,
     pub(super) may_have_pointer: bool,
 }
 
@@ -39,30 +41,57 @@ impl MachineEquality {
         // Selecting a read may consult its graph. Do this before locking, and
         // replay the selected inputs directly in a derived checkpoint.
         let mut may_have_pointer = false;
-        let operands = with_graph_machine_operands(operands, |operands| {
-            operands.map(|view| match view {
-                MachineOperandView::Old(term) => StoredMachineTerm::new(
-                    format,
-                    prepare_machine_equality_input(term, &mut may_have_pointer),
-                ),
-                MachineOperandView::Shared(root) => {
-                    if is_scalar_read(view)
-                        && let Some(term) = view.read_source()
-                    {
-                        return StoredMachineTerm::new(
-                            format,
-                            prepare_machine_equality_input(&term, &mut may_have_pointer),
-                        );
+        let mut cited = [None, None];
+        let operands = std::array::from_fn(|i| {
+            let view = operands[i];
+            let input = match view {
+                MachineOperandView::Old(word) => Some(word),
+                MachineOperandView::Shared(root) if !root.is_shared_machine_operand() => {
+                    if let Some(word) = root.written_machine_input() {
+                        Some(word)
+                    } else {
+                        // Prepare a generic slot's selected reads now. A fork
+                        // reuses this coordinate and cites the original expression.
+                        may_have_pointer = true;
+                        let coordinate =
+                            super::machine_inputs::graph_root(root, |carrier, word| {
+                                let selected =
+                                    prepare_machine_equality_input(word, &mut may_have_pointer);
+                                crate::kernel::KernelTerm::retained_native_machine_operand(
+                                    carrier, &selected,
+                                )
+                            });
+                        cited[i] = Some(root.clone());
+                        return StoredMachineTerm::from_root(coordinate)
+                            .expect("prepared machine graph operand");
                     }
-                    may_have_pointer = true;
-                    StoredMachineTerm::from_value(root.clone().into())
-                        .expect("machine graph operand")
                 }
-            })
+                MachineOperandView::Shared(_) => None,
+            };
+            if let Some(word) = input {
+                return StoredMachineTerm::new(
+                    format,
+                    prepare_machine_equality_input(word, &mut may_have_pointer),
+                );
+            }
+            if is_scalar_read(view)
+                && let Some(word) = view.read_source()
+            {
+                return StoredMachineTerm::new(
+                    format,
+                    prepare_machine_equality_input(&word, &mut may_have_pointer),
+                );
+            }
+            let MachineOperandView::Shared(root) = view else {
+                unreachable!()
+            };
+            may_have_pointer = true;
+            StoredMachineTerm::from_root(root.clone()).expect("machine graph operand")
         });
         Self {
             format,
             operands,
+            cited: cited.iter().any(Option::is_some).then(|| Box::new(cited)),
             may_have_pointer,
         }
     }
@@ -78,6 +107,15 @@ impl MachineEquality {
         if !operands.into_iter().any(is_scalar_read) {
             return None;
         }
+        let operands = match &self.cited {
+            Some(cited) => std::array::from_fn(|i| {
+                cited[i]
+                    .as_ref()
+                    .map(MachineOperandView::Shared)
+                    .unwrap_or(operands[i])
+            }),
+            None => operands,
+        };
         Some(match operands {
             [
                 MachineOperandView::Old(left),
@@ -474,6 +512,38 @@ mod read_trace_tests {
     }
 
     #[test]
+    fn written_read_deltas_keep_the_state_kind_and_wide_equality_spelling() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+        let mut graph = EqualityGraph::default();
+        let checkpoint = graph.read_equality_checkpoint();
+        let point = ProgramPoint::at(&memory);
+        let cell = pointer(305_002);
+        let word = OldMachineTerm::Variable(Variable(305_003));
+        let narrow = OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::Int32);
+        let wide = OldMachineTerm::read_named(point, cell, LoadKind::Bits64);
+        assert!(graph.add_int32_equality(&narrow, &word));
+        assert!(graph.add_uint64_equality(&word, &wide));
+        let narrow = exact_read_comparison_input(&narrow);
+        let wide = exact_read_comparison_input(&wide);
+        let delta = graph.read_equalities_since(&checkpoint);
+        assert_eq!(delta.equalities.len(), 2);
+        for (fact, (format, expected)) in delta.equalities.iter().zip([
+            (MachineIntegerType::Int32, [&narrow, &word]),
+            (MachineIntegerType::Int64, [&word, &wide]),
+        ]) {
+            let Proposition::ConditionIs(field, true) = fact else {
+                panic!("read equality")
+            };
+            assert_eq!(
+                field.written_comparison_operands(),
+                Some((format, CompareRelation::Equal, expected))
+            );
+            assert!(field.root().unwrap().cached_condition_output().is_none());
+        }
+    }
+
+    #[test]
     fn retained_scalar_inputs_replay_and_keep_the_read_delta_without_exports() {
         use crate::kernel::{
             KernelTerm, KernelTermExport, MachineBinaryOp, MachineOperandView as V,
@@ -501,7 +571,7 @@ mod read_trace_tests {
         let checkpoint = graph.read_equality_checkpoint();
         let exports = KernelTermExport::machine_export_count();
         assert!(!replay.are_int32_equal(read.operand_view(), V::Shared(&sum)));
-        assert!(graph.add_int32_equality_views(read.operand_view(), V::Shared(&sum)));
+        assert!(graph.add_int32_equality(read.operand_view(), V::Shared(&sum)));
         assert_eq!(graph.read_equalities_since(&checkpoint).equalities.len(), 1);
         assert!(replay.append_inputs_from(&graph));
         assert!(replay.are_int32_equal(read.operand_view(), V::Shared(&sum)));
@@ -536,9 +606,9 @@ mod read_trace_tests {
                 let exports = KernelTermExport::machine_export_count();
                 let [a, b] = operands;
                 assert!(if wide {
-                    graph.add_uint64_equality_views(a, b)
+                    graph.add_uint64_equality(a, b)
                 } else {
-                    graph.add_int32_equality_views(a, b)
+                    graph.add_int32_equality(a, b)
                 });
                 assert!(replay.append_inputs_from(&graph));
                 for branch in [&graph, &graph.clone(), &replay] {
@@ -577,7 +647,7 @@ mod read_trace_tests {
             KernelTerm::machine_binary_shared(format, MachineBinaryOp::Subtract, [sum, z.clone()]);
         let mut graph = EqualityGraph::default();
         let mut sibling = graph.input_root();
-        assert!(graph.add_int32_equality_views(V::Shared(&y), V::Shared(&z)));
+        assert!(graph.add_int32_equality(V::Shared(&y), V::Shared(&z)));
         assert_eq!(graph.checking_word32_root(&difference, |_| None), x);
         assert!(graph.are_int32_equal(V::Shared(&difference), V::Shared(&x)));
         assert!(sibling.append_inputs_from(&graph));

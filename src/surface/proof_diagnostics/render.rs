@@ -8,7 +8,6 @@
 use crate::kernel::ResourceFact;
 #[cfg(test)]
 use crate::kernel::binary_node;
-use crate::kernel::binary_term;
 use crate::kernel::{
     Address, AddressOffset, AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, AlgebraicValueType,
     ExecutionState, ExpressionOutcome, IntegerRangeFoldIndex, IntegerTerm, OldConditionTerm,
@@ -19,7 +18,7 @@ use crate::kernel::{
     BitvectorComparisonOp, BooleanOperandView, MachineCastSpelling, MachineOperandView,
     StoredConditionTerm, WrittenMachineLeaf,
 };
-use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::{CompareRelation, KernelMemoryRead, LoadKind, MachineIntegerType};
 use crate::kernel::{OffsetTree as _, OffsetView};
 use crate::surface::ParameterBinding;
 use std::collections::{BTreeMap, HashMap};
@@ -28,6 +27,8 @@ use std::fmt::Write;
 mod legend;
 mod range_collisions;
 mod surface;
+pub(in crate::surface) use surface::source_application_count;
+pub(in crate::surface) use surface::source_stored_value;
 mod trace_facts;
 
 const MAX_BYTES: usize = 32 * 1024;
@@ -71,7 +72,7 @@ pub(crate) struct MemoryStateLabels {
     recorded_states: Option<crate::surface::RecordedStates>,
     source_names: HashMap<Variable, String>,
     /// Exact structural reads held by source locals or recorded states.
-    source_read_names: HashMap<OldMachineTerm, String>,
+    source_read_names: HashMap<(KernelMemoryRead, LoadKind), String>,
     source_types: HashMap<Variable, crate::kernel::ProgramType>,
     anonymous_names: HashMap<Variable, String>,
     /// How many placeholders (`<unnamed A>`, `<pointer A>`, `<state A>`)
@@ -94,7 +95,7 @@ pub(crate) struct MemoryStateLabels {
     /// Each holds the recorded point, when there is one, apart from the
     /// name, so the count is spelled at that point, `at(p, view.len())`.
     /// The flag is whether the slice is a string slice.
-    recorded_slices: Vec<(OldMachineTerm, Option<String>, String, bool)>,
+    recorded_slices: Vec<(Variable, Option<String>, String, bool)>,
     /// Typed values a recorded state names that the current state no
     /// longer holds: a call's result, `<region>.result`. A range over one is
     /// spelled from that name.
@@ -232,13 +233,16 @@ impl MemoryStateLabels {
             let crate::kernel::ProgramExpression::Value(value) = argument else {
                 continue;
             };
-            if let crate::kernel::ProgramValue::Pointer(pointer) = value {
+            if let Some(pointer) = value.value().pointer() {
                 let name =
                     crate::surface::surface_parameter_binding(parameter.binding_name()).to_string();
                 // A Rust slice parameter is one slice: its data pointer is
                 // `bytes.as_ptr()`, and the variable naming its count names
                 // the slice (`design/rust-slice-values.md`, step 3b).
-                if let Some(OldMachineTerm::Variable(counted)) = pointer.len()
+                if let Some(counted) = pointer
+                    .shared()
+                    .element_count_operand()
+                    .and_then(|count| count.written_input_view().variable())
                     && let Some(slice) = counted.counted_slice()
                 {
                     labels.immutable_pointer_name(pointer.address(), &format!("{name}.as_ptr()"));
@@ -247,37 +251,30 @@ impl MemoryStateLabels {
                     labels.immutable_pointer_name(pointer.address(), &name);
                 }
             }
-            let term = match value.numeric_value() {
-                crate::kernel::ProgramValue::Bool(term)
-                | crate::kernel::ProgramValue::Int8(term)
-                | crate::kernel::ProgramValue::Int16(term)
-                | crate::kernel::ProgramValue::Int32(term)
-                | crate::kernel::ProgramValue::UInt8(term)
-                | crate::kernel::ProgramValue::UInt16(term)
-                | crate::kernel::ProgramValue::UInt32(term)
-                | crate::kernel::ProgramValue::Int64(term)
-                | crate::kernel::ProgramValue::UInt64(term)
-                | crate::kernel::ProgramValue::Float32(term)
-                | crate::kernel::ProgramValue::Float64(term) => term,
-                _ => continue,
+            let numeric = value.retained().numeric_value();
+            let word = match numeric.value().written_machine() {
+                Some((format, word)) if format.format().bits() <= 64 => word.written_input_view(),
+                Some(_) => continue,
+                None => match numeric.old_form() {
+                    crate::kernel::ProgramValue::Bool(term)
+                    | crate::kernel::ProgramValue::Float32(term)
+                    | crate::kernel::ProgramValue::Float64(term) => MachineOperandView::Old(term),
+                    _ => continue,
+                },
             };
-            if matches!(widened_word(term), OldMachineTerm::MemoryLoad(..)) {
-                labels
-                    .source_read_names
-                    .entry(widened_word(term).clone())
-                    .or_insert_with(|| {
-                        crate::surface::diagnostics::rust_variable_spelling(parameter.name())
-                            .unwrap_or_else(|| parameter.name().to_string())
-                    });
+            let word = word
+                .narrow_widening32_operand()
+                .map_or(word, |(_, child)| child);
+            let name = || {
+                crate::surface::diagnostics::rust_variable_spelling(parameter.name())
+                    .unwrap_or_else(|| parameter.name().to_string())
+            };
+            if let Some(cell) = word.written_cell() {
+                labels.source_read_names.entry(cell).or_insert_with(name);
             }
-            if let Some(variable) = diagnostic_machine_binder(widened_word(term).into()) {
-                let variable = &variable;
-                labels.source_name(
-                    *variable,
-                    crate::surface::diagnostics::rust_variable_spelling(parameter.name())
-                        .unwrap_or_else(|| parameter.name().to_string()),
-                );
-                labels.source_types.insert(*variable, value.program_type());
+            if let Some(variable) = diagnostic_machine_binder(word) {
+                labels.source_name(variable, name());
+                labels.source_types.insert(variable, value.program_type());
             }
         }
         labels.naming = Some(std::sync::Arc::new((
@@ -512,7 +509,8 @@ impl MemoryStateLabels {
             let tables = std::sync::Arc::new(tables);
             if let Some(id) = state.observation_point_id() {
                 self.source_points
-                    .insert(id, (point.clone(), tables.clone()));
+                    .entry(id)
+                    .or_insert_with(|| (point.clone(), tables.clone()));
             }
             self.source_memories
                 .push((state.memory().clone(), point, tables));
@@ -738,7 +736,11 @@ impl MemoryStateLabels {
         point: Option<String>,
         name: String,
     ) {
-        let Some(count) = slice.len() else {
+        let Some(count) = slice
+            .shared()
+            .element_count_operand()
+            .and_then(|count| count.written_input_view().variable())
+        else {
             return;
         };
         let string = slice.program_type()
@@ -749,17 +751,13 @@ impl MemoryStateLabels {
                 .iter()
                 .any(|(known, _, _, _)| known == count)
         {
-            self.recorded_slices
-                .push((count.clone(), point, name, string));
+            self.recorded_slices.push((*count, point, name, string));
         }
     }
 
     /// The recorded point and name [`Self::fallback_slice_name`] gave the
     /// slice counted by `count`, and whether that slice is a string slice.
-    pub(crate) fn recorded_slice(
-        &self,
-        count: &OldMachineTerm,
-    ) -> Option<(Option<&str>, &str, bool)> {
+    pub(crate) fn recorded_slice(&self, count: &Variable) -> Option<(Option<&str>, &str, bool)> {
         self.recorded_slices
             .iter()
             .find(|(known, _, _, _)| known == count)
@@ -769,7 +767,7 @@ impl MemoryStateLabels {
     /// The spelling [`Self::fallback_slice_name`] gave the slice counted by
     /// `count`, `at(point, name)` or `name`, and whether that slice is a
     /// string slice.
-    pub(crate) fn recorded_slice_name(&self, count: &OldMachineTerm) -> Option<(String, bool)> {
+    pub(crate) fn recorded_slice_name(&self, count: &Variable) -> Option<(String, bool)> {
         self.recorded_slice(count).map(|(point, name, string)| {
             (
                 match point {
@@ -830,13 +828,13 @@ impl MemoryStateLabels {
         }
     }
 
-    pub(crate) fn fallback_read_name(&mut self, read: &OldMachineTerm, name: String) {
-        self.source_read_names.entry(read.clone()).or_insert(name);
+    pub(crate) fn fallback_read_name(&mut self, read: (KernelMemoryRead, LoadKind), name: String) {
+        self.source_read_names.entry(read).or_insert(name);
     }
 
-    fn source_read_name_for(&self, read: &OldMachineTerm) -> Option<&str> {
+    fn source_read_name_for(&self, cell: (KernelMemoryRead, LoadKind)) -> Option<&str> {
         self.source_read_names
-            .get(read)
+            .get(&cell)
             .map(String::as_str)
             .filter(|name| name.len() <= 256)
     }
@@ -1066,6 +1064,17 @@ pub(crate) fn renders_exactly(proposition: &Proposition, labels: &MemoryStateLab
 }
 
 impl MemoryStateLabels {
+    /// Whether source rendering can start from this site's original names.
+    /// These are the report-local namespaces the source printer can extend.
+    pub(in crate::surface) fn has_fresh_source_labels(&self) -> bool {
+        !typed_notation()
+            && self.placeholders == 0
+            && self.anonymous_names.is_empty()
+            && self.unnamed_points.is_empty()
+            && self.unknown_states.is_empty()
+            && self.unnamed_pointers.is_empty()
+    }
+
     pub(super) fn count_placeholder(&mut self) {
         self.placeholders += 1;
     }
@@ -1675,6 +1684,15 @@ pub(crate) fn render_integer_term_labeled(
     surface::integer(term, labels)
 }
 
+/// Describe a captured compound word with the Surface printer's binder and point scopes.
+pub(in crate::surface) fn render_machine_word(
+    word: MachineOperandView<'_>,
+    format: MachineIntegerType,
+    binding: ParameterBinding<'_>,
+) -> String {
+    surface::source_machine_word(word, format, &mut MemoryStateLabels::naming(binding))
+}
+
 /// One C value in source syntax, under the report's labels.
 pub(crate) fn render_program_value_labeled(
     value: &crate::kernel::ProgramValue,
@@ -1799,12 +1817,12 @@ impl Renderer<'_> {
                 self.fmt(format_args!("volatile-{operation}-event#{}(", event.id.0));
                 self.pointer(&event.pointer);
                 self.push(", ");
-                self.cvalue(event.value.old_form());
+                self.stored_cvalue(&event.value);
                 self.push(")");
             }
             Proposition::Equal(left, right) => self.binary_term(left, " = ", right),
             Proposition::SequenceMembership { element, .. } => {
-                self.cvalue(element.old_form());
+                self.stored_cvalue(element);
                 self.push(" in sequence(<bounded opaque value>)");
             }
             Proposition::ConditionIs(condition, value) => {
@@ -1906,7 +1924,7 @@ impl Renderer<'_> {
                 } else {
                     ", bytes:uint32="
                 });
-                self.bitvector(bytes.old_form());
+                self.bitvector_operand(bytes.operand_view());
                 self.push(")");
             }
             Proposition::MemoryCanStore {
@@ -2114,7 +2132,7 @@ impl Renderer<'_> {
             Term::Bitvector32(v) => self.bitvector_operand(v.operand_view()),
             Term::Integer(i) => self.integer(i.old_form()),
             Term::PointerOffset(o) => self.offset(o.old_form(), 0),
-            Term::ProgramValue(v) => self.cvalue(v.old_form()),
+            Term::ProgramValue(v) => self.stored_cvalue(v),
             Term::ArrayReadPoint(point) => self.memory(point.memory()),
             Term::ExecutionState(s) => self.state(s),
             Term::Sequence(_) => self.push("sequence(<bounded opaque value>)"),
@@ -2481,7 +2499,11 @@ impl Renderer<'_> {
             IntegerTerm::Machine(value) => {
                 self.fmt(format_args!("machine-integer<{:?}>(", value.ty()));
                 if let Some(root) = value.shared_operand()
-                    && matches!(root.node(), crate::kernel::KernelTermNode::Fold(_))
+                    && matches!(
+                        root.node(),
+                        crate::kernel::KernelTermNode::Fold(_)
+                            | crate::kernel::KernelTermNode::ApplicationCount(_)
+                    )
                 {
                     self.bitvector_operand(MachineOperandView::Shared(root));
                 } else {
@@ -2601,12 +2623,12 @@ impl Renderer<'_> {
     /// A pointer value: its address, or for a wide pointer
     /// `slice::from_raw_parts(address, count)`.
     fn pointer_value(&mut self, value: &crate::kernel::Pointer) {
-        match value.len() {
+        match value.shared().element_count_operand() {
             Some(count) => {
                 self.push("slice::from_raw_parts(");
                 self.pointer(value.address());
                 self.push(", ");
-                self.bitvector(count);
+                self.bitvector_operand(count);
                 self.push(")");
             }
             None => self.pointer(value.address()),
@@ -2632,6 +2654,14 @@ impl Renderer<'_> {
         }
         self.depth += 1;
         let operand = Self::written_machine_view(operand);
+        if let Some(application) = operand.counted_application() {
+            self.push(application.name());
+            self.push("(");
+            self.pure_arguments(application.arguments());
+            self.push(").len()");
+            self.depth -= 1;
+            return;
+        }
         if let Some(leaf) = operand.written_leaf() {
             self.machine_leaf(leaf);
             self.depth -= 1;
@@ -2694,70 +2724,81 @@ impl Renderer<'_> {
             self.depth -= 1;
             return;
         }
-        let written = operand.written_predicate_operand();
-        let v = written.as_ref();
-        if let OldMachineTerm::MemoryLoad(retained_state, pointer, kind) = v {
+        if self.machine_operation(operand) {
+            self.depth -= 1;
+            return;
+        }
+        if let Some((retained_state, pointer, kind)) = operand.written_read_point() {
             // `memory` prints its own memory label.
             if self.trace_facts {
-                self.fmt(format_args!("read<{}>(", trace_load_kind(*kind)));
+                self.fmt(format_args!("read<{}>(", trace_load_kind(kind)));
             } else {
                 self.push("load(");
             }
             self.read_memory(retained_state);
             self.push(", pointer=");
-            self.pointer(pointer);
+            self.pointer(&pointer);
             self.push(")");
             self.depth -= 1;
             return;
         }
-        match v {
-            binary_term!(Int32, Add, a, b) => self.binary_bv("+", a, b),
-            binary_term!(Int32, Subtract, a, b) => self.binary_bv("-", a, b),
-            binary_term!(Int32, Multiply, a, b) => self.binary_bv("*", a, b),
-            _ if self.machine_operation(v) => {}
-            OldMachineTerm::RangeFold { .. } => self.bitvector_operand(MachineOperandView::Old(v)),
-            OldMachineTerm::PureFunctionApplication { name, arguments }
-                if let Some(spelled) =
-                    crate::kernel::layout_term_spelling(name, arguments.len()) =>
-            {
-                self.push(&crate::languages::display_source_names(&spelled));
+        if let Some(matched) = operand.matched() {
+            self.push("match ");
+            self.algebraic(&matched.scrutinee);
+            self.push(" { ");
+            for (index, arm) in matched.arms.iter().enumerate() {
+                if self.truncated {
+                    break;
+                }
+                if index > 0 {
+                    self.push(", ");
+                }
+                self.push(&arm.variant);
+                self.push(" => ");
+                self.bitvector_operand(arm.body);
             }
-            OldMachineTerm::PureFunctionApplication { name, arguments } => {
+            self.push(" }");
+            self.depth -= 1;
+            return;
+        }
+        if let Some((name, words)) = operand.word_call() {
+            if let Some(layout) = crate::kernel::layout_term_spelling(name, words.len()) {
+                self.push(&crate::languages::display_source_names(&layout));
+            } else {
                 self.push(name);
                 self.push("(");
-                for (index, argument) in arguments.iter().enumerate() {
+                for (index, child) in words.iter().enumerate() {
                     if self.truncated {
                         break;
                     }
                     if index > 0 {
                         self.push(", ");
                     }
-                    self.bitvector(argument);
+                    self.bitvector_operand(child);
                 }
                 self.push(")");
             }
+            self.depth -= 1;
+            return;
+        }
+        if let Some(address) = operand.integer_address()
+            && let Ok(pointer) = address.export()
+        {
+            self.push("address(");
+            self.pointer(&pointer);
+            self.push(")");
+            self.depth -= 1;
+            return;
+        }
+        let written = operand.written_predicate_operand();
+        let v = written.as_ref();
+        match v {
+            OldMachineTerm::RangeFold { .. } => self.bitvector_operand(MachineOperandView::Old(v)),
             OldMachineTerm::ClickFunctionApplication { name, arguments } => {
                 self.push(name);
                 self.push("(");
                 self.pure_arguments(arguments);
                 self.push(")");
-            }
-            OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
-                self.push("match ");
-                self.algebraic(scrutinee);
-                self.push(" { ");
-                for (index, arm) in arms.iter().enumerate() {
-                    if self.truncated {
-                        break;
-                    }
-                    if index > 0 {
-                        self.push(", ");
-                    }
-                    self.push(&arm.variant);
-                    self.push(" => ");
-                    self.bitvector(&arm.body);
-                }
-                self.push(" }");
             }
             OldMachineTerm::IntegerAddress(pointer, _) => {
                 self.push("address(");
@@ -2824,11 +2865,11 @@ impl Renderer<'_> {
         }
     }
 
-    fn binary_bv(&mut self, op: &str, left: &OldMachineTerm, right: &OldMachineTerm) {
+    fn binary_bv(&mut self, op: &str, left: MachineOperandView<'_>, right: MachineOperandView<'_>) {
         self.push("(");
-        self.bitvector(left);
+        self.bitvector_operand(left);
         self.push(op);
-        self.bitvector(right);
+        self.bitvector_operand(right);
         self.push(")");
     }
     fn offset(&mut self, o: &AddressOffset, _depth: usize) {
@@ -3104,7 +3145,7 @@ impl Renderer<'_> {
                     if index > 0 {
                         self.push(", ");
                     }
-                    self.bitvector(hole.old_form());
+                    self.bitvector_operand(hole.operand_view());
                 }
                 self.push("])");
             }
@@ -3128,6 +3169,16 @@ impl Renderer<'_> {
         self.push("state(");
         self.memory(state.memory());
         self.push(")");
+    }
+    fn stored_cvalue(&mut self, value: &crate::kernel::StoredProgramValue) {
+        if let Some((format, word)) = value.value().written_machine() {
+            self.push(format.name());
+            self.push("(");
+            self.bitvector_operand(word);
+            self.push(")");
+        } else {
+            self.cvalue(value.old_form());
+        }
     }
     fn cvalue(&mut self, value: &crate::kernel::ProgramValue) {
         match value.numeric_value() {
@@ -3215,7 +3266,7 @@ impl Renderer<'_> {
     }
     fn outcome(&mut self, outcome: &ExpressionOutcome<crate::kernel::StoredProgramValue>) {
         match outcome {
-            ExpressionOutcome::Value(value) => self.cvalue(value.old_form()),
+            ExpressionOutcome::Value(value) => self.stored_cvalue(value),
             ExpressionOutcome::UndefinedBehavior(_) => self.push("undefined-behavior"),
             ExpressionOutcome::RuntimeError(_) => self.push("runtime-error"),
         }
@@ -3272,6 +3323,61 @@ mod tests {
     use super::render_internal_proposition_labeled as render_proposition_labeled;
     use super::*;
     use crate::kernel::SharedIntegerTerm;
+
+    #[test]
+    fn diagnostic_read_names_follow_each_written_declaration() {
+        use crate::kernel::{
+            AddressBase, LocalBindingId, LocalFunctionId, LocalStorageInstance, ProgramPoint,
+            ProgramType, VerificationSession,
+        };
+        for order in [[0, 1], [1, 0]] {
+            let _session = VerificationSession::enter();
+            let names = ["first", "second"];
+            let addresses = [
+                (names[0], ProgramType::Int32),
+                (names[1], ProgramType::Int64),
+            ]
+            .map(|(name, ty)| {
+                let binding = LocalBindingId::new(
+                    LocalFunctionId::new(None, "labels".into()),
+                    false,
+                    0,
+                    Some(name.into()),
+                );
+                binding.initialize_program_type(ty);
+                Address::new(
+                    AddressBase::AutomaticLocal {
+                        binding,
+                        instance: LocalStorageInstance::Implicit,
+                    },
+                    AddressOffset::constant(0),
+                )
+            });
+            assert_eq!(addresses[0], addresses[1]);
+            let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+            let mut labels = MemoryStateLabels::default();
+            for i in order {
+                labels.fallback_read_name(
+                    (
+                        KernelMemoryRead::at(point.clone(), &addresses[i]),
+                        LoadKind::Int32,
+                    ),
+                    names[i].into(),
+                );
+            }
+            for i in [0, 1] {
+                let cell = KernelMemoryRead::at(point.clone(), &addresses[i]);
+                assert_eq!(
+                    labels.source_read_name_for((cell.clone(), LoadKind::Int32)),
+                    Some(names[i])
+                );
+                assert_eq!(
+                    labels.source_read_name_for((cell.clone(), LoadKind::Bits64)),
+                    None
+                );
+            }
+        }
+    }
 
     #[test]
     fn old_projected_reads_keep_the_recorded_point_without_out_of_scope_values() {
@@ -3811,6 +3917,49 @@ mod tests {
         assert!(rendered.contains("fold("));
         assert!(rendered.contains("acc=acc, item=item"), "{rendered}");
         assert!(rendered.contains("body=value A"), "{rendered}");
+    }
+
+    #[test]
+    fn a_machine_count_observation_prints_the_written_call_arguments_without_boxing() {
+        use crate::kernel::{
+            KernelTerm, KernelTermExport, PureFunctionArgument, SharedMachineIntegerTerm,
+            SharedPureApplication, VerificationSession,
+        };
+        let _session = VerificationSession::enter();
+        let call = SharedPureApplication::intern(
+            "bytes_of".into(),
+            vec![
+                PureFunctionArgument::Value(crate::kernel::ProgramValue::Int32(
+                    OldMachineTerm::constant(3),
+                )),
+                PureFunctionArgument::Value(crate::kernel::ProgramValue::Int32(
+                    OldMachineTerm::constant(7),
+                )),
+            ],
+        );
+        let root = KernelTerm::application_count(&call);
+        let word = SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt64, root.clone())
+            .unwrap();
+        let integer = IntegerTerm::Machine(word.clone());
+        let before = KernelTermExport::machine_export_count();
+        let source = render_integer_term(&integer);
+        let raw = render_proposition(&Proposition::Equal(
+            Term::Integer(integer.into()),
+            Term::Integer(IntegerTerm::from(0).into()),
+        ));
+        let described = crate::surface::diagnostics::describe_bitvector(
+            &OldMachineTerm::PureApplicationCount(call),
+        );
+        for text in [source, described] {
+            assert!(
+                text.contains("bytes_of(3, 7)") && text.contains("len"),
+                "{text}"
+            );
+        }
+        assert!(raw.contains("bytes_of(int32(3), int32(7)).len()"), "{raw}");
+        assert!(!word.has_boxed_operand());
+        assert!(!root.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 
     #[test]

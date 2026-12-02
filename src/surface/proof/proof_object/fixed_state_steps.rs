@@ -1139,7 +1139,7 @@ impl<'a> Proof<'a> {
         let mut locals = self.state().locals().clone();
         locals.set_values(locals.values.with_inserted(
             choice.name.clone(),
-            SyntaxTerm::ProgramExpression(ProgramExpression::Value(chosen.clone())),
+            SyntaxTerm::ProgramExpression(ProgramExpression::value(chosen.clone())),
         ));
         locals.next_choice_variable = chosen_variable.0.saturating_add(1);
         let added_facts = if self.facts().contains_top_level(&chosen_fact) {
@@ -1235,7 +1235,7 @@ impl<'a> Proof<'a> {
                     locals.set_values(
                         locals.values.with_inserted(
                             name.clone(),
-                            SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                            SyntaxTerm::ProgramExpression(ProgramExpression::value(
                                 sort.machine_integer_type()
                                     .unwrap()
                                     .symbolic_value(variable),
@@ -1247,7 +1247,7 @@ impl<'a> Proof<'a> {
                     locals.set_values(
                         locals.values.with_inserted(
                             name.clone(),
-                            SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                            SyntaxTerm::ProgramExpression(ProgramExpression::value(
                                 sort.symbolic_pointer_value(variable)
                                     .expect("pointer choice sort"),
                             )),
@@ -1442,7 +1442,7 @@ impl<'a> Proof<'a> {
                         &surface,
                         &BTreeMap::from([(
                             name.clone(),
-                            SyntaxTerm::ProgramExpression(ProgramExpression::Value(chosen.clone())),
+                            SyntaxTerm::ProgramExpression(ProgramExpression::value(chosen.clone())),
                         )]),
                     )
                     .map_err(|message| self.step_error(message))?;
@@ -1927,7 +1927,7 @@ impl<'a> Proof<'a> {
             })
             .collect();
         let state = ExecutionState::at_point(&context.theorem_context.point);
-        let value = evaluate_fixed_state_expression_through_kernel_with_algebraic_values(
+        let value = evaluate_fixed_state_program_value(
             checked_witness.value(),
             self.facts().assumptions(),
             ContractEnvironment::new(&values, &arrays),
@@ -2218,35 +2218,38 @@ impl<'a> Proof<'a> {
                 .capture_instantiate_integer_argument(argument)
                 .map(InstanceArgument::Integer);
         }
-        let value = self.capture_native_argument(argument)?;
-        let uint64 = Sort::ProgramInteger(crate::kernel::MachineIntegerType::UInt64);
-        match (binder, value) {
-            (Sort::ProgramInt32, ProgramValue::Int32(argument)) => {
-                Ok(InstanceArgument::Machine(argument))
-            }
-            (binder, ProgramValue::UInt64(argument)) if *binder == uint64 => {
-                Ok(InstanceArgument::Machine(argument))
-            }
-            (
-                Sort::ProgramPointer(_) | Sort::ProgramObjectPointer(_, _),
-                ProgramValue::Pointer(pointer),
-            ) => Ok(InstanceArgument::Pointer(pointer)),
-            (binder, _) if *binder == uint64 => {
-                Err(self.step_error("`instantiate` argument did not evaluate to uint64"))
-            }
-            (Sort::ProgramPointer(_) | Sort::ProgramObjectPointer(_, _), _) => {
-                Err(self.step_error("`instantiate` argument did not evaluate to a pointer"))
-            }
+        let value = self.capture_program_argument(argument)?;
+        match binder {
+            Sort::ProgramInteger(crate::kernel::MachineIntegerType::UInt64) => value
+                .machine_word(crate::kernel::MachineIntegerType::UInt64)
+                .map(|word| {
+                    InstanceArgument::Machine(word.written_predicate_operand().into_owned())
+                })
+                .ok_or_else(|| {
+                    self.step_error("`instantiate` argument did not evaluate to uint64")
+                }),
+            Sort::ProgramPointer(_) | Sort::ProgramObjectPointer(_, _) => value
+                .pointer()
+                .cloned()
+                .map(InstanceArgument::Pointer)
+                .ok_or_else(|| {
+                    self.step_error("`instantiate` argument did not evaluate to a pointer")
+                }),
+            Sort::ProgramInt32 => value
+                .int32_word()
+                .map(|word| {
+                    InstanceArgument::Machine(word.written_predicate_operand().into_owned())
+                })
+                .ok_or_else(|| self.step_error("`instantiate` argument did not evaluate to int32")),
             _ => Err(self.step_error("`instantiate` argument did not evaluate to int32")),
         }
     }
 
-    /// Capture a native theorem operand with its original scalar or pointer
-    /// type, in exactly the environment used by explicit instantiation.
-    pub(in crate::surface::proof) fn capture_native_argument(
+    /// Capture the selected scalar or pointer at the point used by explicit instantiation.
+    pub(in crate::surface::proof) fn capture_program_argument(
         &self,
         written_argument: &SyntaxTerm,
-    ) -> Result<ProgramValue, ClickError> {
+    ) -> Result<StoredProgramValue, ClickError> {
         let argument = self.substitute_fixed_state_locals_in_expression(written_argument)?;
         let value = if let ProofContext::Pure(context) = self.context.as_ref() {
             let mut binders = BinderSet::new();
@@ -2274,7 +2277,7 @@ impl<'a> Proof<'a> {
                     context
                         .theorem_context
                         .values
-                        .get(name)
+                        .get_retained(name)
                         .map(|value| (name.clone(), value.clone()))
                 })
                 .collect();
@@ -2303,7 +2306,7 @@ impl<'a> Proof<'a> {
                 })
                 .collect();
             let state = ExecutionState::at_point(&context.theorem_context.point);
-            evaluate_fixed_state_expression_through_kernel_with_algebraic_values(
+            evaluate_fixed_state_program_value(
                 &argument,
                 self.facts().assumptions(),
                 ContractEnvironment::new(&values, &arrays),
@@ -2357,7 +2360,7 @@ impl<'a> Proof<'a> {
                         .map(|value| (name, value))
                 })
                 .collect();
-            evaluate_fixed_state_expression_through_kernel_with_algebraic_values(
+            evaluate_fixed_state_program_value(
                 &argument,
                 self.facts().assumptions(),
                 ContractEnvironment::new(&values, &array_refs),
@@ -2372,7 +2375,7 @@ impl<'a> Proof<'a> {
                 "could not evaluate `instantiate` argument: {message}"
             ))
         })?;
-        Ok(value)
+        Ok(value.into())
     }
 
     /// An `Integer` binder's argument, captured as a mathematical value in
@@ -2480,7 +2483,7 @@ impl<'a> Proof<'a> {
         // lowering below is optional, and only C values have a fragment form.
         let surface_argument = match &argument {
             InstanceArgument::Machine(value) => {
-                Some(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                     if binder == Sort::ProgramInteger(crate::kernel::MachineIntegerType::UInt64) {
                         ProgramValue::UInt64(value.clone())
                     } else {
@@ -2489,7 +2492,7 @@ impl<'a> Proof<'a> {
                 )))
             }
             InstanceArgument::Pointer(pointer) => Some(SyntaxTerm::ProgramExpression(
-                ProgramExpression::Value(ProgramValue::Pointer(pointer.clone())),
+                ProgramExpression::value(ProgramValue::Pointer(pointer.clone())),
             )),
             InstanceArgument::Integer(_) => None,
         };

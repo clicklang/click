@@ -1137,14 +1137,13 @@ fn cast_program_value_to_type_with_integer_origin(
                 "function addresses do not convert to integers".to_string(),
             ));
         }
-        let address = OldMachineTerm::object_pointer_address(
-            pointer.address().clone(),
-            pointer.object_class(),
-        );
-        let numeric = match target_type {
-            ProgramType::UInt64 => ProgramValue::UInt64(address),
-            _ => ProgramValue::Int64(address),
-        };
+        let format = MachineIntegerType::from_program_type(target_type).expect("LP64 pointer cast");
+        let numeric =
+            format.value_from_term(crate::kernel::KernelTerm::written_object_pointer_word(
+                format,
+                pointer.address(),
+                pointer.object_class(),
+            ));
         return Ok(ProgramValue::PointerInteger(PointerIntegerValue {
             numeric: Box::new(numeric),
             pointer: Box::new(pointer.clone()),
@@ -1291,18 +1290,24 @@ pub(super) fn evaluate_native_expression_paths(
 ) -> ExecutionResult<Vec<ExpressionPath>> {
     budget.consume_expression_step()?;
     let mut paths = match expression {
-        ProgramExpression::Value(ProgramValue::Void) => vec![ExpressionPath {
-            outcome: ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
-            facts: Vec::new().into(),
-            obligations: Vec::new(),
-        }],
+        ProgramExpression::Value(value) if value.program_type() == ProgramType::Void => {
+            vec![ExpressionPath {
+                outcome: ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
+                facts: Vec::new().into(),
+                obligations: Vec::new(),
+            }]
+        }
         ProgramExpression::Value(value) => {
             // A value the kernel substituted into an expression is introduced
             // to it here, as a read introduces a stored one.
             let mut facts = ExecutionFacts::new();
-            add_narrow_integer_range_execution_pure_facts(&mut facts, assumptions, value);
+            super::expression::add_retained_local_range_facts(
+                &mut facts,
+                assumptions,
+                value.value(),
+            );
             vec![ExpressionPath {
-                outcome: ExpressionOutcome::Value(value.clone()),
+                outcome: ExpressionOutcome::Value(value.old_form().clone()),
                 facts,
                 obligations: Vec::new(),
             }]
@@ -3436,31 +3441,13 @@ pub(in crate::kernel) fn read_retained_lvalue_paths(
     Ok(paths)
 }
 
-fn add_retained_local_range_facts(
+pub(super) fn add_retained_local_range_facts(
     facts: &mut ExecutionFacts,
     assumptions: &PureFactContext,
     value: &ExecutionValue,
 ) {
     add_bool_cast_range_facts(facts, assumptions, || {
-        if let Some(root) = value.shared()
-            && root.requires_stored_boolean()
-        {
-            if root.cached_condition_output().is_some() {
-                return crate::kernel::program_bool_cast_range_facts(&root.boolean_value()?);
-            }
-            return crate::kernel::bool_cast_range_facts(&KernelTerm::boolean_cast(
-                MachineIntegerType::Int32,
-                root.clone(),
-            ));
-        }
-        if let Some(native) = value.native_payload() {
-            return crate::kernel::program_bool_cast_range_facts(native);
-        }
-        let format = MachineIntegerType::from_program_type(value.program_type())?;
-        if format.format().bits() > 64 {
-            return None;
-        }
-        crate::kernel::bool_cast_range_facts(value.shared()?)
+        crate::kernel::retained_bool_cast_range_facts(value)
     });
 }
 
@@ -3921,17 +3908,14 @@ fn read_retained_lvalue_paths_without_ranges(
                     Some((entry, point))
                 });
                 let mut paths = if let Some((entry, point)) = entry_read {
-                    vec![
-                        super::memory_loads::evaluate_indexed_read(
-                            entry,
-                            point,
-                            pointer.clone(),
-                            lvalue.value_type,
-                            facts,
-                            obligations,
-                        )
-                        .map_value(Into::into),
-                    ]
+                    vec![super::memory_loads::evaluate_retained_indexed_read(
+                        entry,
+                        point,
+                        pointer.clone(),
+                        lvalue.value_type,
+                        facts,
+                        obligations,
+                    )]
                 } else {
                     evaluate_retained_memory_load_paths(
                         &point,

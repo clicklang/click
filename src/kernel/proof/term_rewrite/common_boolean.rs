@@ -234,7 +234,7 @@ impl TermRewrite<'_> {
 pub(in crate::kernel) fn substitute_application_address_bits(
     source: &crate::kernel::SharedAddress,
     from: Variable,
-    to: &OldMachineTerm,
+    to: MachineOperandView<'_>,
 ) -> Option<crate::kernel::SharedAddress> {
     let from = OldMachineTerm::Variable(from);
     let mut rewrite = TermRewrite::for_bits(&from, to);
@@ -385,8 +385,7 @@ pub(super) fn folded_shared_machine_condition(guard: KernelTerm) -> KernelTerm {
         relation,
         arguments,
     } = guard.node()
-        && (*format == MachineIntegerType::Int32
-            || (*format == MachineIntegerType::UInt32 && *relation == CompareRelation::Equal))
+        && super::folds_rewritten_comparison(*format, *relation)
     {
         guard = KernelTerm::boolean_comparison(*format, *relation, arguments.clone());
     } else if let Some(native) = B::Shared(&guard).native_leaf() {

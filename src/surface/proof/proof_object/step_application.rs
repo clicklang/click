@@ -1064,7 +1064,7 @@ impl<'a> Proof<'a> {
                     let previous = current.surface_bindings.get(&name).cloned().or_else(|| {
                         let value = match self.context.as_ref() {
                             ProofContext::Pure(context) => {
-                                name.written().and_then(|name|context.theorem_context.values.get(name)).cloned().map(ProgramExpression::Value)
+                                name.written().and_then(|name|context.theorem_context.values.get(name)).cloned().map(ProgramExpression::value)
                             }
                             ProofContext::FixedState(context) => context
                                 .parameter_binding.parameters
@@ -1185,7 +1185,7 @@ impl<'a> Proof<'a> {
                         } else if !*integer {
                             surface_bindings = surface_bindings.with_inserted(
                                 name.clone(),
-                                SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)),
+                                SyntaxTerm::ProgramExpression(ProgramExpression::value(value)),
                             );
                         }
                         surface.and_then(written_universal_body).map(Arc::new)
@@ -1224,7 +1224,7 @@ impl<'a> Proof<'a> {
                         } else {
                             surface_bindings = surface_bindings.with_inserted(
                                 name.clone(),
-                                SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                                SyntaxTerm::ProgramExpression(ProgramExpression::value(
                                     match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
                                         Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
                                         _ => ProgramValue::Int32(OldMachineTerm::Variable(variable)),
@@ -1257,7 +1257,7 @@ impl<'a> Proof<'a> {
                     ) => {
                         surface_bindings = surface_bindings.with_inserted(
                             item.clone(),
-                            SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                            SyntaxTerm::ProgramExpression(ProgramExpression::value(
                                 match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
                                     Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
                                     _ => ProgramValue::Int32(OldMachineTerm::Variable(variable)),
@@ -1541,9 +1541,14 @@ impl<'a> Proof<'a> {
         .map_err(|message| {
             self.step_error(format!("could not evaluate induction argument: {message}"))
         })?;
-        let argument = match (context.theorem_context.values.get(&setup.parameter), value) {
-            (Some(ProgramValue::Int32(_)), ProgramValue::Int32(argument))
-            | (Some(ProgramValue::UInt64(_)), ProgramValue::UInt64(argument)) => argument,
+        let argument = match (
+            context.theorem_context.values.get(&setup.parameter),
+            value.written_machine(),
+        ) {
+            (Some(ProgramValue::Int32(_)), Some((MachineIntegerType::Int32, argument)))
+            | (Some(ProgramValue::UInt64(_)), Some((MachineIntegerType::UInt64, argument))) => {
+                argument.written_predicate_operand().into_owned()
+            }
             _ => return Err(self.step_error("induction argument must have the measure's type")),
         };
         let quantified = super::super::pure_theorems::pure_induction_hypothesis(
@@ -1734,7 +1739,7 @@ fn trace_resource_fact(
             .iter()
             .zip(context.arguments)
         {
-            if let ProgramExpression::Value(ProgramValue::Pointer(base)) = argument
+            if let Some(base) = argument.pointer_literal()
                 && base.address() == range.base()
             {
                 return crate::surface::proof_diagnostics::render::render_resource_fact_diagnostic(

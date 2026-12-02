@@ -631,7 +631,7 @@ pub(in crate::surface) fn evaluate_fixed_state_expression_through_kernel(
     spec_definitions: SpecDefinitions<'_>,
     opaque_click_functions: &std::collections::BTreeSet<String>,
 ) -> Result<ProgramValue, String> {
-    evaluate_fixed_state_expression_through_kernel_with_algebraic_values(
+    evaluate_fixed_state_program_value(
         expression,
         assumptions,
         contract_environment,
@@ -640,10 +640,10 @@ pub(in crate::surface) fn evaluate_fixed_state_expression_through_kernel(
         spec_definitions,
         opaque_click_functions,
     )
+    .map(crate::kernel::ExecutionValue::into_native)
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(in crate::surface) fn evaluate_fixed_state_expression_through_kernel_with_algebraic_values(
+pub(in crate::surface) fn evaluate_fixed_state_program_value(
     expression: &SyntaxTerm,
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
@@ -651,8 +651,8 @@ pub(in crate::surface) fn evaluate_fixed_state_expression_through_kernel_with_al
     fixed_state: FixedStateFrame<'_>,
     spec_definitions: SpecDefinitions<'_>,
     opaque_click_functions: &std::collections::BTreeSet<String>,
-) -> Result<ProgramValue, String> {
-    evaluate_fixed_state_expression_through_kernel_with_algebraic_and_integer_values(
+) -> Result<crate::kernel::ExecutionValue, String> {
+    capture_fixed_state_retained_expression_with_guards(
         expression,
         assumptions,
         contract_environment,
@@ -662,30 +662,7 @@ pub(in crate::surface) fn evaluate_fixed_state_expression_through_kernel_with_al
         spec_definitions,
         opaque_click_functions,
     )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(in crate::surface) fn evaluate_fixed_state_expression_through_kernel_with_algebraic_and_integer_values(
-    expression: &SyntaxTerm,
-    assumptions: &PureFactContext,
-    contract_environment: ContractEnvironment<'_>,
-    algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
-    integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
-    fixed_state: FixedStateFrame<'_>,
-    spec_definitions: SpecDefinitions<'_>,
-    opaque_click_functions: &std::collections::BTreeSet<String>,
-) -> Result<ProgramValue, String> {
-    capture_fixed_state_retained_expression_with_guards(
-        expression,
-        assumptions,
-        contract_environment,
-        algebraic_values,
-        integer_values,
-        fixed_state,
-        spec_definitions,
-        opaque_click_functions,
-    )
-    .map(|(value, _)| crate::kernel::ExecutionValue::Shared(value).into_native())
+    .map(|(root, _)| crate::kernel::ExecutionValue::Shared(root))
 }
 
 // Argument selection retains exactly the mandatory domains checked by the
@@ -952,12 +929,12 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
     contract_environment: ContractEnvironment<'_>,
     pre_state: &ExecutionState,
     state: &ExecutionState,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
     retained_states: &RecordedStates,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<
     (
-        crate::kernel::AlgebraicValue,
+        crate::kernel::StoredResourceField,
         Vec<crate::kernel::ProofObligation>,
     ),
     String,
@@ -967,7 +944,7 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
         contract_environment,
         pre_state,
         state,
-        result.map(FixedStateResult::Native),
+        result,
     );
     match ty {
         crate::kernel::ResourceFieldType::Program(expected) => {
@@ -977,7 +954,7 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
                 &states.entry_state,
                 states.entry_values,
                 states.current_values,
-                result.map(FixedStateResult::Native),
+                result,
                 retained_states,
                 spec_definitions,
                 BTreeSet::new(),
@@ -993,10 +970,8 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
             if value.program_type() != *expected {
                 return Err("fold initializer has the wrong type".into());
             }
-            // Resource fields still store a native ProgramValue; convert only
-            // after checking the common root's type at this storage boundary.
             Ok((
-                crate::kernel::AlgebraicValue::Program(value.into_native()),
+                crate::kernel::StoredResourceField::from_program(value),
                 path.obligations,
             ))
         }
@@ -1018,7 +993,14 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
                 Some(&states.entry_state),
                 assumptions,
             )
-            .map(|value| (crate::kernel::AlgebraicValue::Integer(value), Vec::new()))
+            .map(|value| {
+                (
+                    crate::kernel::StoredResourceField::Input(
+                        crate::kernel::AlgebraicValue::Integer(value),
+                    ),
+                    Vec::new(),
+                )
+            })
             .map_err(|refusal| {
                 crate::surface::proof_diagnostics::render::describe_spec_capture_refusal(&refusal)
             })
@@ -1032,7 +1014,7 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
                 states.current_values,
                 BTreeMap::new(),
                 &PersistentBinderMap::default(),
-                result.map(FixedStateResult::Native),
+                result,
                 retained_states,
                 spec_definitions,
                 BTreeSet::new(),
@@ -1044,7 +1026,14 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
                 Some(&states.entry_state),
                 assumptions,
             )
-            .map(|value| (crate::kernel::AlgebraicValue::Algebraic(value), Vec::new()))
+            .map(|value| {
+                (
+                    crate::kernel::StoredResourceField::Input(
+                        crate::kernel::AlgebraicValue::Algebraic(value),
+                    ),
+                    Vec::new(),
+                )
+            })
         }
     }
 }
@@ -1063,7 +1052,7 @@ pub(in crate::surface) fn evaluate_program_expression_through_kernel(
     contract_environment: ContractEnvironment<'_>,
     state: &ExecutionState,
     result: Option<&ProgramValue>,
-) -> Result<ProgramValue, String> {
+) -> Result<crate::kernel::ExecutionValue, String> {
     evaluate_program_expression_with_binding_policy(
         expression,
         assumptions,
@@ -1084,7 +1073,7 @@ pub(in crate::surface) fn evaluate_resource_fragment_through_kernel(
     contract_environment: ContractEnvironment<'_>,
     state: &ExecutionState,
     result: Option<FixedStateResult<'_>>,
-) -> Result<ProgramValue, String> {
+) -> Result<crate::kernel::ExecutionValue, String> {
     evaluate_program_expression_with_binding_policy(
         expression,
         assumptions,
@@ -1104,14 +1093,16 @@ pub(in crate::surface) fn evaluate_resource_argument_through_kernel(
     contract_environment: ContractEnvironment<'_>,
     state: &ExecutionState,
     result: Option<FixedStateResult<'_>>,
-) -> Result<ProgramValue, ClickError> {
+) -> Result<crate::kernel::ExecutionValue, ClickError> {
     // Most resource fragments already carry their resolved C spelling.
     // Retain the source expression only where its `program::result` distinction
     // matters, and keep the typed null supplied by parameter lowering.
     let original = if result.is_none()
         || !crate::surface::lowering::contract_expression_referenced_names(original)
             .contains("result")
-        || matches!(lowered, ProgramExpression::Value(ProgramValue::Pointer(pointer)) if pointer.is_null())
+        || lowered
+            .pointer_literal()
+            .is_some_and(|pointer| pointer.is_null())
     {
         None
     } else {
@@ -1137,7 +1128,7 @@ fn evaluate_program_expression_with_binding_policy(
     result: Option<FixedStateResult<'_>>,
     logical_arguments: bool,
     original: Option<&SyntaxTerm>,
-) -> Result<ProgramValue, ClickError> {
+) -> Result<crate::kernel::ExecutionValue, ClickError> {
     let fragment = SyntaxTerm::ProgramExpression(expression.clone());
     let elaborated = original.unwrap_or(&fragment);
     // Bind only the names the fragment reads: a contract evaluates one
@@ -1172,14 +1163,13 @@ fn evaluate_program_expression_with_binding_policy(
         BTreeMap::new(),
     )
     .map_err(ClickError::new)?;
-    let (value, obligations) =
-        crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-            &states.lowering_state,
-            &spec,
-            Some(&states.entry_state),
-            assumptions,
-        )
-        .map_err(ClickError::new)?;
+    let (value, obligations) = crate::kernel::evaluate_checked_resource_value(
+        &states.lowering_state,
+        &spec,
+        Some(&states.entry_state),
+        assumptions,
+    )
+    .map_err(ClickError::new)?;
     refuse_unproved_conversion_bounds(
         &obligations,
         assumptions,
@@ -1244,11 +1234,12 @@ pub(in crate::surface) fn evaluate_fixed_state_array_ref_through_kernel(
     ))
     | SyntaxTerm::ProgramBinding(name) = expression
         && let Some(array_ref) = contract_environment.array_refs.get(name)
-        && let Some(ProgramValue::Pointer(value)) = contract_environment.values.get(name)
+        && let Some(value) = contract_environment.values.get_retained(name)
+        && let Some(pointer) = value.value().pointer()
     {
-        return Ok((array_ref.clone(), value.clone()));
+        return Ok((array_ref.clone(), pointer.clone()));
     }
-    let value = evaluate_fixed_state_expression_through_kernel_with_algebraic_and_integer_values(
+    let (root, _) = capture_fixed_state_retained_expression_with_guards(
         expression,
         assumptions,
         contract_environment,
@@ -1258,10 +1249,11 @@ pub(in crate::surface) fn evaluate_fixed_state_array_ref_through_kernel(
         spec_definitions,
         &std::collections::BTreeSet::new(),
     )?;
-    let ProgramValue::Pointer(pointer) = value else {
+    let value = crate::kernel::ExecutionValue::Shared(root);
+    let Some(pointer) = value.pointer() else {
         return Err(format!(
             "array reference expression did not evaluate to a pointer: `{}`",
-            crate::surface::diagnostics::describe_program_value(
+            crate::surface::diagnostics::describe_execution_value(
                 &value,
                 ParameterBinding::default()
             )
@@ -1284,7 +1276,7 @@ pub(in crate::surface) fn evaluate_fixed_state_array_ref_through_kernel(
             pointer: pointer.address().clone(),
             element_type,
         },
-        pointer,
+        pointer.clone(),
     ))
 }
 
@@ -1412,10 +1404,12 @@ impl FixedStateLowering {
                 let parameter = name;
                 if let Some(value) = contract_environment.parameter_value(&parameter) {
                     if !entry_state.locals().contains_name(&parameter) {
-                        entry_state = entry_state.with_local(parameter.clone(), value.clone());
+                        entry_state = entry_state
+                            .with_retained_local(parameter.clone(), value.clone().into_value());
                     }
                     if !lowering_state.locals().contains_name(&parameter) {
-                        lowering_state = lowering_state.with_local(parameter, value.clone());
+                        lowering_state = lowering_state
+                            .with_retained_local(parameter, value.clone().into_value());
                     }
                 }
                 continue;
@@ -1910,13 +1904,44 @@ mod retained_capture_tests {
             )),
         ];
         for value in values {
-            let expression = SyntaxTerm::ProgramExpression(ProgramExpression::Value(value.clone()));
+            let expression = SyntaxTerm::ProgramExpression(ProgramExpression::value(value.clone()));
             let exports = KernelTermExport::machine_export_count();
             let (root, guards) = capture(&expression).unwrap();
             assert!(guards.is_empty());
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(ExecutionValue::Shared(root).into_native(), value);
         }
+    }
+
+    #[test]
+    fn a_narrow_scalar_refused_as_an_array_keeps_its_written_spelling() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = crate::kernel::MachineIntegerType::UInt16;
+        let root = crate::kernel::KernelTermImport::for_exact_field_inputs()
+            .machine(format, &OldMachineTerm::Constant { format, bits: 7 });
+        let mut values = ProgramValueBindings::new();
+        values.insert_retained("count".into(), ExecutionValue::Shared(root.clone()));
+        let state = ExecutionState::new();
+        let exports = KernelTermExport::machine_export_count();
+        let error = evaluate_fixed_state_array_ref_through_kernel(
+            &SyntaxTerm::Binding("count".into()),
+            &PureFactContext::new(),
+            ContractEnvironment::new(&values, &ClickArrayRefs::new()),
+            BTreeMap::new(),
+            &PersistentBinderMap::default(),
+            FixedStateFrame::new(&state, &state, None, &RecordedStates::default()),
+            SpecDefinitions::new(
+                &PredicateEnvironment::new(&[]),
+                &ClickFunctionEnvironment::new(&[]),
+            ),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error,
+            "array reference expression did not evaluate to a pointer: `7u16`"
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
     }
 
     mod scaling_tests {

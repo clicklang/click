@@ -23,7 +23,7 @@ pub(super) fn check_concrete_branch_interface(
     execution: &mut ExecutionProofState,
     proof_context: &ExecutionProofContext<'_>,
     available_pure_facts: &PureFactStore,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
 ) -> Result<PureFactStore, ClickError> {
     // Lower the resolved proof-local values, but retain their written names
     // for later certificates. Internal pointer values are not source syntax.
@@ -49,7 +49,7 @@ pub(super) fn check_concrete_branch_interface(
                         surface_fact,
                         concrete_facts.assumptions(),
                         parameter_binding,
-                        FixedStateFrame::new(proof_context.old_reference_state(&execution.core.frontier, state), state, result, &execution.presentation.recorded_states),
+                        FixedStateFrame::from_result(proof_context.old_reference_state(&execution.core.frontier, state), state, result, &execution.presentation.recorded_states),
                         SpecDefinitions::new(predicate_environment, click_function_environment),
                     )
                     .map_err(|message| {
@@ -87,7 +87,7 @@ pub(super) fn check_concrete_branch_interface(
                     resource,
                     parameter_binding,
                     state,
-                    result.map(FixedStateResult::Native),
+                    result,
                     concrete_facts.assumptions(),
                 )?;
                 let is_observed_core = resource_is_direct_observed_core(
@@ -1371,7 +1371,7 @@ pub(super) fn route_throw_to_handler(
     tactic_name: &str,
     prerequisite_policy: StatementPrerequisitePolicy,
     context: Option<&PureFactContext>,
-    throw_value: &ProgramValue,
+    throw_value: &crate::kernel::StoredExecutionValue,
     thrown_state: &ExecutionState,
     throw_facts: &PureFactList,
 ) -> Result<bool, ClickError> {
@@ -1406,7 +1406,7 @@ pub(super) fn route_throw_to_handler(
             program_declare(binding.clone(), crate::kernel::ProgramType::Int32),
             program_assign(
                 binding.clone(),
-                ProgramExpression::Value(throw_value.clone()),
+                ProgramExpression::value(throw_value.clone()),
             ),
         ],
         ExceptionalEntry::Unwind(_) => Vec::new(),
@@ -1476,7 +1476,7 @@ pub(super) fn route_throw_to_handler(
         ExceptionalEntry::Catch(_) => handler.handler.clone(),
         ExceptionalEntry::Unwind(cleanup) => Arc::new(crate::kernel::program_unwind_continuation(
             cleanup,
-            ProgramExpression::Value(throw_value.clone()),
+            ProgramExpression::value(throw_value.clone()),
         )),
     };
     loop {
@@ -1871,7 +1871,7 @@ pub(super) fn apply_prepared_call_outcome_transition(
             "outcomes",
             StatementPrerequisitePolicy::Retained,
             context,
-            &value.native(),
+            value,
             state,
             &successor_pure_facts,
         )? {
@@ -3059,7 +3059,7 @@ fn execute_step_from_frontier_position_selecting_path(
                 SyntaxTerm::Index(
                     Box::new(SyntaxTerm::Add(
                         Box::new(at(&store_entry_point, *base)),
-                        Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                        Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                             int32(0),
                         ))),
                     )),
@@ -3336,7 +3336,7 @@ fn execute_step_from_frontier_position_selecting_path(
                     tactic_name,
                     prerequisite_policy,
                     context,
-                    &value.native(),
+                    value,
                     state,
                     &successor_pure_facts,
                 )?
@@ -3822,19 +3822,23 @@ fn enum_switch_proof_match(
     let ProgramExpression::EnumIs { value, .. } = test else {
         return None;
     };
-    let (scrutinee, name, native) = match value.as_ref() {
+    let (scrutinee, name, value) = match value.as_ref() {
         ProgramExpression::Variable(name) => (
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.clone())),
             name.to_string(),
-            state.locals().get_native(name)?,
+            state.locals().get(name)?,
         ),
         ProgramExpression::StepResult { step, .. } => (
             crate::surface::diagnostics::step_result_expression(*step)?,
             "field".into(),
-            state.step_result(*step)?.native(),
+            state.step_result(*step)?,
         ),
         _ => return None,
     };
+    if !matches!(value.program_type(), ProgramType::Parameter(_)) {
+        return None;
+    }
+    let native = value.native();
     let ProgramValue::Parameter(term) = native.as_ref() else {
         return None;
     };
@@ -4504,7 +4508,7 @@ fn word_store_source(
     outcome: &StatementOutcome,
     exit_point: &ProgramPointRef,
 ) -> Option<SyntaxProposition> {
-    use crate::kernel::{OldMachineTerm, ProgramType, ProgramValue};
+    use crate::kernel::ProgramType;
 
     let (pointer, value) = match statement {
         ProgramStatement::Store { pointer, value }
@@ -4541,15 +4545,18 @@ fn word_store_source(
         return None;
     }
     let index = match index {
-        None => SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
+        None => SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
         Some(ProgramExpression::Variable(index)) if stable(index, ProgramType::Int32) => {
             SyntaxTerm::Binding(index.source_spelling()?.to_owned())
         }
-        Some(
-            index @ ProgramExpression::Value(ProgramValue::Int32(OldMachineTerm::Constant {
-                ..
-            })),
-        ) => SyntaxTerm::ProgramExpression(index.clone()),
+        Some(index)
+            if index
+                .machine_word(MachineIntegerType::Int32)
+                .and_then(|word| word.literal())
+                .is_some() =>
+        {
+            SyntaxTerm::ProgramExpression(index.clone())
+        }
         _ => return None,
     };
     entry

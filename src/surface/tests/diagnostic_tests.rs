@@ -802,11 +802,11 @@ fn an_unnamed_store_index_is_spelled_through_its_own_base() {
         ),
     ];
     let arguments = vec![
-        ProgramExpression::Value(ProgramValue::typed_pointer(
+        ProgramExpression::value(ProgramValue::typed_pointer(
             base(100_000),
             ProgramType::Int32Pointer,
         )),
-        ProgramExpression::Value(ProgramValue::typed_pointer(
+        ProgramExpression::value(ProgramValue::typed_pointer(
             base(100_001),
             ProgramType::Int32Pointer,
         )),
@@ -909,8 +909,8 @@ fn a_condition_search_miss_spells_its_goal_and_premises() {
         ),
     ];
     let arguments = vec![
-        ProgramExpression::Value(ProgramValue::Int32(x.clone())),
-        ProgramExpression::Value(ProgramValue::Int32(y.clone())),
+        ProgramExpression::value(ProgramValue::Int32(x.clone())),
+        ProgramExpression::value(ProgramValue::Int32(y.clone())),
     ];
     let message = super::proof::describe_condition_search_miss(
         &goal,
@@ -2040,7 +2040,7 @@ fn unheld_field_without_a_checked_consumption_does_not_invent_one() {
             field_index: 0,
             click_type: Some(ClickType::Program(InterfaceType::Int32)),
         }),
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(crate::kernel::int32(0))),
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(0))),
     };
     let message = crate::surface::diagnostics::describe_consumed_instance_field_read(
         &proposition,
@@ -2118,7 +2118,7 @@ fn address_mismatch_diagnostic_compares_selected_read_points() {
             value_type: ProgramType::Int32,
             exact: true,
         };
-        crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
+        crate::kernel::evaluate_checked_resource_value(
             state,
             &expression,
             Some(state),
@@ -2126,6 +2126,7 @@ fn address_mismatch_diagnostic_compares_selected_read_points() {
         )
         .unwrap()
         .0
+        .into_native()
     };
     let left = read(&first, 0);
     let right = read(&first, 4);
@@ -4251,7 +4252,7 @@ fn struct_pointer_pointer_ranges_print_pointer_units() {
         ),
         ProgramType::Int32PointerPointer,
     );
-    let arguments = [ProgramExpression::Value(ProgramValue::Pointer(
+    let arguments = [ProgramExpression::value(ProgramValue::Pointer(
         pointer.clone(),
     ))];
     for (start, end) in [(0, 4), (1, 3)] {

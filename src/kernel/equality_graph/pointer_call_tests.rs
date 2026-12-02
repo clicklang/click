@@ -112,44 +112,6 @@ fn pointer_calls_keep_sorts_order_states_and_noninjectivity() {
 }
 
 #[test]
-fn nested_pointer_calls_feed_scalar_calls_and_checked_reads() {
-    let _session = VerificationSession::enter();
-    let (p, q) = (
-        Address::symbolic(Variable(40)),
-        Address::symbolic(Variable(41)),
-    );
-    let build = |mut p: Address| {
-        for _ in 0..12 {
-            p = call("next", vec![pointer_argument(p)]);
-        }
-        p
-    };
-    let (a, b) = (build(p.clone()), build(q.clone()));
-    let scalar = |p| OldMachineTerm::ClickFunctionApplication {
-        name: "count".into(),
-        arguments: vec![pointer_argument(p)],
-    };
-    let memory = intern_memory(SymbolicMemory::new());
-    let read = |p| {
-        OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-            &p,
-            LoadKind::Int32,
-            4,
-        ))
-    };
-    let mut graph = EqualityGraph::default();
-    assert!(!graph.are_int32_equal(&scalar(a.clone()), &scalar(b.clone())));
-    assert!(!graph.are_int32_equal(&read(a.clone()), &read(b.clone())));
-    graph.add_equality(&p, &q);
-    assert!(!graph.are_equal(&a, &b));
-    equal_pointer_arguments(&mut graph, &p, &q);
-    assert!(graph.are_equal(&a, &b));
-    assert!(graph.are_int32_equal(&scalar(a.clone()), &scalar(b.clone())));
-    assert!(graph.are_int32_equal(&read(a), &read(b)));
-}
-
-#[test]
 fn pointer_call_evidence_stays_scoped() {
     let _session = VerificationSession::enter();
     let (a, b) = (

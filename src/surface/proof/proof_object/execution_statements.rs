@@ -580,7 +580,7 @@ impl<'a> Proof<'a> {
         context: &ExecutionProofContext<'_>,
         expression: &SyntaxTerm,
         what: &str,
-    ) -> Result<ProgramValue, ClickError> {
+    ) -> Result<crate::kernel::ExecutionValue, ClickError> {
         let execution = self
             .execution()
             .ok_or_else(|| self.step_error(format!("{what} needs an execution state")))?;
@@ -594,11 +594,12 @@ impl<'a> Proof<'a> {
             &state.program_point(),
         );
         let (values, array_refs) = contract_environment_at_state(&values, &array_refs, state);
-        evaluate_fixed_state_expression_through_kernel(
+        evaluate_fixed_state_program_value(
             &expression,
             self.facts().assumptions(),
             ContractEnvironment::new(&values, &array_refs)
                 .with_parameters(context.parameter_binding()),
+            BTreeMap::new(),
             FixedStateFrame::new(
                 pre_state,
                 state,
@@ -864,7 +865,7 @@ impl<'a> Proof<'a> {
                     expression,
                     &format!("call map value `{parameter}`"),
                 )?;
-                selected_values.push((parameter.clone(), value));
+                selected_values.push((parameter.clone(), value.into()));
             }
             let mut environment = context.function_environment.clone();
             if !selected_values.is_empty() {
@@ -932,7 +933,7 @@ impl<'a> Proof<'a> {
                     )?;
                     produced_arguments.push((
                         name.clone(),
-                        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)),
+                        SyntaxTerm::ProgramExpression(ProgramExpression::value(value)),
                     ));
                 }
             }
@@ -981,14 +982,10 @@ impl<'a> Proof<'a> {
             Some((name, target)) => {
                 let state = &checked.execution.core.state;
                 let value = match target {
-                    FrontierResult::Local(target) => state
-                        .locals()
-                        .get(target)
-                        .map(|value| value.clone().into_native()),
-                    FrontierResult::Retained(step) => state
-                        .step_result(*step)
-                        .map(|value| value.clone().into_native()),
+                    FrontierResult::Local(target) => state.locals().get(target),
+                    FrontierResult::Retained(step) => state.step_result(*step),
                 }
+                .cloned()
                 .ok_or_else(|| {
                     self.step_error(format!(
                         "`let {{ result: {name} }} = step(...)` found no retained result"
@@ -996,7 +993,7 @@ impl<'a> Proof<'a> {
                 })?;
                 Some((
                     name.clone(),
-                    SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)),
+                    SyntaxTerm::ProgramExpression(ProgramExpression::value(value)),
                 ))
             }
             None => None,
@@ -1102,7 +1099,7 @@ impl<'a> Proof<'a> {
             .clone()
             .with_selected_call_binders(callee, parameters.len(), bindings);
         let before = outcome.map_or(&*execution.core.state, |goal| &*goal.data.core.state);
-        let result = outcome.map(|goal| goal.data.core.result.native());
+        let result = outcome.map(|goal| FixedStateResult::Retained(&goal.data.core.result));
         let pre_state = context.old_reference_state(&execution.core.frontier, before);
         let values = parameter_values(context.parameter_binding())?;
         let array_refs = array_refs_for_parameters(
@@ -1120,10 +1117,13 @@ impl<'a> Proof<'a> {
             if parameter.program_type().is_pointer()
                 && matches!(&argument, SyntaxTerm::IntegerLiteral(text) if text == "0")
             {
-                arguments.push(ProgramValue::typed_pointer(
-                    crate::kernel::Address::null(),
-                    parameter.program_type(),
-                ));
+                arguments.push(
+                    ProgramValue::typed_pointer(
+                        crate::kernel::Address::null(),
+                        parameter.program_type(),
+                    )
+                    .into(),
+                );
                 continue;
             }
             let (value, obligations) = capture_resource_field_initializer(
@@ -1134,7 +1134,7 @@ impl<'a> Proof<'a> {
                     .with_parameters(context.parameter_binding()),
                 pre_state,
                 before,
-                result.as_deref(),
+                result,
                 &execution.presentation.recorded_states,
                 context.spec_definitions,
             )
@@ -1153,10 +1153,15 @@ impl<'a> Proof<'a> {
                     .with_unresolved_requirement(&obligation),
                 )?;
             }
-            let crate::kernel::AlgebraicValue::Program(value) = value else {
-                unreachable!("a C parameter captures a C value")
-            };
-            arguments.push(value);
+            arguments.push(match value {
+                crate::kernel::StoredResourceField::Program(value) => {
+                    crate::kernel::StoredProgramValue::from(value)
+                }
+                crate::kernel::StoredResourceField::Input(
+                    crate::kernel::AlgebraicValue::Program(value),
+                ) => crate::kernel::StoredProgramValue::from(value),
+                _ => unreachable!("a C parameter captures a C value"),
+            });
         }
         let (state, facts, obligations) = execution
             .core

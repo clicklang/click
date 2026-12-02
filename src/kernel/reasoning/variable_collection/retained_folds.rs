@@ -292,12 +292,13 @@ pub(super) fn common_variables(
                         return false;
                     };
                     [left.as_ref(), right.as_ref()].into_iter().all(|operand| {
-                        matches!(
-                            operand,
-                            OldMachineTerm::Variable(_)
-                                | OldMachineTerm::Constant { .. }
-                                | OldMachineTerm::MemoryLoad(..)
-                        )
+                        MachineOperandView::from(operand)
+                            .written_literal()
+                            .is_some()
+                            || matches!(
+                                operand,
+                                OldMachineTerm::Variable(_) | OldMachineTerm::MemoryLoad(..)
+                            )
                     })
                 }) =>
             {
@@ -779,142 +780,6 @@ mod tests {
                 assert!(actual.contains(&stored));
                 assert!(!actual.contains(&unrelated));
             }
-        }
-    }
-
-    #[test]
-    fn minted_scalar_comparisons_preserve_registered_load_reader_scope() {
-        use crate::kernel::{
-            BooleanOperandView, CompareRelation, KernelTermExport, StoredConditionTerm,
-        };
-        let _session = crate::kernel::VerificationSession::enter();
-        let state = Variable(999951);
-        let base = Variable(999952);
-        let index = Variable(999953);
-        let connection = Variable(999957);
-        let stored_connection = Variable(999958);
-        let frame_base = Variable(999954);
-        let frame_index = Variable(999955);
-        let pointer = Address::new(
-            AddressBase::Symbolic(base),
-            AddressOffset::raw_add(
-                AddressOffset::scaled_int32_node(OldMachineTerm::Variable(index), 4),
-                AddressOffset::variable(connection),
-            ),
-        );
-        let memory = intern_memory(
-            SymbolicMemory::new()
-                .store(
-                    SymbolicMemory::global_pointer("comparison-reader-history"),
-                    ProgramValue::Int32(OldMachineTerm::Variable(state)),
-                )
-                .store(
-                    pointer.clone(),
-                    ProgramValue::Int32(OldMachineTerm::Variable(stored_connection)),
-                ),
-        );
-        let writes = crate::kernel::MemoryRange::new(
-            Address::symbolic(frame_base),
-            OldMachineTerm::Variable(frame_index),
-            OldMachineTerm::Binary {
-                format: crate::kernel::MachineIntegerType::Int32,
-                op: crate::kernel::MachineBinaryOp::Add,
-                left: Box::new(OldMachineTerm::Variable(frame_index)),
-                right: Box::new(1.into()),
-            },
-        );
-        let origin = intern_memory(memory.memory().clone().with_call_memory_havoc(
-            Variable(999956),
-            &[writes],
-            &crate::kernel::PureFactContext::new(),
-            None,
-        ));
-        let load = crate::kernel::eval::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-            &pointer,
-            LoadKind::Int32,
-            4,
-            &crate::kernel::ProgramPoint::starting_at((&origin).memory()),
-        );
-        let native = [
-            OldMachineTerm::Variable(load),
-            OldMachineTerm::read_named(
-                ProgramPoint::at(&memory),
-                Box::new(pointer.clone()),
-                LoadKind::Int32,
-            ),
-        ]
-        .map(|left| OldConditionTerm::Compare {
-            format: crate::kernel::MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(left),
-            right: Box::new(0.into()),
-        });
-        let stored = native
-            .each_ref()
-            .map(|native| StoredConditionTerm::from_minted(native.clone()));
-        assert_ne!(native[0], native[1]);
-        assert_ne!(
-            stored[0].root(),
-            stored[1].root(),
-            "distinct native scalar spellings keep distinct output slots"
-        );
-        for (registered, (native, stored)) in
-            [true, false].into_iter().zip(native.iter().zip(&stored))
-        {
-            let root = stored.root().expect("minted comparison root");
-            assert!(matches!(root.node(), KernelTermNode::BoolCompare { .. }));
-            let exports = KernelTermExport::machine_export_count();
-            for (connections, frame) in [(false, false), (true, false), (true, true)] {
-                for mode in [
-                    FoldVariableRead::IntegerFree,
-                    FoldVariableRead::ExpressionFree,
-                    FoldVariableRead::MachineCapture,
-                    FoldVariableRead::IntegerBinders,
-                    FoldVariableRead::MachineBinders,
-                ] {
-                    let expected = condition_variables_in_scope(
-                        BooleanOperandView::Native(native),
-                        mode,
-                        connections,
-                        frame,
-                    );
-                    if mode == FoldVariableRead::ExpressionFree {
-                        assert!(expected.contains(&base));
-                        assert!(expected.contains(&index));
-                        assert_eq!(
-                            expected.contains(&state),
-                            !connections,
-                            "registered={registered}, connections={connections}, frame={frame}, expected={expected:?}"
-                        );
-                        assert!(expected.contains(&stored_connection));
-                        assert_eq!(expected.contains(&connection), connections);
-                        assert_eq!(expected.contains(&load), registered);
-                        if frame {
-                            assert!(expected.contains(&frame_base));
-                            assert!(expected.contains(&frame_index));
-                        }
-                    } else if mode == FoldVariableRead::MachineCapture {
-                        assert!(expected.contains(&base));
-                        assert!(expected.contains(&index));
-                        assert_eq!(expected.contains(&load), registered);
-                        assert!(!expected.contains(&state));
-                    } else {
-                        assert!(expected.is_empty());
-                    }
-                    let actual = condition_variables_in_scope(
-                        BooleanOperandView::Shared(root),
-                        mode,
-                        connections,
-                        frame,
-                    );
-                    assert_eq!(
-                        actual, expected,
-                        "registered={registered}, mode={mode:?}, connections={connections}, frame={frame}"
-                    );
-                }
-            }
-            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 

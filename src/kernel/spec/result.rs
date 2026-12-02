@@ -21,6 +21,60 @@ impl SpecValue {
                 .expect("logical float classification");
             return Ok(Proposition::condition_is(zero, false));
         }
+        if let Some((format, MachineOperandView::Shared(word))) = self.written_machine() {
+            let view = MachineOperandView::Shared(word);
+            let bits = format.format().bits();
+            if bits != 128
+                && let Some((_, truth)) = view.boolean_conversion()
+            {
+                return Ok(truth.producer_view().truth_claim(true));
+            }
+            let is_zero = if bits == 128 {
+                IntegerComparisonOperator::Equal.condition(
+                    self.observe().ok_or(ExecutionLimit::Paths)?,
+                    IntegerTerm::constant_i64(0),
+                )
+            } else {
+                // C word equality files both 32-bit carriers at Int32 and
+                // both 64-bit carriers at Int64. Its zero keeps its spelling.
+                let comparison = if bits == 32 {
+                    MachineIntegerType::Int32
+                } else {
+                    format
+                };
+                let zero = KernelTerm::machine_word(comparison, 0);
+                let constant = match bits {
+                    32 => view.word32_constant().map(|n| n == 0),
+                    64 => view
+                        .uint64_constant()
+                        .map(|n| n == 0)
+                        .or_else(|| view.int64_constant().map(|n| n == 0)),
+                    _ => None,
+                };
+                constant.map_or_else(
+                    || {
+                        StoredConditionTerm::from_root(KernelTerm::boolean_comparison(
+                            comparison,
+                            CompareRelation::Equal,
+                            [word.clone(), zero],
+                        ))
+                        .expect("machine equality is Boolean")
+                    },
+                    StoredConditionTerm::constant,
+                )
+            };
+            return Ok(is_zero.negated().producer_view().truth_claim(true));
+        }
+        if let Some((format, MachineOperandView::Old(word))) = self.written_machine()
+            && self.shared().is_some()
+        {
+            return Ok(
+                StoredConditionTerm::nonzero_test(&format.value_from_term(word.clone()))
+                    .ok_or(ExecutionLimit::Paths)?
+                    .producer_view()
+                    .truth_claim(true),
+            );
+        }
         Ok(
             StoredConditionTerm::nonzero_test(self.native().numeric_value())
                 .ok_or(ExecutionLimit::Paths)?
@@ -218,8 +272,7 @@ impl SpecValue {
             program_value_bitvector_term(&value)?,
         )
     }
-    #[cfg(test)]
-    pub(super) fn comparison(
+    pub(crate) fn comparison(
         &self,
         op: ComparisonOperator,
         right: &Self,
@@ -248,8 +301,8 @@ impl SpecValue {
                     | MachineIntegerType::UInt8
                     | MachineIntegerType::Int16
                     | MachineIntegerType::UInt16
-            ) && left.literal().is_some()
-                && right.literal().is_some()))
+            ) && left.written_literal_bits().is_some()
+                && right.written_literal_bits().is_some()))
         {
             let relation = match op {
                 ComparisonOperator::Equal | ComparisonOperator::NotEqual => CompareRelation::Equal,
@@ -559,6 +612,22 @@ impl SpecCallArgument {
     }
 }
 
+impl crate::kernel::StoredProgramValue {
+    /// Lower a captured program value into a mathematical function's argument
+    /// with the same carrier used when that application is evaluated.
+    pub(crate) fn pure_call_argument(&self) -> PureFunctionArgument {
+        if let Some(root) = self.root()
+            && let Some(argument) = root.written_argument()
+        {
+            return argument.clone();
+        }
+        if self.value().written_machine().is_some() {
+            return SpecCallArgument::from_value(self.value().clone()).into_payload();
+        }
+        PureFunctionArgument::Value(self.old_form().clone())
+    }
+}
+
 /// Call payloads retain word expressions and preserve opaque descriptors.
 pub(super) fn call_arguments(arguments: Vec<SpecCallArgument>) -> Vec<PureFunctionArgument> {
     arguments
@@ -676,6 +745,41 @@ mod pointer_observation_tests {
 #[cfg(test)]
 mod condition_output_tests {
     use super::*;
+
+    #[test]
+    fn pointer_predicates_refuse_a_captured_machine_value_without_exporting_it() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new();
+        let scope = SpecScope::new(&state, None, &NO_ALGEBRAIC_BINDINGS);
+        let mut budget = ExecutionBudget::new();
+        let mut evaluation = SpecEvaluation::logical(&mut budget);
+        let assumptions = PureFactContext::new();
+        let root = KernelTerm::checked_call(
+            KernelType::Program(ProgramType::UInt32),
+            "scalar_capture".into(),
+            vec![],
+        );
+        let expression = SpecExpression::Value(ExecutionValue::Shared(root.clone()).into());
+        let exports = KernelTermExport::machine_export_count();
+        let held = lower_mutex_held_at_state_in(scope, &expression, &assumptions, &mut evaluation)
+            .unwrap();
+        assert!(
+            matches!(held.as_slice(), [path] if path.obligations.iter().any(|o| o.invalid_mutex_held_observation))
+        );
+        let input = SpecPredicateArgument::Value(expression);
+        let allocation = lower_spec_predicate_proposition_at_state_in(
+            scope,
+            SAME_ALLOCATION_PREDICATE_NAME,
+            &[input.clone(), input],
+            true,
+            &assumptions,
+            &mut evaluation,
+        )
+        .unwrap();
+        assert!(allocation.is_empty());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
+    }
     #[test]
     fn specification_capture_keeps_selected_read_and_written_variable_distinct() {
         use crate::kernel::{Address, LoadKind, ProgramPoint, SymbolicMemory};
@@ -774,6 +878,48 @@ mod condition_output_tests {
                     Some(expected)
                 );
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
+            }
+        }
+    }
+
+    #[test]
+    fn machine_truth_reads_the_captured_operand_at_its_program_carrier() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in [
+            MachineIntegerType::Int8,
+            MachineIntegerType::UInt16,
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt32,
+            MachineIntegerType::Int64,
+            MachineIntegerType::UInt64,
+            MachineIntegerType::Int128,
+            MachineIntegerType::UInt128,
+        ] {
+            let variable = Variable(1_099_385);
+            for (word, root) in [
+                (
+                    OldMachineTerm::Variable(variable),
+                    KernelTerm::variable(KernelType::Program(format.program_type()), variable),
+                ),
+                (
+                    OldMachineTerm::Constant { format, bits: 7 },
+                    KernelTerm::machine_word(format, 7),
+                ),
+            ] {
+                let expected = SpecValue::Native(format.value_from_term(word))
+                    .program_truth_claim()
+                    .unwrap();
+                let exports = KernelTermExport::machine_export_count();
+                let actual = SpecValue::Shared(root.clone())
+                    .program_truth_claim()
+                    .unwrap();
+                assert_eq!(
+                    KernelTermExport::machine_export_count(),
+                    exports,
+                    "{format:?}"
+                );
+                assert!(!root.has_cached_machine_leaf());
+                assert_eq!(actual, expected, "{format:?}");
             }
         }
     }

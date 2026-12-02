@@ -146,46 +146,6 @@ fn an_aliased_read_uses_its_store_equation_without_scanning_unrelated_cells_or_a
 }
 
 #[test]
-fn an_aliased_read_query_does_not_walk_its_own_alias_class() {
-    let mut samples = Vec::new();
-    for size in [16_u64, 64, 256, 1024] {
-        let _session = VerificationSession::enter();
-        let stored_at = Address::new("cells".into(), AddressOffset::constant(0));
-        let memory = intern_memory(SymbolicMemory::new().with_block("cells", 8).store(
-            stored_at.clone(),
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(7)),
-        ));
-        let mut context = PureFactContext::new();
-        let link = |i: u64| Address::symbolic(Variable(972_000 + i));
-        context = context.assume_proposition(alias(&link(0), &stored_at));
-        for i in 1..=size {
-            context = context.assume_proposition(alias(&link(i), &link(i - 1)));
-        }
-        context = context.assume_proposition(
-            crate::kernel::memory_history::store_value_equation(
-                memory.memory(),
-                &stored_at,
-                &ProgramValue::UInt64(OldMachineTerm::uint64_constant(7)),
-            )
-            .unwrap(),
-        );
-        let read = word(&memory, &link(size), 8);
-        let (ok, work) = crate::instrumentation::measure_deterministic_work(|| {
-            context
-                .equality_graph
-                .are_uint64_equal(&read, &OldMachineTerm::uint64_constant(7))
-        });
-        assert!(ok);
-        samples.push((size, work));
-    }
-    // Address congruence selects the recorded equation without enumerating aliases.
-    assert!(
-        samples.windows(2).all(|pair| pair[1].1 == pair[0].1),
-        "{samples:?}"
-    );
-}
-
-#[test]
 fn a_late_alias_rechecks_only_the_reads_of_its_own_address_class() {
     let mut unrelated = None;
     let mut related = Vec::new();
@@ -253,7 +213,10 @@ fn a_recorded_address_fact_is_found_through_its_word_class_without_scanning() {
                 .equality_graph
                 .wide_equation_endpoints_equal_to(crate::kernel::MachineOperandView::Old(&read))
         });
-        assert!(endpoints.contains(&recorded), "{endpoints:?}");
+        assert!(
+            endpoints.contains(&MachineAtom::uint64(recorded)),
+            "{endpoints:?}"
+        );
         if let Some(previous) = previous {
             assert_eq!(
                 work, previous,

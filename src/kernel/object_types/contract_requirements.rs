@@ -1,7 +1,7 @@
 //! Declaration-only nominal requirements. This never examines a C body or proof.
 use super::*;
 use crate::kernel::spec::walk::{SpecNode, Visit, WalkBudget, walk_spec};
-use crate::kernel::{bits32_constant, uint64_constant};
+use crate::kernel::uint64_constant;
 
 type Origins = Option<Arc<Origin>>;
 enum Origin {
@@ -302,7 +302,8 @@ fn direct_result(value: &SpecExpression) -> bool {
 }
 fn zero(value: &SpecExpression) -> bool {
     match value {
-        SpecExpression::Value(value) => {
+        SpecExpression::Value(value)
+        | SpecExpression::ProgramExpression(ProgramExpression::Value(value)) => {
             if let Some(pointer) = value.value().pointer() {
                 return pointer.is_null();
             }
@@ -319,13 +320,6 @@ fn zero(value: &SpecExpression) -> bool {
                     _ => false,
                 })
         }
-        SpecExpression::ProgramExpression(ProgramExpression::Value(value)) => match value {
-            ProgramValue::Pointer(p) => p.is_null(),
-            ProgramValue::Int32(bits32_constant!(0))
-            | ProgramValue::UInt32(bits32_constant!(0))
-            | ProgramValue::UInt64(uint64_constant!(0)) => true,
-            _ => false,
-        },
         SpecExpression::Cast(value, _) => zero(value),
         _ => false,
     }
@@ -480,10 +474,11 @@ mod tests {
             )
             .is_none()
         );
-        let mut captured = vec![ProgramValue::typed_pointer(
+        let pointer = ProgramValue::typed_pointer(
             Address::symbolic(Variable(701)),
             ProgramType::Int32Pointer,
-        )];
+        );
+        let mut captured = vec![crate::kernel::StoredProgramValue::from(pointer.clone())];
         assert!(
             check_value_requirements(
                 "f",
@@ -494,7 +489,7 @@ mod tests {
             )
             .is_some()
         );
-        captured[0] = captured[0].clone().with_pointer_object_class(Some(class()));
+        captured[0] = pointer.with_pointer_object_class(Some(class())).into();
         assert!(
             check_value_requirements(
                 "f",

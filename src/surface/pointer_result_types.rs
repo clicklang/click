@@ -208,10 +208,15 @@ impl Analysis<'_> {
     ) -> Origins {
         match expression {
             ProgramExpression::Variable(name) => name.named_in(bindings).cloned().flatten(),
-            ProgramExpression::Value(ProgramValue::Pointer(p)) if p.is_null() => {
+            ProgramExpression::Value(literal_value)
+                if let Some(p) = literal_value.value().pointer()
+                    && p.is_null() =>
+            {
                 Some(null_origins())
             }
-            ProgramExpression::Value(ProgramValue::Int32(bits)) if bits.as_const() == Some(0) => {
+            ProgramExpression::Value(bits)
+                if bits.int32_word().and_then(|word| word.word32_constant()) == Some(0) =>
+            {
                 Some(null_origins())
             }
             ProgramExpression::Cast {

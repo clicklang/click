@@ -73,7 +73,7 @@ fn surface_suffix_append_borrows_steps_on_a_small_stack() {
                                 format!("b{index}").into(),
                             )),
                             operator: ComparisonOperator::Equal,
-                            right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(
                                 crate::kernel::int32(1),
                             )),
                         };

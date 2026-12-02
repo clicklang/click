@@ -19,6 +19,21 @@ fn trait_instance_name(path: &[String], arguments: &[String]) -> String {
     name
 }
 
+/// The importer name of the type at `path` with type `arguments`:
+/// `Option<u32>`, `Result<u32, u8>` and `Vec<u8>` as the library's types, at
+/// their short or full paths, and any other as the path's instance,
+/// `cells::Cell<i32>`.
+fn rust_type_instance_name(path: &[String], arguments: &[String]) -> String {
+    use crate::languages::rust::names;
+    let segments = path.iter().map(String::as_str).collect::<Vec<_>>();
+    match arguments {
+        [argument] if names::is_option_path(&segments) => names::option_type_name(argument),
+        [ok, err] if names::is_result_path(&segments) => names::result_type_name(ok, err),
+        [element] if names::is_vec_path(&segments) => names::vec_type_name(element),
+        _ => trait_instance_name(path, arguments),
+    }
+}
+
 /// A Rust sidecar's crate functions named as values, `Doubling(f)` with `f`
 /// written `crate_name::twice`, as the address of the function the importer
 /// names: `&` and the importer name, which reads as C's `&twice`. A path
@@ -861,28 +876,78 @@ impl Parser {
         } else {
             Vec::new()
         };
-        if let [argument] = arguments.as_slice()
-            && crate::languages::rust::names::is_option_path(
-                &path.iter().map(String::as_str).collect::<Vec<_>>(),
-            )
-        {
-            return Ok(crate::languages::rust::names::option_type_name(argument));
+        Ok(rust_type_instance_name(&path, &arguments))
+    }
+
+    /// A type argument as a diagnostic prints it, `u32`, `box_fields::Cell`
+    /// or `Box<box_fields::Cell>`, as the importer names the type: its path
+    /// and its own type arguments, nested to any depth.
+    fn expect_rust_nested_type_name(&mut self) -> Result<String, ClickError> {
+        let path = self.expect_rust_path("type argument")?;
+        let mut arguments = Vec::new();
+        if self.peek() == Some(&Token::LessThan) {
+            self.position += 1;
+            arguments = self.rust_nested_type_arguments()?;
         }
-        if let [ok, err] = arguments.as_slice()
-            && crate::languages::rust::names::is_result_path(
-                &path.iter().map(String::as_str).collect::<Vec<_>>(),
-            )
-        {
-            return Ok(crate::languages::rust::names::result_type_name(ok, err));
+        Ok(rust_type_instance_name(&path, &arguments))
+    }
+
+    /// The type arguments after a list's `<`, each as
+    /// [`Self::expect_rust_nested_type_name`] reads it, with the closing `>`.
+    /// A `>>` closes this list and the one around it.
+    fn rust_nested_type_arguments(&mut self) -> Result<Vec<String>, ClickError> {
+        let mut arguments = vec![self.expect_rust_nested_type_name()?];
+        while self.peek() == Some(&Token::Comma) {
+            self.position += 1;
+            arguments.push(self.expect_rust_nested_type_name()?);
         }
-        if let [element] = arguments.as_slice()
-            && crate::languages::rust::names::is_vec_path(
-                &path.iter().map(String::as_str).collect::<Vec<_>>(),
-            )
-        {
-            return Ok(crate::languages::rust::names::vec_type_name(element));
+        match self.peek() {
+            Some(Token::GreaterThan) => self.position += 1,
+            Some(Token::ShiftRight) => self.tokens[self.position] = Token::GreaterThan,
+            _ => return Err(self.error("expected `,` or `>` after a type argument")),
         }
-        Ok(trait_instance_name(&path, &arguments))
+        Ok(arguments)
+    }
+
+    /// The function a `call(f, j)` selector names, after its first segment
+    /// `first`, written as a diagnostic prints it: a path, `str::as_bytes`,
+    /// with any type arguments, `Box::drop<box_fields::Cell>` or
+    /// `cells::read::<i32>`, or a method of a generic type's instance,
+    /// `cells::Cell<i32>::get`. Returns the importer's name for it, which is
+    /// the call's target.
+    pub(super) fn rust_call_selector_function(
+        &mut self,
+        first: String,
+    ) -> Result<String, ClickError> {
+        // A library path, `str::as_bytes`, arrives as one resolved name.
+        let mut path = first.split("::").map(str::to_owned).collect::<Vec<_>>();
+        loop {
+            if self.peek() == Some(&Token::ColonColon) && self.peek_next() == Some(&Token::LessThan)
+            {
+                self.position += 1;
+            }
+            if self.peek() == Some(&Token::LessThan) {
+                self.position += 1;
+                let arguments = self.rust_nested_type_arguments()?;
+                if self.peek() != Some(&Token::ColonColon) {
+                    return Ok(trait_instance_name(&path, &arguments));
+                }
+                self.position += 1;
+                let method = self.expect_ident("method name")?;
+                let impl_type = rust_type_instance_name(&path, &arguments);
+                let module = (path.len() > 1).then(|| {
+                    crate::languages::rust::names::qualified_name(
+                        path[..path.len() - 1].iter().map(String::as_str),
+                    )
+                });
+                return self.rust_inherent_method(module.as_deref(), &impl_type, &method);
+            }
+            if self.peek() != Some(&Token::ColonColon) {
+                return Ok(trait_instance_name(&path, &[]));
+            }
+            self.position += 1;
+            path.push(self.expect_ident("called function")?);
+        }
     }
 
     /// The scalar type arguments after a function's name, `<i32>`, that
@@ -1837,6 +1902,35 @@ impl Parser {
         };
         if let Some(option) = boxed {
             self.position += if option { 4 } else { 2 };
+            // A box of a box, `Box<Box<u32>>`, is the address of the inner
+            // box's address, a `uint32**`.
+            if !option
+                && matches!(self.peek(), Some(Token::Ident(w)) if w == "Box")
+                && self.peek_next() == Some(&Token::LessThan)
+            {
+                let inner = self.parse_rust_type()?;
+                if self.peek() == Some(&Token::ShiftRight) {
+                    self.tokens[self.position] = Token::GreaterThan;
+                } else {
+                    self.expect(Token::GreaterThan)?;
+                }
+                let interface_type = if inner.struct_name.is_some() {
+                    InterfaceType::Int32PointerPointer
+                } else {
+                    inner
+                        .interface_type
+                        .pointer_type()
+                        .ok_or_else(|| self.error("a box of this box is not supported"))?
+                };
+                return Ok(ParsedType {
+                    interface_type,
+                    struct_pointer: inner.struct_name.is_some(),
+                    struct_name: inner.struct_name,
+                    constant: false,
+                    pointee_constant: false,
+                    reference: false,
+                });
+            }
             let spelling = self.expect_rust_type_name("boxed type")?;
             for _ in 0..1 + usize::from(option) {
                 if self.peek() == Some(&Token::ShiftRight) {
@@ -2099,7 +2193,7 @@ impl Parser {
             );
             let expression = match contract_expression_as_program_expression(&operand) {
                 Some(expression) => expression,
-                None if integer_target => ProgramExpression::Value(int32(0)),
+                None if integer_target => ProgramExpression::value(int32(0)),
                 None => return Err(self.error("scalar cast expects a current C expression; put old(...) around the whole cast for an entry-state value")),
             };
             // Keep the same operand-bearing representation as a C-style
@@ -2219,4 +2313,75 @@ pub(super) fn rust_signature_hint(parsed: &ParsedFunctionSignature) -> Option<St
         format!(" -> {}", scalar_name(signature.return_type)?)
     };
     Some(format!("fn {name}({}){return_type}", parameters.join(", ")))
+}
+
+#[cfg(test)]
+mod call_selector_tests {
+    use super::*;
+    use crate::languages::rust::names;
+
+    /// The step a Rust sidecar's code region `written` parses to, and that
+    /// step as a diagnostic prints it.
+    fn parse_and_print(written: &str) -> (Vec<SourcePathStep>, String) {
+        let mut parser = Parser::new(written).unwrap();
+        parser.language = SourceLanguage::Rust;
+        let region = parser.parse_code_region_ref().unwrap();
+        assert_eq!(parser.peek(), None, "{written} is read whole");
+        let printed = names::display_rust_names(
+            &crate::surface::diagnostics::describe_code_region_ref(&region),
+        )
+        .into_owned();
+        let CodeRegionRef::Path(steps) = region else {
+            panic!("{written} is a source path");
+        };
+        (steps, printed)
+    }
+
+    #[test]
+    fn a_rust_call_selector_names_its_function_as_the_importer_does() {
+        let cell = names::qualified_name(["box_fields", "Cell"]);
+        let mut drop = names::qualified_name(["Box", "drop"]);
+        names::push_type_argument(&mut drop, &cell);
+        let (steps, printed) = parse_and_print("call(Box::drop<box_fields::Cell>, 1)");
+        assert_eq!(steps, [SourcePathStep::Call(drop, 1)]);
+        assert_eq!(printed, "call(Box::drop<box_fields::Cell>, 1)");
+        // A turbofish names the same instance.
+        let (turbofish, _) = parse_and_print("call(Box::drop::<box_fields::Cell>, 1)");
+        assert_eq!(turbofish, steps);
+        // Nested type arguments close with `>>`.
+        let mut boxed = String::from("Box");
+        names::push_type_argument(&mut boxed, "u32");
+        let mut new = names::qualified_name(["Box", "new"]);
+        names::push_type_argument(&mut new, &boxed);
+        let (nested, _) = parse_and_print("call(Box::new<Box<u32>>, 0)");
+        assert_eq!(nested, [SourcePathStep::Call(new, 0)]);
+        let (option, _) = parse_and_print("call(Option::unwrap<Option<u32>>, 0)");
+        let mut unwrap = names::qualified_name(["Option", "unwrap"]);
+        names::push_type_argument(&mut unwrap, &names::option_type_name("u32"));
+        assert_eq!(option, [SourcePathStep::Call(unwrap, 0)]);
+        // A path without type arguments is the importer's path name.
+        let (path, printed) = parse_and_print("call(str::as_bytes, 0)");
+        assert_eq!(
+            path,
+            [SourcePathStep::Call(
+                names::qualified_name(["str", "as_bytes"]),
+                0
+            )]
+        );
+        assert_eq!(printed, "call(str::as_bytes, 0)");
+    }
+
+    #[test]
+    fn a_printed_rust_call_selector_reads_back_as_itself() {
+        for written in [
+            "statement(1).call(Box::new<box_fields::Cell>, 0)",
+            "call(Box::drop<box_fields::Cell>, 1)",
+            "call(Option::unwrap<u32>, 0)",
+            "call(cells::read<i32>, 2)",
+            "call(cells::Cell<i32>::get, 0)",
+            "call(Guard_drop, 0)",
+        ] {
+            assert_eq!(parse_and_print(written).1, written);
+        }
+    }
 }

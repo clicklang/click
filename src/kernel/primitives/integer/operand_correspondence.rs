@@ -89,6 +89,19 @@ fn shared_operand_leaf_pairs_with_policy(
                 pairs.insert(key, (a == b).then(Pairs::default));
                 continue;
             }
+            // A conversion is an exact leaf for correspondence. Its payload
+            // and destination must agree before considering any load pairs.
+            let (left_integer, right_integer) =
+                (a.stored_integer_conversion(), b.stored_integer_conversion());
+            if left_integer.is_some() || right_integer.is_some() {
+                pairs.insert(key, (left_integer == right_integer).then(Pairs::default));
+                continue;
+            }
+            let (left_guard, right_guard) = (a.boolean_conversion(), b.boolean_conversion());
+            if left_guard.is_some() || right_guard.is_some() {
+                pairs.insert(key, (left_guard == right_guard).then(Pairs::default));
+                continue;
+            }
             // Exact retained inputs can have different producer identities
             // to preserve metadata. Numeric syntax equality relates their
             // values without replacing either payload or consulting facts.

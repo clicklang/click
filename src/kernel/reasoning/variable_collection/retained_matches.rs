@@ -6,6 +6,49 @@ use crate::kernel::{KernelMatch, KernelTermNode, KernelType};
 
 type Variables = crate::persistent::PersistentSet<Variable>;
 
+pub(super) fn machine_scope_summary(
+    matched: &KernelMatch,
+    summaries: &mut ScopeSummaries,
+) -> IntegerScopeSummary {
+    let mut export = KernelTermExport::default();
+    let scrutinee = export
+        .algebraic(&matched.arguments[0])
+        .expect("match scrutinee");
+    let mut result = collect_algebraic_scope_summary(&scrutinee, summaries);
+    for (arm, body) in matched.arms.iter().zip(&matched.arguments[1..]) {
+        for binding in &arm.bindings {
+            if checked_collection_checkpoint() {
+                return IntegerScopeSummary::default();
+            }
+            let field = if binding.is_shared_machine_operand() {
+                collect_machine_operand_scope_summary(
+                    MachineOperandView::Shared(binding),
+                    summaries,
+                )
+            } else if binding.ty() == &KernelType::Integer {
+                collect_integer_scope_summary_shared(
+                    &SharedIntegerTerm::from_root(binding.clone()),
+                    summaries,
+                )
+            } else {
+                collect_scope_summary_in_argument(
+                    &export.argument(binding).expect("match binding"),
+                    summaries,
+                )
+            };
+            result.merge(field);
+        }
+        if checked_collection_checkpoint() {
+            return IntegerScopeSummary::default();
+        }
+        result.merge(collect_machine_operand_scope_summary(
+            MachineOperandView::Shared(body),
+            summaries,
+        ));
+    }
+    result
+}
+
 pub(crate) fn collect_match_variables(
     matched: &KernelMatch,
     mode: FoldVariableRead,
@@ -181,6 +224,27 @@ mod tests {
                 },
             }],
         };
+        let format = MachineIntegerType::Int32;
+        let conditional = OldMachineTerm::If {
+            condition: StoredConditionTerm::variable(Variable(1)),
+            then_term: Box::new(native.clone()),
+            else_term: Box::new(OldMachineTerm::constant(0)),
+        };
+        let expected = collect_bitvector_scope_summary(&conditional, &mut HashMap::new()).max;
+        assert_eq!(expected, 3);
+        let conditional = SharedMachineIntegerTerm::from_shared(
+            format,
+            KernelTermImport::default()
+                .machine_arithmetic(format, &conditional)
+                .unwrap(),
+        )
+        .unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            collect_machine_scope_summary(&conditional, &mut HashMap::new()).max,
+            expected
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         let common = KernelMatch::import_machine(
             &mut KernelTermImport::default(),
             MachineIntegerType::Int32,

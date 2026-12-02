@@ -1,5 +1,4 @@
 use super::*;
-use crate::kernel::{bits32_constant, constant_u32};
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -1282,7 +1281,7 @@ fn rewrite_contract_expression_exact(
                     ProgramExpression::Cast { .. } | ProgramExpression::TypedLoad { .. }
                 ) =>
                 {
-                    ProgramExpression::Value(int32(0))
+                    crate::kernel::program_expression::int32_literal(0)
                 }
                 None => return (expression.clone(), false),
             };
@@ -2540,7 +2539,7 @@ pub(in crate::surface) fn collect_click_proposition_referenced_names(
 /// Lexical binders remove only named dependencies, never physical declarations.
 pub(in crate::surface) trait ReferencedBinding: Ord + From<String> {
     fn program(binding: &crate::kernel::BindingName) -> Option<Self>;
-    fn captured_value(_value: &ProgramValue, _names: &mut BTreeSet<Self>)
+    fn captured_value(_value: &crate::kernel::StoredProgramValue, _names: &mut BTreeSet<Self>)
     where
         Self: Sized,
     {
@@ -3546,7 +3545,7 @@ pub(in crate::surface) fn pure_function_result_value(
     let lowered = ProgramExpression::Cast {
         expression: Box::new(
             contract_expression_as_program_expression(&value)
-                .unwrap_or(ProgramExpression::Value(int32(0))),
+                .unwrap_or(crate::kernel::program_expression::int32_literal(0)),
         ),
         target_type,
         // At an 8- or 16-bit result the body's arithmetic is at that type
@@ -3620,7 +3619,7 @@ pub(in crate::surface) fn pure_function_parameter_argument(
     if let Some(ty) = parameter.click_type().interface_type()
         && argument_is_null_pointer_constant(literal, ty)
     {
-        return SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+        return SyntaxTerm::ProgramExpression(ProgramExpression::value(
             ProgramValue::typed_pointer(Address::null(), ty.to_kernel_type()),
         ));
     }
@@ -3634,7 +3633,7 @@ pub(in crate::surface) fn pure_function_parameter_argument(
         lowered: ProgramExpression::Cast {
             expression: Box::new(
                 contract_expression_as_program_expression(argument)
-                    .unwrap_or(ProgramExpression::Value(int32(0))),
+                    .unwrap_or(crate::kernel::program_expression::int32_literal(0)),
             ),
             target_type,
             integer_mode,
@@ -4007,7 +4006,7 @@ fn substitute_contract_expression_node(
                     ProgramExpression::Cast { .. } | ProgramExpression::TypedLoad { .. }
                 ) =>
                 {
-                    ProgramExpression::Value(int32(0))
+                    crate::kernel::program_expression::int32_literal(0)
                 }
                 None => return Err("C unary operand is not a C expression".to_string()),
             };
@@ -4392,10 +4391,13 @@ fn substitute_program_expression_as_contract_with_numerals_in(
     }
 
     match expression {
-        ProgramExpression::Value(ProgramValue::Int32(bits32_constant!(value)))
-            if contextual_numerals =>
+        ProgramExpression::Value(value)
+            if contextual_numerals
+                && let Some(bits) = value
+                    .int32_word()
+                    .and_then(|word| word.written_input_view().written_word32()) =>
         {
-            let signed = constant_u32(*value) as i32;
+            let signed = bits as i32;
             let literal = SyntaxTerm::IntegerLiteral(i64::from(signed).unsigned_abs().to_string());
             Ok(if signed < 0 {
                 SyntaxTerm::Negate(Box::new(literal))
@@ -4965,7 +4967,7 @@ pub(in crate::surface) fn contract_expression_as_program_expression_resolving_fi
         SyntaxTerm::ResourceField(access) => field(access),
         SyntaxTerm::IntegerLiteral(value) => {
             let value = value.parse::<u64>().ok()?;
-            Some(ProgramExpression::Value(if value <= i32::MAX as u64 {
+            Some(ProgramExpression::value(if value <= i32::MAX as u64 {
                 int32(value as u32)
             } else if value <= i64::MAX as u64 {
                 ProgramValue::Int64(OldMachineTerm::int64_constant(value as i64))
@@ -4978,12 +4980,12 @@ pub(in crate::surface) fn contract_expression_as_program_expression_resolving_fi
                 && let Ok(value) = value.parse::<u64>()
                 && value <= (i32::MAX as u64) + 1
             {
-                return Some(ProgramExpression::Value(int32(
+                return Some(crate::kernel::program_expression::int32_literal(
                     0u32.wrapping_sub(value as u32),
-                )));
+                ));
             }
             Some(ProgramExpression::Subtract(
-                Box::new(ProgramExpression::Value(int32(0))),
+                Box::new(crate::kernel::program_expression::int32_literal(0)),
                 Box::new(contract_expression_as_program_expression(inner)?),
             ))
         }
@@ -5369,7 +5371,9 @@ mod tests {
         let atom = |left: SyntaxTerm| SyntaxProposition::Comparison {
             left,
             operator: ComparisonOperator::Equal,
-            right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
+            right: SyntaxTerm::ProgramExpression(crate::kernel::program_expression::int32_literal(
+                0,
+            )),
         };
         let build = |free: SyntaxTerm| {
             SyntaxProposition::And(
@@ -5394,7 +5398,8 @@ mod tests {
                 )),
             )
         };
-        let replacement = SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(7)));
+        let replacement =
+            SyntaxTerm::ProgramExpression(crate::kernel::program_expression::int32_literal(7));
         let actual = substitute_click_proposition(
             &build(variable("x")),
             &BTreeMap::from([("x".to_owned(), replacement.clone())]),
@@ -5456,13 +5461,13 @@ mod tests {
         let expression = SyntaxTerm::ArrayIndex {
             base: Box::new(source_base.clone()),
             indexes: vec![
-                SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
-                SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(1))),
+                SyntaxTerm::ProgramExpression(crate::kernel::program_expression::int32_literal(0)),
+                SyntaxTerm::ProgramExpression(crate::kernel::program_expression::int32_literal(1)),
             ],
             dimensions: vec![2, 2],
             lowered: ProgramExpression::Index(
                 Box::new(ProgramExpression::Variable("old".into())),
-                Box::new(ProgramExpression::Value(int32(1))),
+                Box::new(crate::kernel::program_expression::int32_literal(1)),
             ),
         };
         let (rewritten, changed) =
@@ -5475,7 +5480,7 @@ mod tests {
             lowered,
             ProgramExpression::Index(
                 Box::new(ProgramExpression::Variable("new".into())),
-                Box::new(ProgramExpression::Value(int32(1))),
+                Box::new(crate::kernel::program_expression::int32_literal(1)),
             )
         );
     }
@@ -5486,13 +5491,13 @@ mod tests {
         let expression = SyntaxTerm::ArrayIndex {
             base: Box::new(source_base.clone()),
             indexes: vec![
-                SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
-                SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(1))),
+                SyntaxTerm::ProgramExpression(crate::kernel::program_expression::int32_literal(0)),
+                SyntaxTerm::ProgramExpression(crate::kernel::program_expression::int32_literal(1)),
             ],
             dimensions: vec![2, 2],
             lowered: ProgramExpression::Index(
                 Box::new(ProgramExpression::Variable("old".into())),
-                Box::new(ProgramExpression::Value(int32(1))),
+                Box::new(crate::kernel::program_expression::int32_literal(1)),
             ),
         };
         let target = SyntaxTerm::Call {

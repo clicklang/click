@@ -364,10 +364,12 @@ pub(super) fn fixed_memory_bound(expression: &ProgramExpression) -> Option<Progr
     let ProgramExpression::Value(value) = expression else {
         return None;
     };
-    match value {
-        ProgramValue::Int32(bits32_constant!(_))
-        | ProgramValue::Int64(int64_constant!(_))
-        | ProgramValue::UInt64(uint64_constant!(_)) => Some(value.clone()),
+    let (format, word) = value.value().written_machine()?;
+    let literal = word.written_input_view().literal()?;
+    match (format, &literal) {
+        (MachineIntegerType::Int32, bits32_constant!(_)) => Some(ProgramValue::Int32(literal)),
+        (MachineIntegerType::Int64, int64_constant!(_)) => Some(ProgramValue::Int64(literal)),
+        (MachineIntegerType::UInt64, uint64_constant!(_)) => Some(ProgramValue::UInt64(literal)),
         _ => None,
     }
 }

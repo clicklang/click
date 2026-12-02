@@ -1,7 +1,6 @@
 use super::*;
 use crate::kernel::{OffsetTree, OffsetView};
 use crate::kernel::{ResourceFieldSchema, ResourceTerm};
-use crate::kernel::{bits32_constant, constant_u32, int32_constant};
 
 pub(in crate::surface) fn construction_result_layout(
     parsed: &crate::languages::interface::ImportedFunction,
@@ -36,10 +35,10 @@ pub(in crate::surface) fn construction_result_resource(
         }
         // A symbolic struct's result is its `sizeof` bytes, as a value of
         // the struct held whole reaches.
-        size @ crate::kernel::LayoutSize::Of(_) => MemorySegment::new(
+        crate::kernel::LayoutSize::Of(layout) => MemorySegment::new(
             crate::kernel::program_expression::cast(result, ProgramType::UInt8Pointer),
-            ProgramExpression::Value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(0))),
-            ProgramExpression::Value(ProgramValue::UInt64(size.term())),
+            crate::kernel::program_expression::uint64_literal(0),
+            layout.size_expression(),
         ),
     };
     Ok(Some(ResourceSpec::owned_memory(
@@ -227,7 +226,7 @@ fn initial_pointer_argument(
     required: Option<crate::kernel::effective_type::CAccessClass>,
 ) -> ProgramExpression {
     let parameter = parameter.to_kernel_parameter();
-    ProgramExpression::Value(
+    ProgramExpression::value(
         ProgramValue::typed_pointer(pointer, parameter.program_type())
             .with_contract_pointer_object_class(parameter.pointee_class(), required, index, scope),
     )
@@ -264,7 +263,7 @@ fn input_arguments(
         }
         match parameter.interface_type() {
             InterfaceType::Parameter(name) => {
-                arguments.push(ProgramExpression::Value(
+                arguments.push(ProgramExpression::value(
                     crate::kernel::symbolic_call_result(
                         crate::kernel::ProgramType::Parameter(name),
                         Variable(arguments.len() as u64),
@@ -304,19 +303,8 @@ fn input_arguments(
                 } else {
                     slice
                 };
-                arguments.push(ProgramExpression::Value(ProgramValue::Pointer(slice)));
+                arguments.push(ProgramExpression::value(ProgramValue::Pointer(slice)));
             }
-            InterfaceType::Int128 => {
-                arguments.push(ProgramExpression::Value(ProgramValue::Int128(
-                    OldMachineTerm::Variable(Variable(arguments.len() as u64)),
-                )));
-            }
-            InterfaceType::UInt128 => {
-                arguments.push(ProgramExpression::Value(ProgramValue::UInt128(
-                    OldMachineTerm::Variable(Variable(arguments.len() as u64)),
-                )));
-            }
-
             InterfaceType::Void => {
                 return Err(ClickError::new(format!(
                     "parameter `{}` cannot have type void",
@@ -325,7 +313,7 @@ fn input_arguments(
             }
             // A `Bool` parameter is a binder of the kernel sort (Stage 5).
             InterfaceType::Bool => {
-                arguments.push(ProgramExpression::Value(
+                arguments.push(ProgramExpression::value(
                     crate::kernel::ProgramValue::bool_variable(Variable(arguments.len() as u64)),
                 ));
             }
@@ -433,50 +421,31 @@ fn input_arguments(
                 );
                 arguments.push(initial_pointer_argument(pointer, parameter, index, scope));
             }
-            InterfaceType::Int8 => {
-                arguments.push(ProgramExpression::Value(ProgramValue::Int8(
-                    OldMachineTerm::Variable(Variable(arguments.len() as u64)),
-                )));
-            }
-            InterfaceType::Int16 => {
-                arguments.push(ProgramExpression::Value(ProgramValue::Int16(
-                    OldMachineTerm::Variable(Variable(arguments.len() as u64)),
-                )));
-            }
-            InterfaceType::Int32 => {
-                arguments.push(ProgramExpression::Value(ProgramValue::Int32(
-                    OldMachineTerm::Variable(Variable(arguments.len() as u64)),
-                )));
-            }
-            InterfaceType::Char(crate::languages::c::syntax::PlainChar::Signed) => {
-                arguments.push(ProgramExpression::Value(ProgramValue::Int8(
-                    OldMachineTerm::Variable(Variable(arguments.len() as u64)),
-                )));
-            }
-            InterfaceType::Char(crate::languages::c::syntax::PlainChar::Unsigned)
-            | InterfaceType::UInt8 => {
-                arguments.push(ProgramExpression::Value(ProgramValue::UInt8(
-                    OldMachineTerm::Variable(Variable(arguments.len() as u64)),
-                )));
-            }
-            InterfaceType::UInt16 => {
-                arguments.push(ProgramExpression::Value(ProgramValue::UInt16(
-                    OldMachineTerm::Variable(Variable(arguments.len() as u64)),
-                )));
-            }
-            InterfaceType::UInt32 => {
-                arguments.push(ProgramExpression::Value(ProgramValue::UInt32(
-                    OldMachineTerm::Variable(Variable(arguments.len() as u64)),
-                )));
+            ty @ (InterfaceType::Int8
+            | InterfaceType::Int16
+            | InterfaceType::Int32
+            | InterfaceType::Char(_)
+            | InterfaceType::UInt8
+            | InterfaceType::UInt16
+            | InterfaceType::UInt32
+            | InterfaceType::Int128
+            | InterfaceType::UInt128) => {
+                let root = crate::kernel::KernelTerm::variable(
+                    crate::kernel::KernelType::Program(ty.to_kernel_type()),
+                    Variable(index as u64),
+                );
+                arguments.push(ProgramExpression::value(
+                    crate::kernel::ExecutionValue::Shared(root),
+                ));
             }
             InterfaceType::Int64(_) => {
-                arguments.push(ProgramExpression::Value(
+                arguments.push(ProgramExpression::value(
                     ProgramValue::Int64(OldMachineTerm::Variable(Variable(arguments.len() as u64)))
                         .complete_word(Address::symbolic(input_pointer_variable(scope, index)?)),
                 ));
             }
             InterfaceType::UInt64(_) => {
-                arguments.push(ProgramExpression::Value(
+                arguments.push(ProgramExpression::value(
                     ProgramValue::UInt64(OldMachineTerm::Variable(
                         Variable(arguments.len() as u64),
                     ))
@@ -484,12 +453,12 @@ fn input_arguments(
                 ));
             }
             InterfaceType::Float32 => {
-                arguments.push(ProgramExpression::Value(ProgramValue::Float32(
+                arguments.push(ProgramExpression::value(ProgramValue::Float32(
                     OldMachineTerm::Variable(Variable(arguments.len() as u64)),
                 )));
             }
             InterfaceType::Float64 => {
-                arguments.push(ProgramExpression::Value(ProgramValue::Float64(
+                arguments.push(ProgramExpression::value(ProgramValue::Float64(
                     OldMachineTerm::Variable(Variable(arguments.len() as u64)),
                 )));
             }
@@ -709,7 +678,7 @@ pub(in crate::surface) fn initial_call_state(
             }
             let scope = crate::kernel::ResourceDescription::new(
                 name.clone(),
-                vec![arguments.get(0).expect("argument index").into_native()].into(),
+                crate::kernel::ResourceArguments::from_stored(arguments.stored_field(0)),
                 ResourceFieldSchema::new(vec![]).expect("empty resource schema"),
             )
             .with_population_arity(arguments.len());
@@ -784,7 +753,7 @@ pub(in crate::surface) fn initial_call_state(
     INPUT_POINTER_PLACES.with(|places| {
         let mut places = places.borrow_mut();
         for (index, argument) in arguments.iter().take(parameters.len()).enumerate() {
-            if let ProgramExpression::Value(ProgramValue::Pointer(pointer)) = argument
+            if let Some(pointer) = argument.pointer_literal()
                 && let Some(variable) = input_pointer_identity(pointer)
             {
                 places.insert(variable, (scope, index, pointer.clone()));
@@ -1070,26 +1039,22 @@ fn mark_uninitialized_resource_memory(
             let (start, span) =
                 match evaluate_requirement_segment(parameter_binding, &state, segment) {
                     Ok(evaluated) => {
-                        let span = match (&evaluated.start, &evaluated.end) {
-                            (bits32_constant!(start), bits32_constant!(end)) => {
-                                if constant_u32(*end) <= constant_u32(*start) {
+                        let (start, end) = evaluated.range.retained_bounds();
+                        let span = match (
+                            start.operand_view().written_input_view().written_word32(),
+                            end.operand_view().written_input_view().written_word32(),
+                        ) {
+                            (Some(start), Some(end)) => {
+                                if end <= start {
                                     continue;
                                 }
-                                (constant_u32(*end) - constant_u32(*start))
-                                    .checked_mul(element_width)
-                                    .ok_or_else(|| {
-                                        ClickError::new(
-                                            "`uninitialized` segment overflows byte count",
-                                        )
-                                    })?
+                                (end - start).checked_mul(element_width).ok_or_else(|| {
+                                    ClickError::new("`uninitialized` segment overflows byte count")
+                                })?
                             }
                             _ => SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN,
                         };
-                        let start = offset_pointer_by_elements(
-                            evaluated.base,
-                            evaluated.start,
-                            element_width,
-                        );
+                        let start = evaluated.written_start_pointer();
                         (start, span)
                     }
                     // Wide bounds, such as `buffer[0..size]` with a `uint64`
@@ -1249,21 +1214,22 @@ fn check_segment_base_loadability(
     );
     // The address of the cell, not its content: a base whose address this
     // entry cannot evaluate is reported by the clause's own lowering.
-    let Ok(ProgramValue::Pointer(cell)) =
-        crate::surface::proof::evaluate_program_expression_through_kernel(
-            pointer,
-            assumptions,
-            ContractEnvironment::new(&values, &array_refs).with_parameters(parameter_binding),
-            state,
-            None,
-        )
-    else {
+    let Ok(value) = crate::surface::proof::evaluate_program_expression_through_kernel(
+        pointer,
+        assumptions,
+        ContractEnvironment::new(&values, &array_refs).with_parameters(parameter_binding),
+        state,
+        None,
+    ) else {
+        return Ok(());
+    };
+    let Some(cell) = value.pointer() else {
         return Ok(());
     };
     let obligation = Proposition::MemoryLoadable {
         point: state.memory_point(),
         memory: state.memory().clone(),
-        base: cell.into_pointer(),
+        base: cell.address().clone(),
         bytes: (OldMachineTerm::constant(value_type.byte_width())).into(),
         wide: false,
     };
@@ -1383,12 +1349,15 @@ fn materialize_access_segment_cells(
     // A whole object of a symbolic layout, `[p, p + sizeof(S))`, has its
     // fields at their offsets, fixed or `offsetof` terms: each is observed
     // as a concrete object's is.
-    if let (
-        ProgramExpression::Value(ProgramValue::UInt64(start)),
-        ProgramExpression::Value(ProgramValue::UInt64(end)),
-    ) = (&source_segment.start, &source_segment.end)
-        && start.uint64_as_const() == Some(0)
-        && let Some((layout, None)) = crate::kernel::SymbolicLayoutName::of_term(end)
+    if let (Some(start), Some(end)) = (
+        source_segment
+            .start
+            .machine_word(crate::kernel::MachineIntegerType::UInt64),
+        source_segment
+            .end
+            .machine_word(crate::kernel::MachineIntegerType::UInt64),
+    ) && start.uint64_constant() == Some(0)
+        && let Some((layout, None)) = crate::kernel::SymbolicLayoutName::of_operand(end)
     {
         let Ok(base) = crate::surface::checking::evaluate_requirement_segment_base(
             parameter_binding,
@@ -1422,14 +1391,12 @@ fn materialize_access_segment_cells(
     else {
         return Ok(memory);
     };
-    let (int32_constant!(start), bits32_constant!(end)) = (&segment.start, &segment.end) else {
+    let Some((start, end)) = segment.written_seed_bounds() else {
         return Ok(memory);
     };
-    if constant_u32(*end) < constant_u32(*start) {
+    if end < start {
         return Err(ClickError::new(format!(
-            "resource segment has an end before its start: {start}..{end}",
-            start = constant_u32(*start),
-            end = constant_u32(*end)
+            "resource segment has an end before its start: {start}..{end}"
         )));
     }
 
@@ -1447,7 +1414,7 @@ fn materialize_access_segment_cells(
         for field in layout.fields().values() {
             memory = visit_struct_field_cells(
                 field,
-                &segment.base,
+                segment.range.base(),
                 memory,
                 |memory, pointer, element_type| {
                     if !seeds_symbolic_field_cell(element_type)
@@ -1466,9 +1433,9 @@ fn materialize_access_segment_cells(
         contract_segment_struct_layout(parameter_binding.parameters, source_segment)
             .filter(|layout| layout.size().bytes().is_some())
     {
-        for index in constant_u32(*start)..constant_u32(*end) {
+        for index in start..end {
             let element_pointer = offset_pointer_by_elements(
-                segment.base.clone(),
+                segment.range.base().clone(),
                 OldMachineTerm::constant(index),
                 layout.size_bytes(),
             );
@@ -1495,7 +1462,7 @@ fn materialize_access_segment_cells(
     let element_type = contract_segment_element_type(parameter_binding.parameters, &segment.source);
     let mut element_width =
         contract_segment_element_width(parameter_binding.parameters, &segment.source);
-    let (mut start, mut end) = (constant_u32(*start), constant_u32(*end));
+    let (mut start, mut end) = (start, end);
     // A typed element wider than the segment's stride is one cell of its
     // own width (see `ConcreteMemoryRangeSeed::with_element_cells`).
     let width = element_type.byte_width();
@@ -1508,11 +1475,11 @@ fn materialize_access_segment_cells(
         end = end * element_width / width;
         element_width = width;
     }
-    let source = entry_cell_source(&entry, &fallback, &segment.base, element_type);
+    let source = entry_cell_source(&entry, &fallback, segment.range.base(), element_type);
     // One run for the segment's elements, spelled from the segment's own
     // base as each element's pointer is (see `memory_with_symbolic_loadable_cells`).
     Ok(memory.with_seeded_cells_at(
-        segment.base.clone(),
+        segment.range.base().clone(),
         element_width,
         element_type,
         start,
@@ -2323,11 +2290,7 @@ fn lower_resource_clause_with_values_mode_at_entry(
                 result,
             )
             .map_err(|error| error.with_context("could not lower declared resource quantity"))?;
-            let ProgramValue::Int32(quantity) = quantity else {
-                return Err(ClickError::new(
-                    "declared resource quantity must evaluate to int32",
-                ));
-            };
+            let quantity = stored_resource_quantity(quantity)?;
             let lowered = lower_resource_clause_with_values_mode_at_entry(
                 resource,
                 clause_parameters,
@@ -2342,7 +2305,7 @@ fn lower_resource_clause_with_values_mode_at_entry(
                     "declared resource quantity requires owned authority",
                 ));
             };
-            Ok(ResourceFact::own_quantity(resource, quantity))
+            Ok(ResourceFact::own_quantity_stored(resource, quantity))
         }
         ResourceClause::ViewMemory(segment) => {
             let range = lower_resource_segment_with_values(
@@ -2438,11 +2401,11 @@ fn lower_resource_clause_with_values_mode_at_entry(
                     ))
                 })?;
                 let matches_type = if name == ResourceFact::ALLOCATION_RESOURCE_NAME && index == 0 {
-                    program_value_matches_allocation_pointer(&value)
+                    resource_value_matches_allocation_pointer(&value)
                 } else if name == ResourceFact::ALLOCATION_RESOURCE_NAME && index == 1 {
-                    program_value_matches_allocation_size(&value)
+                    resource_value_matches_allocation_size(&value)
                 } else {
-                    program_value_matches_click_type(&value, *parameter_type)
+                    retained_value_matches_click_type(&value, *parameter_type)
                 };
                 if !matches_type {
                     let (naming_parameters, naming_arguments) =
@@ -2452,7 +2415,7 @@ fn lower_resource_clause_with_values_mode_at_entry(
                         crate::surface::diagnostics::describe_contract_expression(
                             &original_argument
                         ),
-                        crate::surface::diagnostics::describe_program_value(
+                        crate::surface::diagnostics::describe_execution_value(
                             &value,
                             ParameterBinding::new(&naming_parameters, &naming_arguments)
                         ),
@@ -2463,8 +2426,12 @@ fn lower_resource_clause_with_values_mode_at_entry(
                 resource_values
                     .push(value.resource_argument_at_type(parameter_type.to_kernel_type()));
             }
+            let only_pointer = || match resource_values.as_slice() {
+                [value] => value.pointer(),
+                _ => None,
+            };
             if name == "mutex_guard" {
-                let [ProgramValue::Pointer(mutex)] = resource_values.as_slice() else {
+                let Some(mutex) = only_pointer() else {
                     return Err(ClickError::new("mutex_guard expects one mutex pointer"));
                 };
                 let guard = crate::kernel::program_mutex_guard_resource(
@@ -2545,7 +2512,7 @@ fn lower_resource_clause_with_values_mode_at_entry(
                 )));
             }
             if name == "mutex_live" {
-                let [ProgramValue::Pointer(mutex)] = resource_values.as_slice() else {
+                let Some(mutex) = only_pointer() else {
                     return Err(ClickError::new("mutex_live expects one mutex pointer"));
                 };
                 let guard = crate::kernel::program_mutex_live_resource(
@@ -2560,7 +2527,7 @@ fn lower_resource_clause_with_values_mode_at_entry(
                 });
             }
             if let Some(side) = crate::kernel::PublicationSide::for_keyword(name) {
-                let [ProgramValue::Pointer(flag)] = resource_values.as_slice() else {
+                let Some(flag) = only_pointer() else {
                     return Err(ClickError::new(format!(
                         "{name} expects one atomic flag pointer"
                     )));
@@ -2609,7 +2576,7 @@ fn lower_resource_clause_with_values_mode_at_entry(
                 });
             }
             if name == "mutex_use" {
-                let [ProgramValue::Pointer(mutex)] = resource_values.as_slice() else {
+                let Some(mutex) = only_pointer() else {
                     return Err(ClickError::new("mutex_use expects one mutex pointer"));
                 };
                 let guard = if let Some(protected) = resource_type_arguments.first() {
@@ -2653,20 +2620,19 @@ fn lower_resource_clause_with_values_mode_at_entry(
                     ResourceAccessMode::View => ResourceFact::View(guard.resource().clone()),
                 });
             }
+            let arguments = crate::kernel::ResourceArguments::from_stored(
+                resource_values
+                    .into_iter()
+                    .map(crate::kernel::StoredResourceField::from_program),
+            );
             let resource = match kind {
                 ResourceKind::Composite => Resource::Composite {
                     name: name.clone(),
-                    arguments: resource_values
-                        .into_iter()
-                        .map(AlgebraicValue::Program)
-                        .collect(),
+                    arguments,
                 },
                 ResourceKind::Token => Resource::Token {
                     name: name.clone(),
-                    arguments: resource_values
-                        .into_iter()
-                        .map(AlgebraicValue::Program)
-                        .collect(),
+                    arguments,
                 },
             };
             Ok(match access {
@@ -2675,6 +2641,19 @@ fn lower_resource_clause_with_values_mode_at_entry(
             })
         }
     }
+}
+
+fn stored_resource_quantity(
+    value: crate::kernel::ExecutionValue,
+) -> Result<crate::kernel::StoredMachineTerm, ClickError> {
+    if value.program_type() == ProgramType::Int32
+        && let Some(term) = crate::kernel::StoredMachineTerm::from_value(value)
+    {
+        return Ok(term);
+    }
+    Err(ClickError::new(
+        "declared resource quantity must evaluate to int32",
+    ))
 }
 
 fn evaluate_resource_argument_with_state(
@@ -2686,26 +2665,29 @@ fn evaluate_resource_argument_with_state(
     entry_state: &ExecutionState,
     state: &ExecutionState,
     result: Option<FixedStateResult<'_>>,
-) -> Result<ProgramValue, ClickError> {
+) -> Result<crate::kernel::ExecutionValue, ClickError> {
     if retained_state == crate::kernel::ResourceStateSource::Entry {
-        let direct = crate::surface::proof::evaluate_fixed_state_expression_through_kernel(
-            original,
-            assumptions,
-            contract_environment,
-            FixedStateFrame {
-                pre_state: entry_state,
-                state,
-                result,
-                recorded_states: &RecordedStates::new(),
-            },
-            SpecDefinitions::new(
-                &PredicateEnvironment::new(&[]),
-                &ClickFunctionEnvironment::new(&[]),
-            ),
-            &BTreeSet::new(),
-        )
-        .map_err(ClickError::new)?;
-        return Ok(direct);
+        let (direct, _) =
+            crate::surface::proof::capture_fixed_state_retained_expression_with_guards(
+                original,
+                assumptions,
+                contract_environment,
+                BTreeMap::new(),
+                &PersistentBinderMap::default(),
+                FixedStateFrame {
+                    pre_state: entry_state,
+                    state,
+                    result,
+                    recorded_states: &RecordedStates::new(),
+                },
+                SpecDefinitions::new(
+                    &PredicateEnvironment::new(&[]),
+                    &ClickFunctionEnvironment::new(&[]),
+                ),
+                &BTreeSet::new(),
+            )
+            .map_err(ClickError::new)?;
+        return Ok(direct.into());
     }
     crate::surface::proof::evaluate_resource_argument_through_kernel(
         original,
@@ -2811,11 +2793,7 @@ fn lower_resource_clause_facts_with_values_mode_at_entry(
                 result,
             )
             .map_err(|error| error.with_context("could not lower declared resource quantity"))?;
-            let ProgramValue::Int32(quantity) = quantity else {
-                return Err(ClickError::new(
-                    "declared resource quantity must evaluate to int32",
-                ));
-            };
+            let quantity = stored_resource_quantity(quantity)?;
             lower_resource_clause_facts_with_values_mode_at_entry(
                 resource,
                 clause_parameters,
@@ -2832,7 +2810,10 @@ fn lower_resource_clause_facts_with_values_mode_at_entry(
                         "declared resource quantity requires owned authority",
                     ));
                 };
-                Ok(ResourceFact::own_quantity(resource, quantity.clone()))
+                Ok(ResourceFact::own_quantity_stored(
+                    resource,
+                    quantity.clone(),
+                ))
             })
             .collect()
         }
@@ -2936,14 +2917,14 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
             } else {
                 ProgramValue::UInt64(OldMachineTerm::uint64_constant(value))
             };
-            Ok(ProgramExpression::Value(value))
+            Ok(ProgramExpression::value(value))
         }
         SyntaxTerm::Negate(expression) => {
             if let SyntaxTerm::IntegerLiteral(text) = expression.as_ref()
                 && let Ok(value) = text.parse::<u64>()
                 && value <= (i32::MAX as u64) + 1
             {
-                return Ok(ProgramExpression::Value(ProgramValue::Int32(
+                return Ok(ProgramExpression::value(ProgramValue::Int32(
                     OldMachineTerm::constant(0u32.wrapping_sub(value as u32)),
                 )));
             }
@@ -3125,7 +3106,7 @@ fn lower_resource_segment_with_values(
             super::super::diagnostics::describe_contract_segment(segment)
         ))
     })?;
-    let ProgramValue::Pointer(base) = base else {
+    let Some(base) = base.pointer().cloned() else {
         return Err(ClickError::new(format!(
             "could not lower `{resource_name}` resource: segment base did not evaluate to a pointer"
         )));
@@ -3152,10 +3133,7 @@ fn lower_resource_segment_with_values(
     // refused here by name; the kernel decides the rest when it checks
     // the step.
     let refuse_past_bounds = |range: MemoryRange| {
-        let (start, end) = match range.wide_bounds() {
-            Some(bounds) => bounds,
-            None => (range.start(), range.end()),
-        };
+        let (start, end) = range.retained_bounds();
         if start.as_const().is_none() || end.as_const().is_none() {
             return Ok(range);
         }
@@ -3179,31 +3157,30 @@ fn lower_resource_segment_with_values(
     let end_value = evaluate(&segment.end, surface_end).map_err(|error| {
         error.with_context(format!("could not lower `{resource_name}` resource"))
     })?;
-    let bound = |value: ProgramValue, which: &str| match value {
-        ProgramValue::Int32(term) => Ok(term),
-        value if crate::kernel::narrow_range_constant(&value).is_some() => {
-            Ok(crate::kernel::narrow_range_constant(&value).expect("checked above"))
-        }
-        _ => Err(ClickError::new(format!(
-            "could not lower `{resource_name}` resource: segment {which} did not evaluate to an integer index"
-        ))),
-    };
     // `*p` of a value of an abstract type is its whole object, `[p, p +
     // sizeof(T))`, whose size is the type's and no number Click knows.
     if let Some(ProgramType::Parameter(parameter)) = base_value.program_type().pointee_type()
         && parameter.has_abstract_size()
     {
-        let index = |value: &ProgramValue| match value.numeric_value() {
-            ProgramValue::Int32(term) | ProgramValue::Int64(term) => term.as_const(),
-            ProgramValue::UInt64(term) => term
-                .uint64_as_const()
-                .and_then(|value| u32::try_from(value).ok())
-                .or_else(|| term.as_const()),
-            _ => None,
+        let index = |value: &crate::kernel::ExecutionValue| {
+            let (format, word) = value.written_machine()?;
+            match format {
+                crate::kernel::MachineIntegerType::Int32
+                | crate::kernel::MachineIntegerType::Int64 => {
+                    word.written_input_view().written_word32()
+                }
+                crate::kernel::MachineIntegerType::UInt64 => {
+                    let word = word.written_input_view();
+                    word.uint64_constant()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .or_else(|| word.written_word32())
+                }
+                _ => None,
+            }
         };
-        // One value, `[0, 1)`, or its bytes, `[0, sizeof(T))`.
         let whole_object = index(&end_value) == Some(1)
-            || matches!(end_value.numeric_value(), ProgramValue::UInt64(term) if *term == parameter.size_term());
+            || matches!(end_value.written_machine(), Some((crate::kernel::MachineIntegerType::UInt64, word))
+                if crate::kernel::TypeParameterName::of_size_operand(word) == Some(parameter));
         if index(&start_value) != Some(0) || !whole_object {
             return Err(ClickError::new(format!(
                 "could not lower `{resource_name}` resource: a range of more than one value of the abstract type `{}` is not supported; own each value as `*p`",
@@ -3215,32 +3192,43 @@ fn lower_resource_segment_with_values(
             ProgramType::Parameter(parameter),
         ));
     }
-    // The same rule as the kernel's resource and proposition lowering.
-    if let Some((start, end)) = crate::kernel::wide_range_bounds(&start_value, &end_value) {
-        return refuse_past_bounds(MemoryRange::from_pointer_value_wide(
-            &base_value,
-            start,
-            end,
-            element_width,
-        ));
-    }
-    let start = bound(start_value, "start")?;
-    let end = bound(end_value, "end")?;
-    if let (int32_constant!(start), bits32_constant!(end)) = (&start, &end)
-        && constant_u32(*end) < constant_u32(*start)
-    {
-        return Err(ClickError::new(format!(
-            "`{resource_name}` segment has an end before its start: {start}..{end}",
-            start = constant_u32(*start),
-            end = constant_u32(*end)
-        )));
-    }
-    refuse_past_bounds(MemoryRange::from_pointer_value(
+    let range = match MemoryRange::from_retained_bounds(
         &base_value,
-        start,
-        end,
+        start_value.clone(),
+        end_value.clone(),
         element_width,
-    ))
+    ) {
+        Some(range) => range,
+        None => {
+            let bound = |value: crate::kernel::ExecutionValue, which| {
+                value.narrow_range_index().ok_or_else(|| ClickError::new(format!(
+                "could not lower `{resource_name}` resource: segment {which} did not evaluate to an integer index"
+            )))
+            };
+            MemoryRange::from_retained_bounds(
+                &base_value,
+                bound(start_value, "start")?,
+                bound(end_value, "end")?,
+                element_width,
+            )
+            .expect("two narrow range indices")
+        }
+    };
+    if range.kind() == crate::kernel::RangeIndexKind::Int32 {
+        let (start, end) = range.retained_bounds();
+        if let Some(crate::kernel::WrittenMachineLeaf::Literal(
+            crate::kernel::MachineIntegerType::Int32,
+            start,
+        )) = start.operand_view().written_leaf()
+            && let Some(end) = end.as_const()
+            && end < start as u32
+        {
+            return Err(ClickError::new(format!(
+                "`{resource_name}` segment has an end before its start: {start}..{end}"
+            )));
+        }
+    }
+    refuse_past_bounds(range)
 }
 
 fn loadable_requirement_props(
@@ -3299,7 +3287,7 @@ fn loadable_requirement_props(
         memory: memory.clone(),
         point: state.memory_point(),
         base,
-        bytes: (bytes).into(),
+        bytes,
         wide: false,
     }];
     propositions.extend(guards);
@@ -3463,12 +3451,10 @@ pub(in crate::surface) fn concrete_loadable_block(
             else {
                 return Ok(None);
             };
-            if !matches!(segment.base.offset.view(), OffsetView::Constant(0))
-                || segment.start != OldMachineTerm::constant(0)
-            {
+            if !matches!(segment.range.base().offset.view(), OffsetView::Constant(0)) {
                 return Ok(None);
             }
-            let bits32_constant!(end) = segment.end else {
+            let Some((0, end)) = segment.written_seed_bounds() else {
                 return Ok(None);
             };
             if let Some(layout) =
@@ -3476,18 +3462,18 @@ pub(in crate::surface) fn concrete_loadable_block(
             {
                 return Ok(Some((
                     format!("{:?}", segment.source),
-                    object_range_seed(segment.base, layout),
+                    object_range_seed(segment.range.base().clone(), layout),
                 )));
             }
             let element_width =
                 contract_segment_element_width(parameter_binding.parameters, &segment.source);
-            let bytes = constant_u32(end)
+            let bytes = end
                 .checked_mul(element_width)
                 .ok_or_else(|| ClickError::new("`viewable` segment overflows byte count"))?;
             Ok(Some((
                 format!("{:?}", segment.source),
                 ConcreteMemoryRangeSeed {
-                    base: segment.base,
+                    base: segment.range.base().clone(),
                     bytes,
                     element_width,
                     element_type: (!contract_expression_is_struct_array(
@@ -3541,35 +3527,33 @@ pub(in crate::surface) fn concrete_access_resource_blocks(
         else {
             continue;
         };
-        let (int32_constant!(start), bits32_constant!(end)) = (&segment.start, &segment.end) else {
+        let Some((start, end)) = segment.written_seed_bounds() else {
             continue;
         };
-        if constant_u32(*end) < constant_u32(*start) {
+        if end < start {
             return Err(ClickError::new(format!(
-                "resource segment has an end before its start: {start}..{end}",
-                start = constant_u32(*start),
-                end = constant_u32(*end)
+                "resource segment has an end before its start: {start}..{end}"
             )));
         }
         if let Some(layout) = object_segment_layout(parameter_binding.parameters, source_segment)
-            && constant_u32(*start) == 0
+            && start == 0
         {
             result.push((
                 format!("{:?}", segment.source),
-                object_range_seed(segment.base, layout),
+                object_range_seed(segment.range.base().clone(), layout),
             ));
             continue;
         }
         let element_width =
             contract_segment_element_width(parameter_binding.parameters, &segment.source);
-        let element_count = constant_u32(*end) - constant_u32(*start);
+        let element_count = end - start;
         let bytes = element_count
             .checked_mul(element_width)
             .ok_or_else(|| ClickError::new("`write` segment overflows byte count"))?;
         result.push((
             format!("{:?}", segment.source),
             ConcreteMemoryRangeSeed {
-                base: offset_pointer_by_elements(segment.base, segment.start, element_width),
+                base: segment.written_start_pointer(),
                 bytes,
                 element_width,
                 element_type: (!contract_expression_is_struct_array(
@@ -3594,7 +3578,7 @@ pub(in crate::surface) fn concrete_access_resource_blocks(
 pub(in crate::surface) fn loadable_base_and_bytes(
     requirement: &Requirement,
     parameter_binding: ParameterBinding<'_>,
-) -> Result<(Address, OldMachineTerm, Vec<Proposition>), ClickError> {
+) -> Result<(Address, crate::kernel::StoredMachineTerm, Vec<Proposition>), ClickError> {
     match requirement {
         Requirement::LoadableSegment { segment } => {
             // A segment's bounds read only parameters: they are evaluated at
@@ -3604,38 +3588,21 @@ pub(in crate::surface) fn loadable_base_and_bytes(
                 .map_err(|message| {
                     ClickError::new(format!("could not lower `viewable` segment: {message}"))
                 })?;
-            if let (int32_constant!(start), bits32_constant!(end)) = (&segment.start, &segment.end)
-                && constant_u32(*end) < constant_u32(*start)
+            if let Some((start, end)) = segment.written_seed_bounds()
+                && end < start
             {
                 return Err(ClickError::new(format!(
-                    "`viewable` segment has an end before its start: {start}..{end}",
-                    start = constant_u32(*start),
-                    end = constant_u32(*end)
+                    "`viewable` segment has an end before its start: {start}..{end}"
                 )));
             }
-            let element_width =
-                contract_segment_element_width(parameter_binding.parameters, &segment.source);
-            let bytes = crate::kernel::memory_range_byte_count(
-                segment.start.clone(),
-                segment.end.clone(),
-                element_width,
-            );
+            let bytes = segment.range.loadable_byte_count();
             // A written `viewable(p[a..b])` states the same range a `views
             // p[a..b]` clause does, so it carries the same guards in the same
             // spellings (`memory_range_loadable_guards`): the endpoint form
             // memory reasoning reads and the signed count form a proof can
             // write, such as `n <= 1073741823` for `p[0..n]` of `int32`.
-            let guards = memory_range_loadable_guards(&MemoryRange::new_with_element_width(
-                segment.base.clone(),
-                segment.start.clone(),
-                segment.end.clone(),
-                element_width,
-            ));
-            Ok((
-                offset_pointer_by_elements(segment.base, segment.start.clone(), element_width),
-                bytes,
-                guards,
-            ))
+            let guards = memory_range_loadable_guards(&segment.range);
+            Ok((segment.written_start_pointer(), bytes, guards))
         }
         Requirement::Proposition(_) | Requirement::Resource(_) => {
             Err(ClickError::new("expected viewable requirement"))
@@ -3661,17 +3628,15 @@ pub(in crate::surface) fn contract_segment_value_runs(
     }
     let (layout, count) = match &segment.surface {
         ContractSegmentSurface::StructRange { layout, .. } => {
-            let (
-                ProgramExpression::Value(ProgramValue::Int32(start)),
-                ProgramExpression::Value(ProgramValue::Int32(end)),
-            ) = (&segment.start, &segment.end)
-            else {
-                return None;
-            };
-            (
-                &layout.layout,
-                end.as_const()?.checked_sub(start.as_const()?)?,
-            )
+            let start = segment
+                .start
+                .machine_word(crate::kernel::MachineIntegerType::Int32)?
+                .word32_constant()?;
+            let end = segment
+                .end
+                .machine_word(crate::kernel::MachineIntegerType::Int32)?
+                .word32_constant()?;
+            (&layout.layout, end.checked_sub(start)?)
         }
         _ => (object_segment_layout(parameters, segment)?, 1),
     };
@@ -4164,7 +4129,8 @@ fn requirement_lowering_state(
             .locals()
             .contains_name(parameter.binding_name())
         {
-            lowering_state = lowering_state.with_local(parameter.binding_name(), value.clone());
+            lowering_state =
+                lowering_state.with_retained_local(parameter.binding_name(), value.value().clone());
         }
     }
     Ok(lowering_state)
@@ -4262,7 +4228,7 @@ pub(in crate::surface) fn parameter_values(
                     parameter.name()
                 )));
             };
-            Ok((parameter.name().to_string(), value.clone()))
+            Ok((parameter.name().to_string(), value.retained().clone()))
         })
         .collect()
 }
@@ -4292,7 +4258,7 @@ pub(in crate::surface) fn parameter_values_named(
                     parameter.name()
                 )));
             };
-            Ok((parameter.name().to_string(), value.clone()))
+            Ok((parameter.name().to_string(), value.retained().clone()))
         })
         .collect()
 }
@@ -4429,6 +4395,56 @@ pub(in crate::surface) fn lower_resource_reference_arguments(
 #[cfg(test)]
 mod input_identity_tests {
     use super::*;
+
+    #[test]
+    fn resource_clause_keeps_checked_fields_and_quantities_at_both_states() {
+        use crate::kernel::{
+            ExecutionValue, KernelTerm, KernelTermExport, KernelType, MachineBinaryOp,
+            MachineIntegerType,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let atom =
+            KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(10993619));
+        let root = KernelTerm::machine_binary_shared(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            [atom.clone(), atom],
+        );
+        let input = SyntaxTerm::ProgramExpression(ProgramExpression::value(
+            ExecutionValue::Shared(root.clone()),
+        ));
+        let state = ExecutionState::new();
+        for expression in [input.clone(), SyntaxTerm::Old(Box::new(input))] {
+            let resource = ResourceClause::Quantified {
+                quantity: expression.clone(),
+                resource: Box::new(ResourceClause::Declared {
+                    access: ResourceAccessMode::Own,
+                    kind: ResourceKind::Token,
+                    name: "checked_token".to_string(),
+                    arguments: vec![expression],
+                    type_schema: None,
+                    resource_type_arguments: Vec::new(),
+                    resource_arguments: Vec::new(),
+                    parameter_types: vec![InterfaceType::Int32],
+                }),
+            };
+            let exports = KernelTermExport::machine_export_count();
+            let fact = lower_resource_clause_with_values(
+                &resource,
+                ParameterBinding::default(),
+                &ProgramValueBindings::new(),
+                &state,
+                None,
+            )
+            .unwrap();
+            let ResourceFact::Own(Resource::Token { arguments, .. }, quantity) = fact else {
+                panic!("owned token")
+            };
+            assert_eq!(quantity.root(), Some(&root));
+            assert_eq!(arguments.program_value(0).unwrap().shared(), Some(&root));
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
+    }
 
     #[test]
     fn pointer_input_names_are_stable_and_function_specific() {

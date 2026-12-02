@@ -1,7 +1,6 @@
 use super::*;
 #[cfg(test)]
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::kernel::{bits32_constant, constant_u32};
 
 #[cfg(test)]
 thread_local! {
@@ -1646,7 +1645,7 @@ fn validate_resource_fact_memory_read_authority(
     let arguments = bound_names
         .iter()
         .map(|(name, _, _)| {
-            ProgramExpression::Value(
+            ProgramExpression::value(
                 values
                     .get(name)
                     .expect("resource parameter value should exist")
@@ -2304,7 +2303,7 @@ fn unsigned_binder_zero(binder_type: &ClickType) -> Option<ProgramExpression> {
         InterfaceType::UInt64(_) => ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)),
         _ => return None,
     };
-    Some(ProgramExpression::Value(value))
+    Some(ProgramExpression::value(value))
 }
 
 fn collect_resource_fact_reads_from_contract_segment(
@@ -2963,7 +2962,7 @@ fn collect_resource_fact_reads_from_program_expression(
             collect_resource_fact_reads_from_program_expression(pointer, reads);
             reads.push(ResourceFactRead {
                 base: pointer.as_ref().clone(),
-                index: ProgramExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+                index: ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0))),
                 expression: describe_program_expression(expression),
                 enclosing_range: None,
                 extent: None,
@@ -2977,7 +2976,7 @@ fn collect_resource_fact_reads_from_program_expression(
             collect_resource_fact_reads_from_program_expression(pointer, reads);
             reads.push(ResourceFactRead {
                 base: pointer.as_ref().clone(),
-                index: ProgramExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+                index: ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0))),
                 expression: describe_program_expression(expression),
                 enclosing_range: None,
                 extent: Some(crate::kernel::AccessExtent::of_type(*value_type)),
@@ -3012,12 +3011,15 @@ fn collect_resource_fact_reads_from_program_expression(
 /// `(p as *u8)[0u64..n]` with `n` the read's extent: a field of a symbolic
 /// layout, or a value of abstract type, held whole.
 fn object_segment_covers_typed_read(segment: &ContractSegment, read: &ResourceFactRead) -> bool {
-    let (
-        ProgramExpression::Value(ProgramValue::UInt64(start)),
-        ProgramExpression::Value(ProgramValue::UInt64(end)),
-        Some(extent),
-    ) = (&segment.start, &segment.end, read.extent)
-    else {
+    let (Some(start), Some(end), Some(extent)) = (
+        segment
+            .start
+            .machine_word(crate::kernel::MachineIntegerType::UInt64),
+        segment
+            .end
+            .machine_word(crate::kernel::MachineIntegerType::UInt64),
+        read.extent,
+    ) else {
         return false;
     };
     // A byte range's base, written `(p as *u8)` or, for a symbolic object or
@@ -3030,13 +3032,17 @@ fn object_segment_covers_typed_read(segment: &ContractSegment, read: &ResourceFa
         } => expression.as_ref(),
         base => base,
     };
-    if !matches!(&read.index, ProgramExpression::Value(ProgramValue::Int32(index)) if index.as_const() == Some(0))
-        || start.uint64_as_const() != Some(0)
+    if read
+        .index
+        .machine_word(crate::kernel::MachineIntegerType::Int32)
+        .and_then(|word| word.word32_constant())
+        != Some(0)
+        || start.uint64_constant() != Some(0)
     {
         return false;
     }
     if *base == read.base {
-        return *end == extent.term();
+        return end.same_predicate_operand(crate::kernel::MachineOperandView::Old(&extent.term()));
     }
     // A field's read inside the whole object of its symbolic layout, by the
     // layout's rule: `p + offsetof(L, f)` reaching no further than `f`, in
@@ -3048,7 +3054,9 @@ fn object_segment_covers_typed_read(segment: &ContractSegment, read: &ResourceFa
     else {
         return false;
     };
-    **pointer == *base && *end == layout.size_term() && layout.within_field(*field, extent)
+    **pointer == *base
+        && end.same_predicate_operand(crate::kernel::MachineOperandView::Old(&layout.size_term()))
+        && layout.within_field(*field, extent)
 }
 
 fn analyze_resource_fact_read_authority(
@@ -3207,32 +3215,58 @@ fn evaluated_segment_covers_resource_fact_read(
             None,
         )
     };
-    let Ok(ProgramValue::Pointer(base)) = evaluate(&segment.base) else {
+    let Ok(segment) = evaluate_segment_bounds(
+        segment,
+        assumptions,
+        contract_environment,
+        &state,
+        segment.field_element_width().unwrap_or(4),
+    ) else {
         return false;
     };
-    let Ok(ProgramValue::Int32(start)) = evaluate(&segment.start) else {
+    let Ok(read_base) = evaluate(&read.base) else {
         return false;
     };
-    let Ok(ProgramValue::Int32(end)) = evaluate(&segment.end) else {
+    let Some(read_base) = read_base.pointer() else {
         return false;
     };
-    let Ok(ProgramValue::Pointer(read_base)) = evaluate(&read.base) else {
+    let Ok(index) = evaluate(&read.index) else {
         return false;
     };
-    let Ok(ProgramValue::Int32(index)) = evaluate(&read.index) else {
+    let Some((crate::kernel::MachineIntegerType::Int32, word)) = index.written_machine() else {
         return false;
     };
-    // A field's segment counts elements of the field's width, `owns c.len`
-    // of a `usize` eight bytes; a read's index counts `int32` cells.
-    let segment = EvaluatedContractSegment {
-        element_width: segment.field_element_width().unwrap_or(4),
-        source: segment.clone(),
-        base: base.into_pointer(),
-        start,
-        end,
-    };
-    let read_pointer = offset_pointer_by_elements(read_base.into_pointer(), index, 4);
+    let read_pointer = offset_pointer_by_elements(
+        read_base.address().clone(),
+        word.written_predicate_operand().into_owned(),
+        4,
+    );
     segment_contains_pointer(&segment, &read_pointer, assumptions)
+}
+
+/// Segment bounds accept C integer operands through 64 bits, including a Bool
+/// promoted for comparison. Retain each proof-time value until both orders are checked.
+fn captured_segment_bound(
+    expression: &ProgramExpression,
+    environment: ContractEnvironment<'_>,
+    state: &ExecutionState,
+    definitions: SpecDefinitions<'_>,
+) -> Option<crate::kernel::ExecutionValue> {
+    let bound = crate::surface::proof::evaluate_fixed_state_program_value(
+        &SyntaxTerm::ProgramExpression(expression.clone()),
+        &PureFactContext::new(),
+        environment,
+        BTreeMap::new(),
+        FixedStateFrame::new(state, state, None, &RecordedStates::new()),
+        definitions,
+        &BTreeSet::new(),
+    )
+    .ok()?;
+    let ty = bound.program_type();
+    (ty == ProgramType::Bool
+        || crate::kernel::MachineIntegerType::from_program_type(ty)
+            .is_some_and(|format| format.format().bits() <= 64))
+    .then_some(bound)
 }
 
 fn symbolic_segment_covers_range(
@@ -3246,37 +3280,32 @@ fn symbolic_segment_covers_range(
     spec_definitions: SpecDefinitions<'_>,
 ) -> bool {
     let state = ExecutionState::at_point(at);
-    let evaluate = |expression: &ProgramExpression| {
-        crate::surface::proof::evaluate_fixed_state_expression_through_kernel(
-            &SyntaxTerm::ProgramExpression(expression.clone()),
-            &PureFactContext::new(),
-            contract_environment,
-            FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
-            spec_definitions,
-            &BTreeSet::new(),
-        )
+    let evaluate = |expression| {
+        captured_segment_bound(expression, contract_environment, &state, spec_definitions)
     };
-    let Ok(available_start) = evaluate(available_start) else {
+    let Some(available_start) = evaluate(available_start) else {
         return false;
     };
-    let Ok(available_end) = evaluate(available_end) else {
+    let Some(available_end) = evaluate(available_end) else {
         return false;
     };
-    let Ok(required_start) = evaluate(required_start) else {
+    let Some(required_start) = evaluate(required_start) else {
         return false;
     };
-    let Ok(required_end) = evaluate(required_end) else {
+    let Some(required_end) = evaluate(required_end) else {
         return false;
     };
-    let Ok(lower_bound) = comparison_proposition(
-        available_start,
-        ComparisonOperator::LessEqual,
-        required_start,
-    ) else {
+    let Some(lower_bound) = available_start
+        .comparison(KernelComparisonOperator::LessEqual, &required_start)
+        .ok()
+        .flatten()
+    else {
         return false;
     };
-    let Ok(upper_bound) =
-        comparison_proposition(required_end, ComparisonOperator::LessEqual, available_end)
+    let Some(upper_bound) = required_end
+        .comparison(KernelComparisonOperator::LessEqual, &available_end)
+        .ok()
+        .flatten()
     else {
         return false;
     };
@@ -3294,31 +3323,30 @@ fn symbolic_segment_covers_index(
     spec_definitions: SpecDefinitions<'_>,
 ) -> bool {
     let state = ExecutionState::at_point(at);
-    let evaluate = |expression: &ProgramExpression| {
-        crate::surface::proof::evaluate_fixed_state_expression_through_kernel(
-            &SyntaxTerm::ProgramExpression(expression.clone()),
-            &PureFactContext::new(),
-            contract_environment,
-            FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
-            spec_definitions,
-            &BTreeSet::new(),
-        )
+    let evaluate = |expression| {
+        captured_segment_bound(expression, contract_environment, &state, spec_definitions)
     };
-    let Ok(start) = evaluate(start) else {
+    let Some(start) = evaluate(start) else {
         return false;
     };
-    let Ok(end) = evaluate(end) else {
+    let Some(end) = evaluate(end) else {
         return false;
     };
-    let Ok(index) = evaluate(index) else {
+    let Some(index) = evaluate(index) else {
         return false;
     };
-    let Ok(lower_bound) =
-        comparison_proposition(start, ComparisonOperator::LessEqual, index.clone())
+    let Some(lower_bound) = start
+        .comparison(KernelComparisonOperator::LessEqual, &index)
+        .ok()
+        .flatten()
     else {
         return false;
     };
-    let Ok(upper_bound) = comparison_proposition(index, ComparisonOperator::LessThan, end) else {
+    let Some(upper_bound) = index
+        .comparison(KernelComparisonOperator::LessThan, &end)
+        .ok()
+        .flatten()
+    else {
         return false;
     };
     crate::kernel::search::ProofSearch::proves(assumptions, &lower_bound)
@@ -3344,12 +3372,15 @@ fn constant_segment_covers_index(
 
 fn constant_program_expression_i64(expression: &ProgramExpression) -> Option<i64> {
     match expression {
-        ProgramExpression::Value(ProgramValue::Int32(bits32_constant!(value))) => {
-            Some(constant_u32(*value) as i32 as i64)
-        }
-        ProgramExpression::Value(ProgramValue::UInt8(bits32_constant!(value))) => {
-            Some(i64::from(constant_u32(*value)))
-        }
+        ProgramExpression::Value(value) => match value.value().written_machine()? {
+            (crate::kernel::MachineIntegerType::Int32, word) => {
+                Some(i64::from(word.written_input_view().written_word32()? as i32))
+            }
+            (crate::kernel::MachineIntegerType::UInt8, word) => {
+                Some(i64::from(word.written_input_view().written_word32()?))
+            }
+            _ => None,
+        },
         ProgramExpression::Add(left, right) => {
             Some(constant_program_expression_i64(left)? + constant_program_expression_i64(right)?)
         }
@@ -3523,16 +3554,80 @@ mod read_authority_tests {
     }
 
     #[test]
+    fn viewable_segment_keeps_its_checked_end_and_refuses_a_wide_index() {
+        use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, KernelType};
+        let _session = crate::kernel::VerificationSession::enter();
+        let capture = |ty| {
+            let root = KernelTerm::checked_call(KernelType::Program(ty), "view_end".into(), vec![]);
+            let segment = segment(
+                ContractSegmentState::Current,
+                ProgramExpression::value(ProgramValue::pointer(Address::symbolic(Variable(
+                    983_341,
+                )))),
+                ProgramExpression::value(int32(0)),
+                ProgramExpression::value(ExecutionValue::Shared(root.clone())),
+            );
+            let exports = KernelTermExport::machine_export_count();
+            let evaluated = evaluate_segment_bounds(
+                &segment,
+                &PureFactContext::new(),
+                ContractEnvironment::new(&ProgramValueBindings::new(), &BTreeMap::new()),
+                &ExecutionState::new(),
+                1,
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(!root.has_cached_native_argument());
+            (evaluated, root)
+        };
+        let (segment, root) = capture(ProgramType::Int32);
+        let segment = segment.unwrap();
+        assert_eq!(segment.range.retained_bounds().1.root(), Some(&root));
+        assert_eq!(segment.range.loadable_byte_count().root(), Some(&root));
+        assert_eq!(
+            capture(ProgramType::UInt64).0.unwrap_err(),
+            "segment end did not evaluate to int32"
+        );
+    }
+
+    #[test]
+    fn segment_bound_validation_retains_the_checked_word_and_refuses_128_bits() {
+        use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, KernelType};
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new();
+        let capture = |ty| {
+            let root =
+                KernelTerm::checked_call(KernelType::Program(ty), "segment_end".into(), vec![]);
+            let expression = ProgramExpression::value(ExecutionValue::Shared(root.clone()));
+            let exports = KernelTermExport::machine_export_count();
+            let bound = captured_segment_bound(
+                &expression,
+                ContractEnvironment::new(&ProgramValueBindings::new(), &BTreeMap::new()),
+                &state,
+                SpecDefinitions::new(
+                    &PredicateEnvironment::new(&[]),
+                    &ClickFunctionEnvironment::new(&[]),
+                ),
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(!root.has_cached_native_argument());
+            (bound, root)
+        };
+        let (bound, root) = capture(ProgramType::UInt64);
+        assert_eq!(bound.unwrap().shared(), Some(&root));
+        assert!(capture(ProgramType::UInt128).0.is_none());
+    }
+
+    #[test]
     fn current_view_covers_a_zero_valued_cell() {
         let base = ProgramExpression::Variable(("cell".to_string()).into());
         let clause = ResourceClause::ViewMemory(segment(
             ContractSegmentState::Current,
             base.clone(),
-            ProgramExpression::Value(int32(0)),
-            ProgramExpression::Value(int32(1)),
+            ProgramExpression::value(int32(0)),
+            ProgramExpression::value(int32(1)),
         ));
         let result = analysis(
-            &read(base, ProgramExpression::Value(int32(0))),
+            &read(base, ProgramExpression::value(int32(0))),
             &[clause],
             &PureFactContext::new(),
             &ProgramValueBindings::new(),
@@ -3551,7 +3646,7 @@ mod read_authority_tests {
         let clause = ResourceClause::ViewMemory(segment(
             ContractSegmentState::Current,
             base.clone(),
-            ProgramExpression::Value(int32(0)),
+            ProgramExpression::value(int32(0)),
             bound.clone(),
         ));
         let index_value = OldMachineTerm::Variable(Variable(12_001));
@@ -3592,11 +3687,11 @@ mod read_authority_tests {
         let clause = ResourceClause::ViewMemory(segment(
             ContractSegmentState::Current,
             base.clone(),
-            ProgramExpression::Value(int32(0)),
-            ProgramExpression::Value(int32(1)),
+            ProgramExpression::value(int32(0)),
+            ProgramExpression::value(int32(1)),
         ));
         let result = analysis(
-            &read(base, ProgramExpression::Value(int32(1))),
+            &read(base, ProgramExpression::value(int32(1))),
             &[clause],
             &PureFactContext::new(),
             &ProgramValueBindings::new(),
@@ -3610,11 +3705,11 @@ mod read_authority_tests {
         let clause = ResourceClause::ViewMemory(segment(
             ContractSegmentState::Old,
             base.clone(),
-            ProgramExpression::Value(int32(0)),
-            ProgramExpression::Value(int32(1)),
+            ProgramExpression::value(int32(0)),
+            ProgramExpression::value(int32(1)),
         ));
         let result = analysis(
-            &read(base, ProgramExpression::Value(int32(0))),
+            &read(base, ProgramExpression::value(int32(0))),
             &[clause],
             &PureFactContext::new(),
             &ProgramValueBindings::new(),
@@ -3745,7 +3840,7 @@ mod resource_function_composition_tests {
             .map(|definition| (definition.name(), definition))
             .collect();
         for depth in [16, 64, 256] {
-            let mut expression = SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0)));
+            let mut expression = SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0)));
             for _ in 0..depth {
                 expression = SyntaxTerm::Call {
                     name: "identity".into(),

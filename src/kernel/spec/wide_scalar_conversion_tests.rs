@@ -23,8 +23,8 @@ fn wide_multiply_integer_capture_requires_both_native_product_bounds() {
             .condition(product.clone(), IntegerTerm::constant(max)),
     ];
     let native = crate::kernel::program_expression::multiply(
-        ProgramExpression::Value(left),
-        ProgramExpression::Value(right),
+        ProgramExpression::value(left),
+        ProgramExpression::value(right),
     );
     let observation = SpecIntegerExpression::FromMachine(Box::new(
         SpecExpression::ProgramExpression(native.clone()),

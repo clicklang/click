@@ -30,10 +30,9 @@ use crate::kernel::{
     SpecAlgebraicExpression, SpecExpression, SpecPoint, SpecPredicateArgument, SpecProposition,
     SpecResource, StatementOutcome, SymbolicExecution, SymbolicMemory, Term, TerminationRefusal,
     Theorem, UnsuitableCallback, Variable, VerifiedLoopRule,
-    VerifiedPureTheorem as KernelVerifiedPureTheorem, contract_refinement_context, int32,
-    loop_invariants_hold_at_entry, program_assign, program_declare,
-    program_do_while_with_invariant_and_effect_checks, program_function,
-    program_function_contract_refinement_arguments, program_function_entry_state,
+    VerifiedPureTheorem as KernelVerifiedPureTheorem, int32, loop_invariants_hold_at_entry,
+    program_assign, program_declare, program_do_while_with_invariant_and_effect_checks,
+    program_function, program_function_contract_refinement_arguments, program_function_entry_state,
     program_function_termination_plan, program_if, program_pointer_offsets_proven_equal_for_effect,
     program_seq, program_while_with_invariant_and_effect_checks, prove_int32_le_antisymmetric,
     prove_owned_resource_quantity_nonnegative, prove_program_function_contract_refinement,
@@ -262,6 +261,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "fact",
     "false",
     "field",
+    "finish",
     "fold",
     "forall",
     "fn",
@@ -2709,14 +2709,24 @@ thread_local! {
 /// The specification `bool` literal `true` or `false`: a C `bool` value,
 /// exactly `1` or `0`.
 pub(crate) fn bool_literal(value: bool) -> SyntaxTerm {
-    SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::bool_constant(value)))
+    SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::bool_constant(value)))
 }
 
 /// The value of a `bool` literal written as `true` or `false`.
 pub(crate) fn bool_literal_value(expression: &SyntaxTerm) -> Option<bool> {
     match expression {
-        SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Bool(value))) => {
-            value.bool_constant_value()
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))
+            if value.program_type() == ProgramType::Bool =>
+        {
+            match value.value() {
+                crate::kernel::ExecutionValue::Native(ProgramValue::Bool(word)) => {
+                    word.bool_constant_value()
+                }
+                crate::kernel::ExecutionValue::Shared(root) => {
+                    crate::kernel::BooleanOperandView::Shared(root).constant()
+                }
+                _ => None,
+            }
         }
         _ => None,
     }
@@ -3774,7 +3784,10 @@ impl<'a> ContractEnvironment<'a> {
     }
     /// Ordinal lookup is checked against the exact prepared declaration: another
     /// function's parameter with the same spelling never acquires this value.
-    fn parameter_value(self, binding: &crate::kernel::BindingName) -> Option<&'a ProgramValue> {
+    fn parameter_value(
+        self,
+        binding: &crate::kernel::BindingName,
+    ) -> Option<&'a RetainedProgramValue> {
         if let Some(referent) = binding.reference_referent() {
             if let Some(index) = self.parameters.index {
                 let position = index.position(referent.source_name())?;
@@ -3786,13 +3799,13 @@ impl<'a> ContractEnvironment<'a> {
                 else {
                     return None;
                 };
-                return Some(value);
+                return Some(value.retained());
             }
             // An unresolved carrier uses the explicit source-parameter value
             // table, just as an unresolved ordinary parameter does. This is
             // a source name lookup, never decoding a fabricated identifier.
             if let Some(name) = referent.named() {
-                return self.values.get(name);
+                return self.values.get_retained(name);
             }
         }
         let id = binding
@@ -3810,7 +3823,7 @@ impl<'a> ContractEnvironment<'a> {
         let ProgramExpression::Value(value) = self.parameters.arguments.get(position)? else {
             return None;
         };
-        Some(value)
+        Some(value.retained())
     }
 }
 /// Ordinary parameters use their source identifier in the current scope.
@@ -3992,6 +4005,8 @@ struct RecordedStates {
     /// own state, so after the loop the name has no one state.
     ambiguous_exit_points: crate::persistent::PersistentMap<ProgramPointSelector, (usize, usize)>,
     call_result_points: crate::persistent::PersistentMap<(RecordedScalar, usize), ()>,
+    /// A typed program expression must lower to the recorded carrier as well as the word.
+    machine_call_results: crate::persistent::PersistentMap<(StoredProgramValue, usize), ()>,
     read_event_results: crate::persistent::PersistentMap<(usize, usize), RetainedProgramValue>,
     read_event_counts: crate::persistent::PersistentMap<usize, usize>,
     read_event_names: ReadEventNames<StoredProgramValue>,
@@ -4078,6 +4093,7 @@ impl Default for RecordedStates {
             call_result_snapshots: imbl::OrdMap::new(),
             ambiguous_exit_points: crate::persistent::PersistentMap::default(),
             call_result_points: crate::persistent::PersistentMap::default(),
+            machine_call_results: Default::default(),
             read_event_results: Default::default(),
             read_event_counts: Default::default(),
             read_event_names: Default::default(),
@@ -4569,7 +4585,12 @@ impl RecordedStates {
 
     fn read_event_naming_stored_value(&self, value: &StoredProgramValue) -> Option<CodeRegionRef> {
         crate::instrumentation::record_deterministic_work(1);
-        let &(index, event) = self.read_event_names.get(value)?.last()?;
+        let events = self.read_event_names.get(value)?;
+        let &(index, event) = events.iter().rev().find(|key| {
+            self.read_event_results.get(*key).is_some_and(|held| {
+                same_recorded_machine_value(held, value.retained()) != Some(false)
+            })
+        })?;
         Some(self.read_event_region(index, event))
     }
 
@@ -4578,10 +4599,14 @@ impl RecordedStates {
         value: crate::kernel::MachineOperandView<'_>,
     ) -> Option<CodeRegionRef> {
         crate::instrumentation::record_deterministic_work(1);
-        let &(index, event) = self
+        let events = self
             .read_event_scalar_names
-            .get(&RecordedScalar::of(value))?
-            .last()?;
+            .get(&RecordedScalar::of(value))?;
+        let &(index, event) = events.iter().rev().find(|key| {
+            self.read_event_results
+                .get(*key)
+                .is_some_and(|held| recorded_scalar_names(held, value))
+        })?;
         Some(self.read_event_region(index, event))
     }
 
@@ -4801,6 +4826,10 @@ impl RecordedStates {
     fn record_retained_call_result(&mut self, index: usize, value: Option<RetainedProgramValue>) {
         crate::instrumentation::record_deterministic_work(1);
         if let Some(previous) = self.call_results.get(&index) {
+            if previous.value().written_machine().is_some() {
+                self.machine_call_results
+                    .remove(&(previous.clone().into(), index));
+            }
             if let Some(key) = Self::call_scalar_key(previous) {
                 self.call_result_points.remove(&(key, index));
             }
@@ -4817,6 +4846,10 @@ impl RecordedStates {
         }
         self.call_results.remove(&index);
         if let Some(value) = value.filter(|value| value.program_type() != ProgramType::Void) {
+            if value.value().written_machine().is_some() {
+                self.machine_call_results
+                    .insert((value.clone().into(), index), ());
+            }
             if let Some(key) = Self::call_scalar_key(&value) {
                 self.call_result_points.insert((key, index), ());
             }
@@ -4960,8 +4993,14 @@ impl RecordedStates {
             Some(point) => self.call_results_at(point)?,
             None => &self.call_results,
         };
-        let recorded = results.get(&index)?.old_form();
-        if recorded.program_type() != value.program_type() || recorded != value.native().as_ref() {
+        let recorded = results.get(&index)?;
+        if recorded.program_type() != value.program_type() {
+            return None;
+        }
+        let captured = RetainedProgramValue::from(value.clone().into_value());
+        let matches = same_recorded_machine_value(recorded, &captured)
+            .unwrap_or_else(|| recorded.old_form() == value.native().as_ref());
+        if !matches {
             return None;
         }
         let expression = SyntaxTerm::RegionResult(source);
@@ -5043,16 +5082,27 @@ impl RecordedStates {
         }
     }
 
+    fn call_result_naming_machine(&self, value: &StoredProgramValue) -> Option<CodeRegionRef> {
+        first_recorded_call(&self.machine_call_results, value.clone(), |index| {
+            self.call_results.get(&index).is_some_and(|result| {
+                same_recorded_machine_value(result, value.retained()) == Some(true)
+            })
+        })
+    }
+
     fn call_result_naming_integer(
         &self,
         term: crate::kernel::MachineOperandView<'_>,
     ) -> Option<CodeRegionRef> {
-        let key = (RecordedScalar::of(term), 0);
-        let ((word, index), _) = self
-            .call_result_points
-            .get_key_value(&key)
-            .or_else(|| self.call_result_points.get_greater_than(&key))?;
-        (word == &key.0).then_some(CodeRegionRef::Region(*index))
+        first_recorded_call(
+            &self.call_result_points,
+            RecordedScalar::of(term),
+            |index| {
+                self.call_results
+                    .get(&index)
+                    .is_some_and(|held| recorded_scalar_names(held, term))
+            },
+        )
     }
 
     fn region_allocation(&self, region: &CodeRegionRef) -> Result<ProgramValue, String> {
@@ -5071,8 +5121,8 @@ impl RecordedStates {
         let state = self
             .get(&ProgramPointSelector::ProgramPoint(point))
             .ok_or("`.allocation` names an allocation this proof has not executed yet")?;
-        let result_value = state.locals().get_native(&local);
-        let Some(ProgramValue::Pointer(result)) = result_value.as_deref() else {
+        let result_value = state.locals().get(&local);
+        let Some(result) = result_value.and_then(|value| value.pointer()) else {
             return Err("allocation result was not recorded at its exit".to_string());
         };
         state
@@ -5460,10 +5510,7 @@ impl RecordedStates {
             return;
         };
         let result = |state: &ExecutionState| {
-            let native = state.locals().get_native(local)?;
-            let ProgramValue::Pointer(value) = native.as_ref() else {
-                return None;
-            };
+            let value = state.locals().get(local)?.pointer()?;
             state
                 .memory()
                 .fresh_allocation_identity(value)
@@ -5531,7 +5578,7 @@ impl RecordedStates {
         Some(SyntaxTerm::CUnary {
             operand: Box::new(name_base(&base)?),
             lowered: ProgramExpression::PointerOffsetBytes {
-                pointer: Box::new(ProgramExpression::Value(crate::kernel::int32(0))),
+                pointer: Box::new(ProgramExpression::value(crate::kernel::int32(0))),
                 bytes: bytes.into(),
             },
         })
@@ -6405,9 +6452,14 @@ impl ContractSegment {
     /// Whether the segment is a whole object of a symbolic layout, its end
     /// that layout's `sizeof`: a range of bytes, whatever its base's type.
     pub(crate) fn spans_symbolic_object(&self) -> bool {
-        matches!(&self.end, ProgramExpression::Value(ProgramValue::UInt64(end))
-            if matches!(crate::kernel::SymbolicLayoutName::of_term(end), Some((_, None)))
-                || crate::kernel::TypeParameterName::of_size_term(end).is_some())
+        self.end
+            .machine_word(crate::kernel::MachineIntegerType::UInt64)
+            .is_some_and(|word| {
+                matches!(
+                    crate::kernel::SymbolicLayoutName::of_operand(word),
+                    Some((_, None))
+                ) || crate::kernel::TypeParameterName::of_size_operand(word).is_some()
+            })
     }
 
     pub(crate) fn field_element_width(&self) -> Option<u32> {
@@ -6621,6 +6673,7 @@ pub enum ProofTactic {
     Both(ProofBoth),
     All(ProofAll),
     Branch(ProofBranch),
+    Finish,
     CallOutcomes(ProofCallOutcomes),
     Loop(StructuralClause),
     ObserveResource(ResourceClause),
@@ -6791,6 +6844,7 @@ pub enum ControlTactic {
     If,
     Cases,
     Branch,
+    Finish,
     CallOutcomes,
     Loop,
 }
@@ -6976,6 +7030,11 @@ pub const PUBLIC_TACTIC_FORMS: &[PublicTacticForm] = &[
     PublicTacticForm {
         id: "branch",
         syntax: "branch",
+        class: "control",
+    },
+    PublicTacticForm {
+        id: "finish",
+        syntax: "finish()",
         class: "control",
     },
     PublicTacticForm {
@@ -7228,6 +7287,7 @@ impl ProofTactic {
             Self::Cases(_) => TacticClass::Control(ControlTactic::Cases),
             Self::Both(_) | Self::All(_) => TacticClass::Control(ControlTactic::Both),
             Self::Branch(_) => TacticClass::Control(ControlTactic::Branch),
+            Self::Finish => TacticClass::Control(ControlTactic::Finish),
             Self::CallOutcomes(_) => TacticClass::Control(ControlTactic::CallOutcomes),
             Self::Loop(_) => TacticClass::Control(ControlTactic::Loop),
             Self::Sorry => TacticClass::Sorry,
@@ -8182,13 +8242,6 @@ impl<'a> FixedStateFrame<'a> {
         self.result = Some(FixedStateResult::Retained(result));
         self
     }
-
-    pub(in crate::surface) fn native_result(self) -> Option<std::borrow::Cow<'a, ProgramValue>> {
-        self.result.map(|result| match result {
-            FixedStateResult::Native(value) => std::borrow::Cow::Borrowed(value),
-            FixedStateResult::Retained(value) => value.native(),
-        })
-    }
 }
 
 /// Borrow the published carrier; only a selected native consumer materializes it.
@@ -8281,12 +8334,91 @@ impl<'a> ParameterBinding<'a> {
     }
 }
 
+fn first_recorded_call<K: Ord + Clone>(
+    calls: &crate::persistent::PersistentMap<(K, usize), ()>,
+    key: K,
+    matches: impl Fn(usize) -> bool,
+) -> Option<CodeRegionRef> {
+    let first = (key, 0);
+    let mut entry = calls
+        .get_key_value(&first)
+        .or_else(|| calls.get_greater_than(&first));
+    while let Some((candidate @ (held, index), _)) = entry {
+        if held != &first.0 {
+            break;
+        }
+        if matches(*index) {
+            return Some(CodeRegionRef::Region(*index));
+        }
+        entry = calls.get_greater_than(candidate);
+    }
+    None
+}
+
+fn recorded_scalar_names(
+    held: &RetainedProgramValue,
+    word: crate::kernel::MachineOperandView<'_>,
+) -> bool {
+    let word = word.written_input_view();
+    if word.written_read_parts().is_none() && word.integer_address_parts().is_none() {
+        return true;
+    }
+    if let Some(root) = held.producer_root() {
+        return word.same_written_cell(
+            crate::kernel::MachineOperandView::Shared(&root).written_input_view(),
+        );
+    }
+    held.value()
+        .written_machine()
+        .is_some_and(|(_, input)| word.same_written_cell(input.written_input_view()))
+}
+
+/// Recorded expressions that already carry a producer must recover that producer.
+fn same_recorded_machine_value(
+    left: &RetainedProgramValue,
+    right: &RetainedProgramValue,
+) -> Option<bool> {
+    crate::kernel::MachineIntegerType::from_program_type(left.program_type())?;
+    if left.program_type() != right.program_type() {
+        return Some(false);
+    }
+    let roots = (left.producer_root(), right.producer_root());
+    if let (Some(a), Some(b)) = &roots {
+        return Some(a == b);
+    }
+    let left = match &roots.0 {
+        Some(root) => crate::kernel::MachineOperandView::Shared(root),
+        None => left.value().written_machine()?.1,
+    };
+    let right = match &roots.1 {
+        Some(root) => crate::kernel::MachineOperandView::Shared(root),
+        None => right.value().written_machine()?.1,
+    };
+    Some(same_named_machine_operand(
+        left.written_input_view(),
+        right.written_input_view(),
+    ))
+}
+
+fn same_named_machine_operand(
+    written: crate::kernel::MachineOperandView<'_>,
+    candidate: crate::kernel::MachineOperandView<'_>,
+) -> bool {
+    if written.written_read_parts().is_some() || written.integer_address_parts().is_some() {
+        written.same_written_cell(candidate)
+    } else {
+        written.same_predicate_operand(candidate)
+    }
+}
+
 /// One copy of a proof's parameter declarations and argument expressions,
 /// shared by every diagnostic the proof captures.
 pub(crate) struct ParameterNaming {
     pub(crate) parameters: std::sync::Arc<[crate::languages::interface::ImportedParameter]>,
     pub(crate) arguments: std::sync::Arc<[ProgramExpression]>,
     pointer_sources: BTreeMap<Address, usize>,
+    machine_sources: BTreeMap<(ProgramType, ScalarStorageKey), Vec<usize>>,
+    machine_producers: BTreeMap<(ProgramType, u64), usize>,
     float_sources: BTreeMap<(ProgramType, Variable), usize>,
 }
 
@@ -8297,20 +8429,40 @@ impl ParameterNaming {
     ) -> Self {
         crate::instrumentation::record_deterministic_work(parameters.len() + arguments.len());
         let mut pointer_sources = BTreeMap::new();
+        let mut machine_sources = BTreeMap::<_, Vec<_>>::new();
+        let mut machine_producers = BTreeMap::new();
         let mut float_sources = BTreeMap::new();
         for (index, argument) in arguments.iter().enumerate() {
             match argument {
-                ProgramExpression::Value(ProgramValue::Pointer(pointer)) => {
+                ProgramExpression::Value(value)
+                    if let Some((format, word)) = value.value().written_machine()
+                        && format.format().bits() <= 64
+                        && parameters.get(index).is_some_and(|parameter| {
+                            parameter.interface_type().to_kernel_type() == format.program_type()
+                        }) =>
+                {
+                    let ty = format.program_type();
+                    machine_sources
+                        .entry((ty, word.written_input_view().written_scalar_key()))
+                        .or_default()
+                        .push(index);
+                    if let Some(root) = value.root() {
+                        machine_producers.entry((ty, root.id())).or_insert(index);
+                    }
+                }
+                ProgramExpression::Value(literal_value)
+                    if let Some(pointer) = literal_value.value().pointer() =>
+                {
                     pointer_sources
                         .entry(pointer.address().clone())
                         .or_insert(index);
                 }
-                ProgramExpression::Value(
-                    value @ (ProgramValue::Float32(OldMachineTerm::Variable(variable))
-                    | ProgramValue::Float64(OldMachineTerm::Variable(variable))),
-                ) => {
+                ProgramExpression::Value(value)
+                    if let Some(variable) =
+                        value.value().float().and_then(|word| word.variable()) =>
+                {
                     float_sources
-                        .entry((value.program_type(), *variable))
+                        .entry((value.program_type(), variable))
                         .or_insert(index);
                 }
                 _ => {}
@@ -8320,8 +8472,42 @@ impl ParameterNaming {
             parameters: parameters.into(),
             arguments: arguments.into(),
             pointer_sources,
+            machine_sources,
+            machine_producers,
             float_sources,
         }
+    }
+
+    fn machine_source(
+        &self,
+        format: crate::kernel::MachineIntegerType,
+        word: crate::kernel::MachineOperandView<'_>,
+    ) -> Option<&str> {
+        let ty = format.program_type();
+        let producer = match word {
+            crate::kernel::MachineOperandView::Shared(root) => {
+                self.machine_producers.get(&(ty, root.id()))
+            }
+            _ => None,
+        };
+        let written = word.written_input_view();
+        let index = producer.or_else(|| {
+            let candidates = self
+                .machine_sources
+                .get(&(ty, written.written_scalar_key()))?;
+            if written.written_read_parts().is_none() && written.integer_address_parts().is_none() {
+                return candidates.first();
+            }
+            candidates.iter().find(|&&index| {
+                let ProgramExpression::Value(value) = &self.arguments[index] else {
+                    return false;
+                };
+                value
+                    .machine_word(format)
+                    .is_some_and(|candidate| written.same_written_cell(candidate))
+            })
+        })?;
+        Some(self.parameters[*index].name())
     }
 
     pub(crate) fn float_source(

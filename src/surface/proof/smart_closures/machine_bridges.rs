@@ -551,7 +551,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let source = observe(SyntaxTerm::CUnary {
                 operand: Box::new(source),
                 lowered: ProgramExpression::Cast {
-                    expression: Box::new(ProgramExpression::Value(int32(0))),
+                    expression: Box::new(ProgramExpression::value(int32(0))),
                     target_type: format.program_type(),
                     integer_mode: crate::kernel::IntegerCastMode::CConversion,
                     pointee_struct: None,

@@ -1,10 +1,11 @@
 //! Selected source queries; enumeration carries exact premises, not new authority.
 use super::*;
+use crate::kernel::MachineIntegerType;
+use crate::kernel::Proposition;
+use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey;
 use crate::kernel::assumptions::load_state_and_pointer;
 use crate::kernel::assumptions::{parameter_alias_bucket, parameter_partition_variable};
 use crate::kernel::reasoning::memories_match_for_pointer_load;
-use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::kernel::{Proposition, StoredConditionTerm};
 use std::collections::BTreeSet;
 
 impl EqualityGraph {
@@ -81,17 +82,38 @@ impl EqualityGraph {
     pub(in crate::kernel) fn exact_uint64_equalities(
         &self,
         term: crate::kernel::MachineOperandView<'_>,
-    ) -> impl Iterator<Item = (&OldMachineTerm, &StoredConditionTerm)> {
+    ) -> impl Iterator<Item = (MachineOperandView<'_>, &Proposition)> {
+        self.wide_citations_for_key(&ScalarOperandKey::for_format(
+            MachineIntegerType::UInt64,
+            term,
+        ))
+    }
+
+    fn wide_citations_for_key<'a>(
+        &'a self,
+        key: &ScalarOperandKey,
+    ) -> impl Iterator<Item = (MachineOperandView<'a>, &'a Proposition)> + use<'a> {
         self.admitted
             .bitvector64_equality_facts
-            .get(
-                &crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey::for_format(
-                    MachineIntegerType::UInt64,
-                    term,
-                ),
-            )
+            .get(key)
             .into_iter()
-            .flat_map(|neighbors| neighbors.iter())
+            .flat_map(super::admitted::WideCitations::neighbors)
+    }
+
+    /// Shared Integer observations also admit normalized equalities, including
+    /// comparisons expressed at the mathematical Integer sort.
+    pub(super) fn wide_constant_neighbors(
+        &self,
+        term: MachineOperandView<'_>,
+    ) -> impl Iterator<Item = (MachineOperandView<'_>, &Proposition)> {
+        let key = ScalarOperandKey::for_format(MachineIntegerType::UInt64, term);
+        let normalized = matches!(term, MachineOperandView::Shared(_)).then(|| {
+            self.admitted
+                .wide_constant_sources
+                .normalized_neighbors(&key)
+        });
+        self.wide_citations_for_key(&key)
+            .chain(normalized.into_iter().flatten())
     }
 
     pub(in crate::kernel) fn algebraic_constructor_field_sources(
@@ -110,23 +132,8 @@ impl EqualityGraph {
     pub(in crate::kernel) fn recorded_uint64_equals(
         &self,
         term: MachineOperandView<'_>,
-    ) -> Vec<(OldMachineTerm, StoredConditionTerm)> {
-        let exact = self
-            .admitted
-            .bitvector64_equality_facts
-            .get(
-                &crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey::for_format(
-                    MachineIntegerType::UInt64,
-                    term,
-                ),
-            )
-            .map(|neighbors| {
-                neighbors
-                    .iter()
-                    .map(|(equal, fact)| (equal.clone(), fact.clone()))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+    ) -> Vec<(MachineOperandView<'_>, &Proposition)> {
+        let exact: Vec<_> = self.exact_uint64_equalities(term).collect();
         if !exact.is_empty() {
             return exact;
         }
@@ -138,25 +145,13 @@ impl EqualityGraph {
             .admitted
             .wide_load_sources
             .get(&(pointer.clone(), kind));
-        for condition in candidates.into_iter().flat_map(|sources| sources.iter()) {
+        for (_, citation) in candidates.into_iter().flat_map(|sources| sources.iter()) {
             crate::instrumentation::record_deterministic_work(1);
-            let Some((MachineIntegerType::Int64, CompareRelation::Equal, [left, right])) =
-                condition.written_comparison_operands()
-            else {
-                continue;
-            };
-            for (side, other) in [(left, right), (right, left)] {
-                let Some((fact_memory, fact_pointer, fact_kind)) = load_state_and_pointer(side)
-                else {
-                    continue;
-                };
-                if fact_pointer != pointer
-                    || fact_kind != kind
-                    || !memories_match_for_pointer_load(&fact_memory, &query_memory, &pointer)
-                {
-                    continue;
-                }
-                transported.push((other.clone(), condition.clone()));
+            let [side, other] = citation.operands();
+            if let Some((fact_memory, _, _)) = load_state_and_pointer(side)
+                && memories_match_for_pointer_load(&fact_memory, &query_memory, &pointer)
+            {
+                transported.push((other, citation.source.as_ref()));
             }
         }
         transported
@@ -243,23 +238,30 @@ impl EqualityGraph {
                 .wide_pointer_alias_endpoints_by_object
                 .get(&pointer)
                 .into_iter()
-                .flat_map(|endpoints| endpoints.iter().cloned())
+                .flat_map(|endpoints| {
+                    endpoints
+                        .iter()
+                        .map(|(key, address)| (key.clone(), Some(address.clone())))
+                })
                 .collect();
-            while let Some(term) = terms.pop() {
-                if !visited_terms.insert(term.clone()) {
+            while let Some((key, address)) = terms.pop() {
+                if let Some(address) = address {
+                    pending.push(address);
+                }
+                if !visited_terms.insert(key.clone()) {
                     continue;
                 }
                 crate::instrumentation::record_deterministic_work(1);
-                if let Some(address) = term.address_pointer() {
-                    pending.push(address.clone());
-                }
-                if let Some(neighbors) = self.admitted.bitvector64_equality_facts.get(
-                    &crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey::for_format(
-                        MachineIntegerType::UInt64,
-                        crate::kernel::MachineOperandView::Old(&term),
-                    ),
-                ) {
-                    terms.extend(neighbors.keys().cloned());
+                if let Some(neighbors) = self.admitted.bitvector64_equality_facts.get(&key) {
+                    terms.extend(neighbors.iter().map(|(key, citation)| {
+                        (
+                            key.clone(),
+                            citation
+                                .neighbor()
+                                .integer_address()
+                                .and_then(|address| address.export().ok()),
+                        )
+                    }));
                 }
             }
             if let Some(endpoints) = self

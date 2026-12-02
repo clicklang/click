@@ -5,7 +5,7 @@ use super::*;
 use SyntaxTerm as E;
 
 fn number(n: u64) -> E {
-    E::ProgramExpression(ProgramExpression::Value(crate::kernel::uint64(
+    E::ProgramExpression(ProgramExpression::value(crate::kernel::uint64(
         OldMachineTerm::uint64_constant(n),
     )))
 }
@@ -46,7 +46,7 @@ fn cast_word(operand: E) -> E {
     let native = crate::surface::lowering::contract_expression_as_program_expression(&operand);
     let lowered_operand = native
         .clone()
-        .unwrap_or_else(|| ProgramExpression::Value(int32(0)));
+        .unwrap_or_else(|| ProgramExpression::value(int32(0)));
     let operand = native.map(E::ProgramExpression).unwrap_or(operand);
     E::CUnary {
         operand: Box::new(operand),
@@ -152,30 +152,26 @@ impl Words<'_, '_> {
         Ok(())
     }
     fn constant(&self, e: &E) -> Result<Option<u64>, ClickError> {
-        let value = self.input.capture_native_argument(e)?;
-        let (ty, word) = match value.numeric_value() {
-            ProgramValue::Int8(w) => (MachineIntegerType::Int8, w),
-            ProgramValue::UInt8(w) => (MachineIntegerType::UInt8, w),
-            ProgramValue::Int16(w) => (MachineIntegerType::Int16, w),
-            ProgramValue::UInt16(w) => (MachineIntegerType::UInt16, w),
-            ProgramValue::Int32(w) => (MachineIntegerType::Int32, w),
-            ProgramValue::UInt32(w) => (MachineIntegerType::UInt32, w),
-            ProgramValue::Int64(w) => (MachineIntegerType::Int64, w),
-            ProgramValue::UInt64(w) => (MachineIntegerType::UInt64, w),
-            ProgramValue::Int128(w) => (MachineIntegerType::Int128, w),
-            ProgramValue::UInt128(w) => (MachineIntegerType::UInt128, w),
-            _ => return Ok(None),
+        let value = self
+            .input
+            .capture_program_argument(e)?
+            .retained()
+            .numeric_value();
+        let Some((ty, word)) = value.value().written_machine() else {
+            return Ok(None);
         };
         if ty == MachineIntegerType::UInt64 {
             return Ok(
                 crate::kernel::proof::arithmetic_special::unsigned_word_constant_for_discovery(
-                    crate::kernel::MachineOperandView::Old(word),
+                    word.written_input_view(),
                 ),
             );
         }
         let mask: BigInt = (BigInt::one() << 64usize) - BigInt::one();
-        Ok(ty
-            .constant_from_term(word)
+        Ok(word
+            .written_input_view()
+            .written_literal()
+            .and_then(|literal| literal.constant_at(ty))
             .and_then(|n| (n.to_integer() & mask).to_u64()))
     }
     fn same(&self, a: &E, b: &E) -> Result<bool, ClickError> {
@@ -249,7 +245,8 @@ impl Words<'_, '_> {
         let Some((base, index)) = sum_operands(&pointer) else {
             return Ok(None);
         };
-        let ProgramValue::Pointer(p) = self.input.capture_native_argument(&base)? else {
+        let captured = self.input.capture_program_argument(&base)?;
+        let Some(p) = captured.pointer() else {
             return Ok(None);
         };
         let (name, width) = match p.program_type() {
@@ -275,9 +272,14 @@ impl Words<'_, '_> {
         }) {
             return Ok(None);
         }
-        let index_type = match self.input.capture_native_argument(&index)? {
-            ProgramValue::Int32(_) => "int32",
-            ProgramValue::Int64(_) => "int64",
+        let index_type = match self
+            .input
+            .capture_program_argument(&index)?
+            .value()
+            .written_machine()
+        {
+            Some((MachineIntegerType::Int32, _)) => "int32",
+            Some((MachineIntegerType::Int64, _)) => "int64",
             _ => return Ok(None),
         };
         let bytes = E::Multiply(Box::new(cast_word(index.clone())), Box::new(number(width)));
@@ -298,7 +300,8 @@ impl Words<'_, '_> {
         let Some(source) = address_pointer(e) else {
             return Ok(None);
         };
-        let ProgramValue::Pointer(target) = self.input.capture_native_argument(&source)? else {
+        let captured = self.input.capture_program_argument(&source)?;
+        let Some(target) = captured.pointer() else {
             return Ok(None);
         };
         for (base, _, _) in self.alignments.clone() {
@@ -308,7 +311,8 @@ impl Words<'_, '_> {
             let Some(pointer) = address_pointer(&base) else {
                 continue;
             };
-            let ProgramValue::Pointer(p) = self.input.capture_native_argument(&pointer)? else {
+            let captured = self.input.capture_program_argument(&pointer)?;
+            let Some(p) = captured.pointer() else {
                 continue;
             };
             if p.program_type() != target.program_type()
@@ -345,7 +349,7 @@ impl Words<'_, '_> {
             };
             let expanded = address(add(
                 pointer,
-                E::ProgramExpression(ProgramExpression::Value(int32(OldMachineTerm::constant(
+                E::ProgramExpression(ProgramExpression::value(int32(OldMachineTerm::constant(
                     index as u32,
                 )))),
             ));
@@ -444,25 +448,30 @@ impl Words<'_, '_> {
         if let Some(c) = self.constant(e)? {
             return Ok(number(c));
         }
-        let native = self.input.capture_native_argument(e)?;
-        let unsigned = match native.numeric_value() {
-            ProgramValue::UInt64(word) => crate::kernel::MachineOperandView::Old(word)
-                .binary()
-                .is_some_and(|(ty, _, _)| ty == MachineIntegerType::UInt64),
-            _ => false,
-        };
+        let captured = self
+            .input
+            .capture_program_argument(e)?
+            .retained()
+            .numeric_value();
+        let unsigned = captured
+            .value()
+            .written_machine()
+            .and_then(|(format, word)| {
+                (format == MachineIntegerType::UInt64).then(|| word.written_input_view())
+            });
         if let Some(offset) = self.offset(e, depth)? {
             return Ok(offset);
         }
         if let Some(offset) = self.relative_offset(e, depth)? {
             return Ok(offset);
         }
-        if !unsigned {
+        let Some(word) = unsigned.filter(|word| {
+            word.binary()
+                .is_some_and(|(ty, _, _)| ty == MachineIntegerType::UInt64)
+        }) else {
             return Ok(e.clone());
-        }
-        if named_word(e)
-            && let ProgramValue::UInt64(word) = native.numeric_value()
-        {
+        };
+        if named_word(e) {
             let mut atoms = Vec::new();
             for source in self
                 .alignments
@@ -471,21 +480,23 @@ impl Words<'_, '_> {
                 .chain(self.aliases.iter().map(|(e, _)| e))
             {
                 self.charge(0)?;
-                let captured = self.input.capture_native_argument(source)?;
-                if let ProgramValue::UInt64(value) = captured.numeric_value() {
+                let captured = self
+                    .input
+                    .capture_program_argument(source)?
+                    .retained()
+                    .numeric_value();
+                if let Some((MachineIntegerType::UInt64, value)) =
+                    captured.value().written_machine()
+                {
                     atoms.push((
-                        crate::kernel::MachineOperandView::Old(value)
+                        value
+                            .written_input_view()
                             .retain(MachineIntegerType::UInt64),
                         source.clone(),
                     ));
                 }
             }
-            if let Some(expanded) = self.project_word(
-                crate::kernel::MachineOperandView::Old(word),
-                &atoms,
-                true,
-                depth + 1,
-            )? {
+            if let Some(expanded) = self.project_word(word, &atoms, true, depth + 1)? {
                 self.known(e.clone(), expanded.clone())?;
                 return self.normalize(&expanded, depth + 1);
             }
@@ -899,8 +910,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 && name == "to_integer"
                 && let [operand] = arguments.as_slice()
                 && matches!(
-                    input.capture_native_argument(operand)?.numeric_value(),
-                    ProgramValue::UInt64(_)
+                    input
+                        .capture_program_argument(operand)?
+                        .retained()
+                        .numeric_value()
+                        .value()
+                        .written_machine(),
+                    Some((MachineIntegerType::UInt64, _))
                 )
             {
                 Ok(operand.clone())
@@ -1062,9 +1078,10 @@ mod tests {
                     crate::kernel::BindingName::Named(name),
                 )) => values[name],
                 E::IntegerLiteral(n) => n.parse().unwrap(),
-                E::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt64(n))) => {
-                    n.uint64_as_const().unwrap()
-                }
+                E::ProgramExpression(ProgramExpression::Value(n)) => n
+                    .machine_word(MachineIntegerType::UInt64)
+                    .and_then(|word| word.uint64_constant())
+                    .unwrap(),
                 E::Call { name, arguments } if name == "to_integer" => value(&arguments[0], values),
                 E::CUnary {
                     operand,

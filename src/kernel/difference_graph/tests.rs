@@ -213,11 +213,13 @@ fn decisions_hold_in_every_model_and_are_complete() {
         if let Some(value) = condition.producer_view().constant() {
             return value;
         }
-        let [(_, ref lower, ref upper, strict)] = condition_orders(condition.old_form(), true)[..]
+        let [(_, lower, upper, strict)] = condition_orders(condition.producer_view(), true)[..]
         else {
             unreachable!("{condition:?}")
         };
-        let (lower, upper) = (value(lower, model), value(upper, model));
+        let lower = lower.retain(MachineIntegerType::Int32);
+        let upper = upper.retain(MachineIntegerType::Int32);
+        let (lower, upper) = (value(lower.value(), model), value(upper.value(), model));
         if strict {
             lower < upper
         } else {
@@ -963,6 +965,18 @@ fn a_load_spelled_as_itself_reads_facts_about_its_load_variable() {
     let named = crate::kernel::eval::canonical_term(&load);
     assert_ne!(named, load, "the load takes a load variable");
     let context = PureFactContext::new().assume_condition_field(le(&constant(0), &named), true);
+    for (relation, sides, expected) in [
+        (CompareRelation::LessEqual, [&constant(0), &load], true),
+        (CompareRelation::LessThan, [&load, &constant(0)], false),
+    ] {
+        let field = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+            MachineIntegerType::Int32,
+            relation,
+            sides.map(crate::kernel::MachineOperandView::Old),
+        );
+        assert_eq!(context.stored_difference_decision(&field), Some(expected));
+        assert!(field.root().unwrap().cached_condition_output().is_none());
+    }
     assert_eq!(
         context.difference_decision(le(&constant(0), &load).old_form(), &[]),
         Some(true)

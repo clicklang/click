@@ -145,18 +145,17 @@ pub(crate) use contracts::{
     MemoryRangeSpan, admitted_memory_range_span_facts, is_unnamed_footprint_base,
     memory_range_byte_count, memory_range_byte_count_span, memory_range_element_count,
     memory_range_element_count_guards, memory_range_element_count_limit,
-    memory_range_span_guard_spellings, memory_range_span_guards, narrow_range_constant,
-    scaled_span_element_width, stated_loadable_span_guard_spellings, stated_loadable_span_guards,
-    wide_loadable_element_count, wide_range_bounds,
+    memory_range_span_guard_spellings, memory_range_span_guards, scaled_span_element_width,
+    stated_loadable_span_guard_spellings, stated_loadable_span_guards, wide_loadable_element_count,
 };
 mod integer;
 pub(crate) use integer::clear_machine_observation_memo;
 mod kernel_term;
-pub(in crate::kernel) use kernel_term::wrap_exact_machine_value;
 pub(crate) use kernel_term::{
     BooleanOperandView, FloatOperandView, KernelConstructor, KernelFold, KernelFoldIndex,
     KernelMatch, KernelTermExport, KernelTermImport,
 };
+pub(in crate::kernel) use kernel_term::{WrittenWordSlot, wrap_exact_machine_value};
 // Prepared rewrite interface for the following scoped consumers.
 pub(in crate::kernel) use kernel_term::ArrayObject;
 pub use kernel_term::{
@@ -924,6 +923,22 @@ pub enum LoadKind {
 }
 
 impl LoadKind {
+    /// The representative program type used to spell this scalar load.
+    pub(crate) fn scalar_read_type(self) -> Option<ProgramType> {
+        Some(match self {
+            Self::Int8 => ProgramType::Int8,
+            Self::UInt8 => ProgramType::UInt8,
+            Self::Int16 => ProgramType::Int16,
+            Self::UInt16 => ProgramType::UInt16,
+            Self::Int32 => ProgramType::Int32,
+            Self::UInt32 => ProgramType::UInt32,
+            Self::Bits64 => ProgramType::Int64,
+            Self::Int128 => ProgramType::Int128,
+            Self::UInt128 => ProgramType::UInt128,
+            _ => return None,
+        })
+    }
+
     /// The kind of a C read of `value_type`, for every scalar or pointer type
     /// a load can have. `_Bool` reads its byte unsigned and normalizes it.
     pub fn of_type(value_type: ProgramType) -> Option<Self> {
@@ -1556,18 +1571,7 @@ impl AtomicConditionKey {
                 }
             }
             Self::MachinePredicate(operator, operands) => {
-                let [left, right] = operands.as_ref();
-                match *operator {
-                    BitvectorComparisonOp::Compare(format, relation) => {
-                        ConditionIdentity::comparison(format, relation, left, right)
-                    }
-                    BitvectorComparisonOp::Overflows(format, op) => ConditionIdentity::Overflows {
-                        format,
-                        op,
-                        left,
-                        right,
-                    },
-                }
+                ConditionIdentity::machine_predicate(*operator, operands.each_ref())
             }
             Self::IntegerComparison(operator, [left, right]) => {
                 ConditionIdentity::integer_comparison(*operator, left, right)
@@ -1624,6 +1628,23 @@ impl<'a> ConditionIdentity<'a> {
             IntegerComparisonOperator::GreaterEqual => Self::IntegerGreaterEqual(left, right),
             IntegerComparisonOperator::Equal => Self::IntegerEqual(left, right),
             IntegerComparisonOperator::NotEqual => Self::IntegerNotEqual(left, right),
+        }
+    }
+
+    fn machine_predicate(
+        operator: BitvectorComparisonOp,
+        [left, right]: [&'a OldMachineTerm; 2],
+    ) -> Self {
+        match operator {
+            BitvectorComparisonOp::Compare(format, relation) => {
+                Self::comparison(format, relation, left, right)
+            }
+            BitvectorComparisonOp::Overflows(format, op) => Self::Overflows {
+                format,
+                op,
+                left,
+                right,
+            },
         }
     }
 
@@ -2535,14 +2556,15 @@ impl SubobjectBounds {
             )
         };
         let width = range.element_width();
-        if let Some((start, end)) = range.wide_bounds() {
+        if range.kind() == RangeIndexKind::UInt64 {
+            let (start, end) = range.retained_bounds();
             return Proposition::Predicate {
                 name: format!("{SUBOBJECT_COVERS_PREDICATE_PREFIX}{width}"),
                 arguments: vec![
                     pointer(self.start().clone()),
                     pointer(range.base().clone()),
-                    Term::ProgramValue((ProgramValue::UInt64(start.clone())).into()),
-                    Term::ProgramValue((ProgramValue::UInt64(end.clone())).into()),
+                    Term::ProgramValue(start.clone().into()),
+                    Term::ProgramValue(end.clone().into()),
                 ],
             };
         }
@@ -2572,20 +2594,10 @@ impl SubobjectBounds {
             .strip_prefix(SUBOBJECT_COVERS_PREDICATE_PREFIX)?
             .parse::<u32>()
             .ok()?;
-        let [
-            _,
-            term_source_0 @ Term::ProgramValue(_),
-            term_source_1 @ Term::ProgramValue(_),
-        ] = arguments.as_slice()
-        else {
+        let [_, Term::ProgramValue(from), Term::ProgramValue(to)] = arguments.as_slice() else {
             return None;
         };
-        let (Some(ProgramValue::Pointer(from)), Some(ProgramValue::Pointer(to))) = (
-            term_source_0.program_value_native(),
-            term_source_1.program_value_native(),
-        ) else {
-            return None;
-        };
+        let (from, to) = (from.pointer()?, to.pointer()?);
         let count = to
             .address()
             .element_index_from_base_with_width(from.address(), width)?;
@@ -2604,31 +2616,24 @@ impl SubobjectBounds {
             .filter(|width| *width > 0)?;
         let [
             _,
-            term_source_0 @ Term::ProgramValue(_),
-            term_source_1 @ Term::ProgramValue(_),
-            term_source_2 @ Term::ProgramValue(_),
+            Term::ProgramValue(base),
+            Term::ProgramValue(start),
+            Term::ProgramValue(end),
         ] = arguments.as_slice()
         else {
             return None;
         };
-        let (
-            Some(ProgramValue::Pointer(base)),
-            Some(ProgramValue::UInt64(start)),
-            Some(ProgramValue::UInt64(end)),
-        ) = (
-            term_source_0.program_value_native(),
-            term_source_1.program_value_native(),
-            term_source_2.program_value_native(),
-        )
-        else {
+        if start.machine_word(MachineIntegerType::UInt64).is_none()
+            || end.machine_word(MachineIntegerType::UInt64).is_none()
+        {
             return None;
-        };
-        Some(MemoryRange::new_wide(
-            base.address().clone(),
-            start.clone(),
-            end.clone(),
+        }
+        MemoryRange::from_retained_address_bounds(
+            base.pointer()?.address().clone(),
+            start.value().clone(),
+            end.value().clone(),
             width,
-        ))
+        )
     }
 
     /// The `width` bytes at `start`: a member's bounds.
@@ -2715,7 +2720,7 @@ impl Pointer {
         let ProgramType::SlicePointer(element) = slice_type else {
             panic!("internal error: a slice read at the thin type `{slice_type:?}`");
         };
-        let count = OldMachineTerm::read_named(point, cell.clone(), LoadKind::SliceCount);
+        let count = KernelMemoryRead::at(point, cell).written_scalar(LoadKind::SliceCount);
         let OldMachineTerm::MemoryLoad(_, read, _) = &count else {
             unreachable!("a named read is a memory load");
         };
@@ -2733,6 +2738,10 @@ impl Pointer {
             return None;
         };
         if !matches!(self.address().offset.view(), OffsetView::Constant(0)) {
+            return None;
+        }
+        let count = self.shared().element_count_operand()?;
+        if count.read_kind() != Some(LoadKind::SliceCount) {
             return None;
         }
         let OldMachineTerm::MemoryLoad(_, read, LoadKind::SliceCount) = self.len()? else {
@@ -2995,6 +3004,13 @@ impl Pointer {
             return self;
         }
         self.with_replaced_element_count(mapped)
+    }
+
+    /// Wide pointer metadata as the selected machine operand, retaining an application's arguments.
+    pub(in crate::kernel) fn metadata_operands(
+        &self,
+    ) -> impl Iterator<Item = MachineOperandView<'_>> {
+        self.shared().element_count_operand().into_iter()
     }
 
     /// Every numeric term a wide pointer's metadata holds, for variable
@@ -4078,7 +4094,7 @@ pub enum IntegerCastMode {
 pub enum ProgramExpression {
     /// A literal object installed for this function, never a program local.
     StringLiteral(StringLiteralId),
-    Value(ProgramValue),
+    Value(StoredProgramValue),
     Variable(BindingName),
     FunctionAddress(String),
     Cast {
@@ -4551,7 +4567,7 @@ impl SpecObjectAddress {
     /// All place steps remain syntax, so member provenance is formed by the
     /// same checked transition as a program address, without a fake variable.
     pub(crate) fn program_expression(&self, base: ProgramValue) -> ProgramExpression {
-        let mut pointer = ProgramExpression::Value(base);
+        let mut pointer = ProgramExpression::value(base);
         for step in self.steps.iter().rev() {
             pointer = match step {
                 SpecAddressStep::Subobject { width } => ProgramExpression::Subobject {
@@ -4581,6 +4597,18 @@ impl SpecObjectAddress {
 }
 
 impl SpecExpression {
+    pub(crate) fn int32_literal(bits: u32) -> Self {
+        Self::value(crate::kernel::ExecutionValue::Shared(
+            KernelTerm::int32_literal(bits),
+        ))
+    }
+
+    pub(crate) fn uint64_literal(value: u64) -> Self {
+        Self::value(crate::kernel::ExecutionValue::Shared(
+            KernelTerm::machine_word(MachineIntegerType::UInt64, u128::from(value)),
+        ))
+    }
+
     pub fn value(value: impl Into<StoredProgramValue>) -> Self {
         Self::Value(value.into())
     }
@@ -5107,11 +5135,8 @@ impl AlgebraicTermNode {
         pointer: &Address,
         algebraic_type: &AlgebraicType,
     ) -> OldMachineTerm {
-        crate::kernel::OldMachineTerm::read_named(
-            point.clone(),
-            pointer.clone(),
-            LoadKind::of_algebraic(algebraic_type),
-        )
+        KernelMemoryRead::at(point.clone(), pointer)
+            .written_scalar(LoadKind::of_algebraic(algebraic_type))
     }
 
     /// The [`AlgebraicTermNode::MemoryLoad`] whose carrier a rewrite of
@@ -6730,7 +6755,7 @@ pub struct ZeroCell {
     pub(super) offset: u32,
     pub(super) value_type: ProgramType,
     pub(super) pointee_constant: bool,
-    pub(super) zero: ProgramValue,
+    pub(super) zero: StoredProgramValue,
 }
 
 impl ZeroFill {
@@ -6760,13 +6785,13 @@ impl ZeroCell {
         offset: u32,
         value_type: ProgramType,
         pointee_constant: bool,
-        zero: ProgramValue,
+        zero: impl Into<StoredProgramValue>,
     ) -> Self {
         Self {
             offset,
             value_type,
             pointee_constant,
-            zero,
+            zero: zero.into(),
         }
     }
 }
@@ -7674,7 +7699,7 @@ pub struct ExecutionEnvironment {
     /// gives, each with the parameter it names. A parameter the map leaves
     /// out is taken from the one held instance its clause selects.
     pub(crate) selected_call_value_arguments:
-        Option<std::sync::Arc<(String, Vec<(String, ProgramValue)>)>>,
+        Option<std::sync::Arc<(String, Vec<(String, StoredProgramValue)>)>>,
     pub(super) functions: std::sync::Arc<BTreeMap<String, ProgramFunction>>,
     pub(super) function_contracts: std::sync::Arc<BTreeMap<String, FunctionContract>>,
     pub(super) reference_binding_rules:
@@ -7883,7 +7908,7 @@ pub struct FunctionContract {
     pub(super) interface: FunctionContractInterface,
     /// The values a fact fixed for the interface's value parameters, when
     /// this contract was found through one; empty for the declaration.
-    pub(super) value_arguments: Vec<ProgramValue>,
+    pub(super) value_arguments: Vec<StoredProgramValue>,
 }
 
 impl PartialEq for FunctionContract {
@@ -8656,7 +8681,7 @@ impl From<crate::kernel::BorrowRefusalDiagnostic> for RuntimeError {
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct ResourceBodyFactSource {
     pub spelling: String,
-    pub bindings: Vec<(String, ProgramValue)>,
+    pub bindings: Vec<(String, StoredProgramValue)>,
 }
 
 /// The most earlier conjuncts a conjunction's right side may be read under
@@ -9341,7 +9366,7 @@ pub(crate) enum MemoryConstructionKind {
     Transform {
         operation: &'static str,
         sources: Vec<SymbolicMemory>,
-        arguments: Vec<ProgramValue>,
+        arguments: Vec<ExecutionValue>,
     },
 }
 
@@ -9375,6 +9400,19 @@ impl SymbolicMemory {
         operation: &'static str,
         sources: Vec<SymbolicMemory>,
         arguments: Vec<ProgramValue>,
+    ) {
+        self.record_diagnostic_transform_values(
+            operation,
+            sources,
+            arguments.into_iter().map(ExecutionValue::Native).collect(),
+        );
+    }
+
+    pub(in crate::kernel) fn record_diagnostic_transform_values(
+        &mut self,
+        operation: &'static str,
+        sources: Vec<SymbolicMemory>,
+        arguments: Vec<ExecutionValue>,
     ) {
         crate::instrumentation::record_deterministic_work(1 + sources.len());
         if sources.len() == 1 && self.same_storage_roots(&sources[0]) {
@@ -10419,7 +10457,7 @@ pub(crate) struct CallRequirementSite {
     pub(crate) reference_binding: Option<ReferenceBindingContract>,
     /// Original indirect invocation, distinct from the selected concrete target.
     pub(crate) source_callee: Option<std::sync::Arc<str>>,
-    pub(crate) value_arguments: std::sync::Arc<[(String, ProgramValue)]>,
+    pub(crate) value_arguments: std::sync::Arc<[(String, StoredProgramValue)]>,
     pub(crate) resource_arguments: std::sync::Arc<[(String, ResourceBinder, ResourceBinder)]>,
     pub(crate) interface: std::sync::Arc<str>,
     pub(crate) candidate_ordinal: usize,
@@ -11924,6 +11962,27 @@ pub enum OperatorKind {
 }
 
 impl ProgramExpression {
+    pub fn value(value: impl Into<StoredProgramValue>) -> Self {
+        Self::Value(value.into())
+    }
+
+    pub(crate) fn machine_word(
+        &self,
+        format: MachineIntegerType,
+    ) -> Option<MachineOperandView<'_>> {
+        let Self::Value(value) = self else {
+            return None;
+        };
+        value.machine_word(format)
+    }
+
+    pub(crate) fn pointer_literal(&self) -> Option<&Pointer> {
+        let Self::Value(value) = self else {
+            return None;
+        };
+        value.value().pointer()
+    }
+
     /// The steps whose results evaluating this expression reads and ends.
     pub(crate) fn collect_step_results_read(&self, steps: &mut Vec<u32>) {
         match self {
@@ -14330,7 +14389,7 @@ impl ResourceSpec {
                             && let ProgramExpression::Variable(name) = argument
                             && let Some(value) = name.metadata_in(entry_values)
                         {
-                            *argument = ProgramExpression::Value(value.clone());
+                            *argument = ProgramExpression::value(value.clone());
                         }
                     }
                 }
@@ -14564,7 +14623,7 @@ mod named_mutex_authority_spec_tests {
 
     #[test]
     fn raw_mutex_authority_bindings_are_typed_and_retained() {
-        let mutex = Box::new(ProgramExpression::Value(ProgramValue::pointer(
+        let mutex = Box::new(ProgramExpression::value(ProgramValue::pointer(
             Address::symbolic(Variable(700)),
         )));
         for term in [
@@ -14645,7 +14704,7 @@ mod named_mutex_authority_spec_tests {
                 )
                 .is_err()
         );
-        let mutex = Box::new(ProgramExpression::Value(ProgramValue::pointer(
+        let mutex = Box::new(ProgramExpression::value(ProgramValue::pointer(
             Address::symbolic(Variable(701)),
         )));
         let viewed = ResourceSpec::new(
@@ -14665,7 +14724,7 @@ mod named_mutex_authority_spec_tests {
                 state_source: ResourceStateSource::Current,
             },
             ResourceAccessMode::Own,
-            ResourceQuantity::Count(ProgramExpression::Value(int32(2))),
+            ResourceQuantity::Count(ProgramExpression::value(int32(2))),
             ResourceTransferRole::Borrow,
             ResourceStateSource::Current,
         );
@@ -14719,7 +14778,7 @@ mod population_authority_spec_tests {
                 ResourceSpec::new(
                     term,
                     ResourceAccessMode::Own,
-                    ResourceQuantity::Count(ProgramExpression::Value(int32(2))),
+                    ResourceQuantity::Count(ProgramExpression::value(int32(2))),
                     ResourceTransferRole::Borrow,
                     ResourceStateSource::Current,
                 )
@@ -15836,7 +15895,7 @@ pub struct FunctionContractRefinementContext {
     pub(super) source_contract: Option<FunctionContract>,
     /// The values a fact fixed for the implementation side's own value
     /// parameters, when that side is a named contract found through one.
-    pub(super) function_value_arguments: Vec<ProgramValue>,
+    pub(super) function_value_arguments: Vec<StoredProgramValue>,
     pub(super) argument_values: Vec<ProgramValue>,
     pub(super) result_variable: Variable,
     /// The mark the budget that invented `argument_values` reached,
@@ -16153,7 +16212,7 @@ pub(crate) struct Int32LeAndNeqStrictEvidence {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ForallInt32InstantiationEvidence {
     pub(crate) quantified: Proposition,
-    pub(crate) argument: OldMachineTerm,
+    pub(crate) argument: StoredMachineTerm,
     pub(crate) guard_premises: Vec<Proposition>,
 }
 
@@ -17675,7 +17734,11 @@ impl TypeParameterName {
     /// type's size.
     /// The type whose `sizeof(T)` `term` is, for a type of abstract size.
     pub fn of_size_term(term: &OldMachineTerm) -> Option<Self> {
-        let (name, words) = MachineOperandView::from(term).word_call()?;
+        Self::of_size_operand(term.into())
+    }
+
+    pub(crate) fn of_size_operand(operand: MachineOperandView<'_>) -> Option<Self> {
+        let (name, words) = operand.word_call()?;
         let type_name = name.strip_prefix("sizeof<")?.strip_suffix('>')?;
         if words.len() != 0 {
             return None;
@@ -17688,6 +17751,12 @@ impl TypeParameterName {
         format!("sizeof<{}>", self.name())
     }
 
+    pub(crate) fn size_expression(self) -> ProgramExpression {
+        crate::kernel::ProgramExpression::value(super::program_expression::layout_query_value(
+            self.size_call_name(),
+        ))
+    }
+
     pub fn size_term(self) -> OldMachineTerm {
         OldMachineTerm::PureFunctionApplication {
             name: self.size_call_name(),
@@ -17695,12 +17764,22 @@ impl TypeParameterName {
         }
     }
 
+    fn alignment_call_name(self) -> String {
+        format!("alignof<{}>", self.name())
+    }
+
+    pub(crate) fn alignment_expression(self) -> ProgramExpression {
+        crate::kernel::ProgramExpression::value(super::program_expression::layout_query_value(
+            self.alignment_call_name(),
+        ))
+    }
+
     /// `alignof(T)`, the alignment of a value of a type of abstract size: a
     /// term each instance reads as its own type's alignment, as
     /// `sizeof(T)` is its size (`design/abstract-types.md`).
     pub fn align_term(self) -> OldMachineTerm {
         OldMachineTerm::PureFunctionApplication {
-            name: format!("alignof<{}>", self.name()),
+            name: self.alignment_call_name(),
             arguments: Vec::new(),
         }
     }

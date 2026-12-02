@@ -145,6 +145,31 @@ pub fn bool_value(byte: impl Into<OldMachineTerm>) -> ProgramValue {
     ))
 }
 
+pub(crate) fn retained_bool_cast_range_facts(value: &ExecutionValue) -> Option<Vec<Proposition>> {
+    if let Some(root) = value.shared() {
+        if let Some(PureFunctionArgument::Value(written)) = root.written_argument() {
+            return program_bool_cast_range_facts(written);
+        }
+        if root.requires_stored_boolean() {
+            if root.cached_condition_output().is_some() {
+                return program_bool_cast_range_facts(&root.boolean_value()?);
+            }
+            return bool_cast_range_facts(&KernelTerm::boolean_cast(
+                MachineIntegerType::Int32,
+                root.clone(),
+            ));
+        }
+    }
+    if let Some(native) = value.native_payload() {
+        return program_bool_cast_range_facts(native);
+    }
+    let (format, _) = value.written_machine()?;
+    if format.format().bits() > 64 {
+        return None;
+    }
+    bool_cast_range_facts(value.shared()?)
+}
+
 /// Rule C1b: the range of a `Bool`'s integer cast, `0 <= c`, `c <= 1` and
 /// `c == 0 or c == 1`, filed where a C value is introduced (an entry value, a
 /// read), beside a narrow integer's range.
@@ -2797,7 +2822,7 @@ pub fn program_return(expression: ProgramExpression) -> ProgramStatement {
 }
 
 pub fn program_void_value() -> ProgramExpression {
-    ProgramExpression::Value(ProgramValue::Void)
+    ProgramExpression::value(ProgramValue::Void)
 }
 
 pub fn program_store(pointer: ProgramExpression, value: ProgramExpression) -> ProgramStatement {
@@ -3277,13 +3302,22 @@ pub fn program_check_contract_clauses_lower(
     arguments: &[ProgramValue],
     assumptions: &PureFactContext,
 ) -> Result<(), String> {
+    check_contract_argument_clauses_lower(function, state, arguments, assumptions)
+}
+
+pub(crate) fn check_contract_argument_clauses_lower(
+    function: &ProgramFunction,
+    state: &ExecutionState,
+    arguments: &[impl crate::kernel::functions::ContractArgumentValue],
+    assumptions: &PureFactContext,
+) -> Result<(), String> {
     // The parameters are bound to the arguments as model values, as a call
     // binds them; no storage is declared for them.
     let mut entry_state = state.clone();
     for (parameter, argument) in function.parameters().iter().zip(arguments) {
         entry_state.locals.bind_logical_typed(
             parameter.binding_name(),
-            argument.clone(),
+            argument.execution_value(),
             parameter.program_type(),
         );
     }
@@ -3838,12 +3872,12 @@ fn evaluate_speprogram_expression_path(
     Ok(paths.into_iter().next().expect("one evaluation path"))
 }
 
-pub(crate) fn program_evaluate_speresource_expression_with_checked_obligations(
+pub(crate) fn evaluate_checked_resource_value(
     state: &ExecutionState,
     expression: &SpecExpression,
     entry_state: Option<&ExecutionState>,
     assumptions: &PureFactContext,
-) -> Result<(ProgramValue, Vec<ProofObligation>), String> {
+) -> Result<(crate::kernel::ExecutionValue, Vec<ProofObligation>), String> {
     let lowering_assumptions = assumptions
         .clone()
         .allow_symbolic_contract_loads()
@@ -3858,10 +3892,11 @@ pub(crate) fn program_evaluate_speresource_expression_with_checked_obligations(
         &mut budget,
     )
     .map_err(|limit| describe_spec_lowering_limit("evaluation", limit))?;
-    let [path] = paths.as_slice() else {
+    if paths.len() != 1 {
         return Err(no_single_path_message("evaluation", &paths, &budget));
-    };
-    Ok((path.value.clone().into_native(), path.obligations.clone()))
+    }
+    let path = paths.into_iter().next().expect("one checked resource path");
+    Ok((path.value, path.obligations))
 }
 
 /// Freeze protocols before evaluating an independent contract's assumed guard
@@ -3919,19 +3954,21 @@ pub(crate) fn program_mutex_use_resource(state: &ExecutionState, mutex: &Address
 pub(crate) fn bind_contract_value_parameters(
     entry: &mut ExecutionState,
     parameters: &[ProgramParameter],
-    values: &[ProgramValue],
+    values: &[impl crate::kernel::functions::ContractArgumentValue],
 ) {
     for (parameter, value) in parameters.iter().zip(values) {
-        entry.locals.set_typed_qualified_with_all_qualifiers(
-            parameter.binding_name().clone(),
-            value.clone(),
-            parameter.program_type(),
-            SymbolicMemory::value_parameter_pointer(parameter.binding_name()),
-            false,
-            false,
-            false,
-            false,
-        );
+        entry
+            .locals
+            .set_retained_typed_qualified_with_all_qualifiers(
+                parameter.binding_name().clone(),
+                value.execution_value(),
+                parameter.program_type(),
+                SymbolicMemory::value_parameter_pointer(parameter.binding_name()),
+                false,
+                false,
+                false,
+                false,
+            );
     }
 }
 
@@ -4825,9 +4862,10 @@ pub fn proposition_and_all(mut propositions: Vec<Proposition>) -> Proposition {
 pub fn substitute_int32_variable_in_proposition(
     proposition: &Proposition,
     variable: Variable,
-    value: OldMachineTerm,
+    value: impl Into<StoredMachineTerm>,
 ) -> Proposition {
-    substitute_bitvector_variable_in_proposition(proposition, variable, &value)
+    let value = value.into();
+    substitute_bitvector_variable_in_proposition(proposition, variable, value.operand_view())
 }
 
 /// Planning evidence for certificate lowering: the guided instantiation
@@ -4859,10 +4897,13 @@ pub fn forall_instantiation_candidate_values(
     {
         crate::instrumentation::record_deterministic_work(width);
         for value in range.lower..=range.upper {
-            candidates.insert(range.constant(value));
+            candidates.insert(range.constant(value).into());
         }
     }
-    candidates.into_iter().collect()
+    candidates
+        .into_iter()
+        .map(|value| value.old_form().clone())
+        .collect()
 }
 
 /// Returns only target-guided universal-instantiation values.
@@ -4890,6 +4931,7 @@ pub fn forall_guided_instantiation_candidate_values(
                 condition.producer_view(),
             )
             .into_iter()
+            .map(|value| value.old_form().clone())
             .collect()
         }
         Proposition::MemoryReadDefined {
@@ -6277,7 +6319,7 @@ mod proof_case_evidence_tests {
             ProgramType::Void,
             "borrow_entry_rebase",
             Vec::new(),
-            ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Void)),
+            ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
         );
         let ledger = crate::kernel::borrows::BorrowLedger::new();
         let first_holder = ledger.fresh_participant().unwrap();
@@ -6786,7 +6828,9 @@ pub fn checked_owned_resource_count_lower_bound(
     if !state.resources().satisfies_fact(owned, assumptions) {
         return None;
     }
-    let quantity = owned.owned_quantity_term()?;
+    let ResourceFact::Own(_, quantity) = owned else {
+        return None;
+    };
     let (name, arguments) = match owned.resource() {
         Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_) => {
             return None;
@@ -6806,14 +6850,8 @@ pub fn checked_owned_resource_count_lower_bound(
     };
     let mut checked_facts = assumptions.clone();
     let count = {
-        let arguments = arguments
-            .iter()
-            .map(|argument| match argument {
-                crate::kernel::ResourceFieldValue::Program(value) => {
-                    Some(Some(SpecExpression::value(value.clone())))
-                }
-                _ => None,
-            })
+        let arguments = (0..arguments.len())
+            .map(|index| Some(Some(SpecExpression::value(arguments.program_value(index)?))))
             .collect::<Option<Vec<_>>>()?;
         let expression = SpecExpression::CountedResourceCount {
             name: name.clone(),
@@ -6838,20 +6876,16 @@ pub fn checked_owned_resource_count_lower_bound(
         for fact in &path.facts {
             checked_facts = checked_facts.assume_proposition(fact.proposition().clone());
         }
-        let native = path.value.native();
-        let ProgramValue::Int32(value) = native.as_ref() else {
+        let (MachineIntegerType::Int32, count) = path.value.written_machine()? else {
             return None;
         };
-        value.clone()
+        KernelTerm::retained_machine_operand(MachineIntegerType::Int32, count)
     };
     let conclusion = Proposition::condition_is(
         crate::kernel::machine_integer::comparison::stored_logical_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessEqual,
-            [
-                MachineOperandView::Old(quantity),
-                MachineOperandView::Old(&count),
-            ],
+            [quantity.operand_view(), MachineOperandView::Shared(&count)],
             false,
         ),
         true,
@@ -6860,7 +6894,18 @@ pub fn checked_owned_resource_count_lower_bound(
         && !PureFactContext::settles_exactly(&checked_facts, &conclusion)
     {
         let reversed = Proposition::condition_is(
-            StoredConditionTerm::signed_int32_at_least(&count, quantity),
+            StoredConditionTerm::from_root(KernelTerm::boolean_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::GreaterEqual,
+                [
+                    count,
+                    KernelTerm::retained_machine_operand(
+                        MachineIntegerType::Int32,
+                        quantity.operand_view(),
+                    ),
+                ],
+            ))
+            .expect("signed count bound"),
             true,
         );
         if !checked_facts.proves_exact(&reversed) {
@@ -6871,16 +6916,25 @@ pub fn checked_owned_resource_count_lower_bound(
 }
 
 pub(super) fn owned_quantity_nonnegative_claim(owned: &ResourceFact) -> Option<Proposition> {
-    let quantity = owned.owned_quantity_term()?;
-    let condition = crate::kernel::machine_integer::comparison::stored_logical_comparison(
-        MachineIntegerType::Int32,
-        CompareRelation::LessEqual,
-        [
-            MachineOperandView::Old(&OldMachineTerm::constant(0)),
-            MachineOperandView::Old(quantity),
-        ],
-        false,
-    );
+    let ResourceFact::Own(_, quantity) = owned else {
+        return None;
+    };
+    let zero = OldMachineTerm::constant(0);
+    let operands = [MachineOperandView::Old(&zero), quantity.operand_view()];
+    let format = MachineIntegerType::Int32;
+    let relation = CompareRelation::LessEqual;
+    // A checked call is opaque to the signed order. Keep that exact call
+    // in the fact a proof replays, including its written arguments.
+    let condition = if quantity
+        .root()
+        .is_some_and(|root| matches!(root.node(), KernelTermNode::Call { .. }))
+    {
+        StoredConditionTerm::written_machine_comparison(format, relation, operands)
+    } else {
+        crate::kernel::machine_integer::comparison::stored_logical_comparison(
+            format, relation, operands, false,
+        )
+    };
     Some(Proposition::condition_is(condition, true))
 }
 
@@ -7015,6 +7069,15 @@ pub fn prove_population_member_count_zero(
     arguments: &[ProgramValue],
     assumptions: &PureFactContext,
 ) -> Option<Theorem> {
+    population_member_count_zero(state, name, arguments, assumptions)
+}
+
+pub(crate) fn population_member_count_zero(
+    state: &ExecutionState,
+    name: &str,
+    arguments: &[impl crate::kernel::functions::ContractArgumentValue],
+    assumptions: &PureFactContext,
+) -> Option<Theorem> {
     if arguments.len() < 2 {
         return None;
     }
@@ -7038,32 +7101,35 @@ pub fn prove_population_member_count_zero(
         }) {
             return None;
         }
-        let native = path.value.native();
-        let ProgramValue::Int32(value) = native.as_ref() else {
+        let (MachineIntegerType::Int32, operand) = path.value.written_machine()? else {
             return None;
         };
-        Some(value.clone())
+        Some(
+            crate::kernel::machine_integer::comparison::stored_logical_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    operand,
+                    MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+                ],
+                false,
+            ),
+        )
     };
     let member = count(
         arguments
             .iter()
-            .map(|argument| Some(SpecExpression::value(argument.clone())))
+            .map(|argument| Some(SpecExpression::value(argument.execution_value())))
             .collect(),
     )?;
     let total = count(
-        std::iter::once(Some(SpecExpression::value(arguments[0].clone())))
+        std::iter::once(Some(SpecExpression::value(arguments[0].execution_value())))
             .chain(arguments[1..].iter().map(|_| None))
             .collect(),
     )?;
     Some(implication(
-        [Proposition::condition_is(
-            StoredConditionTerm::int32_equal(total, OldMachineTerm::constant(0)),
-            true,
-        )],
-        Proposition::condition_is(
-            StoredConditionTerm::int32_equal(member, OldMachineTerm::constant(0)),
-            true,
-        ),
+        [Proposition::condition_is(total, true)],
+        Proposition::condition_is(member, true),
     ))
 }
 
@@ -7793,7 +7859,7 @@ pub(crate) fn program_function_contract_refinement_context_reporting(
     environment: &ExecutionEnvironment,
     contract_name: &str,
     target_name: &str,
-    values: &[ProgramValue],
+    values: &[impl crate::kernel::functions::ContractArgumentValue],
 ) -> Result<FunctionContractRefinementContext, ConcreteRefinementRefusal> {
     use ConcreteRefinementRefusal::*;
     let contract = environment
@@ -7973,6 +8039,24 @@ pub fn contract_refinement_context(
     source_values: &[ProgramValue],
     pointer: &ProgramValue,
 ) -> Option<FunctionContractRefinementContext> {
+    contract_refinement_context_with_values(
+        environment,
+        target_contract_name,
+        target_values,
+        source_contract_name,
+        source_values,
+        pointer,
+    )
+}
+
+pub(crate) fn contract_refinement_context_with_values(
+    environment: &ExecutionEnvironment,
+    target_contract_name: &str,
+    target_values: &[impl crate::kernel::functions::ContractArgumentValue],
+    source_contract_name: &str,
+    source_values: &[impl crate::kernel::functions::ContractArgumentValue],
+    pointer: &ProgramValue,
+) -> Option<FunctionContractRefinementContext> {
     let target = environment
         .get_function_contract(target_contract_name)?
         .instantiated(target_values)?;
@@ -8049,22 +8133,21 @@ pub(crate) fn prove_program_function_contract_refinement(
     // parameters were fixed to.
     let [
         state @ Term::ExecutionState(_),
-        term_source_0 @ Term::ProgramValue(_),
+        Term::ProgramValue(pointer),
         values @ ..,
     ] = arguments.as_slice()
     else {
         return None;
     };
-    let (Some(ProgramValue::Pointer(pointer)),) = (term_source_0.program_value_native(),) else {
-        return None;
-    };
+    let pointer = pointer.value().pointer()?;
     if name != &context.contract.predicate_name()
         || pointer != &context.pointer
         || pointer.program_type() != context.contract.function_pointer_type()
         || values.len() != context.contract.value_arguments().len()
-        || !values.iter().zip(context.contract.value_arguments()).all(
-            |(term, value)| matches!(term, Term::ProgramValue(term) if term.old_form() == value),
-        )
+        || !values
+            .iter()
+            .zip(context.contract.value_arguments())
+            .all(|(term, value)| matches!(term, Term::ProgramValue(term) if term == value))
     {
         return None;
     }
@@ -8123,7 +8206,7 @@ mod contract_interface_identity;
 /// parameter in order. No target-contract assumption authorizes this call.
 pub(crate) fn prove_executed_contract_refinement(
     environment: &ExecutionEnvironment,
-    sources: &[(&str, Vec<ProgramValue>)],
+    sources: &[(&str, Vec<StoredProgramValue>)],
     target_name: &str,
     conclusion: Proposition,
     rule: &VerifiedFunctionRule,
@@ -8191,15 +8274,13 @@ pub(crate) fn prove_executed_contract_refinement(
     };
     let [
         state @ Term::ExecutionState(_),
-        term_source_0 @ Term::ProgramValue(_),
+        Term::ProgramValue(pointer),
         ..,
     ] = arguments.as_slice()
     else {
         return None;
     };
-    let (Some(ProgramValue::Pointer(pointer)),) = (term_source_0.program_value_native(),) else {
-        return None;
-    };
+    let pointer = pointer.value().pointer()?;
     let AddressBase::FunctionSymbolic(variable) = pointer.address().base else {
         return None;
     };
@@ -8245,7 +8326,7 @@ pub(crate) fn prove_executed_contract_refinement(
 fn executed_conclusion_values(
     conclusion: &Proposition,
     target: &FunctionContract,
-) -> Option<Vec<ProgramValue>> {
+) -> Option<Vec<StoredProgramValue>> {
     let Proposition::Predicate { arguments, .. } = conclusion else {
         return None;
     };
@@ -8253,7 +8334,7 @@ fn executed_conclusion_values(
         .get(2..)?
         .iter()
         .map(|argument| match argument {
-            Term::ProgramValue(value) => Some(value.old_form().clone()),
+            Term::ProgramValue(value) => Some(value.clone()),
             _ => None,
         })
         .collect::<Option<Vec<_>>>()?;
@@ -8265,7 +8346,10 @@ fn executed_conclusion_values(
 /// conclusion's value by a trailing requirement `parameter == value`: the
 /// wrapper is verified for every value that equals it, which is the target
 /// contract at those values. Pops and checks the pins.
-fn pop_executed_value_pins(function: &mut ProgramFunction, values: &[ProgramValue]) -> Option<()> {
+fn pop_executed_value_pins(
+    function: &mut ProgramFunction,
+    values: &[StoredProgramValue],
+) -> Option<()> {
     let call_count = function.parameters().len().checked_sub(values.len())?;
     let parameters = function.parameters()[call_count..].to_vec();
     for (parameter, value) in parameters.iter().zip(values).rev() {
@@ -8371,17 +8455,10 @@ pub(crate) fn prove_executed_concrete_contract_refinement(
     let Proposition::Predicate { name, arguments } = &conclusion else {
         return None;
     };
-    let [
-        Term::ExecutionState(_),
-        term_source_0 @ Term::ProgramValue(_),
-        ..,
-    ] = arguments.as_slice()
-    else {
+    let [Term::ExecutionState(_), Term::ProgramValue(pointer), ..] = arguments.as_slice() else {
         return None;
     };
-    let (Some(ProgramValue::Pointer(pointer)),) = (term_source_0.program_value_native(),) else {
-        return None;
-    };
+    let pointer = pointer.value().pointer()?;
     if pointer.address().base != AddressBase::Function(callee_name.to_string()) {
         return None;
     }
@@ -9047,6 +9124,33 @@ mod retained_lowering_result_tests {
     use crate::kernel::{ExecutionValue, KernelTermExport, KernelType, VerificationSession};
 
     #[test]
+    fn owned_quantity_claim_keeps_its_captured_count() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let count = KernelTerm::checked_call(
+            KernelType::Program(ProgramType::Int32),
+            "captured_quantity".into(),
+            vec![],
+        );
+        let quantity = StoredMachineTerm::from_root(count.clone()).unwrap();
+        let owned = ResourceFact::own_quantity_stored(
+            ResourceFact::own_token("ticket".into(), vec![])
+                .resource()
+                .clone(),
+            quantity,
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let claim = owned_quantity_nonnegative_claim(&owned).expect("owned count");
+        let Proposition::ConditionIs(condition, true) = claim else {
+            panic!("nonnegative claim")
+        };
+        assert!(matches!(condition.operand_view().comparison(),
+            Some((MachineIntegerType::Int32, CompareRelation::LessEqual, [_, MachineOperandView::Shared(root)])) if root == &count));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!count.has_cached_native_argument());
+        assert!(owned_quantity_nonnegative_claim(&ResourceFact::View(Resource::Emp)).is_none());
+    }
+
+    #[test]
     fn common_lowering_result_keeps_typed_root_and_scoped_obligations() {
         let _session = VerificationSession::enter();
         let state = ExecutionState::new();
@@ -9083,6 +9187,11 @@ mod retained_lowering_result_tests {
             );
             assert_eq!(retained.facts, native.facts);
             assert_eq!(retained.obligations, native.obligations);
+            let (resource_value, obligations) =
+                evaluate_checked_resource_value(&state, expression, None, &assumptions).unwrap();
+            assert_eq!(resource_value.shared(), Some(&retained.value));
+            assert_eq!(obligations, native.obligations);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
             if index == 1 {
                 assert!(
                     !retained.obligations.is_empty(),

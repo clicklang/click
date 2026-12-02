@@ -4,6 +4,7 @@ use super::super::{
     Address, AddressBase, AddressOffset, ComparisonOperator, FloatClassification, FloatOperandView,
     KernelFloatType, OldConditionTerm, OldMachineTerm, Pointer, Proposition, SignedDefinedWidth,
 };
+use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
 
 use crate::kernel::binary_term;
 use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
@@ -953,7 +954,7 @@ fn scalar(value: &OldMachineTerm) -> Option<i64> {
     value.as_const().map(|value| i64::from(value as i32))
 }
 
-fn scalar_bounds(premises: &[&Proposition]) -> Option<BTreeMap<OldMachineTerm, (i64, i64)>> {
+fn scalar_bounds(premises: &[&Proposition]) -> Option<BTreeMap<ScalarStorageKey, (i64, i64)>> {
     let mut bounds = BTreeMap::new();
     for premise in premises {
         let (format, relation, operands) = charged_signed_bound(premise)?;
@@ -986,19 +987,19 @@ fn scalar_bounds(premises: &[&Proposition]) -> Option<BTreeMap<OldMachineTerm, (
         match (left_constant, right_constant) {
             (None, Some(right)) => {
                 let entry = bounds
-                    .entry(left.clone())
+                    .entry(ScalarStorageKey::native(left))
                     .or_insert((SIGNED_MIN, SIGNED_MAX));
                 entry.1 = entry.1.min(right - i64::from(strict));
             }
             (Some(left), None) => {
                 let entry = bounds
-                    .entry(right.clone())
+                    .entry(ScalarStorageKey::native(right))
                     .or_insert((SIGNED_MIN, SIGNED_MAX));
                 entry.0 = entry.0.max(left + i64::from(strict));
             }
             (None, None) if strict => {
                 let entry = bounds
-                    .entry(left.clone())
+                    .entry(ScalarStorageKey::native(left))
                     .or_insert((SIGNED_MIN, SIGNED_MAX));
                 entry.1 = entry.1.min(SIGNED_MAX - 1);
             }
@@ -1020,7 +1021,7 @@ fn unsigned64_order(proposition: &Proposition) -> Option<(&OldMachineTerm, &OldM
 /// The interval each cited unsigned 64-bit order premise gives its
 /// non-constant side. A strict order between two symbolic values keeps the
 /// lower one below the type's largest value.
-fn unsigned64_bounds(premises: &[&Proposition]) -> Option<BTreeMap<OldMachineTerm, (u64, u64)>> {
+fn unsigned64_bounds(premises: &[&Proposition]) -> Option<BTreeMap<ScalarStorageKey, (u64, u64)>> {
     let mut bounds = BTreeMap::new();
     for premise in premises {
         let (lower, upper, strict) = unsigned64_order(premise)?;
@@ -1033,18 +1034,24 @@ fn unsigned64_bounds(premises: &[&Proposition]) -> Option<BTreeMap<OldMachineTer
                 let Some(limit) = limit.checked_sub(strict) else {
                     continue;
                 };
-                let entry = bounds.entry(lower.clone()).or_insert((0, u64::MAX));
+                let entry = bounds
+                    .entry(ScalarStorageKey::native(lower))
+                    .or_insert((0, u64::MAX));
                 entry.1 = entry.1.min(limit);
             }
             (Some(limit), None) => {
                 let Some(limit) = limit.checked_add(strict) else {
                     continue;
                 };
-                let entry = bounds.entry(upper.clone()).or_insert((0, u64::MAX));
+                let entry = bounds
+                    .entry(ScalarStorageKey::native(upper))
+                    .or_insert((0, u64::MAX));
                 entry.0 = entry.0.max(limit);
             }
             (None, None) if strict == 1 => {
-                let entry = bounds.entry(lower.clone()).or_insert((0, u64::MAX));
+                let entry = bounds
+                    .entry(ScalarStorageKey::native(lower))
+                    .or_insert((0, u64::MAX));
                 entry.1 = entry.1.min(u64::MAX - 1);
             }
             _ => {}
@@ -1407,17 +1414,12 @@ fn pointer_translation(
         return false;
     };
     use crate::kernel::MachineOperandView as V;
-    // The original maps are sorted by native syntax. Binary search preserves
-    // that exact matching rule while retaining the queried shared operand.
-    let bounds: Vec<_> = bounds.into_iter().collect();
-    let wide_bounds: Vec<_> = wide_bounds.into_iter().collect();
-    fn lookup<T: Copy>(bounds: &[(OldMachineTerm, T)], value: V<'_>) -> Option<T> {
-        bounds
-            .binary_search_by(|(term, _)| {
-                crate::kernel::machine_operand_syntax_cmp(V::Old(term), value)
-            })
-            .ok()
-            .map(|index| bounds[index].1)
+    fn lookup<T: Copy>(bounds: &BTreeMap<ScalarStorageKey, T>, value: V<'_>) -> Option<T> {
+        let key = match value {
+            V::Old(word) => ScalarStorageKey::native(word),
+            V::Shared(root) => root.scalar_storage_key(),
+        };
+        bounds.get(&key).copied()
     }
     let wide_range = |value: V<'_>| match value.uint64_constant() {
         Some(value) => (value, value),
@@ -5596,7 +5598,17 @@ mod tests {
         );
         let bound = Proposition::condition_is(condition.clone(), true);
         assert_eq!(
-            scalar_bounds(&[&bound]).unwrap().get(&value),
+            scalar_bounds(&[&bound])
+                .unwrap()
+                .get(&ScalarStorageKey::native(&value)),
+            Some(&(8, SIGNED_MAX))
+        );
+        let shared = crate::kernel::KernelTermImport::for_exact_field_inputs()
+            .machine(MachineIntegerType::Int32, &value);
+        assert_eq!(
+            scalar_bounds(&[&bound])
+                .unwrap()
+                .get(&shared.scalar_storage_key()),
             Some(&(8, SIGNED_MAX))
         );
         assert!(

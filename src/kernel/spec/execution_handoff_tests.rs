@@ -78,13 +78,13 @@ fn specification_execution_handoff_keeps_the_produced_root_and_debts() {
 fn program_expression_handoff_preserves_values_and_errors() {
     let _session = crate::kernel::VerificationSession::enter();
     for expression in [
-        ProgramExpression::Value(ProgramValue::UInt32(OldMachineTerm::uint32_constant(7))),
+        ProgramExpression::value(ProgramValue::UInt32(OldMachineTerm::uint32_constant(7))),
         ProgramExpression::Variable("missing".into()),
         ProgramExpression::Divide(
-            Box::new(ProgramExpression::Value(ProgramValue::Int32(
+            Box::new(ProgramExpression::value(ProgramValue::Int32(
                 OldMachineTerm::constant(1),
             ))),
-            Box::new(ProgramExpression::Value(ProgramValue::Int32(
+            Box::new(ProgramExpression::value(ProgramValue::Int32(
                 OldMachineTerm::constant(0),
             ))),
         ),
@@ -230,10 +230,10 @@ fn specification_machine_expression_handoff_keeps_the_execution_root() {
         MachineIntegerType::UInt64,
     ] {
         let source = ProgramExpression::Add(
-            Box::new(ProgramExpression::Value(
+            Box::new(ProgramExpression::value(
                 format.value_from_term(OldMachineTerm::Variable(Variable(999997))),
             )),
-            Box::new(ProgramExpression::Value(
+            Box::new(ProgramExpression::value(
                 format.value_from_term(OldMachineTerm::Variable(Variable(999998))),
             )),
         );
@@ -356,7 +356,7 @@ fn boolean_lowering_preserves_logical_roots_and_exact_c_carriers() {
         let value = ProgramValue::Bool(word);
         let mut expressions = vec![SpecExpression::value(value.clone())];
         if valid_c_value {
-            expressions.push(SpecExpression::ProgramExpression(ProgramExpression::Value(
+            expressions.push(SpecExpression::ProgramExpression(ProgramExpression::value(
                 value.clone(),
             )));
         }
@@ -1048,4 +1048,49 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
             element_type: ProgramType::UInt8,
         }
     );
+}
+
+#[test]
+fn spec_if_retention_keeps_raw_machine_guards_cold_at_each_width() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let variable = OldMachineTerm::Variable(Variable(992185));
+    for (format, left, right, logical, checked) in [
+        (
+            MachineIntegerType::Int32,
+            OldMachineTerm::constant(1),
+            OldMachineTerm::constant(2),
+            (true, true),
+            (false, true),
+        ),
+        (
+            MachineIntegerType::Int64,
+            OldMachineTerm::int64_constant(1),
+            OldMachineTerm::uint64_constant(2),
+            (true, false),
+            (true, false),
+        ),
+        (
+            MachineIntegerType::UInt32,
+            variable.clone(),
+            variable.clone(),
+            (true, false),
+            (true, false),
+        ),
+        (
+            MachineIntegerType::Int16,
+            variable.clone(),
+            variable,
+            (false, false),
+            (false, false),
+        ),
+    ] {
+        let guard = StoredConditionTerm::from_written_machine_comparison(
+            format,
+            crate::kernel::CompareRelation::Equal,
+            [&left, &right],
+        );
+        assert_eq!(spec_if_comparison_retention(&guard, false), logical);
+        assert_eq!(spec_if_comparison_retention(&guard, true), checked);
+        assert!(guard.root().unwrap().cached_condition_output().is_none());
+    }
 }

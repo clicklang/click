@@ -368,15 +368,34 @@ impl CheckedOrderBounds {
             .operands
             .each_ref()
             .map(|operand| operand.operand_view());
-        let (term, upper) = if right.literal().is_some() {
+        let (term, upper) = if right.written_literal_bits().is_some() {
             (left, true)
-        } else if left.literal().is_some() {
+        } else if left.written_literal_bits().is_some() {
             (right, false)
         } else {
             return None;
         };
         let source = self.interval_sources_view(term, unsigned)[usize::from(upper)].clone()?;
         super::observation_comparisons::same_comparison(condition, truth, &source).then_some(source)
+    }
+
+    /// Select a single retained signed lower bound with a symbolic operand.
+    /// Ambiguous endpoint buckets have no implicit witness.
+    pub(in crate::kernel) fn sole_symbolic_signed_lower_bound(
+        &self,
+        term: MachineOperandView<'_>,
+    ) -> Option<crate::kernel::machine_integer::comparison::NativeComparisonView<'_>> {
+        crate::instrumentation::record_deterministic_work(1);
+        let bounds = self.endpoints[0].get(&Self::word_key(term))?;
+        let sources = &bounds.symbolic_lower;
+        if sources.len() != 1 {
+            return None;
+        }
+        let (condition, value) = sources.iter().next()?;
+        crate::kernel::machine_integer::comparison::comparison_field_view(
+            condition.producer_view(),
+            *value,
+        )
     }
 
     /// At most one numeric extremum and one unambiguous symbolic source per

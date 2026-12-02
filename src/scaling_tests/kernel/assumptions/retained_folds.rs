@@ -1,5 +1,7 @@
 use super::*;
-use crate::kernel::{KernelFoldIndex, KernelIntegerOperator, KernelTermExport, KernelTermImport};
+use crate::kernel::{
+    ExecutionValue, KernelFoldIndex, KernelIntegerOperator, KernelTermExport, KernelTermImport,
+};
 
 #[test]
 fn common_fold_read_dependencies_visit_shared_bodies_once_and_recheck_states() {
@@ -119,12 +121,9 @@ fn imported_scalar_fold_dependencies_use_the_written_carrier_and_read_point() {
     let _session = crate::kernel::VerificationSession::enter();
     let current = SymbolicMemory::new();
     let address = Address::symbolic(Variable(972020));
-    let later = current.clone().store(
+    let later = current.clone().store_retained(
         address.clone(),
-        ProgramValue::Int8(OldMachineTerm::Constant {
-            format: MachineIntegerType::Int8,
-            bits: 1,
-        }),
+        ExecutionValue::Shared(KernelTerm::machine_word(MachineIntegerType::Int8, 1)),
     );
     let read = OldMachineTerm::read_named(
         ProgramPoint::at(&crate::kernel::intern_memory_ref(&current)),

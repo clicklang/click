@@ -501,7 +501,7 @@ pub fn execution_state_justifies_loadability_obligation(
                     None => crate::kernel::resource_context_has_symbolic_range_read(
                         state.resources(),
                         base,
-                        bytes.old_form(),
+                        bytes.operand_view(),
                         assumptions,
                     ),
                 }
@@ -632,9 +632,13 @@ pub fn loadable_covered_by_fact(assumptions: &PureFactContext, goal: &Propositio
                 // The region rule reasons at element granularity and can cover a
                 // constant-size cell even when its symbolic byte offset is too wide
                 // for this rule's signed arithmetic.
-                if assumptions
-                    .simplify_bitvector_under_assumptions(bytes.old_form())
-                    .as_const()
+                let width = assumptions.simplify_machine_operand_under_assumptions(
+                    bytes.operand_view(),
+                    MachineIntegerType::Int32,
+                );
+                if width
+                    .operand_view()
+                    .word32_constant()
                     .is_some_and(|byte_width| {
                         assumptions.proves_loadable_cell_from_region_elements(
                             fact_base,
@@ -653,10 +657,6 @@ pub fn loadable_covered_by_fact(assumptions: &PureFactContext, goal: &Propositio
                 };
                 let delta = assumptions.simplify_machine_operand_under_assumptions(
                     delta_bytes.operand_view(),
-                    MachineIntegerType::Int32,
-                );
-                let width = assumptions.simplify_machine_operand_under_assumptions(
-                    bytes.operand_view(),
                     MachineIntegerType::Int32,
                 );
                 let span = assumptions.simplify_machine_operand_under_assumptions(
@@ -1511,6 +1511,47 @@ pub(crate) fn program_function_contract_entry_with_refusal(
     })
 }
 
+/// The span and optional pointer coverage claimed by a slice parameter,
+/// before these facts are filed in the caller’s assumption indexes.
+pub(in crate::kernel) fn slice_parameter_entry_facts(
+    slice: &crate::kernel::SharedPointer,
+    element: crate::kernel::SliceElement,
+) -> Result<(Proposition, Option<Proposition>), ContractEntryRefusal> {
+    let Some(length) = slice.len().cloned().and_then(StoredMachineTerm::from_root) else {
+        return Err(ContractEntryRefusal::Internal(
+            "slice entry argument has no element count".into(),
+        ));
+    };
+    let pointer = slice
+        .as_ptr()
+        .export()
+        .expect("retained thin slice pointer");
+    let width = element
+        .thin_pointer_type()
+        .pointee_type()
+        .expect("a slice's thin part has a pointee")
+        .byte_width();
+    let span = Proposition::condition_is(
+        StoredConditionTerm::unsigned_word64_order_views(
+            CompareRelation::LessEqual,
+            length.operand_view(),
+            MachineOperandView::Old(&OldMachineTerm::uint64_constant(
+                i64::MAX as u64 / u64::from(width),
+            )),
+        ),
+        true,
+    );
+    let coverage = pointer.opaque_coverage_fact(&MemoryRange::from_bound_operands(
+        pointer.address().clone(),
+        StoredMachineTerm::from_root(KernelTerm::machine_word(MachineIntegerType::UInt64, 0))
+            .expect("UInt64"),
+        length,
+        width,
+        RangeIndexKind::UInt64,
+    ));
+    Ok((span, coverage))
+}
+
 /// Builds the assumptions an exact contract certification runs under, or says
 /// why it could not. The failure text is reported to the user: certification
 /// with no paths and no reason is a dead end for whoever wrote the contract,
@@ -1581,10 +1622,8 @@ fn program_function_contract_entry_facts(
     ] {
         for parameter in parameters {
             if let Some(bytes) = parameter.fixed_reference_bounds {
-                let pointer_value = entry_state
-                    .locals
-                    .get_native(parameter.binding_name().clone());
-                let Some(ProgramValue::Pointer(pointer)) = pointer_value.as_deref() else {
+                let pointer_value = entry_state.locals.get(parameter.binding_name().clone());
+                let Some(pointer) = pointer_value.and_then(|value| value.pointer()) else {
                     return Err(ContractEntryRefusal::Internal(
                         "array reference entry argument is not a pointer value".into(),
                     ));
@@ -1604,42 +1643,15 @@ fn program_function_contract_entry_facts(
             let ProgramType::SlicePointer(element) = parameter.program_type() else {
                 continue;
             };
-            let slice_value = entry_state
-                .locals
-                .get_native(parameter.binding_name().clone());
-            let Some(ProgramValue::Pointer(slice)) = slice_value.as_deref() else {
+            let slice_value = entry_state.locals.get(parameter.binding_name().clone());
+            let Some(slice) = slice_value.and_then(|value| value.shared_pointer()) else {
                 return Err(ContractEntryRefusal::Internal(
                     "slice entry argument is not a pointer value".into(),
                 ));
             };
-            let Some(length) = slice.len() else {
-                return Err(ContractEntryRefusal::Internal(
-                    "slice entry argument has no element count".into(),
-                ));
-            };
-            let pointer = &slice.as_ptr();
-            let width = element
-                .thin_pointer_type()
-                .pointee_type()
-                .expect("a slice's thin part has a pointee")
-                .byte_width();
-            assumptions = entry_facts.assume(
-                assumptions,
-                ContractEntryFactOrigin::Span,
-                Proposition::condition_is(
-                    StoredConditionTerm::uint64_less_equal(
-                        length.clone(),
-                        OldMachineTerm::uint64_constant(i64::MAX as u64 / u64::from(width)),
-                    ),
-                    true,
-                ),
-            );
-            if let Some(coverage) = pointer.opaque_coverage_fact(&MemoryRange::new_wide(
-                pointer.address().clone(),
-                OldMachineTerm::uint64_constant(0),
-                length.clone(),
-                width,
-            )) {
+            let (span, coverage) = slice_parameter_entry_facts(slice, element)?;
+            assumptions = entry_facts.assume(assumptions, ContractEntryFactOrigin::Span, span);
+            if let Some(coverage) = coverage {
                 assumptions =
                     entry_facts.assume(assumptions, ContractEntryFactOrigin::Bounds, coverage);
             }
@@ -1649,7 +1661,7 @@ fn program_function_contract_entry_facts(
     // parameter is a value of its own format, whose range is the format's.
     for argument in arguments {
         if let ProgramExpression::Value(value) = argument
-            && let Some(facts) = program_bool_cast_range_facts(value)
+            && let Some(facts) = retained_bool_cast_range_facts(value.value())
         {
             for fact in facts {
                 assumptions =
@@ -3382,16 +3394,19 @@ fn names_of_one_cell_framed(
         return false;
     };
     let (
-        OldMachineTerm::MemoryLoad(left_memory, left_pointer, left_kind),
-        OldMachineTerm::MemoryLoad(right_memory, right_pointer, right_kind),
-    ) = (&left, &right)
+        Some((left_memory, left_pointer, left_kind)),
+        Some((right_memory, right_pointer, right_kind)),
+    ) = (
+        crate::kernel::MachineOperandView::Old(&left).read_point(),
+        crate::kernel::MachineOperandView::Old(&right).read_point(),
+    )
     else {
         return false;
     };
     if left_kind != right_kind {
         return false;
     }
-    if left_pointer.address() == right_pointer.address() {
+    if left_pointer == right_pointer {
         return crate::kernel::explicit_atomic_equality_from_memory_derivations(
             &left,
             &right,
@@ -3404,8 +3419,10 @@ fn names_of_one_cell_framed(
     pointers_proven_equal_for_memory_resolution(left_pointer, right_pointer, assumptions)
         && [left_pointer, right_pointer].into_iter().any(|pointer| {
             crate::kernel::explicit_atomic_equality_from_memory_derivations(
-                &OldMachineTerm::read_named(left_memory.clone(), pointer.clone(), *left_kind),
-                &OldMachineTerm::read_named(right_memory.clone(), pointer.clone(), *right_kind),
+                &crate::kernel::KernelMemoryRead::at(left_memory.clone(), pointer)
+                    .written_scalar(left_kind),
+                &crate::kernel::KernelMemoryRead::at(right_memory.clone(), pointer)
+                    .written_scalar(right_kind),
                 assumptions,
             )
         })
@@ -3450,7 +3467,7 @@ pub(super) fn resources_certify_loadability(
             || crate::kernel::resource_context_has_symbolic_range_read(
                 resources,
                 base,
-                bytes.old_form(),
+                bytes.operand_view(),
                 assumptions,
             ))
 }
@@ -3678,8 +3695,8 @@ mod prepared_entry_cases_tests {
                 &state,
                 &function,
                 &[
-                    ProgramExpression::Value(crate::kernel::int32(flag)),
-                    ProgramExpression::Value(crate::kernel::int32(y)),
+                    ProgramExpression::value(crate::kernel::int32(flag)),
+                    ProgramExpression::value(crate::kernel::int32(y)),
                 ],
             )
         };
@@ -3713,7 +3730,7 @@ mod prepared_entry_cases_tests {
             let value =
                 ProgramValue::Int32(OldMachineTerm::Variable(Variable(600_000 + index as u64)));
             parameters.push(program_parameter(&parameter, ProgramType::Int32));
-            arguments.push(ProgramExpression::Value(value.clone()));
+            arguments.push(ProgramExpression::value(value.clone()));
             requirements.push(ResourceSpec::composite(
                 ResourceAccessMode::Own,
                 name.clone(),

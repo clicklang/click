@@ -497,10 +497,10 @@ impl Parser {
             digits: digits.clone(),
             suffix: Some(suffix),
         };
-        match literal.native_value(negative) {
-            Ok(fixed) => Ok(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
-                fixed,
-            ))),
+        match literal.checked_constant(negative) {
+            Ok(fixed) => Ok(SyntaxTerm::ProgramExpression(
+                crate::kernel::program_expression::checked_integer_literal(fixed),
+            )),
             Err(_) => {
                 let (least, greatest) = suffix.range();
                 let spelling = self.machine_type_spelling(interface_type);

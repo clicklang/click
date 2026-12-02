@@ -150,7 +150,7 @@ fn authority_count_observation_rejects_unchecked_deltas_and_scales() {
             ProgramType::Void,
             "observe",
             vec![],
-            ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Void)),
+            ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
         )
         .with_composite_resource_definitions(vec![definition]);
         let bound = crate::kernel::api::checked_owned_resource_count_lower_bound(

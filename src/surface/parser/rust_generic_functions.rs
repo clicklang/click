@@ -473,11 +473,12 @@ fn instance(
             Token::Dot | Token::Arrow | Token::ColonColon
         );
         // A crate struct argument, named by the importer's encoded name in
-        // the head, is read in the clauses at its path, `crate_name::Pair`.
+        // the head, is read in the clauses at its path, `crate_name::Pair`,
+        // and a box argument as its type, `Box<u32>`.
         if let Token::Ident(word) = token
             && let Some(argument) = substitution.get(word)
             && let spelled = crate::languages::rust::names::display_rust_names(argument)
-            && spelled.contains("::")
+            && (spelled.contains("::") || spelled != argument.as_str())
         {
             // The path's type arguments, `generic_stack::Node<T>`, are
             // tokens of their own.

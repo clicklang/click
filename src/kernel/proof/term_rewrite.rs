@@ -100,6 +100,9 @@ fn collect_machine_operand_carriers(
                         );
                     }
                 }
+                KernelTermNode::ApplicationCount(count) => {
+                    collect_argument_list_carriers(count.application.arguments(), variables);
+                }
                 KernelTermNode::FloatConvert { operand, .. } => {
                     collect_numeric_carriers(std::slice::from_ref(operand), variables);
                 }
@@ -390,7 +393,7 @@ fn bool_operand(term: &OldMachineTerm) -> Option<MachineOperandView<'_>> {
     else {
         return None;
     };
-    matches!(zero.literal(), Some(int32_constant!(0))).then_some(operand)
+    (zero.written_literal_bits() == Some((MachineIntegerType::Int32, 0))).then_some(operand)
 }
 
 /// The variable of a `bool` match binder: a `Bool` binder carried as its
@@ -676,25 +679,12 @@ fn collect_condition_view_carriers(root: BooleanOperandView<'_>, variables: &mut
             KernelTermNode::Call { arguments, .. } => {
                 let at_root = matches!(root, BooleanOperandView::Shared(root) if term == root);
                 if let Some(call) = term.written_boolean_application() {
-                    collect_call_argument_carriers(call, variables);
+                    collect_argument_list_carriers(call.arguments(), variables);
                 } else {
                     collect_boolean_call_carriers(arguments, at_root, variables);
                 }
             }
             _ => collect_predicate_carriers(&BooleanOperandView::Shared(term).native(), variables),
-        }
-    }
-}
-
-fn collect_call_argument_carriers(
-    application: &SharedPureApplication,
-    variables: &mut CarrierVariables,
-) {
-    let mut seen = BTreeSet::new();
-    for argument in application.arguments() {
-        collect_argument_carriers(argument, variables, &mut seen);
-        if variables.exhausted() {
-            return;
         }
     }
 }
@@ -1077,6 +1067,19 @@ fn collect_integer_carriers(
     }
 }
 
+fn collect_argument_list_carriers(
+    arguments: &[PureFunctionArgument],
+    variables: &mut CarrierVariables,
+) {
+    let mut seen = BTreeSet::new();
+    for argument in arguments {
+        collect_argument_carriers(argument, variables, &mut seen);
+        if variables.exhausted() {
+            return;
+        }
+    }
+}
+
 fn collect_argument_carriers(
     argument: &PureFunctionArgument,
     variables: &mut CarrierVariables,
@@ -1148,8 +1151,8 @@ fn collect_program_value_carriers(value: &ProgramValue, variables: &mut CarrierV
             for component in pointer.pointers() {
                 collect_pointer_carriers(component, variables);
             }
-            for count in pointer.metadata_terms() {
-                collect_bitvector_carriers(count, variables);
+            for count in pointer.metadata_operands() {
+                collect_machine_operand_carriers(count, variables);
             }
         }
     }
@@ -1494,23 +1497,10 @@ fn collect_bitvector_carriers(term: &OldMachineTerm, variables: &mut CarrierVari
             }
         }
         OldMachineTerm::ClickFunctionApplication { arguments, .. } => {
-            let mut seen = BTreeSet::new();
-            for argument in arguments {
-                collect_argument_carriers(argument, variables, &mut seen);
-                if variables.exhausted() {
-                    return;
-                }
-            }
+            collect_argument_list_carriers(arguments, variables);
         }
-        // A slice application's count carries its application's arguments.
         OldMachineTerm::PureApplicationCount(application) => {
-            let mut seen = BTreeSet::new();
-            for argument in application.arguments() {
-                collect_argument_carriers(argument, variables, &mut seen);
-                if variables.exhausted() {
-                    return;
-                }
-            }
+            collect_argument_list_carriers(application.arguments(), variables);
         }
         OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
             let mut seen = BTreeSet::new();
@@ -1600,37 +1590,20 @@ pub(in crate::kernel::proof) fn folded_machine_condition(
 ) -> StoredConditionTerm {
     match condition {
         OldConditionTerm::Compare {
-            format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
-            relation: CompareRelation::Equal,
+            format,
+            relation,
             left,
             right,
-        } => StoredConditionTerm::machine_compare(format, CompareRelation::Equal, *left, *right),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessThan,
-            left,
-            right,
-        } => StoredConditionTerm::signed_less_than(*left, *right),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessEqual,
-            left,
-            right,
-        } => StoredConditionTerm::signed_less_equal(*left, *right),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::GreaterThan,
-            left,
-            right,
-        } => StoredConditionTerm::signed_greater_than(*left, *right),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::GreaterEqual,
-            left,
-            right,
-        } => StoredConditionTerm::signed_greater_equal(*left, *right),
+        } if folds_rewritten_comparison(format, relation) => {
+            StoredConditionTerm::machine_compare(format, relation, *left, *right)
+        }
         condition => StoredConditionTerm::from_native_input(condition),
     }
+}
+
+fn folds_rewritten_comparison(format: MachineIntegerType, relation: CompareRelation) -> bool {
+    format == MachineIntegerType::Int32
+        || (format == MachineIntegerType::UInt32 && relation == CompareRelation::Equal)
 }
 
 /// The content a registered load variable's own state already holds at its
@@ -2255,11 +2228,8 @@ fn bounded_uint64_indices(
 
     let native = conditions.iter().filter_map(|(condition, value)| {
         crate::instrumentation::record_deterministic_work(1);
-        let (operator, left, right) = condition.as_bitvector_comparison()?;
-        let BitvectorComparisonOp::Compare(format, relation) = operator else {
-            return None;
-        };
-        Some((format, relation, [left, right], *value))
+        let (format, relation, operands) = condition.written_comparison_operands()?;
+        Some((format, relation, operands, *value))
     });
     let stored = machine_citations
         .into_iter()
@@ -2789,10 +2759,6 @@ impl<'a> TermRewrite<'a> {
         rewrite
     }
 
-    pub(crate) fn for_bits(from: &'a OldMachineTerm, to: &'a OldMachineTerm) -> Self {
-        Self::for_machine_operands(MachineOperandView::Old(from), MachineOperandView::Old(to))
-    }
-
     fn for_bits_with_budget(
         from: MachineOperandView<'a>,
         to: MachineOperandView<'a>,
@@ -2885,34 +2851,23 @@ impl<'a> TermRewrite<'a> {
     }
 
     /// Ordinary substitution accepts either written operands or shared roots.
-    pub(crate) fn for_machine_operands(
-        from: MachineOperandView<'a>,
-        to: MachineOperandView<'a>,
+    pub(crate) fn for_bits(
+        from: impl Into<MachineOperandView<'a>>,
+        to: impl Into<MachineOperandView<'a>>,
     ) -> Self {
         let _collection_scope = crate::instrumentation::CheckedCollectionScope::new();
-        Self::for_bits_with_budget(from, to, false)
+        Self::for_bits_with_budget(from.into(), to.into(), false)
     }
 
     /// Construct the checked machine rewrite used by range-fold laws. Setup
     /// collection and the subsequent traversal share the tactic's bounded
     /// work state, so a partial term is never accepted as a checked result.
-    pub(crate) fn for_bits_checked(from: &'a OldMachineTerm, to: &'a OldMachineTerm) -> Self {
-        Self::for_machine_operand_checked(from, MachineOperandView::Old(to))
-    }
-
-    pub(crate) fn for_machine_operand_checked(
-        from: &'a OldMachineTerm,
-        to: MachineOperandView<'a>,
-    ) -> Self {
-        Self::for_machine_operands_checked(MachineOperandView::Old(from), to)
-    }
-
-    pub(crate) fn for_machine_operands_checked(
-        from: MachineOperandView<'a>,
-        to: MachineOperandView<'a>,
+    pub(crate) fn for_bits_checked(
+        from: impl Into<MachineOperandView<'a>>,
+        to: impl Into<MachineOperandView<'a>>,
     ) -> Self {
         let _collection_scope = crate::instrumentation::CheckedCollectionScope::new();
-        let mut rewrite = Self::for_bits_with_budget(from, to, true);
+        let mut rewrite = Self::for_bits_with_budget(from.into(), to.into(), true);
         rewrite.enforce_integer_work_limit = true;
         rewrite.integer_work_exhausted |= crate::instrumentation::checked_collection_exhausted();
         rewrite
@@ -4277,7 +4232,7 @@ impl<'a> TermRewrite<'a> {
                     self.reserve_source_variables(variables);
                 }
                 let base = self.pointer(base);
-                let bytes = self.bits(bytes.old_form());
+                let bytes = self.loadable_byte_count(bytes, *wide);
                 if self.checked_work_exhausted() {
                     return exhausted_proposition();
                 }
@@ -4285,14 +4240,7 @@ impl<'a> TermRewrite<'a> {
                     memory: memory.clone(),
                     point: point.clone(),
                     base,
-                    bytes: crate::kernel::StoredMachineTerm::new(
-                        if *wide {
-                            crate::kernel::MachineIntegerType::UInt64
-                        } else {
-                            crate::kernel::MachineIntegerType::Int32
-                        },
-                        bytes,
-                    ),
+                    bytes,
                     wide: *wide,
                 }
             }
@@ -4472,9 +4420,21 @@ impl<'a> TermRewrite<'a> {
         }
         let result = match term {
             Term::Algebraic(v) => Term::Algebraic(self.algebraic(v.old_form()).into()),
-            Term::Bitvector32(v) => Term::Bitvector32(v.map_native(|word| self.bits(word))),
+            Term::Bitvector32(v) => {
+                Term::Bitvector32(self.stored_machine_word(v, MachineIntegerType::Int32))
+            }
             Term::Integer(v) => Term::Integer(self.stored_integer(v)),
-            Term::ProgramValue(v) => Term::ProgramValue(self.value(v.old_form()).into()),
+            Term::ProgramValue(v) => {
+                if let Some((_, MachineOperandView::Shared(root))) = v.value().machine()
+                    && let Some(rewritten) = self.shared_machine_operand(root)
+                {
+                    Term::ProgramValue(ExecutionValue::Shared(rewritten).into())
+                } else if self.checked_work_exhausted() {
+                    return exhausted_term(term);
+                } else {
+                    Term::ProgramValue(self.value(v.old_form()).into())
+                }
+            }
             Term::Condition(v) => Term::Condition(
                 self.rewrite_boolean_field(v)
                     .or_else(|| self.rewrite_stored_boolean_call(v))
@@ -4603,6 +4563,38 @@ impl<'a> TermRewrite<'a> {
     fn rewrite_stored_integer_root(&mut self, root: &KernelTerm) -> Option<KernelTerm> {
         self.visit();
         self.shared_fold_integer_child(root)
+    }
+
+    pub(in crate::kernel) fn loadable_byte_count(
+        &mut self,
+        word: &StoredMachineTerm,
+        wide: bool,
+    ) -> StoredMachineTerm {
+        let format = if wide {
+            MachineIntegerType::UInt64
+        } else {
+            MachineIntegerType::Int32
+        };
+        self.stored_machine_word(word, format)
+    }
+
+    fn stored_machine_word(
+        &mut self,
+        word: &StoredMachineTerm,
+        format: MachineIntegerType,
+    ) -> StoredMachineTerm {
+        if let Some(root) = word.root() {
+            if let Some(rewritten) = self.shared_machine_operand(root) {
+                return StoredMachineTerm::from_value(
+                    rewritten.with_machine_observation_type(format).into(),
+                )
+                .expect("rewritten machine operand");
+            }
+            if self.refusal().is_some() {
+                return word.clone();
+            }
+        }
+        StoredMachineTerm::new(format, self.bits(word.old_form()))
     }
 
     fn rewrite_sequence_value(&mut self, value: &ExecutionValue) -> ExecutionValue {
@@ -5828,7 +5820,7 @@ impl<'a> TermRewrite<'a> {
     pub(in crate::kernel) fn substitute_written_machine_match(
         term: &OldMachineTerm,
         from: Variable,
-        to: &OldMachineTerm,
+        to: MachineOperandView<'_>,
     ) -> OldMachineTerm {
         use crate::kernel::reasoning::substitute_bitvector_variable;
         let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = term else {
@@ -6133,8 +6125,8 @@ impl<'a> TermRewrite<'a> {
                         for address in pointer.pointers() {
                             collect_pointer_carriers(address, &mut variables);
                         }
-                        for count in pointer.metadata_terms() {
-                            collect_bitvector_carriers(count, &mut variables);
+                        for count in pointer.metadata_operands() {
+                            collect_machine_operand_carriers(count, &mut variables);
                         }
                     }
                 }
@@ -6647,14 +6639,8 @@ impl<'a> TermRewrite<'a> {
         }
     }
     fn cited_condition_value(&self, condition: &OldConditionTerm) -> Option<bool> {
-        if let OldConditionTerm::Compare {
-            format,
-            relation,
-            left,
-            right,
-        } = condition
-        {
-            return self.cited_machine_comparison_value(*format, *relation, [left, right]);
+        if let Some((format, relation, operands)) = condition.written_comparison_operands() {
+            return self.cited_machine_comparison_value(format, relation, operands);
         }
         self.conditions
             .and_then(
@@ -6765,12 +6751,12 @@ impl<'a> TermRewrite<'a> {
     pub(super) fn rewrite_call_guard(
         root: &KernelTerm,
         call: &SharedPureApplication,
-        from: &'a OldMachineTerm,
-        to: &'a OldMachineTerm,
+        from: MachineOperandView<'a>,
+        to: MachineOperandView<'a>,
     ) -> KernelTerm {
         let mut rewrite = Self::for_bits(from, to);
         let mut variables = rewrite.new_carrier_variables();
-        collect_call_argument_carriers(call, &mut variables);
+        collect_argument_list_carriers(call.arguments(), &mut variables);
         rewrite.reserve_source_variables(variables);
         let rewritten = call.map_arguments(|argument| rewrite.argument(argument));
         if rewrite.refusal().is_some() || rewritten == *call {
@@ -6898,7 +6884,11 @@ impl<'a> TermRewrite<'a> {
         if !self.begin_condition_view_visit(view) {
             return Some(StoredConditionTerm::constant(false));
         }
-        if let Some(value) = self.cited_machine_comparison_value(format, relation, operands) {
+        if let Some(value) = self
+            .logical_conditions
+            .and_then(|conditions| conditions.get(field).copied())
+            .or_else(|| self.cited_machine_comparison_value(format, relation, operands))
+        {
             return Some(StoredConditionTerm::constant(value));
         }
         if let Some((from, to)) = self.condition_exact
@@ -7063,6 +7053,9 @@ impl<'a> TermRewrite<'a> {
             self.changed = true;
             return to.stored_field();
         }
+        if let Some((format, relation, operands)) = v.written_comparison_operands() {
+            return self.rewrite_machine_comparison(format, relation, operands);
+        }
         match v {
             OldConditionTerm::PointerEqual(a, b) => self.rewrite_written_pointer_comparison(a, b),
             OldConditionTerm::AddressEqual(a, b) => {
@@ -7075,12 +7068,9 @@ impl<'a> TermRewrite<'a> {
                     StoredConditionTerm::written_offset_equal(&self.offset(a), &self.offset(b));
                 self.finish_condition(pair)
             }
-            OldConditionTerm::Compare {
-                format,
-                relation,
-                left,
-                right,
-            } => self.rewrite_machine_comparison(*format, *relation, [left, right]),
+            OldConditionTerm::Compare { .. } => {
+                unreachable!("machine comparisons are rewritten above")
+            }
         }
     }
 
@@ -7729,13 +7719,11 @@ impl<'a> TermRewrite<'a> {
                     }
                 }
                 KernelTermNode::MemoryLoad { .. } => {
-                    let OldMachineTerm::MemoryLoad(memory, address, kind) =
-                        shared.machine_read_leaf().expect("read descriptor")
-                    else {
-                        unreachable!("read descriptor")
-                    };
+                    let (memory, address, kind) = MachineOperandView::Shared(shared)
+                        .written_read_parts()
+                        .expect("read descriptor");
                     if view.read().is_some_and(|(m, p, k)| {
-                        m == memory.shared_memory() && p == address.as_ref() && k == *kind
+                        m == memory.shared_memory() && p == address && k == kind
                     }) {
                         continue;
                     }
@@ -7862,8 +7850,154 @@ impl<'a> TermRewrite<'a> {
         true
     }
 
+    /// Whether a decided rewritten guard becomes a word depends on the
+    /// rewrite rule. Exact Integer congruence can preserve a written cast of
+    /// a literal; ordinary substitution admits the C1 constant.
+    fn rewrite_bool_cast_operand(
+        &mut self,
+        guard: &StoredConditionTerm,
+    ) -> (StoredConditionTerm, bool) {
+        if let Some(value) = self.rewrite_boolean_field(guard) {
+            let fold_literal =
+                self.integer_exact.is_none() || guard.producer_view().constant().is_none();
+            return (value, fold_literal);
+        }
+        if let Some(conditions) = &mut self.collected_conditions
+            && guard.producer_view().constant().is_none()
+        {
+            conditions.push(guard.clone());
+        }
+        let value = self
+            .rewrite_float_predicate(guard.operand_view())
+            .or_else(|| self.rewrite_algebraic_equality(guard.operand_view()))
+            .or_else(|| self.rewrite_stored_overflow(guard.producer_view()))
+            .unwrap_or_else(|| self.condition(guard.old_form()));
+        if self.integer_exact.is_some() {
+            (value, false)
+        } else {
+            (folded_stored_machine_condition(value), true)
+        }
+    }
+
     pub(crate) fn bits(&mut self, v: &OldMachineTerm) -> OldMachineTerm {
         self.bits_with_match_reduction(v, !MATCH_REDUCTION_SUSPENDED.with(std::cell::Cell::get))
+    }
+
+    fn rewrite_integer_address(
+        &mut self,
+        operand: MachineOperandView<'_>,
+        format: MachineIntegerType,
+    ) -> KernelTerm {
+        let (address, class) = operand.integer_address_parts().expect("integer address");
+        KernelTerm::rewritten_integer_address(
+            format,
+            &self.pointer(address.written().expect("written address")),
+            class.cloned(),
+        )
+    }
+
+    fn rewrite_scalar_read(
+        &mut self,
+        operand: MachineOperandView<'_>,
+    ) -> Option<crate::kernel::eval::RewrittenScalarRead> {
+        use crate::kernel::eval::RewrittenScalarRead;
+        let (memory, pointer, kind) = operand.written_read_parts()?;
+        let exact = |point: &ProgramPoint, address: &Address, kind, bytes| {
+            RewrittenScalarRead::Cell(
+                crate::kernel::eval::select_exact_scalar_cell(point, address, kind, bytes),
+                kind,
+            )
+        };
+        let rewritten = self.pointer(pointer);
+        if rewritten == *pointer {
+            // A change of declaration spelling alone keeps this cell's version.
+            return (!rewritten.shared().same_written_producer(pointer.shared())).then(|| {
+                RewrittenScalarRead::Cell(
+                    crate::kernel::KernelMemoryRead::at(memory.clone(), &rewritten),
+                    kind,
+                )
+            });
+        }
+        if let Some(entry) = memory.entry_version_after_rewrite(&rewritten, kind) {
+            return Some(exact(&entry, &rewritten, kind, kind.byte_width()));
+        }
+        // A changed bound index, like a changed pointer, must read
+        // its new cell in the producer state. A projected version
+        // only describes the original address.
+        let use_origin = self.resolve_registered_loads;
+        let observation = crate::kernel::eval::scalar_read_observation(operand);
+        let bytes = observation
+            .as_ref()
+            .map(|read| read.bytes)
+            .unwrap_or_else(|| {
+                crate::kernel::load_term_access_width(memory.shared_memory(), pointer, kind)
+            });
+        // Exact reads keep their written point. A pointer equality
+        // can also keep the point of an indexed store read.
+        // The store receipt applies only to the original address.
+        let indexed_store_read =
+            self.pointer_exact.is_some() && memory.indexed_stored_value().is_some();
+        if (memory.is_exact_read() || indexed_store_read) && memory.has_certified_read_view() {
+            return Some(exact(
+                &memory.clone().for_exact_read(),
+                &rewritten,
+                kind,
+                bytes,
+            ));
+        }
+        // A projection belongs to the selected address. Instantiating
+        // an index must select the new address from that projection's
+        // recorded source, as direct lowering does. This is one indexed
+        // lookup, independent of facts and memory-history length.
+        if !use_origin
+            && let Some(source) = crate::kernel::prelude::canonical_load_projection_source(
+                memory.shared_memory(),
+                pointer,
+            )
+        {
+            crate::kernel::eval::record_load_access_width(source.memory(), &rewritten, bytes);
+            let cell = crate::kernel::KernelMemoryRead::new(
+                ProgramPoint::walked(&source, memory),
+                rewritten.shared().clone(),
+            );
+            return Some(RewrittenScalarRead::Value(
+                crate::kernel::eval::canonical_term(&cell.written_scalar(kind)),
+            ));
+        }
+        let source_point = observation
+            .filter(|_| use_origin)
+            .and_then(|read| read.origin)
+            .unwrap_or_else(|| memory.clone());
+        let memory = source_point.shared_memory().clone();
+        if self.resolve_registered_loads
+            && let Some(value) = memory
+                .memory()
+                .known_value(&rewritten)
+                .and_then(|value| kind.read_cell(&value))
+                .and_then(|value| crate::kernel::spec::program_value_bitvector_term(&value))
+        {
+            self.changed = true;
+            return Some(RewrittenScalarRead::Value(value));
+        }
+        // Re-project the producer at the new address, retaining its
+        // effect markers. A version selection for the symbolic
+        // intermediate address can forget an effect before a later
+        // substitution finishes instantiating that address.
+        let memory = if use_origin
+            && self.pointer_variable.is_none()
+            && self.pointer_exact.is_none()
+            && self.pointer_offset_exact.is_none()
+        {
+            crate::kernel::memory_history::canonical_projected_load_memory(&memory, &rewritten)
+        } else {
+            memory
+        };
+        Some(exact(
+            &ProgramPoint::viewing(&memory, &source_point),
+            &rewritten,
+            kind,
+            bytes,
+        ))
     }
 
     fn bits_with_match_reduction(
@@ -8111,112 +8245,18 @@ impl<'a> TermRewrite<'a> {
                     arms: rewritten_arms,
                 }
             }
-            OldMachineTerm::MemoryLoad(memory, pointer, kind) => {
-                let rewritten = self.pointer(pointer);
-                if rewritten == **pointer {
-                    return v.clone();
-                }
-                if let Some(entry) = memory.entry_version_after_rewrite(&rewritten, *kind) {
-                    return crate::kernel::eval::scalar_read_for_exact_cell_at(
-                        &entry,
-                        &rewritten,
-                        *kind,
-                        kind.byte_width(),
-                    );
-                }
-                // A changed bound index, like a changed pointer, must read
-                // its new cell in the producer state. A projected version
-                // only describes the original address.
-                let use_origin = self.resolve_registered_loads;
-                let observation =
-                    crate::kernel::eval::scalar_read_observation(MachineOperandView::Old(v));
-                let bytes = observation
-                    .as_ref()
-                    .map(|read| read.bytes)
-                    .unwrap_or_else(|| {
-                        crate::kernel::load_term_access_width(
-                            memory.shared_memory(),
-                            pointer,
-                            *kind,
-                        )
-                    });
-                // Exact reads keep their written point. A pointer equality
-                // can also keep the point of an indexed store read.
-                // The store receipt applies only to the original address.
-                let indexed_store_read =
-                    self.pointer_exact.is_some() && memory.indexed_stored_value().is_some();
-                if (memory.is_exact_read() || indexed_store_read)
-                    && memory.has_certified_read_view()
-                {
-                    return crate::kernel::eval::scalar_read_for_exact_cell_at(
-                        &memory.point().clone().for_exact_read(),
-                        &rewritten,
-                        *kind,
-                        bytes,
-                    );
-                }
-                // A projection belongs to the selected address. Instantiating
-                // an index must select the new address from that projection's
-                // recorded source, as direct lowering does. This is one indexed
-                // lookup, independent of facts and memory-history length.
-                if !use_origin
-                    && let Some(source) = crate::kernel::prelude::canonical_load_projection_source(
-                        memory.shared_memory(),
-                        pointer,
-                    )
-                {
-                    crate::kernel::eval::record_load_access_width(
-                        source.memory(),
-                        &rewritten,
-                        bytes,
-                    );
-                    return crate::kernel::eval::canonical_term(
-                        &crate::kernel::OldMachineTerm::read_named(
-                            ProgramPoint::walked(&source, memory.point()),
-                            rewritten,
-                            *kind,
-                        ),
-                    );
-                }
-                let source_point = observation
-                    .filter(|_| use_origin)
-                    .and_then(|read| read.origin)
-                    .unwrap_or_else(|| memory.point().clone());
-                let memory = source_point.shared_memory().clone();
-                if self.resolve_registered_loads
-                    && let Some(value) = memory
-                        .memory()
-                        .known_value(&rewritten)
-                        .and_then(|value| kind.read_cell(&value))
-                        .and_then(|value| crate::kernel::spec::program_value_bitvector_term(&value))
-                {
-                    self.changed = true;
-                    return value;
-                }
-                // Re-project the producer at the new address, retaining its
-                // effect markers. A version selection for the symbolic
-                // intermediate address can forget an effect before a later
-                // substitution finishes instantiating that address.
-                let memory = if use_origin
-                    && self.pointer_variable.is_none()
-                    && self.pointer_exact.is_none()
-                    && self.pointer_offset_exact.is_none()
-                {
-                    crate::kernel::memory_history::canonical_projected_load_memory(
-                        &memory, &rewritten,
-                    )
-                } else {
-                    memory
-                };
-                crate::kernel::eval::scalar_read_for_exact_cell_at(
-                    &ProgramPoint::viewing(&memory, &source_point),
-                    &rewritten,
-                    *kind,
-                    bytes,
-                )
-            }
-            OldMachineTerm::IntegerAddress(pointer, class) => {
-                OldMachineTerm::object_pointer_address(self.pointer(pointer), class.class())
+            OldMachineTerm::MemoryLoad(..) => self
+                .rewrite_scalar_read(MachineOperandView::Old(v))
+                .map_or_else(
+                    || v.clone(),
+                    crate::kernel::eval::RewrittenScalarRead::written,
+                ),
+            OldMachineTerm::IntegerAddress(..) => {
+                KernelTermExport::machine(&self.rewrite_integer_address(
+                    MachineOperandView::Old(v),
+                    MachineIntegerType::UInt64,
+                ))
+                .expect("written integer address")
             }
             OldMachineTerm::IntegerToMachine { value, destination } => {
                 OldMachineTerm::IntegerToMachine {
@@ -8227,29 +8267,11 @@ impl<'a> TermRewrite<'a> {
             // Rule C1: the cast of the rewritten `Bool`, folded when the
             // rewrite decided it. The `Bool` guards its cast's value.
             OldMachineTerm::BoolCast { to, value } => {
-                if let Some(field) = self.rewrite_boolean_field(value) {
-                    if self.integer_exact.is_some() && value.producer_view().constant().is_some() {
-                        return OldMachineTerm::BoolCast {
-                            to: *to,
-                            value: field,
-                        };
-                    }
-                    return OldMachineTerm::bool_cast_stored(*to, field);
-                }
-                if let Some(conditions) = &mut self.collected_conditions
-                    && value.producer_view().constant().is_none()
-                {
-                    conditions.push(value.clone());
-                }
-                let value = self
-                    .rewrite_float_predicate(value.operand_view())
-                    .or_else(|| self.rewrite_algebraic_equality(value.operand_view()))
-                    .or_else(|| self.rewrite_stored_overflow(value.producer_view()))
-                    .unwrap_or_else(|| self.condition(value.old_form()));
-                if self.integer_exact.is_some() {
-                    OldMachineTerm::BoolCast { to: *to, value }
+                let (value, fold_literal) = self.rewrite_bool_cast_operand(value);
+                if fold_literal {
+                    OldMachineTerm::bool_cast_stored(*to, value)
                 } else {
-                    OldMachineTerm::bool_cast_stored(*to, folded_stored_machine_condition(value))
+                    OldMachineTerm::BoolCast { to: *to, value }
                 }
             }
             term => match (term.as_binary(), term.as_unary()) {
@@ -8341,6 +8363,32 @@ mod tests {
     use crate::kernel::{
         AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType,
     };
+
+    #[test]
+    fn a_slice_count_reserves_machine_and_integer_arguments_for_rewrite() {
+        let _session = VerificationSession::enter();
+        let data = Variable(120471);
+        let machine = Variable(120472);
+        let integer = Variable(120473);
+        let application = SharedPureApplication::intern(
+            "counted_bytes".into(),
+            vec![
+                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::Variable(machine))),
+                PureFunctionArgument::Integer(IntegerTerm::Variable(integer).into()),
+            ],
+        );
+        let slice = Pointer::new(Address::symbolic(data), ProgramType::UInt8Pointer)
+            .with_application_count(&application);
+        let root = KernelTerm::application_count(&application);
+        let before = KernelTermExport::machine_export_count();
+        let mut carriers = CarrierVariables::default();
+        collect_program_value_carriers(&ProgramValue::Pointer(slice), &mut carriers);
+        assert!(carriers.program_values.contains(&data));
+        assert!(carriers.program_values.contains(&machine));
+        assert!(carriers.integer.contains(&integer));
+        assert!(!root.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+    }
 
     #[test]
     fn replay_matches_conditional_conversion_sources_without_boxing_their_operands() {
@@ -11913,4 +11961,48 @@ mod pointer_association_boundary_tests {
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
+}
+
+#[test]
+fn checked_word_rewrite_preserves_the_memory_loadable_point_and_width_operand() {
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::UInt64;
+    let leaf =
+        |id| KernelTermImport::default().machine(format, &OldMachineTerm::Variable(Variable(id)));
+    let [a, b, c] = [991_935, 991_936, 991_937].map(leaf);
+    let sum = |x, y| KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [x, y]);
+    let bytes = StoredMachineTerm::from_value(sum(a.clone(), b.clone()).into()).unwrap();
+    let memory = SymbolicMemory::new();
+    let point = ProgramPoint::starting_at(&memory).path_link().clone();
+    let base = Address::symbolic(Variable(991_938));
+    let goal = Proposition::MemoryLoadable {
+        memory: memory.clone(),
+        point: point.clone(),
+        base: base.clone(),
+        bytes,
+        wide: true,
+    };
+    let mut rewrite = TermRewrite::for_bits_checked(
+        MachineOperandView::Shared(&a),
+        MachineOperandView::Shared(&c),
+    );
+    let exports = KernelTermExport::machine_export_count();
+    let Proposition::MemoryLoadable {
+        memory: result_memory,
+        point: result_point,
+        base: result_base,
+        bytes,
+        wide,
+    } = rewrite.proposition(&goal)
+    else {
+        panic!("expected loadable goal")
+    };
+    assert!(rewrite.changed && rewrite.refusal().is_none());
+    assert!(wide);
+    assert_eq!(
+        (result_memory, result_point.id(), result_base),
+        (memory, point.id(), base)
+    );
+    assert_eq!(bytes.root(), Some(&sum(c.clone(), b)));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }

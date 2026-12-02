@@ -1,6 +1,5 @@
 use super::*;
 use crate::kernel::{AlgebraicTerm, AlgebraicTermNode, LoopEffectOrigin, SpecIntegerExpression};
-use crate::kernel::{bits32_constant, constant_u32};
 use crate::surface::validation::{pointee_less_access_message, pointee_less_pointer_spelling};
 use std::sync::Arc;
 
@@ -2745,7 +2744,7 @@ pub(in crate::surface) fn elaborate_fixed_state_integer_expression(
     entry_state: &ExecutionState,
     entry_values: ProgramValueBindings,
     current_values: ProgramValueBindings,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
     retained_states: &RecordedStates,
     spec_definitions: SpecDefinitions<'_>,
     opaque_click_functions: BTreeSet<String>,
@@ -2758,7 +2757,7 @@ pub(in crate::surface) fn elaborate_fixed_state_integer_expression(
         current_values,
         &PersistentBinderMap::default(),
         BTreeMap::new(),
-        result.map(FixedStateResult::Native),
+        result,
         retained_states,
         spec_definitions,
         opaque_click_functions,
@@ -2857,7 +2856,7 @@ impl ReferencedBinding for QuantifierCapture {
             .map(|name| Self::Name(name.to_owned()))
     }
 
-    fn captured_value(value: &ProgramValue, names: &mut BTreeSet<Self>) {
+    fn captured_value(value: &crate::kernel::StoredProgramValue, names: &mut BTreeSet<Self>) {
         crate::instrumentation::record_deterministic_work(1);
         let captured = crate::kernel::SpecIntegerExpression::FromMachine(Box::new(
             SpecExpression::value(value.clone()),
@@ -3444,11 +3443,12 @@ pub(in crate::surface) fn function_contract_summary(
                 // Program-entry resources are concrete C globals, built with
                 // signed int32 bounds by the program-entry initializer.
                 let range = fact.memory_own_range()?;
+                let (start, end) = range.retained_bounds();
                 Some(
                     MemorySegment::new(
-                        ProgramExpression::Value(ProgramValue::pointer(range.base().clone())),
-                        ProgramExpression::Value(ProgramValue::Int32(range.start().clone())),
-                        ProgramExpression::Value(ProgramValue::Int32(range.end().clone())),
+                        ProgramExpression::value(ProgramValue::pointer(range.base().clone())),
+                        ProgramExpression::value(start.clone()),
+                        ProgramExpression::value(end.clone()),
                     )
                     .with_element_width(range.element_width()),
                 )
@@ -4320,9 +4320,7 @@ fn spec_argument_to_pure_term(
         ),
         crate::kernel::SpecPureFunctionArgument::Value(crate::kernel::SpecExpression::Value(
             value,
-        )) => Some(crate::kernel::PureFunctionArgument::Value(
-            value.old_form().clone(),
-        )),
+        )) => Some(value.pure_call_argument()),
         _ => None,
     }
 }
@@ -5868,7 +5866,7 @@ impl AnnotationLowerer<'_> {
                     };
                     let function = match contract_expression_function_address(function) {
                         Some(target) => SpecExpression::ProgramExpression(
-                            ProgramExpression::Value(ProgramValue::typed_pointer(
+                            ProgramExpression::value(ProgramValue::typed_pointer(
                                 Address::function(
                                     self.spec_definitions
                                         .predicates
@@ -6573,9 +6571,7 @@ impl AnnotationLowerer<'_> {
                             .and_then(|word| word.written_input_view().written_word32())
                             && bits <= i32::MAX as u32 =>
                     {
-                        SpecExpression::value(ProgramValue::UInt64(
-                            OldMachineTerm::uint64_constant(u64::from(bits)),
-                        ))
+                        SpecExpression::uint64_literal(u64::from(bits))
                     }
                     _ => expression,
                 };
@@ -7086,7 +7082,7 @@ impl AnnotationLowerer<'_> {
                     if stride != 1 {
                         term = SpecExpression::Multiply(
                             Box::new(term),
-                            Box::new(SpecExpression::value(int32(stride))),
+                            Box::new(SpecExpression::int32_literal(stride)),
                         );
                     }
                     offset = Some(match offset {
@@ -7290,9 +7286,9 @@ impl AnnotationLowerer<'_> {
                     && let Ok(value) = value.parse::<u64>()
                     && value <= (i32::MAX as u64) + 1
                 {
-                    return Ok(SpecExpression::value(ProgramValue::Int32(
-                        OldMachineTerm::constant(0u32.wrapping_sub(value as u32)),
-                    )));
+                    return Ok(SpecExpression::int32_literal(
+                        0u32.wrapping_sub(value as u32),
+                    ));
                 }
                 Ok(SpecExpression::Negate(Box::new(
                     self.lower_contract_expression_to_spec(expression, environment)?,
@@ -7375,7 +7371,7 @@ impl AnnotationLowerer<'_> {
                             self.lower_contract_expression_to_spec(left, environment)?,
                         ),
                         elements: Box::new(SpecExpression::Subtract(
-                            Box::new(SpecExpression::value(int32(0))),
+                            Box::new(SpecExpression::int32_literal(0)),
                             Box::new(self.lower_contract_expression_to_spec(right, environment)?),
                         )),
                         byte_width: element_width,
@@ -7645,8 +7641,8 @@ impl AnnotationLowerer<'_> {
         {
             return Err(format!(
                 "let binding `{name}` evaluated to `{}` of type `{}`, which does not match the declared type `{}`",
-                crate::surface::diagnostics::describe_program_value(
-                    fixed.old_form(),
+                crate::surface::diagnostics::describe_execution_value(
+                    fixed.value(),
                     ParameterBinding::default()
                 ),
                 crate::kernel::program_type_spelling(fixed.program_type()),
@@ -8776,7 +8772,11 @@ impl AnnotationLowerer<'_> {
             return state.locals().get(name)?.pointer();
         }
         match expression {
-            ProgramExpression::Value(ProgramValue::Pointer(pointer)) => Some(pointer),
+            ProgramExpression::Value(literal_value)
+                if let Some(pointer) = literal_value.value().pointer() =>
+            {
+                Some(pointer)
+            }
             ProgramExpression::Variable(name) => match name.named_in(&environment.values) {
                 Some(SpecExpression::Value(value)) => value.value().pointer(),
                 _ => None,
@@ -9061,7 +9061,7 @@ impl AnnotationLowerer<'_> {
             .into_native_compat();
         let read = SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad {
             pointer: Box::new(crate::kernel::program_expression::pointer_offset_bytes(
-                ProgramExpression::Value(pointer),
+                ProgramExpression::value(pointer),
                 offset,
             )),
             value_type,
@@ -9873,7 +9873,7 @@ impl AnnotationLowerer<'_> {
                             self.lower_program_expression_to_spec(left, environment)?,
                         ),
                         elements: Box::new(SpecExpression::Subtract(
-                            Box::new(SpecExpression::value(int32(0))),
+                            Box::new(SpecExpression::int32_literal(0)),
                             Box::new(self.lower_program_expression_to_spec(right, environment)?),
                         )),
                         byte_width: element_width,
@@ -10360,9 +10360,7 @@ impl AnnotationLowerer<'_> {
                 if let Ok(array_ref) = self.lower_array_ref_to_spec(left, environment) {
                     let offset = self.lower_contract_expression_to_spec(right, environment)?;
                     let negative_offset = SpecExpression::Subtract(
-                        Box::new(SpecExpression::value(ProgramValue::Int32(
-                            OldMachineTerm::constant(0),
-                        ))),
+                        Box::new(SpecExpression::int32_literal(0)),
                         Box::new(offset),
                     );
                     let element_type = array_ref.element_type;
@@ -10504,9 +10502,7 @@ impl AnnotationLowerer<'_> {
                 let elements = self.lower_surface_native(elements, environment)?;
                 let elements = if *backward {
                     SpecExpression::Subtract(
-                        Box::new(SpecExpression::value(ProgramValue::Int32(
-                            OldMachineTerm::constant(0),
-                        ))),
+                        Box::new(SpecExpression::int32_literal(0)),
                         Box::new(elements),
                     )
                 } else {
@@ -11149,7 +11145,7 @@ mod integer_source_quantifier_tests {
                         panic!("expected comparison")
                     };
                     *left =
-                        SyntaxTerm::ProgramExpression(ProgramExpression::Value(captured.clone()));
+                        SyntaxTerm::ProgramExpression(ProgramExpression::value(captured.clone()));
                 }
                 let lowered = elaborate_fixed_state_proposition_with_algebraic_and_integer_values(
                     &proposition,
@@ -11436,8 +11432,8 @@ fn saved_memory_resource(
                 elements: Box::new(start),
                 byte_width: element_width,
             },
-            start: SpecExpression::value(int32(0)),
-            end: SpecExpression::value(int32(1)),
+            start: SpecExpression::int32_literal(0),
+            end: SpecExpression::int32_literal(1),
             element_width,
         },
     }
@@ -11538,19 +11534,13 @@ pub(super) fn machine_value_to_integer(
             value.program_type(),
         )
         .ok_or_else(|| "to_integer expects a signed or unsigned machine integer".to_string())?;
-        if let Some((_, operand)) = value.value().written_machine() {
-            return operand
-                .observe(destination)
-                .map(SpecIntegerExpression::Term)
-                .ok_or_else(|| "invalid machine integer representation".to_string());
-        }
-        let (crate::kernel::integer_c_value!(bits)) = value.old_form().numeric_value() else {
-            return Err("to_integer expects a signed or unsigned machine integer".into());
-        };
-        // An already evaluated value carries no evaluation effects. Keep its
-        // observation in the shared Integer DAG so aliases do not duplicate a
-        // deferred conversion tree.
-        return crate::kernel::IntegerTerm::from_machine(destination, bits.clone())
+        let numeric = value.retained().numeric_value();
+        let (_, operand) = numeric
+            .value()
+            .written_machine()
+            .ok_or_else(|| "to_integer expects a signed or unsigned machine integer".to_string())?;
+        return operand
+            .observe(destination)
             .map(SpecIntegerExpression::Term)
             .ok_or_else(|| "invalid machine integer representation".to_string());
     }
@@ -11619,17 +11609,20 @@ fn region_result_read(
 fn literal_element_index(index: &SyntaxTerm) -> Option<u32> {
     match index {
         SyntaxTerm::IntegerLiteral(value) => value.parse().ok(),
-        SyntaxTerm::ProgramExpression(ProgramExpression::Value(
-            ProgramValue::Int32(term)
-            | ProgramValue::UInt32(term)
-            | ProgramValue::Int64(term)
-            | ProgramValue::UInt64(term),
-        )) => match term {
-            crate::kernel::bits32_constant!(bits)
-            | crate::kernel::int64_constant!(bits)
-            | crate::kernel::uint64_constant!(bits) => u32::try_from(*bits).ok(),
-            _ => None,
-        },
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
+            use crate::kernel::{MachineIntegerType as M, WrittenMachineLeaf::Literal};
+            let (M::Int32 | M::UInt32 | M::Int64 | M::UInt64, word) =
+                value.value().written_machine()?
+            else {
+                return None;
+            };
+            let Literal(M::Int32 | M::UInt32 | M::Int64 | M::UInt64, bits) =
+                word.written_input_view().written_leaf()?
+            else {
+                return None;
+            };
+            u32::try_from(bits).ok()
+        }
         _ => None,
     }
 }
@@ -11638,10 +11631,8 @@ fn literal_element_index(index: &SyntaxTerm) -> Option<u32> {
 /// symbolic layout's 64-bit `offsetof` term.
 fn layout_offset_elements(bytes: crate::kernel::LayoutOffset) -> SpecExpression {
     match bytes {
-        crate::kernel::LayoutOffset::Bytes(bytes) => SpecExpression::value(int32(bytes)),
-        crate::kernel::LayoutOffset::Field(..) => {
-            SpecExpression::value(ProgramValue::UInt64(bytes.term()))
-        }
+        crate::kernel::LayoutOffset::Bytes(bytes) => SpecExpression::int32_literal(bytes),
+        crate::kernel::LayoutOffset::Field(layout, field) => layout.offset_spec_expression(field),
     }
 }
 

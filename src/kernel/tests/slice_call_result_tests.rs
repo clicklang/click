@@ -92,7 +92,7 @@ fn slice_returning_calls_name_their_counts() {
         bytes(),
         "opaque_slice",
         Vec::new(),
-        program_return(ProgramExpression::Value(ProgramValue::Pointer(
+        program_return(ProgramExpression::value(ProgramValue::Pointer(
             Pointer::new(
                 Address::symbolic(Variable(964_020)),
                 ProgramType::UInt8Pointer,

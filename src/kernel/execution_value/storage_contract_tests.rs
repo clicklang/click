@@ -8,9 +8,86 @@ fn hash(value: &impl Hash) -> u64 {
     state.finish()
 }
 
+#[test]
+fn stored_float_words_keep_exact_literal_bits_and_the_selected_operation() {
+    let _session = VerificationSession::enter();
+    for (format, carrier, bits) in [
+        (
+            KernelFloatType::Float32,
+            MachineIntegerType::UInt32,
+            0x7fc0_0001u128,
+        ),
+        (
+            KernelFloatType::Float64,
+            MachineIntegerType::UInt64,
+            0x7ff8_0000_0000_0001,
+        ),
+    ] {
+        let literal = OldMachineTerm::Constant {
+            format: carrier,
+            bits,
+        };
+        let operation = format.written_negate(&literal);
+        let OldMachineTerm::FloatArithmetic(selected) = &operation else {
+            panic!("float operation")
+        };
+        let root = selected.root();
+        for word in [
+            operation,
+            literal,
+            OldMachineTerm::Variable(Variable(997550)),
+        ] {
+            let original = match format {
+                KernelFloatType::Float32 => ProgramValue::Float32(word),
+                KernelFloatType::Float64 => ProgramValue::Float64(word),
+            };
+            let stored = RetainedProgramValue::from(original.clone());
+            let recorded = stored.root().expect("typed float producer");
+            if matches!(recorded.node(), KernelTermNode::FloatNegate { .. }) {
+                assert_eq!(recorded.id(), root.id());
+            }
+            assert_eq!(stored.storage_key(), &ProgramStorageKey::native(&original));
+            assert_eq!(stored.old_form(), &original);
+        }
+    }
+}
+
 fn retained(value: &ProgramValue) -> StoredExecutionValue {
     let root = KernelTermImport::default().argument(&PureFunctionArgument::Value(value.clone()));
     ExecutionValue::Shared(root).into()
+}
+
+#[test]
+fn stored_integer_conversion_keeps_its_operand_destination_and_outer_carrier() {
+    let _session = VerificationSession::enter();
+    let operand = KernelTerm::variable(KernelType::Integer, Variable(997549));
+    let make = |destination| {
+        ProgramValue::UInt64(OldMachineTerm::IntegerToMachine {
+            value: SharedIntegerTerm::from_root(operand.clone()),
+            destination,
+        })
+    };
+    let destinations = [MachineIntegerType::Int32, MachineIntegerType::UInt32];
+    let [signed, unsigned] = destinations.map(|destination| {
+        let original = make(destination);
+        let stored = RetainedProgramValue::from(original.clone());
+        let root = stored.producer_root().expect("stored typed conversion");
+        let KernelTermNode::IntegerToMachine {
+            operand: selected,
+            destination: written,
+        } = root.node()
+        else {
+            panic!("integer conversion");
+        };
+        assert_eq!(root.ty(), &KernelType::Program(ProgramType::UInt64));
+        assert_eq!(selected.id(), operand.id());
+        assert_eq!(*written, destination);
+        assert_eq!(stored.storage_key(), &ProgramStorageKey::native(&original));
+        assert!(stored.0.word_output.get().is_none());
+        assert_eq!(stored.old_form(), &original);
+        stored
+    });
+    assert_ne!(signed.storage_key(), unsigned.storage_key());
 }
 
 fn memory_matrix(values: &[ProgramValue]) {
@@ -73,6 +150,22 @@ fn descriptor_leaf_keys_do_not_materialize_written_outputs() {
         assert_eq!(hash(stored.storage_key()), hash(typed.storage_key()));
         let source = crate::kernel::StoredProgramValue::from(stored.clone());
         assert_eq!(source.producer_root().as_ref(), typed.root());
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            source.machine_literal(),
+            MachineIntegerType::UInt64.constant_from_term(&word)
+        );
+        let paths = crate::kernel::eval::evaluate_expression_value_paths(
+            &ExecutionState::new(),
+            &ProgramExpression::Value(source),
+            &PureFactContext::new(),
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap();
+        assert!(
+            matches!(&paths[0].outcome, ExpressionOutcome::Value(value) if value.shared() == typed.root())
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         let StoredProgramPayload::Machine { output, .. } = &stored.0.value else {
             panic!("written machine producer");
         };
@@ -229,26 +322,53 @@ fn stored_reads_keep_the_selected_point_when_their_keys_agree() {
             .begin_function_entry_memory()
             .program_point();
         let address = Address::symbolic(Variable(998894));
-        let cell = |exact| {
+        let word = |exact| {
             let selected = if exact {
                 point.clone().for_exact_read()
             } else {
                 point.clone().for_indexed_cell_read()
             };
-            StoredMemoryValue::from(ProgramValue::UInt64(OldMachineTerm::read_named(
+            ProgramValue::UInt64(OldMachineTerm::read_named(
                 selected,
                 address.clone(),
                 LoadKind::Bits64,
-            )))
+            ))
         };
-        let first = cell(exact_first);
-        let second = cell(!exact_first);
+        let first = StoredMemoryValue::from(word(exact_first));
+        let second = StoredMemoryValue::from(word(!exact_first));
         assert_eq!(first, second);
         assert_eq!(hash(&first), hash(&second));
         for (cell, expected) in [(second, !exact_first), (first, exact_first)] {
             let StoredProgramPayload::Machine { output, .. } = &cell.0.value else {
                 panic!("stored read")
             };
+            let source = RetainedProgramValue::from(word(expected));
+            let exports = KernelTermExport::machine_export_count();
+            let root = source.numeric_value().producer_root().unwrap();
+            let StoredProgramPayload::Machine {
+                output: source_output,
+                ..
+            } = &source.0.value
+            else {
+                panic!("retained read")
+            };
+            assert!(source_output.get().is_none());
+            let (written, source_cell, kind) = MachineOperandView::Shared(&root)
+                .written_read_parts()
+                .unwrap();
+            assert_eq!(
+                (written.is_exact_read(), source_cell, kind),
+                (expected, &address, LoadKind::Bits64)
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            let StoredProgramPayload::Machine {
+                output: source_output,
+                ..
+            } = &source.0.value
+            else {
+                panic!("stored source read")
+            };
+            assert!(source_output.get().is_none());
             assert!(output.get().is_none());
             let ProgramValue::UInt64(OldMachineTerm::MemoryLoad(selected, cell, LoadKind::Bits64)) =
                 cell.native()
@@ -276,40 +396,48 @@ fn word_call_storage_borrows_unsized_arguments_and_their_exact_read_points() {
             } else {
                 point.clone().for_indexed_cell_read()
             };
+            let read =
+                OldMachineTerm::read_named(selected.clone(), address.clone(), LoadKind::Bits64);
+            let OldMachineTerm::MemoryLoad(_, written_cell, _) = &read else {
+                unreachable!()
+            };
+            let load = written_cell.load().clone();
             let call = OldMachineTerm::PureFunctionApplication {
                 name: "word_source".into(),
-                arguments: vec![
-                    OldMachineTerm::Variable(variable),
-                    OldMachineTerm::read_named(selected, address.clone(), LoadKind::Bits64),
-                ],
+                arguments: vec![OldMachineTerm::Variable(variable), read],
             };
-            StoredMemoryValue::from(ProgramValue::UInt8(call))
+            (
+                StoredMemoryValue::from(ProgramValue::UInt8(call)),
+                selected,
+                load,
+            )
         };
         let first = cell(exact_first);
         let second = cell(!exact_first);
-        assert_eq!(first, second);
+        assert_eq!(first.0, second.0);
         let exports = KernelTermExport::machine_export_count();
-        for (cell, exact) in [(second, !exact_first), (first, exact_first)] {
+        for (cell, point, load) in [second, first] {
             let stored = StoredMachineTerm::from_value(cell.into_value()).unwrap();
             let root = stored.root().expect("retained call spelling");
             assert_eq!(root.ty(), &KernelType::Program(ProgramType::UInt8));
             let (name, slots) = stored.operand_view().word_call().unwrap();
             assert_eq!(name, "word_source");
-            let mut slots = slots.iter();
             assert!(
-                matches!(slots.next(), Some(MachineOperandView::Old(OldMachineTerm::Variable(v))) if *v == variable)
+                matches!(slots.get(0), Some(MachineOperandView::Old(OldMachineTerm::Variable(v))) if *v == variable)
             );
             let Some(MachineOperandView::Old(OldMachineTerm::MemoryLoad(
                 selected,
                 cell,
                 LoadKind::Bits64,
-            ))) = slots.next()
+            ))) = slots.get(1)
             else {
                 panic!("written read argument");
             };
-            assert_eq!(selected.is_exact_read(), exact);
+            assert_eq!(selected.is_exact_read(), point.is_exact_read());
+            assert_eq!(selected.read_version_id(), point.read_version_id());
+            assert_eq!(cell.load(), &load);
             assert_eq!(cell.address(), &address);
-            assert!(slots.next().is_none());
+            assert!(slots.get(2).is_none());
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
@@ -474,6 +602,54 @@ fn integer_condition_storage_keys_preserve_written_order_and_hash() {
         for (other_key, other_written) in &cases {
             assert_eq!(key.cmp(other_key), written.cmp(other_written));
         }
+    }
+}
+
+#[test]
+fn boolean_value_owners_retain_and_release_the_machine_comparison_root() {
+    use crate::kernel::{CompareRelation, StoredConditionTerm};
+    for warm in [false, true] {
+        let weak = {
+            let _session = VerificationSession::enter();
+            let format = MachineIntegerType::Int32;
+            let left = OldMachineTerm::Variable(Variable(998677));
+            let right = OldMachineTerm::constant(3);
+            let field = StoredConditionTerm::written_machine_comparison(
+                format,
+                CompareRelation::GreaterThan,
+                [&left, &right].map(MachineOperandView::Old),
+            );
+            let root = field.root().unwrap().clone();
+            if warm {
+                root.retain_old_condition_output(OldConditionTerm::Compare {
+                    format,
+                    relation: CompareRelation::GreaterThan,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                });
+            }
+            let execution = ExecutionValue::Shared(root.clone());
+            let local = StoredExecutionValue::from(execution.clone());
+            let memory = StoredMemoryValue::from(execution);
+            let descriptor = KernelTermExport::default().argument(&root).unwrap();
+            let PureFunctionArgument::Value(argument) = descriptor else {
+                panic!("Boolean argument");
+            };
+            for value in [local.native_payload().unwrap(), memory.native(), &argument] {
+                let ProgramValue::Bool(OldMachineTerm::BoolCast {
+                    to: MachineIntegerType::UInt8,
+                    value,
+                }) = value
+                else {
+                    panic!("byte-sized Boolean word");
+                };
+                assert_eq!(value.root(), Some(&root));
+                assert_eq!(value.available_written().is_some(), warm);
+            }
+            assert_eq!(root.cached_condition_output().is_some(), warm);
+            root.downgrade()
+        };
+        assert!(weak.upgrade().is_none());
     }
 }
 
@@ -963,5 +1139,63 @@ fn memory_hash_collisions_still_compare_values() {
             map.get(&StoredMemoryValue::from(ExecutionValue::Shared(root))),
             Some(&i)
         );
+    }
+}
+
+#[test]
+fn mixed_call_storage_keys_keep_each_arguments_written_read() {
+    let _session = VerificationSession::enter();
+    let point = ExecutionState::new()
+        .begin_function_entry_memory()
+        .program_point();
+    let address = Address::symbolic(Variable(998807));
+    let store = |exact| {
+        let point = if exact {
+            point.clone().for_exact_read()
+        } else {
+            point.clone().for_indexed_cell_read()
+        };
+        let read = OldMachineTerm::read_named(point, address.clone(), LoadKind::Bits64);
+        let call = OldMachineTerm::ClickFunctionApplication {
+            name: "observe".into(),
+            arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt64(read))],
+        };
+        let value = ProgramValue::UInt8(call);
+        let key = ProgramStorageKey::native(&value);
+        let stored = RetainedProgramValue::from(value);
+        assert_eq!(stored.storage_key(), &key);
+        let StoredProgramPayload::Machine {
+            written: WrittenMachineProducer::MixedCall(_),
+            output,
+            ..
+        } = &stored.0.value
+        else {
+            panic!("selected mixed call")
+        };
+        assert!(output.get().is_none());
+        stored
+    };
+    for first in [false, true] {
+        let a = store(first);
+        let b = store(!first);
+        assert_eq!(a.storage_key(), b.storage_key());
+        for (stored, exact) in [(b, !first), (a, first)] {
+            let ProgramValue::UInt8(OldMachineTerm::ClickFunctionApplication { arguments, .. }) =
+                stored.old_form()
+            else {
+                panic!("stored call")
+            };
+            let [
+                PureFunctionArgument::Value(ProgramValue::UInt64(OldMachineTerm::MemoryLoad(
+                    point,
+                    _,
+                    _,
+                ))),
+            ] = arguments.as_slice()
+            else {
+                panic!("written read")
+            };
+            assert_eq!(point.is_exact_read(), exact);
+        }
     }
 }

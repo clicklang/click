@@ -3,9 +3,7 @@
 //! summary: unlike source address expressions, it can name arbitrary storage.
 
 use super::AddressTakenSummary;
-use crate::kernel::{
-    ProgramExpression, ProgramFunction, ProgramStatement, ProgramType, ProgramValue,
-};
+use crate::kernel::{ProgramExpression, ProgramFunction, ProgramStatement, ProgramType};
 
 fn declare(summary: &mut AddressTakenSummary, name: &crate::kernel::BindingName, ty: ProgramType) {
     // A slice is one value, as a pointer is (`design/rust-slice-values.md`).
@@ -154,7 +152,10 @@ pub(super) fn summarize(function: &ProgramFunction, summary: &mut AddressTakenSu
         crate::instrumentation::record_deterministic_work(1);
         match expression {
             ProgramExpression::Value(value) => {
-                if matches!(value, ProgramValue::Pointer(pointer) if pointer.address() != &crate::kernel::Address::null())
+                if value
+                    .value()
+                    .pointer()
+                    .is_some_and(|pointer| pointer.address() != &crate::kernel::Address::null())
                 {
                     return false;
                 }

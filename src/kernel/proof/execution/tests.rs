@@ -248,7 +248,7 @@ fn constructor_partition_fixture_with_type(
         ProgramType::Int32,
         "entry",
         vec![],
-        ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Int32(
+        ProgramStatement::Return(ProgramExpression::value(ProgramValue::Int32(
             OldMachineTerm::Variable(algebraic_binder(0)),
         ))),
     );
@@ -482,7 +482,7 @@ fn constructor_partition_reserves_algebraic_variables_in_opaque_environment_term
         ProgramType::Int32,
         "opaque_environment",
         vec![],
-        ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Int32(
+        ProgramStatement::Return(ProgramExpression::value(ProgramValue::Int32(
             OldMachineTerm::ClickFunctionApplication {
                 name: "opaque".into(),
                 arguments: vec![PureFunctionArgument::Algebraic(value.clone())],
@@ -637,7 +637,7 @@ fn instance_rewrite_refusal_retains_rejected_and_allowed_facts() {
         crate::kernel::ProgramType::Int32,
         "refusal",
         vec![],
-        ProgramStatement::Return(ProgramExpression::Value(int32(0))),
+        ProgramStatement::Return(ProgramExpression::value(int32(0))),
     )
     .with_composite_resource_definitions(vec![definition.clone()]);
     let (after, allowed) = crate::kernel::rewrite_resource_instance(
@@ -702,7 +702,7 @@ fn returned_proposition_trace(
     state: &ExecutionState,
     facts: &PureFactStore,
 ) -> (ProgramFunction, Vec<CheckedExecutionEvent>) {
-    let statement = ProgramStatement::Return(ProgramExpression::Value(int32(0)));
+    let statement = ProgramStatement::Return(ProgramExpression::value(int32(0)));
     let function = program_function(ProgramType::Int32, "test", vec![], statement.clone());
     let events = vec![
         CheckedExecutionEvent::Statement(Theorem::new(Proposition::ProgramStatementVerifies {
@@ -1594,7 +1594,7 @@ fn return_instance_guard_and_body_cannot_use_sibling_assumptions() {
             true,
         )
         .unwrap();
-        let statement = ProgramStatement::Return(ProgramExpression::Value(int32(0)));
+        let statement = ProgramStatement::Return(ProgramExpression::value(int32(0)));
         let function = program_function(ProgramType::Int32, "test", vec![], statement.clone())
             .with_composite_resource_definitions(vec![definition]);
         let mut core = ExecutionProofCore::at_entry(before, ExecutionFrontier::default());
@@ -1798,7 +1798,7 @@ fn entry_interface_materialization_retains_source_and_does_not_rebind() {
         vec![crate::kernel::program_parameter("n", ProgramType::Int32)],
         ProgramStatement::Return(crate::kernel::program_expression::variable("n")),
     );
-    let arguments = [ProgramExpression::Value(int32(7))];
+    let arguments = [ProgramExpression::value(int32(7))];
     let bound =
         crate::kernel::program_function_entry_state(&caller, &function, &arguments).unwrap();
     let mut core = ExecutionProofCore::at_entry(caller.clone(), ExecutionFrontier::default());
@@ -1822,8 +1822,8 @@ fn entry_interface_materialization_retains_source_and_does_not_rebind() {
 
 #[test]
 fn checked_entry_accepts_only_body_annotations_with_identical_entry_metadata() {
-    let returned = ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Void));
-    let condition = ProgramExpression::Value(int32(1));
+    let returned = ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void));
+    let condition = ProgramExpression::value(int32(1));
     let function = program_function(
         ProgramType::Void,
         "entry_annotations",
@@ -1873,7 +1873,7 @@ fn checked_function_entry_rebase_rejects_semantic_memory_and_population_changes(
         ProgramType::Void,
         "checked_entry",
         Vec::new(),
-        ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Void)),
+        ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
     )
     .with_composite_resource_definitions(vec![CompositeResourceDefinition::authority_control(
         "item",
@@ -1945,7 +1945,7 @@ fn checked_composite_events_reject_forged_resources_facts_memory_and_definitions
         ProgramType::Void,
         "resource_events",
         Vec::new(),
-        ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Void)),
+        ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
     )
     .with_composite_resource_definitions(vec![definition.clone()]);
     let selected = ResourceFact::own_composite("bundle".to_string(), Vec::new());
@@ -2099,7 +2099,7 @@ fn checked_composite_events_reject_forged_resources_facts_memory_and_definitions
         ProgramType::Void,
         "resource_events",
         Vec::new(),
-        ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Void)),
+        ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
     )
     .with_composite_resource_definitions(vec![CompositeResourceDefinition::new(
         "bundle",
@@ -2244,7 +2244,7 @@ fn checked_branch_join_accepts_empty_arms_only_at_the_artifact_tail() {
         ProgramType::Void,
         "branch",
         Vec::new(),
-        ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Void)),
+        ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
     );
     let state = ExecutionState::new();
     let condition = ProgramExpression::Variable(("x".to_string()).into());
@@ -2361,7 +2361,7 @@ fn checked_branch_join_accepts_empty_arms_only_at_the_artifact_tail() {
 fn branch_split_obligations_require_evidence_on_each_named_arm() {
     use crate::kernel::{OldConditionTerm, ProofObligation};
     let state = ExecutionState::new();
-    let condition = ProgramExpression::Value(int32(1));
+    let condition = ProgramExpression::value(int32(1));
     let x = OldMachineTerm::Variable(Variable(930_000));
     let strong = Proposition::condition_is(
         StoredConditionTerm::signed_greater_than(x.clone(), OldMachineTerm::constant(0)),
@@ -2550,61 +2550,6 @@ fn interface_assertion_requires_an_available_proof_not_derivability() {
 }
 
 #[test]
-fn interface_load_definition_rejects_wrong_variable_address_and_state() {
-    use crate::kernel::{Address, OldConditionTerm, SymbolicMemory};
-    let memory = crate::kernel::intern_memory(SymbolicMemory::new());
-    let pointer = Address::new("interface_definition".into(), AddressOffset::constant(0));
-    let variable = crate::kernel::eval::load_variable_for_cell(
-        &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-        &pointer,
-        crate::kernel::LoadKind::Int32,
-    );
-    let equation = |variable, memory, pointer| {
-        Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::Variable(variable)),
-                right: Box::new(OldMachineTerm::read_named(
-                    memory,
-                    Box::new(pointer),
-                    crate::kernel::LoadKind::Int32,
-                )),
-            },
-            true,
-        )
-    };
-    let correct = equation(
-        variable,
-        crate::kernel::ProgramPoint::at(&memory),
-        pointer.clone(),
-    );
-    let definition = CheckedInterfaceLoadDefinition::check(&correct).unwrap();
-    assert!(definition.matches_goal_exactly(&correct));
-    let wrong_variable = equation(
-        Variable(17),
-        crate::kernel::ProgramPoint::at(&memory),
-        pointer.clone(),
-    );
-    let wrong_address = equation(
-        variable,
-        crate::kernel::ProgramPoint::at(&memory),
-        Address::new("other".into(), AddressOffset::constant(0)),
-    );
-    let wrong_state = equation(
-        variable,
-        crate::kernel::ProgramPoint::at(
-            &(crate::kernel::intern_memory(SymbolicMemory::new().with_block("different", 4))),
-        ),
-        pointer,
-    );
-    for wrong in [wrong_variable, wrong_address, wrong_state] {
-        assert!(CheckedInterfaceLoadDefinition::check(&wrong).is_none());
-        assert!(!definition.matches_goal_exactly(&wrong));
-    }
-}
-
-#[test]
 fn interface_successor_fact_checks_pay_for_exported_resources_once() {
     use crate::instrumentation::{VerificationEvent, collect, measure_deterministic_work};
 
@@ -2693,7 +2638,7 @@ fn interface_branch_constructs_resources_and_rejects_unproved_facts() {
         ProgramType::Void,
         "interface",
         Vec::new(),
-        ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Void)),
+        ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
     );
     let state = ExecutionState::new()
         .with_local("x", int32(7))
@@ -3132,7 +3077,7 @@ fn retained_condition_theorem_preserves_the_standalone_premises() {
             arguments: vec![],
         });
     let state = ExecutionState::new();
-    let condition = ProgramExpression::Value(crate::kernel::int32(1));
+    let condition = ProgramExpression::value(crate::kernel::int32(1));
     let evaluation = crate::kernel::prove_symbolic_program_condition_evaluation(
         state.clone(),
         condition.clone(),

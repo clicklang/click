@@ -46,9 +46,10 @@ struct Affine {
 
 fn program_expression_constant(expression: &ProgramExpression) -> Option<i64> {
     match expression {
-        ProgramExpression::Value(ProgramValue::Int32(term)) => {
-            term.as_const().map(|value| value as i32 as i64)
-        }
+        ProgramExpression::Value(term) => term
+            .int32_word()?
+            .word32_constant()
+            .map(|value| value as i32 as i64),
         ProgramExpression::Cast { expression, .. } => program_expression_constant(expression),
         _ => None,
     }
@@ -526,27 +527,29 @@ fn lower_iterated_shape(
             ))
         })
     };
-    let pointer = |value: ProgramValue, what: &str| match value {
-        ProgramValue::Pointer(pointer) => Ok(pointer.into_pointer()),
-        other => Err(ClickError::new(format!(
-            "the {what} of the iterated ownership clause of `{}` evaluated to `{}`, not a pointer",
-            clause.owner,
-            crate::surface::diagnostics::describe_program_value(
-                &other,
-                crate::surface::ParameterBinding::default()
-            )
-        ))),
+    let describe = |value: &crate::kernel::ExecutionValue| {
+        crate::surface::diagnostics::describe_execution_value(
+            value,
+            crate::surface::ParameterBinding::default(),
+        )
     };
-    let int32 = |value: ProgramValue, what: &str| match value {
-        ProgramValue::Int32(term) => Ok(term),
-        other => Err(ClickError::new(format!(
+    let pointer = |value: crate::kernel::ExecutionValue, what: &str| {
+        value.pointer().map(|pointer| pointer.address().clone()).ok_or_else(|| ClickError::new(format!(
+            "the {what} of the iterated ownership clause of `{}` evaluated to `{}`, not a pointer",
+            clause.owner, describe(&value)
+        )))
+    };
+    let int32 = |value: crate::kernel::ExecutionValue, what: &str| {
+        if value.program_type() == ProgramType::Int32 && value.written_machine().is_some() {
+            return Ok(
+                crate::kernel::StoredMachineTerm::from_value(value).expect("int32 machine operand")
+            );
+        }
+        Err(ClickError::new(format!(
             "the {what} of the iterated ownership clause of `{}` evaluated to `{}`, not an `int32`",
             clause.owner,
-            crate::surface::diagnostics::describe_program_value(
-                &other,
-                crate::surface::ParameterBinding::default()
-            )
-        ))),
+            describe(&value)
+        )))
     };
     let element_base = pointer(
         evaluate(&shape.element_base, "element base")?,
@@ -556,7 +559,7 @@ fn lower_iterated_shape(
     let upper = int32(evaluate(&shape.upper, "upper bound")?, "upper bound")?;
     let guard_base = pointer(evaluate(&guard.base, "guard base")?, "guard base")?;
     let guard_value = int32(evaluate(&guard.value, "guard value")?, "guard value")?;
-    crate::kernel::IteratedMemory::new(
+    crate::kernel::IteratedMemory::new_stored(
         &clause.owner,
         element_base,
         element_width,
@@ -565,7 +568,7 @@ fn lower_iterated_shape(
         shape.end_offset,
         lower,
         upper,
-        crate::kernel::IteratedGuard::new(
+        crate::kernel::IteratedGuard::new_stored(
             guard_base,
             crate::kernel::ProgramType::Int32,
             4,

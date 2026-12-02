@@ -1,5 +1,4 @@
 use super::*;
-use crate::kernel::{bits32_constant, constant_u32};
 use crate::surface::PredicateEnvironment;
 use std::collections::BTreeSet;
 
@@ -1282,12 +1281,9 @@ fn contract_expression_variable(expression: &SyntaxTerm) -> Option<SurfaceBinder
 }
 
 fn contract_expression_int32_constant(expression: &SyntaxTerm) -> Option<i64> {
-    let ProgramExpression::Value(ProgramValue::Int32(bits32_constant!(value))) =
-        contract_expression_as_program_expression(expression)?
-    else {
-        return None;
-    };
-    Some(i64::from(constant_u32(value) as i32))
+    let expression = contract_expression_as_program_expression(expression)?;
+    let word = expression.machine_word(crate::kernel::MachineIntegerType::Int32)?;
+    Some(i64::from(word.written_input_view().written_word32()? as i32))
 }
 
 fn component_internal_call(

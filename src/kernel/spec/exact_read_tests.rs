@@ -42,11 +42,12 @@ fn an_exact_read_is_named_by_its_own_state_not_the_version_point() {
         .with_block("exact-read-cell", 4)
         .with_block("exact-read-other", 4)
         .store(cell.clone(), int32(7));
-    let after = stored.clone().store(other, int32(9));
     let ordinary = read("exact-read-cell", ProgramType::Int32, false);
     let exact = read("exact-read-cell", ProgramType::Int32, true);
     let stored = ExecutionState::new().with_memory(stored);
-    let after = stored.clone().with_memory(after);
+    let after = stored
+        .clone()
+        .with_memory(stored.memory().clone().store(other, int32(9)));
     let own_read = |state: &ExecutionState| {
         int32(OldMachineTerm::read_named(
             state.program_point().for_exact_read(),
@@ -99,11 +100,7 @@ fn an_exact_pointer_read_has_its_own_read_as_provenance() {
     };
     assert_eq!(
         ordinary.address(),
-        &Address::canonical_read(
-            &state,
-            &crate::kernel::ProgramPoint::starting_at((&state).memory()),
-            &cell
-        )
+        &Address::canonical_read(&state, &after.program_point(), &cell)
     );
     assert_ne!(ordinary.address(), exact.address());
 }

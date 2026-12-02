@@ -71,9 +71,7 @@ impl MemoryStateLabels {
     fn range_object_identity(&mut self, pointer: &Address) -> String {
         if let Some((parameters, arguments)) = self.naming.as_deref() {
             for (parameter, argument) in parameters.iter().zip(arguments).take(128) {
-                if let crate::kernel::ProgramExpression::Value(
-                    crate::kernel::ProgramValue::Pointer(value),
-                ) = argument
+                if let Some(value) = argument.pointer_literal()
                     && value.provenance() == pointer
                 {
                     return format!("parameter `{}`", parameter.name());

@@ -98,8 +98,8 @@ impl Gen {
         match self.pick(5) {
             4 => ProgramExpression::Negate(Box::new(ProgramExpression::Variable("n".into()))),
             0 => ProgramExpression::Variable(NAMES[self.pick(6) as usize].into()),
-            1 => ProgramExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(1))),
-            2 => ProgramExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(
+            1 => ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::constant(1))),
+            2 => ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(
                 self.variable(),
             ))),
             _ => ProgramExpression::Load(Box::new(ProgramExpression::Variable("p".into()))),

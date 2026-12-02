@@ -172,11 +172,13 @@ fn endpoint_base_and_shift(term: &OldMachineTerm) -> (&OldMachineTerm, i64) {
 /// the same start for the same reason; sharing one reading keeps a range
 /// written from `0` — which is how a C contract usually writes one — from
 /// being a different kind of range to the rules than `p[a..b]` is.
-fn element_count_endpoints(element_count: &OldMachineTerm) -> (&OldMachineTerm, &OldMachineTerm) {
-    const ZERO: &OldMachineTerm = &OldMachineTerm::constant(0);
+fn element_count_endpoints<'a>(
+    element_count: &'a OldMachineTerm,
+    zero: &'a OldMachineTerm,
+) -> (&'a OldMachineTerm, &'a OldMachineTerm) {
     match element_count {
         binary_term!(Int32, Subtract, end, start) => (start.as_ref(), end.as_ref()),
-        _ => (ZERO, element_count),
+        _ => (zero, element_count),
     }
 }
 
@@ -944,12 +946,14 @@ impl PureFactContext {
             let left = self.simplify_bitvector_under_assumptions(left);
             let right = self.simplify_bitvector_under_assumptions(right);
             left == right
-                || self.decide(&OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::Equal,
-                    left: Box::new(left.clone()),
-                    right: Box::new(right.clone()),
-                }) == Some(true)
+                || self.decide_boolean_operand(
+                    StoredConditionTerm::from_written_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::Equal,
+                        [&left, &right],
+                    )
+                    .producer_view(),
+                ) == Some(true)
                 || crate::kernel::reasoning::bitvector_terms_proven_equal_for_memory_resolution(
                     &left, &right, self,
                 )
@@ -1511,8 +1515,9 @@ impl PureFactContext {
         else {
             return false;
         };
-        let (goal_start, goal_end) = element_count_endpoints(&goal_count);
-        let (range_start, range_end) = element_count_endpoints(&range_count);
+        let zero = OldMachineTerm::constant(0);
+        let (goal_start, goal_end) = element_count_endpoints(&goal_count, &zero);
+        let (range_start, range_end) = element_count_endpoints(&range_count, &zero);
         crate::instrumentation::record_deterministic_work(1);
         // The goal's own byte count names its endpoints; the pointer offset
         // must agree that its start element is the fact's start advanced by
@@ -3493,10 +3498,7 @@ impl PureFactContext {
         // fact files its address endpoints by object, so a context with none
         // filed asks nothing.
         if self.equality_graph.has_wide_pointer_sources()
-            && self.uint64_values_known_equal(
-                &OldMachineTerm::integer_address(left.clone()),
-                &OldMachineTerm::integer_address(right.clone()),
-            )
+            && self.equality_graph.numeric_pointer_words_equal(left, right)
         {
             return true;
         }

@@ -2,10 +2,79 @@
 
 use super::*;
 
+pub(crate) trait ContractArgumentValue {
+    fn written(&self) -> &ProgramValue;
+    fn retained(&self) -> Option<&ExecutionValue> {
+        None
+    }
+
+    fn execution_value(&self) -> ExecutionValue {
+        self.retained()
+            .cloned()
+            .unwrap_or_else(|| self.written().clone().into())
+    }
+
+    fn pointer(&self) -> Option<&Pointer> {
+        if let Some(value) = self.retained() {
+            return value.pointer();
+        }
+        match self.written() {
+            ProgramValue::Pointer(pointer) => Some(pointer),
+            _ => None,
+        }
+    }
+
+    fn coerced(&self, parameter: &ProgramParameter) -> Option<ExecutionValue> {
+        if let Some(value) = self.retained()
+            && matches!(parameter.program_type(), ProgramType::SlicePointer(_))
+            && value.program_type() == parameter.program_type()
+            && parameter.pointee_class().is_none()
+            && value.shared_pointer().is_some()
+        {
+            return Some(value.clone());
+        }
+        if let Some(value) = self.retained()
+            && value.shared().is_some()
+            && let Some((format, word)) = value.written_machine()
+            && format.program_type() == parameter.program_type()
+            && format.format().bits() <= 64
+        {
+            // The identity conversion can retag a literal supplied in a
+            // different written format. Let that literal use the converter.
+            if !matches!(word.written_input_view().written_leaf(),
+                Some(WrittenMachineLeaf::Literal(written, _)) if written != format)
+            {
+                return Some(value.clone());
+            }
+        }
+        let converted = coerce_contract_argument_without_obligations(self.written(), parameter)?
+            .with_pointer_declared_object_class(parameter.pointee_class());
+        Some(match self.retained() {
+            Some(source) => source.retain_coerced_argument(converted),
+            None => converted.into(),
+        })
+    }
+}
+
+impl ContractArgumentValue for ProgramValue {
+    fn written(&self) -> &ProgramValue {
+        self
+    }
+}
+
+impl ContractArgumentValue for StoredProgramValue {
+    fn written(&self) -> &ProgramValue {
+        self.old_form()
+    }
+    fn retained(&self) -> Option<&ExecutionValue> {
+        Some(self.value())
+    }
+}
+
 pub(super) fn with_contract_argument_views(
     state: &ExecutionState,
     function: &ProgramFunction,
-    values: &[ProgramValue],
+    values: &[impl ContractArgumentValue],
 ) -> ExecutionState {
     with_contract_interface_argument_views(state, function.contract_interface(), values)
 }
@@ -13,7 +82,7 @@ pub(super) fn with_contract_argument_views(
 pub(super) fn with_contract_interface_argument_views(
     state: &ExecutionState,
     interface: &FunctionContractInterface,
-    values: &[ProgramValue],
+    values: &[impl ContractArgumentValue],
 ) -> ExecutionState {
     contract_interface_argument_views(state, interface, values, false)
 }
@@ -56,7 +125,7 @@ pub(super) fn with_bound_contract_interface_argument_views(
 fn contract_interface_argument_views(
     state: &ExecutionState,
     interface: &FunctionContractInterface,
-    values: &[ProgramValue],
+    values: &[impl ContractArgumentValue],
     arguments_already_bound: bool,
 ) -> ExecutionState {
     let mut state = state.clone();
@@ -78,10 +147,10 @@ fn contract_interface_argument_views(
         // caller's int32 `0`, but the callee parameter is a pointer.  Using
         // the raw caller value would overwrite the correctly coerced binding
         // and make pointer preconditions impossible to lower.
-        let value = coerce_contract_argument_without_obligations(value, parameter)
+        let value = value
+            .coerced(parameter)
             .expect("function arguments were type-checked before building contract views");
-        let value = value.with_pointer_declared_object_class(parameter.pointee_class());
-        state.locals.set_typed_with_all_qualifiers(
+        state.locals.set_retained_typed_with_all_qualifiers(
             parameter.binding_name().clone(),
             value.clone(),
             parameter.program_type(),
@@ -90,7 +159,7 @@ fn contract_interface_argument_views(
             parameter.is_constant(),
             parameter.pointee_is_constant(),
         );
-        if let ProgramValue::Pointer(pointer) = &value {
+        if let Some(pointer) = value.pointer() {
             let Some(element_width) = parameter
                 .program_type()
                 .pointee_type()
@@ -942,7 +1011,9 @@ pub(in crate::kernel) fn prepare_external_aggregate_arguments(
         let Some(layout) = parameter.aggregate_layout() else {
             continue;
         };
-        let Some(ProgramExpression::Value(ProgramValue::Pointer(pointer))) = arguments.get(index)
+        let Some(pointer) = arguments
+            .get(index)
+            .and_then(ProgramExpression::pointer_literal)
         else {
             continue;
         };
@@ -974,7 +1045,7 @@ pub(in crate::kernel) fn prepare_external_aggregate_arguments(
             .locals
             .set_aggregate_object_at(name, layout.clone(), slot.clone());
         arguments[index] =
-            ProgramExpression::Value(ProgramValue::typed_pointer(slot, ProgramType::UInt8Pointer));
+            ProgramExpression::value(ProgramValue::typed_pointer(slot, ProgramType::UInt8Pointer));
     }
     (state, arguments)
 }
@@ -982,7 +1053,7 @@ pub(in crate::kernel) fn prepare_external_aggregate_arguments(
 pub(in crate::kernel) fn bind_program_function_arguments(
     caller_state: &ExecutionState,
     function: &ProgramFunction,
-    values: &[ProgramValue],
+    values: &[impl ContractArgumentValue],
 ) -> Option<ExecutionState> {
     bind_program_function_arguments_with(caller_state, function, values, false)
 }
@@ -1011,7 +1082,7 @@ pub(super) fn bind_program_function_arguments_retained(
 pub(in crate::kernel) fn bind_program_function_arguments_with(
     caller_state: &ExecutionState,
     function: &ProgramFunction,
-    values: &[ProgramValue],
+    values: &[impl ContractArgumentValue],
     input_aggregates: bool,
 ) -> Option<ExecutionState> {
     let binding = if input_aggregates {
@@ -1025,7 +1096,7 @@ pub(in crate::kernel) fn bind_program_function_arguments_with(
 fn bind_program_function_arguments_impl(
     caller_state: &ExecutionState,
     function: &ProgramFunction,
-    values: &[ProgramValue],
+    values: &[impl ContractArgumentValue],
     aggregate_binding: AggregateArgumentBinding,
     roots: Option<&[ExecutionValue]>,
     obligations: Option<&mut Vec<ProofObligation>>,
@@ -1115,9 +1186,7 @@ fn bind_program_function_arguments_impl(
     callee_state = initialize_program_function_globals(&callee_state, function);
     for (index, (parameter, value)) in function.parameters().iter().zip(values).enumerate() {
         if let Some(layout) = parameter.aggregate_layout() {
-            let ProgramValue::Pointer(pointer) = value else {
-                return None;
-            };
+            let pointer = value.pointer()?;
             if pointer.is_null() {
                 return None;
             }
@@ -1205,8 +1274,17 @@ fn bind_program_function_arguments_impl(
                 .unchecked_with_fact(private_aggregate_storage_owner(slot, layout));
             continue;
         }
-        let value = coerce_program_function_argument_without_obligations(value, parameter)?
-            .with_pointer_declared_object_class(parameter.pointee_class());
+        let value = match roots.and_then(|roots| roots.get(index)) {
+            Some(source) => {
+                let converted = coerce_program_function_argument_without_obligations(
+                    value.written(),
+                    parameter,
+                )?
+                .with_pointer_declared_object_class(parameter.pointee_class());
+                source.retain_coerced_argument(converted)
+            }
+            None => value.coerced(parameter)?,
+        };
         if address_taken_parameters.contains(parameter.binding_name()) {
             let slot = SymbolicMemory::frame_local_pointer(frame, parameter.binding_name());
             register_block_alignment(&slot.base, parameter.program_type().abi_alignment());
@@ -1215,16 +1293,13 @@ fn bind_program_function_arguments_impl(
                     .memory()
                     .clone()
                     .with_block(slot.base.clone(), value.byte_width())
-                    .store(slot.clone(), value.clone()),
+                    .store_retained(slot.clone(), value.clone()),
             );
             callee_state
                 .locals
                 .set_retained_typed_qualified_with_all_qualifiers(
                     parameter.binding_name().clone(),
-                    roots.and_then(|roots| roots.get(index)).map_or_else(
-                        || ExecutionValue::from(value.clone()),
-                        |source| source.retain_coerced_argument(value.clone()),
-                    ),
+                    value,
                     parameter.program_type(),
                     slot,
                     parameter.is_volatile(),
@@ -1237,10 +1312,7 @@ fn bind_program_function_arguments_impl(
                 .locals
                 .set_retained_typed_qualified_with_all_qualifiers(
                     parameter.binding_name().clone(),
-                    roots.and_then(|roots| roots.get(index)).map_or_else(
-                        || ExecutionValue::from(value.clone()),
-                        |source| source.retain_coerced_argument(value.clone()),
-                    ),
+                    value,
                     parameter.program_type(),
                     SymbolicMemory::value_parameter_pointer(parameter.binding_name()),
                     parameter.is_volatile(),

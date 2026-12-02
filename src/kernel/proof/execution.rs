@@ -1160,9 +1160,15 @@ fn memory_only_adds_named_cells(
                 pointer,
                 value.program_type(),
             );
+            // A read named at the point after which its bytes are unchanged
+            // is the cell's own read as every read is now named.
             if expected
                 .as_ref()
                 .is_none_or(|load| !cell_value_is_exactly_load(&value, load))
+                && !cell_value_is_exactly_load(
+                    &value,
+                    &crate::kernel::canonical_form_of_load_at(&source, pointer.clone(), kind),
+                )
             {
                 return Err(format!(
                     "added a cell at {pointer:?} without its indexed source read"
@@ -5565,21 +5571,17 @@ pub(super) struct CheckedInterfaceLoadDefinition {
 
 impl CheckedInterfaceLoadDefinition {
     fn check(proposition: &Proposition) -> Option<Self> {
-        let Some((
-            crate::kernel::OldConditionTerm::Compare {
-                format:
-                    crate::kernel::MachineIntegerType::Int32 | crate::kernel::MachineIntegerType::UInt32,
-                relation: crate::kernel::CompareRelation::Equal,
-                left,
-                right,
-            },
-            true,
-        )) = proposition.old_condition()
-        else {
+        let Proposition::ConditionIs(condition, true) = proposition else {
             return None;
         };
-        let (OldMachineTerm::Variable(variable), load @ OldMachineTerm::MemoryLoad(_, _, _)) =
-            (left.as_ref(), right.as_ref())
+        let (
+            crate::kernel::MachineIntegerType::Int32 | crate::kernel::MachineIntegerType::UInt32,
+            crate::kernel::CompareRelation::Equal,
+            [
+                OldMachineTerm::Variable(variable),
+                load @ OldMachineTerm::MemoryLoad(..),
+            ],
+        ) = condition.written_comparison_operands()?
         else {
             return None;
         };
@@ -6486,18 +6488,27 @@ fn collect_retained_call_events<'e>(
 /// integer reflexivity are context-free rules, not premise search.
 pub(crate) fn checked_branch_fact_is_available(facts: &PureFactStore, fact: &Proposition) -> bool {
     crate::instrumentation::record_deterministic_work(1);
-    facts.contains(fact)
-        || facts.assumptions().proves_exact(fact)
-        // Interface facts are explicitly selected claims. Their native and
-        // shared comparison spellings use the same retained source; this
-        // does not derive a weaker bound or search for a missing premise.
-        || matches!(fact, Proposition::ConditionIs(condition, truth)
-            if facts.assumptions().selected_comparison_source(condition.producer_view(), *truth).is_some())
-        || matches!(&fact, condition_source_0 @ Proposition::ConditionIs(_, _) if matches!(condition_source_0.old_condition(), Some((crate::kernel::OldConditionTerm::Compare { .. }, _)) if crate::kernel::proposition_holds_without_facts(fact)))
-        || matches!(fact, Proposition::And(left, right)
-            if checked_branch_fact_is_available(facts, left)
-                && checked_branch_fact_is_available(facts, right))
-        || matches!(&fact, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((crate::kernel::OldConditionTerm::Compare { format: crate::kernel::MachineIntegerType::Int32 | crate::kernel::MachineIntegerType::UInt32, relation: crate::kernel::CompareRelation::Equal, left, right }, _)) if (left == right)))
+    if facts.contains(fact) || facts.assumptions().proves_exact(fact) {
+        return true;
+    }
+    match fact {
+        Proposition::ConditionIs(condition, truth) => {
+            let view = condition.producer_view();
+            // A selected comparison keeps its admitted premise. Only a machine
+            // comparison can also discharge this prerequisite intrinsically.
+            facts
+                .assumptions()
+                .selected_comparison_source(view, *truth)
+                .is_some()
+                || (view.comparison().is_some()
+                    && crate::kernel::proposition_holds_without_facts(fact))
+        }
+        Proposition::And(left, right) => {
+            checked_branch_fact_is_available(facts, left)
+                && checked_branch_fact_is_available(facts, right)
+        }
+        _ => false,
+    }
 }
 
 /// The pointer congruence fragment may give a field read another spelling
@@ -8274,7 +8285,7 @@ impl ExecutionProofCore {
                 ExceptionalEntry::Unwind(cleanup) => {
                     Arc::new(crate::kernel::program_unwind_continuation(
                         cleanup,
-                        ProgramExpression::Value(value.clone().into_native()),
+                        ProgramExpression::value(value.clone()),
                     ))
                 }
             };
@@ -10221,7 +10232,7 @@ impl ExecutionProofCore {
             )
         })?
         .map_err(|error| format!("release_view could not evaluate its operand: {error}"))?;
-        let view = ResourceFact::view_memory(segment.into_range());
+        let view = ResourceFact::view_memory(segment);
         let after_state = before_state.release_produced_view(&view, assumptions)?;
         let release = CheckedViewRelease {
             before_state,
@@ -10459,7 +10470,7 @@ impl ExecutionProofCore {
         function_arguments: &[ProgramExpression],
         before_facts: &PureFactStore,
         name: &str,
-        arguments: &[crate::kernel::ProgramValue],
+        arguments: &[crate::kernel::StoredProgramValue],
         environment: &crate::kernel::ExecutionEnvironment,
         outcome: Option<(usize, &super::OutcomeProofCore)>,
     ) -> Result<(ExecutionState, PureFactStore, Vec<ProofObligation>), String> {

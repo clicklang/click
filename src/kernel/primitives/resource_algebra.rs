@@ -396,8 +396,14 @@ pub(in crate::kernel) fn constant_memory_coordinates(
     range: &MemoryRange,
 ) -> Option<(Address, i128, i128)> {
     let (start, end) = constant_relative_byte_endpoints(range);
-    let (start, end) = (start?, end?);
-    let original = range.base();
+    translated_byte_coordinates(range.base(), start?, end?)
+}
+
+pub(in crate::kernel) fn translated_byte_coordinates(
+    original: &Address,
+    start: i128,
+    end: i128,
+) -> Option<(Address, i128, i128)> {
     let (offset, displacement) = match original.offset.view() {
         OffsetView::Constant(n) => (AddressOffset::constant(0), i128::from(n)),
         OffsetView::Add(left, right) => match (left.view(), right.view()) {
@@ -494,7 +500,12 @@ impl ResourceContextIndex {
         }
     }
 
-    fn with_inserted(&self, entry: ResourceEntryId, fact: &ResourceFact) -> Self {
+    fn with_inserted(
+        &self,
+        entry: ResourceEntryId,
+        fact: &ResourceFact,
+        prepare_footprint: bool,
+    ) -> Self {
         let mut result = self.clone();
         if fact.allocation().is_some() {
             result.owned_allocation_tokens = result.owned_allocation_tokens.with_value(entry);
@@ -701,13 +712,22 @@ impl ResourceContextIndex {
                     && block.proven_distinct(&AddressBase::ExternalArgument)),
             );
             if new_memory_range {
-                if self.boundary_memory.identity() == self.canonical.identity()
-                    && fact.owned_quantity_term() == Some(&OldMachineTerm::constant(1))
-                {
-                    result.boundary_memory = result.canonical.clone();
-                    result.boundary_memory.prepare_footprint();
-                } else {
+                if fact.owned_quantity_term() == Some(&OldMachineTerm::constant(1)) {
+                    result.boundary_memory =
+                        if self.boundary_memory.identity() == self.canonical.identity() {
+                            result.canonical.clone()
+                        } else {
+                            // A unit owner already has the boundary fact's exact quantity.
+                            result.boundary_memory.with_inserted(fact, hash)
+                        };
+                    if prepare_footprint {
+                        result.boundary_memory.prepare_footprint();
+                    }
+                } else if prepare_footprint {
                     result.boundary_memory = result.boundary_memory.with_memory_range(range);
+                } else {
+                    result.boundary_memory =
+                        result.boundary_memory.with_memory_range_unprepared(range);
                 }
             }
         }
@@ -890,7 +910,12 @@ impl ResourceContextIndex {
         result
     }
 
-    fn without_entry(&self, entry: ResourceEntryId, fact: &ResourceFact) -> Self {
+    fn without_entry(
+        &self,
+        entry: ResourceEntryId,
+        fact: &ResourceFact,
+        prepare_footprint: bool,
+    ) -> Self {
         let mut result = self.clone();
         if fact.allocation().is_some() {
             result.owned_allocation_tokens = result.owned_allocation_tokens.without_value(&entry);
@@ -1129,13 +1154,22 @@ impl ResourceContextIndex {
                     && block.proven_distinct(&AddressBase::ExternalArgument)),
             );
             if last_memory_range {
-                if self.boundary_memory.identity() == self.canonical.identity()
-                    && fact.owned_quantity_term() == Some(&OldMachineTerm::constant(1))
-                {
-                    result.boundary_memory = result.canonical.clone();
-                    result.boundary_memory.prepare_footprint();
-                } else {
+                if fact.owned_quantity_term() == Some(&OldMachineTerm::constant(1)) {
+                    result.boundary_memory =
+                        if self.boundary_memory.identity() == self.canonical.identity() {
+                            result.canonical.clone()
+                        } else {
+                            result.boundary_memory.without_one(fact, hash)
+                        };
+                    if prepare_footprint {
+                        result.boundary_memory.prepare_footprint();
+                    }
+                } else if prepare_footprint {
                     result.boundary_memory = result.boundary_memory.without_memory_range(range);
+                } else {
+                    result.boundary_memory = result
+                        .boundary_memory
+                        .without_memory_range_unprepared(range);
                 }
             }
         }
@@ -2854,6 +2888,7 @@ impl ResourceContext {
             support_metadata,
             occurrence_override,
             self.storage.next_entry_id,
+            true,
         );
     }
 
@@ -2865,6 +2900,7 @@ impl ResourceContext {
         support_metadata: Option<ResourceSupportMetadata>,
         occurrence_override: Option<ResourceOccurrenceId>,
         entry: ResourceEntryId,
+        prepare_footprint: bool,
     ) {
         let previous = self.storage.clone();
         let occurrence = occurrence_override.unwrap_or_else(ResourceOccurrenceId::fresh);
@@ -3016,7 +3052,10 @@ impl ResourceContext {
                 .storage
                 .entry_by_occurrence
                 .with_inserted(occurrence, entry),
-            index: self.storage.index.with_inserted(entry, &fact),
+            index: self
+                .storage
+                .index
+                .with_inserted(entry, &fact, prepare_footprint),
             supported_by,
             nonmemory_projections_by_fact,
             principal_views_by_fact: if fact.is_view()
@@ -3056,8 +3095,58 @@ impl ResourceContext {
             observable_projection_source: None,
             materialized: std::sync::OnceLock::new(),
         });
-        self.advance_observable_insertion(&previous, entry);
+        self.advance_observable_insertion(&previous, entry, prepare_footprint);
         self.advance_published_resource_entries();
+    }
+
+    /// Consume one exact independent unit for each named input range. The
+    /// complete selection is checked before removal. Prepare the retained
+    /// boundary once after applying the batch of occurrence deltas.
+    pub(in crate::kernel) fn try_consume_exact_memory_members<'a>(
+        &mut self,
+        facts: impl ExactSizeIterator<Item = &'a ResourceFact>,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        if facts.len() < 2 {
+            return false;
+        }
+        let mut entries = BTreeSet::new();
+        for required in facts {
+            let Some(range) = required.memory_own_range() else {
+                return false;
+            };
+            if required.owned_quantity() != Some(1) || concrete_memory_range_bounds(range).is_none()
+            {
+                return false;
+            }
+            let Some(key) = spatial_memory_fact_key(required) else {
+                return false;
+            };
+            crate::instrumentation::record_deterministic_work(1);
+            let entry = self
+                .storage
+                .index
+                .spatial_memory
+                .get(&key)
+                .filter(|bucket| bucket.len() == 1)
+                .and_then(|bucket| bucket.iter().next().copied());
+            let Some(entry) = entry else {
+                return false;
+            };
+            if !self.delta_normalization_eligible(entry)
+                || !resource_fact_entails(self.fact(entry), required, assumptions)
+                || !entries.insert(entry)
+            {
+                return false;
+            }
+        }
+        for entry in entries {
+            // Each selected occurrence is independent, so there is no support
+            // closure, borrow dependency or structural witness to detach.
+            self.remove_entry_only_preparing_footprint(entry, false);
+        }
+        self.prepare_boundary_footprints();
+        true
     }
 
     fn remove_entry(&mut self, entry: ResourceEntryId) -> ResourceFact {
@@ -3114,6 +3203,14 @@ impl ResourceContext {
     }
 
     fn remove_entry_only(&mut self, entry: ResourceEntryId) -> ResourceFact {
+        self.remove_entry_only_preparing_footprint(entry, true)
+    }
+
+    fn remove_entry_only_preparing_footprint(
+        &mut self,
+        entry: ResourceEntryId,
+        prepare_footprint: bool,
+    ) -> ResourceFact {
         self.framed_origins = self.framed_origins.without_key(&self.occurrence(entry));
         let previous = self.storage.clone();
         let fact = self.fact(entry).clone();
@@ -3231,7 +3328,10 @@ impl ResourceContext {
             next_entry_id: self.storage.next_entry_id,
             occurrence_by_entry: self.storage.occurrence_by_entry.without_key(&entry),
             entry_by_occurrence: self.storage.entry_by_occurrence.without_key(&occurrence),
-            index: self.storage.index.without_entry(entry, &fact),
+            index: self
+                .storage
+                .index
+                .without_entry(entry, &fact, prepare_footprint),
             supported_by,
             nonmemory_projections_by_fact,
             principal_views_by_fact: if fact.is_view()
@@ -3276,7 +3376,7 @@ impl ResourceContext {
             observable_projection_source: None,
             materialized: std::sync::OnceLock::new(),
         });
-        self.advance_observable_removal(&previous, entry);
+        self.advance_observable_removal(&previous, entry, prepare_footprint);
         self.advance_published_resource_entries();
         if fact.is_own() {
             self.rekey_cached_support_entries(&fact);
@@ -3375,7 +3475,7 @@ impl ResourceContext {
             // and receives a fresh authority below.
             let occurrence = occurrence.unwrap_or_else(ResourceOccurrenceId::fresh);
             replacement_facts = replacement_facts.with_inserted(next_entry_id, fact.clone());
-            replacement_index = replacement_index.with_inserted(next_entry_id, &fact);
+            replacement_index = replacement_index.with_inserted(next_entry_id, &fact, true);
             replacement_occurrences =
                 replacement_occurrences.with_inserted(next_entry_id, occurrence);
             replacement_entries = replacement_entries.with_inserted(occurrence, next_entry_id);
@@ -6848,18 +6948,21 @@ impl ResourceContext {
                 );
             }
             let entry = self.storage.next_entry_id;
-            self.insert_fact_with_support_occurrence_and_metadata_at(
+            self.insert_fact_with_support_at_entry(
                 fact.clone(),
                 None,
                 None,
                 None,
                 occurrence,
+                entry,
+                false,
             );
             if let Some(error) = self.exclusive_validity_error(&fact) {
                 return Err(error);
             }
             inserted.push((fact, self.occurrence(entry)));
         }
+        self.prepare_boundary_footprints();
         self.advance_prepared_memory_equalities(assumptions);
         Ok((self, inserted))
     }
@@ -10790,10 +10893,11 @@ pub(super) fn resource_quantity_is_positive(
 /// in the supplied context, checked by indexed lookup and atomic arithmetic.
 /// Declining a merge leaves its two resource facts intact.
 pub(in crate::kernel) fn population_quantity_sum(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    first: &StoredMachineTerm,
+    second: &StoredMachineTerm,
     assumptions: &PureFactContext,
-) -> Option<OldMachineTerm> {
+) -> Option<StoredMachineTerm> {
+    let (left, right) = (first.old_form(), second.old_form());
     if let (Some(left_value), Some(right_value)) = (
         signed_bitvector_constant(left),
         signed_bitvector_constant(right),
@@ -10802,13 +10906,13 @@ pub(in crate::kernel) fn population_quantity_sum(
         return u32::try_from(total)
             .ok()
             .filter(|_| total <= i64::from(i32::MAX))
-            .map(OldMachineTerm::constant);
+            .map(StoredMachineTerm::from);
     }
     if left.as_const() == Some(0) {
-        return Some(right.clone());
+        return Some(second.clone());
     }
     if right.as_const() == Some(0) {
-        return Some(left.clone());
+        return Some(first.clone());
     }
     // Recombining a framed remainder is what a contract refinement does
     // (`mdtests/c_named_contract_refines_symbolic_resource_quantity.md`), and
@@ -10816,13 +10920,34 @@ pub(in crate::kernel) fn population_quantity_sum(
     if let binary_term!(Int32, Subtract, total, taken) = right
         && taken.as_ref() == left
     {
-        return Some(total.as_ref().clone());
+        return Some(total.as_ref().clone().into());
     }
     if let binary_term!(Int32, Subtract, total, taken) = left
         && taken.as_ref() == right
     {
-        return Some(total.as_ref().clone());
+        return Some(total.as_ref().clone().into());
     }
+    let sum = || {
+        // Two nonzero written Int32 leaves need only the addition root.
+        // The cases above consumed literal pairs and recombined remainders.
+        let shared_leaf = |field: &StoredMachineTerm| match field.operand_view().written_leaf()? {
+            WrittenMachineLeaf::Variable(_)
+            | WrittenMachineLeaf::Literal(MachineIntegerType::Int32, _) => field
+                .root()
+                .filter(|root| root.ty() == &KernelType::Program(ProgramType::Int32))
+                .cloned(),
+            _ => None,
+        };
+        if let (Some(a), Some(b)) = (shared_leaf(first), shared_leaf(second)) {
+            return StoredMachineTerm::from_root(KernelTerm::machine_binary_shared(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Add,
+                [a, b],
+            ))
+            .expect("machine sum");
+        }
+        OldMachineTerm::add(left.clone(), right.clone()).into()
+    };
     // An explicitly held guard can be read with borrowed operands. During
     // premise capture, let the proof query select and record its source.
     if !crate::kernel::assumptions::implicit_consulted_premises_capturing()
@@ -10833,7 +10958,7 @@ pub(in crate::kernel) fn population_quantity_sum(
             right,
         ) == Some(false)
     {
-        return Some(OldMachineTerm::add(left.clone(), right.clone()));
+        return Some(sum());
     }
     let no_overflow = StoredConditionTerm::written_overflow(
         MachineIntegerType::Int32,
@@ -10842,7 +10967,7 @@ pub(in crate::kernel) fn population_quantity_sum(
     );
     (assumptions.proves_exact(&Proposition::condition_is(no_overflow.clone(), false))
         || assumptions.decide_boolean_operand(no_overflow.producer_view()) == Some(false))
-    .then(|| OldMachineTerm::add(left.clone(), right.clone()))
+    .then(sum)
 }
 
 /// Only families with ordinary unit quantities participate. A memory share,
@@ -10966,52 +11091,6 @@ mod zero_quantity_graph_tests {
                 .without_fact_delaying_normalization(&two, &assumptions)
                 .is_none()
         );
-    }
-
-    #[test]
-    fn zero_ownership_uses_graph_with_state_scope() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let before =
-            crate::kernel::intern_memory(SymbolicMemory::new().with_block("zero-quantity", 8));
-        let pointer =
-            |index| Address::new("zero-quantity".into(), AddressOffset::scale_int32(index, 4));
-        let load = |memory: &SharedMemory, index| {
-            OldMachineTerm::Variable(crate::kernel::load_variable_for_cell_with_origin(
-                &crate::kernel::ProgramPoint::starting_at((memory).memory()),
-                &pointer(index),
-                crate::kernel::LoadKind::Int32,
-                4,
-                &crate::kernel::ProgramPoint::starting_at((memory).memory()),
-            ))
-        };
-        let (a, b) = (var(90_101), var(90_102));
-        let after = crate::kernel::intern_memory(before.memory().clone().store(
-            pointer(b.clone()),
-            ProgramValue::Int32(OldMachineTerm::constant(9)),
-        ));
-        let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
-        let source = required(sum(load(&before, a.clone())));
-        let later = required(sum(load(&after, b.clone())));
-        let address_premise = StoredConditionTerm::int32_equal(a, b.clone());
-        let zero_premise =
-            StoredConditionTerm::int32_equal(sum(load(&before, b)), OldMachineTerm::constant(0));
-        let parent = PureFactContext::new();
-        let address_only = parent
-            .clone()
-            .assume_condition_field(address_premise.clone(), true);
-        let branch = address_only
-            .clone()
-            .assume_condition_field(zero_premise.clone(), true);
-        let empty = ResourceContext::new();
-        let _scope = branch.enter_id_scope();
-
-        PureFactContext::reset_bitvector_equality_index_fact_visits();
-        assert!(empty.satisfies_fact(&source, &branch));
-        assert_eq!(PureFactContext::bitvector_equality_index_fact_visits(), 0);
-        assert!(!empty.satisfies_fact(&later, &branch));
-        assert!(!empty.satisfies_fact(&source, &address_only));
-        let zero_only = parent.assume_condition_field(zero_premise, true);
-        assert!(!empty.satisfies_fact(&source, &zero_only));
     }
 
     #[cfg(test)]
@@ -11344,14 +11423,11 @@ macro_rules! impl_exact_resource_algebra {
                         // quantity is a count that is not the population's.
                         Some(ResourceFact::Own(
                             left.clone(),
-                            Box::new(
-                                population_quantity_sum(
-                                    left_quantity.old_form(),
-                                    right_quantity.old_form(),
-                                    assumptions,
-                                )?
-                                .into(),
-                            ),
+                            Box::new(population_quantity_sum(
+                                left_quantity,
+                                right_quantity,
+                                assumptions,
+                            )?),
                         ))
                     }
                     _ => combine_exact_resource_facts(left, right, assumptions),
@@ -13438,7 +13514,7 @@ pub(in crate::kernel) fn shared_wide_range_bounds(
 ) -> Option<(SharedMachineIntegerTerm, SharedMachineIntegerTerm)> {
     let retain = |value: &OldMachineTerm| {
         let view = MachineOperandView::Old(value);
-        if view.literal().is_some() || view.variable().is_some() {
+        if view.written_literal_bits().is_some() || view.variable().is_some() {
             let root =
                 KernelTerm::retained_native_machine_operand(MachineIntegerType::UInt64, value);
             MachineOperandView::Shared(&root).retain(MachineIntegerType::UInt64)

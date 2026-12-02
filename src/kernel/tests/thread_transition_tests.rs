@@ -12,6 +12,106 @@ fn pointer(index: usize) -> Address {
     )
 }
 
+#[test]
+fn mapped_create_status_retains_its_root_and_selects_only_its_own_branch() {
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelType, StoredMachineTerm};
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let variable = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(890_741));
+    let success = parent(1);
+    let failure = parent(0);
+    let pending = PendingThreadCreate::new(
+        StoredMachineTerm::from_root(variable.clone()).unwrap(),
+        Address::null(),
+        ThreadHandle(890_742).machine_root(),
+        &success,
+        &failure,
+    );
+    let facts = PureFactContext::new();
+    for order in [[0, 1], [1, 0]] {
+        let siblings = order.map(|bits| {
+            let root = KernelTerm::machine_word(format, bits);
+            let exports = KernelTermExport::machine_export_count();
+            let mapped = pending.map_terms(
+                |status: &StoredMachineTerm| {
+                    assert_eq!(status.root(), Some(&variable));
+                    StoredMachineTerm::from_root(root.clone()).unwrap()
+                },
+                Clone::clone,
+                Clone::clone,
+                Clone::clone,
+                Clone::clone,
+            );
+            mapped.map_terms(
+                |status: &StoredMachineTerm| {
+                    assert_eq!(status.root(), Some(&root));
+                    status.clone()
+                },
+                Clone::clone,
+                Clone::clone,
+                Clone::clone,
+                Clone::clone,
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            (bits, mapped)
+        });
+        for (bits, branch) in siblings.into_iter().rev() {
+            let selected = branch.resolve(&failure, &facts).unwrap();
+            let expected = if bits == 0 { &success } else { &failure };
+            assert_eq!(selected.resources(), expected.resources());
+            assert_eq!(selected.memory(), expected.memory());
+            assert!(selected.pending_thread_create.is_none());
+        }
+        assert!(pending.resolve(&failure, &facts).is_none());
+    }
+}
+
+#[test]
+fn state_substitution_keeps_the_pending_create_status_producer() {
+    use crate::kernel::{
+        KernelTerm, KernelTermExport, KernelType, MachineBinaryOp, MachineOperandView,
+        StoredMachineTerm,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let from = Variable(890_746);
+    let variable = |v| KernelTerm::variable(KernelType::Program(ProgramType::Int32), v);
+    let replacement = KernelTerm::machine_binary_shared(
+        format,
+        MachineBinaryOp::Add,
+        [variable(Variable(890_747)), KernelTerm::int32_literal(3)],
+    );
+    let mut state = ExecutionState::new();
+    state.pending_thread_create = Some(PendingThreadCreate::new(
+        StoredMachineTerm::from_root(variable(from)).unwrap(),
+        Address::null(),
+        ThreadHandle(890_748).machine_root(),
+        &parent(1),
+        &parent(0),
+    ));
+    let exports = KernelTermExport::machine_export_count();
+    let Term::ExecutionState(mapped) =
+        crate::kernel::reasoning::substitute_bitvector_variable_in_term(
+            &Term::ExecutionState(Box::new(state)),
+            from,
+            MachineOperandView::Shared(&replacement),
+        )
+    else {
+        panic!("expected an execution state");
+    };
+    mapped.pending_thread_create.unwrap().map_terms(
+        |status: &StoredMachineTerm| {
+            assert_eq!(status.root(), Some(&replacement));
+            status.clone()
+        },
+        Clone::clone,
+        Clone::clone,
+        Clone::clone,
+        Clone::clone,
+    );
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
 fn range(index: usize, start: u32, end: u32) -> MemoryRange {
     MemoryRange::new(pointer(index), start.into(), end.into())
 }
@@ -279,7 +379,7 @@ fn modeled_pthread_join_call_consumes_only_the_named_completion() {
             "status",
             "pthread_join",
             vec![
-                ProgramExpression::Value(
+                ProgramExpression::value(
                     crate::kernel::ExecutionValue::Shared(handle.machine_root()).into_native(),
                 ),
                 crate::kernel::program_expression::pointer_value(Address::null()),
@@ -408,7 +508,7 @@ fn modeled_pthread_create_status_selects_the_checked_c_outcome() {
                 ),
                 crate::kernel::program_expression::uint8_literal(77),
             ),
-            program_return(ProgramExpression::Value(ProgramValue::typed_pointer(
+            program_return(ProgramExpression::value(ProgramValue::typed_pointer(
                 Address::null(),
                 ProgramType::VoidPointer,
             ))),
@@ -487,7 +587,7 @@ fn modeled_pthread_create_status_selects_the_checked_c_outcome() {
             crate::kernel::program_expression::addr_of("thread"),
             crate::kernel::program_expression::pointer_value(Address::null()),
             crate::kernel::program_expression::function_address("byte_worker"),
-            ProgramExpression::Value(ProgramValue::typed_pointer(
+            ProgramExpression::value(ProgramValue::typed_pointer(
                 pointer(0),
                 ProgramType::VoidPointer,
             )),
@@ -511,11 +611,11 @@ fn modeled_pthread_create_status_selects_the_checked_c_outcome() {
     assert!(pending.locals.is_uninitialized_object("thread"));
     let external_store = |index, value, value_type, pointer_type| ProgramStatement::TypedStore {
         access_class: None,
-        pointer: ProgramExpression::Value(ProgramValue::typed_pointer(
+        pointer: ProgramExpression::value(ProgramValue::typed_pointer(
             pointer(index),
             pointer_type,
         )),
-        value: ProgramExpression::Value(value),
+        value: ProgramExpression::value(value),
         value_type,
         volatile: false,
         pointee_constant: false,
@@ -628,7 +728,7 @@ fn modeled_pthread_create_status_selects_the_checked_c_outcome() {
     // its own driver, which evaluated the condition before any gate.
     let memory_branch = program_if(
         crate::kernel::program_expression::not_equal(
-            crate::kernel::program_expression::load(ProgramExpression::Value(
+            crate::kernel::program_expression::load(ProgramExpression::value(
                 ProgramValue::pointer(pointer(1)),
             )),
             crate::kernel::program_expression::int32_literal(0),

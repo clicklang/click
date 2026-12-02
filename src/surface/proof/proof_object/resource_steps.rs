@@ -571,7 +571,7 @@ impl<'a> Proof<'a> {
                 name,
                 arguments,
                 schema.clone(),
-                proposed.into(),
+                crate::kernel::ResourceFieldValues::from_stored(proposed),
                 crate::surface::lowering::lower_resource_reference_arguments(resource, before)?,
             )
             .ok_or_else(|| self.step_error("invalid fold fields"))?;
@@ -1336,7 +1336,7 @@ impl<'a> Proof<'a> {
                 crate::kernel::ResourceFieldValue::Program(value) => {
                     locals.set_values(locals.values.with_inserted(
                         name.clone(),
-                        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value.clone())),
+                        SyntaxTerm::ProgramExpression(ProgramExpression::value(value.clone())),
                     ));
                 }
                 // Declaration expansion admits only C-typed field binders.
@@ -2708,12 +2708,12 @@ impl<'a> Proof<'a> {
         let mut execution = self.observation_execution();
         let at_frontier = matches!(self.focused_obligation(), Some(Obligation::Frontier(_)));
         let mut resource = self.substitute_fixed_state_locals_in_resource_arguments(resource)?;
-        if let Some(result) = view.fixed_state.native_result() {
+        if let Some(result) = view.fixed_state.result {
             resource = crate::surface::verification::substitute_resource_clause_for_summary(
                 &resource,
                 &BTreeMap::from([(
                     "result".to_string(),
-                    SyntaxTerm::ProgramExpression(ProgramExpression::Value((*result).clone())),
+                    SyntaxTerm::ProgramExpression(ProgramExpression::value(result.to_stored())),
                 )]),
             )
             .map_err(|message| self.step_error(message))?;
@@ -2830,12 +2830,12 @@ impl<'a> Proof<'a> {
         Ok(transition)
     }
 
-    fn bind_unfold_witness_outputs<'w>(
+    fn bind_unfold_witness_outputs<'w, V: Clone + Into<crate::kernel::StoredProgramValue> + 'w>(
         &self,
         locals: &mut ProofLocals,
         state: &ExecutionState,
         names: &[(String, String)],
-        witnesses: impl IntoIterator<Item = (&'w str, &'w ProgramValue)>,
+        witnesses: impl IntoIterator<Item = (&'w str, &'w V)>,
     ) -> Result<(), ClickError> {
         let witnesses = witnesses.into_iter().collect::<BTreeMap<_, _>>();
         let ProofContext::Execution(context) = self.context.as_ref() else {
@@ -2872,7 +2872,7 @@ impl<'a> Proof<'a> {
             }
             locals.set_values(locals.values.with_inserted(
                 name.clone(),
-                SyntaxTerm::ProgramExpression(ProgramExpression::Value(value.clone())),
+                SyntaxTerm::ProgramExpression(ProgramExpression::value(value.clone())),
             ));
         }
         Ok(())
@@ -3004,7 +3004,7 @@ impl<'a> Proof<'a> {
         if let ResourceClause::Declared { arguments, .. } = &mut resolved {
             for (argument, value) in arguments.iter_mut().zip(values) {
                 if let (SyntaxTerm::Old(_), AlgebraicValue::Program(value)) = (&*argument, value) {
-                    *argument = SyntaxTerm::ProgramExpression(ProgramExpression::Value(value));
+                    *argument = SyntaxTerm::ProgramExpression(ProgramExpression::value(value));
                 }
             }
         }
@@ -3210,8 +3210,8 @@ impl<'a> Proof<'a> {
             resource,
             &BTreeMap::from([(
                 "result".to_string(),
-                SyntaxTerm::ProgramExpression(ProgramExpression::Value(
-                    goal.data.core.result.clone().into_native(),
+                SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                    goal.data.core.result.clone(),
                 )),
             )]),
         )

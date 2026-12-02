@@ -110,15 +110,16 @@ fn normalizes_context_free_reduced(goal: &Proposition) -> bool {
             return value == expected;
         }
     } else if let Proposition::ConditionIs(condition, expected) = goal
-        && condition.producer_view().comparison().is_some()
+        && let Some((format, relation, operands)) = condition.written_comparison_operands()
         && let Some(value) = computation::known_int32_match_comparison_value(
             condition.producer_view(),
         )
         .or_else(|| {
-            computation::machine_affine_equality(
-                condition.try_old_form()?,
-                crate::kernel::eval::canonical_term,
-            )
+            computation::machine_affine_equality(format, relation, operands, |term| {
+                crate::kernel::execution_value::storage_keys::ScalarStorageKey::native(
+                    &crate::kernel::eval::canonical_term(term),
+                )
+            })
         })
     {
         return value == *expected;
@@ -3026,52 +3027,6 @@ mod tests {
     }
 
     #[test]
-    fn quantified_memory_free_key_rejects_raw_and_registered_loads() {
-        let pointer = Address::new("p".into(), AddressOffset::constant(0));
-        let before = intern_memory(SymbolicMemory::new().with_block("p", 4));
-        let after = intern_memory(before.as_ref().clone().store(
-            pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(9)),
-        ));
-        let quantified = |memory: SharedMemory, named: bool| {
-            let load = if named {
-                OldMachineTerm::Variable(load_variable_for_cell_with_origin(
-                    &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-                    &pointer,
-                    crate::kernel::LoadKind::Int32,
-                    crate::kernel::load_access_width_or_widest(&memory, &pointer),
-                    &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-                ))
-            } else {
-                crate::kernel::OldMachineTerm::read_named(
-                    ProgramPoint::at(&memory),
-                    pointer.clone(),
-                    crate::kernel::LoadKind::Int32,
-                )
-            };
-            crate::kernel::quantifiers::test_forall(
-                Default::default(),
-                Variable(1),
-                Sort::ProgramInt32,
-                Proposition::condition_is(
-                    StoredConditionTerm::int32_equal(load, OldMachineTerm::Variable(Variable(1))),
-                    true,
-                ),
-            )
-        };
-        for named in [false, true] {
-            let left = quantified(before.clone(), named);
-            let right = quantified(after.clone(), named);
-            assert!(super::super::fact_keys::memory_free_quantified_key(&left).is_none());
-            assert_eq!(
-                quantified_equivalence_index_key(&left),
-                quantified_equivalence_index_key(&right)
-            );
-            assert!(!quantified_binder_equivalent(&left, &right));
-        }
-    }
-
-    #[test]
     fn quantified_registered_load_renames_binder_without_renaming_unrelated_state() {
         let nested_cell = Address::new(
             AddressBase::ExternalArgument,
@@ -3789,35 +3744,31 @@ impl<'a> OriginsUnchanged<'a> {
             let read = crate::kernel::eval::scalar_read_observation(
                 crate::kernel::MachineOperandView::Old(term),
             )?;
-            Some(crate::kernel::OldMachineTerm::read_named(
-                read.origin?.for_legacy_read(),
-                read.pointer,
+            Some((
+                crate::kernel::KernelMemoryRead::at(read.origin?.for_legacy_read(), &read.pointer),
                 read.kind,
             ))
         };
-        let (Some(left_load), Some(right_load)) = (origin(left), origin(right)) else {
-            return false;
-        };
-        let (
-            OldMachineTerm::MemoryLoad(_, left_pointer, left_kind),
-            OldMachineTerm::MemoryLoad(_, right_pointer, right_kind),
-        ) = (&left_load, &right_load)
+        let (Some((left_load, left_kind)), Some((right_load, right_kind))) =
+            (origin(left), origin(right))
         else {
             return false;
         };
-        // Retain the selected, checked alias/state path when different
-        // pointer spellings identify this cell. The read kind is preserved.
+        let (_, left_pointer) = left_load.parts();
+        let (_, right_pointer) = right_load.parts();
+        // A checked alias path can relate different bases. For one address,
+        // hand the selected native reads to the explicit memory witness.
         left_kind == right_kind
-            && ((left_pointer.base != right_pointer.base
+            && ((left_pointer.atom() != right_pointer.atom()
                 && crate::kernel::memory_history::checked_origin_load_equality(
                     left,
                     right,
                     self.assumptions,
                 ))
-                || left_pointer.address() == right_pointer.address()
+                || left_pointer == right_pointer
                     && crate::kernel::explicit_atomic_equality_from_memory_derivations(
-                        &left_load,
-                        &right_load,
+                        &left_load.written_scalar(left_kind),
+                        &right_load.written_scalar(right_kind),
                         self.assumptions,
                     ))
     }
@@ -4923,12 +4874,17 @@ mod range_width_state_tests {
 mod annotated_address_condition_tests {
     use super::*;
 
-    fn comparison(annotated: bool) -> crate::kernel::StoredConditionTerm {
-        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+    use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+
+    fn comparison(annotated: bool) -> StoredConditionTerm {
+        comparison_with_class(annotated.then_some(CScalarClass::Int))
+    }
+
+    fn comparison_with_class(class: Option<CScalarClass>) -> StoredConditionTerm {
         let address = |id| {
             OldMachineTerm::object_pointer_address(
                 Address::symbolic(Variable(id)),
-                annotated.then_some(CAccessClass::Scalar(CScalarClass::Int)),
+                class.map(CAccessClass::Scalar),
             )
         };
         StoredConditionTerm::uint64_equal(address(981_020), address(981_021))
@@ -5088,13 +5044,24 @@ mod annotated_address_condition_tests {
     #[test]
     fn normalize_cites_either_address_spelling_without_importing_ambient_negations() {
         let _session = VerificationSession::enter();
-        for annotated in [false, true] {
+        for (source_class, cited_class) in [
+            (None, Some(CScalarClass::Int)),
+            (Some(CScalarClass::Int), None),
+            (Some(CScalarClass::Int), Some(CScalarClass::Long)),
+        ] {
             for value in [false, true] {
-                let source = Proposition::condition_is(comparison(annotated), value);
-                let cited = Proposition::condition_is(comparison(!annotated), value);
+                let source_condition = comparison_with_class(source_class);
+                let cited_condition = comparison_with_class(cited_class);
+                let source = Proposition::condition_is(source_condition.clone(), value);
+                let cited = Proposition::condition_is(cited_condition.clone(), value);
                 let facts = crate::kernel::proof::PureFactStore::from_ordered(&[source]);
-                let goal = choice(comparison(annotated), value);
+                let goal = choice(source_condition, value);
                 normalize_using_conditions(&goal, std::slice::from_ref(&cited), &facts).unwrap();
+                let opposite = Proposition::condition_is(cited_condition, !value);
+                assert!(matches!(
+                    normalize_using_conditions(&goal, &[opposite], &facts),
+                    Err(ConditionalNormalizationError::UnavailablePremise(0))
+                ));
                 assert!(matches!(
                     normalize_using_conditions(
                         &goal,

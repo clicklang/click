@@ -1,9 +1,7 @@
-# A bare proof `if` cannot have a shared continuation
+# A bare if join cannot provide a resource held by one arm
 
-The `then` arm unfolds the slot and the `else` arm leaves it folded. A bare
-proof `if` finishes in each arm, so Click refuses the tactics written after
-the split. A proof that needs a shared continuation declares what the arms
-establish with `ensuring`.
+The then arm unfolds the slot. The other arm leaves it folded. The
+continuation cannot use the slot to meet the function's ownership claim.
 
 ```c filename=proof_if_arms_must_rejoin.c
 struct cell { int32 value; };
@@ -42,5 +40,5 @@ int32 peek(struct cell* node, int32 x) {
 ```
 
 ```expect
-fail: a proof `if` without `ensuring` finishes its proof in each arm
+fail: missing resource fact `owns slot(node)`
 ```

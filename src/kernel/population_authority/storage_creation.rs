@@ -5,10 +5,11 @@
 //! allocation claims never enter it.
 
 use super::{Anchor, AuthorityState, Holder, Refusal};
+use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
 use crate::kernel::{
     AddressBase, AddressOffset, AlgebraicValue, CompositeResourceDefinition, ExecutionState,
     OldMachineTerm, ProgramValue, PureFactContext, Resource, ResourceDescription, ResourceFact,
-    ResourceReference,
+    ResourceReference, Variable,
 };
 use crate::kernel::{OffsetTree, OffsetView};
 use crate::persistent::{PersistentMap, PersistentSet};
@@ -92,8 +93,9 @@ struct Root {
     proof_entry: OnceLock<CreationEvents>,
     /// Rechecking a transfer or return uses the same successor identity.
     /// Keys contain only small holder/population IDs, never resource trees.
-    transfers:
-        Mutex<BTreeMap<(Holder, Holder, super::Population, bool, OldMachineTerm), CreationEvents>>,
+    transfers: Mutex<
+        BTreeMap<(Holder, Holder, super::Population, bool, ScalarStorageKey), CreationEvents>,
+    >,
     returns: Mutex<BTreeMap<u64, CreationEvents>>,
     storage_events: Mutex<BTreeMap<StorageEvent, CreationEvents>>,
     invocation: Holder,
@@ -121,7 +123,7 @@ struct Root {
     opaque_holders: PersistentMap<Holder, u32>,
     opaque_transfers:
         Mutex<BTreeMap<(Holder, Holder, u64, ResourceDescription, bool, u32), CreationEvents>>,
-    opaque_entry_counts: Mutex<BTreeMap<ResourceDescription, OldMachineTerm>>,
+    opaque_entry_counts: Mutex<BTreeMap<ResourceDescription, Variable>>,
     empty_populations: PersistentMap<AddressBase, PersistentSet<String>>,
 }
 
@@ -144,7 +146,7 @@ struct OpaqueImport {
     private_members: PersistentMap<ResourceDescription, PrivateMember>,
     private_birth_generation: u64,
     /// Stable arbitrary exact counts shared by all successors of this import.
-    exact_entry_counts: Arc<Mutex<BTreeMap<ResourceDescription, OldMachineTerm>>>,
+    exact_entry_counts: Arc<Mutex<BTreeMap<ResourceDescription, Variable>>>,
     /// The checked definition used to open this exact entry control for a
     /// read-only count observation. Current ownership is checked on each read.
     control: Option<(ResourceFact, Arc<CompositeResourceDefinition>)>,
@@ -616,19 +618,16 @@ impl CreationEvents {
                 .clone()
                 .ok_or(CreationRefusal::UnknownTotal);
         }
-        Ok(self
+        let variable = *self
             .0
             .opaque_entry_counts
             .lock()
             .expect("opaque entry count cache")
             .entry(description.clone())
             .or_insert_with(|| {
-                OldMachineTerm::Variable(
-                    crate::kernel::Variable::allocate_fresh()
-                        .expect("opaque count identity exhausted"),
-                )
-            })
-            .clone())
+                Variable::allocate_fresh().expect("opaque count identity exhausted")
+            });
+        Ok(OldMachineTerm::Variable(variable))
     }
 
     pub(in crate::kernel) fn import_observable_contract_population_quantity(
@@ -658,25 +657,7 @@ impl CreationEvents {
         if description.schema().is_fieldless() {
             return Err(CreationRefusal::InvalidMember);
         }
-        let count = if let Some(import) = self.0.opaque_imports.get(description) {
-            import
-                .entry_count
-                .clone()
-                .ok_or(CreationRefusal::UnknownTotal)?
-        } else {
-            self.0
-                .opaque_entry_counts
-                .lock()
-                .expect("opaque entry count cache")
-                .entry(description.clone())
-                .or_insert_with(|| {
-                    OldMachineTerm::Variable(
-                        crate::kernel::Variable::allocate_fresh()
-                            .expect("opaque count identity exhausted"),
-                    )
-                })
-                .clone()
-        };
+        let count = self.fresh_opaque_entry_count(description)?;
         self.import_opaque_contract_population_with_member(
             description,
             0,
@@ -721,27 +702,7 @@ impl CreationEvents {
         description: &ResourceDescription,
         member: Option<ResourceDescription>,
     ) -> Result<Self, CreationRefusal> {
-        let count = if let Some(import) = self.0.opaque_imports.get(description) {
-            import
-                .entry_count
-                .clone()
-                .ok_or(CreationRefusal::UnknownTotal)?
-        } else {
-            let mut counts = self
-                .0
-                .opaque_entry_counts
-                .lock()
-                .expect("opaque entry count cache");
-            counts
-                .entry(description.clone())
-                .or_insert_with(|| {
-                    OldMachineTerm::Variable(
-                        crate::kernel::Variable::allocate_fresh()
-                            .expect("opaque entry count identity exhausted"),
-                    )
-                })
-                .clone()
-        };
+        let count = self.fresh_opaque_entry_count(description)?;
         self.import_opaque_contract_population_with_member(
             description,
             u32::from(member.is_some()),
@@ -801,14 +762,13 @@ impl CreationEvents {
                             .opaque_entry_counts
                             .lock()
                             .expect("opaque entry count cache");
-                        if let Some(count) = counts.get(&description) {
-                            count.clone()
+                        if let Some(&variable) = counts.get(&description) {
+                            OldMachineTerm::Variable(variable)
                         } else {
                             let variable = crate::kernel::Variable::allocate_fresh()
                                 .ok_or("opaque entry count identity exhausted")?;
-                            let count = OldMachineTerm::Variable(variable);
-                            counts.insert(description.clone(), count.clone());
-                            count
+                            counts.insert(description.clone(), variable);
+                            OldMachineTerm::Variable(variable)
                         }
                     }
                 }
@@ -1760,11 +1720,8 @@ impl CreationEvents {
         &self,
         description: &ResourceDescription,
     ) -> Option<ResourceDescription> {
-        let Some(crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))) =
-            description.arguments().first()
-        else {
-            return None;
-        };
+        let anchor = description.arguments().program_value(0)?;
+        let pointer = anchor.pointer()?;
         if !description.resource_arguments().is_empty() {
             return None;
         }
@@ -1774,14 +1731,9 @@ impl CreationEvents {
         } else if description.arguments().len() > 1 {
             ResourceDescription::new(
                 description.family().into(),
-                vec![
-                    description
-                        .arguments()
-                        .get(0)
-                        .expect("argument index")
-                        .into_native(),
-                ]
-                .into(),
+                crate::kernel::ResourceArguments::from_stored(
+                    description.arguments().stored_field(0),
+                ),
                 description.schema().clone(),
             )
             .with_population_arity(description.arguments().len())
@@ -1865,7 +1817,7 @@ impl CreationEvents {
 
     /// A fresh entry count for the exact member `member`, registered so a
     /// diagnostic spells it `old(count(R(a, k)))`.
-    fn fresh_member_entry_count(member: &ResourceDescription) -> OldMachineTerm {
+    fn fresh_member_entry_count(member: &ResourceDescription) -> Variable {
         let variable =
             crate::kernel::Variable::allocate_fresh().expect("exact count identity exhausted");
         if let Some(crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(anchor))) =
@@ -1881,7 +1833,7 @@ impl CreationEvents {
                 },
             );
         }
-        OldMachineTerm::Variable(variable)
+        variable
     }
 
     /// An exact count is global to the family, not the caller's owned quantity.
@@ -1912,13 +1864,14 @@ impl CreationEvents {
                 {
                     return Err(CreationRefusal::InvalidMember);
                 }
-                let entry_count = import
-                    .exact_entry_counts
-                    .lock()
-                    .expect("exact entry counts")
-                    .entry(key.clone())
-                    .or_insert_with(|| Self::fresh_member_entry_count(description))
-                    .clone();
+                let entry_count = OldMachineTerm::Variable(
+                    *import
+                        .exact_entry_counts
+                        .lock()
+                        .expect("exact entry counts")
+                        .entry(key.clone())
+                        .or_insert_with(|| Self::fresh_member_entry_count(description)),
+                );
                 let change = import.named_counts.get(&key).cloned().unwrap_or_default();
                 return Ok(SymbolicPopulationCount {
                     entry_count,
@@ -1972,13 +1925,14 @@ impl CreationEvents {
             }
             let member = selected.filter(|_| matches).unwrap_or(description);
             let key = Self::exact_count_key(member);
-            let entry_count = import
-                .exact_entry_counts
-                .lock()
-                .expect("exact entry counts")
-                .entry(key)
-                .or_insert_with(|| Self::fresh_member_entry_count(member))
-                .clone();
+            let entry_count = OldMachineTerm::Variable(
+                *import
+                    .exact_entry_counts
+                    .lock()
+                    .expect("exact entry counts")
+                    .entry(key)
+                    .or_insert_with(|| Self::fresh_member_entry_count(member)),
+            );
             return Ok(SymbolicPopulationCount {
                 entry_count,
                 delta: if matches {
@@ -3176,8 +3130,15 @@ impl CreationEvents {
             to.0.invocation,
             population,
             authority_fact,
-            quantity.clone(),
+            ScalarStorageKey::native(quantity),
         );
+        if !authority_fact
+            && let Some(batch) = self.0.symbolic_batches.get(&population)
+            && (batch.owner != from.0.invocation
+                || !same_quantity(&batch.quantity, quantity, assumptions))
+        {
+            return Err(CreationRefusal::MissingMembers);
+        }
         if let Some(cached) = self.0.transfers.lock().expect("transfer cache").get(&key) {
             return Ok(cached.clone());
         }
@@ -3192,11 +3153,6 @@ impl CreationEvents {
                 .transfer_authority(from.0.invocation, to.0.invocation, population)
                 .map_err(CreationRefusal::from)?
         } else if let Some(batch) = batches.get(&population).cloned() {
-            if batch.owner != from.0.invocation
-                || !same_quantity(&batch.quantity, quantity, assumptions)
-            {
-                return Err(CreationRefusal::MissingMembers);
-            }
             if from.0.invocation != to.0.invocation {
                 batches.insert(
                     population,

@@ -303,7 +303,7 @@ pub(super) fn construct_const(
     }
     let mut zero_obligations = Vec::new();
     let zero = crate::kernel::eval::coerce_program_value_to_type(
-        cell.zero.clone(),
+        cell.zero.old_form().clone(),
         element_type,
         &mut zero_obligations,
         &PureFactContext::new(),

@@ -9,13 +9,16 @@ pub(super) struct NamedValue {
 }
 enum Value {
     Pointer(SharedPointer),
-    Other(ProgramValue),
+    Other(crate::kernel::StoredProgramValue),
 }
 impl NamedValue {
-    pub(super) fn new((value, name): (ProgramValue, SurfaceBinder)) -> Self {
-        let value = match value {
-            ProgramValue::Pointer(pointer) => Value::Pointer(pointer.shared().clone()),
-            value => Value::Other(value),
+    pub(super) fn new(
+        (value, name): (impl Into<crate::kernel::StoredProgramValue>, SurfaceBinder),
+    ) -> Self {
+        let value = value.into();
+        let value = match value.value().pointer() {
+            Some(pointer) => Value::Pointer(pointer.shared().clone()),
+            None => Value::Other(value),
         };
         Self { value, name }
     }
@@ -27,6 +30,20 @@ pub(super) fn shared_name(value: &SharedPointer) -> Option<SurfaceBinder> {
     PROOF_LOCAL_VALUE_NAMES.with(|names| {
         names.borrow().iter().find_map(|named| match &named.value {
             Value::Pointer(held) if held.same_source_payload(value) => Some(named.name.clone()),
+            _ => None,
+        })
+    })
+}
+
+pub(super) fn stored_name(value: &crate::kernel::StoredProgramValue) -> Option<SurfaceBinder> {
+    if crate::kernel::MachineIntegerType::from_program_type(value.program_type()).is_none()
+        && let Some(pointer) = value.value().pointer()
+    {
+        return shared_name(pointer.shared());
+    }
+    PROOF_LOCAL_VALUE_NAMES.with(|names| {
+        names.borrow().iter().find_map(|named| match &named.value {
+            Value::Other(held) if held == value => Some(named.name.clone()),
             _ => None,
         })
     })
@@ -160,10 +177,14 @@ mod tests {
                     BTreeMap::new(),
                 )
                 .unwrap();
-                let (value, _) = crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-                    &state, &spec, Some(&state), &PureFactContext::new(),
-                ).unwrap();
-                let ProgramValue::Pointer(restored) = value else {
+                let (value, _) = crate::kernel::evaluate_checked_resource_value(
+                    &state,
+                    &spec,
+                    Some(&state),
+                    &PureFactContext::new(),
+                )
+                .unwrap();
+                let Some(restored) = value.pointer() else {
                     panic!("pointer name")
                 };
                 assert!(retained.same_source_payload(restored.shared()));
@@ -258,15 +279,14 @@ mod tests {
                 BTreeMap::new(),
             )
             .unwrap();
-            let (restored, _) =
-                crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-                    &state,
-                    &spec,
-                    Some(&state),
-                    &PureFactContext::new(),
-                )
-                .unwrap();
-            assert_eq!(restored, value, "{format:?}: {expression:?}");
+            let (restored, _) = crate::kernel::evaluate_checked_resource_value(
+                &state,
+                &spec,
+                Some(&state),
+                &PureFactContext::new(),
+            )
+            .unwrap();
+            assert_eq!(restored.into_native(), value, "{format:?}: {expression:?}");
         }
     }
 

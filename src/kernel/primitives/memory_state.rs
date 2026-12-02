@@ -1405,11 +1405,18 @@ fn memory_havoc_write_set_fingerprint(mutable_ranges: &[MemoryRange]) -> u32 {
 pub(crate) fn resource_context_has_symbolic_range_read(
     resources: &ResourceContext,
     base: &Address,
-    bytes: &OldMachineTerm,
+    bytes: MachineOperandView<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
+    let end = match bytes {
+        MachineOperandView::Old(word) => StoredMachineTerm::from(word.clone()),
+        MachineOperandView::Shared(root) => StoredMachineTerm::from_root(
+            root.with_machine_observation_type(MachineIntegerType::Int32),
+        )
+        .expect("int32 byte extent"),
+    };
     let footprint =
-        MemoryRange::new_with_element_width(base.clone(), 0u32.into(), bytes.clone(), 1);
+        MemoryRange::from_bound_operands(base.clone(), 0u32.into(), end, 1, RangeIndexKind::Int32);
     resources
         .symbolic_range_read_supported(&footprint, assumptions, None)
         .unwrap_or(false)
@@ -1532,7 +1539,7 @@ impl LocalEnvironment {
     pub(in crate::kernel) fn bind_logical_typed(
         &mut self,
         name: impl Into<BindingName>,
-        value: ProgramValue,
+        value: impl Into<ExecutionValue>,
         program_type: ProgramType,
     ) {
         let name = name.into();
@@ -1546,7 +1553,7 @@ impl LocalEnvironment {
             name,
             LocalBinding::Object {
                 storage_declared: false,
-                value: value.retag_pointer(program_type).into(),
+                value: value.into().with_pointer_binding(program_type).into(),
                 program_type,
                 slot,
                 volatile: false,
@@ -2232,32 +2239,37 @@ fn held_integer_term(binding: &LocalBinding) -> Option<&OldMachineTerm> {
     }
 }
 
-/// Written identity of a recorded scalar. Native compound holdings keep their
-/// existing syntax; a shared leaf contributes only its exact payload.
+/// Written identity of a recorded scalar. A counted application keeps its
+/// argument payload identity across recorded states.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RecordedInteger<'a> {
     Leaf(WrittenMachineLeaf),
+    ApplicationCount(usize),
     Compound(&'a OldMachineTerm),
 }
 
 impl<'a> From<&'a OldMachineTerm> for RecordedInteger<'a> {
     fn from(value: &'a OldMachineTerm) -> Self {
-        MachineOperandView::Old(value)
-            .written_leaf()
-            .map_or(Self::Compound(value), Self::Leaf)
+        Self::from_operand(MachineOperandView::from(value)).unwrap_or(Self::Compound(value))
     }
 }
 
 impl RecordedInteger<'_> {
-    pub(crate) fn fingerprint(self) -> u64 {
-        match self {
-            Self::Compound(term) => held_term_fingerprint(term),
-            Self::Leaf(leaf) => {
-                let mut hash = std::collections::hash_map::DefaultHasher::new();
-                leaf.hash(&mut hash);
-                hash.finish()
-            }
+    fn from_operand(operand: MachineOperandView<'_>) -> Option<Self> {
+        if let Some(application) = operand.counted_application() {
+            return Some(Self::ApplicationCount(application.payload_id()));
         }
+        operand.written_leaf().map(Self::Leaf)
+    }
+
+    pub(crate) fn fingerprint(self) -> u64 {
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        match self {
+            Self::Compound(term) => return held_term_fingerprint(term),
+            Self::ApplicationCount(payload) => hash_held_count(payload, &mut hash),
+            Self::Leaf(leaf) => leaf.hash(&mut hash),
+        }
+        hash.finish()
     }
 }
 
@@ -2267,9 +2279,7 @@ fn recorded_integer(binding: &LocalBinding) -> Option<RecordedInteger<'_>> {
     };
     if let Some(root) = value.shared() {
         MachineIntegerType::from_program_type(value.program_type())?;
-        return MachineOperandView::Shared(root)
-            .written_leaf()
-            .map(RecordedInteger::Leaf);
+        return RecordedInteger::from_operand(MachineOperandView::Shared(root));
     }
     held_integer_term(binding).map(Into::into)
 }
@@ -2312,32 +2322,58 @@ fn held_fingerprint(binding: &LocalBinding) -> Option<u64> {
         .or_else(|| held_algebraic_value(binding).and_then(held_algebraic_fingerprint))
 }
 
+fn hash_held_count(payload: usize, hash: &mut impl std::hash::Hasher) {
+    ("application count", payload).hash(hash);
+}
+
+/// The part of an operator's written shape used to select a local-name
+/// bucket. Both native and typed inputs hash this same shallow description.
+#[derive(Hash)]
+enum HeldMachineShape {
+    Binary(MachineIntegerType, MachineBinaryOp),
+    Unary(MachineIntegerType, MachineUnaryOp),
+    Cast(MachineCastSpelling),
+    BoolCast,
+    IntegerToMachine,
+    Call,
+    Conditional,
+}
+
 fn held_term_atom(term: &OldMachineTerm, hasher: &mut impl std::hash::Hasher) {
     use std::hash::Hash;
+    if matches!(term, OldMachineTerm::PureApplicationCount(_)) {
+        "application count".hash(hasher);
+        return;
+    }
     if let Some(leaf) = MachineOperandView::Old(term).written_leaf() {
         leaf.hash(hasher);
         return;
     }
-    std::mem::discriminant(term).hash(hasher);
-    // So is a conversion's spelling: one variant spells every conversion.
-    if let OldMachineTerm::Cast { spelling, .. } = term {
-        spelling.hash(hasher);
-    }
-    match term {
-        OldMachineTerm::Binary { format, op, .. } => (format, op).hash(hasher),
-        OldMachineTerm::Unary { format, op, .. } => (format, op).hash(hasher),
-        _ => {}
-    }
+    let shape = match term {
+        OldMachineTerm::Binary { format, op, .. } => HeldMachineShape::Binary(*format, *op),
+        OldMachineTerm::Unary { format, op, .. } => HeldMachineShape::Unary(*format, *op),
+        OldMachineTerm::Cast { spelling, .. } => HeldMachineShape::Cast(*spelling),
+        OldMachineTerm::BoolCast { .. } => HeldMachineShape::BoolCast,
+        OldMachineTerm::IntegerToMachine { .. } => HeldMachineShape::IntegerToMachine,
+        OldMachineTerm::ClickFunctionApplication { .. } => HeldMachineShape::Call,
+        OldMachineTerm::If { .. } => HeldMachineShape::Conditional,
+        other => return std::mem::discriminant(other).hash(hasher),
+    };
+    shape.hash(hasher);
 }
 
 /// A constant-time fingerprint of a term: its root's variant and, for a
 /// variable, constant or opaque handle, its payload, and for a format-carrying operator its
 /// format and operator, and the same of a binary node's two
-/// operands. Equal terms share a fingerprint; a lookup compares the terms
-/// it finds, so a shared fingerprint costs only a comparison.
+/// operands. A top-level count uses its written application identity.
+/// A lookup compares the candidates in its fingerprint bucket.
 pub(crate) fn held_term_fingerprint(term: &OldMachineTerm) -> u64 {
     use std::hash::Hasher;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    if let Some(application) = MachineOperandView::Old(term).counted_application() {
+        hash_held_count(application.payload_id(), &mut hasher);
+        return hasher.finish();
+    }
     held_term_atom(term, &mut hasher);
     if let Some((_, left, right)) = term.as_binary() {
         held_term_atom(left, &mut hasher);
@@ -2347,8 +2383,8 @@ pub(crate) fn held_term_fingerprint(term: &OldMachineTerm) -> u64 {
 }
 
 /// The existing local-name index key, read from common roots and their two
-/// immediate binary children. Dummy children supply only a native variant tag;
-/// no expression subtree is exported or walked to select the index bucket.
+/// immediate binary children. Hash their written shapes directly without
+/// constructing operands to obtain a native variant tag.
 fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
     use std::hash::{Hash, Hasher};
     if matches!(term.ty(), KernelType::Algebraic(_)) {
@@ -2365,52 +2401,25 @@ fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
             leaf.hash(hash);
             return Some(());
         }
-        let zero = || Box::new(OldMachineTerm::constant(0));
         let shape = match term.node() {
             N::MachineBinary {
                 format, operator, ..
-            } => OldMachineTerm::Binary {
-                format: *format,
-                op: *operator,
-                left: zero(),
-                right: zero(),
-            },
+            } => HeldMachineShape::Binary(*format, *operator),
             N::MachineUnary {
                 format, operator, ..
-            } => OldMachineTerm::Unary {
-                format: *format,
-                op: *operator,
-                operand: zero(),
-            },
-            N::MachineCast {
-                encoding,
-                source,
-                destination,
-                ..
-            } => OldMachineTerm::cast_node(*encoding, *source, *destination, *zero()),
-            N::BoolCast { destination, .. } => OldMachineTerm::BoolCast {
-                to: *destination,
-                value: crate::kernel::StoredConditionTerm::constant(false),
-            },
-            N::IntegerToMachine { destination, .. } => OldMachineTerm::IntegerToMachine {
-                destination: *destination,
-                value: IntegerTerm::constant_i64(0).into(),
-            },
-            N::Call { .. } => OldMachineTerm::ClickFunctionApplication {
-                name: String::new(),
-                arguments: Vec::new(),
-            },
-            N::MachineIf { .. } => OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::constant(false),
-                then_term: zero(),
-                else_term: zero(),
-            },
+            } => HeldMachineShape::Unary(*format, *operator),
+            N::MachineCast { encoding, .. } => HeldMachineShape::Cast(*encoding),
+            N::BoolCast { .. } => HeldMachineShape::BoolCast,
+            N::IntegerToMachine { .. } => HeldMachineShape::IntegerToMachine,
+            N::Call { .. } => HeldMachineShape::Call,
+            N::MachineIf { .. } => HeldMachineShape::Conditional,
             N::MemoryLoad { .. } => {
                 held_term_atom(term.machine_read_leaf()?, hash);
                 return Some(());
             }
-            N::ApplicationCount(count) => {
-                OldMachineTerm::PureApplicationCount(count.application.clone())
+            N::ApplicationCount(_) => {
+                "application count".hash(hash);
+                return Some(());
             }
             N::WrittenMachine(input) => {
                 held_term_atom(input.value(), hash);
@@ -2428,10 +2437,14 @@ fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
             }
             _ => return None,
         };
-        held_term_atom(&shape, hash);
+        shape.hash(hash);
         Some(())
     }
     let mut hash = std::collections::hash_map::DefaultHasher::new();
+    if let Some(application) = MachineOperandView::Shared(term).counted_application() {
+        hash_held_count(application.payload_id(), &mut hash);
+        return Some(hash.finish());
+    }
     atom(term, &mut hash)?;
     if let KernelTermNode::MachineBinary { arguments, .. } = term.node() {
         atom(&arguments[0], &mut hash)?;
@@ -2584,7 +2597,9 @@ impl LocalEnvironment {
             } else {
                 held.native_payload()
                     .is_some_and(|value| match value.numeric_value() {
-                        ProgramValue::Bool(bits) | integer_c_value!(bits) => bits == term,
+                        ProgramValue::Bool(bits) | integer_c_value!(bits) => {
+                            RecordedInteger::from(bits) == RecordedInteger::from(term)
+                        }
                         _ => false,
                     })
             }
@@ -2718,7 +2733,7 @@ impl LocalEnvironment {
         match earlier {
             Some(earlier) => self
                 .bindings
-                .diff(&earlier.bindings)
+                .changed_entries(&earlier.bindings)
                 .filter_map(|(name, now, before)| changed(name, now, before))
                 .collect(),
             None => self
@@ -3672,13 +3687,7 @@ fn borrow_preserving_havoc_keeps_cell(
 ) -> bool {
     preserved_blocks.contains_block(&pointer.base)
         || ledger.is_some_and(|ledger| {
-            byte_width != 0
-                && ledger.has_indexed_memory_overlap(&MemoryRange::new_with_element_width(
-                    pointer.clone(),
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(byte_width),
-                    1,
-                ))
+            byte_width != 0 && ledger.protects_cell_bytes(pointer, byte_width)
         })
 }
 
@@ -8968,11 +8977,10 @@ impl SymbolicMemory {
         site: &ProgramPoint,
         pointer: &Address,
     ) -> ProgramValue {
-        int32(crate::kernel::OldMachineTerm::read_named(
-            self.legacy_read_point(site),
-            pointer.clone(),
-            LoadKind::Int32,
-        ))
+        int32(
+            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
+                .written_scalar(LoadKind::Int32),
+        )
     }
 
     /// A signed byte read: the two's-complement conversion of the byte's
@@ -8983,11 +8991,10 @@ impl SymbolicMemory {
         site: &ProgramPoint,
         pointer: &Address,
     ) -> ProgramValue {
-        int8(OldMachineTerm::read_named(
-            self.legacy_read_point(site),
-            pointer.clone(),
-            LoadKind::Int8,
-        ))
+        int8(
+            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
+                .written_scalar(LoadKind::Int8),
+        )
     }
 
     #[cfg_attr(test, track_caller)]
@@ -8996,11 +9003,10 @@ impl SymbolicMemory {
         site: &ProgramPoint,
         pointer: &Address,
     ) -> ProgramValue {
-        int16(crate::kernel::OldMachineTerm::read_named(
-            self.legacy_read_point(site),
-            pointer.clone(),
-            LoadKind::Int16,
-        ))
+        int16(
+            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
+                .written_scalar(LoadKind::Int16),
+        )
     }
 
     #[cfg_attr(test, track_caller)]
@@ -9009,11 +9015,10 @@ impl SymbolicMemory {
         site: &ProgramPoint,
         pointer: &Address,
     ) -> ProgramValue {
-        uint8(crate::kernel::OldMachineTerm::read_named(
-            self.legacy_read_point(site),
-            pointer.clone(),
-            LoadKind::UInt8,
-        ))
+        uint8(
+            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
+                .written_scalar(LoadKind::UInt8),
+        )
     }
 
     #[cfg_attr(test, track_caller)]
@@ -9022,11 +9027,10 @@ impl SymbolicMemory {
         site: &ProgramPoint,
         pointer: &Address,
     ) -> ProgramValue {
-        uint16(crate::kernel::OldMachineTerm::read_named(
-            self.legacy_read_point(site),
-            pointer.clone(),
-            LoadKind::UInt16,
-        ))
+        uint16(
+            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
+                .written_scalar(LoadKind::UInt16),
+        )
     }
 
     #[cfg_attr(test, track_caller)]
@@ -9035,11 +9039,10 @@ impl SymbolicMemory {
         site: &ProgramPoint,
         pointer: &Address,
     ) -> ProgramValue {
-        uint32(crate::kernel::OldMachineTerm::read_named(
-            self.legacy_read_point(site),
-            pointer.clone(),
-            LoadKind::UInt32,
-        ))
+        uint32(
+            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
+                .written_scalar(LoadKind::UInt32),
+        )
     }
 
     #[cfg_attr(test, track_caller)]
@@ -9048,11 +9051,10 @@ impl SymbolicMemory {
         site: &ProgramPoint,
         pointer: &Address,
     ) -> ProgramValue {
-        ProgramValue::Int64(crate::kernel::OldMachineTerm::read_named(
-            self.legacy_read_point(site),
-            pointer.clone(),
-            LoadKind::Bits64,
-        ))
+        ProgramValue::Int64(
+            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
+                .written_scalar(LoadKind::Bits64),
+        )
     }
 
     /// The value of algebraic type `parameter` this memory holds at
@@ -9077,11 +9079,10 @@ impl SymbolicMemory {
         site: &ProgramPoint,
         pointer: &Address,
     ) -> ProgramValue {
-        ProgramValue::UInt64(crate::kernel::OldMachineTerm::read_named(
-            self.legacy_read_point(site),
-            pointer.clone(),
-            LoadKind::Bits64,
-        ))
+        ProgramValue::UInt64(
+            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
+                .written_scalar(LoadKind::Bits64),
+        )
     }
 
     #[cfg_attr(test, track_caller)]
@@ -9094,11 +9095,8 @@ impl SymbolicMemory {
         if ty.format().bits() != 128 {
             return None;
         }
-        let load = crate::kernel::OldMachineTerm::read_named(
-            self.legacy_read_point(site),
-            pointer.clone(),
-            LoadKind::of_type(ty.program_type())?,
-        );
+        let load = crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
+            .written_scalar(LoadKind::of_type(ty.program_type())?);
         Some(match ty {
             MachineIntegerType::Int128 => ProgramValue::Int128(load),
             MachineIntegerType::UInt128 => ProgramValue::UInt128(load),
@@ -9111,11 +9109,10 @@ impl SymbolicMemory {
         site: &ProgramPoint,
         pointer: &Address,
     ) -> ProgramValue {
-        ProgramValue::Float32(crate::kernel::OldMachineTerm::read_named(
-            self.legacy_read_point(site),
-            pointer.clone(),
-            LoadKind::Float32,
-        ))
+        ProgramValue::Float32(
+            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
+                .written_scalar(LoadKind::Float32),
+        )
     }
 
     pub(in crate::kernel) fn symbolic_float64_load(
@@ -9123,11 +9120,10 @@ impl SymbolicMemory {
         site: &ProgramPoint,
         pointer: &Address,
     ) -> ProgramValue {
-        ProgramValue::Float64(crate::kernel::OldMachineTerm::read_named(
-            self.legacy_read_point(site),
-            pointer.clone(),
-            LoadKind::Float64,
-        ))
+        ProgramValue::Float64(
+            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
+                .written_scalar(LoadKind::Float64),
+        )
     }
 
     /// [`Self::symbolic_pointer_load`] for a logical read: the pointer read
@@ -9173,11 +9169,13 @@ impl SymbolicMemory {
         value_type: ProgramType,
     ) -> ProgramValue {
         let retained_state = crate::kernel::intern_memory(self.clone());
-        let value = Address::loaded(&crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::read_at(&retained_state, site),
-            pointer.clone(),
-            LoadKind::Int32,
-        ))
+        let value = Address::loaded(
+            &crate::kernel::KernelMemoryRead::at(
+                ProgramPoint::read_at(&retained_state, site),
+                pointer,
+            )
+            .written_scalar(LoadKind::Int32),
+        )
         .expect("a memory load names its read");
         // This factory constructs an exact typed read, just like the seeded
         // cell producer. Keep its defining state and address even when a
@@ -10350,11 +10348,10 @@ impl ExecutionState {
             }
             components.push((
                 description.clone(),
-                Some(crate::kernel::OldMachineTerm::read_named(
-                    self.memory_named_point(),
-                    anchor.clone(),
-                    LoadKind::Int32,
-                )),
+                Some(
+                    crate::kernel::KernelMemoryRead::at(self.memory_named_point(), &anchor)
+                        .written_scalar(LoadKind::Int32),
+                ),
             ));
         }
         Ok(components)
@@ -12921,6 +12918,66 @@ mod local_variable_spelling_tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn recorded_slice_counts_name_only_their_own_written_argument_producer() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let word = OldMachineTerm::Variable(Variable(971_030));
+        let applications = [
+            PureFunctionArgument::Value(ProgramValue::Int32(word.clone())),
+            PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
+                MachineIntegerType::Int32,
+                word,
+            )),
+        ]
+        .map(|argument| SharedPureApplication::intern("local_bytes".into(), vec![argument]));
+        assert_eq!(applications[0], applications[1]);
+        let roots = applications.each_ref().map(KernelTerm::application_count);
+        let written = applications.map(OldMachineTerm::PureApplicationCount);
+        let sums = written
+            .each_ref()
+            .map(|count| OldMachineTerm::add(count.clone(), OldMachineTerm::constant(1)));
+        assert_eq!(sums[0], sums[1]);
+        assert_eq!(
+            held_term_fingerprint(&sums[0]),
+            held_term_fingerprint(&sums[1])
+        );
+        for (a, b) in [(0, 1), (1, 0)] {
+            let prior =
+                ExecutionState::new().with_local("prior", ProgramValue::UInt64(written[a].clone()));
+            let state = prior
+                .clone()
+                .with_retained_local("now", ExecutionValue::Shared(roots[b].clone()));
+            let before = KernelTermExport::machine_export_count();
+            for (index, name) in [(a, "prior"), (b, "now")] {
+                assert!(state.locals().holds_integer(name, (&written[index]).into()));
+                assert_eq!(
+                    state
+                        .locals()
+                        .names_holding_integer(&written[index])
+                        .collect::<Vec<_>>(),
+                    vec![&BindingName::from(name)],
+                );
+                assert_eq!(
+                    state
+                        .locals()
+                        .names_holding_kernel_integer(&roots[index])
+                        .collect::<Vec<_>>(),
+                    vec![&BindingName::from(name)],
+                );
+            }
+            let replaced = state
+                .clone()
+                .with_retained_local("now", ExecutionValue::Shared(roots[a].clone()));
+            let changed = replaced
+                .locals()
+                .changed_integer_holdings(Some(state.locals()));
+            assert!(
+                matches!(changed.as_slice(), [(name, value)] if **name == BindingName::from("now") && *value == (&written[a]).into())
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), before);
         }
     }
 

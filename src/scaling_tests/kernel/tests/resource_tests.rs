@@ -2914,7 +2914,7 @@ fn first_pass_resource_section_does_not_expand_the_frame() {
     let produced = ResourceSpec::owned_memory(MemorySegment {
         uninitialized: false,
         value_runs: Default::default(),
-        base: ProgramExpression::Value(ProgramValue::pointer(pointer(0))),
+        base: ProgramExpression::value(ProgramValue::pointer(pointer(0))),
         start: crate::kernel::program_expression::int32_literal(0),
         end: crate::kernel::program_expression::int32_literal(1),
         element_width: 4,
@@ -4028,7 +4028,7 @@ fn native_fold_rejection_ignores_fragments_beyond_a_gap() {
             let _session = crate::kernel::VerificationSession::enter();
             let (instance, mut definition, _) = instance_memory_fixture();
             let bound = |n| {
-                ProgramExpression::Value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(n)))
+                ProgramExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(n)))
             };
             definition.contains = vec![ResourceSpec::owned_memory(MemorySegment {
                 base: crate::kernel::program_expression::variable("p"),
@@ -4359,12 +4359,12 @@ fn symbolic_fold_consumption_ignores_unselected_fragments() {
             let (instance, mut definition, _) = instance_memory_fixture();
             let endpoint = OldMachineTerm::Variable(Variable(989_980));
             let bound = |n| {
-                ProgramExpression::Value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(n)))
+                ProgramExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(n)))
             };
             definition.contains = vec![ResourceSpec::owned_memory(MemorySegment {
                 base: crate::kernel::program_expression::variable("p"),
                 start: bound(0),
-                end: ProgramExpression::Value(ProgramValue::UInt64(endpoint.clone())),
+                end: ProgramExpression::value(ProgramValue::UInt64(endpoint.clone())),
                 element_width: 4,
                 guard: None,
                 uninitialized: false,
@@ -4468,7 +4468,7 @@ fn symbolic_offset_fold_stops_at_first_gap() {
             let shifted = |n| {
                 OldMachineTerm::uint64_add(endpoint.clone(), OldMachineTerm::uint64_constant(n))
             };
-            let bound = |n| ProgramExpression::Value(ProgramValue::UInt64(shifted(n)));
+            let bound = |n| ProgramExpression::value(ProgramValue::UInt64(shifted(n)));
             definition.contains = vec![ResourceSpec::owned_memory(MemorySegment {
                 base: crate::kernel::program_expression::variable("p"),
                 start: bound(0),
@@ -4574,7 +4574,7 @@ fn symbolic_fold_does_not_scan_incident_order_bounds() {
             let (instance, mut definition, _) = instance_memory_fixture();
             let endpoint = OldMachineTerm::Variable(Variable(989_980));
             let shifted = |n| OldMachineTerm::add(endpoint.clone(), OldMachineTerm::constant(n));
-            let bound = |n| ProgramExpression::Value(ProgramValue::Int32(shifted(n)));
+            let bound = |n| ProgramExpression::value(ProgramValue::Int32(shifted(n)));
             definition.contains = vec![ResourceSpec::owned_memory(MemorySegment {
                 base: crate::kernel::program_expression::variable("p"),
                 start: bound(0),

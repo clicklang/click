@@ -393,12 +393,26 @@ impl SymbolicLayoutName {
                 .any(|(_, extent)| matches!(extent, AccessExtent::Bytes(bytes) if *bytes > 0))
     }
 
+    pub(crate) fn size_expression(self) -> super::ProgramExpression {
+        crate::kernel::ProgramExpression::value(
+            crate::kernel::program_expression::layout_query_value(
+                self.entry().size_term.to_string(),
+            ),
+        )
+    }
+
     /// `sizeof(name)`.
     pub fn size_term(self) -> OldMachineTerm {
         OldMachineTerm::PureFunctionApplication {
             name: self.entry().size_term.to_string(),
             arguments: Vec::new(),
         }
+    }
+
+    pub(crate) fn offset_spec_expression(self, field: u32) -> super::SpecExpression {
+        super::SpecExpression::value(crate::kernel::program_expression::layout_query_value(
+            self.entry().offset_terms[field as usize].to_string(),
+        ))
     }
 
     /// `offsetof(name, field)`.
@@ -501,7 +515,9 @@ impl SymbolicLayoutName {
         Self::of_operand(term.into())
     }
 
-    fn of_operand(operand: super::MachineOperandView<'_>) -> Option<(Self, Option<u32>)> {
+    pub(crate) fn of_operand(
+        operand: super::MachineOperandView<'_>,
+    ) -> Option<(Self, Option<u32>)> {
         let (name, words) = operand.word_call()?;
         if words.len() != 0 || !(name.starts_with("offsetof<") || name.starts_with("sizeof<")) {
             return None;

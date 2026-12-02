@@ -46,9 +46,11 @@ impl Link {
     fn literal(expression: &SyntaxTerm) -> Option<i32> {
         match expression {
             SyntaxTerm::IntegerLiteral(text) => text.parse().ok(),
-            SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Int32(term))) => {
-                term.constant32().map(|bits| bits as i32)
-            }
+            SyntaxTerm::ProgramExpression(ProgramExpression::Value(term)) => term
+                .int32_word()?
+                .literal()?
+                .constant32()
+                .map(|bits| bits as i32),
             SyntaxTerm::At { expression, .. } => Self::literal(expression),
             SyntaxTerm::Negate(inner) => {
                 let SyntaxTerm::IntegerLiteral(text) = inner.as_ref() else {

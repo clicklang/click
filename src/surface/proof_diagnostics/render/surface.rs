@@ -22,11 +22,10 @@ use crate::kernel::OverflowOperation;
 #[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::{MachineBinaryOp, MachineIntegerType, MachineUnaryOp};
-use crate::kernel::{MachineCastSpelling, OldMachineTerm, cast_term};
-use crate::kernel::{binary_term, unary_term};
+use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 use crate::kernel::{
     bits32_constant, constant_i64, constant_u32, constant_u64, int32_constant, int64_constant,
-    native_constant, uint32_constant, uint64_constant,
+    uint32_constant, uint64_constant,
 };
 
 /// Which spelling policy a printer applies.
@@ -80,18 +79,38 @@ fn spelled(text: String, precedence: u8) -> Spelled {
 /// A machine arithmetic result must be observed before it participates in
 /// a specification comparison. Otherwise `+`, `-`, and `*` are read as
 /// exact Integer arithmetic and the printed comparison changes meaning.
-fn comparison_operand(term: &OldMachineTerm, value: Spelled) -> Spelled {
+fn comparison_operand(term: MachineOperandView<'_>, value: Spelled) -> Spelled {
     if matches!(
-        term,
-        OldMachineTerm::Binary {
-            op: MachineBinaryOp::Add | MachineBinaryOp::Subtract | MachineBinaryOp::Multiply,
-            ..
-        }
+        term.binary(),
+        Some((
+            _,
+            MachineBinaryOp::Add | MachineBinaryOp::Subtract | MachineBinaryOp::Multiply,
+            _
+        ))
     ) {
         atom(format!("to_integer({})", value.text))
     } else {
         value
     }
+}
+
+fn binary_spelling(symbol: &str, left: Spelled, right: Spelled) -> Spelled {
+    let precedence = match symbol {
+        "*" | "/" | "%" => MULTIPLY,
+        "+" | "-" => ADD,
+        "<<" | ">>" => SHIFT,
+        "&" => BITWISE_AND,
+        "^" => BITWISE_XOR,
+        _ => BITWISE_OR,
+    };
+    spelled(
+        format!(
+            "{} {symbol} {}",
+            operand(left, precedence),
+            operand(right, precedence + 1)
+        ),
+        precedence,
+    )
 }
 
 /// `value` as an operand that needs at least `minimum` precedence.
@@ -245,6 +264,18 @@ pub(super) fn source_separation(
     ))
 }
 
+pub(super) fn source_machine_word(
+    word: MachineOperandView<'_>,
+    format: MachineIntegerType,
+    labels: &mut MemoryStateLabels,
+) -> String {
+    bounded(
+        printer(labels, Mode::Source)
+            .machine_cvalue(format, word, 0)
+            .map_or_else(|| "…".into(), |value| value.text),
+    )
+}
+
 /// The total source spelling of one C value.
 pub(super) fn source_value(
     value: &crate::kernel::ProgramValue,
@@ -254,6 +285,29 @@ pub(super) fn source_value(
         printer(labels, Mode::Source)
             .cvalue(value, 0)
             .map_or_else(|| "…".into(), |value| value.text),
+    )
+}
+
+pub(in crate::surface) fn source_stored_value(
+    value: &crate::kernel::StoredProgramValue,
+    labels: &mut MemoryStateLabels,
+) -> String {
+    bounded(
+        printer(labels, Mode::Source)
+            .stored_cvalue(value, 0)
+            .map_or_else(|| "…".into(), |value| value.text),
+    )
+}
+
+pub(in crate::surface) fn source_application_count(
+    application: &crate::kernel::SharedPureApplication,
+    parameters: crate::surface::ParameterBinding<'_>,
+) -> String {
+    let mut labels = MemoryStateLabels::naming(parameters);
+    bounded(
+        printer(&mut labels, Mode::Source)
+            .application_count(application, 0)
+            .map_or_else(|| "…".into(), |word| word.text),
     )
 }
 
@@ -296,6 +350,7 @@ fn printer(labels: &mut MemoryStateLabels, mode: Mode) -> Printer<'_> {
         bound: Vec::new(),
         before_return: false,
         spelled_load_type: None,
+        machine_hints: Default::default(),
         slice_bound: std::collections::BTreeMap::new(),
     }
 }
@@ -315,6 +370,7 @@ struct Printer<'a> {
     /// signedness of its own, so a context of the other signedness needs a
     /// conversion only this spelling can show.
     spelled_load_type: Option<crate::kernel::ProgramType>,
+    machine_hints: std::collections::HashMap<u64, Option<Hint>>,
     /// The element type of each bound variable that names a slice: its
     /// data pointer is spelled `s.as_ptr()`, never `s`, which is the slice
     /// (`design/rust-slice-values.md`). Binder variables are never reused,
@@ -511,7 +567,7 @@ impl Printer<'_> {
                 )))
             }
             Proposition::SequenceMembership { element, sequence } => {
-                let element = self.cvalue(element.old_form(), depth)?;
+                let element = self.stored_cvalue(element, depth)?;
                 let sequence = self.sequence(sequence, depth)?;
                 Some(atom(format!(
                     "{} in {}",
@@ -564,16 +620,10 @@ impl Printer<'_> {
                         // Each array argument is a (memory, pointer) pair.
                         // Its state is part of the argument's identity.
                         Term::ArrayReadPoint(memory) => {
-                            let pointer @ term_source_0 @ Term::ProgramValue(_) =
-                                arguments.next()?
-                            else {
+                            let pointer @ Term::ProgramValue(value) = arguments.next()? else {
                                 return None;
                             };
-                            let (Some(crate::kernel::ProgramValue::Pointer(_)),) =
-                                (term_source_0.program_value_native(),)
-                            else {
-                                return None;
-                            };
+                            value.pointer()?;
                             self.place_read_in(memory.memory(), |printer| {
                                 printer.term(pointer, depth)
                             })?
@@ -640,7 +690,7 @@ impl Printer<'_> {
             } => {
                 let fact = atom(format!(
                     "viewable({})",
-                    self.byte_range(base, bytes.old_form(), *wide, depth)
+                    self.byte_range(base, bytes.operand_view(), *wide, depth)
                 ));
                 self.qualify_fact(memory, fact)
             }
@@ -846,19 +896,19 @@ impl Printer<'_> {
         use crate::kernel::{BitvectorComparisonOp, MachineOperandView};
         let view = crate::surface::diagnostics::written_predicate_view(view);
         if let Some((format, relation, operands)) = view.comparison() {
-            let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+            let [left, right] = operands.map(MachineOperandView::written_input_view);
             let operator = BitvectorComparisonOp::Compare(format, relation);
             return self.machine_comparison(
                 operator,
-                &left,
-                &right,
+                left,
+                right,
                 comparison(operator.program_symbol(), polarity),
                 depth,
             );
         }
         if let Some((format, operation, operands)) = view.overflow() {
-            let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
-            return self.overflow(format, operation, &left, &right, polarity, depth);
+            let [left, right] = operands.map(MachineOperandView::written_input_view);
+            return self.overflow(format, operation, left, right, polarity, depth);
         }
         if let Some([left, right]) = view.written_algebraic_equality() {
             let left = self.algebraic(left, depth)?;
@@ -1064,8 +1114,8 @@ impl Printer<'_> {
     fn machine_comparison(
         &mut self,
         operator: crate::kernel::BitvectorComparisonOp,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: MachineOperandView<'_>,
+        right: MachineOperandView<'_>,
         operator_text: &str,
         depth: usize,
     ) -> Option<Spelled> {
@@ -1097,9 +1147,7 @@ impl Printer<'_> {
                 Some(false)
             } else if is_equality {
                 [left, right].iter().find_map(|term| {
-                    let Some(variable) = term.written_variable() else {
-                        return None;
-                    };
+                    let variable = term.variable()?;
                     match self.labels.source_types.get(variable) {
                         Some(crate::kernel::ProgramType::Int32) => Some(true),
                         Some(crate::kernel::ProgramType::UInt32) => Some(false),
@@ -1140,8 +1188,8 @@ impl Printer<'_> {
                     _ => hint,
                 };
                 (
-                    self.bitvector(left, hint, depth)?,
-                    self.bitvector(right, hint, depth)?,
+                    self.bitvector_operand(left, hint, depth)?,
+                    self.bitvector_operand(right, hint, depth)?,
                 )
             }
         };
@@ -1158,8 +1206,8 @@ impl Printer<'_> {
         &mut self,
         format: MachineIntegerType,
         operation: OverflowOperation,
-        a: &OldMachineTerm,
-        b: &OldMachineTerm,
+        a: MachineOperandView<'_>,
+        b: MachineOperandView<'_>,
         polarity: bool,
         depth: usize,
     ) -> Option<Spelled> {
@@ -1168,9 +1216,9 @@ impl Printer<'_> {
                 operation,
                 OverflowOperation::Add | OverflowOperation::Subtract
             )
-            && let int32_constant!(bits) = b
+            && let Some(int32_constant!(bits)) = b.literal()
         {
-            let offset = constant_u32(*bits) as i32 as i64;
+            let offset = constant_u32(bits) as i32 as i64;
             if offset == 0 {
                 return Some(atom((!polarity).to_string()));
             }
@@ -1193,7 +1241,7 @@ impl Printer<'_> {
                 (false, true) => ">",
                 (false, false) => "<=",
             };
-            let value = self.bitvector(a, Some(Hint::Signed32), depth)?;
+            let value = self.bitvector_operand(a, Some(Hint::Signed32), depth)?;
             return Some(atom(format!("{} {op} {bound}", operand(value, SHIFT))));
         }
         if !self.source_mode() {
@@ -1209,8 +1257,8 @@ impl Printer<'_> {
             "<<" => SHIFT,
             _ => MULTIPLY,
         };
-        let left = self.bitvector(a, Some(hint), depth)?;
-        let right = self.bitvector(b, Some(hint), depth)?;
+        let left = self.bitvector_operand(a, Some(hint), depth)?;
+        let right = self.bitvector_operand(b, Some(hint), depth)?;
         let operation = format!(
             "{} {} {}",
             operand(left, precedence),
@@ -1227,37 +1275,44 @@ impl Printer<'_> {
     /// The exact policy's operand spelling, kept for proof traces.
     fn exact_operand(
         &mut self,
-        value: &OldMachineTerm,
+        value: MachineOperandView<'_>,
         signed: Option<bool>,
         depth: usize,
     ) -> Option<String> {
-        if signed == Some(true) && matches!(value, cast_term!(UInt32From64, _)) {
-            let value = self.bitvector(value, None, depth)?;
+        if signed == Some(true)
+            && matches!(value.cast(), Some((MachineCastSpelling::UInt32From64, ..)))
+        {
+            let value = self.bitvector_operand(value, None, depth)?;
             return Some(cast("int32", value).text);
         }
-        if let uint32_constant!(value) = value {
-            return Some(constant_u32(*value).to_string());
+        if let Some(uint32_constant!(value)) = value.literal() {
+            return Some(constant_u32(value).to_string());
         }
-        if let bits32_constant!(value) = value {
+        if let Some(bits32_constant!(value)) = value.literal() {
             return match signed {
-                Some(true) => Some((constant_u32(*value) as i32).to_string()),
-                Some(false) => Some(constant_u32(*value).to_string()),
-                None if constant_u32(*value) <= i32::MAX as u32 => {
-                    Some(constant_u32(*value).to_string())
+                Some(true) => Some((constant_u32(value) as i32).to_string()),
+                Some(false) => Some(constant_u32(value).to_string()),
+                None if constant_u32(value) <= i32::MAX as u32 => {
+                    Some(constant_u32(value).to_string())
                 }
                 None => None,
             };
         }
-        self.bitvector(value, None, depth)
+        self.bitvector_operand(value, None, depth)
             .map(|spelling| operand(comparison_operand(value, spelling), SHIFT))
     }
 
     /// `value` read as `hint`: a constant written in that type and any
     /// other operand of another known type converted with a cast.
-    fn as_type(&mut self, value: &OldMachineTerm, hint: Hint, depth: usize) -> Option<Spelled> {
+    fn as_type(
+        &mut self,
+        value: MachineOperandView<'_>,
+        hint: Hint,
+        depth: usize,
+    ) -> Option<Spelled> {
         let literal = matches!(
-            value,
-            bits32_constant!(_) | int64_constant!(_) | uint64_constant!(_)
+            value.literal(),
+            Some(bits32_constant!(_) | int64_constant!(_) | uint64_constant!(_))
         );
         let own = self.hint_of(value);
         let needs_cast = !literal
@@ -1277,13 +1332,13 @@ impl Printer<'_> {
         } else {
             Some(hint)
         };
-        let spelled_value = match value {
+        let spelled_value = match value.literal() {
             // A constant in a 64-bit comparison is written in that type.
-            int64_constant!(bits) if hint == Hint::UInt64 => {
-                atom(format!("{}u64", constant_i64(*bits) as u64))
+            Some(int64_constant!(bits)) if hint == Hint::UInt64 => {
+                atom(format!("{}u64", constant_i64(bits) as u64))
             }
-            uint64_constant!(bits) if hint == Hint::Int64 => {
-                atom(format!("{}i64", constant_u64(*bits) as i64))
+            Some(uint64_constant!(bits)) if hint == Hint::Int64 => {
+                atom(format!("{}i64", constant_u64(bits) as i64))
             }
             _ => self.operand_as(value, inner_hint, depth)?,
         };
@@ -1306,24 +1361,22 @@ impl Printer<'_> {
     /// `(b->offset as int64) + 1i64`.
     fn operand_as(
         &mut self,
-        value: &OldMachineTerm,
+        value: MachineOperandView<'_>,
         hint: Option<Hint>,
         depth: usize,
     ) -> Option<Spelled> {
         self.spelled_load_type = None;
-        let spelled_value = self.bitvector(value, hint, depth)?;
+        let spelled_value = self.bitvector_operand(value, hint, depth)?;
         let wanted = match hint {
             Some(Hint::Int64) => "int64",
             Some(Hint::UInt64) => "uint64",
             _ => return Some(spelled_value),
         };
-        let converted = matches!(
-            value,
-            OldMachineTerm::MemoryLoad(_, _, crate::kernel::LoadKind::Bits64)
-        ) && self
-            .spelled_load_type
-            .and_then(Hint::of_type)
-            .is_some_and(|spelled| Some(spelled) != hint);
+        let converted = (value.read_kind() == Some(crate::kernel::LoadKind::Bits64))
+            && self
+                .spelled_load_type
+                .and_then(Hint::of_type)
+                .is_some_and(|spelled| Some(spelled) != hint);
         Some(if converted {
             cast(wanted, spelled_value)
         } else {
@@ -1332,95 +1385,67 @@ impl Printer<'_> {
     }
 
     /// The source type of a term, where it shows.
-    fn hint_of(&self, value: &OldMachineTerm) -> Option<Hint> {
-        use OldMachineTerm as B;
-        match value {
-            int64_constant!(_) => Some(Hint::Int64),
-            uint64_constant!(_) => Some(Hint::UInt64),
-            uint32_constant!(_) => Some(Hint::Unsigned32),
-            B::Variable(variable) => self
-                .labels
-                .source_types
-                .get(variable)
-                .and_then(|ty| Hint::of_type(*ty))
-                .or_else(|| {
-                    crate::kernel::registered_load_kind_for_variable(variable)
-                        .and_then(Hint::of_load)
-                }),
-            B::MemoryLoad(_, _, kind) => Hint::of_load(*kind),
-            cast_term!(Int64From32, _) | cast_term!(Int64FromUInt32, _) => Some(Hint::Int64),
-            cast_term!(UInt64From32, _)
-            | cast_term!(UInt64FromInt32, _)
-            | cast_term!(UInt64FromInt64, _) => Some(Hint::UInt64),
-            cast_term!(UInt32From64, _) => Some(Hint::Unsigned32),
-            B::Cast {
-                spelling: MachineCastSpelling::Generic,
-                to: destination,
-                ..
+    fn hint_of(&mut self, value: MachineOperandView<'_>) -> Option<Hint> {
+        if let MachineOperandView::Shared(root) = value {
+            if let Some(hint) = self.machine_hints.get(&root.id()) {
+                return *hint;
             }
-            | B::IntegerToMachine { destination, .. } => Hint::of_machine(*destination),
-            B::If {
-                then_term,
-                else_term,
-                ..
-            } => self.hint_of(then_term).or_else(|| self.hint_of(else_term)),
-            B::Unary {
-                format: MachineIntegerType::Int64,
-                op: MachineUnaryOp::BitwiseNot,
-                operand: _,
-            } => Some(Hint::Int64),
-            B::Unary {
-                format: MachineIntegerType::UInt64,
-                op: MachineUnaryOp::BitwiseNot,
-                operand: _,
-            } => Some(Hint::UInt64),
-            unary_term!(Int32, BitwiseNot, inner) => self.hint_of(inner),
-            _ => {
-                let (operator, left, right) = value.as_binary()?;
-                use crate::kernel::BitvectorBinaryOp as Op;
-                match operator {
-                    Op::Machine(
-                        MachineIntegerType::Int64,
-                        MachineBinaryOp::Add
-                        | MachineBinaryOp::Subtract
-                        | MachineBinaryOp::Multiply
-                        | MachineBinaryOp::Divide
-                        | MachineBinaryOp::Remainder
-                        | MachineBinaryOp::ShiftLeft
-                        | MachineBinaryOp::ShiftRight
-                        | MachineBinaryOp::BitwiseAnd
-                        | MachineBinaryOp::BitwiseOr
-                        | MachineBinaryOp::BitwiseXor,
-                    ) => Some(Hint::Int64),
-                    Op::Machine(
-                        MachineIntegerType::UInt64,
-                        MachineBinaryOp::Add
-                        | MachineBinaryOp::Subtract
-                        | MachineBinaryOp::Multiply
-                        | MachineBinaryOp::Divide
-                        | MachineBinaryOp::Remainder
-                        | MachineBinaryOp::ShiftLeft
-                        | MachineBinaryOp::ShiftRight
-                        | MachineBinaryOp::BitwiseAnd
-                        | MachineBinaryOp::BitwiseOr
-                        | MachineBinaryOp::BitwiseXor,
-                    ) => Some(Hint::UInt64),
-                    Op::Machine(
-                        crate::kernel::MachineIntegerType::UInt32,
-                        crate::kernel::MachineBinaryOp::Divide,
-                    )
-                    | Op::Machine(
-                        crate::kernel::MachineIntegerType::UInt32,
-                        crate::kernel::MachineBinaryOp::Remainder,
-                    )
-                    | Op::Machine(
-                        crate::kernel::MachineIntegerType::UInt32,
-                        crate::kernel::MachineBinaryOp::ShiftRight,
-                    ) => Some(Hint::Unsigned32),
-                    _ if operator.is_float() => None,
-                    _ => self.hint_of(left).or_else(|| self.hint_of(right)),
-                }
+            let hint = self.written_hint(value);
+            self.machine_hints.insert(root.id(), hint);
+            return hint;
+        }
+        self.written_hint(value)
+    }
+
+    fn written_hint(&mut self, value: MachineOperandView<'_>) -> Option<Hint> {
+        use crate::kernel::WrittenMachineLeaf as Leaf;
+        use MachineIntegerType as T;
+        let value = value.written_input_view();
+        match value.written_leaf() {
+            Some(Leaf::Literal(T::Int64, _)) => return Some(Hint::Int64),
+            Some(Leaf::Literal(T::UInt64, _)) => return Some(Hint::UInt64),
+            Some(Leaf::Literal(T::UInt32, _)) => return Some(Hint::Unsigned32),
+            Some(Leaf::Variable(variable)) => {
+                return self
+                    .labels
+                    .source_types
+                    .get(&variable)
+                    .and_then(|ty| Hint::of_type(*ty))
+                    .or_else(|| {
+                        crate::kernel::registered_load_kind_for_variable(&variable)
+                            .and_then(Hint::of_load)
+                    });
             }
+            Some(_) => return None,
+            None => {}
+        }
+        if let Some(kind) = value.read_kind() {
+            return Hint::of_load(kind);
+        }
+        if let Some((_, _, destination, _)) = value.cast() {
+            return Hint::of_machine(destination);
+        }
+        if let Some(destination) = value.integer_conversion_destination() {
+            return Hint::of_machine(destination);
+        }
+        if let Some((_, [yes, no])) = value.conditional_view() {
+            return self.hint_of(yes).or_else(|| self.hint_of(no));
+        }
+        if let Some((format, MachineUnaryOp::BitwiseNot, inner)) = value.unary() {
+            return match format {
+                T::Int64 | T::UInt64 => Hint::of_machine(format),
+                T::Int32 => self.hint_of(inner),
+                _ => None,
+            };
+        }
+        let (format, operator, [left, right]) = value.binary()?;
+        match (format, operator) {
+            (T::Int64 | T::UInt64, _) => Hint::of_machine(format),
+            (
+                T::UInt32,
+                MachineBinaryOp::Divide | MachineBinaryOp::Remainder | MachineBinaryOp::ShiftRight,
+            ) => Some(Hint::Unsigned32),
+            _ => self.hint_of(left).or_else(|| self.hint_of(right)),
         }
     }
 
@@ -1458,7 +1483,7 @@ impl Printer<'_> {
             {
                 Some(atom(value.to_string()))
             }
-            Term::ProgramValue(value) => self.cvalue(value.old_form(), depth + 1),
+            Term::ProgramValue(value) => self.stored_cvalue(value, depth + 1),
             Term::Algebraic(value) => self.algebraic(value.old_form(), depth + 1),
             Term::Sequence(value) => self.sequence(value, depth + 1),
             _ if !self.source_mode() => None,
@@ -1574,6 +1599,9 @@ impl Printer<'_> {
         }
         let depth = depth + 1;
         let view = Renderer::written_machine_view(view);
+        if let Some(application) = view.counted_application() {
+            return self.application_count(application, depth);
+        }
         if let Some(leaf) = view.written_leaf() {
             return self.machine_leaf(leaf, hint, depth);
         }
@@ -1657,154 +1685,166 @@ impl Printer<'_> {
                 0,
             ));
         }
-        let written = view.written_predicate_operand();
-        let value = written.as_ref();
-        use OldMachineTerm as B;
-        match value {
-            B::PureApplicationCount(_) => return self.slice_count(value, depth),
-            B::MemoryLoad(_, _, crate::kernel::LoadKind::SliceCount) => {
-                return self.slice_count(value, depth);
+        if let Some((point, address, kind)) = view.written_read_point()
+            && kind != crate::kernel::LoadKind::SliceCount
+        {
+            if self.source_mode()
+                && !self.labels.source_read_names.is_empty()
+                && let Some(name) = self.labels.source_read_name_for((
+                    crate::kernel::KernelMemoryRead::at(point.clone(), &address),
+                    kind,
+                ))
+            {
+                return Some(atom(name.to_owned()));
             }
-            B::MemoryLoad(memory, pointer, kind) => {
-                if self.source_mode()
-                    && let Some(name) = self.labels.source_read_name_for(value)
-                {
-                    return Some(atom(name.to_string()));
-                }
-                return self.load(memory.shared_memory().as_ref(), pointer, *kind, depth);
-            }
-            _ => {}
+            return self.load_at(point, &address, kind, depth);
         }
-        if let Some((operator, left, right)) = value.as_binary() {
+        if let Some((format, op, [left, right])) = view.binary() {
+            use MachineBinaryOp as Op;
             if !self.source_mode()
                 && !matches!(
-                    value,
-                    binary_term!(Int32, Add, ..)
-                        | binary_term!(Int32, Subtract, ..)
-                        | binary_term!(Int32, Multiply, ..)
-                        | B::Binary {
-                            format: MachineIntegerType::UInt64,
-                            op: MachineBinaryOp::Add
-                                | MachineBinaryOp::Subtract
-                                | MachineBinaryOp::Multiply
-                                | MachineBinaryOp::Divide
-                                | MachineBinaryOp::Remainder,
-                            ..
-                        }
+                    (format, op),
+                    (
+                        MachineIntegerType::Int32,
+                        Op::Add | Op::Subtract | Op::Multiply
+                    ) | (
+                        MachineIntegerType::UInt64,
+                        Op::Add | Op::Subtract | Op::Multiply | Op::Divide | Op::Remainder
+                    )
                 )
             {
                 return None;
             }
-            let symbol = operator.program_symbol();
-            let precedence = match symbol {
-                "*" | "/" | "%" => MULTIPLY,
-                "+" | "-" => ADD,
-                "<<" | ">>" => SHIFT,
-                "&" => BITWISE_AND,
-                "^" => BITWISE_XOR,
-                _ => BITWISE_OR,
-            };
-            let operand_hint = self.hint_of(value).or(hint);
-            // The right operand of a shift is a count, not a value of the
-            // shifted type.
-            let right_hint = if precedence == SHIFT {
+            let symbol = crate::kernel::BitvectorBinaryOp::Machine(format, op).program_symbol();
+            let operand_hint = self.hint_of(view).or(hint);
+            let right_hint = if matches!(symbol, "<<" | ">>") {
                 None
             } else {
                 operand_hint
             };
-            let (left, right) = match operator {
-                crate::kernel::BitvectorBinaryOp::Float32(_) => (
-                    self.float_operand(left, true, depth)?,
-                    self.float_operand(right, true, depth)?,
-                ),
-                crate::kernel::BitvectorBinaryOp::Float64(_) => (
-                    self.float_operand(left, false, depth)?,
-                    self.float_operand(right, false, depth)?,
-                ),
-                _ => (
-                    self.operand_as(left, operand_hint, depth)?,
-                    self.operand_as(right, right_hint, depth)?,
-                ),
-            };
-            return Some(spelled(
-                format!(
-                    "{} {symbol} {}",
-                    operand(left, precedence),
-                    operand(right, precedence + 1)
-                ),
-                precedence,
+            let left = self.operand_as(left, operand_hint, depth)?;
+            let right = self.operand_as(right, right_hint, depth)?;
+            return Some(binary_spelling(symbol, left, right));
+        }
+        if let Some((_, MachineUnaryOp::BitwiseNot, child)) = view.unary() {
+            if !self.source_mode() {
+                return None;
+            }
+            let child = self.bitvector_operand(child, hint, depth)?;
+            return Some(spelled(format!("~{}", operand(child, UNARY)), UNARY));
+        }
+        if let Some(matched) = view.matched() {
+            if !self.source_mode() {
+                return None;
+            }
+            let scrutinee = self.algebraic(&matched.scrutinee, depth)?;
+            if let [arm] = matched.arms.as_slice()
+                && let Some(body) = arm.body.variable()
+                && let Some(index) = projected_binding(&arm.variant, &arm.bindings, *body)
+            {
+                return Some(atom(crate::surface::tuples::spell_projection(
+                    &scrutinee.text,
+                    index,
+                )));
+            }
+            let mut spelled_arms = Vec::new();
+            for arm in matched.arms {
+                let (pattern, bound) =
+                    self.arm_pattern(arm.variant, &arm.bindings, arm.binding_names);
+                let body = self.bitvector_operand(arm.body, hint, depth);
+                self.bound.truncate(self.bound.len() - bound);
+                spelled_arms.push(format!("{pattern} => {}", body?.text));
+            }
+            return Some(atom(format!(
+                "match {} {{ {} }}",
+                scrutinee.text,
+                spelled_arms.join(", ")
+            )));
+        }
+        if let Some((name, words)) = view.word_call() {
+            if !self.source_mode() {
+                return None;
+            }
+            if let Some(layout) = crate::kernel::layout_term_spelling(name, words.len()) {
+                return Some(atom(crate::languages::display_source_names(&layout)));
+            }
+            if name == "c_float32_to_float64" && words.len() == 1 {
+                let child = words.iter().next()?;
+                let child = match child.literal() {
+                    Some(literal) => self.float_operand(&literal, true, depth)?,
+                    None => self.bitvector_operand(child, None, depth)?,
+                };
+                return Some(cast("double", child));
+            }
+            let arguments = words
+                .iter()
+                .map(|word| {
+                    self.bitvector_operand(word, None, depth)
+                        .map(|value| value.text)
+                })
+                .collect::<Option<Vec<_>>>()?;
+            return Some(atom(format!("{name}({})", arguments.join(", "))));
+        }
+        if let MachineOperandView::Shared(root) = view
+            && let crate::kernel::KernelTermNode::Call { name, arguments } = root.node()
+        {
+            if !self.source_mode() {
+                return None;
+            }
+            let arguments = arguments
+                .iter()
+                .map(|slot| slot.boolean_call_argument_descriptor().ok())
+                .collect::<Option<Vec<_>>>()?;
+            return self.call(name, &arguments, depth);
+        }
+        if let Some(address) = view.integer_address() {
+            if !self.source_mode() {
+                return None;
+            }
+            return Some(cast(
+                "uint64",
+                self.pointer(&address.export().ok()?, depth)?,
             ));
+        }
+        let written = view.written_predicate_operand();
+        let value = written.as_ref();
+        use OldMachineTerm as B;
+        match value {
+            B::MemoryLoad(_, read, crate::kernel::LoadKind::SliceCount) => {
+                let place = self.place_at(read.load().cell(), depth);
+                return Some(atom(slice_component("len", &place, false)));
+            }
+            _ => {}
         }
         if !self.source_mode() {
             return None;
         }
+        if let Some((operator, left, right)) = value.as_binary() {
+            use crate::kernel::BitvectorBinaryOp as Op;
+            let single = match operator {
+                Op::Float32(_) => true,
+                Op::Float64(_) => false,
+                Op::Machine(..) => return self.bitvector(value, hint, depth),
+            };
+            let left = self.float_operand(left, single, depth)?;
+            let right = self.float_operand(right, single, depth)?;
+            return Some(binary_spelling(operator.program_symbol(), left, right));
+        }
         if let Some((operator, inner)) = value.as_unary() {
             use crate::kernel::BitvectorUnaryOp as U;
-            let (prefix, inner) = match operator {
-                U::Machine(_, MachineUnaryOp::BitwiseNot) => {
-                    ("~", self.bitvector(inner, hint, depth)?)
-                }
-                U::Float32Negate => ("-", self.float_operand(inner, true, depth)?),
-                U::Float64Negate => ("-", self.float_operand(inner, false, depth)?),
-                U::Cast { .. } => unreachable!("cast handled above"),
+            let single = match operator {
+                U::Float32Negate => true,
+                U::Float64Negate => false,
+                _ => return self.bitvector(value, hint, depth),
             };
-            return Some(spelled(format!("{prefix}{}", operand(inner, UNARY)), UNARY));
+            let inner = self.float_operand(inner, single, depth)?;
+            return Some(spelled(format!("-{}", operand(inner, UNARY)), UNARY));
         }
         match value {
             B::RangeFold { .. } => {
                 self.bitvector_operand(MachineOperandView::Old(value), hint, depth)
             }
-            B::PureFunctionApplication { name, arguments }
-                if name == "c_float32_to_float64" && arguments.len() == 1 =>
-            {
-                Some(cast(
-                    "double",
-                    self.float_operand(&arguments[0], true, depth)?,
-                ))
-            }
-            B::PureFunctionApplication { name, arguments }
-                if let Some(spelled) =
-                    crate::kernel::layout_term_spelling(name, arguments.len()) =>
-            {
-                Some(atom(crate::languages::display_source_names(&spelled)))
-            }
-            B::PureFunctionApplication { name, arguments } => {
-                let mut spelled_arguments = Vec::new();
-                for argument in arguments {
-                    spelled_arguments.push(self.bitvector(argument, None, depth)?.text);
-                }
-                Some(atom(format!("{name}({})", spelled_arguments.join(", "))))
-            }
             B::ClickFunctionApplication { name, arguments } => self.call(name, arguments, depth),
-            B::AlgebraicMatch { scrutinee, arms } => {
-                let scrutinee = self.algebraic(scrutinee, depth)?;
-                if let [arm] = arms.as_slice()
-                    && let OldMachineTerm::Variable(body) = &arm.body
-                    && let Some(index) = projected_binding(&arm.variant, &arm.bindings, *body)
-                {
-                    return Some(atom(crate::surface::tuples::spell_projection(
-                        &scrutinee.text,
-                        index,
-                    )));
-                }
-                let mut spelled_arms = Vec::new();
-                for arm in arms {
-                    let (pattern, bound) =
-                        self.arm_pattern(&arm.variant, &arm.bindings, &arm.binding_names);
-                    let body = self.bitvector(&arm.body, hint, depth);
-                    self.bound.truncate(self.bound.len() - bound);
-                    spelled_arms.push(format!("{pattern} => {}", body?.text));
-                }
-                Some(atom(format!(
-                    "match {} {{ {} }}",
-                    scrutinee.text,
-                    spelled_arms.join(", ")
-                )))
-            }
-            B::IntegerAddress(pointer, _) => {
-                let pointer = self.pointer(pointer, depth)?;
-                Some(cast("uint64", pointer))
-            }
             _ => self.placeholder(|_| "<value>".into()),
         }
     }
@@ -1911,6 +1951,82 @@ impl Printer<'_> {
         }
     }
 
+    fn load_at(
+        &mut self,
+        point: &crate::kernel::ProgramPoint,
+        address: &Address,
+        kind: crate::kernel::LoadKind,
+        depth: usize,
+    ) -> Option<Spelled> {
+        // A detached memory can remember where it first occurred. Only a
+        // read on a path selected a point of its own.
+        let Some(id) = point.read_version_id() else {
+            return self.load(point.memory(), address, kind, depth);
+        };
+        if self.mode == Mode::ExactIdentity {
+            return None;
+        }
+        // A report may give one point several source selectors. The established
+        // memory spelling keeps the first such selector and its declarations.
+        // A current view can also still select the same untouched cell version.
+        let memory_name = self
+            .labels
+            .source_memory_context(point.memory())
+            .map(|(name, _)| name);
+        let selected_name = self
+            .labels
+            .source_points
+            .get(&id)
+            .map(|(name, _)| name.as_str());
+        if memory_name.is_some() && memory_name == selected_name
+            || memory_name == Some(ENTRY_POINT) && point.is_entry_read()
+            || memory_name == Some("current")
+                && self.labels.current_state.as_ref().is_some_and(|state| {
+                    let current = state.program_point();
+                    current.names_read_view(point)
+                        || kind
+                            .scalar_read_type()
+                            .and_then(|ty| current.read_version(address, ty))
+                            .is_some_and(|version| version.names_read_view(point))
+                })
+        {
+            return self.load(point.memory(), address, kind, depth);
+        }
+        // Detached and projected memories can carry a legacy origin that no
+        // recorded view names. They use the established memory spelling.
+        if self.labels.current_point != Some(id)
+            && !self.labels.source_points.contains_key(&id)
+            && self
+                .labels
+                .recorded_states
+                .as_ref()
+                .and_then(|states| states.point_naming_read(point))
+                .is_none()
+        {
+            return self.load(point.memory(), address, kind, depth);
+        }
+        let (point, naming) = self.labels.definedness_point_context(id);
+        let outer = self.before_return;
+        self.before_return = outer || point.is_some();
+        let outer_naming = std::mem::replace(&mut self.labels.naming, naming.clone());
+        let place = if self.source_mode()
+            && let Some(referent) = self.reference_referent(address)
+        {
+            Some(atom(referent))
+        } else {
+            self.load_place(&naming, address, kind, depth)
+        };
+        self.labels.naming = outer_naming;
+        self.before_return = outer;
+        let place = place?;
+        Some(match point.as_deref() {
+            None | Some("current") => place,
+            Some(ENTRY_POINT) => atom(format!("old({})", place.text)),
+            Some(point) if point.len() <= 256 => atom(format!("at({point}, {})", place.text)),
+            _ => return None,
+        })
+    }
+
     fn load(
         &mut self,
         memory: &SymbolicMemory,
@@ -1977,13 +2093,14 @@ impl Printer<'_> {
                 .zip(&naming.1)
                 .filter(|(name, _)| name.name().len() <= 256)
                 .filter(|(_, value)| match value {
-                    crate::kernel::ProgramExpression::Value(
-                        crate::kernel::ProgramValue::Pointer(base),
-                    ) => base
-                        .program_type()
-                        .pointee_type()
-                        .and_then(crate::kernel::LoadKind::of_type)
-                        .is_some_and(|read| read.reads_word_of(kind)),
+                    crate::kernel::ProgramExpression::Value(literal_value)
+                        if let Some(base) = literal_value.value().pointer() =>
+                    {
+                        base.program_type()
+                            .pointee_type()
+                            .and_then(crate::kernel::LoadKind::of_type)
+                            .is_some_and(|read| read.reads_word_of(kind))
+                    }
                     _ => true,
                 })
                 .map(|(name, value)| (name.clone(), value.clone()))
@@ -2058,13 +2175,15 @@ impl Printer<'_> {
     ) -> bool {
         naming.as_deref().is_some_and(|naming| {
             naming.1.iter().any(|value| match value {
-                crate::kernel::ProgramExpression::Value(crate::kernel::ProgramValue::Pointer(
-                    base,
-                )) if base.address().base == pointer.base => base
-                    .program_type()
-                    .pointee_type()
-                    .and_then(crate::kernel::LoadKind::of_type)
-                    .is_some_and(|read| !read.reads_word_of(kind)),
+                crate::kernel::ProgramExpression::Value(literal_value)
+                    if let Some(base) = literal_value.value().pointer()
+                        && base.address().base == pointer.base =>
+                {
+                    base.program_type()
+                        .pointee_type()
+                        .and_then(crate::kernel::LoadKind::of_type)
+                        .is_some_and(|read| !read.reads_word_of(kind))
+                }
                 _ => false,
             })
         })
@@ -2320,7 +2439,7 @@ impl Printer<'_> {
     fn byte_range(
         &mut self,
         base: &Address,
-        bytes: &OldMachineTerm,
+        bytes: MachineOperandView<'_>,
         wide: bool,
         depth: usize,
     ) -> String {
@@ -2351,34 +2470,33 @@ impl Printer<'_> {
             None => self.element_width(base),
         };
         let count = match width {
-            Some(1) => self.bitvector(bytes, hint, depth),
-            Some(width) => match bytes {
-                bits32_constant!(value) if i64::from(constant_u32(*value)) % width == 0 => {
-                    Some(atom((i64::from(constant_u32(*value)) / width).to_string()))
+            Some(1) => self.bitvector_operand(bytes, hint, depth),
+            Some(width) => {
+                if let Some(bits) = bytes.written_word32()
+                    && i64::from(bits) % width == 0
+                {
+                    Some(atom((i64::from(bits) / width).to_string()))
+                } else if let Some(uint64_constant!(value)) = bytes.literal()
+                    && (constant_u64(value) as i64) % width == 0
+                {
+                    Some(atom(format!("{}u64", constant_u64(value) as i64 / width)))
+                } else if let Some((
+                    MachineIntegerType::Int32 | MachineIntegerType::UInt64,
+                    MachineBinaryOp::Multiply,
+                    [left, right],
+                )) = bytes.binary()
+                {
+                    if right.word32_constant().map(i64::from) == Some(width) {
+                        self.bitvector_operand(left, hint, depth)
+                    } else if left.word32_constant().map(i64::from) == Some(width) {
+                        self.bitvector_operand(right, hint, depth)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
                 }
-                uint64_constant!(value) if (constant_u64(*value) as i64) % width == 0 => {
-                    Some(atom(format!("{}u64", constant_u64(*value) as i64 / width)))
-                }
-                binary_term!(Int32, Multiply, left, right)
-                | OldMachineTerm::Binary {
-                    format: MachineIntegerType::UInt64,
-                    op: MachineBinaryOp::Multiply,
-                    left,
-                    right,
-                } if right.as_const().map(i64::from) == Some(width) => {
-                    self.bitvector(left, hint, depth)
-                }
-                binary_term!(Int32, Multiply, left, right)
-                | OldMachineTerm::Binary {
-                    format: MachineIntegerType::UInt64,
-                    op: MachineBinaryOp::Multiply,
-                    left,
-                    right,
-                } if left.as_const().map(i64::from) == Some(width) => {
-                    self.bitvector(right, hint, depth)
-                }
-                _ => None,
-            },
+            }
             None => None,
         };
         match (count, element) {
@@ -2396,7 +2514,7 @@ impl Printer<'_> {
             (Some(count), None) => format!("{}[0..{}]", operand(address, ATOM), count.text),
             (None, _) => {
                 let bytes = self
-                    .bitvector(bytes, hint, depth)
+                    .bitvector_operand(bytes, hint, depth)
                     .map_or_else(|| "…".into(), |bytes| bytes.text);
                 format!("({} as (uint8 *))[0..{bytes}]", operand(address, CAST))
             }
@@ -2414,10 +2532,7 @@ impl Printer<'_> {
             .iter()
             .zip(&tables.1)
             .find_map(|(parameter, value)| {
-                let crate::kernel::ProgramExpression::Value(crate::kernel::ProgramValue::Pointer(
-                    base,
-                )) = value
-                else {
+                let Some(base) = value.pointer_literal() else {
                     return None;
                 };
                 if !parameter.is_reference() || base.address() != pointer {
@@ -2445,9 +2560,10 @@ impl Printer<'_> {
             .iter()
             .zip(&tables.1)
             .find_map(|(parameter, value)| match value {
-                crate::kernel::ProgramExpression::Value(crate::kernel::ProgramValue::Pointer(
-                    _,
-                )) if parameter.name() == name => {
+                crate::kernel::ProgramExpression::Value(literal_value)
+                    if let Some(_) = literal_value.value().pointer()
+                        && parameter.name() == name =>
+                {
                     Some(crate::surface::diagnostics::diagnostic_parameter_element_width(parameter))
                 }
                 _ => None,
@@ -2472,11 +2588,11 @@ impl Printer<'_> {
                 .iter()
                 .zip(&tables.1)
                 .find_map(|(parameter, value)| match value {
-                    crate::kernel::ProgramExpression::Value(
-                        crate::kernel::ProgramValue::Pointer(base),
-                    ) if base.address().base == pointer.base
-                        && base.address().offset == *base_offset
-                        && parameter.name().len() <= 256 =>
+                    crate::kernel::ProgramExpression::Value(literal_value)
+                        if let Some(base) = literal_value.value().pointer()
+                            && base.address().base == pointer.base
+                            && base.address().offset == *base_offset
+                            && parameter.name().len() <= 256 =>
                     {
                         Some(parameter)
                     }
@@ -2524,9 +2640,10 @@ impl Printer<'_> {
             .iter()
             .zip(&tables.1)
             .find_map(|(parameter, value)| match value {
-                crate::kernel::ProgramExpression::Value(crate::kernel::ProgramValue::Pointer(
-                    pointer,
-                )) if pointer.address() == base => {
+                crate::kernel::ProgramExpression::Value(literal_value)
+                    if let Some(pointer) = literal_value.value().pointer()
+                        && pointer.address() == base =>
+                {
                     Some(crate::surface::diagnostics::diagnostic_parameter_element_width(parameter))
                 }
                 _ => None,
@@ -2549,7 +2666,7 @@ impl Printer<'_> {
             }
             ResourceFact::Own(_, quantity) => {
                 let quantity = self
-                    .bitvector(quantity.old_form(), None, 0)
+                    .bitvector_operand(quantity.operand_view(), None, 0)
                     .map_or_else(|| "…".into(), |v| v.text);
                 format!("owns {text} (quantity {quantity})")
             }
@@ -2735,12 +2852,64 @@ impl Printer<'_> {
         }
     }
 
+    fn stored_cvalue(
+        &mut self,
+        value: &crate::kernel::StoredProgramValue,
+        depth: usize,
+    ) -> Option<Spelled> {
+        let Some((format, word)) = value.value().written_machine() else {
+            return self.cvalue(value.old_form(), depth);
+        };
+        if let Err(elided) = self.enter(depth) {
+            return elided;
+        }
+        self.machine_cvalue(format, word.written_input_view(), depth + 1)
+    }
+
+    fn machine_cvalue(
+        &mut self,
+        format: MachineIntegerType,
+        word: MachineOperandView<'_>,
+        depth: usize,
+    ) -> Option<Spelled> {
+        use MachineIntegerType as T;
+        if !self.source_mode() {
+            return match format {
+                T::Int64 | T::UInt64 => self.bitvector_operand(word, None, depth),
+                T::Int32 | T::UInt32 => self
+                    .exact_operand(word, Some(format == T::Int32), depth)
+                    .map(|text| spelled(text, SHIFT)),
+                _ => None,
+            };
+        }
+        let rendered = self.bitvector_operand(word, Hint::of_machine(format), depth)?;
+        let suffix = match format {
+            T::Int8 => "i8",
+            T::Int16 => "i16",
+            T::UInt8 => "u8",
+            T::UInt16 => "u16",
+            _ => return Some(rendered),
+        };
+        Some(if word.literal().is_some() {
+            atom(typed_literal(rendered.text, suffix))
+        } else {
+            rendered
+        })
+    }
+
     fn cvalue(&mut self, value: &crate::kernel::ProgramValue, depth: usize) -> Option<Spelled> {
         if let Err(elided) = self.enter(depth) {
             return elided;
         }
         let depth = depth + 1;
         use crate::kernel::ProgramValue;
+        if let crate::kernel::integer_c_value!(word) = value.numeric_value() {
+            let format =
+                MachineIntegerType::from_program_type(value.numeric_value().program_type())?;
+            if self.source_mode() || !matches!(value, ProgramValue::PointerInteger(_)) {
+                return self.machine_cvalue(format, MachineOperandView::Old(word), depth);
+            }
+        }
         if !self.source_mode() {
             return match value {
                 ProgramValue::Bool(value) if value.bool_constant_value() == Some(false) => {
@@ -2749,15 +2918,7 @@ impl Printer<'_> {
                 ProgramValue::Bool(value) if value.bool_constant_value() == Some(true) => {
                     Some(atom("true"))
                 }
-                ProgramValue::Bool(value)
-                | ProgramValue::Int64(value)
-                | ProgramValue::UInt64(value) => self.bitvector(value, None, depth),
-                ProgramValue::Int32(value) => self
-                    .exact_operand(value, Some(true), depth)
-                    .map(|text| spelled(text, SHIFT)),
-                ProgramValue::UInt32(value) => self
-                    .exact_operand(value, Some(false), depth)
-                    .map(|text| spelled(text, SHIFT)),
+                ProgramValue::Bool(value) => self.bitvector(value, None, depth),
                 ProgramValue::Pointer(pointer) => {
                     let naming = self.labels.naming.clone()?;
                     self.exact_pointer_value(pointer, &naming).map(atom)
@@ -2765,15 +2926,6 @@ impl Printer<'_> {
                 _ => None,
             };
         }
-        let typed = |printer: &mut Self, value: &OldMachineTerm, hint: Hint, suffix: &str| {
-            let spelled_value = printer.bitvector(value, Some(hint), depth)?;
-            Some(match value {
-                bits32_constant!(_) | native_constant!(_, _) if !suffix.is_empty() => {
-                    atom(typed_literal(spelled_value.text, suffix))
-                }
-                _ => spelled_value,
-            })
-        };
         match value.numeric_value() {
             ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
             ProgramValue::Parameter(term) => self.algebraic(term, depth),
@@ -2787,19 +2939,7 @@ impl Printer<'_> {
             ProgramValue::Bool(value) => {
                 self.bitvector(value, Some(Hint::Narrow { signed: false }), depth)
             }
-            ProgramValue::Int8(value) => typed(self, value, Hint::Narrow { signed: true }, "i8"),
-            ProgramValue::Int16(value) => typed(self, value, Hint::Narrow { signed: true }, "i16"),
-            ProgramValue::UInt8(value) => typed(self, value, Hint::Narrow { signed: false }, "u8"),
-            ProgramValue::UInt16(value) => {
-                typed(self, value, Hint::Narrow { signed: false }, "u16")
-            }
-            ProgramValue::Int32(value) => typed(self, value, Hint::Signed32, ""),
-            ProgramValue::UInt32(value) => typed(self, value, Hint::Unsigned32, ""),
-            ProgramValue::Int64(value) => typed(self, value, Hint::Int64, ""),
-            ProgramValue::UInt64(value) => typed(self, value, Hint::UInt64, ""),
-            ProgramValue::Int128(value) | ProgramValue::UInt128(value) => {
-                self.bitvector(value, None, depth)
-            }
+            crate::kernel::integer_c_value!(_) => unreachable!("integer rendered above"),
             value @ (ProgramValue::Float32(_) | ProgramValue::Float64(_))
                 if crate::surface::diagnostics::exact_float_literal_spelling(value).is_some() =>
             {
@@ -2858,36 +2998,36 @@ impl Printer<'_> {
                 named,
             ));
         }
-        let count = slice.len()?;
+        let count = slice.shared().element_count_operand()?;
         let thin = slice.as_ptr();
         let address = thin.address();
         if matches!(address.offset.view(), OffsetView::Constant(0)) {
-            match (&address.base, count) {
-                (
-                    crate::kernel::AddressBase::Symbolic(variable),
-                    OldMachineTerm::Variable(counted),
-                ) if counted.counted_slice() == Some(*variable) => {
+            match (&address.base, count.written_input_view().variable()) {
+                (crate::kernel::AddressBase::Symbolic(variable), Some(counted))
+                    if counted.counted_slice() == Some(*variable) =>
+                {
                     let named = self.slice_bound.get(variable).map_or(string, |element| {
                         *element == crate::kernel::SliceElement::Str
                     });
                     // A slice a recorded state held is that local, not its
                     // data pointer's spelling.
-                    if let Some((name, _)) = self.labels.recorded_slice_name(count) {
+                    if let Some((name, _)) = self.labels.recorded_slice_name(counted) {
                         return Some((atom(name), named));
                     }
                     return Some((self.pointer(address, depth)?, named));
                 }
-                (
-                    crate::kernel::AddressBase::SliceData(load),
-                    OldMachineTerm::MemoryLoad(_, read, crate::kernel::LoadKind::SliceCount),
-                ) if read.load() == load => {
+                (crate::kernel::AddressBase::SliceData(load), _)
+                    if count.names_slice_load(load) =>
+                {
                     return Some((atom(self.place_at(load.cell(), depth)), string));
                 }
                 _ => {}
             }
         }
         let data = self.slice_data(address, depth)?.text;
-        let count = self.bitvector(count, Some(Hint::UInt64), depth)?.text;
+        let count = self
+            .bitvector_operand(count, Some(Hint::UInt64), depth)?
+            .text;
         // A subslice the kernel recorded where it was built, whose bounds
         // were owed there, is spelled as written.
         if crate::surface::diagnostics::rust_spelling()
@@ -2916,25 +3056,15 @@ impl Printer<'_> {
         self.pointer(address, depth)
     }
 
-    /// A slice's count, `s.len()` of the slice that names it: a slice a
-    /// variable names, a slice-valued pure call, or a slice cell's place.
-    fn slice_count(&mut self, count: &OldMachineTerm, depth: usize) -> Option<Spelled> {
-        let (slice, string) = match count {
-            OldMachineTerm::Variable(variable) => {
-                return self.slice_count_variable(*variable, depth);
-            }
-            OldMachineTerm::PureApplicationCount(application) => (
-                self.call(application.name(), application.arguments(), depth + 1)?
-                    .text,
-                crate::surface::diagnostics::slice_result_element(application.name())
-                    == Some(crate::kernel::SliceElement::Str),
-            ),
-            OldMachineTerm::MemoryLoad(_, read, crate::kernel::LoadKind::SliceCount) => {
-                (self.place_at(read.load().cell(), depth), false)
-            }
-            _ => return None,
-        };
-        Some(atom(slice_component("len", &slice, string)))
+    fn application_count(
+        &mut self,
+        application: &crate::kernel::SharedPureApplication,
+        depth: usize,
+    ) -> Option<Spelled> {
+        let slice = self.call(application.name(), application.arguments(), depth + 1)?;
+        let string = crate::surface::diagnostics::slice_result_element(application.name())
+            == Some(crate::kernel::SliceElement::Str);
+        Some(atom(slice_component("len", &slice.text, string)))
     }
 
     fn slice_count_variable(&mut self, count: Variable, depth: usize) -> Option<Spelled> {
@@ -2947,13 +3077,8 @@ impl Printer<'_> {
                 element == crate::kernel::SliceElement::Str,
             )));
         }
-        if let Some((_, point, name, string)) = self
-            .labels
-            .recorded_slices
-            .iter()
-            .find(|(known, _, _, _)| MachineOperandView::from(known).variable() == Some(&count))
-        {
-            let value = slice_component("len", name, *string);
+        if let Some((point, name, string)) = self.labels.recorded_slice(&count) {
+            let value = slice_component("len", name, string);
             return Some(atom(match point {
                 Some(point) => format!("at({point}, {value})"),
                 None => value,
@@ -2980,11 +3105,12 @@ impl Printer<'_> {
             .iter()
             .zip(&naming.1)
             .find_map(|(name, value)| match value {
-                crate::kernel::ProgramExpression::Value(crate::kernel::ProgramValue::Pointer(
-                    base,
-                )) if base == pointer
-                    && base.program_type() == pointer.program_type()
-                    && name.name().len() <= 256 =>
+                crate::kernel::ProgramExpression::Value(literal_value)
+                    if let Some(base) = literal_value.value().pointer()
+                        && base == pointer
+                        && (!pointer.is_wide() || base.same_written_slice_components(pointer))
+                        && base.program_type() == pointer.program_type()
+                        && name.name().len() <= 256 =>
                 {
                     Some(name.name().to_owned())
                 }
@@ -3040,11 +3166,12 @@ impl Printer<'_> {
             {
                 self.machine_argument_leaf(value.ty(), leaf, depth + 1)
             }
-            // Explicit output boundary of the native diagnostic renderer.
-            PureFunctionArgument::SharedMachine(value) => self.cvalue(
-                &value.ty().value_from_term(value.structural_value().clone()),
-                depth + 1,
-            ),
+            PureFunctionArgument::SharedMachine(value) => {
+                if let Err(elided) = self.enter(depth + 1) {
+                    return elided;
+                }
+                self.machine_cvalue(value.ty(), value.operand_view(), depth + 2)
+            }
             PureFunctionArgument::Integer(value) => self.integer(value, depth + 1),
             PureFunctionArgument::Algebraic(value) => self.algebraic(value, depth + 1),
             PureFunctionArgument::ArrayRef {
@@ -3286,13 +3413,7 @@ impl Printer<'_> {
             _ if !self.source_mode() => None,
             IntegerTerm::Machine(value) => {
                 let hint = Hint::of_machine(value.ty());
-                let value = if let Some(root) = value.shared_operand()
-                    && matches!(root.node(), crate::kernel::KernelTermNode::Fold(_))
-                {
-                    self.bitvector_operand(MachineOperandView::Shared(root), hint, depth)?
-                } else {
-                    self.operand_as(value.value(), hint, depth)?
-                };
+                let value = self.operand_as(value.operand_view(), hint, depth)?;
                 Some(atom(format!("to_integer({})", value.text)))
             }
             IntegerTerm::TruncatingQuotient(a, b) | IntegerTerm::TruncatingRemainder(a, b) => {
@@ -3623,10 +3744,10 @@ mod tests {
             ),
         ];
         let arguments = [
-            crate::kernel::ProgramExpression::Value(ProgramValue::Float64(
+            crate::kernel::ProgramExpression::value(ProgramValue::Float64(
                 OldMachineTerm::Variable(Variable(7)),
             )),
-            crate::kernel::ProgramExpression::Value(ProgramValue::Float32(
+            crate::kernel::ProgramExpression::value(ProgramValue::Float32(
                 OldMachineTerm::Variable(Variable(8)),
             )),
         ];
@@ -4101,6 +4222,73 @@ mod tests {
     }
 
     #[test]
+    fn retained_loads_name_the_selected_point_when_the_memory_is_shared() {
+        use crate::kernel::{KernelTerm, KernelTermExport, MachineIntegerType};
+        let _session = crate::kernel::VerificationSession::enter();
+        let address = Address::new(
+            crate::kernel::AddressBase::ExternalArgument,
+            crate::kernel::AddressOffset::constant(0),
+        );
+        let pointer = ProgramValue::typed_pointer(address.clone(), ProgramType::Int32Pointer);
+        let before = ExecutionState::new()
+            .with_local("before_ptr", pointer.clone())
+            .begin_function_entry_memory();
+        let now = ExecutionState::new()
+            .with_local("current_ptr", pointer)
+            .begin_function_entry_memory();
+        assert_ne!(before.observation_point_id(), now.observation_point_id());
+        let mut labels = MemoryStateLabels::with_state(ParameterBinding::default(), &now);
+        labels.source_state(&before, "before".into());
+        let exports = KernelTermExport::machine_export_count();
+        let [earlier, current] = [&before, &now].map(|state| {
+            KernelTerm::scalar_read_descriptor(
+                MachineIntegerType::Int32,
+                &state
+                    .program_point()
+                    .entry_integer_version(&address, LoadKind::Int32)
+                    .expect("selected entry read"),
+                &address,
+                LoadKind::Int32,
+            )
+            .unwrap()
+        });
+        for (root, name) in [(&earlier, "before_ptr"), (&current, "current_ptr")] {
+            let text = printer(&mut labels, Mode::Source)
+                .bitvector_operand(MachineOperandView::Shared(&root), Some(Hint::Signed32), 0)
+                .unwrap()
+                .text;
+            assert!(text.contains(name), "{text}");
+            assert_eq!(
+                text.starts_with("at(before, "),
+                name == "before_ptr",
+                "{text}"
+            );
+            assert!(!root.has_cached_machine_leaf());
+        }
+        let difference = KernelTerm::machine_binary_shared(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Subtract,
+            [current, earlier],
+        );
+        let text = printer(&mut labels, Mode::Source)
+            .bitvector_operand(
+                MachineOperandView::Shared(&difference),
+                Some(Hint::Signed32),
+                0,
+            )
+            .unwrap()
+            .text;
+        let (left, right) = text.split_once(" - ").expect("written subtraction");
+        assert!(left.contains("current_ptr"), "{text}");
+        assert!(
+            right.contains("at(before, ") && right.contains("before_ptr"),
+            "{text}"
+        );
+        assert!(!difference.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn predicate_array_arguments_keep_their_individual_states() {
         let pointer = ProgramValue::Pointer(Pointer::new(
             Address::new(
@@ -4338,10 +4526,11 @@ fn counted_slice_name(
         .iter()
         .zip(&naming.1)
         .find_map(|(name, value)| match value {
-            crate::kernel::ProgramExpression::Value(crate::kernel::ProgramValue::Pointer(held))
-                if held.is_wide()
-                    && held.len().is_some_and(|word| {
-                        MachineOperandView::from(word).variable() == Some(&count)
+            crate::kernel::ProgramExpression::Value(value)
+                if let Some(held) = value.value().pointer()
+                    && held.is_wide()
+                    && held.shared().element_count_operand().is_some_and(|word| {
+                        word.written_input_view().variable() == Some(&count)
                     })
                     && name.name().len() <= 256 =>
             {

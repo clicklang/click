@@ -14,7 +14,7 @@ fn named_parameter_shadowing_ignores_unrelated_globals() {
             "bytes".into(),
             None,
         )];
-        let arguments = [ProgramExpression::Value(value.clone())];
+        let arguments = [ProgramExpression::value(value.clone())];
         let binding = ParameterBinding::new(&parameters, &arguments);
         let names = BTreeSet::from(["bytes".to_string()]);
         let ((values, arrays), work) = crate::instrumentation::measure_deterministic_work(|| {

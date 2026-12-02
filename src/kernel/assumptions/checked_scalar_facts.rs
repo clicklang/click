@@ -1,6 +1,7 @@
 //! Endpoint-selected equalities and contiguous excluded-value runs.
 //! Admission changes only the written endpoints; queries never enumerate facts.
 use super::*;
+use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
 use crate::kernel::integer_exclusions::ExcludedIntegers;
 use crate::kernel::machine_integer::{
     Relation,
@@ -107,7 +108,7 @@ fn selected_call_expression(root: MachineOperandView<'_>) -> bool {
             MachineOperandView::Old(OldMachineTerm::ClickFunctionApplication { .. })
         ) {
             has_call = true;
-        } else if view.variable().is_some() || view.literal().is_some() {
+        } else if view.variable().is_some() || view.written_literal_bits().is_some() {
         } else if let Some((_, _, operands)) = view.binary() {
             pending.extend(operands);
         } else if let Some((_, _, operand)) = view.unary() {
@@ -124,13 +125,30 @@ fn selected_call_expression(root: MachineOperandView<'_>) -> bool {
 #[derive(Clone, Debug, Default)]
 pub(in crate::kernel) struct CheckedScalarFacts {
     literals: PersistentMap<ScalarOperandKey, PersistentSet<(StoredConditionTerm, bool)>>,
-    equalities: PersistentMap<OldMachineTerm, PersistentSet<StoredConditionTerm>>,
+    equalities: PersistentMap<ScalarStorageKey, PersistentSet<StoredConditionTerm>>,
     exclusions: PersistentMap<ScalarOperandKey, ExcludedIntegers>,
 }
 
 impl CheckedScalarFacts {
     pub(super) fn adjust(&mut self, condition: &StoredConditionTerm, value: bool) {
         let producer = condition.producer_view();
+        if value
+            && let Some((
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                CompareRelation::Equal,
+                endpoints,
+            )) = condition
+                .operand_view()
+                .comparison()
+                .or_else(|| producer.comparison())
+        {
+            for operand in endpoints {
+                let key = Self::written_key(operand);
+                let sources = self.equalities.get(&key).cloned().unwrap_or_default();
+                self.equalities
+                    .insert(key, sources.with_value(condition.clone()));
+            }
+        }
         let equality = match producer.comparison() {
             Some((
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32,
@@ -181,19 +199,6 @@ impl CheckedScalarFacts {
                     self.literals.with_inserted(key.clone(), sources)
                 };
             }
-            // Memory matching requires a unique premise at an exact endpoint.
-            if value
-                && equality.is_some()
-                && let MachineOperandView::Old(endpoint) = endpoint
-            {
-                let sources = self.equalities.get(endpoint).cloned().unwrap_or_default();
-                let sources = sources.with_value(condition.clone());
-                self.equalities = if sources.is_empty() {
-                    self.equalities.without_key(endpoint)
-                } else {
-                    self.equalities.with_inserted(endpoint.clone(), sources)
-                };
-            }
             if !equal && let Some(number) = number {
                 let key = ScalarOperandKey::new(endpoint);
                 let alias = match endpoint {
@@ -224,11 +229,21 @@ impl CheckedScalarFacts {
         self.literals.get(&key)?.iter().next()
     }
 
-    pub(super) fn singleton_equality(&self, term: &OldMachineTerm) -> Option<&StoredConditionTerm> {
+    fn written_key(term: MachineOperandView<'_>) -> ScalarStorageKey {
+        match term {
+            MachineOperandView::Old(word) => ScalarStorageKey::native(word),
+            MachineOperandView::Shared(root) => root.scalar_storage_key(),
+        }
+    }
+
+    pub(super) fn singleton_equality<'a>(
+        &self,
+        term: impl Into<MachineOperandView<'a>>,
+    ) -> Option<&StoredConditionTerm> {
         let _checking =
             crate::instrumentation::CheckingWorkScope::new("select anchored equality", 1);
         crate::instrumentation::record_deterministic_work(1);
-        let sources = self.equalities.get(term)?;
+        let sources = self.equalities.get(&Self::written_key(term.into()))?;
         (sources.len() == 1).then(|| sources.iter().next().expect("singleton"))
     }
 

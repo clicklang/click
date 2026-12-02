@@ -470,8 +470,8 @@ fn execute_program_lvalue_update_paths(
                 }
                 let update_expression = program_update_expression(
                     operator,
-                    ProgramExpression::Value(current.clone()),
-                    ProgramExpression::Value(operand_value),
+                    ProgramExpression::value(current.clone()),
+                    ProgramExpression::value(operand_value),
                 );
                 let update_assumptions =
                     assumptions_with_path_context(assumptions, &facts, &obligations);
@@ -1495,7 +1495,7 @@ fn execute_program_aggregate_step_paths(
     let mut paths = execute_program_aggregate_copy_paths(
         &allocated,
         &site,
-        &ProgramExpression::Value(result.clone()),
+        &ProgramExpression::value(result.clone()),
         expression,
         layout,
         AggregateCopyDestination::ResultTemporary,
@@ -1866,7 +1866,7 @@ impl AllocationDestination<'_> {
             Self::Local(name) => execute_program_lvalue_assignment_paths(
                 state,
                 &crate::kernel::program_expression::variable(name),
-                &ProgramExpression::Value(value),
+                &ProgramExpression::value(value),
                 assumptions,
                 budget,
             ),
@@ -2438,9 +2438,10 @@ fn calloc_operands(bytes_expression: &ProgramExpression) -> Option<(&ProgramExpr
     let ProgramExpression::Value(width) = width.as_ref() else {
         return None;
     };
-    let width = match width {
-        ProgramValue::Int32(width) => width.as_const()?,
-        ProgramValue::UInt64(width) => u32::try_from(width.uint64_as_const()?).ok()?,
+    let (format, word) = width.value().written_machine()?;
+    let width = match format {
+        MachineIntegerType::Int32 => word.word32_constant()?,
+        MachineIntegerType::UInt64 => u32::try_from(word.uint64_constant()?).ok()?,
         _ => return None,
     };
     (width > 0).then_some((count.as_ref(), width))
@@ -2451,7 +2452,7 @@ fn heap_element_count_expression(
     element_width: u32,
 ) -> Option<&ProgramExpression> {
     let is_element_width_expression = |expression: &ProgramExpression| {
-        expression == &ProgramExpression::Value(int32(element_width))
+        expression == &ProgramExpression::value(int32(element_width))
             || expression
                 == &crate::kernel::program_expression::uint64_literal(u64::from(element_width))
     };
@@ -5385,7 +5386,9 @@ fn execute_execution_statement_leaf_paths(
             }
         }
         ProgramStatement::Seq(_) => unreachable!("sequences dispatch before leaf execution"),
-        ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Void)) => {
+        ProgramStatement::Return(ProgramExpression::Value(value))
+            if value.program_type() == ProgramType::Void =>
+        {
             let outcome = if let Some(refusal) = return_authority_refusal(state) {
                 refusal
             } else if state.memory().has_pending_heap_allocation() {
@@ -5503,7 +5506,7 @@ fn execute_execution_statement_leaf_paths(
                         program_seq(
                             program_assign(
                                 binding.clone(),
-                                ProgramExpression::Value(value.clone().into_native()),
+                                ProgramExpression::value(value.clone()),
                             ),
                             (**handler).clone(),
                         ),
@@ -5545,7 +5548,7 @@ fn execute_execution_statement_leaf_paths(
                 {
                     let unwinding = crate::kernel::program_unwind_continuation(
                         cleanup,
-                        ProgramExpression::Value(value.clone().into_native()),
+                        ProgramExpression::value(value.clone()),
                     );
                     paths.extend(execute_statement_paths_with_prefix(
                         thrown_state,
@@ -6528,7 +6531,7 @@ fn zero_fill_declared_array(
         crate::instrumentation::record_deterministic_work(1);
         let mut obligations = Vec::new();
         let value = crate::kernel::eval::coerce_program_value_to_type(
-            cell.zero.clone(),
+            cell.zero.old_form().clone(),
             cell.value_type,
             &mut obligations,
             &PureFactContext::new(),

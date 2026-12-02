@@ -177,7 +177,7 @@ impl KernelFold {
         let accumulator = KernelTerm::variable(ty.clone(), self.accumulator);
         let item = KernelTerm::variable(ty, self.item);
         let substitute = |body: &KernelTerm, binder: &KernelTerm, value: &KernelTerm| {
-            let mut rewrite = TermRewrite::for_machine_operands(
+            let mut rewrite = TermRewrite::for_bits(
                 MachineOperandView::Shared(binder),
                 MachineOperandView::Shared(value),
             );

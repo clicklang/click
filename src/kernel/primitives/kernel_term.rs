@@ -20,8 +20,11 @@ pub(crate) use algebraic_call::KernelAlgebraicCall;
 mod algebraic_equality;
 mod float;
 mod machine;
+mod written_word;
 pub(crate) use float::FloatOperandView;
 pub use float::{KernelFloatCall, KernelFloatType, StoredFloatArithmetic};
+use written_word::WrittenWordInput;
+pub(crate) use written_word::WrittenWordSlot;
 mod matches;
 pub(crate) use matches::KernelMatchArm;
 pub(crate) use matches::{KernelConstructor, KernelMatch};
@@ -173,6 +176,8 @@ pub enum KernelTermNode {
     MemoryLoad {
         point: ProgramPoint,
         address: SharedAddress,
+        /// Producer terms retain the selected site even for memory-named reads.
+        written_point: bool,
         /// The written block payload. Numeric observations omit the declaration.
         block_payload: Option<std::num::NonZeroUsize>,
         kind: LoadKind,
@@ -311,8 +316,8 @@ pub struct KernelImportedScalar {
 
 #[derive(Clone, Debug)]
 enum ImportedScalarSource {
-    Exact(Arc<OldMachineTerm>),
-    Observed(Arc<OldMachineTerm>),
+    Exact(Arc<WrittenWordInput>),
+    Observed(Arc<WrittenWordInput>),
     Call {
         argument: KernelCallArgument,
         observed: bool,
@@ -326,7 +331,9 @@ impl KernelImportedScalar {
 
     pub(crate) fn value(&self) -> &OldMachineTerm {
         match &self.source {
-            ImportedScalarSource::Exact(value) | ImportedScalarSource::Observed(value) => value,
+            ImportedScalarSource::Exact(value) | ImportedScalarSource::Observed(value) => {
+                value.value()
+            }
             ImportedScalarSource::Call { argument, .. } => {
                 Self::call_input(argument).expect("scalar call argument").1
             }
@@ -423,7 +430,7 @@ pub struct KernelWrittenMachine {
 enum WrittenMachineSource {
     Expression {
         identity: u64,
-        value: Arc<OldMachineTerm>,
+        value: Arc<WrittenWordInput>,
     },
     AddressIndex(SharedMachineIntegerTerm),
 }
@@ -435,7 +442,7 @@ enum WrittenMachineIdentity {
 }
 
 impl KernelWrittenMachine {
-    fn expression(format: MachineIntegerType, value: OldMachineTerm) -> Self {
+    fn expression(format: MachineIntegerType, value: WrittenWordInput) -> Self {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let identity = NEXT
@@ -463,7 +470,7 @@ impl KernelWrittenMachine {
 
     pub(crate) fn value(&self) -> &OldMachineTerm {
         match &self.source {
-            WrittenMachineSource::Expression { value, .. } => value,
+            WrittenMachineSource::Expression { value, .. } => value.value(),
             WrittenMachineSource::AddressIndex(index) => index.structural_value(),
         }
     }
@@ -494,7 +501,7 @@ pub struct KernelCallArgument {
 
 impl KernelCallArgument {
     pub fn value(&self) -> &PureFunctionArgument {
-        &self.application.arguments()[self.index]
+        self.application.argument(self.index)
     }
 }
 
@@ -633,12 +640,14 @@ impl PartialEq for NodeKey {
                             point: a,
                             address: p,
                             kind: k,
+                            written_point: first_written,
                             block_payload: x,
                         },
                         KernelTermNode::MemoryLoad {
                             point: b,
                             address: q,
                             kind: l,
+                            written_point: second_written,
                             block_payload: y,
                         },
                     ) => {
@@ -646,6 +655,8 @@ impl PartialEq for NodeKey {
                         // Comparing their contents across arenas would walk unrelated
                         // memory while registering one selected read.
                         a.read_key() == b.read_key() && p == q && k == l && x == y
+                            && first_written == second_written
+                            && (!*first_written || a.written_read_key() == b.written_read_key())
                     }
                     (
                         KernelTermNode::PointerRead {
@@ -659,6 +670,11 @@ impl PartialEq for NodeKey {
                             address: q,
                         },
                     ) => m.read_key() == n.read_key() && a == b && p == q,
+                    (
+                        KernelTermNode::ArrayReference { point: a, pointer: p, element_type: x },
+                        KernelTermNode::ArrayReference { point: b, pointer: q, element_type: y },
+                    ) => a.as_ref().map(ProgramPoint::written_read_key)
+                        == b.as_ref().map(ProgramPoint::written_read_key) && p == q && x == y,
                     (KernelTermNode::Match(a), KernelTermNode::Match(b)) => {
                         a == b && a.arms.iter().zip(&b.arms).all(|(a, b)| {
                             a.binding_names.spellings().eq(b.binding_names.spellings())
@@ -683,6 +699,12 @@ impl NodeKey {
         {
             point.read_key().hash(&mut hash);
         }
+        if let KernelTermNode::ArrayReference { point, .. } = &node {
+            point
+                .as_ref()
+                .map(ProgramPoint::written_read_key)
+                .hash(&mut hash);
+        }
         if let KernelTermNode::Match(matched) = &node {
             for arm in &matched.arms {
                 let names = arm.binding_names.spellings();
@@ -691,6 +713,14 @@ impl NodeKey {
                     name.hash(&mut hash);
                 }
             }
+        }
+        if let KernelTermNode::MemoryLoad {
+            point,
+            written_point: true,
+            ..
+        } = &node
+        {
+            point.written_read_key().hash(&mut hash);
         }
         node.hash(&mut hash);
         // A fresh legacy identity belongs to its producer. Read observations
@@ -987,6 +1017,8 @@ impl NodeKey {
         // Generic arguments can own a native tree. Read it only when this
         // descriptor is actually used as a machine operand.
         let machine_constant = match &node {
+            _ if node.written_word_slots().is_some() => OnceLock::from(None),
+            _ if node.written_word_slot().is_some() => OnceLock::new(),
             KernelTermNode::ImportedScalar(_)
             | KernelTermNode::ObservedArgument(_)
             | KernelTermNode::CallArgument(_) => OnceLock::new(),
@@ -1132,6 +1164,15 @@ impl KernelTerm {
             .argument_leaf
             .get_or_init(|| {
                 let value = match self.node() {
+                    KernelTermNode::MachineLiteral(_) | KernelTermNode::Variable(_)
+                        if let KernelType::Program(ty) = self.ty()
+                            && let Some(carrier) = MachineIntegerType::from_program_type(*ty) =>
+                    {
+                        machine::wrap_exact(
+                            carrier,
+                            self.written_machine_atom().expect("scalar leaf"),
+                        )
+                    }
                     KernelTermNode::MachineObservationInput {
                         format,
                         observation,
@@ -1249,7 +1290,12 @@ impl KernelTerm {
             .key
             .0
             .machine_constant
-            .get_or_init(|| machine::native_constant_reading(self.written_machine_input()?))
+            .get_or_init(|| {
+                let word = self
+                    .retained_machine_input()
+                    .or_else(|| self.written_machine_input())?;
+                machine::native_constant_reading(word)
+            })
             .as_ref()
     }
 
@@ -1725,6 +1771,29 @@ impl KernelTerm {
         format: MachineIntegerType,
         value: OldMachineTerm,
     ) -> Self {
+        if let Some(root) = Self::from_written_machine_leaf(format, &value) {
+            return root;
+        }
+        if let OldMachineTerm::PureFunctionApplication { name, arguments } = value {
+            return Self::written_word_call(
+                format,
+                name,
+                arguments.into_iter().map(WrittenWordSlot::from),
+            );
+        }
+        Self::from_written_word_input(format, WrittenWordInput::Word(value.into()))
+    }
+
+    /// The call result has its own format. Each slot brings its own producer or raw word.
+    pub(in crate::kernel) fn written_word_call(
+        format: MachineIntegerType,
+        name: String,
+        slots: impl IntoIterator<Item = WrittenWordSlot>,
+    ) -> Self {
+        Self::from_written_word_input(format, WrittenWordInput::from_call(name, slots))
+    }
+
+    fn from_written_word_input(format: MachineIntegerType, value: WrittenWordInput) -> Self {
         Self::intern(
             KernelType::Program(format.program_type()),
             KernelTermNode::WrittenMachine(KernelWrittenMachine::expression(format, value)),
@@ -1848,7 +1917,7 @@ impl KernelTerm {
             KernelType::Program(ty),
             KernelTermNode::ImportedScalar(KernelImportedScalar {
                 carrier: ty,
-                source: ImportedScalarSource::Exact(Arc::new(value.clone())),
+                source: ImportedScalarSource::Exact(Arc::new(WrittenWordInput::new(value.clone()))),
             }),
         )
     }
@@ -1893,6 +1962,22 @@ impl KernelTerm {
                 | KernelTermNode::ObservedArgument(_)
                 | KernelTermNode::ImportedScalar(_)
         )
+    }
+
+    /// The selected C machine argument, including its exact result carrier.
+    pub(in crate::kernel) fn written_machine_slot(
+        &self,
+    ) -> Option<&crate::kernel::RetainedProgramValue> {
+        let slot = match self.node() {
+            KernelTermNode::CallArgument(argument)
+            | KernelTermNode::ImportedScalar(KernelImportedScalar {
+                source: ImportedScalarSource::Call { argument, .. },
+                ..
+            }) => argument,
+            KernelTermNode::ObservedArgument(argument) => return argument.0.written_machine_slot(),
+            _ => return None,
+        };
+        slot.application.written_machine_argument(slot.index)
     }
 
     /// Borrow an explicitly written argument or a still-native input.
@@ -2072,11 +2157,8 @@ impl KernelTermImport {
                 })
             }
             IntegerTerm::PureFunctionApplication(application) => {
-                let arguments = application
-                    .arguments()
-                    .iter()
-                    .enumerate()
-                    .map(|(index, _)| {
+                let arguments = (0..application.arity())
+                    .map(|index| {
                         application.common_argument(index).unwrap_or_else(|| {
                             KernelTerm::written_call_argument(application, index)
                         })
@@ -2345,6 +2427,65 @@ mod tests {
                 .unwrap();
         assert!(!parent.is_shared_machine_operand());
         assert!(SharedMachineIntegerTerm::from_shared(format, parent).is_none());
+    }
+
+    #[test]
+    fn graph_admission_replays_a_compound_with_generic_machine_slots() {
+        use crate::kernel::{MachineOperandView as V, equality_graph::EqualityGraph};
+        let _session = crate::kernel::VerificationSession::enter();
+        for (format, kind) in [
+            (MachineIntegerType::Int32, LoadKind::Int32),
+            (MachineIntegerType::Int64, LoadKind::Bits64),
+        ] {
+            let word = OldMachineTerm::Variable(Variable(87654328));
+            let slot = KernelTerm::imported_scalar(format.program_type(), &word);
+            let binary = |op, a, b| KernelTerm::machine_binary_shared(format, op, [a, b]);
+            let native = |op, a, b| OldMachineTerm::Binary {
+                format,
+                op,
+                left: Box::new(a),
+                right: Box::new(b),
+            };
+            let pair = binary(MachineBinaryOp::Add, slot.clone(), slot.clone());
+            let root = binary(MachineBinaryOp::BitwiseXor, pair, slot);
+            let written_pair = native(MachineBinaryOp::Add, word.clone(), word.clone());
+            let written = native(MachineBinaryOp::BitwiseXor, written_pair, word);
+            assert!(!root.is_shared_machine_operand());
+            let read = OldMachineTerm::read_named(
+                ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new())),
+                Address::symbolic(Variable(87654329)),
+                kind,
+            );
+            let mut graph = EqualityGraph::default();
+            let checkpoint = graph.read_equality_checkpoint();
+            let mut replay = graph.input_root();
+            let sibling = replay.clone();
+            let exports = KernelTermExport::machine_export_count();
+            let equal = |graph: &EqualityGraph, operand| match kind {
+                LoadKind::Int32 => graph.are_int32_equal(operand, &read),
+                _ => graph.are_uint64_equal(operand, &read),
+            };
+            assert!(match kind {
+                LoadKind::Int32 => graph.add_int32_equality(V::Shared(&root), &read),
+                _ => graph.add_uint64_equality(V::Shared(&root), &read),
+            });
+            let facts = graph.read_equalities_since(&checkpoint);
+            let [Proposition::ConditionIs(condition, true)] = facts.equalities.as_slice() else {
+                panic!("expected the selected read equality");
+            };
+            let Some((_, CompareRelation::Equal, [V::Shared(cited), _])) =
+                condition.producer_view().comparison()
+            else {
+                panic!("expected retained equality operand");
+            };
+            assert_eq!(cited, &root);
+            assert!(replay.append_inputs_from(&graph));
+            for operand in [V::Shared(&root), V::Old(&written)] {
+                assert!(equal(&replay, operand));
+                assert!(!equal(&sibling, operand));
+            }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
     }
 
     #[test]

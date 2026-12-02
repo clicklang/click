@@ -834,8 +834,7 @@ fn a_resolved_c_constant_is_read_as_the_front_end_resolved_it() {
         binders: vec![],
         c_parameters: vec![("x", ProgramType::UInt64)],
     };
-    let constant =
-        ProgramExpression::Value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)));
+    let constant = crate::kernel::program_expression::uint64_literal(0);
     let Ok(SurfaceProposition::Comparison { right, .. }) = declared.elaborate_comparison(
         c_variable("x"),
         ComparisonOperator::Equal,

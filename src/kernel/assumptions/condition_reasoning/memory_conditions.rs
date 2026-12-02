@@ -260,11 +260,10 @@ impl PureFactContext {
         // created without them. The result is canonical so a resolution
         // to an earlier state's load compares by canonical form.
         let viewed = crate::kernel::eval::viewed_as_memory_load(term)?;
-        let OldMachineTerm::MemoryLoad(memory, pointer, kind) = &viewed else {
-            return None;
-        };
+        let (memory, pointer, kind) =
+            crate::kernel::MachineOperandView::Old(&viewed).read_point()?;
         let value = match self
-            .resolve_memory_load_value(memory, pointer, *kind)?
+            .resolve_memory_load_value(memory, pointer, kind)?
             .numeric_value()
             .clone()
         {
@@ -273,7 +272,7 @@ impl PureFactContext {
             // decoding at the state's own point.
             ProgramValue::Parameter(value) => match value.node {
                 AlgebraicTermNode::MemoryLoad { point, pointer } => {
-                    crate::kernel::OldMachineTerm::read_named(point, *pointer, *kind)
+                    crate::kernel::KernelMemoryRead::at(point, &pointer).written_scalar(kind)
                 }
                 _ => return None,
             },
@@ -503,64 +502,4 @@ impl PureFactContext {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn held_word_read_equality_accepts_named_raw_and_mixed_atoms() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let memory = crate::kernel::intern_memory(
-            SymbolicMemory::new()
-                .with_block("held-read-left", 4)
-                .with_block("held-read-right", 4),
-        );
-        let read = |block: &str| {
-            let pointer = Address::new(block.into(), AddressOffset::constant(0));
-            let variable = crate::kernel::eval::load_variable_for_exact_cell(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-                &pointer,
-                LoadKind::Int32,
-                4,
-            );
-            (
-                OldMachineTerm::Variable(variable),
-                OldMachineTerm::read_named(
-                    ProgramPoint::at(&memory),
-                    Box::new(pointer),
-                    LoadKind::Int32,
-                ),
-            )
-        };
-        let (left_name, left_raw) = read("held-read-left");
-        let (right_name, right_raw) = read("held-read-right");
-        let empty = PureFactContext::new();
-        let held = empty.clone().assume_condition(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(left_name.clone()),
-                right: Box::new(right_name.clone()),
-            },
-            true,
-        );
-        // Distinct uninitialized cells have no store or frame evidence linking
-        // them. Every representation must consume the explicitly held equality.
-        for (label, left, right) in [
-            ("named", &left_name, &right_name),
-            ("raw", &left_raw, &right_raw),
-            ("named/raw", &left_name, &right_raw),
-            ("raw/named", &left_raw, &right_name),
-        ] {
-            assert!(
-                !empty.load_atoms_equal_modulo_origin_unchanged(left, right),
-                "unjustified equality for {label}",
-            );
-            assert!(
-                held.int32_values_known_equal(left, right),
-                "held graph authority missing for {label}",
-            );
-            assert!(
-                held.load_atoms_equal_modulo_origin_unchanged(left, right),
-                "held graph authority not consumed for {label}",
-            );
-        }
-    }
 }

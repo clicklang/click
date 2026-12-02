@@ -127,9 +127,7 @@ fn assert_automatic_storage_reference_round_trips(
     instance: crate::kernel::LocalStorageInstance,
 ) {
     let expression = parse_binding_expression(text, source).unwrap();
-    let SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Pointer(pointer))) =
-        &expression
-    else {
+    let Some(pointer) = expression.pointer_literal() else {
         panic!("storage pointer")
     };
     assert!(
@@ -190,9 +188,7 @@ fn function_statics_keep_types_and_exact_storage_spelling() {
         }
     ));
     let expression = parse_binding_expression("f.static(0).storage()", source).unwrap();
-    let SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Pointer(pointer))) =
-        expression
-    else {
+    let Some(pointer) = expression.pointer_literal() else {
         panic!("static address");
     };
     assert!(matches!(
@@ -241,9 +237,7 @@ fn frontend_temporaries_have_no_declaration_selector() {
 fn contract_result_slot_has_an_exact_surface_spelling() {
     let expression = parse_binding_expression("result.storage()", "int f(void) { return 0; }")
         .expect("typed result slot parses without a C declaration");
-    let SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Pointer(pointer))) =
-        expression
-    else {
+    let Some(pointer) = expression.pointer_literal() else {
         panic!("a typed result slot pointer")
     };
     assert_eq!(
@@ -258,7 +252,7 @@ fn contract_result_slot_has_an_exact_surface_spelling() {
     assert_eq!(text, "result.storage()");
     assert_eq!(
         parse_binding_expression(&text, "int f(void) { return 0; }").unwrap(),
-        SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Pointer(pointer)))
+        expression
     );
 }
 
@@ -266,9 +260,7 @@ fn contract_result_slot_has_an_exact_surface_spelling() {
 fn contract_exception_slot_has_an_exact_surface_spelling() {
     let expression = parse_binding_expression("exception.storage()", "int f(void) { return 0; }")
         .expect("typed exception slot parses without a C declaration");
-    let SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Pointer(pointer))) =
-        expression
-    else {
+    let Some(pointer) = expression.pointer_literal() else {
         panic!("a typed exception slot pointer")
     };
     assert_eq!(
@@ -283,7 +275,7 @@ fn contract_exception_slot_has_an_exact_surface_spelling() {
     assert_eq!(text, "exception.storage()");
     assert_eq!(
         parse_binding_expression(&text, "int f(void) { return 0; }").unwrap(),
-        SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Pointer(pointer)))
+        expression
     );
 }
 
@@ -304,9 +296,7 @@ fn aggregate_return_storage_round_trips_the_full_frame_identity() {
     for frame in [0, 1, u32::MAX as u64 + 1, u64::MAX] {
         let text = format!("result.storage(frame, {frame})");
         let expression = parse_binding_expression(&text, source).unwrap();
-        let SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Pointer(pointer))) =
-            &expression
-        else {
+        let Some(pointer) = expression.pointer_literal() else {
             panic!("typed return storage")
         };
         assert_eq!(

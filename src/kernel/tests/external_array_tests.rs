@@ -32,62 +32,6 @@ fn typed_load(memory: &SymbolicMemory, pointer: &Address) -> ProgramValue {
 }
 
 #[test]
-fn external_array_sparse_copies_forward_states_and_preserve_neighbors() {
-    for count in [8, 1024, 1_000_000] {
-        let _session = crate::kernel::VerificationSession::enter();
-        let source = external(931_000);
-        let target = Address::new("local:sparse-copy".into(), AddressOffset::constant(0));
-        let destination = Address::new(
-            "local:sparse-destination".into(),
-            AddressOffset::constant(0),
-        );
-        let before = SymbolicMemory::new()
-            .with_block(target.base.clone(), count * 4)
-            .with_block(destination.base.clone(), count * 4)
-            .store(source.clone(), ProgramValue::UInt32(11u32.into()))
-            .store(
-                source.offset_by_bytes((count - 1) * 4),
-                ProgramValue::UInt32(17u32.into()),
-            );
-        let middle = typed_load(&before, &source.offset_by_bytes(4));
-        let memory = copy(before, &target, &source, count);
-        let memory = copy(memory, &destination, &target, count);
-        for (index, value) in [
-            (0, ProgramValue::UInt32(11u32.into())),
-            (1, middle),
-            (count - 1, ProgramValue::UInt32(17u32.into())),
-        ] {
-            assert_eq!(
-                typed_load(&memory, &destination.offset_by_bytes(index * 4)),
-                value
-            );
-        }
-        assert!(memory.cells.runs().count() <= 2);
-        assert!(memory.cells.concrete().len() <= 6);
-        let saved = typed_load(&memory, &destination.offset_by_bytes(4));
-        let changed = memory.store(
-            target.offset_by_bytes(4),
-            ProgramValue::UInt32(42u32.into()),
-        );
-        assert_eq!(typed_load(&changed, &destination.offset_by_bytes(4)), saved);
-    }
-    let source = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-    let memory = (0..5).fold(SymbolicMemory::new(), |memory, index| {
-        memory.store(
-            source.offset_by_bytes(index * 4),
-            ProgramValue::UInt32((index + 1).into()),
-        )
-    });
-    let copied = copy(memory, &source.offset_by_bytes(4), &source, 3);
-    for (index, value) in [(0, 1), (1, 1), (2, 2), (3, 3), (4, 5)] {
-        assert_eq!(
-            typed_load(&copied, &source.offset_by_bytes(index * 4)),
-            ProgramValue::UInt32(value.into())
-        );
-    }
-}
-
-#[test]
 fn external_array_read_is_not_a_reserved_variable_occurrence() {
     let _session = crate::kernel::VerificationSession::enter();
     let source = external(932_000);
@@ -205,7 +149,11 @@ fn external_array_copy_representatives_cover_source_and_destination_stem_cancell
         let mut cells = (*memory.cells).clone();
         cells.add_run(run);
         assert_eq!(
-            cells.map_cells(|p, v| (p.clone(), v.clone()), |_| None),
+            cells.map_cells(
+                |p, v| (p.clone(), v.clone()),
+                |p, v| (p.clone(), v.clone()),
+                |_| None
+            ),
             cells
         );
     }

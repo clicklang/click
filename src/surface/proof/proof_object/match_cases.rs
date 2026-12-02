@@ -87,7 +87,7 @@ impl ExecutionMatchPlan {
                             .cloned()
                             .map(SurfaceBinder::from)
                             .collect(),
-                        body: SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                        body: SyntaxTerm::ProgramExpression(ProgramExpression::value(
                             ProgramValue::Int32(OldMachineTerm::constant(u32::from(
                                 left.contains(&index),
                             ))),
@@ -96,7 +96,7 @@ impl ExecutionMatchPlan {
                     .collect(),
             },
             operator: ComparisonOperator::Equal,
-            right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Int32(
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::Int32(
                 OldMachineTerm::constant(1),
             ))),
         }
@@ -297,7 +297,7 @@ impl<'a> Proof<'a> {
     ) -> PersistentBinderMap<SyntaxTerm> {
         scope.unwrap_or(&self.state.locals().values).with_inserted(
             name.to_owned(),
-            SyntaxTerm::ProgramExpression(ProgramExpression::Value(value.into_native())),
+            SyntaxTerm::ProgramExpression(ProgramExpression::value(value)),
         )
     }
 
@@ -391,7 +391,7 @@ impl<'a> Proof<'a> {
             for (field_index, (name, field)) in arm.bindings.iter().zip(fields).enumerate() {
                 let expression = match field {
                     AlgebraicValue::Program(value) => {
-                        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value.clone()))
+                        SyntaxTerm::ProgramExpression(ProgramExpression::value(value.clone()))
                     }
                     AlgebraicValue::Algebraic(binding) => {
                         // A concrete scrutinee already carries immutable payload
@@ -911,9 +911,18 @@ impl<'a> Proof<'a> {
             .iter()
             .filter_map(|name| match plan.bindings[index].get(name)? {
                 SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
-                    crate::kernel::single_variable_of_program_value(value)
-                        .map(|variable| (variable, SurfaceBinder::from(name)))
+                    let numeric = value.retained().numeric_value();
+                    match numeric.value().written_machine() {
+                        Some((format, word)) if format.format().bits() <= 64 => {
+                            word.written_input_view().variable().copied()
+                        }
+                        None if numeric.program_type() == ProgramType::Bool => {
+                            crate::kernel::single_variable_of_program_value(numeric.old_form())
+                        }
+                        _ => None,
+                    }
                 }
+                .map(|variable| (variable, SurfaceBinder::from(name))),
                 _ => None,
             })
             .collect::<BTreeMap<_, _>>();
@@ -1394,20 +1403,20 @@ impl<'a> Proof<'a> {
                     SyntaxTerm::Binding(name.clone())
                 }
                 Sort::ProgramObjectPointer(interface_type, class) => {
-                    SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                    SyntaxTerm::ProgramExpression(ProgramExpression::value(
                         crate::kernel::symbolic_call_result(interface_type, variable)
                             .with_pointer_object_class(Some(class)),
                     ))
                 }
                 Sort::ProgramPointer(interface_type) => {
-                    SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                    SyntaxTerm::ProgramExpression(ProgramExpression::value(
                         crate::kernel::symbolic_call_result(interface_type, variable),
                     ))
                 }
-                Sort::ProgramInt32 => SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                Sort::ProgramInt32 => SyntaxTerm::ProgramExpression(ProgramExpression::value(
                     crate::kernel::symbolic_call_result(ProgramType::Int32, variable),
                 )),
-                Sort::ProgramInt64 => SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                Sort::ProgramInt64 => SyntaxTerm::ProgramExpression(ProgramExpression::value(
                     crate::kernel::symbolic_call_result(ProgramType::Int64, variable),
                 )),
                 _ => return Err(proof.step_error("unsupported match field sort")),

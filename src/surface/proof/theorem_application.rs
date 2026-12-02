@@ -705,11 +705,13 @@ fn instantiate_population_member_count_zero(
     let values = arguments
         .iter()
         .map(|argument| {
-            crate::surface::proof::evaluate_fixed_state_expression_through_kernel(
+            crate::surface::proof::capture_fixed_state_retained_expression_with_guards(
                 argument,
                 assumptions,
                 ContractEnvironment::new(context.values, context.array_refs)
                     .with_parameters(context.parameters),
+                BTreeMap::new(),
+                &PersistentBinderMap::default(),
                 FixedStateFrame::from_result(
                     context.pre_state,
                     context.post_state,
@@ -719,6 +721,9 @@ fn instantiate_population_member_count_zero(
                 spec_definitions,
                 &BTreeSet::new(),
             )
+            .map(|(root, _)| {
+                crate::kernel::StoredProgramValue::from(crate::kernel::ExecutionValue::Shared(root))
+            })
         })
         .collect::<Result<Vec<_>, _>>()
         .map_err(|message| {
@@ -726,7 +731,7 @@ fn instantiate_population_member_count_zero(
                 "could not evaluate the member's arguments: {message}"
             ))
         })?;
-    let theorem = crate::kernel::prove_population_member_count_zero(
+    let theorem = crate::kernel::population_member_count_zero(
         context.post_state,
         name,
         &values,
@@ -943,7 +948,9 @@ fn theorem_application_argument_type(
             return Ok(Some(ClickType::Algebraic(algebraic_type.clone())));
         }
         SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
-            return Ok(Some(generics::click_type_from_program_value(value)));
+            return Ok(Some(generics::click_type_from_retained_value(
+                value.value(),
+            )));
         }
         SyntaxTerm::Binding(name)
         | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -986,35 +993,17 @@ fn theorem_application_argument_type(
     }
 
     let active_functions = BTreeSet::new();
-    evaluate_native_theorem_argument(
+    evaluate_retained_theorem_argument(
         argument,
         context,
         assumptions,
         spec_definitions,
         &active_functions,
     )
-    .map(|value| Some(generics::click_type_from_program_value(&value)))
+    .map(|value| Some(generics::click_type_from_retained_value(&value)))
 }
 
-// Native arguments can contain checked Integer conversions. Lower them in
-// the caller's scope before binding the resulting C value to the callee.
-fn evaluate_native_theorem_argument(
-    argument: &SyntaxTerm,
-    context: &TheoremApplicationContext<'_>,
-    assumptions: &PureFactContext,
-    spec_definitions: SpecDefinitions<'_>,
-    opaque_click_functions: &BTreeSet<String>,
-) -> Result<ProgramValue, String> {
-    evaluate_retained_theorem_argument(
-        argument,
-        context,
-        assumptions,
-        spec_definitions,
-        opaque_click_functions,
-    )
-    .map(crate::kernel::ExecutionValue::into_native)
-}
-
+// Lower checked Integer conversions in the caller’s scope before binding the argument.
 fn evaluate_retained_theorem_argument(
     argument: &SyntaxTerm,
     context: &TheoremApplicationContext<'_>,
@@ -1314,26 +1303,28 @@ pub(super) fn theorem_application_bindings(
                     .generic_pointer_parameters
                     .contains(parameter.name())
             {
-                let mut value = evaluate_native_theorem_argument(
+                let captured = evaluate_retained_theorem_argument(
                     argument,
                     context,
                     assumptions,
                     spec_definitions,
                     &active_functions,
                 )?;
-                if !crate::kernel::refine_object_pointer_argument_using_facts(
-                    &mut value,
-                    &class,
-                    context.post_state.memory(),
-                    assumptions,
-                ) {
-                    return Err(format!(
-                        "theorem `{}` parameter `{}` requires original object class `{class}` or null",
-                        theorem.name(),
-                        parameter.name()
-                    ));
-                }
-                value.retag_pointer(parameter_type.to_kernel_type())
+                let refined = captured.pointer().cloned().and_then(|pointer| {
+                    let mut value = ProgramValue::Pointer(pointer);
+                    crate::kernel::refine_object_pointer_argument_using_facts(
+                        &mut value,
+                        &class,
+                        context.post_state.memory(),
+                        assumptions,
+                    )
+                    .then(|| value.retag_pointer(parameter_type.to_kernel_type()))
+                });
+                refined.ok_or_else(|| format!(
+                    "theorem `{}` parameter `{}` requires original object class `{class}` or null",
+                    theorem.name(),
+                    parameter.name()
+                ))?
             } else {
                 ProgramValue::Pointer(
                     pointer_value.with_type(expected_element_type.pointer_to().unwrap()),
@@ -1342,15 +1333,15 @@ pub(super) fn theorem_application_bindings(
             values.insert(parameter.name().to_string(), value);
             array_refs.insert(parameter.name().to_string(), array_ref);
         } else {
-            let value = RetainedProgramValue::from(evaluate_retained_theorem_argument(
+            let value = evaluate_retained_theorem_argument(
                 argument,
                 context,
                 assumptions,
                 spec_definitions,
                 &active_functions,
-            )?);
-            let native = value.old_form();
-            if !program_value_matches_click_type(native, parameter_type) {
+            )?;
+            if !crate::surface::lowering::retained_value_matches_click_type(&value, parameter_type)
+            {
                 let (naming_parameters, naming_arguments) =
                     crate::surface::diagnostics::value_naming_tables(context.values);
                 return Err(format!(
@@ -1358,11 +1349,11 @@ pub(super) fn theorem_application_bindings(
                     theorem.name(),
                     parameter.name(),
                     describe_interface_type(parameter_type),
-                    crate::surface::diagnostics::describe_program_value(
-                        native,
+                    crate::surface::diagnostics::describe_execution_value(
+                        &value,
                         ParameterBinding::new(&naming_parameters, &naming_arguments)
                     ),
-                    crate::kernel::program_type_spelling(native.program_type())
+                    crate::kernel::program_type_spelling(value.program_type())
                 ));
             }
             values.insert_retained(parameter.name().to_string(), value);

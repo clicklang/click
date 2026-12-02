@@ -106,12 +106,10 @@ pub(super) fn collect_equality_capture_variables(
     if let KernelTermNode::AddressEqual { arguments, .. } = root.node() {
         return collect_addresses(arguments, FoldVariableRead::MachineCapture, variables);
     }
-    // The checked predicate query reads the carrier leaves of scaled indices.
-    // The proposition dependency query separately computes a fold's free set.
     visit_equality_inputs(root, |input| match input {
         EqualityInput::Base(base) => collect_address_base_capture_variables(base, variables, seen),
-        EqualityInput::Index(index) => collect_scaled_index_capture_variables(
-            &SharedAddressOffset::exact_index(index),
+        EqualityInput::Index(index) => collect_machine_operand_capture_variables(
+            SharedAddressOffset::exact_index(index).operand_view(),
             variables,
             seen,
         ),
@@ -132,7 +130,7 @@ pub(super) fn collect_equality_capture_variables(
 
 pub(super) fn equality_scope_summary(
     root: &KernelTerm,
-    summaries: &mut HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
     let mut result = IntegerScopeSummary::default();
     visit_equality_inputs(root, |input| match input {
@@ -259,19 +257,19 @@ pub(super) fn collect_addresses_with_summaries<'a>(
 
 pub(crate) fn address_scope_summary(
     address: &SharedAddress,
-    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
     addresses_scope_summary(std::iter::once(address), summaries)
 }
 pub(crate) fn pointer_scope_summary(
     pointer: &SharedPointer,
-    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
     addresses_scope_summary(pointer.addresses(), summaries)
 }
 pub(super) fn addresses_scope_summary<'a>(
     addresses: impl IntoIterator<Item = &'a SharedAddress>,
-    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
     let mut result = IntegerScopeSummary::default();
     visit_components(addresses, |component| match component {

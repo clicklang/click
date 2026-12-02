@@ -1124,8 +1124,15 @@ mod tests {
         });
         for checks in observations {
             assert_eq!(checks.map(|(holds, _)| holds), [true, false, false]);
-            for ((_, work), (_, baseline)) in checks.into_iter().zip(observations[0]) {
-                assert!(work <= baseline + 16, "{observations:?}");
+            // The first miss in a populated index probes the stored comparison
+            // spellings. Growing that index from 32 to 128 facts adds no probes.
+            for (index, (_, work)) in checks.into_iter().enumerate() {
+                let empty_allowance = if index == 1 { 24 } else { 16 };
+                assert!(
+                    work <= observations[0][index].1 + empty_allowance,
+                    "{observations:?}"
+                );
+                assert!(work <= observations[1][index].1 + 16, "{observations:?}");
             }
         }
     }

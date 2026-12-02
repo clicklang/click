@@ -392,7 +392,7 @@ fn int32_widening_spelling(
     SyntaxTerm::CUnary {
         operand: Box::new(candidate),
         lowered: ProgramExpression::Cast {
-            expression: Box::new(ProgramExpression::Value(crate::kernel::int32(0))),
+            expression: Box::new(ProgramExpression::value(crate::kernel::int32(0))),
             target_type: crate::kernel::ProgramType::Int32,
             integer_mode: crate::kernel::IntegerCastMode::CConversion,
             pointee_struct: None,
@@ -1492,7 +1492,7 @@ fn native_machine_operand(
     SyntaxTerm::CUnary {
         operand: Box::new(operand),
         lowered: ProgramExpression::Cast {
-            expression: Box::new(ProgramExpression::Value(int32(0))),
+            expression: Box::new(ProgramExpression::value(int32(0))),
             target_type,
             integer_mode: crate::kernel::IntegerCastMode::CConversion,
             pointee_struct: None,
@@ -1534,7 +1534,7 @@ fn surface_upper_bound_split_condition(
             left,
             operator: ComparisonOperator::LessThan,
             right: SyntaxTerm::Add(pivot, one),
-        } if **one == SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(1))) => {
+        } if **one == SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))) => {
             Some(SyntaxProposition::Comparison {
                 left: left.clone(),
                 operator: ComparisonOperator::LessThan,
@@ -1550,7 +1550,7 @@ fn surface_upper_bound_split_condition(
             operator: ComparisonOperator::LessThan,
             right: native_int32_split_operand(SyntaxTerm::Subtract(
                 Box::new(right.clone()),
-                Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                     int32(1),
                 ))),
             )),
@@ -1707,7 +1707,7 @@ impl<'a> Proof<'a> {
             // separate source occurrence. Retain its int32 type and bits;
             // a negative decimal IntegerLiteral is not a native expression.
             if matches!(term, bits32_constant!(_)) {
-                return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                     int32(OldMachineTerm::constant(value)),
                 )));
             }
@@ -1881,7 +1881,7 @@ impl<'a> Proof<'a> {
                                 operand => operand,
                             }),
                             lowered: ProgramExpression::Cast {
-                                expression: Box::new(ProgramExpression::Value(
+                                expression: Box::new(ProgramExpression::value(
                                     crate::kernel::int32(0),
                                 )),
                                 target_type: crate::kernel::ProgramType::Int32,
@@ -1970,7 +1970,7 @@ impl<'a> Proof<'a> {
             let native = |operand| SyntaxTerm::CUnary {
                 operand: Box::new(operand),
                 lowered: ProgramExpression::Cast {
-                    expression: Box::new(ProgramExpression::Value(crate::kernel::int32(0))),
+                    expression: Box::new(ProgramExpression::value(crate::kernel::int32(0))),
                     target_type: view.format.program_type(),
                     integer_mode: crate::kernel::IntegerCastMode::CConversion,
                     pointee_struct: None,
@@ -4064,7 +4064,7 @@ fn asserted_condition_proposition(condition: &ProgramExpression) -> SyntaxPropos
         other => comparison(
             other,
             ComparisonOperator::NotEqual,
-            &ProgramExpression::Value(int32(0)),
+            &ProgramExpression::value(int32(0)),
         ),
     }
 }
@@ -4775,26 +4775,38 @@ fn source_backed_call_requirement_surface(
     for (name, value) in site.value_arguments.iter() {
         let expression = if let Some(written) = written_values.get(name.as_str()) {
             (*written).clone()
-        } else if super::resources::is_integer_constant(value) {
-            SyntaxTerm::ProgramExpression(ProgramExpression::Value(value.clone()))
+        } else if value
+            .value()
+            .written_machine()
+            .is_some_and(|(format, word)| super::resources::is_requirement_literal(format, word))
+        {
+            SyntaxTerm::ProgramExpression(ProgramExpression::value(value.clone()))
         } else {
-            let term = match value {
-                ProgramValue::Int32(term)
-                | ProgramValue::UInt32(term)
-                | ProgramValue::Int64(term)
-                | ProgramValue::UInt64(term) => term,
-                _ => return None,
+            let (format, term) = value.value().written_machine()?;
+            if !matches!(
+                format,
+                MachineIntegerType::Int32
+                    | MachineIntegerType::UInt32
+                    | MachineIntegerType::Int64
+                    | MachineIntegerType::UInt64
+            ) {
+                return None;
+            }
+            let locals = execution.core.state.locals();
+            let same_carrier = |name: &&crate::kernel::BindingName| {
+                locals
+                    .get((*name).clone())
+                    .is_some_and(|local| local.program_type() == format.program_type())
             };
-            // A local holding the value names it; otherwise one of the
-            // caller's own parameters does, including a value parameter of
-            // its contract, which has no local in the execution state.
-            match execution
-                .core
-                .state
-                .locals()
-                .names_holding_integer(term)
-                .next()
-            {
+            let local = match term {
+                crate::kernel::MachineOperandView::Shared(root) => {
+                    locals.names_holding_kernel_integer(root).find(same_carrier)
+                }
+                crate::kernel::MachineOperandView::Old(word) => {
+                    locals.names_holding_integer(word).find(same_carrier)
+                }
+            };
+            match local {
                 Some(local) => SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                     crate::kernel::program_local_source_name(local).to_owned(),
                 )),
@@ -4806,7 +4818,7 @@ fn source_backed_call_requirement_surface(
                         .zip(context.arguments.iter())
                         .find(|(_, argument)| {
                             matches!(argument, ProgramExpression::Value(held)
-                                if held.numeric_value() == value.numeric_value())
+                                if held.retained().numeric_value().value().written_machine().is_some_and(|(ty,word)| ty==format && term.same_predicate_operand(word)))
                         })?;
                     SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                         parameter.name().to_owned().into(),

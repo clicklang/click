@@ -85,6 +85,13 @@ impl KernelTerm {
         ))
     }
 
+    pub(crate) fn written_machine_literal(format: MachineIntegerType, bits: u128) -> Self {
+        Self::intern(
+            KernelType::Program(format.program_type()),
+            KernelTermNode::MachineLiteral(KernelMachineLiteral::from_term_bits(format, bits)),
+        )
+    }
+
     pub(crate) fn int32_literal(bits: u32) -> Self {
         Self::intern(
             KernelType::Program(ProgramType::Int32),
@@ -100,28 +107,19 @@ impl KernelTerm {
     /// Read only literal roots, including a selected native compatibility input.
     pub(in crate::kernel) fn machine_literal(&self) -> Option<KernelMachineLiteral> {
         match self.node() {
-            KernelTermNode::MachineLiteral(value) => Some(value.clone()),
+            KernelTermNode::MachineLiteral(_) => MachineOperandView::Shared(self).written_literal(),
+            node if node.written_word_slots().is_some() => None,
             _ => {
-                let OldMachineTerm::Constant { format, bits } = self
+                let word = self
                     .retained_machine_input()
-                    .or_else(|| self.written_machine_input())?
-                else {
-                    return None;
-                };
-                Some(KernelMachineLiteral::from_term_bits(*format, *bits))
+                    .or_else(|| self.written_machine_input())?;
+                MachineOperandView::from(word).written_literal()
             }
         }
     }
 
     /// Borrow a selected operand already owned by its machine input.
     pub(crate) fn retained_machine_input(&self) -> Option<&OldMachineTerm> {
-        if let KernelTermNode::ApplicationCount(count) = self.node() {
-            return Some(
-                self.0.machine_leaf.get_or_init(|| {
-                    OldMachineTerm::PureApplicationCount(count.application.clone())
-                }),
-            );
-        }
         retained_machine_input(self.node())
     }
 
@@ -194,6 +192,13 @@ impl KernelTerm {
     /// mathematical integer conversion. The surrounding machine DAG is never
     /// exported; conversion Integer payloads stay shared.
     pub(crate) fn machine_conversion_leaf(&self) -> Option<&OldMachineTerm> {
+        if let KernelTermNode::ApplicationCount(count) = self.node() {
+            return Some(
+                self.0.machine_leaf.get_or_init(|| {
+                    OldMachineTerm::PureApplicationCount(count.application.clone())
+                }),
+            );
+        }
         if let KernelTermNode::IntegerAddress {
             address,
             object_class,
@@ -437,6 +442,8 @@ pub enum KernelMachineLiteral {
     Int64(i64),
     UInt64(u64),
     Wide(MachineIntegerConstant),
+    /// Bits written in an unsized slot can exceed the width of its format tag.
+    Unmasked(MachineIntegerType, u128),
 }
 
 impl KernelMachineLiteral {
@@ -444,6 +451,7 @@ impl KernelMachineLiteral {
     /// 32-bit format. Every other width retains its written signedness.
     pub(crate) fn constant_at(&self, ty: MachineIntegerType) -> Option<MachineIntegerConstant> {
         let bits = match (self, ty) {
+            (Self::Unmasked(..), _) => return None,
             (_, MachineIntegerType::Int32 | MachineIntegerType::UInt32) => {
                 u128::from(self.word32()?)
             }
@@ -472,6 +480,9 @@ impl KernelMachineLiteral {
     }
 
     pub(in crate::kernel) fn from_term_bits(format: MachineIntegerType, bits: u128) -> Self {
+        if bits > format.format().mask() {
+            return Self::Unmasked(format, bits);
+        }
         match format {
             MachineIntegerType::Int32 => Self::Word32(bits as u32),
             MachineIntegerType::UInt32 => Self::UInt32(bits as u32),
@@ -488,7 +499,7 @@ impl KernelMachineLiteral {
         Self::from_term_bits(MachineIntegerType::of_format(value.format()), value.bits())
     }
 
-    pub(super) fn constant_term(value: MachineIntegerConstant) -> KernelTerm {
+    pub(in crate::kernel) fn constant_term(value: MachineIntegerConstant) -> KernelTerm {
         let destination = MachineIntegerType::of_format(value.format());
         KernelTerm::intern(
             KernelType::Program(destination.program_type()),
@@ -550,6 +561,7 @@ impl KernelMachineLiteral {
             Self::Int64(v) => (T::Int64, u128::from(*v as u64)),
             Self::UInt64(v) => (T::UInt64, u128::from(*v)),
             Self::Wide(v) => (T::of_format(v.format()), v.bits()),
+            Self::Unmasked(format, bits) => (*format, *bits),
         }
     }
 
@@ -577,6 +589,7 @@ pub(super) fn native_constant_reading(operand: &OldMachineTerm) -> Option<Kernel
 /// signed overflow and undefined division/shift readings remain absent.
 pub(super) fn constant_reading(node: &KernelTermNode) -> Option<KernelMachineLiteral> {
     match node {
+        KernelTermNode::MachineLiteral(KernelMachineLiteral::Unmasked(..)) => None,
         KernelTermNode::MachineLiteral(value) => Some(value.clone()),
         // The native word reader recognizes the exact null address. Keep
         // the written zero offset distinct from an expression that evaluates to zero.
@@ -770,18 +783,14 @@ impl KernelTermImport {
         let arguments = words
             .iter()
             .map(|word| {
-                let format = match word {
-                    OldMachineTerm::SharedLeaf(leaf) => return Some(leaf.root().clone()),
-                    OldMachineTerm::PureApplicationCount(application) => {
-                        return Some(KernelTerm::application_count(application));
-                    }
-                    OldMachineTerm::Constant { format, .. }
-                    | OldMachineTerm::Unary { format, .. }
-                    | OldMachineTerm::Binary { format, .. } => *format,
-                    OldMachineTerm::Cast { to, .. } | OldMachineTerm::BoolCast { to, .. } => *to,
-                    OldMachineTerm::IntegerToMachine { destination, .. } => *destination,
-                    _ => return None,
-                };
+                let (format, operand) = MachineOperandView::from(word).word_argument();
+                if let MachineOperandView::Shared(root) = operand {
+                    return Some(root.clone());
+                }
+                if let OldMachineTerm::PureApplicationCount(application) = word {
+                    return Some(KernelTerm::application_count(application));
+                }
+                let format = format?;
                 // Certification of opaque pointer indices distinguishes unsupported
                 // conversions, including those nested inside a word argument.
                 self.machine_arithmetic(format, word)

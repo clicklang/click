@@ -116,9 +116,13 @@ impl<'a> Proof<'a> {
                 goal.surface_bindings
                     .iter()
                     .filter_map(|(name, binding)| match binding {
-                        SyntaxTerm::ProgramExpression(ProgramExpression::Value(
-                            crate::kernel::integer64_c_value!(OldMachineTerm::Variable(variable)),
-                        )) => Some((*variable, name.clone())),
+                        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))
+                            if let Some((format, word)) = value.value().written_machine()
+                                && format.format().bits() <= 64
+                                && let Some(variable) = word.written_input_view().variable() =>
+                        {
+                            Some((*variable, name.clone()))
+                        }
                         _ => None,
                     })
                     .collect::<BTreeMap<_, _>>()

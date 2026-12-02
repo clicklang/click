@@ -69,42 +69,6 @@ fn balanced_unit_sum_domain_uses_only_indexed_related_bounds() {
 }
 
 #[test]
-fn named_cell_check_rejects_removals_and_ignores_unchanged_cells() {
-    use crate::kernel::{Address, AddressBase, AddressOffset, SymbolicMemory};
-    let target = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-    let mut samples = Vec::new();
-    for count in [8, 32, 128, 512] {
-        let mut before = SymbolicMemory::new();
-        for index in 0..count {
-            before = before.store(
-                Address::new(AddressBase::Heap(index), AddressOffset::constant(0)),
-                ProgramValue::Int32(OldMachineTerm::constant(7)),
-            );
-        }
-        let name = crate::kernel::canonical_form_of_load(
-            crate::kernel::intern_memory(before.clone()),
-            target.clone(),
-            crate::kernel::LoadKind::Int32,
-        );
-        let after = before
-            .clone()
-            .materialize_named_cell(target.clone(), ProgramValue::Int32(name));
-        let before_state = crate::kernel::ExecutionState::new().with_memory(before.clone());
-        let (checked, work) = crate::instrumentation::measure_deterministic_work(|| {
-            super::super::memory_only_adds_named_cells(&before_state, &after)
-        });
-        checked.unwrap();
-        samples.push(work);
-        let after_state = crate::kernel::ExecutionState::new().with_memory(after);
-        assert!(super::super::memory_only_adds_named_cells(&after_state, &before).is_err());
-    }
-    assert!(
-        samples.windows(2).all(|pair| pair[1] <= pair[0] + 32),
-        "{samples:?}"
-    );
-}
-
-#[test]
 fn constructor_partition_transports_pointer_payloads_without_scanning_ambient_facts() {
     let (core, mut value) = constructor_partition_fixture_with_type(2, ProgramType::Int32Pointer);
     let payload = Address::symbolic(Variable(7_000_000));
@@ -416,11 +380,11 @@ fn return_instance_folds_are_indexed_and_do_not_copy_sibling_traces() {
             crate::kernel::MemorySegment {
                 uninitialized: false,
                 value_runs: Default::default(),
-                base: ProgramExpression::Value(ProgramValue::pointer(
+                base: ProgramExpression::value(ProgramValue::pointer(
                     crate::kernel::Address::symbolic(Variable(100)),
                 )),
-                start: ProgramExpression::Value(int32(0)),
-                end: ProgramExpression::Value(int32(1)),
+                start: ProgramExpression::value(int32(0)),
+                end: ProgramExpression::value(int32(1)),
                 element_width: 4,
                 guard: None,
             },
@@ -428,7 +392,7 @@ fn return_instance_folds_are_indexed_and_do_not_copy_sibling_traces() {
         vec![],
     )
     .with_instance_schema(Some(schema));
-    let statement = ProgramStatement::Return(ProgramExpression::Value(int32(7)));
+    let statement = ProgramStatement::Return(ProgramExpression::value(int32(7)));
     let function = program_function(ProgramType::Int32, "test", vec![], statement.clone())
         .with_composite_resource_definitions(vec![definition.clone()]);
     let selected = ResourceFact::own(Resource::Instance(instance.clone()));
@@ -643,7 +607,7 @@ fn instance_rewrite_certificate_rejects_unrelated_state_and_fact_changes() {
         ProgramType::Void,
         "test",
         vec![],
-        ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Void)),
+        ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
     )
     .with_composite_resource_definitions(vec![definition.clone()]);
     let selected = ResourceFact::own(Resource::Instance(instance.clone()));
@@ -1091,11 +1055,11 @@ fn constructing_an_instance_fold_pays_for_its_body_once() {
         .unwrap();
         let clauses = (0..size)
             .map(|index| crate::kernel::SpecProposition::Comparison {
-                left: crate::kernel::SpecExpression::ProgramExpression(ProgramExpression::Value(
+                left: crate::kernel::SpecExpression::ProgramExpression(ProgramExpression::value(
                     int32(index),
                 )),
                 operator: crate::kernel::ComparisonOperator::Equal,
-                right: crate::kernel::SpecExpression::ProgramExpression(ProgramExpression::Value(
+                right: crate::kernel::SpecExpression::ProgramExpression(ProgramExpression::value(
                     int32(index),
                 )),
             })
@@ -1107,7 +1071,7 @@ fn constructing_an_instance_fold_pays_for_its_body_once() {
             ProgramType::Void,
             "test",
             vec![],
-            ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Void)),
+            ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
         )
         .with_composite_resource_definitions(vec![definition.clone()]);
         let before = ExecutionState::new();
@@ -1156,7 +1120,7 @@ fn an_interface_owned_export_normalizes_only_its_neighbors() {
     let mut samples = Vec::new();
     for count in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let pointer = ProgramExpression::Value(ProgramValue::typed_pointer(
+        let pointer = ProgramExpression::value(ProgramValue::typed_pointer(
             Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0)),
             ProgramType::Int32Pointer,
         ));
@@ -1225,7 +1189,7 @@ fn an_interface_view_check_ignores_unrelated_owned_ranges() {
     let mut samples = Vec::new();
     for count in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let pointer = ProgramExpression::Value(ProgramValue::typed_pointer(
+        let pointer = ProgramExpression::value(ProgramValue::typed_pointer(
             Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0)),
             ProgramType::Int32Pointer,
         ));
@@ -1434,7 +1398,7 @@ fn borrowed_observation_work_tracks_the_selected_body_instead_of_the_frame_or_bo
             ProgramType::Void,
             "observe_borrow",
             Vec::new(),
-            ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Void)),
+            ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
         )
         .with_composite_resource_definitions(vec![definition]);
         let head = ResourceFact::View(

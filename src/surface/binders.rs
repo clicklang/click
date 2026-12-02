@@ -586,6 +586,23 @@ impl PartialEq<SurfaceBinder> for &str {
 }
 
 impl SyntaxTerm {
+    pub(in crate::surface) fn machine_word(
+        &self,
+        format: crate::kernel::MachineIntegerType,
+    ) -> Option<crate::kernel::MachineOperandView<'_>> {
+        let Self::ProgramExpression(ProgramExpression::Value(value)) = self else {
+            return None;
+        };
+        value.machine_word(format)
+    }
+
+    pub(in crate::surface) fn pointer_literal(&self) -> Option<&crate::kernel::Pointer> {
+        let Self::ProgramExpression(value) = self else {
+            return None;
+        };
+        value.pointer_literal()
+    }
+
     pub(super) fn generated_binder(&self) -> Option<GeneratedBinderId> {
         match self {
             Self::ProgramExpression(ProgramExpression::Variable(

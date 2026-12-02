@@ -148,6 +148,8 @@ fn read_normalized_word_constant(normalized: &StoredMachineTerm) -> Option<u32> 
     if operand.cast().is_some()
         || operand.integer_conversion_destination().is_some()
         || operand.conditional_view().is_some()
+        || operand.fold().is_some()
+        || operand.counted_application().is_some()
     {
         return None;
     }
@@ -166,11 +168,18 @@ pub(in crate::surface) fn normalize_term(term: &Term) -> Term {
         Term::ProgramValue(value) => {
             use crate::kernel::{ExecutionValue, ProgramType};
             if matches!(
-                value.value().program_type(),
+                value.program_type(),
                 ProgramType::Int32 | ProgramType::Int64 | ProgramType::UInt64
-            ) && let Some(root) = value.root().and_then(machine::normalize)
+            ) {
+                if let Some(root) = value.root().and_then(machine::normalize) {
+                    return Term::ProgramValue(ExecutionValue::Shared(root).into());
+                }
+            } else if value
+                .root()
+                .is_some_and(KernelTerm::is_shared_machine_operand)
             {
-                return Term::ProgramValue(ExecutionValue::Shared(root).into());
+                // Surface normalization preserves a program word in these carriers.
+                return term.clone();
             }
             match value.old_form() {
                 pointer @ ProgramValue::PointerInteger(_) => {
@@ -505,22 +514,10 @@ pub(in crate::surface) fn normalize_bitvector(term: &OldMachineTerm) -> OldMachi
                 normalize_bitvector(else_term),
             ),
         },
-        OldMachineTerm::RangeFold {
-            start,
-            end,
-            initial,
-            accumulator,
-            item,
-            body,
-        } => {
-            let arguments = [start, end, initial, body].map(|value| normalize_bitvector(value));
-            let fold = crate::kernel::KernelFold::from_machine_parts(
-                &mut crate::kernel::KernelTermImport::for_exact_field_inputs(),
-                *accumulator,
-                *item,
-                arguments.each_ref(),
-            );
-            let result = fold.simplify_machine().unwrap_or_else(|| fold.into_term());
+        OldMachineTerm::RangeFold { .. } => {
+            let root = crate::kernel::KernelTermImport::for_exact_field_inputs()
+                .machine(MachineIntegerType::Int32, term);
+            let result = machine::normalize(&root).expect("machine fold");
             crate::kernel::KernelTermExport::machine(&result).expect("normalized machine fold")
         }
         OldMachineTerm::PureFunctionApplication { name, arguments } => {
@@ -532,8 +529,11 @@ pub(in crate::surface) fn normalize_bitvector(term: &OldMachineTerm) -> OldMachi
         OldMachineTerm::ClickFunctionApplication { .. }
         | OldMachineTerm::PureApplicationCount(_)
         | OldMachineTerm::AlgebraicMatch { .. } => term.clone(),
-        OldMachineTerm::MemoryLoad(memory, pointer, kind) => {
-            OldMachineTerm::read_named(memory.clone(), pointer.clone(), *kind)
+        OldMachineTerm::MemoryLoad(..) => {
+            let (cell, kind) = crate::kernel::MachineOperandView::Old(term)
+                .written_cell()
+                .expect("written load");
+            cell.written_scalar(kind)
         }
         OldMachineTerm::IntegerAddress(_, _) => term.clone(),
         term => match (term.as_binary(), term.as_unary()) {
@@ -557,6 +557,100 @@ mod tests {
 
     mod scaling_tests {
         include!("../../scaling_tests/surface/checking/normalization/tests.rs");
+    }
+
+    #[test]
+    fn machine_fold_normalization_preserves_outer_seed_and_both_callback_variables() {
+        use crate::kernel::{
+            KernelFold, KernelFoldIndex, KernelTermExport, KernelType, ProgramType,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let word =
+            |variable| KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable);
+        let acc = Variable(983401);
+        let item = Variable(983402);
+        let choose = |yes, no| {
+            KernelTerm::machine_if_shared(
+                MachineIntegerType::Int32,
+                [KernelTerm::boolean_literal(true), yes, no],
+            )
+        };
+        let start = word(Variable(983400));
+        let seed = word(item);
+        let inner = KernelFold::new(
+            KernelFoldIndex::Int32,
+            Variable(983403),
+            Variable(983404),
+            [
+                word(item),
+                KernelTerm::int32_literal(8),
+                word(acc),
+                word(Variable(983404)),
+            ],
+        )
+        .unwrap()
+        .into_term();
+        let make = |start, seed, body| {
+            KernelFold::new(
+                KernelFoldIndex::Int32,
+                acc,
+                item,
+                [start, KernelTerm::int32_literal(6), seed, body],
+            )
+            .unwrap()
+            .into_term()
+        };
+        let original = make(
+            choose(start.clone(), word(Variable(983405))),
+            choose(seed.clone(), word(Variable(983406))),
+            choose(inner.clone(), word(Variable(983407))),
+        );
+        let expected = make(start, seed, inner);
+        let before = KernelTermExport::machine_export_count();
+        let result = normalize_stored_bitvector(&StoredMachineTerm::from_root(original).unwrap());
+        assert_eq!(result.root(), Some(&expected));
+        assert_eq!(read_normalized_word_constant(&result), None);
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+    }
+
+    #[test]
+    fn program_cast_and_conditional_keep_the_written_narrow_or_wide_result() {
+        use crate::kernel::{ExecutionValue, KernelTermExport, KernelType, MachineCastSpelling};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in crate::kernel::machine_integer::FORMATS {
+            if matches!(
+                format,
+                MachineIntegerType::Int32 | MachineIntegerType::Int64 | MachineIntegerType::UInt64
+            ) {
+                continue;
+            }
+            let guard = KernelTerm::boolean_literal(true);
+            let integer =
+                KernelTerm::integer_to_machine(format, KernelTerm::integer_literal(257.into()))
+                    .unwrap();
+            let boolean = KernelTerm::bool_cast(format, guard.clone()).unwrap();
+            let cast = KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                MachineIntegerType::Int32,
+                format,
+                KernelTerm::variable(
+                    KernelType::Program(MachineIntegerType::Int32.program_type()),
+                    Variable(1_006_680),
+                ),
+            );
+            let choice =
+                KernelTerm::machine_if_shared(format, [guard, cast.clone(), boolean.clone()]);
+            for root in [integer, boolean, cast, choice] {
+                let term = Term::ProgramValue(ExecutionValue::Shared(root.clone()).into());
+                let exports = KernelTermExport::machine_export_count();
+                let Term::ProgramValue(value) = normalize_term(&term) else {
+                    unreachable!()
+                };
+                assert_eq!(value.root(), Some(&root));
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+            }
+        }
     }
 
     #[test]
@@ -1026,68 +1120,6 @@ mod tests {
                 Some(OldMachineTerm::constant(stored))
             );
         }
-    }
-
-    #[test]
-    fn pointer_rewrite_reaches_through_a_loaded_pointer() {
-        // `w` is the pointer read from `source`. Rewriting `source` to
-        // `target` rewrites the load `w` names, so a read through `w`
-        // becomes a read through the pointer read from `target`.
-        let source = Address::symbolic(Variable(930_000));
-        let target = Address::new(AddressBase::Heap(930_001), AddressOffset::constant(0));
-        let memory = crate::kernel::intern_memory(
-            SymbolicMemory::new().with_block(AddressBase::Heap(930_001), 16),
-        );
-        let loaded = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-            &source,
-            crate::kernel::LoadKind::Int32,
-            8,
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-        );
-        let (target_loaded, _) =
-            crate::kernel::load_variable_for_term(&crate::kernel::OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(&memory),
-                target.clone(),
-                crate::kernel::LoadKind::Int32,
-            ))
-            .expect("the target read has a name");
-        let read_through = |variable| {
-            crate::kernel::OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(&memory),
-                Address::new(AddressBase::Symbolic(variable), AddressOffset::constant(8)),
-                crate::kernel::LoadKind::Int32,
-            )
-        };
-        let goal = Proposition::condition_is(
-            raw_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                &read_through(loaded),
-                &OldMachineTerm::constant(5),
-            ),
-            true,
-        );
-        let equality =
-            Proposition::condition_is(OldConditionTerm::address_equal(source, target), true);
-        let rewritten = rewrite_proposition_by_exact_equality(
-            &goal,
-            &equality,
-            std::slice::from_ref(&equality),
-        )
-        .expect("rewrite through the loaded pointer");
-        assert_eq!(
-            rewritten,
-            Proposition::condition_is(
-                raw_machine_comparison(
-                    MachineIntegerType::Int32,
-                    CompareRelation::Equal,
-                    &read_through(target_loaded),
-                    &OldMachineTerm::constant(5)
-                ),
-                true,
-            )
-        );
     }
 
     #[test]

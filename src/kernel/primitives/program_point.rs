@@ -14,6 +14,8 @@ use std::sync::{Arc, Weak};
 use crate::kernel::MachineIntegerType;
 use crate::persistent::{PersistentMap, PersistentSet};
 
+mod touches;
+
 use super::cell_version_intervals::CellVersionIntervals;
 #[cfg(test)]
 use super::intern_memory;
@@ -287,6 +289,8 @@ pub(super) struct PointNode {
     /// Disjoint typed cells, keyed by storage and byte start. The
     /// predecessor chain owns the version points.
     point_read_index: PointReadIndex,
+    /// When each cell was last possibly changed on the path here.
+    touch_index: touches::TouchIndex,
     /// Earliest recorded view in a suffix of effects disjoint from parameter
     /// storage. Read selection can start here.
     external_read_start: Option<ReadVersionPoint>,
@@ -1071,6 +1075,18 @@ impl PathLink {
         Self(
             Some(Arc::new_cyclic(|joined| PointNode {
                 id,
+                touch_index: {
+                    let touch = touches::Touch::at(joined, path_depth(&predecessors));
+                    // An arm without a recorded view restarts history.
+                    match points
+                        .iter()
+                        .map(ProgramPoint::recorded_touch_index)
+                        .collect::<Option<Vec<_>>>()
+                    {
+                        Some(arms) => touches::TouchIndex::joining(&arms, &touch),
+                        None => touches::TouchIndex::starting(&touch),
+                    }
+                },
                 depth: path_depth(&predecessors),
                 function_entry: false,
                 call_effect: false,
@@ -1115,6 +1131,16 @@ impl PathLink {
                 id,
                 transition,
             );
+            let depth = path_depth(&predecessors);
+            let replayable =
+                touch_history_replayable(&predecessors, steps.as_deref(), &memory, transition)
+                    && point_writes.is_none();
+            let touch_index = touches::after_steps(
+                &predecessors,
+                steps.as_deref(),
+                &touches::Touch::at(version, depth),
+                replayable,
+            );
             let array_block_versions = ArrayBlockVersions::after(
                 &predecessors,
                 steps.as_deref(),
@@ -1132,7 +1158,8 @@ impl PathLink {
             );
             PointNode {
                 id,
-                depth: path_depth(&predecessors),
+                touch_index,
+                depth,
                 function_entry: transition == PointTransition::FunctionEntry,
                 call_effect: transition == PointTransition::CallEffect,
                 memory,
@@ -1408,6 +1435,26 @@ fn joined_external_entry(points: &[ProgramPoint]) -> Option<ReadVersionPoint> {
         }
     }
     Some(entry)
+}
+
+/// Whether a point's steps lead from its one predecessor's memory to its own,
+/// so the predecessor's history of changes continues through them.
+fn touch_history_replayable(
+    predecessors: &[PathLink],
+    steps: Option<&StepLog>,
+    memory: &SharedMemory,
+    transition: PointTransition,
+) -> bool {
+    let [from @ PathLink(Some(_), _)] = predecessors else {
+        return false;
+    };
+    let Some(step) = steps else {
+        return from.matches_indexed_view(memory);
+    };
+    !(transition == PointTransition::Provisional && step.previous.is_some())
+        && step.contiguous
+        && from.matches_indexed_view(&step.first_base)
+        && step.produced.arena_id() == memory.arena_id()
 }
 
 /// Apply the explicit effects once, when execution seals the point. A read
@@ -2080,6 +2127,42 @@ impl ProgramPoint {
         matches!(self.observation_key(), ReadKey::Point(_))
     }
 
+    /// The history of changes this point's recorded view continues, if it
+    /// has one.
+    fn recorded_touch_index(&self) -> Option<&touches::TouchIndex> {
+        let node = self.path.0.as_ref()?;
+        self.path
+            .matches_indexed_view(self.shared_memory())
+            .then_some(&node.touch_index)
+    }
+
+    /// The point a read of `bytes` at `pointer` made at this point is named
+    /// at: the newest point at or before the read's site after which nothing
+    /// on the path could have changed those bytes. `None` only for a point
+    /// with no place on a path.
+    pub(crate) fn unchanged_since(&self, pointer: &Address, bytes: u32) -> Option<Self> {
+        let site = self.read_site()?;
+        let node = site.0.as_ref()?;
+        // A cell reached through a pointer read is in the object that read's
+        // defining store pointed at: the store's value names the object.
+        let stored = pointer.as_loaded_value().and_then(|read| {
+            let stored = read.point.indexed_pointer_store(&read.defining_address)?;
+            let OffsetView::Constant(bytes) = read.displacement.view() else {
+                return None;
+            };
+            Some(stored.address().offset_by_bytes(u32::try_from(bytes).ok()?))
+        });
+        let version = node
+            .touch_index
+            .last_change(stored.as_ref().unwrap_or(pointer), bytes)
+            .node()?;
+        Some(Self {
+            memory: PointMemory::OfPoint,
+            path: PathLink(Some(version), IndexedView::Recorded),
+            read: ReadSelection::Exact,
+        })
+    }
+
     fn read_key_at(&self, id: ProgramPointId) -> ReadKey {
         if self.path.matches_indexed_view(self.shared_memory()) {
             ReadKey::Point(id)
@@ -2295,7 +2378,7 @@ impl ProgramPoint {
         Some(entry.settled())
     }
 
-    pub(in crate::kernel) fn is_entry_read(&self) -> bool {
+    pub(crate) fn is_entry_read(&self) -> bool {
         matches!(self.read, ReadSelection::Entry)
             && self.path.matches_indexed_view(self.shared_memory())
     }
@@ -2713,6 +2796,19 @@ impl ProgramPoint {
         }
         version.read = ReadSelection::IndexedWrite(source.clone());
         Some(version)
+    }
+
+    /// The pointer this indexed read's defining store wrote to exactly `cell`.
+    pub(crate) fn indexed_pointer_store(&self, cell: &Address) -> Option<&crate::kernel::Pointer> {
+        match self.indexed_write()? {
+            MemoryDerivation::Store { pointer, value, .. } if pointer == cell => {
+                match value.native() {
+                    ProgramValue::Pointer(stored) => Some(stored),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
 
     /// The recorded value of this indexed read's defining store.

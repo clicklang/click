@@ -12,7 +12,7 @@ fn wide_interface_and_memory_effect_readers_preserve_the_range_kind() {
     );
     let resource = ResourceFact::own_memory(wide);
     let segment = MemorySegment::new(
-        ProgramExpression::Value(ProgramValue::pointer(base.clone())),
+        ProgramExpression::value(ProgramValue::pointer(base.clone())),
         crate::kernel::program_expression::uint64_literal(0),
         crate::kernel::program_expression::uint64_literal(1 << 33),
     );

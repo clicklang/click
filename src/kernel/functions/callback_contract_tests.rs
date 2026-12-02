@@ -1,5 +1,95 @@
 use super::*;
 
+#[test]
+fn named_contract_refinement_binds_the_selected_machine_argument() {
+    use crate::kernel::{
+        ExecutionValue, KernelTerm, KernelTermExport, KernelType, StoredProgramValue,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let contract = FunctionContract::new(
+        "Captured",
+        program_function(
+            ProgramType::Void,
+            "callback",
+            vec![program_parameter("n", ProgramType::UInt32)],
+            ProgramStatement::Skip,
+        )
+        .with_contract(vec![], vec![], vec![], vec![], true),
+    )
+    .unwrap()
+    .with_value_parameters(1)
+    .unwrap();
+    let capture = KernelTerm::checked_call(
+        KernelType::Program(ProgramType::UInt32),
+        "captured_parameter".into(),
+        vec![],
+    );
+    let value = StoredProgramValue::from(ExecutionValue::Shared(capture.clone()));
+    let exports = KernelTermExport::machine_export_count();
+    let instantiated = contract.instantiated(std::slice::from_ref(&value)).unwrap();
+    assert_eq!(instantiated.value_arguments()[0].root(), Some(&capture));
+    let mut entry = ExecutionState::new();
+    crate::kernel::bind_contract_value_parameters(
+        &mut entry,
+        instantiated.interface().value_parameters(),
+        instantiated.value_arguments(),
+    );
+    assert_eq!(entry.locals().get("n").unwrap().shared(), Some(&capture));
+    assert!(
+        contract
+            .instantiated(&[StoredProgramValue::from(ExecutionValue::Shared(
+                KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(999972)),
+            ))])
+            .is_none()
+    );
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert!(!capture.has_cached_native_argument());
+}
+
+#[test]
+fn call_map_keeps_the_selected_value_parameter_producer() {
+    use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, KernelType};
+    let _session = crate::kernel::VerificationSession::enter();
+    let function = program_function(
+        ProgramType::Void,
+        "consume",
+        vec![program_parameter("n", ProgramType::UInt32)],
+        ProgramStatement::Skip,
+    )
+    .with_trailing_value_parameters(1)
+    .unwrap();
+    let select = |ty| {
+        let root = KernelTerm::checked_call(KernelType::Program(ty), "selected_n".into(), vec![]);
+        let environment = ExecutionEnvironment::new().with_selected_call_values(
+            "consume",
+            vec![("n".into(), ExecutionValue::Shared(root.clone()).into())],
+        );
+        let state = ExecutionState::new();
+        let exports = KernelTermExport::machine_export_count();
+        let selected = call_value_arguments(
+            "consume",
+            function.contract_interface(),
+            &state,
+            &state,
+            &environment,
+            &PureFactContext::new(),
+            &mut ExecutionBudget::default(),
+        )
+        .unwrap();
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
+        (selected, root)
+    };
+    let (selected, root) = select(ProgramType::UInt32);
+    assert_eq!(selected.unwrap()[0].root(), Some(&root));
+    assert!(
+        select(ProgramType::Int32)
+            .0
+            .unwrap_err()
+            .contains("call map gives `n`")
+    );
+}
+
 // These older interface-algebra fixtures deliberately supply descriptions,
 // without a fact establishing a callback's contract. Keep their raw admission
 // controls separate from the production established-fact entry point.
@@ -246,8 +336,8 @@ fn resource_transition_retains_borrow_role_for_owned_entry_fact() {
     );
     let requirement = ResourceSpec::owned_memory(MemorySegment::new(
         ProgramExpression::Variable("p".into()),
-        ProgramExpression::Value(int32(0)),
-        ProgramExpression::Value(int32(1)),
+        ProgramExpression::value(int32(0)),
+        ProgramExpression::value(int32(1)),
     ))
     .with_role(ResourceTransferRole::Borrow)
     .with_state_source(ResourceStateSource::Entry);
@@ -307,8 +397,8 @@ fn call_site_and_function_boundary_transitions_agree_on_the_callee_entry() {
     let segment = |name: &str| {
         MemorySegment::new(
             ProgramExpression::Variable(name.into()),
-            ProgramExpression::Value(int32(0)),
-            ProgramExpression::Value(int32(1)),
+            ProgramExpression::value(int32(0)),
+            ProgramExpression::value(int32(1)),
         )
     };
     let function = program_function(
@@ -566,7 +656,7 @@ fn named_contract_application_discards_template_body_and_storage() {
     let body_with_load = ProgramStatement::Return(ProgramExpression::Load(Box::new(
         ProgramExpression::Variable("p".into()),
     )));
-    let body_with_variable = ProgramStatement::Return(ProgramExpression::Value(
+    let body_with_variable = ProgramStatement::Return(ProgramExpression::value(
         ProgramValue::Int32(OldMachineTerm::Variable(body_variable)),
     ));
     let with_body_and_storage = program_function(
@@ -599,7 +689,7 @@ fn named_contract_application_discards_template_body_and_storage() {
         "named-contract variable collection must not inspect its discarded body"
     );
 
-    let argument = ProgramExpression::Value(ProgramValue::typed_pointer(
+    let argument = ProgramExpression::value(ProgramValue::typed_pointer(
         Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0)),
         ProgramType::UInt8Pointer,
     ));
@@ -1113,8 +1203,8 @@ fn resource_derived_refinement_compares_checked_ranges() {
     let resource = |start| {
         ResourceSpec::owned_memory(MemorySegment::new(
             ProgramExpression::Variable("p".into()),
-            ProgramExpression::Value(int32(start)),
-            ProgramExpression::Value(int32(start + 1)),
+            ProgramExpression::value(int32(start)),
+            ProgramExpression::value(int32(start + 1)),
         ))
     };
     let target = program_function(
@@ -1169,13 +1259,13 @@ fn resource_derived_frame_rejects_mixed_explicit_effect_metadata() {
         vec![
             MemorySegment::new(
                 ProgramExpression::Variable("p".into()),
-                ProgramExpression::Value(int32(0)),
-                ProgramExpression::Value(int32(1)),
+                ProgramExpression::value(int32(0)),
+                ProgramExpression::value(int32(1)),
             ),
             MemorySegment::new(
                 ProgramExpression::Variable("p".into()),
-                ProgramExpression::Value(int32(2)),
-                ProgramExpression::Value(int32(3)),
+                ProgramExpression::value(int32(2)),
+                ProgramExpression::value(int32(3)),
             ),
         ],
         vec![],
@@ -1184,8 +1274,8 @@ fn resource_derived_frame_rejects_mixed_explicit_effect_metadata() {
     .with_resource_summary(
         vec![ResourceSpec::owned_memory(MemorySegment::new(
             ProgramExpression::Variable("p".into()),
-            ProgramExpression::Value(int32(0)),
-            ProgramExpression::Value(int32(1)),
+            ProgramExpression::value(int32(0)),
+            ProgramExpression::value(int32(1)),
         ))],
         vec![],
     )
@@ -1214,8 +1304,8 @@ fn declared_loop_frame_is_installed_from_the_loop_specs_not_from_segments() {
         false,
         vec![ResourceSpec::owned_memory(MemorySegment::new(
             ProgramExpression::Variable("data".into()),
-            ProgramExpression::Value(int32(0)),
-            ProgramExpression::Value(int32(1)),
+            ProgramExpression::value(int32(0)),
+            ProgramExpression::value(int32(1)),
         ))],
         vec![],
     );
@@ -1239,8 +1329,8 @@ fn declared_loop_frame_is_installed_from_the_loop_specs_not_from_segments() {
     let declared = LoopEffectCheck::new_with_origin(
         LoopEffect::Mutable(vec![MemorySegment::new(
             ProgramExpression::Variable("p".into()),
-            ProgramExpression::Value(int32(5)),
-            ProgramExpression::Value(int32(9)),
+            ProgramExpression::value(int32(5)),
+            ProgramExpression::value(int32(9)),
         )]),
         LoopEffectSpan::Whole,
         LoopEffectOrigin::DeclaredResource,
@@ -1307,8 +1397,8 @@ fn resource_derived_loop_setup_does_not_fallback_to_surface_metadata() {
     );
     let source_segment = MemorySegment::new(
         ProgramExpression::Variable("p".into()),
-        ProgramExpression::Value(int32(0)),
-        ProgramExpression::Value(int32(1)),
+        ProgramExpression::value(int32(0)),
+        ProgramExpression::value(int32(1)),
     );
     let token = ResourceSpec::declared(
         ResourceFamily::Token,
@@ -2007,7 +2097,7 @@ fn opaque_callback_state(count: u64) -> (ExecutionState, ProgramExpression, Reso
             .with_population_creation_tracking()
             .with_memory(SymbolicMemory::new().with_block(p.base.clone(), 4))
             .with_resource_context(resources),
-        ProgramExpression::Value(ProgramValue::pointer(p)),
+        ProgramExpression::value(ProgramValue::pointer(p)),
         held,
     )
 }

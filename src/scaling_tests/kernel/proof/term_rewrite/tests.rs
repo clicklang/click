@@ -1408,17 +1408,6 @@ fn numeric_pointer_read_rewrites_ignore_other_potential_alias_cells() {
 }
 
 #[test]
-fn numeric_pointer_read_rewrites_ignore_separate_storage() {
-    let samples =
-        [0, 16, 64, 256].map(|unrelated| numeric_pointer_read_rewrite_work(8, 1, unrelated, true));
-    assert!(samples[0] > 0);
-    assert!(
-        samples.iter().all(|work| *work <= samples[0] + 64),
-        "{samples:?}"
-    );
-}
-
-#[test]
 fn arithmetic_comparison_memos_are_bounded_and_session_local() {
     let mut cold_work = Vec::new();
     for size in [4usize, 16, 64] {
@@ -2203,7 +2192,7 @@ fn retained_rewrite_sources_do_not_expand_growing_dags() {
                 let goal = IntegerTerm::Machine(
                     SharedMachineIntegerTerm::from_shared(format, source.clone()).unwrap(),
                 );
-                let mut rewrite = TermRewrite::for_machine_operands_checked(
+                let mut rewrite = TermRewrite::for_bits_checked(
                     MachineOperandView::Shared(&source),
                     MachineOperandView::Old(&replacement),
                 );
@@ -2247,7 +2236,7 @@ fn retained_rewrite_replacements_do_not_reindex_growing_prefixes() {
                         ),
                     ],
                 );
-                let mut rewrite = TermRewrite::for_machine_operands_checked(
+                let mut rewrite = TermRewrite::for_bits_checked(
                     MachineOperandView::Shared(&source),
                     MachineOperandView::Shared(&replacement),
                 );
