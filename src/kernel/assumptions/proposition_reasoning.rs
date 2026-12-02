@@ -4807,37 +4807,43 @@ impl PureFactContext {
         /// component on first use. A key with no equality fact becomes its
         /// own singleton, and a component no relevant term touches is never
         /// walked.
+        use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
+
         fn key_component(
             key: OldMachineTerm,
             equality_graph: &crate::kernel::equality_graph::EqualityGraph,
-            class_of_key: &mut BTreeMap<OldMachineTerm, usize>,
+            class_of_key: &mut BTreeMap<ScalarStorageKey, usize>,
             next_class: &mut usize,
         ) -> usize {
-            if let Some(class) = class_of_key.get(&key) {
+            let lookup = ScalarStorageKey::native(&key);
+            if let Some(class) = class_of_key.get(&lookup) {
                 return *class;
             }
             let class = *next_class;
             *next_class += 1;
             let members = equality_graph.scalar_evidence_class(&key);
-            for term in std::iter::once(key).chain(members) {
+            crate::instrumentation::record_deterministic_work(1);
+            class_of_key.insert(lookup, class);
+            for term in members {
                 crate::instrumentation::record_deterministic_work(1);
-                class_of_key.insert(term, class);
+                class_of_key.insert(ScalarStorageKey::native(&term), class);
             }
             class
         }
 
         let equality_index = &self.equality_graph;
-        let mut class_of_key = BTreeMap::<OldMachineTerm, usize>::new();
+        let mut class_of_key = BTreeMap::<ScalarStorageKey, usize>::new();
         let mut next_class = 0usize;
         let mut merged = ClassMerge(Vec::new());
-        let mut registered = BTreeMap::<OldMachineTerm, usize>::new();
+        let mut registered = BTreeMap::<ScalarStorageKey, usize>::new();
         {
             let order_endpoints = order_facts
                 .iter()
                 .flat_map(|(left, right, _)| [left, right]);
             let equal_sides = equal_facts.iter().flat_map(|(left, right)| [left, right]);
             for term in order_endpoints.chain(equal_sides) {
-                if registered.contains_key(term) {
+                let key = ScalarStorageKey::native(term);
+                if registered.contains_key(&key) {
                     continue;
                 }
                 crate::instrumentation::record_deterministic_work(1);
@@ -4855,16 +4861,21 @@ impl PureFactContext {
                     &mut next_class,
                 );
                 merged.union(graph_component, bucket_component);
-                registered.insert(term.clone(), bucket_component);
+                registered.insert(key, bucket_component);
             }
         }
         let final_class = registered
-            .iter()
-            .map(|(term, component)| (term.clone(), merged.find(*component)))
+            .into_iter()
+            .map(|(key, component)| (key, merged.find(component)))
             .collect::<BTreeMap<_, _>>();
         let order_classes = order_facts
             .iter()
-            .map(|(left, right, _)| (final_class[left], final_class[right]))
+            .map(|(left, right, _)| {
+                (
+                    final_class[&ScalarStorageKey::native(left)],
+                    final_class[&ScalarStorageKey::native(right)],
+                )
+            })
             .collect::<Vec<_>>();
         drop(class_timing);
 

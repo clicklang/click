@@ -11386,7 +11386,7 @@ pub(in crate::kernel) fn affine_bitvector_difference_constant(
 fn collect_affine_bitvector_terms(
     term: &OldMachineTerm,
     coefficient: i64,
-    terms: &mut BTreeMap<OldMachineTerm, i64>,
+    terms: &mut BTreeMap<crate::kernel::execution_value::storage_keys::ScalarStorageKey, i64>,
     constant: &mut i64,
 ) -> Option<()> {
     match term {
@@ -11426,7 +11426,11 @@ fn collect_affine_bitvector_terms(
             // stays assumption-free and check-identical because the
             // canonical form is deterministic.
             let current = terms
-                .entry(crate::kernel::eval::canonical_term(atom))
+                .entry(
+                    crate::kernel::execution_value::storage_keys::ScalarStorageKey::native(
+                        &crate::kernel::eval::canonical_term(atom),
+                    ),
+                )
                 .or_default();
             *current = current.checked_add(coefficient)?;
         }
