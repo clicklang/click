@@ -234,14 +234,14 @@ pub use integer::{
     AlgebraicIntegerMatchArm, IntegerComparisonOperator, IntegerRangeFoldIndex, IntegerTerm,
     SharedIntegerApplication, SharedIntegerRangeEndpoint, SharedIntegerTerm, SharedPureApplication,
 };
-pub use integer::{MachineIntegerType, SharedMachineIntegerTerm, SignedDefinedWidth};
 pub(crate) use integer::{
-    MachineOperandView, PureApplicationIdentity, WrittenMachineLeaf,
+    MachineCallWords, MachineOperandView, PureApplicationIdentity, WrittenMachineLeaf,
     clear_shared_machine_variable_cache, machine_operand_syntax_cmp,
     shared_condition_operand_leaf_pairs, shared_machine_conversion_leaves,
     shared_machine_read_leaves, shared_machine_read_uses, shared_machine_syntax_equal,
     shared_machine_syntax_variables, shared_operand_leaf_pairs, shared_state_read_pairs,
 };
+pub use integer::{MachineIntegerType, SharedMachineIntegerTerm, SignedDefinedWidth};
 mod alias_candidates;
 pub(crate) use alias_candidates::{AliasCandidates, BlockKeyed};
 mod cell_store;
@@ -1081,7 +1081,10 @@ impl LoadKind {
         match self {
             // A slice read's count is the stored slice's count.
             Self::SliceCount => match value {
-                ProgramValue::Pointer(stored) => stored.len().cloned().map(ProgramValue::UInt64),
+                ProgramValue::Pointer(stored) => stored
+                    .written_element_count()
+                    .cloned()
+                    .map(ProgramValue::UInt64),
                 _ => None,
             },
             Self::Int8 => ProgramType::Int8.read_cell(value),
@@ -2653,14 +2656,15 @@ impl Pointer {
         if !matches!(self.address().offset.view(), OffsetView::Constant(0)) {
             return None;
         }
-        let count = self.shared().element_count_operand()?;
-        if count.read_kind() != Some(LoadKind::SliceCount) {
-            return None;
-        }
-        let OldMachineTerm::MemoryLoad(_, read, LoadKind::SliceCount) = self.len()? else {
+        let (point, cell, LoadKind::SliceCount) = self
+            .shared()
+            .element_count_operand()?
+            .written_read_parts()?
+        else {
             return None;
         };
-        (read.load() == load
+        (point.read_key() == load.point().read_key()
+            && cell == load.cell()
             && *self == Self::slice_read(load.point().clone(), load.cell(), self.program_type()))
         .then_some(load)
     }
@@ -2871,31 +2875,38 @@ impl Pointer {
         let provenance = map(self.provenance());
         let array = self.array_object().map(map);
         let mut result = self.clone().with_address(address);
-        if provenance != *self.provenance() {
+        if !provenance
+            .shared()
+            .same_written_producer(self.provenance().shared())
+        {
             result = result.with_provenance(provenance);
         }
         result.with_array_object(array)
     }
 
-    pub(in crate::kernel) fn try_map_pointers(
+    pub(in crate::kernel) fn try_map_address_fields(
         &self,
         mut map: impl FnMut(&Address) -> Option<Address>,
-        count: impl FnOnce(&OldMachineTerm) -> Option<OldMachineTerm>,
     ) -> Option<Self> {
         let pointer = map(self.address())?;
         let provenance = map(self.provenance())?;
         let array = self.array_object().try_map(map)?;
-        let count = match self.len() {
-            Some(source) => Some(count(source)?),
-            None => None,
-        };
-        let result = self
-            .clone()
-            .with_address(pointer)
-            .with_provenance(provenance)
-            .with_array_object(array);
-        Some(match count {
-            Some(count) => result.with_replaced_element_count(count),
+        Some(
+            self.clone()
+                .with_address(pointer)
+                .with_provenance(provenance)
+                .with_array_object(array),
+        )
+    }
+
+    pub(in crate::kernel) fn try_map_pointers(
+        &self,
+        map: impl FnMut(&Address) -> Option<Address>,
+        count: impl FnOnce(&OldMachineTerm) -> Option<OldMachineTerm>,
+    ) -> Option<Self> {
+        let result = self.try_map_address_fields(map)?;
+        Some(match self.written_element_count() {
+            Some(source) => result.with_replaced_element_count(count(source)?),
             None => result,
         })
     }
@@ -2903,7 +2914,7 @@ impl Pointer {
     /// The same value with its element count mapped; a thin pointer is
     /// returned unchanged without calling `count`.
     fn map_element_count(self, count: impl FnOnce(&OldMachineTerm) -> OldMachineTerm) -> Self {
-        let Some(source) = self.len() else {
+        let Some(source) = self.written_element_count() else {
             return self;
         };
         let mapped = count(source);
@@ -2929,7 +2940,7 @@ impl Pointer {
     /// Every numeric term a wide pointer's metadata holds, for variable
     /// collection beside [`Self::pointers`]: empty for a thin pointer.
     pub(crate) fn metadata_terms(&self) -> impl Iterator<Item = &OldMachineTerm> {
-        self.len().into_iter()
+        self.written_element_count().into_iter()
     }
 
     /// Re-spell physical addresses without changing the value's origin.

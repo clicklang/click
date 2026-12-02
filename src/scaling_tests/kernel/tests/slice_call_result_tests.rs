@@ -36,7 +36,10 @@ fn a_named_slice_ignores_unrelated_slices_and_facts() {
         );
         let ((slice, decided), work) = crate::instrumentation::measure_deterministic_work(|| {
             let slice = named_slice(bytes(), variable);
-            let count = slice.len().expect("a named slice has a count").clone();
+            let count = slice
+                .written_element_count()
+                .expect("a named slice has a count")
+                .clone();
             let decided = context.decide_boolean_operand(
                 StoredConditionTerm::uint64_equal(count, OldMachineTerm::uint64_constant(7))
                     .producer_view(),
@@ -44,8 +47,8 @@ fn a_named_slice_ignores_unrelated_slices_and_facts() {
             (slice, decided)
         });
         assert_eq!(
-            slice.len(),
-            Some(&OldMachineTerm::var(variable.element_count()))
+            slice.shared().element_count_operand().unwrap().variable(),
+            Some(&variable.element_count())
         );
         assert_eq!(decided, Some(true));
         assert_eq!(others.len() as u64, size);

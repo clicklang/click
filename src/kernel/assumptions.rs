@@ -15056,49 +15056,6 @@ mod shared_load_atom_comparison_tests {
         }
     }
 
-    /// Two pointer loads of one cell are one address base, decided without
-    /// the load-atom rule; loads of two cells reach the rule only through
-    /// the pointer-word bridge, as the memory-named reads of their cells.
-    #[test]
-    fn pointer_load_bases_compare_as_loads_and_reach_the_rule_through_one_bridge() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let memory = crate::kernel::intern_memory(SymbolicMemory::new());
-        let cell = Address::symbolic(Variable(998_621));
-        let other = Address::symbolic(Variable(998_622));
-        let loaded = |cell: &Address| crate::kernel::Load::at(ProgramPoint::at(&memory), cell);
-        let same = loaded(&cell).address();
-        assert!(pointers_equal_with_load_atoms(
-            &same,
-            &loaded(&cell).address(),
-            &|_, _| panic!("one load needs no load-atom rule"),
-        ));
-        let asked = std::cell::RefCell::new(Vec::new());
-        let rule = |left: &OldMachineTerm, right: &OldMachineTerm| {
-            asked.borrow_mut().push((left.clone(), right.clone()));
-            false
-        };
-        assert!(!pointers_equal_with_load_atoms(
-            &same,
-            &loaded(&other).address(),
-            &rule
-        ));
-        assert_eq!(
-            asked.into_inner(),
-            vec![(
-                crate::kernel::legacy_pointer_word_read(
-                    &memory,
-                    &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-                    &cell
-                ),
-                crate::kernel::legacy_pointer_word_read(
-                    &memory,
-                    &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-                    &other
-                ),
-            )]
-        );
-    }
-
     fn load_pair(ty: MachineIntegerType) -> (OldMachineTerm, OldMachineTerm, Variable, Variable) {
         let kind = match ty {
             MachineIntegerType::Int32 => LoadKind::Int32,

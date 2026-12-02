@@ -32,7 +32,10 @@ fn body_over(slice: &Pointer, other: Variable) -> Proposition {
     Proposition::And(
         Box::new(Proposition::condition_is(
             StoredConditionTerm::uint64_equal(
-                slice.len().expect("a slice has a count").clone(),
+                slice
+                    .written_element_count()
+                    .expect("a slice has a count")
+                    .clone(),
                 OldMachineTerm::uint64_constant(7),
             ),
             true,

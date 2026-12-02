@@ -1159,7 +1159,8 @@ its written children even when its result format is unknown. A call builder
 can supply an untyped nested call with `WrittenWordSlot::untyped_call`.
 `slots.nested_call(index)` lends its optional result format, name and
 ordered slots directly. Selecting a child leaves both calls’ whole-word
-outputs and the child’s siblings cold.
+outputs and the child’s siblings cold. Surface raising reads retained call
+slots directly for standalone and nested word calls.
 
 Step 18 substitutes the application slots directly. Its
 [scope and alpha-key change](https://github.com/clicklang/click/pull/4968)
@@ -1187,11 +1188,19 @@ construction read the retained count. Naming a slice checks the written
 producers of both its data and count. Logical pointer equality still compares
 application identity.
 
-Step 18 still has a written count reader. `Pointer::len` returns
-`Option<&OldMachineTerm>`. For a pure slice application it reaches
-`PointerMetadata::from_kernel`, then `MachineComponent::try_written`, then
-`KernelTermExport::machine`. That exporter must currently construct
-`OldMachineTerm::PureApplicationCount` for the typed count.
+A pointer's length projection returns the stored UInt64 root. Address-only
+rewrites and frame transport keep a counted application in place. Scalar
+substitution maps its written arguments even when the slice data has a
+different producer. Pointer ordering and hashing read a counted application's
+logical identity while retaining its arguments for written diagnostics.
+A fold obligation whose accumulator occurs through a
+slice count retains the Integer binder.
+
+Explicit native outputs still need the old count constructor.
+`LoadKind::SliceCount.read_cell` returns a native `ProgramValue::UInt64` and
+uses `Pointer::written_element_count`. A native `read_over_write_value` also
+requests `KernelTermExport::machine` for a stored application's count.
+The arithmetic identity reader inspects the selected operand directly.
 
 ### Step 19 remaining machine export
 

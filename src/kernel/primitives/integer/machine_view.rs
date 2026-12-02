@@ -563,6 +563,7 @@ impl SharedMachineIntegerTerm {
 
     pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
         match &self.0.operand {
+            MachineIntegerOperand::Read { identity, .. } => identity.operand_view(),
             MachineIntegerOperand::ExactShared { producer, .. } => MachineOperandView::Shared(
                 producer
                     .shared_operand()
@@ -626,16 +627,25 @@ impl<'a> MachineCallWords<'a> {
         &self,
         index: usize,
     ) -> Option<(Option<MachineIntegerType>, &'a str, MachineCallWords<'a>)> {
-        if let Self::Written(slots) = self
-            && let WrittenWordSlot::Call(call) = slots.get(index)?
-        {
-            crate::instrumentation::record_deterministic_work(1);
-            let (name, children) = call.parts();
-            return Some((None, name, Self::Written(children)));
+        if let Some((name, children)) = self.retained_untyped_call(index) {
+            return Some((None, name, children));
         }
         let (format, operand) = self.argument(index)?;
         let (name, children) = operand.word_call()?;
         Some((format, name, children))
+    }
+
+    /// The selected retained call, with no attempt to read a native argument.
+    pub(crate) fn retained_untyped_call(&self, index: usize) -> Option<(&'a str, Self)> {
+        let Self::Written(slots) = self else {
+            return None;
+        };
+        let WrittenWordSlot::Call(call) = slots.get(index)? else {
+            return None;
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        let (name, children) = call.parts();
+        Some((name, Self::Written(children)))
     }
 
     pub(crate) fn iter(
