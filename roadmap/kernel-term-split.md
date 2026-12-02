@@ -1031,6 +1031,10 @@ Capture analysis visits a conditional's stored guard and both arms in comparison
 and scaled pointer indices. Source-rewrite replay compares and rewrites the
 written conversion operands. [PR 4983](https://github.com/clicklang/click/pull/4983)
 
+The equality graph reads a stored cast at its declared destination and keeps it
+opaque at other observed widths. Fresh-variable selection visits matches inside
+conditional arms. [PR 4990](https://github.com/clicklang/click/pull/4990)
+
 Machine consumers can retain an exact result through
 `StoredMachineTerm::from_root` and `into_value`.
 [PR 4944](https://github.com/clicklang/click/pull/4944)
@@ -1041,6 +1045,7 @@ Steps 13 and 14 still depend on the native machine export boundary.
 to return a native `ProgramValue`. That output contract requires the exporter to
 rebuild `Cast`, `IntegerToMachine`, `BoolCast`, and `If` as
 `OldMachineTerm` variants. The last arm recursively exports both branches.
+The native word slots for literals and thread handles retain their producers.
 The Boolean side of a typed cast or conditional already has a stored guard.
 
 | Step | Change | Exit condition |
