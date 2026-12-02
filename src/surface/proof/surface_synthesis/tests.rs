@@ -6059,8 +6059,12 @@ fn a_boolean_cell_read_round_trips_as_a_typed_load() {
     };
     let condition = crate::kernel::StoredConditionTerm::truth_of_bool_word(&word);
     let root = condition.kernel_operand();
-    let surface = raise_kernel_term(&root, ParameterBinding::default(), &state, &BTreeMap::new())
-        .expect("name of the Boolean cell read");
+    let captured = crate::kernel::StoredProgramValue::from(crate::kernel::ExecutionValue::Shared(
+        root.clone(),
+    ));
+    let surface = synthesize_stored_surface_value(&captured, ParameterBinding::default(), &state)
+        .expect("name of the captured Boolean cell read");
+    assert!(!root.has_cached_native_argument());
     let text = diagnostics::describe_contract_expression(&surface);
     assert_eq!(text, "exact(load<Bool>(p))");
     let parsed = parser::parse(&format!("function probe(p: uint8*) -> Bool {{ {text} }}"))
@@ -6106,8 +6110,9 @@ fn a_boolean_cell_read_round_trips_as_a_typed_load() {
         .with_memory(state.memory().clone().with_block("later-boolean-read", 1));
     let _entry =
         SynthesisEntryScope(SYNTHESIS_ENTRY_STATE.with(|slot| slot.replace(Some(state.clone()))));
-    let old = raise_kernel_term(&root, ParameterBinding::default(), &later, &BTreeMap::new())
+    let old = synthesize_stored_surface_value(&captured, ParameterBinding::default(), &later)
         .expect("name of the Boolean read at entry");
+    assert!(!root.has_cached_native_argument());
     assert_eq!(
         diagnostics::describe_contract_expression(&old),
         "old(exact(load<Bool>(p)))"
