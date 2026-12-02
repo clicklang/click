@@ -3,6 +3,7 @@ use crate::kernel::MachineBinaryOp;
 use crate::kernel::constant_u32;
 use crate::kernel::{
     BooleanOperandView, CompareRelation, MachineIntegerType, MachineOperandView, OverflowOperation,
+    StoredMachineTerm,
 };
 use crate::kernel::{OffsetTree as _, OffsetView};
 use crate::kernel::{binary_term, unary_term};
@@ -2512,7 +2513,9 @@ fn struct_byte_bounds(
     OldMachineTerm,
     OldMachineTerm,
 )> {
-    range.int32_bounds()?;
+    if range.kind() != crate::kernel::RangeIndexKind::Int32 {
+        return None;
+    }
     let bounds = |offset: OldMachineTerm| {
         let bytes = |index: &OldMachineTerm| {
             Some(bitvector32_add(
@@ -2894,8 +2897,7 @@ fn describe_indexed_base_range(
         return None;
     }
     let index = describe_machine_operand(index.operand_view_preserving_casts(), parameter_binding);
-    let bounds = range.int32_bounds()?;
-    match (bounds.0.as_const(), bounds.1.as_const()) {
+    match (range.constant_start(), range.constant_end()) {
         (Some(0), Some(1)) => Some(format!("{base}[{index}]")),
         (Some(start), Some(end)) => Some(format!("{base}[({index} + {start})..({index} + {end})]")),
         _ => None,
@@ -3197,7 +3199,9 @@ pub(super) fn describe_missing_range_end_note(
     // Endpoints of the held range and of the required one, on one scale.
     let comparable = |held: &MemoryRange| {
         // This repair describes signed arithmetic; native bounds need their own rule.
-        if held.int32_bounds().is_none() || required.int32_bounds().is_none() {
+        if held.kind() != crate::kernel::RangeIndexKind::Int32
+            || required.kind() != crate::kernel::RangeIndexKind::Int32
+        {
             return None;
         }
         let held_index = if held.base() == required.base() {
@@ -4581,8 +4585,8 @@ fn describe_same_object_store_cause(
 /// their equality is false. Operand order is not significant.
 fn states_terms_differ(
     stated: &[&Proposition],
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: &StoredMachineTerm,
+    right: &StoredMachineTerm,
 ) -> bool {
     stated.iter().any(|fact| {
         let Proposition::ConditionIs(condition, false) = fact else {
@@ -4594,7 +4598,7 @@ fn states_terms_differ(
             return false;
         };
         let [a, b] = sides;
-        let [left, right] = [left, right].map(MachineOperandView::Old);
+        let [left, right] = [left, right].map(StoredMachineTerm::operand_view);
         (a.same_predicate_operand(left) && b.same_predicate_operand(right))
             || (a.same_predicate_operand(right) && b.same_predicate_operand(left))
     })
@@ -4794,7 +4798,7 @@ pub(in crate::surface) fn store_cause_between_indexes_with_facts_for_tests(
         object: object.to_string(),
         index: CellIndex::Named(index.to_string()),
         element_bytes,
-        index_term,
+        index_term: index_term.map(StoredMachineTerm::from),
     };
     describe_same_object_store_cause(
         &spelled(read_index),
@@ -5024,7 +5028,7 @@ struct SourceCell {
     element_bytes: Option<u32>,
     /// The kernel term the index was spelled from, where it came from a
     /// typed base, so a refusal can ask whether the facts already relate it.
-    index_term: Option<OldMachineTerm>,
+    index_term: Option<StoredMachineTerm>,
 }
 
 impl SourceCell {
@@ -5128,27 +5132,38 @@ fn describe_source_cell_of_width(
             });
         }
         let element_width = diagnostic_parameter_element_width(parameter);
-        let Some(index) = diagnostic_pointer_element_index_from_base(pointer, base, element_width)
+        let Some((spelled, weight)) =
+            with_diagnostic_pointer_index(pointer, base, element_width, |index| {
+                let mut variables = std::collections::BTreeSet::new();
+                crate::kernel::collect_bitvector_variables(index, &mut variables);
+                let spelling = if index_variables_have_source_names(&variables, parameter_binding) {
+                    CellIndex::Named(describe_scaled_index(
+                        index,
+                        scaled_index_signedness(pointer, base.address()),
+                        parameter_binding,
+                    ))
+                } else {
+                    CellIndex::Unnamed
+                };
+                let term = match index {
+                    MachineOperandView::Shared(root) => {
+                        StoredMachineTerm::from_root(root.clone()).expect("machine address index")
+                    }
+                    MachineOperandView::Old(word) => word.clone().into(),
+                };
+                (
+                    SourceCell {
+                        object: parameter.name().to_string(),
+                        index: spelling,
+                        element_bytes: u32::try_from(element_width).ok(),
+                        index_term: Some(term),
+                    },
+                    variables.len(),
+                )
+            })
         else {
             continue;
         };
-        let spelled = SourceCell {
-            object: parameter.name().to_string(),
-            index: if bitvector_is_source_spelled(&index, parameter_binding) {
-                CellIndex::Named(describe_scaled_index(
-                    &index,
-                    scaled_index_signedness(pointer, base.address()),
-                    parameter_binding,
-                ))
-            } else {
-                CellIndex::Unnamed
-            },
-            element_bytes: u32::try_from(element_width).ok(),
-            index_term: Some(index.clone()),
-        };
-        let mut index_variables = std::collections::BTreeSet::new();
-        crate::kernel::collect_bitvector_variables(&index, &mut index_variables);
-        let weight = index_variables.len();
         if best.as_ref().is_none_or(|(best, best_weight)| {
             prefer_source_cell(&spelled, weight, best, *best_weight)
         }) {
@@ -5267,6 +5282,13 @@ fn bitvector_is_source_spelled(
 ) -> bool {
     let mut variables = std::collections::BTreeSet::new();
     crate::kernel::collect_bitvector_variables(term, &mut variables);
+    index_variables_have_source_names(&variables, parameter_binding)
+}
+
+fn index_variables_have_source_names(
+    variables: &std::collections::BTreeSet<Variable>,
+    parameter_binding: ParameterBinding<'_>,
+) -> bool {
     variables.iter().all(|variable| {
         describe_matching_parameter(parameter_binding, |word| word.variable() == Some(variable))
             .is_some()
@@ -5903,11 +5925,11 @@ fn scaled_index_signedness(pointer: &Address, base: &Address) -> Option<bool> {
 /// it. A parameter or local named with a 64-bit type of the other signedness
 /// shows the conversion, `p[k as int64]`; any other index is spelled as is.
 fn describe_scaled_index(
-    index: &OldMachineTerm,
+    index: MachineOperandView<'_>,
     unsigned: Option<bool>,
     parameter_binding: ParameterBinding<'_>,
 ) -> String {
-    let spelled = describe_bitvector_with_context(index, parameter_binding);
+    let spelled = describe_machine_operand(index, parameter_binding);
     let Some(unsigned) = unsigned else {
         return spelled;
     };
@@ -5923,7 +5945,10 @@ fn describe_scaled_index(
             (matches!(
                 numeric.program_type(),
                 ProgramType::Int64 | ProgramType::UInt64
-            ) && numeric.value().matches_written_integer(index))
+            ) && numeric
+                .value()
+                .written_machine()
+                .is_some_and(|(_, word)| word.written_input_view().same_predicate_operand(index)))
             .then(|| parameter.interface_type().to_kernel_type())
         });
     match (declared, unsigned) {
@@ -7261,7 +7286,9 @@ fn describe_loaded_pointer_range(
     range: &MemoryRange,
     parameter_binding: ParameterBinding<'_>,
 ) -> Option<String> {
-    range.int32_bounds()?;
+    if range.kind() != crate::kernel::RangeIndexKind::Int32 {
+        return None;
+    }
     // One element at a wide index past a loaded pointer: `s->data[s->len]`.
     if let Some(read) = range.base().as_loaded_value()
         && let OffsetView::Int64Scaled {
@@ -9420,6 +9447,37 @@ mod wide_pointer_description_tests {
     }
 
     #[test]
+    fn unnameable_range_diagnostics_leave_conditional_bounds_cold() {
+        use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let bound = KernelTerm::machine_if_shared(
+            MachineIntegerType::Int32,
+            [
+                KernelTerm::boolean_literal(true),
+                KernelTerm::int32_literal(2),
+                KernelTerm::int32_literal(3),
+            ],
+        );
+        let base = Address::symbolic(Variable(823109));
+        let range = MemoryRange::from_retained_address_bounds(
+            base,
+            ExecutionValue::Shared(KernelTerm::int32_literal(0)),
+            ExecutionValue::Shared(bound.clone()),
+            4,
+        )
+        .unwrap();
+        let binding = ParameterBinding::default();
+        let exports = KernelTermExport::machine_export_count();
+        assert!(struct_byte_bounds(&range, binding).is_none());
+        assert!(describe_loaded_pointer_range(&range, binding).is_none());
+        assert_eq!(range.constant_end(), Some(2));
+        assert_eq!(range.retained_bounds().1.root(), Some(&bound));
+        assert!(!bound.has_cached_native_argument());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn a_conditional_address_index_keeps_its_cast_spelling_and_narrow_literals() {
         use crate::kernel::{
             KernelTerm, KernelTermExport, KernelTermImport, MachineCastSpelling,
@@ -9477,6 +9535,13 @@ mod wide_pointer_description_tests {
         assert_eq!(
             describe_pointer(&indexed, ParameterBinding::new(&parameters, &arguments)),
             format!("p[{expected}]"),
+        );
+        let cell = describe_source_cell(&indexed, ParameterBinding::new(&parameters, &arguments))
+            .expect("named source cell");
+        assert_eq!(cell.text(), format!("p[{expected}]"));
+        assert!(
+            matches!(cell.index_term.unwrap().operand_view(), MachineOperandView::Shared(actual)
+            if actual == observed.written_root().unwrap())
         );
         assert!(!observed.has_boxed_operand());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
