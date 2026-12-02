@@ -47,6 +47,30 @@ pub(in crate::kernel) enum ScalarAtom {
     ApplicationCount(Arc<PureApplicationIdentity>) = 19,
 }
 
+/// Exact retained syntax inside a native word index bucket.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::kernel) enum ScalarLookupKey {
+    Atom(ScalarAtom),
+    Arithmetic(KernelTerm),
+    Compound(ScalarStorageKey),
+}
+
+impl ScalarLookupKey {
+    pub(in crate::kernel) fn from_native(word: &OldMachineTerm) -> Self {
+        ScalarAtom::native(word)
+            .map(Self::Atom)
+            .unwrap_or_else(|| Self::Compound(ScalarStorageKey::native(word)))
+    }
+
+    pub(in crate::kernel) fn matches_native(&self, word: &OldMachineTerm) -> bool {
+        match self {
+            Self::Atom(atom) => ScalarAtom::native(word).as_ref() == Some(atom),
+            Self::Arithmetic(root) => root.matches_native_arithmetic(word),
+            Self::Compound(key) => key.matches_native(word),
+        }
+    }
+}
+
 impl KernelTerm {
     /// Hash the native discriminant, operator, format and children in declaration
     /// order when both operands are written leaves. Resource quantity addition
@@ -191,6 +215,28 @@ impl ArgumentKey {
                 pointer,
                 *element_type,
             )),
+        }
+    }
+
+    fn matches_native(&self, value: &PureFunctionArgument) -> bool {
+        match (self, value) {
+            (
+                Self::Algebraic(key),
+                PureFunctionArgument::Algebraic(AlgebraicTerm {
+                    algebraic_type,
+                    node: crate::kernel::AlgebraicTermNode::Variable(variable),
+                }),
+            ) => key.matches_native_variable(algebraic_type, *variable),
+            (
+                Self::Program(ProgramStorageKey::Scalar(ty, key)),
+                PureFunctionArgument::Value(value),
+            ) if let (crate::kernel::integer_c_value!(word)
+            | ProgramValue::Float32(word)
+            | ProgramValue::Float64(word)) = value =>
+            {
+                *ty == value.program_type() && key.matches_native(word)
+            }
+            _ => *self == Self::native(value),
         }
     }
 
@@ -437,6 +483,27 @@ impl ScalarStorageKey {
             fingerprint: hash.finish(),
         }))
     }
+    fn matches_native(&self, word: &OldMachineTerm) -> bool {
+        match (&self.0.shape, word) {
+            (ScalarShape::Atom(atom), word) => ScalarAtom::native(word).as_ref() == Some(atom),
+            (
+                ScalarShape::Call(name, keys),
+                OldMachineTerm::ClickFunctionApplication {
+                    name: written_name,
+                    arguments,
+                },
+            ) => {
+                name == written_name
+                    && keys.len() == arguments.len()
+                    && keys
+                        .iter()
+                        .zip(arguments)
+                        .all(|(key, argument)| key.matches_native(argument))
+            }
+            _ => *self == Self::native(word),
+        }
+    }
+
     pub(in crate::kernel) fn native(value: &OldMachineTerm) -> Self {
         #[derive(Clone, Copy)]
         enum Task<'a> {

@@ -452,7 +452,9 @@ pub(in crate::kernel) use algebraic::for_root as algebraic_for_root;
 
 mod scalar;
 pub(crate) use scalar::ScalarStorageKey;
-pub(in crate::kernel) use scalar::{ArgumentKey, ArrayArgumentKey, ArrayReadStateKey, ScalarAtom};
+pub(in crate::kernel) use scalar::{
+    ArgumentKey, ArrayArgumentKey, ArrayReadStateKey, ScalarAtom, ScalarLookupKey,
+};
 
 thread_local! {
     // Syntax is immutable across state restores, but a fresh verification must
