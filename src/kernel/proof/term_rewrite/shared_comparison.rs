@@ -1260,7 +1260,17 @@ mod tests {
             format,
             [guard.kernel_operand(), convert.clone(), boolean.clone()],
         );
-        let native = KernelTermExport::machine(&original).unwrap();
+        let native = OldMachineTerm::If {
+            condition: guard,
+            then_term: Box::new(OldMachineTerm::IntegerToMachine {
+                destination: format,
+                value: source.clone(),
+            }),
+            else_term: Box::new(OldMachineTerm::BoolCast {
+                to: format,
+                value: StoredConditionTerm::constant(true),
+            }),
+        };
         for exact in [false, true] {
             let rewrite = || {
                 if exact {
