@@ -7487,20 +7487,8 @@ impl PureFactContext {
     ) -> Option<bool> {
         self.fast_leaf_decision_with_graph(condition, graph)
             .or_else(|| {
-                // A 64-bit word equality may relate tagged addresses
-                // (`address(p) + tag`): the pointer-tag rules decide it, asking
-                // only these fast decisions at their leaves.
-                let OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int64,
-                    relation: CompareRelation::Equal,
-                    left,
-                    right,
-                } = condition
-                else {
-                    return None;
-                };
-                let mut used = crate::kernel::eval::pointer_tags::UsedFacts::fast_only();
-                self.decide_pointer_word_equality_citing(left, right, &mut used)
+                let (format, relation, operands) = condition.written_comparison_operands()?;
+                self.tagged_comparison_decision(format, relation, operands)
             })
     }
 
@@ -7511,6 +7499,13 @@ impl PureFactContext {
         let view = condition.producer_view();
         if view.overflow().is_some() {
             return self.fast_overflow_decision(view);
+        }
+        if let Some((format, relation, operands)) = condition.written_comparison_operands() {
+            return self
+                .fast_machine_comparison(view, format, relation, operands, || {
+                    Cow::Borrowed(self.condition_difference_graph())
+                })
+                .or_else(|| self.tagged_comparison_decision(format, relation, operands));
         }
         self.difference_decision(condition.try_old_form()?, &[])
     }
@@ -7558,29 +7553,14 @@ impl PureFactContext {
         {
             return Some(true);
         }
-        // Object-class annotations do not change numeric addresses. The
-        // typed numeric graph shares those spellings, including disequality.
-        if let OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        } = condition
-            && left.address_pointer().is_some()
-            && right.address_pointer().is_some()
-        {
-            if self
-                .equality_graph
-                .are_uint64_equal(left.as_ref(), right.as_ref())
-            {
-                return Some(true);
-            }
-            if self.equality_graph.knows_condition(condition, false) {
-                return Some(false);
-            }
-            if self.addresses_separated_by_class(condition) {
-                return Some(false);
-            }
+        if let Some((format, relation, operands)) = condition.written_comparison_operands() {
+            return self.fast_machine_comparison(
+                condition.into(),
+                format,
+                relation,
+                operands,
+                graph,
+            );
         }
         let graph = graph();
         let written = BooleanOperandView::Native(condition);
@@ -7599,6 +7579,63 @@ impl PureFactContext {
                 }
                 _ => None,
             })
+    }
+
+    fn fast_machine_comparison<'a>(
+        &self,
+        view: BooleanOperandView<'_>,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [&OldMachineTerm; 2],
+        graph: impl FnOnce() -> Cow<'a, DifferenceGraph>,
+    ) -> Option<bool> {
+        let [left, right] = operands;
+        if format == MachineIntegerType::Int64
+            && relation == CompareRelation::Equal
+            && left.address_pointer().is_some()
+            && right.address_pointer().is_some()
+        {
+            if self.equality_graph.are_uint64_equal(left, right) {
+                return Some(true);
+            }
+            if self.equality_graph.knows_machine_comparison(
+                format,
+                relation,
+                operands.map(MachineOperandView::Old),
+                false,
+            ) || self.indexed_address_separation(view)
+            {
+                return Some(false);
+            }
+        }
+        let graph = graph();
+        graph
+            .decide_comparison_operands(format, relation, operands.map(MachineOperandView::Old))
+            .or_else(|| {
+                let canonical = operands.map(crate::kernel::eval::canonical_term);
+                if canonical.each_ref() == operands {
+                    return None;
+                }
+                graph.decide_comparison_operands(
+                    format,
+                    relation,
+                    canonical.each_ref().map(MachineOperandView::Old),
+                )
+            })
+    }
+
+    /// Pointer-tag rules may call the fast leaf decision on subgoals.
+    fn tagged_comparison_decision(
+        &self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        [left, right]: [&OldMachineTerm; 2],
+    ) -> Option<bool> {
+        if format != MachineIntegerType::Int64 || relation != CompareRelation::Equal {
+            return None;
+        }
+        let mut used = crate::kernel::eval::pointer_tags::UsedFacts::fast_only();
+        self.decide_pointer_word_equality_citing(left, right, &mut used)
     }
 
     pub(in crate::kernel) fn fast_overflow_decision(
@@ -7989,6 +8026,15 @@ impl PureFactContext {
                     {
                         self.equality_graph
                             .knows_integer_comparison(op, operands.each_ref(), value)
+                    } else if let Some((format, relation, operands)) =
+                        equivalent.written_comparison_operands()
+                    {
+                        self.equality_graph.knows_machine_comparison(
+                            format,
+                            relation,
+                            operands.map(MachineOperandView::Old),
+                            value,
+                        )
                     } else if let Some(written) = equivalent.try_old_form() {
                         self.equality_graph.knows_condition(written, value)
                     } else {
@@ -8019,29 +8065,36 @@ impl PureFactContext {
                             && self.contains_known(&Proposition::condition_is(read, truth))
                     });
         }
-        let Some(condition) = field.try_old_form() else {
-            return self
-                .equality_graph
-                .knows_bool_value(field.producer_view(), value);
-        };
-        if let Some(source) = self.observation_comparisons.source(condition, value) {
-            record_implicit_consulted_premises(self, source);
-            return true;
+        if let Some((format, relation, [a, b])) = field.written_comparison_operands() {
+            if let Some(source) =
+                self.observation_comparisons
+                    .written_machine_source(format, relation, [a, b], value)
+            {
+                record_implicit_consulted_premises(self, source);
+                return true;
+            }
+            let known = |relation, operands: [&OldMachineTerm; 2]| {
+                self.equality_graph.knows_machine_comparison(
+                    format,
+                    relation,
+                    operands.map(MachineOperandView::Old),
+                    value,
+                )
+            };
+            return known(relation, [a, b])
+                // An order fact over a widening may be indexed in the opposite direction.
+                || (matches!(format, MachineIntegerType::Int32 | MachineIntegerType::UInt32)
+                    && relation != CompareRelation::Equal
+                    && known(relation.mirrored(), [b, a]))
+                || sign_bit_known(self.sign_bit_equivalent_conditions(view))
+                || (!value && self.indexed_address_separation(view));
         }
-        self.equality_graph.knows_condition(condition, value)
-            // A 32-bit order claim in its mirrored direction (`255 >= x` for
-            // `x <= 255`): the graph keeps each order condition in the
-            // direction it was stated, and a widening's class holds its
-            // operand (rule K8, a relation), so the stated direction over
-            // the operand answers the mirrored one over the widening. One
-            // more lookup.
-            || mirrored_order32(condition)
-                .is_some_and(|mirrored| self.equality_graph.knows_condition(&mirrored, value))
-            // A signedness conversion's sign test is known when its
-            // operand's half-range test is, and the reverse
-            // (`condition_reasoning::sign_bit`).
-            || sign_bit_known(self.sign_bit_equivalent_conditions(condition))
-            || (!value && self.addresses_separated_by_class(condition))
+        if let Some(condition) = field.try_old_form() {
+            self.equality_graph.knows_condition(condition, value)
+                || (!value && self.addresses_separated_by_class(condition))
+        } else {
+            self.equality_graph.knows_bool_value(view, value)
+        }
     }
 
     pub(in crate::kernel) fn addresses_separated_by_class<'a>(
@@ -8054,6 +8107,10 @@ impl PureFactContext {
         if self.stated_pointer_disequality(condition) == Some(false) {
             return true;
         }
+        self.indexed_address_separation(condition)
+    }
+
+    fn indexed_address_separation(&self, condition: BooleanOperandView<'_>) -> bool {
         let Some(source) = self.equality_graph.address_separation_source(condition) else {
             return false;
         };
@@ -8629,17 +8686,11 @@ impl PureFactContext {
         }
         let retained;
         let comparison = match condition {
-            BooleanOperandView::Native(OldConditionTerm::Compare {
-                format,
-                relation,
-                left,
-                right,
-            }) => Some((*format, *relation, [left.as_ref(), right.as_ref()])),
+            BooleanOperandView::Native(written) => written.written_comparison_operands(),
             BooleanOperandView::Shared(_) => {
                 retained = condition.stored_field();
                 retained.written_comparison_operands()
             }
-            BooleanOperandView::Native(_) => None,
         };
         let matches_written = |field: &StoredConditionTerm| match condition {
             BooleanOperandView::Native(native) => field.matches_written_condition(native),
@@ -9629,7 +9680,8 @@ impl PureFactContext {
                     .comparison_views
                     .get(&observation_comparisons::PropositionKey::new(proposition))
                     .is_some())
-            || matches!(&proposition, condition_source_0 @ Proposition::ConditionIs(_, truth) if matches!(condition_source_0.old_condition(), Some((condition @ OldConditionTerm::Compare { .. }, _)) if (self.observation_comparisons.source(condition, *truth).is_some())))
+            || matches!(proposition, Proposition::ConditionIs(field, truth)
+                if self.observation_comparisons.stored_machine_source(field, *truth).is_some())
     }
 
     pub(super) fn includes(&self, required: &Self) -> bool {
@@ -14833,37 +14885,49 @@ mod condition_bucket_scaling_tests {
     include!("../scaling_tests/kernel/assumptions/condition_buckets.rs");
 }
 
-/// A 32-bit order comparison stated in the other direction: `b > a` for
-/// `a < b`, `b >= a` for `a <= b`, and back. One match on the root.
-fn mirrored_order32(condition: &OldConditionTerm) -> Option<OldConditionTerm> {
-    let OldConditionTerm::Compare {
-        format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
-        relation,
-        left,
-        right,
-    } = condition
-    else {
-        return None;
-    };
-    let relation = match relation {
-        CompareRelation::LessThan => CompareRelation::GreaterThan,
-        CompareRelation::LessEqual => CompareRelation::GreaterEqual,
-        CompareRelation::GreaterThan => CompareRelation::LessThan,
-        CompareRelation::GreaterEqual => CompareRelation::LessEqual,
-        CompareRelation::Equal => return None,
-    };
-    Some(OldConditionTerm::Compare {
-        format: *format,
-        relation,
-        left: right.clone(),
-        right: left.clone(),
-    })
-}
-
 #[cfg(test)]
 mod shared_load_atom_comparison_tests {
     use super::*;
     use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineBinaryOp};
+
+    #[test]
+    fn stored_numeric_address_disequality_cites_the_separation_in_both_directions() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let [a, b, alias] = [998_627, 998_628, 998_629].map(|id| Address::symbolic(Variable(id)));
+        let range = |address: &Address| {
+            Box::new(Resource::Memory(MemoryRange::new_with_element_width(
+                address.clone(),
+                0u32.into(),
+                1u32.into(),
+                8,
+            )))
+        };
+        let separation = Proposition::ResourceSeparate {
+            left: range(&a),
+            right: range(&b),
+        };
+        let context = PureFactContext::new().assume_proposition(separation.clone());
+        context.equality_graph.add_checked_read_equality(&alias, &b);
+        for (left, right) in [(&a, &alias), (&alias, &a)] {
+            let operands =
+                [left, right].map(|address| OldMachineTerm::integer_address(address.clone()));
+            let claim = StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int64,
+                CompareRelation::Equal,
+                operands.each_ref(),
+            );
+            let (known, sources) = collect_consulted_premises(|| {
+                capture_implicit_consulted_premises(|| {
+                    context.knows_condition_or_stated_separation(&claim, false)
+                })
+            });
+            assert!(known);
+            assert!(sources.contains(&separation));
+            assert!(!context.knows_condition_or_stated_separation(&claim, true));
+            assert_eq!(context.stored_difference_decision(&claim), Some(false));
+            assert!(claim.root().unwrap().cached_condition_output().is_none());
+        }
+    }
 
     #[test]
     fn null_offset_index_reads_only_exact_null_comparisons() {

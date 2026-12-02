@@ -2,7 +2,7 @@
 //! separation and C comparisons' selected two-holder projections share one
 //! index; larger ownership frames never generate all their possible pairs.
 use super::*;
-use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::MachineOperandView;
 use std::sync::Arc;
 
 fn anchor(range: &MemoryRange) -> Option<Address> {
@@ -55,9 +55,16 @@ impl EqualityGraph {
             );
             // Equal anchors and literal addresses can simplify to a constant.
             // They need no indexed application (and grant no new conclusion).
-            let Some(node) = condition
-                .try_old_form()
-                .and_then(|written| state.terms.condition_node(written))
+            let Some(node) =
+                condition
+                    .written_comparison_operands()
+                    .and_then(|(format, relation, operands)| {
+                        state.terms.machine_comparison_node(
+                            format,
+                            relation,
+                            operands.map(MachineOperandView::Old),
+                        )
+                    })
             else {
                 continue;
             };
@@ -99,14 +106,19 @@ impl EqualityGraph {
         if state.separation_sources.is_empty() {
             return None;
         }
-        let numeric = numeric.try_old_form()?;
-        self.prepare_condition(&mut state, numeric);
+        let (format, relation, [left, right]) = numeric.written_comparison_operands()?;
+        // The numeric equation registers any read or pointer inputs before its class lookup.
+        self.register_machine_operands(&mut state, left, right);
         let a = state.terms.numeric_address(a);
         let b = state.terms.numeric_address(b);
         if state.terms.scalar_class_root(a) == state.terms.scalar_class_root(b) {
             return None;
         }
-        let node = state.terms.condition_node(numeric)?;
+        let node = state.terms.machine_comparison_node(
+            format,
+            relation,
+            [left, right].map(MachineOperandView::Old),
+        )?;
         state
             .terms
             .pointer_facts(node, &terms::PointerFactKey::AddressSeparation)

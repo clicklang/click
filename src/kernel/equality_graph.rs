@@ -2383,14 +2383,18 @@ impl EqualityGraph {
         known
     }
 
-    fn prepare_condition(&self, state: &mut EqualityGraphState, condition: &OldConditionTerm) {
+    fn prepare_written_equality(
+        &self,
+        state: &mut EqualityGraphState,
+        condition: &OldConditionTerm,
+    ) {
         if let Some(pair) = WrittenPointerEquality::from_condition(condition) {
             return self.prepare_pointer_equation(state, pair);
         }
-        if let Some((operator, a, b)) = condition.as_bitvector_comparison()
-            && operator.registers_pointer_operands()
+        if let Some((format, relation, [left, right])) = condition.written_comparison_operands()
+            && BitvectorComparisonOp::Compare(format, relation).registers_pointer_operands()
         {
-            self.register_machine_operands(state, a, b);
+            self.register_machine_operands(state, left, right);
         }
     }
 
@@ -2456,8 +2460,8 @@ impl EqualityGraph {
             return false;
         };
         let mut state = self.state.lock().expect("equality graph");
-        self.prepare_condition(&mut state, condition);
-        let supported = state.terms.admit_condition(condition, value);
+        self.prepare_written_equality(&mut state, condition);
+        let supported = state.terms.admit_written_equality(condition, value);
         state.close(Vec::new());
         // Predicate truth is scoped state, not a value equality. Resource
         // indexes apply only admitted equations; unrelated comparisons must
@@ -2637,17 +2641,11 @@ impl EqualityGraph {
         if let Some(pair) = WrittenPointerEquality::from_condition(condition) {
             return self.knows_pointer_equation(pair, value);
         }
-        if let OldConditionTerm::Compare {
-            format,
-            relation,
-            left,
-            right,
-        } = condition
-        {
+        if let Some((format, relation, operands)) = condition.written_comparison_operands() {
             return self.knows_machine_comparison(
-                *format,
-                *relation,
-                [left.as_ref(), right.as_ref()].map(MachineOperandView::Old),
+                format,
+                relation,
+                operands.map(MachineOperandView::Old),
                 value,
             );
         }
@@ -2657,11 +2655,11 @@ impl EqualityGraph {
             return self.knows_algebraic_condition(operands, value);
         }
         let mut state = self.state.lock().expect("equality graph");
-        if !state.terms.may_know_condition(condition, value) {
+        if !state.terms.may_know_written_equality(condition, value) {
             return false;
         }
-        self.prepare_condition(&mut state, condition);
-        let known = state.terms.knows_condition(condition, value);
+        self.prepare_written_equality(&mut state, condition);
+        let known = state.terms.knows_written_equality(condition, value);
         state.close(Vec::new());
         known
     }

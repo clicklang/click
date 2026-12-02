@@ -1556,18 +1556,7 @@ impl AtomicConditionKey {
                 }
             }
             Self::MachinePredicate(operator, operands) => {
-                let [left, right] = operands.as_ref();
-                match *operator {
-                    BitvectorComparisonOp::Compare(format, relation) => {
-                        ConditionIdentity::comparison(format, relation, left, right)
-                    }
-                    BitvectorComparisonOp::Overflows(format, op) => ConditionIdentity::Overflows {
-                        format,
-                        op,
-                        left,
-                        right,
-                    },
-                }
+                ConditionIdentity::machine_predicate(*operator, operands.each_ref())
             }
             Self::IntegerComparison(operator, [left, right]) => {
                 ConditionIdentity::integer_comparison(*operator, left, right)
@@ -1624,6 +1613,23 @@ impl<'a> ConditionIdentity<'a> {
             IntegerComparisonOperator::GreaterEqual => Self::IntegerGreaterEqual(left, right),
             IntegerComparisonOperator::Equal => Self::IntegerEqual(left, right),
             IntegerComparisonOperator::NotEqual => Self::IntegerNotEqual(left, right),
+        }
+    }
+
+    fn machine_predicate(
+        operator: BitvectorComparisonOp,
+        [left, right]: [&'a OldMachineTerm; 2],
+    ) -> Self {
+        match operator {
+            BitvectorComparisonOp::Compare(format, relation) => {
+                Self::comparison(format, relation, left, right)
+            }
+            BitvectorComparisonOp::Overflows(format, op) => Self::Overflows {
+                format,
+                op,
+                left,
+                right,
+            },
         }
     }
 
