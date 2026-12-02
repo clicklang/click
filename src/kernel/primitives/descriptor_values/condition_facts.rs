@@ -97,13 +97,21 @@ impl ConditionFacts {
         condition.with_written_key(|key| self.get_key(key).copied())
     }
 
+    pub(in crate::kernel) fn admitted_condition(
+        &self,
+        query: &StoredConditionTerm,
+    ) -> Option<(&StoredConditionTerm, bool)> {
+        let (source, value) = self.0.get_key_value(&WrittenConditionKey(query.clone()))?;
+        Some((&source.0, *value))
+    }
+
     pub(in crate::kernel) fn stored_premise(
         &self,
         query: &StoredConditionTerm,
         truth: bool,
     ) -> Option<Proposition> {
-        let (source, value) = self.0.get_key_value(&WrittenConditionKey(query.clone()))?;
-        (*value == truth).then(|| Proposition::ConditionIs(source.0.clone(), truth))
+        let (source, value) = self.admitted_condition(query)?;
+        (value == truth).then(|| Proposition::ConditionIs(source.clone(), truth))
     }
 
     fn atomic_fact(&self, identity: ConditionIdentity<'_>) -> Option<(&StoredConditionTerm, bool)> {

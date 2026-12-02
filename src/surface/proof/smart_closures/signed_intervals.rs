@@ -762,7 +762,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             selected.push(kernel);
         }
-        let facts = crate::kernel::proof::PureFactStore::from_ordered(&selected);
+        let facts = crate::kernel::proof::PureFactStore::from_selected_premises(&selected);
         if crate::surface::planning::solve::computes_with_known(goal)
             || facts.pure_known_available(goal)
             || Self::known_bridge_using(input, premises)?

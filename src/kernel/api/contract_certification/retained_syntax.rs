@@ -161,19 +161,38 @@ impl Comparison {
                 if a == b || !self.seen.insert((a.id(), b.id())) {
                     continue;
                 }
-                if let (N::MachineIf { arguments: a }, N::MachineIf { arguments: b }) =
-                    (a.node(), b.node())
-                {
-                    // Retain exact guard identity; do not export a logical DAG.
-                    if a[0] != b[0] {
-                        return false;
-                    }
-                    pending.extend([
-                        (Operand::Shared(&a[1]), Operand::Shared(&b[1])),
-                        (Operand::Shared(&a[2]), Operand::Shared(&b[2])),
-                    ]);
-                    continue;
+            }
+            if let (Some((a, left_arms)), Some((b, right_arms))) =
+                (left.conditional_view(), right.conditional_view())
+            {
+                // A typed choice requires the same retained guard. Written
+                // choices admit only the guards the native certificate checks.
+                let typed = |view| matches!(view, Operand::Shared(root) if matches!(root.node(), N::MachineIf { .. }));
+                let equal = match (typed(left), typed(right)) {
+                    (true, true) => matches!((a, b),
+                        (crate::kernel::BooleanOperandView::Shared(a), crate::kernel::BooleanOperandView::Shared(b)) if a == b),
+                    (false, false) => match (a.variable(), b.variable()) {
+                        (Some(a), Some(b)) => a == b,
+                        (None, None) if a.constant().is_some() => a.constant() == b.constant(),
+                        (None, None)
+                            if let (Some(a), Some(b)) = (a.native_leaf(), b.native_leaf()) =>
+                        {
+                            self.condition(a, b)
+                        }
+                        (None, None) => a
+                            .stored_field()
+                            .try_old_form()
+                            .zip(b.stored_field().try_old_form())
+                            .is_some_and(|(a, b)| self.condition(a, b)),
+                        _ => false,
+                    },
+                    _ => false,
+                };
+                if !equal {
+                    return false;
                 }
+                pending.extend(left_arms.into_iter().zip(right_arms));
+                continue;
             }
             if matches!(left, Operand::Shared(root) if matches!(root.node(), N::FloatConvert { .. }))
                 || matches!(right, Operand::Shared(root) if matches!(root.node(), N::FloatConvert { .. }))
@@ -330,38 +349,6 @@ impl Comparison {
                             .zip(ba)
                             .map(|(a, b)| (Operand::Old(a), Operand::Old(b))),
                     );
-                }
-                (
-                    OldMachineTerm::If {
-                        condition: ac,
-                        then_term: at,
-                        else_term: ae,
-                    },
-                    OldMachineTerm::If {
-                        condition: bc,
-                        then_term: bt,
-                        else_term: be,
-                    },
-                ) => {
-                    let equal = match (ac.producer_view().variable(), bc.producer_view().variable())
-                    {
-                        (Some(a), Some(b)) => a == b,
-                        (None, None) if ac.producer_view().constant().is_some() => {
-                            ac.producer_view().constant() == bc.producer_view().constant()
-                        }
-                        (None, None) => ac
-                            .try_old_form()
-                            .zip(bc.try_old_form())
-                            .is_some_and(|(a, b)| self.condition(a, b)),
-                        _ => false,
-                    };
-                    if !equal {
-                        return false;
-                    }
-                    pending.extend([
-                        (Operand::Old(at), Operand::Old(bt)),
-                        (Operand::Old(ae), Operand::Old(be)),
-                    ]);
                 }
                 (
                     OldMachineTerm::MemoryLoad(am, ap, ak),
@@ -620,6 +607,7 @@ fn numeric_conversion(view: Operand<'_>) -> Option<((ProgramType, ProgramType), 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::MachineCastSpelling;
     use crate::kernel::{KernelTermExport, VerificationSession};
 
     #[test]
@@ -1223,6 +1211,33 @@ mod tests {
         assert!(
             Comparison::default().machine(Operand::Shared(&generic), Operand::Shared(&generic))
         );
+    }
+
+    #[test]
+    fn conditional_certificate_checks_each_branch_and_guard_producer() {
+        use crate::kernel::{KernelTermExport, KernelType, Variable, VerificationSession};
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let variable = |id| KernelTerm::variable(KernelType::Bool, Variable(id));
+        let choice = |guard, yes, no| {
+            KernelTerm::machine_if_shared(
+                format,
+                [
+                    guard,
+                    KernelTerm::int32_literal(yes),
+                    KernelTerm::int32_literal(no),
+                ],
+            )
+        };
+        let first = choice(variable(998709), 7, 9);
+        let exports = KernelTermExport::machine_export_count();
+        for (guard, yes, no) in [(998710, 7, 9), (998709, 8, 9), (998709, 7, 8)] {
+            let changed = choice(variable(guard), yes, no);
+            assert!(
+                !Comparison::default().machine(Operand::Shared(&first), Operand::Shared(&changed))
+            );
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

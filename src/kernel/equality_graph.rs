@@ -2392,8 +2392,10 @@ impl EqualityGraph {
         if let Some(pair) = WrittenPointerEquality::from_condition(condition) {
             return self.prepare_pointer_equation(state, pair);
         }
-        if let OldConditionTerm::AlgebraicEqual(a, b) = condition {
-            self.register_expression_operands(state, [], [a.as_ref(), b.as_ref()], []);
+        if let Some((format, relation, [left, right])) = condition.written_comparison_operands()
+            && BitvectorComparisonOp::Compare(format, relation).registers_pointer_operands()
+        {
+            self.register_machine_operands(state, left, right);
         }
     }
 

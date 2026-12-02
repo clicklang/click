@@ -15,7 +15,6 @@ use crate::surface::planning::solve::{SolveEvidence, plan_solve_certificate};
 
 use super::selected_arithmetic::RewriteClosers;
 use super::*;
-use crate::kernel::FloatCondition;
 use crate::kernel::proof::arithmetic_special::signed_definedness_operands;
 use crate::kernel::proof::integer_arithmetic::{
     IntegerAffineClaim, IntegerAffineRelation, IntegerArithmeticNode, IntegerArithmeticPlan,
@@ -373,12 +372,9 @@ fn int32_widening_spelling(
     candidate: SyntaxTerm,
 ) -> SyntaxTerm {
     let widening = matches!(
-        term,
-        crate::kernel::OldMachineTerm::Cast { spelling: MachineCastSpelling::Generic,
-            from: source,
-            to: crate::kernel::MachineIntegerType::Int32,
-            ..
-        } if source.format().bits() < 32
+        crate::kernel::MachineOperandView::from(term).cast(),
+        Some((MachineCastSpelling::Generic, source, crate::kernel::MachineIntegerType::Int32, _))
+            if source.format().bits() < 32
     );
     let already_cast = matches!(
         &candidate,

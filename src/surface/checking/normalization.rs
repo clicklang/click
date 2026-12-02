@@ -1,3 +1,4 @@
+mod machine;
 use super::*;
 use crate::kernel::MachineIntegerType;
 use crate::kernel::binary_node;
@@ -132,7 +133,10 @@ pub(in crate::surface) fn normalized_terms_equal(left: &Term, right: &Term) -> O
 }
 
 fn normalized_word_constant(term: &StoredMachineTerm) -> Option<u32> {
-    let normalized = normalize_stored_bitvector(term);
+    read_normalized_word_constant(&normalize_stored_bitvector(term))
+}
+
+fn read_normalized_word_constant(normalized: &StoredMachineTerm) -> Option<u32> {
     let operand = normalized.operand_view();
     if let Some(literal) = operand.literal() {
         return literal.constant32();
@@ -141,80 +145,20 @@ fn normalized_word_constant(term: &StoredMachineTerm) -> Option<u32> {
         return normalize_condition_without_assumptions(&guard).map(u32::from);
     }
     // These are symbolic conversions even when their carrier is a word.
-    if operand.cast().is_some() || operand.integer_conversion_destination().is_some() {
+    if operand.cast().is_some()
+        || operand.integer_conversion_destination().is_some()
+        || operand.conditional_view().is_some()
+    {
         return None;
     }
     evaluate_bitvector_constant(normalized.old_form())
 }
 
 fn normalize_stored_bitvector(term: &StoredMachineTerm) -> StoredMachineTerm {
-    if let Some(normalized) = term.root().and_then(normalize_conversion) {
-        return StoredMachineTerm::from_value(normalized.into()).expect("machine conversion");
+    if let Some(normalized) = term.root().and_then(machine::normalize) {
+        return StoredMachineTerm::from_root(normalized).expect("machine conversion");
     }
     term.map_native(normalize_bitvector)
-}
-
-/// Normalize a chain of conversions over a scalar leaf. Other expressions
-/// have their own Surface rules for normalizing the operand first.
-fn normalize_conversion(root: &KernelTerm) -> Option<KernelTerm> {
-    use crate::kernel::{KernelTermImport, KernelType, MachineCastSpelling as Cast};
-    if let Some((_, guard)) = MachineOperandView::Shared(root).boolean_conversion() {
-        return match normalize_condition_without_assumptions(&guard) {
-            Some(value) => {
-                let KernelType::Program(carrier) = root.ty() else {
-                    return None;
-                };
-                Some(
-                    KernelTerm::int32_literal(u32::from(value)).with_machine_observation_type(
-                        MachineIntegerType::from_program_type(*carrier)?,
-                    ),
-                )
-            }
-            None => Some(root.clone()),
-        };
-    }
-    let KernelTermNode::MachineCast {
-        encoding,
-        source,
-        destination,
-        operand,
-    } = root.node()
-    else {
-        return matches!(root.node(), KernelTermNode::IntegerToMachine { .. })
-            .then(|| root.clone());
-    };
-    let normalized = match operand.node() {
-        KernelTermNode::MachineLiteral(_) | KernelTermNode::Variable(_) => operand.clone(),
-        _ => normalize_conversion(operand)?,
-    };
-    let result = if let Some(literal) = MachineOperandView::Shared(&normalized).literal() {
-        // The written constructor also handles a literal carried at another
-        // format, including the signed word returned by the low-word rule.
-        let folded = encoding.unary(*source, *destination).build(literal);
-        KernelTermImport::for_exact_field_inputs().machine(*destination, &folded)
-    } else if !normalized.is_shared_machine_operand() {
-        return None;
-    } else {
-        match encoding {
-            Cast::Generic => {
-                normalized.checking_machine_cast_preserving_sign_pairs(*source, *destination)
-            }
-            Cast::UInt32From64 => normalized.checking_low_word(),
-            _ if matches!(normalized.node(), KernelTermNode::MachineCast { encoding: inner, .. } if inner == encoding) => {
-                normalized
-            }
-            _ => KernelTerm::machine_cast_shared(
-                *encoding,
-                *source,
-                *destination,
-                normalized.with_machine_observation_type(*source),
-            ),
-        }
-    };
-    let KernelType::Program(carrier) = root.ty() else {
-        unreachable!("machine cast")
-    };
-    Some(result.with_machine_observation_type(MachineIntegerType::from_program_type(*carrier)?))
 }
 
 pub(in crate::surface) fn normalize_term(term: &Term) -> Term {
@@ -224,7 +168,7 @@ pub(in crate::surface) fn normalize_term(term: &Term) -> Term {
             if matches!(
                 value.value().program_type(),
                 ProgramType::Int32 | ProgramType::Int64 | ProgramType::UInt64
-            ) && let Some(root) = value.root().and_then(normalize_conversion)
+            ) && let Some(root) = value.root().and_then(machine::normalize)
             {
                 return Term::ProgramValue(ExecutionValue::Shared(root).into());
             }
@@ -274,7 +218,9 @@ pub(in crate::surface) fn normalize_condition_without_assumptions(
                     return Some(value);
                 }
             }
-            KernelTermNode::BoolIf { .. } | KernelTermNode::BoolEqual { .. } => {
+            KernelTermNode::BoolIf { .. }
+            | KernelTermNode::BoolEqual { .. }
+            | KernelTermNode::AlgebraicEqual { .. } => {
                 return crate::kernel::SelectedFacts::from_propositions(&[])
                     .decide_selected_field(condition);
             }
@@ -288,6 +234,13 @@ pub(in crate::surface) fn normalize_condition_without_assumptions(
             _ => {}
         }
     }
+    if let Some((format, relation, operands)) = condition.producer_view().comparison()
+        && operands.iter().any(|operand| matches!(operand, MachineOperandView::Shared(root)
+            if matches!(root.node(), KernelTermNode::MachineIf { .. } | KernelTermNode::MachineCast { .. } | KernelTermNode::IntegerToMachine { .. } | KernelTermNode::BoolCast { .. })))
+    {
+        return crate::kernel::machine_integer::comparison::literal_machine_comparison_value(format, relation, operands)
+            .or_else(|| normalize_machine_comparison(format, relation, operands));
+    }
     if let Some((BitvectorComparisonOp::Compare(format, relation), operands)) =
         condition.written_machine_predicate_operands()
     {
@@ -298,10 +251,12 @@ pub(in crate::surface) fn normalize_condition_without_assumptions(
             relation,
             operands.map(MachineOperandView::Old),
         )
-        .or_else(|| normalize_machine_comparison(format, relation, operands));
+        .or_else(|| {
+            normalize_machine_comparison(format, relation, operands.map(MachineOperandView::Old))
+        });
     }
     match condition.try_old_form()? {
-        written @ (OldConditionTerm::PointerEqual(..) | OldConditionTerm::AlgebraicEqual(..)) => {
+        written @ OldConditionTerm::PointerEqual(..) => {
             crate::kernel::SelectedFacts::from_propositions(&[]).decide_selected_condition(written)
         }
         _ => None,
@@ -333,29 +288,47 @@ fn normalize_integer_comparison(view: BooleanOperandView<'_>) -> Option<bool> {
 fn normalize_machine_comparison(
     format: MachineIntegerType,
     relation: CompareRelation,
-    operands: [&OldMachineTerm; 2],
+    operands: [MachineOperandView<'_>; 2],
 ) -> Option<bool> {
     use MachineIntegerType as Ty;
-    let read_constant: fn(&OldMachineTerm) -> Option<i128> = match (format, relation) {
+    let read_constant: fn(&StoredMachineTerm) -> Option<i128> = match (format, relation) {
         (Ty::Int32 | Ty::UInt32, CompareRelation::Equal) => {
-            |term| evaluate_bitvector_constant(term).map(i128::from)
+            |term| read_normalized_word_constant(term).map(i128::from)
         }
         (Ty::Int32, _) => {
-            |term| evaluate_bitvector_constant(term).map(|bits| i128::from(bits as i32))
+            |term| read_normalized_word_constant(term).map(|bits| i128::from(bits as i32))
         }
         (Ty::Int64, CompareRelation::Equal) => |term| {
-            term.int64_as_const()
+            let view = term.operand_view();
+            view.int64_constant()
                 .map(|value| value as u64)
-                .or_else(|| term.uint64_as_const())
+                .or_else(|| view.uint64_constant())
                 .map(i128::from)
         },
-        (Ty::Int64, _) => |term| term.int64_as_const().map(i128::from),
+        (Ty::Int64, _) => |term| term.operand_view().int64_constant().map(i128::from),
         (Ty::UInt64, relation) if relation != CompareRelation::Equal => {
-            |term| term.uint64_as_const().map(i128::from)
+            |term| term.operand_view().uint64_constant().map(i128::from)
         }
         _ => return None,
     };
-    let [left, right] = operands.map(normalize_bitvector);
+    let normalize = |operand| match operand {
+        MachineOperandView::Old(word) => {
+            Some(StoredMachineTerm::new(format, normalize_bitvector(word)))
+        }
+        MachineOperandView::Shared(root) => {
+            let field = StoredMachineTerm::from_root(root.clone())?;
+            if matches!(
+                root.node(),
+                KernelTermNode::MachineLiteral(_) | KernelTermNode::Variable(_)
+            ) {
+                Some(field)
+            } else {
+                Some(normalize_stored_bitvector(&field))
+            }
+        }
+    };
+    let [left, right] = operands.map(normalize);
+    let (left, right) = (left?, right?);
     if left == right {
         return Some(relation.holds(0, 0));
     }
@@ -591,9 +564,7 @@ mod tests {
 
     #[test]
     fn stored_cast_normalization_preserves_the_written_conversion_rule() {
-        use crate::kernel::{
-            ExecutionValue, KernelTermExport, KernelTermImport, MachineCastSpelling as Cast,
-        };
+        use crate::kernel::{KernelTermExport, KernelTermImport, MachineCastSpelling as Cast};
         use MachineIntegerType as Ty;
         use OldMachineTerm as Old;
 
@@ -653,8 +624,7 @@ mod tests {
         ] {
             let written = Old::cast_node(spelling, from, to, operand);
             let root = KernelTermImport::for_exact_field_inputs().machine(to, &written);
-            let stored =
-                StoredMachineTerm::from_value(ExecutionValue::Shared(root.clone())).unwrap();
+            let stored = StoredMachineTerm::from_root(root.clone()).unwrap();
             let exports = KernelTermExport::machine_export_count();
             let normalized = normalize_stored_bitvector(&stored);
             assert!(normalized.root().is_some());
@@ -665,8 +635,37 @@ mod tests {
     }
 
     #[test]
+    fn comparisons_normalize_selected_machine_arms_without_exporting_the_predicate() {
+        use crate::kernel::{KernelTermExport, KernelType, VerificationSession};
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let guard = KernelTerm::variable(KernelType::Bool, Variable(982827));
+        let three = KernelTerm::int32_literal(3);
+        let seven = KernelTerm::int32_literal(7);
+        for (guard, expected) in [
+            (KernelTerm::boolean_literal(true), Some(true)),
+            (KernelTerm::boolean_literal(false), Some(false)),
+            (guard, None),
+        ] {
+            let choice =
+                KernelTerm::machine_if_shared(format, [guard, three.clone(), seven.clone()]);
+            let condition = StoredConditionTerm::written_machine_comparison(
+                format,
+                CompareRelation::LessThan,
+                [&choice, &seven].map(MachineOperandView::Shared),
+            );
+            let exports = KernelTermExport::machine_export_count();
+            assert_eq!(
+                normalize_condition_without_assumptions(&condition),
+                expected
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
+    }
+
+    #[test]
     fn boolean_cast_normalization_keeps_the_word_spelling_and_selected_guard() {
-        use crate::kernel::{ExecutionValue, KernelTermExport, KernelType, VerificationSession};
+        use crate::kernel::{KernelTermExport, KernelType, VerificationSession};
         let _session = VerificationSession::enter();
         let flag = KernelTerm::variable(KernelType::Bool, Variable(982819));
         for destination in [MachineIntegerType::UInt8, MachineIntegerType::Int64] {
@@ -676,8 +675,7 @@ mod tests {
                 (flag.clone(), None),
             ] {
                 let cast = KernelTerm::bool_cast(destination, guard.clone()).unwrap();
-                let field =
-                    StoredMachineTerm::from_value(ExecutionValue::Shared(cast.clone())).unwrap();
+                let field = StoredMachineTerm::from_root(cast.clone()).unwrap();
                 let exports = KernelTermExport::machine_export_count();
                 let normalized = normalize_stored_bitvector(&field);
                 let root = normalized.root().unwrap();
@@ -699,8 +697,8 @@ mod tests {
     #[test]
     fn normalize_undecided_scalar_conditions_without_export() {
         use crate::kernel::{
-            ComparisonOperator, FloatClassification, FloatCondition, KernelTerm, KernelTermImport,
-            KernelType, OverflowOperation,
+            ComparisonOperator, FloatClassification, FloatCondition, KernelTerm, KernelType,
+            OverflowOperation,
         };
         let word = || Box::new(OldMachineTerm::Variable(Variable(982813)));
         let format = MachineIntegerType::Int32;
@@ -712,18 +710,22 @@ mod tests {
             [variable.clone(), variable],
         );
         for root in [
-            OldConditionTerm::Float32(FloatCondition::Comparison {
-                operator: ComparisonOperator::Equal,
-                left: word(),
-                right: word(),
-            }),
-            OldConditionTerm::Float64(FloatCondition::Classification {
-                classification: FloatClassification::Nan,
-                value: word(),
-            }),
+            crate::kernel::KernelFloatType::Float32.written_predicate(
+                &FloatCondition::Comparison {
+                    operator: ComparisonOperator::Equal,
+                    left: word(),
+                    right: word(),
+                },
+            ),
+            crate::kernel::KernelFloatType::Float64.written_predicate(
+                &FloatCondition::Classification {
+                    classification: FloatClassification::Nan,
+                    value: word(),
+                },
+            ),
         ]
         .iter()
-        .map(|condition| KernelTermImport::default().condition(condition))
+        .map(StoredConditionTerm::kernel_operand)
         .chain([
             overflow,
             StoredConditionTerm::variable(Variable(982814)).kernel_operand(),

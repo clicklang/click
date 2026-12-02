@@ -983,7 +983,7 @@ pub(crate) fn order_claim_forms(proposition: &Proposition) -> Vec<Proposition> {
         operator,
         left,
         right,
-    }) = source.operand_view().written_float_predicate()
+    }) = source.operand_view().float_predicate()
     else {
         return polarity_forms_by(proposition, OrderFamilies::All);
     };
@@ -1183,7 +1183,7 @@ fn polarity_forms_by(proposition: &Proposition, families: OrderFamilies) -> Vec<
     let Some(condition) = leaf.try_written() else {
         return Vec::new();
     };
-    let mut conditions = vec![(condition.into_owned(), value)];
+    let mut conditions = vec![(condition.clone(), value)];
     // An equality states one claim in either orientation.
     let mirrored = conditions
         .iter()
@@ -2470,7 +2470,7 @@ mod tests {
             let claim = Proposition::condition_is(field.clone(), false);
             for exported in [false, true] {
                 if exported {
-                    field.old_form();
+                    field.export_float_predicate();
                 }
                 let expected =
                     Proposition::condition_is(compare(GreaterThan, &negative_zero, &nan), false);
@@ -2488,10 +2488,7 @@ mod tests {
                     assert!(!order_claim_equivalent(&claim, &wrong));
                     assert!(!order_claim_forms(&claim).contains(&wrong));
                 }
-                assert_eq!(
-                    field.root().unwrap().cached_condition_output().is_some(),
-                    exported
-                );
+                assert!(field.root().unwrap().cached_condition_output().is_none());
             }
 
             // An imported opaque scalar has an exact producer handle. Exporting
@@ -2508,7 +2505,7 @@ mod tests {
             let claim = Proposition::condition_is(field.clone(), false);
             for exported in [false, true] {
                 if exported {
-                    field.old_form();
+                    field.export_float_predicate();
                 }
                 let forms = order_claim_forms(&claim);
                 let (mirrored, false) = condition_claim(&forms[2]).unwrap() else {

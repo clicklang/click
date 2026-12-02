@@ -37,7 +37,7 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
             for operand in operands {
                 collect_machine_operand_carriers(operand, &mut variables);
             }
-        } else if leaf.float_predicate().is_some() {
+        } else if leaf.float_predicate().is_some() || leaf.algebraic_equality().is_some() {
             collect_condition_view_carriers(leaf, &mut variables);
         } else if let Some(values) = leaf.pointer_values() {
             for value in values {

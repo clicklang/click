@@ -576,7 +576,11 @@ fn rewrite_with_admitted_equality_reading(
                                 results.push((Proposition::ConditionIs(condition, value), true));
                                 continue;
                             }
-                            let condition = if condition.producer_view().overflow().is_some() {
+                            let view = condition.producer_view();
+                            let condition = if view.overflow().is_some()
+                                || view.float_predicate().is_some()
+                                || view.algebraic_equality().is_some()
+                            {
                                 super::term_rewrite::folded_stored_machine_condition(condition)
                             } else {
                                 super::term_rewrite::folded_machine_condition(
@@ -1668,7 +1672,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 } else {
                     rewrite
                         .rewrite_boolean_field(c)
-                        .unwrap_or_else(|| rewrite.condition(c.old_form()))
+                        .unwrap_or_else(|| rewrite.rewrite_written_field(c))
                 };
                 Proposition::condition_is(condition, *expected)
             }
@@ -2216,6 +2220,8 @@ fn rewrite_atomic_proposition_by_exact_equality(
             }
             Proposition::ConditionIs(condition, _)
                 if condition.producer_view().comparison().is_some()
+                    || condition.operand_view().float_predicate().is_some()
+                    || condition.operand_view().algebraic_equality().is_some()
                     || condition.try_old_form().is_some() =>
             {
                 return pointer_congruence_rewrite(goal, left, right).ok_or_else(|| {

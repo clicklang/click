@@ -5688,18 +5688,17 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             return kind
                                 == (MachineIntegerType::Int64, CompareRelation::Equal, true);
                         }
+                        if let Proposition::ConditionIs(field, truth) = premise
+                            && field.operand_view().float_predicate().is_some()
+                        {
+                            return *truth && field.operand_view().float_classification().is_some();
+                        }
                         matches!(
                             premise.old_condition(),
                             Some((
                                 OldConditionTerm::PointerEqual(..)
                                     | OldConditionTerm::AddressEqual(..)
-                                    | OldConditionTerm::AddressOffsetEqual(..)
-                                    | OldConditionTerm::Float32(
-                                        FloatCondition::Classification { .. }
-                                    )
-                                    | OldConditionTerm::Float64(
-                                        FloatCondition::Classification { .. }
-                                    ),
+                                    | OldConditionTerm::AddressOffsetEqual(..),
                                 true
                             ))
                         )
@@ -14018,7 +14017,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
         }
         let goal = proof.goal()?;
-        if (matches!(&goal, condition_source_0 @ Proposition::ConditionIs(_, _) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Float32(_) | OldConditionTerm::Float64(_), _))))
+        if (matches!(goal, Proposition::ConditionIs(field, _) if field.operand_view().float_predicate().is_some())
             || crate::kernel::proof::fact_reasoning::is_quotient_remainder_order(goal))
             && Self::known_bridge_using(&proof, surfaces).ok() == Some(true)
         {

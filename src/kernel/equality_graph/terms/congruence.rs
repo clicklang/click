@@ -2321,7 +2321,6 @@ impl TermClasses {
 
     fn written_equality_kind(condition: &C) -> Option<ConditionKind> {
         Some(match condition {
-            C::AlgebraicEqual(..) => ConditionKind::AlgebraicEq,
             C::AddressEqual(..) => ConditionKind::AddressEq,
             C::PointerEqual(..) => ConditionKind::PointerEq,
             C::AddressOffsetEqual(..) => ConditionKind::OffsetEq,

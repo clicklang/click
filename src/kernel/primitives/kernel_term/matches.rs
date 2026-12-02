@@ -632,10 +632,7 @@ mod tests {
                 variant: "Arm".into(),
                 fields: vec![AlgebraicValue::Algebraic(matched)],
             };
-            StoredConditionTerm::from(OldConditionTerm::AlgebraicEqual(
-                Box::new(outer),
-                Box::new(other),
-            ))
+            StoredConditionTerm::algebraic_equal(&outer, &other)
         });
         assert_eq!(comparisons[0], comparisons[1]);
         let roots = comparisons
@@ -644,7 +641,7 @@ mod tests {
         assert_ne!(roots[0], roots[1]);
         let nested = comparisons.each_ref().map(|comparison| {
             StoredConditionTerm::boolean_equal_raw(
-                comparison.old_form().clone(),
+                comparison.clone(),
                 StoredConditionTerm::constant(false),
             )
         });
@@ -660,11 +657,9 @@ mod tests {
             roots.map(crate::kernel::primitives::integer::observation_identity::normalize);
         assert_eq!(observed[0], observed[1]);
         for (root, name) in roots.into_iter().zip(["first", "second"]) {
-            let OldConditionTerm::AlgebraicEqual(outer, _) =
-                KernelTermExport::condition(root).unwrap()
-            else {
-                panic!("expected equality")
-            };
+            let [outer, _] = BooleanOperandView::Shared(root)
+                .written_algebraic_equality()
+                .unwrap();
             let AlgebraicTermNode::Constructor { fields, .. } = &outer.node else {
                 panic!("expected constructor")
             };
