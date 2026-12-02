@@ -1252,6 +1252,10 @@ keys. Observation probes match the selected syntax in its format and arena.
 Numeric fact keys reuse prepared compound operands, while a cited operand
 retains its own spelling, read point and source proposition.
 
+A recursion anchor retains each selected machine ranking word at its declared
+carrier. Variable reservation reads the stored measure, and descent checks
+recover the numeric operand chosen at that anchor's entry point.
+
 Step 21 remains open for the remaining compound word slots, observation inputs
 and machine-keyed maps.
 

@@ -2627,14 +2627,15 @@ pub(super) fn ranking_measure_term(
 pub(super) fn ranking_nonnegative_proposition(value: &RankingMeasureValue) -> Proposition {
     Proposition::condition_is(
         match value {
-            RankingMeasureValue::Machine(term) => {
-                StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), term.clone())
-            }
+            RankingMeasureValue::Machine(term) => StoredConditionTerm::signed_less_equal(
+                OldMachineTerm::constant(0),
+                term.old_form().clone(),
+            ),
             // A signed 64-bit reading owes its lower bound as an int32 does.
             RankingMeasureValue::Signed64(term) => {
                 crate::kernel::StoredConditionTerm::int64_signed_less_equal(
                     OldMachineTerm::int64_constant(0),
-                    term.clone(),
+                    term.old_form().clone(),
                 )
             }
             RankingMeasureValue::Unsigned32(_) | RankingMeasureValue::Unsigned64(_) => {
@@ -2667,25 +2668,35 @@ pub(super) fn ranking_decrease_proposition(
     Ok(Proposition::condition_is(
         match (post, pre) {
             (RankingMeasureValue::Machine(post), RankingMeasureValue::Machine(pre)) => {
-                StoredConditionTerm::signed_less_than(post.clone(), pre.clone())
+                StoredConditionTerm::signed_less_than(
+                    post.old_form().clone(),
+                    pre.old_form().clone(),
+                )
             }
             // Unsigned descent compares the two wrapped values C computes.
             // Strict `<` on the naturals below 2^32 (or 2^64) is well founded,
             // so a measure that wraps is still ranked soundly: a back edge
             // whose wrapped value grows simply fails this member.
             (RankingMeasureValue::Unsigned32(post), RankingMeasureValue::Unsigned32(pre)) => {
-                StoredConditionTerm::unsigned_less_than(post.clone(), pre.clone())
+                StoredConditionTerm::unsigned_less_than(
+                    post.old_form().clone(),
+                    pre.old_form().clone(),
+                )
             }
             (RankingMeasureValue::Unsigned64(post), RankingMeasureValue::Unsigned64(pre)) => {
-                StoredConditionTerm::uint64_less_than(post.clone(), pre.clone())
+                StoredConditionTerm::unsigned_word64_order_views(
+                    crate::kernel::CompareRelation::LessThan,
+                    post.operand_view().written_input_view(),
+                    pre.operand_view().written_input_view(),
+                )
             }
             // Signed descent below a value that is at least zero: strict `<`
             // on the nonnegative int64 values is well founded, and the
             // bundle's `0 <= m` member keeps each reading among them.
             (RankingMeasureValue::Signed64(post), RankingMeasureValue::Signed64(pre)) => {
                 crate::kernel::StoredConditionTerm::int64_signed_less_than(
-                    post.clone(),
-                    pre.clone(),
+                    post.old_form().clone(),
+                    pre.old_form().clone(),
                 )
             }
             (RankingMeasureValue::Integer(post), RankingMeasureValue::Integer(pre)) => {
@@ -2708,13 +2719,13 @@ pub(super) fn ranking_tie_proposition(
         match (post, pre) {
             (RankingMeasureValue::Machine(post), RankingMeasureValue::Machine(pre))
             | (RankingMeasureValue::Unsigned32(post), RankingMeasureValue::Unsigned32(pre)) => {
-                StoredConditionTerm::int32_equal(post.clone(), pre.clone())
+                StoredConditionTerm::int32_equal(post.old_form().clone(), pre.old_form().clone())
             }
             (RankingMeasureValue::Unsigned64(post), RankingMeasureValue::Unsigned64(pre)) => {
-                StoredConditionTerm::uint64_equal(post.clone(), pre.clone())
+                StoredConditionTerm::uint64_equal(post.old_form().clone(), pre.old_form().clone())
             }
             (RankingMeasureValue::Signed64(post), RankingMeasureValue::Signed64(pre)) => {
-                StoredConditionTerm::int64_equal(post.clone(), pre.clone())
+                StoredConditionTerm::int64_equal(post.old_form().clone(), pre.old_form().clone())
             }
             (RankingMeasureValue::Integer(post), RankingMeasureValue::Integer(pre)) => {
                 crate::kernel::IntegerComparisonOperator::Equal.condition(post.clone(), pre.clone())
@@ -2935,14 +2946,22 @@ impl RankingMachineTerm {
     /// modulo 2^32.
     fn folded_measure_value(self) -> RankingMeasureValue {
         match self.machine_type {
-            RankingMachineType::Int32 => {
-                RankingMeasureValue::Machine(canonical_ranking_term(&self.term))
-            }
-            RankingMachineType::UInt32 => {
-                RankingMeasureValue::Unsigned32(canonical_ranking_term(&self.term))
-            }
-            RankingMachineType::Int64 => RankingMeasureValue::Signed64(self.term),
-            RankingMachineType::UInt64 => RankingMeasureValue::Unsigned64(self.term),
+            RankingMachineType::Int32 => RankingMeasureValue::Machine(StoredMachineTerm::new(
+                MachineIntegerType::Int32,
+                canonical_ranking_term(&self.term),
+            )),
+            RankingMachineType::UInt32 => RankingMeasureValue::Unsigned32(StoredMachineTerm::new(
+                MachineIntegerType::UInt32,
+                canonical_ranking_term(&self.term),
+            )),
+            RankingMachineType::Int64 => RankingMeasureValue::Signed64(StoredMachineTerm::new(
+                MachineIntegerType::Int64,
+                self.term,
+            )),
+            RankingMachineType::UInt64 => RankingMeasureValue::Unsigned64(StoredMachineTerm::new(
+                MachineIntegerType::UInt64,
+                self.term,
+            )),
         }
     }
 }
@@ -7356,8 +7375,49 @@ mod local_descent_tests {
             peers: Vec::new(),
             structural_entry: None,
             structural_resource: None,
-            measure: vec![RankingMeasureValue::Machine(OldMachineTerm::constant(7))],
+            measure: vec![RankingMeasureValue::Machine(7u32.into())],
             entry_obligations: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn retained_recursion_measures_keep_the_written_read_at_each_anchor() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for exact_first in [false, true] {
+            let point = ExecutionState::new()
+                .begin_function_entry_memory()
+                .program_point();
+            let address = Address::symbolic(Variable(993284));
+            let anchors = [exact_first, !exact_first].map(|exact| {
+                let selected = if exact {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone().for_indexed_cell_read()
+                };
+                let term = OldMachineTerm::read_named(selected, address.clone(), LoadKind::Bits64);
+                let mut anchor = anchor_for("selected_measure");
+                anchor.measure = vec![
+                    RankingMachineTerm {
+                        machine_type: RankingMachineType::UInt64,
+                        term,
+                    }
+                    .folded_measure_value(),
+                ];
+                anchor
+            });
+            assert_eq!(anchors[0].measure(), anchors[1].measure());
+            for (anchor, exact) in anchors.iter().zip([exact_first, !exact_first]).rev() {
+                let [RankingMeasureValue::Unsigned64(term)] = anchor.measure() else {
+                    panic!("unsigned64 recursion measure");
+                };
+                let (selected, loaded, kind) = term
+                    .operand_view()
+                    .written_read_point()
+                    .expect("selected measure read");
+                assert_eq!(loaded, address);
+                assert_eq!(kind, LoadKind::Bits64);
+                assert_eq!(selected.is_exact_read(), exact);
+            }
         }
     }
 
