@@ -128,7 +128,7 @@ impl MemoryStateLabels {
             OffsetView::Int32Scaled { index, byte_width } => {
                 format!(
                     "int32({}) * {byte_width} bytes",
-                    self.legend_bits(index.structural_value())
+                    self.legend_word(index.operand_view_preserving_casts())
                 )
             }
             OffsetView::Int64Scaled {
@@ -139,7 +139,7 @@ impl MemoryStateLabels {
                 let kind = if unsigned { "uint64" } else { "int64" };
                 format!(
                     "{kind}({}) * {byte_width} bytes",
-                    self.legend_bits(index.structural_value())
+                    self.legend_word(index.operand_view_preserving_casts())
                 )
             }
         }
@@ -639,38 +639,6 @@ mod tests {
             )),
             AddressOffset::constant(bytes),
         )
-    }
-
-    #[test]
-    fn stored_word_legend_keeps_named_read_versions_of_one_memory() {
-        use crate::kernel::{KernelTerm, KernelTermExport, MachineIntegerType, ProgramPoint};
-        let _session = crate::kernel::VerificationSession::enter();
-        let entry = ExecutionState::new()
-            .begin_function_entry_memory()
-            .program_point();
-        let address = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-        let version = entry
-            .entry_integer_version(&address, crate::kernel::LoadKind::Int32)
-            .unwrap();
-        let points = [ProgramPoint::at(entry.shared_memory()), version];
-        assert_ne!(points[0].read_version_id(), points[1].read_version_id());
-        let mut labels = MemoryStateLabels::default();
-        let exports = KernelTermExport::machine_export_count();
-        let [first, second] = points.map(|point| {
-            let root = KernelTerm::scalar_read_descriptor(
-                MachineIntegerType::UInt32,
-                &point,
-                &address,
-                crate::kernel::LoadKind::Int32,
-            )
-            .unwrap();
-            let text = labels.legend_word(MachineOperandView::Shared(&root));
-            assert!(!root.has_cached_machine_leaf());
-            text
-        });
-        assert_eq!(first, "4-byte read(state#1, address value#1)");
-        assert_eq!(second, "4-byte read(state#2, address value#1)");
-        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

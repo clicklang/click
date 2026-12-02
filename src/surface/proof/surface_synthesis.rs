@@ -1107,84 +1107,153 @@ fn record_surface_synthesis_exhaustion(category: &'static str) {
 }
 
 fn bitvector_term_exceeds_depth_limit(root: &OldMachineTerm) -> bool {
-    bitvector_term_exceeds_depth_limit_from(root, 0)
+    BitvectorDepth::default().written_depth(root, 0).is_none()
 }
 
-/// Whether an address offset that is one scaled index has a path below the
-/// index, entered at `depth`, that reaches the depth limit.
-fn scaled_index_exceeds_depth_limit(offset: &AddressOffset, depth: usize) -> bool {
-    match offset.view() {
-        OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
-            bitvector_term_exceeds_depth_limit_from(index.structural_value(), depth)
-        }
-        _ => false,
-    }
+#[derive(Default)]
+struct BitvectorDepth {
+    // A subtree's height is independent of the path that reached it.
+    heights: std::collections::HashMap<u64, usize>,
 }
 
-/// Whether some path below `root`, entered at `depth`, reaches the depth
-/// limit. An address's scaled index is owned by its offset view, so its
-/// operand is checked by a nested walk; the answer does not depend on order.
-fn bitvector_term_exceeds_depth_limit_from(root: &OldMachineTerm, depth: usize) -> bool {
-    let mut pending = vec![(root, depth)];
-    while let Some((term, depth)) = pending.pop() {
-        if depth >= SURFACE_SYNTHESIS_DEPTH_LIMIT.saturating_sub(1) {
-            return true;
-        }
-        match term {
-            OldMachineTerm::SharedLeaf(_) | OldMachineTerm::PureApplicationCount(_) => {}
-            crate::kernel::binary_machine_term!(left, right) => {
-                pending.push((left, depth + 1));
-                pending.push((right, depth + 1));
-            }
-            OldMachineTerm::FloatArithmetic(operation) => pending.extend(
-                operation
-                    .written_operands()
-                    .map(|operand| (operand, depth + 1)),
-            ),
-            crate::kernel::unary_machine_term!(value) => {
-                pending.push((value, depth + 1));
-            }
-            OldMachineTerm::If {
-                then_term,
-                else_term,
-                ..
-            } => {
-                pending.push((then_term, depth + 1));
-                pending.push((else_term, depth + 1));
-            }
-            OldMachineTerm::RangeFold {
-                start,
-                end,
-                initial,
-                body,
-                ..
-            } => {
-                pending.push((start, depth + 1));
-                pending.push((end, depth + 1));
-                pending.push((initial, depth + 1));
-                pending.push((body, depth + 1));
-            }
-            OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-                pending.extend(arguments.iter().map(|argument| (argument, depth + 1)));
-            }
-            OldMachineTerm::ClickFunctionApplication { .. }
-            | OldMachineTerm::AlgebraicMatch { .. }
-            | OldMachineTerm::IntegerToMachine { .. }
-            | OldMachineTerm::BoolCast { .. } => {}
-            OldMachineTerm::MemoryLoad(_, pointer, _) => {
-                if scaled_index_exceeds_depth_limit(&pointer.offset, depth + 1) {
-                    return true;
+impl BitvectorDepth {
+    fn scaled_index_depth(
+        &mut self,
+        offset: &impl crate::kernel::OffsetTree,
+        parent_depth: usize,
+    ) -> Option<usize> {
+        match offset.view() {
+            OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
+                let depth = parent_depth + 1;
+                match index.shared_operand() {
+                    Some(root) => self.shared_depth(root, depth),
+                    None => self.written_depth(index.structural_value(), depth),
                 }
             }
-            OldMachineTerm::IntegerAddress(pointer, _) => {
-                if scaled_index_exceeds_depth_limit(&pointer.offset, depth + 1) {
-                    return true;
-                }
-            }
-            OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {}
+            _ => Some(parent_depth),
         }
     }
-    false
+
+    fn shared_depth(&mut self, root: &crate::kernel::KernelTerm, depth: usize) -> Option<usize> {
+        use crate::kernel::KernelTermNode as N;
+
+        let limit = SURFACE_SYNTHESIS_DEPTH_LIMIT - 1;
+        if depth >= limit {
+            return None;
+        }
+        if let Some(height) = self.heights.get(&root.id()) {
+            let deepest = depth + height;
+            return (deepest < limit).then_some(deepest);
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        // This guard bounds machine-word synthesis. Conditions and mathematical
+        // Integers have their own synthesis frames, as they do for written words.
+        let children: &[_] = match root.node() {
+            N::MachineIf { arguments } => &arguments[1..],
+            N::MachineCast { operand, .. } | N::MachineUnary { operand, .. } => {
+                std::slice::from_ref(operand)
+            }
+            N::MachineBinary { arguments, .. } => arguments,
+            N::Fold(fold) => &fold.arguments,
+            N::MachineWordCall { arguments, .. } => arguments,
+            N::BoolCast { .. }
+            | N::IntegerToMachine { .. }
+            | N::ApplicationCount(_)
+            | N::ThreadHandle(_)
+            | N::Variable(_)
+            | N::MachineLiteral(_)
+            | N::Call { .. }
+            | N::Match(_) => &[],
+            _ => {
+                // Inspect the exact written word for other operand families.
+                let deepest = if let Some((_, address, _)) =
+                    MachineOperandView::Shared(root).written_read_parts()
+                {
+                    self.scaled_index_depth(&address.offset, depth)?
+                } else if let N::IntegerAddress { address, .. } = root.node() {
+                    self.scaled_index_depth(address.offset(), depth)?
+                } else if let Some(word) = root
+                    .retained_machine_input()
+                    .or_else(|| root.written_machine_input())
+                {
+                    self.written_depth(word, depth)?
+                } else {
+                    let word = crate::kernel::KernelTermExport::machine(root)
+                        .expect("stored index operand");
+                    self.written_depth(&word, depth)?
+                };
+                self.heights.insert(root.id(), deepest - depth);
+                return Some(deepest);
+            }
+        };
+        let mut deepest = depth;
+        for child in children {
+            deepest = deepest.max(self.shared_depth(child, depth + 1)?);
+        }
+        self.heights.insert(root.id(), deepest - depth);
+        Some(deepest)
+    }
+
+    fn written_depth(&mut self, root: &OldMachineTerm, depth: usize) -> Option<usize> {
+        let mut deepest = depth;
+        let mut pending = vec![(root, depth)];
+        while let Some((term, depth)) = pending.pop() {
+            if depth >= SURFACE_SYNTHESIS_DEPTH_LIMIT.saturating_sub(1) {
+                return None;
+            }
+            deepest = deepest.max(depth);
+            match term {
+                OldMachineTerm::SharedLeaf(_) | OldMachineTerm::PureApplicationCount(_) => {}
+                crate::kernel::binary_machine_term!(left, right) => {
+                    pending.push((left, depth + 1));
+                    pending.push((right, depth + 1));
+                }
+                OldMachineTerm::FloatArithmetic(operation) => pending.extend(
+                    operation
+                        .written_operands()
+                        .map(|operand| (operand, depth + 1)),
+                ),
+                crate::kernel::unary_machine_term!(value) => {
+                    pending.push((value, depth + 1));
+                }
+                OldMachineTerm::If {
+                    then_term,
+                    else_term,
+                    ..
+                } => {
+                    pending.push((then_term, depth + 1));
+                    pending.push((else_term, depth + 1));
+                }
+                OldMachineTerm::RangeFold {
+                    start,
+                    end,
+                    initial,
+                    body,
+                    ..
+                } => {
+                    pending.push((start, depth + 1));
+                    pending.push((end, depth + 1));
+                    pending.push((initial, depth + 1));
+                    pending.push((body, depth + 1));
+                }
+                OldMachineTerm::PureFunctionApplication { arguments, .. } => {
+                    pending.extend(arguments.iter().map(|argument| (argument, depth + 1)));
+                }
+                OldMachineTerm::ClickFunctionApplication { .. }
+                | OldMachineTerm::AlgebraicMatch { .. }
+                | OldMachineTerm::IntegerToMachine { .. }
+                | OldMachineTerm::BoolCast { .. } => {}
+                OldMachineTerm::MemoryLoad(_, pointer, _) => {
+                    deepest = deepest.max(self.scaled_index_depth(&pointer.offset, depth)?);
+                }
+                OldMachineTerm::IntegerAddress(pointer, _) => {
+                    deepest = deepest.max(self.scaled_index_depth(&pointer.offset, depth)?);
+                }
+                OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {}
+            }
+        }
+        Some(deepest)
+    }
 }
 
 pub(in crate::surface) fn synthesize_surface_proposition(

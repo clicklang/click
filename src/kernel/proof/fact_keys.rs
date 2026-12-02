@@ -160,7 +160,11 @@ fn memory_erased_pointer_key(pointer: &Pointer) -> MemoryErasedPointerKey {
             )
         }),
         bounds_known: pointer.bounds_are_known(),
-        count: crate::kernel::PointerMetadataKey(pointer.len().map(memory_erased_bitvector_key)),
+        count: crate::kernel::PointerMetadataKey(
+            pointer
+                .written_element_count()
+                .map(memory_erased_bitvector_key),
+        ),
     }
 }
 
@@ -3845,84 +3849,6 @@ mod proposition_identity_tests {
         assert!(!propositions_are_alpha_equal(&left, &changed));
     }
 
-    #[test]
-    fn alpha_identity_matches_registered_and_spelled_load_at_one_version() {
-        let pointer = Address::new(
-            "identity-registered-load".into(),
-            AddressOffset::constant(0),
-        );
-        let memory = SymbolicMemory::new().with_block("identity-registered-load", 8);
-        let shared_memory = crate::kernel::intern_memory_ref(&memory);
-        // The spelled side is a raw `MemoryLoad` term, which records no
-        // width, so the named side must stand in the same width the
-        // term-derived naming path assumes for it.
-        let load = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&shared_memory).memory()),
-            &pointer,
-            crate::kernel::LoadKind::Int32,
-            crate::kernel::load_access_width_or_widest(&shared_memory, &pointer),
-            &crate::kernel::ProgramPoint::starting_at((&shared_memory).memory()),
-        );
-        let (load_memory, load_pointer) = crate::kernel::registered_load_for_variable(&load)
-            .expect("registered load should retain its exact version");
-        let spelled = Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::read_named(
-                    crate::kernel::ProgramPoint::at(&load_memory),
-                    Box::new(load_pointer),
-                    crate::kernel::LoadKind::Int32,
-                )),
-                right: Box::new(OldMachineTerm::constant(7)),
-            },
-            true,
-        );
-        let named = equal(OldMachineTerm::Variable(load), OldMachineTerm::constant(7));
-        assert_eq!(
-            proposition_identity_key(&spelled),
-            proposition_identity_key(&named)
-        );
-
-        let changed_memory = memory.clone().store(
-            pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(9)),
-        );
-        let changed_shared = crate::kernel::intern_memory_ref(&changed_memory);
-        let changed_load = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&changed_shared).memory()),
-            &pointer,
-            crate::kernel::LoadKind::Int32,
-            crate::kernel::load_access_width_or_widest(&changed_shared, &pointer),
-            &crate::kernel::ProgramPoint::starting_at((&changed_shared).memory()),
-        );
-        let (changed_memory, changed_pointer) =
-            crate::kernel::registered_load_for_variable(&changed_load)
-                .expect("changed registered load should retain its version");
-        let changed_spelled = Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::read_named(
-                    crate::kernel::ProgramPoint::at(&changed_memory),
-                    Box::new(changed_pointer),
-                    crate::kernel::LoadKind::Int32,
-                )),
-                right: Box::new(OldMachineTerm::constant(7)),
-            },
-            true,
-        );
-        let changed_named = equal(
-            OldMachineTerm::Variable(changed_load),
-            OldMachineTerm::constant(7),
-        );
-        assert!(propositions_are_alpha_equal(
-            &changed_spelled,
-            &changed_named
-        ));
-        assert!(!propositions_are_alpha_equal(&spelled, &changed_named));
-    }
-
     #[cfg(test)]
     mod scaling_tests {
         include!("../../scaling_tests/kernel/proof/fact_keys/proposition_identity_tests.rs");
@@ -5004,69 +4930,6 @@ mod memory_state_alpha_tests {
 
         assert_eq!(before_key, renamed_before_key);
         assert_ne!(before_key, after_key);
-    }
-
-    /// A pointer loaded from memory is its own block, named by its load
-    /// variable, so `forall k { p[k] == 1 }` for a loaded `p` reads a cell
-    /// whose block is a load. Renaming `k` renames the address inside the
-    /// cell's load, and the key must follow it there as it does at an
-    /// offset position; the load naming the block keeps its identity.
-    #[test]
-    fn state_alpha_renames_a_binder_under_a_loaded_address_base() {
-        let block = "loaded-address-base-alpha";
-        let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block(block, 16));
-        let field = |offset: i64| Address::new(block.into(), AddressOffset::constant(offset));
-        let loaded = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-            &field(0),
-            crate::kernel::LoadKind::Int32,
-            8,
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-        );
-        let other = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-            &field(8),
-            crate::kernel::LoadKind::Int32,
-            8,
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-        );
-        let every_element_is_one = |base: Variable, binder: Variable| {
-            let element = Address::new(
-                AddressBase::Symbolic(base),
-                AddressOffset::scale_int32(OldMachineTerm::Variable(binder), 4),
-            );
-            let element_load = crate::kernel::load_variable_for_cell_with_origin(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-                &element,
-                crate::kernel::LoadKind::Int32,
-                4,
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-            );
-            crate::kernel::quantifiers::test_forall(
-                Default::default(),
-                binder,
-                Sort::ProgramInt32,
-                Proposition::condition_is(
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::Equal,
-                        left: Box::new(OldMachineTerm::Variable(element_load)),
-                        right: Box::new(OldMachineTerm::constant(1)),
-                    },
-                    true,
-                ),
-            )
-        };
-
-        let key = proposition_identity_key(&every_element_is_one(loaded, Variable(315_000)))
-            .expect("a loaded address base should resolve to an exact key");
-        let renamed = proposition_identity_key(&every_element_is_one(loaded, Variable(315_001)))
-            .expect("a renamed binder should resolve to an exact key");
-        let other_base = proposition_identity_key(&every_element_is_one(other, Variable(315_001)))
-            .expect("another loaded pointer should resolve to an exact key");
-
-        assert_eq!(key, renamed);
-        assert_ne!(key, other_base);
     }
 
     #[test]

@@ -45,13 +45,15 @@ fn wide_pointer_components_ignore_unrelated_facts() {
         let (s, t) = (wide(955_000, 955_010), wide(955_001, 955_011));
         let context = context.assume_condition(complete_equal(&s, &t), true);
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
-            assert_eq!(s.len(), Some(&count(955_010)));
-            assert!(s.as_ptr().len().is_none());
-            assert!(
-                context
-                    .equality_graph
-                    .are_uint64_equal(s.len().unwrap(), t.len().unwrap())
+            assert_eq!(
+                s.shared().element_count_operand().unwrap().variable(),
+                Some(&Variable(955_010))
             );
+            assert!(s.as_ptr().len().is_none());
+            assert!(context.equality_graph.are_uint64_equal(
+                s.shared().element_count_operand().unwrap(),
+                t.shared().element_count_operand().unwrap()
+            ));
         });
         work
     });

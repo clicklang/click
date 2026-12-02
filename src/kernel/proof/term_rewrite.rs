@@ -524,16 +524,13 @@ fn replace_program_declaration_variable(value: &mut ProgramValue, variable: Vari
             };
             // A pointer binder names a block; an element count is not
             // an address and keeps its own binders.
-            *pointer = pointer.map_pointers(
-                |address| {
-                    let mut renamed = address.clone();
-                    if renamed.base == old {
-                        renamed.set_base(new.clone());
-                    }
-                    renamed
-                },
-                OldMachineTerm::clone,
-            );
+            *pointer = pointer.map_address_fields(|address| {
+                let mut renamed = address.clone();
+                if renamed.base == old {
+                    renamed.set_base(new.clone());
+                }
+                renamed
+            });
         }
         _ => {}
     }
@@ -5103,7 +5100,7 @@ impl<'a> TermRewrite<'a> {
                     v.map_address_fields(|address| self.pointer(address))
                         .with_replaced_typed_count(count)
                 } else {
-                    let count = v.len().map(|count| self.bits(count));
+                    let count = v.written_element_count().map(|count| self.bits(count));
                     v.map_pointers(
                         |address| self.pointer(address),
                         |_| count.expect("a wide pointer's rewritten count"),
@@ -8052,7 +8049,7 @@ impl<'a> TermRewrite<'a> {
             if let Some(replacements) = &self.typed_variables
                 && let Some(TypedProgramValueReplacement::Pointer(replacement)) =
                     replacements.program_values.get(&slice)
-                && let Some(count) = replacement.len()
+                && let Some(count) = replacement.written_element_count()
             {
                 self.changed = true;
                 return count.clone();
