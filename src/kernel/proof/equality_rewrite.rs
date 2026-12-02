@@ -2551,14 +2551,29 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 .ok_or(
                     "`rewrite` cannot substitute this native equality in the selected condition",
                 )?;
-            Proposition::condition_is(
-                rebuild_goal_machine_comparison(
-                    operator,
-                    rewrite_term(goal_left, left, right),
-                    rewrite_term(goal_right, left, right),
-                ),
-                *expected,
-            )
+            let rewritten_left = rewrite_term(goal_left, left, right);
+            let rewritten_right = rewrite_term(goal_right, left, right);
+            let condition = if let BitvectorComparisonOp::Compare(
+                format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
+                CompareRelation::Equal,
+            ) = operator
+                && matches!(rewritten_left, bits32_constant!(_))
+                && matches!(rewritten_right, bits32_constant!(_))
+                && (&rewritten_left != goal_left || &rewritten_right != goal_right)
+            {
+                // The outer rewrite already folds closed word equalities.
+                // Use that constructor directly once substitution has closed
+                // the goal, without building and exporting a predicate first.
+                StoredConditionTerm::machine_compare(
+                    format,
+                    CompareRelation::Equal,
+                    rewritten_left,
+                    rewritten_right,
+                )
+            } else {
+                rebuild_goal_machine_comparison(operator, rewritten_left, rewritten_right)
+            };
+            Proposition::condition_is(condition, *expected)
         }
         Proposition::ResourceSeparate {
             left: goal_left,
