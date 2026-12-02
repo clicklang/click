@@ -121,6 +121,8 @@ pub(in crate::kernel) use memory_loads::abstract_value_source;
 pub(crate) use memory_loads::canonical_cell_load;
 pub(crate) use memory_loads::canonical_condition;
 pub(crate) use memory_loads::canonical_condition_fact;
+#[cfg(test)]
+pub(crate) use memory_loads::canonical_form_of_load;
 pub(in crate::kernel) use memory_loads::canonical_scalar_read;
 pub(crate) use memory_loads::canonical_term;
 pub(crate) use memory_loads::canonicalized_offset_index_term;
@@ -196,8 +198,6 @@ pub(crate) use memory_loads::{
 pub(in crate::kernel) use memory_loads::{
     cached_symbolic_storage_cell_value, symbolic_storage_cell_value,
 };
-#[cfg(test)]
-pub(crate) use memory_loads::canonical_form_of_load;
 pub(crate) use memory_loads::{
     canonical_cell_value, canonical_form_of_load_at, point_named_pointer_cell_read,
 };

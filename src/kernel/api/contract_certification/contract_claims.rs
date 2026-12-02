@@ -975,8 +975,7 @@ pub(in crate::kernel) fn memories_definitionally_equal(
     right: &SymbolicMemory,
     assumptions: &PureFactContext,
 ) -> bool {
-    left.heap == right.heap
-        && memories_proven_equal_for_memory_resolution(left, right, assumptions)
+    left.heap == right.heap && memories_proven_equal_for_memory_resolution(left, right, assumptions)
 }
 
 struct CertifiedFunctionClaimPath {
@@ -3279,7 +3278,6 @@ mod materialized_function_load_tests {
             assert!(!root.has_cached_machine_leaf());
         }
     }
-
 }
 
 #[cfg(test)]
