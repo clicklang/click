@@ -189,6 +189,7 @@ enum PendingPostExecutionTactic<'a> {
     EndIfArm {
         choice: usize,
         bindings_before_arm: usize,
+        finishes: bool,
     },
     EndMatchArm {
         choice: usize,
@@ -341,11 +342,13 @@ fn next_checked_post_execution_tactic<'a>(
             PendingPostExecutionTactic::EndIfArm {
                 choice,
                 bindings_before_arm,
+                finishes,
             } => {
                 let arm_end = SurfaceScopeEnd {
                     step_offset: surface_tactics.len(),
                     nested_choices: choices.len() - choice - 1,
                     binds_locals: locals.checked_bindings != bindings_before_arm,
+                    finishes,
                 };
                 choices[choice].scope_end = Some(arm_end);
                 continue;
@@ -366,11 +369,54 @@ fn next_checked_post_execution_tactic<'a>(
                         step_offset: surface_tactics.len(),
                         nested_choices: choices.len() - choice - 1,
                         binds_locals: true,
+                        finishes: false,
                     });
                 }
                 continue;
             }
         };
+        if matches!(
+            deferred.tactic,
+            PostExecutionTactic::Leaf(ProofTactic::Finish)
+        ) {
+            let arm_end = pending
+                .iter()
+                .rposition(|entry| matches!(entry, PendingPostExecutionTactic::EndIfArm { .. }))
+                .ok_or_else(|| {
+                    ClickError::new("`finish()` requires a selected post-return proof arm")
+                })?;
+            // Preserve the private suffix of this arm and all resource
+            // restorations. The outer proof suffix and its interfaces are
+            // only for paths that continue to their joins.
+            let mut arm = pending.split_off(arm_end);
+            if let PendingPostExecutionTactic::EndIfArm { finishes, .. } = &mut arm[0] {
+                *finishes = true;
+            }
+            if matches!(
+                arm.get(1),
+                Some(PendingPostExecutionTactic::Tactic(check, ..))
+                    if matches!(check.tactic, PostExecutionTactic::Ensuring(_))
+            ) {
+                arm.remove(1);
+            }
+            pending.retain_mut(|entry| match entry {
+                PendingPostExecutionTactic::EndIfArm { finishes, .. } => {
+                    *finishes = true;
+                    true
+                }
+                PendingPostExecutionTactic::EndMatchArm { assertions, .. } => {
+                    *assertions = None;
+                    true
+                }
+                PendingPostExecutionTactic::Tactic(step, ..) => matches!(
+                    step.tactic,
+                    PostExecutionTactic::CloseOpen { .. } | PostExecutionTactic::ImplicitSolve
+                ),
+            });
+            pending.extend(arm);
+            surface_tactics.push(ProofTactic::Finish);
+            continue;
+        }
         if let PostExecutionTactic::Match { source, arms } = &deferred.tactic {
             let root = required_outcome(proof)?;
             let (arm, bindings) =
@@ -469,13 +515,15 @@ fn next_checked_post_execution_tactic<'a>(
                     scoped.checked_outcome_if_value(condition, *execution_route)
                 }
                 .map_err(|error| error.with_context(format!("post-execution path {path_index}")))?;
+                let assertions = ensuring.as_ref().and_then(|check| match &check.tactic {
+                    PostExecutionTactic::Ensuring(assertions) => Some(assertions.clone()),
+                    _ => None,
+                });
                 (
                     if *disjunction {
-                        SurfacePathSelector::Disjunction(condition.clone())
-                    } else if let Some(check) = ensuring
-                        && let PostExecutionTactic::Ensuring(assertions) = &check.tactic
-                    {
-                        SurfacePathSelector::IfEnsuring(condition.clone(), assertions.clone())
+                        SurfacePathSelector::Disjunction(condition.clone(), assertions)
+                    } else if let Some(assertions) = assertions {
+                        SurfacePathSelector::IfEnsuring(condition.clone(), assertions)
                     } else {
                         SurfacePathSelector::Proposition(condition.clone())
                     },
@@ -511,11 +559,14 @@ fn next_checked_post_execution_tactic<'a>(
         };
         if matches!(
             selector,
-            SurfacePathSelector::Proposition(_) | SurfacePathSelector::IfEnsuring(..)
+            SurfacePathSelector::Proposition(_)
+                | SurfacePathSelector::IfEnsuring(..)
+                | SurfacePathSelector::Disjunction(..)
         ) {
             pending.push(PendingPostExecutionTactic::EndIfArm {
                 choice: choices.len(),
                 bindings_before_arm: locals.checked_bindings,
+                finishes: false,
             });
         }
         choices.push(SurfacePathChoice {
@@ -5048,6 +5099,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                     let scope_end = SurfaceScopeEnd {
                                         step_offset: path_surface_post_tactics.len(),
                                         nested_choices: surface_post_choices.len() - choice - 1,
+                                        finishes: false,
                                         binds_locals: false,
                                     };
                                     surface_post_choices[choice].scope_end = Some(scope_end);

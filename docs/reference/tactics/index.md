@@ -759,7 +759,7 @@ carries fields: each arm supplies the instance it has bound to `name`, the join
 gives `name` a fresh model, and the interface's `fact` entries are what the
 proof knows about it (`mdtests/branch_ensuring_named_resource.md`).
 
-Write `finish();` in the initial tactic sequence of a direct C branch arm.
+Write `finish();` directly in a C branch arm.
 Its remaining tactics can step through the rest of the C arm and the shared
 code privately. They prove the function's postconditions or, in `maintain`,
 finish the enclosing iteration. Only an arm that rejoins owes the branch's
@@ -3026,8 +3026,8 @@ also close their claims separately
 
 **Failure, checking, and tools:**
 
-A direct function-proof arm can use `finish()` before function exit to
-prove the function's own claims and leave the join. In a proposition proof,
+A direct function-proof arm can use `finish()` to prove the function's
+own claims and leave the join, including after C execution returns. In a proposition proof,
 `finish()` makes the arm prove the enclosing proposition. An explicit
 interface still applies to the arms that rejoin. Expansion retains the
 routing, and profiling reports smart descendants.
@@ -3059,7 +3059,9 @@ can prove facts over the shared returned state, as with `if ... ensuring`.
 In a function proof, bare `cases` also rejoins when its arms reach the same
 live program point. A returning arm can leave the join while its siblings
 establish an interface and continue. After return, proof-only arms can rejoin over the shared
-returned state (`mdtests/cases_after_execution_rejoins.md`). In `maintain`,
+returned state (`mdtests/cases_after_execution_rejoins.md`). A finishing
+arm can leave this join to prove the function's own claims. See
+`mdtests/a_finishing_arm_skips_the_return_state_join.md`. In `maintain`,
 a bare `cases` can rejoin arms that take ordinary steps to the same program
 point. A direct finishing arm can prove the iteration separately.
 
@@ -3107,7 +3109,10 @@ the shared returned state can rejoin inside the scope as well. See
 A direct `finish()` arm of `if`, `cases`, or
 `match` can prove the enclosing function's goals when the remaining execution
 of each path is proved within the scope. The resource is restored on every
-exit. See `mdtests/finishing_inside_with_checks_resource_restoration.md`.
+exit. A direct proof `if` on a named resource can also leave a continuing
+arm that restores the resource and carries on outside the block. See
+`mdtests/finishing_inside_with_checks_resource_restoration.md` and
+`mdtests/finishing_with_arm_leaves_an_outer_continuation.md`.
 
 **Failure, checking, and tools:**
 
