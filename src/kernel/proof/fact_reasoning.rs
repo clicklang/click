@@ -991,7 +991,7 @@ pub(crate) fn order_claim_forms(proposition: &Proposition) -> Vec<Proposition> {
     let root = KernelTerm::float_compare(
         left.format(),
         mirrored_float_operator(operator),
-        [right.predicate_operand(), left.predicate_operand()],
+        [right.retained_operand(), left.retained_operand()],
     )
     .expect("mirroring preserves the float operand types");
     let mirrored = StoredConditionTerm::from_root(root).expect("float predicate is Boolean");

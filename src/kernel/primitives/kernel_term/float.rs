@@ -2,6 +2,7 @@
 //! conversion nor constant evaluation changes a written carrier or its bits.
 use super::*;
 mod arithmetic;
+pub use arithmetic::StoredFloatArithmetic;
 mod call;
 pub use call::KernelFloatCall;
 mod condition;
@@ -53,6 +54,15 @@ pub(crate) enum FloatOperandView<'a> {
     Shared(&'a KernelTerm),
 }
 impl<'a> FloatOperandView<'a> {
+    pub(in crate::kernel) fn retained_operand(self) -> KernelTerm {
+        match self {
+            Self::Native(format, term) => {
+                KernelTermImport::for_exact_field_inputs().float(format, term)
+            }
+            Self::Shared(root) => root.clone(),
+        }
+    }
+
     pub(crate) fn from_value(value: &'a ProgramValue) -> Option<Self> {
         match value {
             ProgramValue::Float32(term) => Some(Self::Native(KernelFloatType::Float32, term)),
@@ -289,16 +299,20 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
             let native = match format {
-                KernelFloatType::Float32 => OldMachineTerm::Float32Binary {
-                    operator: FloatBinaryOperator::Add,
-                    left: Box::new(OldMachineTerm::Variable(Variable(999802))),
-                    right: Box::new(OldMachineTerm::constant(0)),
-                },
-                KernelFloatType::Float64 => OldMachineTerm::Float64Binary {
-                    operator: FloatBinaryOperator::Add,
-                    left: Box::new(OldMachineTerm::Variable(Variable(999802))),
-                    right: Box::new(OldMachineTerm::uint64_constant(0)),
-                },
+                KernelFloatType::Float32 => crate::kernel::KernelFloatType::Float32.written_binary(
+                    FloatBinaryOperator::Add,
+                    [
+                        &OldMachineTerm::Variable(Variable(999802)),
+                        &OldMachineTerm::constant(0),
+                    ],
+                ),
+                KernelFloatType::Float64 => crate::kernel::KernelFloatType::Float64.written_binary(
+                    FloatBinaryOperator::Add,
+                    [
+                        &OldMachineTerm::Variable(Variable(999802)),
+                        &OldMachineTerm::uint64_constant(0),
+                    ],
+                ),
             };
             let root = KernelTermImport::default().float(format, &native);
             assert!(matches!(root.node(), KernelTermNode::FloatBinary { .. }));

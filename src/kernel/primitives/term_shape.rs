@@ -68,16 +68,8 @@ impl OldMachineTerm {
                 left,
                 right,
             } => Some((BitvectorBinaryOp::Machine(*format, *op), left, right)),
-            Self::Float32Binary {
-                operator,
-                left,
-                right,
-            } => Some((BitvectorBinaryOp::Float32(*operator), left, right)),
-            Self::Float64Binary {
-                operator,
-                left,
-                right,
-            } => Some((BitvectorBinaryOp::Float64(*operator), left, right)),
+            Self::FloatArithmetic(operation) => operation.binary_spelling(),
+
             OldMachineTerm::Constant { .. }
             | Self::Variable(_)
             | Self::If { .. }
@@ -91,8 +83,6 @@ impl OldMachineTerm {
             | unary_term!(Int32, BitwiseNot, _)
             | Self::Unary { .. }
             | Self::Cast { .. }
-            | Self::Float32Negate(_)
-            | Self::Float64Negate(_)
             | Self::BoolCast { .. } => None,
         }
     }
@@ -120,8 +110,8 @@ impl OldMachineTerm {
                 },
                 value,
             )),
-            Self::Float32Negate(value) => Some((BitvectorUnaryOp::Float32Negate, value)),
-            Self::Float64Negate(value) => Some((BitvectorUnaryOp::Float64Negate, value)),
+            Self::FloatArithmetic(operation) => operation.unary_spelling(),
+
             OldMachineTerm::Constant { .. }
             | Self::Variable(_)
             | Self::If { .. }
@@ -133,8 +123,6 @@ impl OldMachineTerm {
             | Self::IntegerAddress(_, _)
             | Self::IntegerToMachine { .. }
             | crate::kernel::binary_machine_term!(..)
-            | Self::Float32Binary { .. }
-            | Self::Float64Binary { .. }
             | Self::BoolCast { .. } => None,
         }
     }
@@ -218,8 +206,10 @@ impl BitvectorBinaryOp {
     pub(crate) fn build(self, left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
         match self {
             Self::Machine(format, op) => OldMachineTerm::machine_binary(format, op, left, right),
-            Self::Float32(operator) => OldMachineTerm::float32_binary(left, right, operator),
-            Self::Float64(operator) => OldMachineTerm::float64_binary(left, right, operator),
+            Self::Float32(operator) => crate::kernel::KernelFloatType::Float32
+                .evaluated_machine_binary(left, right, operator),
+            Self::Float64(operator) => crate::kernel::KernelFloatType::Float64
+                .evaluated_machine_binary(left, right, operator),
         }
     }
 
@@ -241,16 +231,12 @@ impl BitvectorBinaryOp {
                 left,
                 right,
             },
-            Self::Float32(operator) => OldMachineTerm::Float32Binary {
-                operator,
-                left,
-                right,
-            },
-            Self::Float64(operator) => OldMachineTerm::Float64Binary {
-                operator,
-                left,
-                right,
-            },
+            Self::Float32(operator) => {
+                crate::kernel::KernelFloatType::Float32.written_binary(operator, [&left, &right])
+            }
+            Self::Float64(operator) => {
+                crate::kernel::KernelFloatType::Float64.written_binary(operator, [&left, &right])
+            }
         }
     }
 }
@@ -290,8 +276,12 @@ impl BitvectorUnaryOp {
                 MachineCastSpelling::UInt64FromInt32 => OldMachineTerm::uint64_from_int32(value),
                 MachineCastSpelling::UInt64FromInt64 => OldMachineTerm::uint64_from_int64(value),
             },
-            Self::Float32Negate => OldMachineTerm::float32_negate(value),
-            Self::Float64Negate => OldMachineTerm::float64_negate(value),
+            Self::Float32Negate => {
+                crate::kernel::KernelFloatType::Float32.evaluated_machine_negate(value)
+            }
+            Self::Float64Negate => {
+                crate::kernel::KernelFloatType::Float64.evaluated_machine_negate(value)
+            }
         }
     }
 
@@ -319,8 +309,8 @@ impl BitvectorUnaryOp {
                 from,
                 to,
             },
-            Self::Float32Negate => OldMachineTerm::Float32Negate(value),
-            Self::Float64Negate => OldMachineTerm::Float64Negate(value),
+            Self::Float32Negate => crate::kernel::KernelFloatType::Float32.written_negate(&value),
+            Self::Float64Negate => crate::kernel::KernelFloatType::Float64.written_negate(&value),
         }
     }
 }

@@ -989,13 +989,10 @@ impl KernelTermImport {
             },
             // Unrecognized untyped intrinsics, wrong-sort float inputs and
             // read/address descriptors not admitted above keep exact payloads.
-            Old::PureFunctionApplication { .. }
+            Old::FloatArithmetic(_)
+            | Old::PureFunctionApplication { .. }
             | Old::MemoryLoad(..)
-            | Old::IntegerAddress(..)
-            | Old::Float32Negate(_)
-            | Old::Float32Binary { .. }
-            | Old::Float64Negate(_)
-            | Old::Float64Binary { .. } => {
+            | Old::IntegerAddress(..) => {
                 return KernelTerm::imported_scalar(result.program_type(), term);
             }
         };
