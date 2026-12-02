@@ -777,10 +777,7 @@ fn a_modular_call_preserves_sparse_caller_reservations() {
     };
     let caller = ExecutionState::new()
         .with_population_creation_tracking()
-        .with_local(
-            "live",
-            ProgramValue::Int32(OldMachineTerm::var(reserved)),
-        );
+        .with_local("live", ProgramValue::Int32(OldMachineTerm::var(reserved)));
     let mut budget = ExecutionBudget::for_new_execution();
     let paths = execute_verified_function_applications_with_suspension(
         &caller,

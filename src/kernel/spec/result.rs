@@ -725,9 +725,7 @@ mod pointer_observation_tests {
             Some(&PureFunctionArgument::Value(numeric.clone())),
             "opaque call arguments keep their exact native descriptor"
         );
-        let other = SpecValue::Native(ProgramValue::UInt64(OldMachineTerm::var(Variable(
-            1024902,
-        ))));
+        let other = SpecValue::Native(ProgramValue::UInt64(OldMachineTerm::var(Variable(1024902))));
         assert_eq!(
             projected
                 .comparison(ComparisonOperator::Equal, &other)

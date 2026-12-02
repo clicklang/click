@@ -881,9 +881,8 @@ mod tests {
             panic!("index value");
         };
         let index_root = index_value.shared().unwrap();
-        let wide = ProgramExpression::value(ProgramValue::UInt64(OldMachineTerm::var(
-            Variable(1023002),
-        )));
+        let wide =
+            ProgramExpression::value(ProgramValue::UInt64(OldMachineTerm::var(Variable(1023002))));
         let expressions = vec![
             ProgramExpression::Add(Box::new(pointer.clone()), Box::new(index.clone())),
             ProgramExpression::Add(Box::new(index), Box::new(pointer.clone())),

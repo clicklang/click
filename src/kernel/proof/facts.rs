@@ -3701,8 +3701,8 @@ mod integer_equality_fact_index_tests {
             }
             facts = facts.with_kernel_checked_fact(alias.clone());
             assert_eq!(facts.load_equalities_mentioning(&goal), vec![alias.clone()]);
-            let comparisons = facts
-                .equality_atom_lookup_comparisons(&OldMachineTerm::var(Variable(949_001)));
+            let comparisons =
+                facts.equality_atom_lookup_comparisons(&OldMachineTerm::var(Variable(949_001)));
             let height = (u32::BITS - size.leading_zeros()) as usize;
             assert!(comparisons <= 2 * height + 4, "{size}: {comparisons}");
             assert!(

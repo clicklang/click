@@ -2664,9 +2664,8 @@ mod tests {
 
     #[test]
     fn checker_bridge_preserves_calls_and_machine_types() {
-        let input = PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::var(
-            Variable(70),
-        )));
+        let input =
+            PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::var(Variable(70))));
         let call = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
             "foo".into(),
             vec![input],

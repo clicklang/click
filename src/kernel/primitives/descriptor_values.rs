@@ -2868,10 +2868,7 @@ mod protocol_value_tests {
         let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [
-                &OldMachineTerm::var(variable),
-                &OldMachineTerm::constant(3),
-            ],
+            [&OldMachineTerm::var(variable), &OldMachineTerm::constant(3)],
         );
         let root = KernelTermImport::for_exact_field_inputs().stored_condition(&condition);
         let native = Proposition::condition_is(condition, false);

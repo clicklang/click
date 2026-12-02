@@ -419,10 +419,8 @@ fn constructor_partition_witnesses_avoid_source_facts_and_previous_matches() {
 fn constructor_partition_witnesses_avoid_the_region_state_and_issued_variables() {
     let (_, value) = constructor_partition_fixture(2);
     let occupied = algebraic_binder(0);
-    let state = ExecutionState::new().with_local(
-        "cursor",
-        ProgramValue::Int32(OldMachineTerm::var(occupied)),
-    );
+    let state = ExecutionState::new()
+        .with_local("cursor", ProgramValue::Int32(OldMachineTerm::var(occupied)));
     let core = ExecutionProofCore::at_entry(state, ExecutionFrontier::default());
     let root = PureFactStore::default();
     let env = crate::kernel::ExecutionEnvironment::new();

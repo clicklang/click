@@ -1661,8 +1661,7 @@ mod tests {
             destination: ty,
         };
         let (load, _) = comparison_read_fixture(opaque.clone());
-        let rewritten =
-            TermRewrite::for_arithmetic_comparison().bits(&OldMachineTerm::var(load));
+        let rewritten = TermRewrite::for_arithmetic_comparison().bits(&OldMachineTerm::var(load));
         assert_eq!(rewritten, opaque);
 
         let mut root = imported(ty, OldMachineTerm::var(load));

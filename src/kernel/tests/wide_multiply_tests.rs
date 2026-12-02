@@ -216,12 +216,8 @@ fn wide_multiply_unknown_bounds_retain_normal_and_both_overflow_paths() {
         );
     }
     let expression = crate::kernel::program_expression::multiply(
-        ProgramExpression::value(ProgramValue::Int128(OldMachineTerm::var(Variable(
-            150_001,
-        )))),
-        ProgramExpression::value(ProgramValue::Int128(OldMachineTerm::var(Variable(
-            150_002,
-        )))),
+        ProgramExpression::value(ProgramValue::Int128(OldMachineTerm::var(Variable(150_001)))),
+        ProgramExpression::value(ProgramValue::Int128(OldMachineTerm::var(Variable(150_002)))),
     );
     assert!(prove_program_expression_evaluation(ExecutionState::new(), expression).is_none());
 }

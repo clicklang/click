@@ -83,9 +83,8 @@ fn annotated_narrow_results_match_native_modular_arithmetic() {
             .into();
             assert!(narrow::apply(format, MachineBinaryOp::Add, &native, &outside).is_none());
         }
-        let different = SpecValue::Native(ProgramValue::Int32(OldMachineTerm::var(Variable(
-            995463,
-        ))));
+        let different =
+            SpecValue::Native(ProgramValue::Int32(OldMachineTerm::var(Variable(995463))));
         assert!(narrow::apply(format, MachineBinaryOp::Add, &native, &different).is_none());
         assert!(narrow::apply(format, MachineBinaryOp::Divide, &native, &native).is_none());
     }

@@ -1574,9 +1574,9 @@ fn environment_variable_scans_do_not_multiply_by_statement_count() {
             body = program_seq(
                 program_assign(
                     "symbolic",
-                    ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::var(
-                        Variable(1_000_000 + index),
-                    ))),
+                    ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::var(Variable(
+                        1_000_000 + index,
+                    )))),
                 ),
                 body,
             );
@@ -2457,8 +2457,7 @@ fn loop_entry_goals_retain_satisfied_duplicate_declarations() {
 
 #[test]
 fn loop_entry_goals_preserve_guarded_judgments() {
-    let state =
-        ExecutionState::new().with_local("i", int32(OldMachineTerm::var(Variable(600))));
+    let state = ExecutionState::new().with_local("i", int32(OldMachineTerm::var(Variable(600))));
     let proposition = SpecProposition::Comparison {
         left: SpecExpression::value(int32(0)),
         operator: ComparisonOperator::LessEqual,

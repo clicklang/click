@@ -678,10 +678,8 @@ mod tests {
             LoadKind::Int32,
         );
         let (variable, _) = crate::kernel::eval::load_variable_for_term(&load).unwrap();
-        let term = OldMachineTerm::add(
-            OldMachineTerm::var(variable),
-            OldMachineTerm::var(variable),
-        );
+        let term =
+            OldMachineTerm::add(OldMachineTerm::var(variable), OldMachineTerm::var(variable));
         let after = before.clone().store(
             pointer.offset_by_bytes(8),
             ProgramValue::Int32(OldMachineTerm::constant(9)),

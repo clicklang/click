@@ -6885,8 +6885,7 @@ mod shared_range_index_tests {
         let _session = VerificationSession::enter();
         let start = OldMachineTerm::var(Variable(1018320));
         let end = OldMachineTerm::var(Variable(1018321));
-        let absolute =
-            OldMachineTerm::add(start.clone(), OldMachineTerm::var(Variable(1018322)));
+        let absolute = OldMachineTerm::add(start.clone(), OldMachineTerm::var(Variable(1018322)));
         let base = Address::new(
             AddressBase::ExternalArgument,
             AddressOffset::scale_int32(OldMachineTerm::var(Variable(1018323)), 4),

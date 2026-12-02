@@ -3578,10 +3578,7 @@ mod tests {
                             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                                 MachineIntegerType::Int32,
                                 CompareRelation::LessEqual,
-                                [
-                                    &OldMachineTerm::constant(0),
-                                    &OldMachineTerm::var(variable),
-                                ],
+                                [&OldMachineTerm::constant(0), &OldMachineTerm::var(variable)],
                             ),
                             true,
                         )),
@@ -3634,11 +3631,8 @@ mod tests {
                 item,
                 IntegerTerm::add(
                     IntegerTerm::var(accumulator),
-                    IntegerTerm::from_machine(
-                        MachineIntegerType::Int32,
-                        OldMachineTerm::var(item),
-                    )
-                    .unwrap(),
+                    IntegerTerm::from_machine(MachineIntegerType::Int32, OldMachineTerm::var(item))
+                        .unwrap(),
                 ),
             )
         };

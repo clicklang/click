@@ -352,8 +352,7 @@ mod tests {
             assert!(check_rule(bounds, &goal, &premises).is_err());
         }
         let original =
-            IntegerTerm::from_machine(Ty::Int128, OldMachineTerm::var(Variable(168_001)))
-                .unwrap();
+            IntegerTerm::from_machine(Ty::Int128, OldMachineTerm::var(Variable(168_001))).unwrap();
         let (lo, hi) = Ty::Int64.format().bounds();
         for altered in [
             vec![
@@ -400,8 +399,7 @@ mod tests {
         use crate::kernel::SharedMachineIntegerTerm;
         let (premises, _) = inputs(Ty::Int128, Ty::Int64);
         let original =
-            IntegerTerm::from_machine(Ty::Int128, OldMachineTerm::var(Variable(168_001)))
-                .unwrap();
+            IntegerTerm::from_machine(Ty::Int128, OldMachineTerm::var(Variable(168_001))).unwrap();
         for (ty, source, destination, value) in [
             (
                 Ty::Int32,

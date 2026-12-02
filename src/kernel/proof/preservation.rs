@@ -500,11 +500,7 @@ mod tests {
         use MachineIntegerType as T;
         let _session = crate::kernel::VerificationSession::enter();
         let widen = |source, variable| {
-            OldMachineTerm::machine_integer_cast(
-                source,
-                T::Int32,
-                OldMachineTerm::var(variable),
-            )
+            OldMachineTerm::machine_integer_cast(source, T::Int32, OldMachineTerm::var(variable))
         };
         for (right_type, expected) in [
             (T::UInt8, Some(ReadType::Integer(T::UInt8))),
@@ -773,11 +769,9 @@ mod tests {
         let kept = instance(8_390_900, before_value.clone());
         let mut resources = ResourceContext::new();
         for i in 0..size {
-            resources =
-                resources.unchecked_with_fact(ResourceFact::own(Resource::Instance(instance(
-                    9_000_000 + i,
-                    OldMachineTerm::var(Variable(10_000_000 + i)),
-                ))));
+            resources = resources.unchecked_with_fact(ResourceFact::own(Resource::Instance(
+                instance(9_000_000 + i, OldMachineTerm::var(Variable(10_000_000 + i))),
+            )));
         }
         let before = ExecutionState::new().with_resource_context(
             resources
@@ -835,10 +829,7 @@ mod tests {
             for (before, after) in [
                 (variable.clone(), variable.clone()),
                 (literal.clone(), literal.clone()),
-                (
-                    variable.clone(),
-                    OldMachineTerm::var(Variable(8_390_902)),
-                ),
+                (variable.clone(), OldMachineTerm::var(Variable(8_390_902))),
                 (literal, variable),
             ] {
                 let (mut preservation, goal) =

@@ -1599,8 +1599,7 @@ mod retained_cycle_tests {
             [variable.clone(), variable],
         );
         let value = observed(root);
-        let other =
-            IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(995302))).unwrap();
+        let other = IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(995302))).unwrap();
         let exports = KernelTermExport::machine_export_count();
         for mirrored in [false, true] {
             assert!(

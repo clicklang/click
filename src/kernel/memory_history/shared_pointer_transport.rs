@@ -274,10 +274,7 @@ mod tests {
         let cases = [
             AddressOffset::raw_add(
                 AddressOffset::raw_add(
-                    AddressOffset::scaled_int32_node(
-                        OldMachineTerm::var(Variable(1007020)),
-                        4,
-                    ),
+                    AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(1007020)), 4),
                     AddressOffset::constant(2),
                 ),
                 AddressOffset::constant(3),

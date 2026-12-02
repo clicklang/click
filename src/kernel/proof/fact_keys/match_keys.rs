@@ -191,10 +191,7 @@ mod tests {
             let source = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
                 CompareRelation::LessThan,
-                [
-                    &selected_match(100, 2),
-                    &OldMachineTerm::var(Variable(101)),
-                ],
+                [&selected_match(100, 2), &OldMachineTerm::var(Variable(101))],
             );
             let root = crate::kernel::KernelTermImport::default().stored_condition(&source);
             let (operator, left, right) = source.as_fact_comparison().unwrap();

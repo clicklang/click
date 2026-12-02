@@ -12619,10 +12619,9 @@ mod dynamic_current_load_tests {
             load_payload(&memory, MachineIntegerType::UInt64),
             MachineIntegerType::UInt64,
         );
-        let endpoint =
-            SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(Variable(995001)))
-                .with_shared_operand(root.with_machine_observation_type(MachineIntegerType::Int32))
-                .unwrap();
+        let endpoint = SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(Variable(995001)))
+            .with_shared_operand(root.with_machine_observation_type(MachineIntegerType::Int32))
+            .unwrap();
         assert!(!endpoint.machine_operand().has_boxed_operand());
         let exports = KernelTermExport::machine_export_count();
         let fold = Term::Integer(
@@ -14262,10 +14261,9 @@ mod execution_variable_ceiling_tests {
     /// A fact naming a state whose stored value holds `variable`, though
     /// the fact's own syntax names no variable.
     fn fact_over_state_holding(variable: Variable) -> StoredConditionTerm {
-        let memory = SymbolicMemory::new().with_block("a", 8).store(
-            word(0),
-            ProgramValue::Int32(OldMachineTerm::var(variable)),
-        );
+        let memory = SymbolicMemory::new()
+            .with_block("a", 8)
+            .store(word(0), ProgramValue::Int32(OldMachineTerm::var(variable)));
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,

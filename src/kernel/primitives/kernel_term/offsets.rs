@@ -841,9 +841,8 @@ mod tests {
     #[test]
     fn offset_constructors_build_the_same_handle_in_both_views() {
         let _session = crate::kernel::VerificationSession::enter();
-        let index = |format, id| {
-            SharedMachineIntegerTerm::index(format, OldMachineTerm::var(Variable(id)))
-        };
+        let index =
+            |format, id| SharedMachineIntegerTerm::index(format, OldMachineTerm::var(Variable(id)));
         let indices = [
             index(MachineIntegerType::Int32, 994201),
             index(MachineIntegerType::UInt32, 994202),

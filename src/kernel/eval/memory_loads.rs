@@ -11801,10 +11801,9 @@ mod float_conversion_load_tests {
             Address::symbolic(Variable(999977)),
             LoadKind::Int32,
         );
-        for (source, mentions_load) in [
-            (read, true),
-            (OldMachineTerm::var(Variable(999978)), false),
-        ] {
+        for (source, mentions_load) in
+            [(read, true), (OldMachineTerm::var(Variable(999978)), false)]
+        {
             let expression = OldMachineTerm::add(
                 OldMachineTerm::PureFunctionApplication {
                     name: "opaque_integer_source".into(),

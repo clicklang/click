@@ -1119,9 +1119,7 @@ mod tests {
         ));
         cases.push((
             KernelTerm::variable(KernelType::Program(ProgramType::Bool), Variable(999983)),
-            A::Value(ProgramValue::Bool(OldMachineTerm::var(Variable(
-                999983,
-            )))),
+            A::Value(ProgramValue::Bool(OldMachineTerm::var(Variable(999983)))),
         ));
         let raw = A::Value(ProgramValue::Bool(OldMachineTerm::literal_word(
             MachineIntegerType::UInt8,
@@ -1593,9 +1591,7 @@ mod float_call_tests {
     fn float_calls_keep_native_certification_admission_without_exports() {
         let _session = crate::kernel::VerificationSession::enter();
         for argument in [
-            A::Value(ProgramValue::Bool(OldMachineTerm::var(Variable(
-                1008213,
-            )))),
+            A::Value(ProgramValue::Bool(OldMachineTerm::var(Variable(1008213)))),
             A::Value(ProgramValue::Bool(OldMachineTerm::literal_word(
                 MachineIntegerType::UInt8,
                 1,

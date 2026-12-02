@@ -3111,10 +3111,7 @@ fn quantified_loadability_fact_certifies_an_instantiated_load() {
                 true,
             )),
             Box::new(Proposition::condition_is(
-                StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::var(index),
-                    length.clone(),
-                ),
+                StoredConditionTerm::signed_less_than(OldMachineTerm::var(index), length.clone()),
                 true,
             )),
         )
@@ -3163,10 +3160,7 @@ fn quantified_signed_condition_fact_certifies_a_symbolic_index() {
                 true,
             )),
             Box::new(Proposition::condition_is(
-                StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::var(index),
-                    length.clone(),
-                ),
+                StoredConditionTerm::signed_less_than(OldMachineTerm::var(index), length.clone()),
                 true,
             )),
         )
@@ -3232,10 +3226,7 @@ fn quantified_atomic_derivation_retains_its_specialization_and_guards() {
                     true,
                 )),
                 Box::new(Proposition::condition_is(
-                    StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::var(index),
-                        exit.clone(),
-                    ),
+                    StoredConditionTerm::signed_less_than(OldMachineTerm::var(index), exit.clone()),
                     true,
                 )),
             )),
@@ -3310,10 +3301,7 @@ fn a_quantified_instantiation_guard_needing_a_derivation_is_refused() {
         index,
         Proposition::Implies(
             Box::new(Proposition::condition_is(
-                StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::var(index),
-                    exit.clone(),
-                ),
+                StoredConditionTerm::signed_less_than(OldMachineTerm::var(index), exit.clone()),
                 true,
             )),
             Box::new(Proposition::condition_is(
@@ -4806,10 +4794,7 @@ fn range_fold_substitution_renames_a_captured_binder() {
         OldMachineTerm::constant(0),
         accumulator,
         item,
-        OldMachineTerm::add(
-            OldMachineTerm::var(accumulator),
-            OldMachineTerm::var(item),
-        ),
+        OldMachineTerm::add(OldMachineTerm::var(accumulator), OldMachineTerm::var(item)),
     );
     let term = OldMachineTerm::add(OldMachineTerm::var(source), fold);
 
@@ -5590,10 +5575,7 @@ fn symbolic_max_lt_branch_is_native_theorem() {
         CompareRelation::LessThan,
         [&OldMachineTerm::var(a), &OldMachineTerm::var(b)],
     );
-    let state = program_max_state(
-        int32(OldMachineTerm::var(a)),
-        int32(OldMachineTerm::var(b)),
-    );
+    let state = program_max_state(int32(OldMachineTerm::var(a)), int32(OldMachineTerm::var(b)));
 
     assert_eq!(
         theorem.proposition(),
@@ -5627,10 +5609,7 @@ fn symbolic_max_not_lt_branch_is_native_theorem() {
         CompareRelation::LessThan,
         [&OldMachineTerm::var(a), &OldMachineTerm::var(b)],
     );
-    let state = program_max_state(
-        int32(OldMachineTerm::var(a)),
-        int32(OldMachineTerm::var(b)),
-    );
+    let state = program_max_state(int32(OldMachineTerm::var(a)), int32(OldMachineTerm::var(b)));
 
     assert_eq!(
         theorem.proposition(),
@@ -6285,16 +6264,10 @@ fn a_shadowing_fold_binder_differs_from_a_read_of_the_enclosing_accumulator() {
 
     // The inner fold rebinds `outer_accumulator`, so its body reads its own
     // accumulator and it returns its initial value.
-    let shadowing = nest(
-        outer_accumulator,
-        OldMachineTerm::var(outer_accumulator),
-    );
+    let shadowing = nest(outer_accumulator, OldMachineTerm::var(outer_accumulator));
     // The inner fold binds a different name, so the same body reads the
     // enclosing accumulator.
-    let reading = nest(
-        inner_accumulator,
-        OldMachineTerm::var(outer_accumulator),
-    );
+    let reading = nest(inner_accumulator, OldMachineTerm::var(outer_accumulator));
 
     let assumptions = PureFactContext::new();
     assert!(!assumptions.range_fold_terms_alpha_equivalent(&shadowing, &reading));
@@ -6359,10 +6332,7 @@ fn range_fold_alpha_identity_keeps_renamed_binders_and_shared_free_variables_equ
             accumulator,
             item,
             OldMachineTerm::add(
-                OldMachineTerm::add(
-                    OldMachineTerm::var(accumulator),
-                    OldMachineTerm::var(item),
-                ),
+                OldMachineTerm::add(OldMachineTerm::var(accumulator), OldMachineTerm::var(item)),
                 OldMachineTerm::var(free),
             ),
         )
@@ -8329,10 +8299,7 @@ fn lazy_finite_forall_certificates_require_exact_complete_instance_tables() {
         Proposition::Implies(
             Box::new(int32_half_open_bound(&bits, 0, 3)),
             Box::new(Proposition::condition_is(
-                StoredConditionTerm::signed_less_equal(
-                    bits,
-                    OldMachineTerm::var(Variable(92_114)),
-                ),
+                StoredConditionTerm::signed_less_equal(bits, OldMachineTerm::var(Variable(92_114))),
                 true,
             )),
         ),
@@ -8812,10 +8779,7 @@ fn exact_condition_check_ignores_unrelated_implications() {
 fn existential_derivation_keeps_witness_conditions_local() {
     let n = Variable(96_000);
     let positive = Proposition::condition_is(
-        StoredConditionTerm::signed_less_than(
-            OldMachineTerm::constant(0),
-            OldMachineTerm::var(n),
-        ),
+        StoredConditionTerm::signed_less_than(OldMachineTerm::constant(0), OldMachineTerm::var(n)),
         true,
     );
     let exact = Proposition::condition_is(

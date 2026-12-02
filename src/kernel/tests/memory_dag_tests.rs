@@ -2233,10 +2233,7 @@ fn a_retained_cell_keeps_its_load_variable_across_a_call_havoc() {
     let (name, _) = load_variable_for_term(&load_in(&base)).expect("a load term has a name");
     // Materializing a viewed cell records its own load variable in the cell,
     // which is the state the callback fixtures reach before their first call.
-    let materialized = base.store(
-        cell.clone(),
-        ProgramValue::Int32(OldMachineTerm::var(name)),
-    );
+    let materialized = base.store(cell.clone(), ProgramValue::Int32(OldMachineTerm::var(name)));
 
     let retained = materialized.clone().with_call_memory_havoc(
         Variable(88_100),

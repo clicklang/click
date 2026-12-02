@@ -14875,18 +14875,13 @@ mod support_removal_tests {
     fn selected_range_join_uses_graph_endpoint_decision_without_fact_path_fallback() {
         let (a, b) = (Variable(90_010), Variable(90_011));
         let endpoint = |variable| {
-            OldMachineTerm::add(
-                OldMachineTerm::var(variable),
-                OldMachineTerm::constant(1),
-            )
+            OldMachineTerm::add(OldMachineTerm::var(variable), OldMachineTerm::constant(1))
         };
         let base = Address::symbolic(Variable(90_012));
         let left = MemoryRange::new(base.clone(), OldMachineTerm::constant(0), endpoint(a));
         let right = MemoryRange::new(base.clone(), endpoint(b), OldMachineTerm::constant(16));
-        let premise = StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(a),
-            OldMachineTerm::var(b),
-        );
+        let premise =
+            StoredConditionTerm::int32_equal(OldMachineTerm::var(a), OldMachineTerm::var(b));
         let parent = PureFactContext::new();
         let branch = parent.clone().assume_condition_field(premise.clone(), true);
         let _scope = branch.enter_id_scope();
@@ -15266,10 +15261,7 @@ mod related_pointer_root_tests {
     fn external(index: u64) -> Address {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(
-                OldMachineTerm::var(Variable(986_400 + index)),
-                4,
-            ),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(986_400 + index)), 4),
         )
     }
 

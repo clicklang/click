@@ -349,11 +349,7 @@ mod tests {
         let cases = [
             Address::new(
                 AddressBase::Symbolic(Variable(1001001)),
-                AddressOffset::scaled_int64_node(
-                    OldMachineTerm::var(Variable(1001002)),
-                    8,
-                    true,
-                ),
+                AddressOffset::scaled_int64_node(OldMachineTerm::var(Variable(1001002)), 8, true),
             ),
             Address::new(
                 AddressBase::PureFunctionApplication(SharedPureApplication::intern(

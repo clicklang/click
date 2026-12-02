@@ -2682,10 +2682,7 @@ mod resource_frame_substitution_tests {
             AddressBase::ExternalArgument,
             AddressOffset::raw_add(
                 AddressOffset::raw_add(
-                    AddressOffset::scaled_int32_node(
-                        OldMachineTerm::var(Variable(100_000)),
-                        4,
-                    ),
+                    AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(100_000)), 4),
                     AddressOffset::constant(8),
                 ),
                 AddressOffset::constant(4),
@@ -6199,10 +6196,7 @@ mod machine_integer_substitution_tests {
                 true,
             )
         };
-        let before = base.with_offset(AddressOffset::scale_int32(
-            OldMachineTerm::var(index),
-            4,
-        ));
+        let before = base.with_offset(AddressOffset::scale_int32(OldMachineTerm::var(index), 4));
         let after = base.offset_by_bytes(28);
         let replacement = OldMachineTerm::constant(7);
         use crate::kernel::effective_type::{CAccessClass, CScalarClass};
@@ -9415,10 +9409,7 @@ mod integer_to_machine_substitution_tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [
-                    &OldMachineTerm::var(from),
-                    &OldMachineTerm::constant(7),
-                ],
+                [&OldMachineTerm::var(from), &OldMachineTerm::constant(7)],
             ),
         );
         for native in [integer, boolean] {
@@ -9683,9 +9674,8 @@ mod integer_match_substitution_scope_tests {
                 ),
             }],
         };
-        let replace = |term: &OldMachineTerm| {
-            substitute_bitvector_variable(term, x, &OldMachineTerm::var(y))
-        };
+        let replace =
+            |term: &OldMachineTerm| substitute_bitvector_variable(term, x, &OldMachineTerm::var(y));
         assert_eq!(replace(&matched(x)), matched(x));
         let OldMachineTerm::AlgebraicMatch { arms, .. } = replace(&matched(y)) else {
             panic!("symbolic match");
@@ -10479,11 +10469,8 @@ mod integer_range_fold_substitution_tests {
             body,
         );
 
-        let replaced = substitute_bitvector_variable_in_integer(
-            &fold,
-            source,
-            &OldMachineTerm::var(item),
-        );
+        let replaced =
+            substitute_bitvector_variable_in_integer(&fold, source, &OldMachineTerm::var(item));
         let IntegerTerm::RangeFold {
             item: fresh_item,
             body,
@@ -10524,10 +10511,7 @@ mod integer_range_fold_substitution_tests {
         let accumulator = Variable(70_011);
         let body = program_item(source);
         let fold = IntegerTerm::range_fold(
-            int32_index(
-                OldMachineTerm::var(source),
-                OldMachineTerm::var(source),
-            ),
+            int32_index(OldMachineTerm::var(source), OldMachineTerm::var(source)),
             program_item(source),
             accumulator,
             source,
@@ -11353,14 +11337,12 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
     for value in sources {
         for target in [ProgramType::Float32, ProgramType::Float64] {
             let (symbolic_value, literal) = match &value {
-                ProgramValue::Float32(term) => (
-                    ProgramValue::Float32(OldMachineTerm::var(variable)),
-                    term,
-                ),
-                ProgramValue::Float64(term) => (
-                    ProgramValue::Float64(OldMachineTerm::var(variable)),
-                    term,
-                ),
+                ProgramValue::Float32(term) => {
+                    (ProgramValue::Float32(OldMachineTerm::var(variable)), term)
+                }
+                ProgramValue::Float64(term) => {
+                    (ProgramValue::Float64(OldMachineTerm::var(variable)), term)
+                }
                 crate::kernel::integer64_c_value!(term) => (
                     MachineIntegerType::from_program_type(value.program_type())
                         .unwrap()
@@ -11427,14 +11409,12 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
             MachineIntegerType::UInt64,
         ] {
             let (symbolic, literal) = match &source {
-                ProgramValue::Float32(term) => (
-                    ProgramValue::Float32(OldMachineTerm::var(variable)),
-                    term,
-                ),
-                ProgramValue::Float64(term) => (
-                    ProgramValue::Float64(OldMachineTerm::var(variable)),
-                    term,
-                ),
+                ProgramValue::Float32(term) => {
+                    (ProgramValue::Float32(OldMachineTerm::var(variable)), term)
+                }
+                ProgramValue::Float64(term) => {
+                    (ProgramValue::Float64(OldMachineTerm::var(variable)), term)
+                }
                 _ => unreachable!(),
             };
             let crate::kernel::integer64_c_value!(term) =

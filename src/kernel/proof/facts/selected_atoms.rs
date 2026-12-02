@@ -267,11 +267,9 @@ mod tests {
     fn integer_comparisons_select_word_atoms_without_exporting_the_predicate() {
         let _session = VerificationSession::enter();
         let variable = Variable(1005410);
-        let observed = IntegerTerm::from_machine(
-            MachineIntegerType::Int32,
-            OldMachineTerm::var(variable),
-        )
-        .unwrap();
+        let observed =
+            IntegerTerm::from_machine(MachineIntegerType::Int32, OldMachineTerm::var(variable))
+                .unwrap();
         for operator in [
             IntegerComparisonOperator::Equal,
             IntegerComparisonOperator::NotEqual,

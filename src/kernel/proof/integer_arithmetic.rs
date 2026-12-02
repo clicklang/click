@@ -1186,8 +1186,7 @@ mod tests {
     #[test]
     fn a_disequality_bounds_only_at_a_type_endpoint() {
         use crate::kernel::{MachineIntegerType, OldMachineTerm, SharedMachineIntegerTerm};
-        let value =
-            |ty| SharedMachineIntegerTerm::intern(ty, OldMachineTerm::var(Variable(97301)));
+        let value = |ty| SharedMachineIntegerTerm::intern(ty, OldMachineTerm::var(Variable(97301)));
         let differs = |ty, constant: i64| {
             Proposition::condition_is(
                 crate::kernel::IntegerComparisonOperator::Equal.condition(

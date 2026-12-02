@@ -1816,10 +1816,7 @@ mod monotone_forall_tests {
             )
         };
         let old_is_zero = equality(OldMachineTerm::var(outer), OldMachineTerm::constant(0));
-        let old_equals_other = equality(
-            OldMachineTerm::var(outer),
-            OldMachineTerm::var(other),
-        );
+        let old_equals_other = equality(OldMachineTerm::var(outer), OldMachineTerm::var(other));
         let body = equality(OldMachineTerm::var(other), OldMachineTerm::constant(0));
         let goal = crate::kernel::quantifiers::test_forall(
             Default::default(),

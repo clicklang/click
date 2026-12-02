@@ -2733,10 +2733,7 @@ fn nonnegative_quantity(quantity: Variable) -> PureFactContext {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::GreaterEqual,
-            [
-                &OldMachineTerm::var(quantity),
-                &OldMachineTerm::constant(0),
-            ],
+            [&OldMachineTerm::var(quantity), &OldMachineTerm::constant(0)],
         ),
         true,
     )

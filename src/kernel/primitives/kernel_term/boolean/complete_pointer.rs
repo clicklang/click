@@ -275,10 +275,7 @@ mod tests {
                 raw.clone()
                     .with_address(raw.with_offset(AddressOffset::raw_add(
                         AddressOffset::constant(0),
-                        AddressOffset::scaled_int32_node(
-                            OldMachineTerm::var(Variable(999102)),
-                            4,
-                        ),
+                        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(999102)), 4),
                     ))),
             );
         }
@@ -362,9 +359,9 @@ mod tests {
             (wide(3), wide(4)),
             (
                 pointer.clone(),
-                pointer.clone().with_address(Address::from_integer_address(
-                    OldMachineTerm::var(read),
-                )),
+                pointer
+                    .clone()
+                    .with_address(Address::from_integer_address(OldMachineTerm::var(read))),
             ),
         ] {
             let expected = OldConditionTerm::pointer_equal(pointer.clone(), other.clone());

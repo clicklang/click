@@ -699,8 +699,7 @@ fn floating_point_conditions_follow_ieee_ordering_and_classification() {
 #[test]
 fn symbolic_floating_conditions_split_and_preserve_float_truthiness() {
     let variable = Variable(901);
-    let state =
-        ExecutionState::new().with_local("value", float32(OldMachineTerm::var(variable)));
+    let state = ExecutionState::new().with_local("value", float32(OldMachineTerm::var(variable)));
     let outcomes = |condition| {
         prove_symbolic_program_condition_evaluation(
             state.clone(),
@@ -975,8 +974,7 @@ fn floating_point_arithmetic_preserves_ieee_exceptions_and_ties() {
 #[test]
 fn symbolic_floating_arithmetic_remains_typed_and_opaque() {
     let variable = Variable(902);
-    let state =
-        ExecutionState::new().with_local("value", float32(OldMachineTerm::var(variable)));
+    let state = ExecutionState::new().with_local("value", float32(OldMachineTerm::var(variable)));
     let expression = crate::kernel::program_expression::add(
         crate::kernel::program_expression::variable("value"),
         crate::kernel::program_expression::float32_literal(1.0f32.to_bits()),

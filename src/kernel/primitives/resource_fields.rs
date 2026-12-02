@@ -504,9 +504,9 @@ mod tests {
                 assert_eq!(fields.cmp(&stored), native.cmp(&other));
             }
         }
-        let value = AlgebraicValue::Program(ProgramValue::UInt32(OldMachineTerm::var(
-            Variable(10993305),
-        )));
+        let value = AlgebraicValue::Program(ProgramValue::UInt32(OldMachineTerm::var(Variable(
+            10993305,
+        ))));
         let fields = ResourceFieldValues::from(vec![value.clone()]);
         let minted = ResourceFieldValues::from_minted(vec![value]);
         assert_eq!(fields, minted);

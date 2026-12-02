@@ -5234,10 +5234,7 @@ mod guided_condition_instantiation_tests {
         };
         let one = OldMachineTerm::constant(1);
         let eight = OldMachineTerm::constant(8);
-        let pattern = raw(
-            OverflowOperation::Add,
-            [&OldMachineTerm::var(var), &one],
-        );
+        let pattern = raw(OverflowOperation::Add, [&OldMachineTerm::var(var), &one]);
         let body = Proposition::condition_is(pattern.clone(), false);
         for (target, expected) in [
             (

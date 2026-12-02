@@ -125,10 +125,7 @@ fn a_condition_reports_each_variable_at_the_width_it_is_used() {
     let below = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
         MachineIntegerType::UInt64,
         CompareRelation::LessThan,
-        [
-            &boxed(OldMachineTerm::var(i)),
-            &OldMachineTerm::var(n),
-        ],
+        [&boxed(OldMachineTerm::var(i)), &OldMachineTerm::var(n)],
     );
     assert_eq!(
         condition_variable_widths(&below),

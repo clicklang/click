@@ -1250,8 +1250,7 @@ mod tests {
     fn known_shift_and_mask_rules_keep_their_literal_and_sign_guards() {
         let _session = VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
-        let source =
-            IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(995710))).unwrap();
+        let source = IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(995710))).unwrap();
         for count in [0, 1, 2, 31] {
             let exact = IntegerTerm::Multiply(
                 source.clone().into(),

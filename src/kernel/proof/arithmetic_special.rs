@@ -5722,9 +5722,7 @@ mod tests {
                     format: MachineIntegerType::UInt64,
                     op: MachineBinaryOp::Add,
                     left: Box::new(tagged),
-                    right: Box::new(OldMachineTerm::var(crate::kernel::Variable(
-                        300 + index,
-                    ))),
+                    right: Box::new(OldMachineTerm::var(crate::kernel::Variable(300 + index))),
                 };
             }
             let form = tagged_form(

@@ -67,9 +67,7 @@ fn symbolic(operator: ComparisonOperator, ty: MachineIntegerType) -> ProgramExpr
     let value = |variable| {
         ProgramExpression::value(match ty {
             MachineIntegerType::Int128 => ProgramValue::Int128(OldMachineTerm::var(variable)),
-            MachineIntegerType::UInt128 => {
-                ProgramValue::UInt128(OldMachineTerm::var(variable))
-            }
+            MachineIntegerType::UInt128 => ProgramValue::UInt128(OldMachineTerm::var(variable)),
             _ => unreachable!(),
         })
     };

@@ -4520,11 +4520,7 @@ mod integer_alpha_scaling_tests {
     #[test]
     fn wide_cast_alpha_keys_include_source_and_destination_and_rename_operands() {
         let make = |variable, source, destination| {
-            OldMachineTerm::machine_integer_cast(
-                source,
-                destination,
-                OldMachineTerm::var(variable),
-            )
+            OldMachineTerm::machine_integer_cast(source, destination, OldMachineTerm::var(variable))
         };
         let key = |variable, source, destination| {
             alpha_bitvector_key::<false>(
@@ -4667,10 +4663,9 @@ mod integer_alpha_scaling_tests {
                 [root.clone(), root],
             );
         }
-        let endpoint =
-            SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(Variable(997999)))
-                .with_shared_operand(root.with_machine_observation_type(MachineIntegerType::Int32))
-                .unwrap();
+        let endpoint = SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(Variable(997999)))
+            .with_shared_operand(root.with_machine_observation_type(MachineIntegerType::Int32))
+            .unwrap();
         assert!(!endpoint.machine_operand().has_boxed_operand());
         let index = if format == MachineIntegerType::UInt64 {
             crate::kernel::IntegerRangeFoldIndex::UInt64 {

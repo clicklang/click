@@ -396,8 +396,7 @@ mod construction_tests {
             (Ty::Int32, Ty::UInt32, false),
         ] {
             let value =
-                IntegerTerm::from_machine(source, OldMachineTerm::var(Variable(987001)))
-                    .unwrap();
+                IntegerTerm::from_machine(source, OldMachineTerm::var(Variable(987001))).unwrap();
             let range = Proposition::arithmetic_result_range(destination, value);
             assert_eq!(range.literal_condition() == Some((true, true)), fits);
             if !fits {

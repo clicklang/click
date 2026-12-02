@@ -2788,8 +2788,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let from = Address::symbolic(Variable(998_950));
         let other_base = Address::symbolic(Variable(998_951));
-        let other_offset =
-            from.offset_by_int32_elements(OldMachineTerm::var(Variable(998_953)));
+        let other_offset = from.offset_by_int32_elements(OldMachineTerm::var(Variable(998_953)));
         for (to, format, relation, kind, bytes) in [
             (
                 &other_base,
@@ -4225,9 +4224,8 @@ mod tests {
         );
         // One bitvector carrier can be observed at several widths and signs.
         // Equalities between its int64 observations grant no cross-type match.
-        let observe = |ty| {
-            IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(193_015))).unwrap()
-        };
+        let observe =
+            |ty| IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(193_015))).unwrap();
         let wide = integer_equality(observe(MachineIntegerType::Int64), y.clone());
         for ty in [
             MachineIntegerType::Int32,
@@ -4776,8 +4774,7 @@ mod wide_range_reader_tests {
     #[test]
     fn wide_resource_bounds_survive_offset_and_scalar_rewriting() {
         let _session = crate::kernel::VerificationSession::enter();
-        let offset =
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(984_700)), 4);
+        let offset = AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(984_700)), 4);
         let base = Address::new(
             crate::kernel::AddressBase::Symbolic(Variable(984_701)),
             offset.clone(),
@@ -4804,10 +4801,7 @@ mod wide_range_reader_tests {
         assert_eq!(range.kind(), crate::kernel::RangeIndexKind::UInt64);
         assert_eq!(range.bound_terms(), wide.bound_terms());
         let scalar_eq = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(Variable(984_700)),
-                0u32.into(),
-            ),
+            StoredConditionTerm::int32_equal(OldMachineTerm::var(Variable(984_700)), 0u32.into()),
             true,
         );
         let rewritten = rewrite_atomic_proposition_by_exact_equality(&goal, &scalar_eq).unwrap();

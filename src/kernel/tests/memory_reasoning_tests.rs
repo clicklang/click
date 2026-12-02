@@ -5197,10 +5197,7 @@ fn freed_external_allocation_is_not_still_available() {
 fn range_fold_unrolls_concrete_ranges_of_any_length() {
     let accumulator = Variable(7_800_000);
     let item = Variable(7_800_001);
-    let body = OldMachineTerm::add(
-        OldMachineTerm::var(accumulator),
-        OldMachineTerm::var(item),
-    );
+    let body = OldMachineTerm::add(OldMachineTerm::var(accumulator), OldMachineTerm::var(item));
     for length in [1_025u32, 2_048, 4_096] {
         let sum = (0..length).sum::<u32>();
         assert_eq!(
@@ -5599,10 +5596,8 @@ mod wrapped_assumed_span_is_refused {
         let count = Variable(9_100_002);
         for bounded in [false, true] {
             let (_, assumptions) = context(count, bounded);
-            let span = OldMachineTerm::multiply(
-                OldMachineTerm::var(count),
-                OldMachineTerm::constant(4),
-            );
+            let span =
+                OldMachineTerm::multiply(OldMachineTerm::var(count), OldMachineTerm::constant(4));
             assert_eq!(
                 assumptions.proves_loadable_cell_from_region(
                     &array_base(0),
@@ -7076,10 +7071,7 @@ fn a_cached_parameter_partition_does_not_hide_aliases_or_wide_cells() {
     let read_alias = assumptions
         .clone()
         .assume_condition_field(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(Variable(990_001)),
-                read.clone(),
-            ),
+            StoredConditionTerm::int32_equal(OldMachineTerm::var(Variable(990_001)), read.clone()),
             true,
         )
         .assume_condition_field(
@@ -7338,8 +7330,7 @@ fn a_parameter_partition_detects_only_reachable_raw_coordinates() {
     };
     let numeric = equal(&foreign, &q);
     let second_width = equal(&other_width, &Address::symbolic(Variable(991_035)));
-    let raw =
-        StoredConditionTerm::uint64_equal(coordinate.clone(), OldMachineTerm::var(raw_peer));
+    let raw = StoredConditionTerm::uint64_equal(coordinate.clone(), OldMachineTerm::var(raw_peer));
     let bridge = equal(&p, &foreign);
     let resources = ResourceContext::new()
         .unchecked_with_fact(own_memory_fact(p.clone(), 0, 1))

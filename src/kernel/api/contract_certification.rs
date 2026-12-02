@@ -3715,8 +3715,7 @@ mod prepared_entry_cases_tests {
         for index in 0..guards {
             let name = format!("guarded_{index}");
             let parameter = format!("flag_{index}");
-            let value =
-                ProgramValue::Int32(OldMachineTerm::var(Variable(600_000 + index as u64)));
+            let value = ProgramValue::Int32(OldMachineTerm::var(Variable(600_000 + index as u64)));
             parameters.push(program_parameter(&parameter, ProgramType::Int32));
             arguments.push(ProgramExpression::value(value.clone()));
             requirements.push(ResourceSpec::composite(

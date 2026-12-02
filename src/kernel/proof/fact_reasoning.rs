@@ -3038,10 +3038,7 @@ mod tests {
             AddressBase::ExternalArgument,
             AddressOffset::raw_add(
                 AddressOffset::raw_add(
-                    AddressOffset::scaled_int32_node(
-                        OldMachineTerm::var(Variable(100_000)),
-                        4,
-                    ),
+                    AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(100_000)), 4),
                     AddressOffset::constant(8),
                 ),
                 AddressOffset::constant(4),
@@ -3162,10 +3159,8 @@ mod tests {
             &crate::kernel::ProgramPoint::starting_at((&intern_memory(after.clone())).memory()),
         );
 
-        let unchanged = OriginsUnchanged::new(&assumptions).decide(
-            OldMachineTerm::var(left),
-            OldMachineTerm::var(right),
-        );
+        let unchanged = OriginsUnchanged::new(&assumptions)
+            .decide(OldMachineTerm::var(left), OldMachineTerm::var(right));
         assert!(
             unchanged,
             "the effect fact should transport the preserved cell"
@@ -3237,10 +3232,7 @@ mod tests {
                         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                             MachineIntegerType::Int32,
                             CompareRelation::Equal,
-                            [
-                                &OldMachineTerm::var(outer),
-                                &OldMachineTerm::var(free),
-                            ],
+                            [&OldMachineTerm::var(outer), &OldMachineTerm::var(free)],
                         ),
                         true,
                     )),
@@ -3252,10 +3244,7 @@ mod tests {
                             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                                 MachineIntegerType::Int32,
                                 CompareRelation::Equal,
-                                [
-                                    &OldMachineTerm::var(inner),
-                                    &OldMachineTerm::var(outer),
-                                ],
+                                [&OldMachineTerm::var(inner), &OldMachineTerm::var(outer)],
                             ),
                             true,
                         ),
@@ -3321,10 +3310,7 @@ mod tests {
                         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                             MachineIntegerType::Int32,
                             CompareRelation::LessThan,
-                            [
-                                &OldMachineTerm::var(binder),
-                                &OldMachineTerm::var(bound),
-                            ],
+                            [&OldMachineTerm::var(binder), &OldMachineTerm::var(bound)],
                         ),
                         true,
                     ),
@@ -3464,10 +3450,7 @@ mod tests {
                 OldMachineTerm::constant(0),
                 accumulator,
                 item,
-                OldMachineTerm::add(
-                    OldMachineTerm::var(accumulator),
-                    OldMachineTerm::var(item),
-                ),
+                OldMachineTerm::add(OldMachineTerm::var(accumulator), OldMachineTerm::var(item)),
             );
             crate::kernel::quantifiers::test_forall(
                 Default::default(),

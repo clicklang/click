@@ -124,8 +124,7 @@ fn native_expression_reads_only_selected_shared_bindings() {
 #[test]
 fn native_fold_binders_shadow_shared_let_bindings() {
     let _session = VerificationSession::enter();
-    let state =
-        ExecutionState::new().with_local("x", int32(OldMachineTerm::var(Variable(992403))));
+    let state = ExecutionState::new().with_local("x", int32(OldMachineTerm::var(Variable(992403))));
     let fold = SpecExpression::RangeFold {
         start: Box::new(SpecExpression::value(int32(0))),
         end: Box::new(SpecExpression::value(int32(2))),

@@ -230,10 +230,8 @@ mod tests {
     fn unresolved_heldness_and_stale_receipts_are_rejected() {
         let address = mutex(0);
         let concrete = initialized(&address);
-        let condition = StoredConditionTerm::signed_less_than(
-            OldMachineTerm::var(Variable(999)),
-            0u32.into(),
-        );
+        let condition =
+            StoredConditionTerm::signed_less_than(OldMachineTerm::var(Variable(999)), 0u32.into());
         let head =
             MutexContext::new(abstract_loop_mutex(concrete.state(), &address, condition).unwrap());
         let assumptions = PureFactContext::new();

@@ -29,11 +29,7 @@ fn stored_float_words_keep_exact_literal_bits_and_the_selected_operation() {
             panic!("float operation")
         };
         let root = selected.root();
-        for word in [
-            operation,
-            literal,
-            OldMachineTerm::var(Variable(997550)),
-        ] {
+        for word in [operation, literal, OldMachineTerm::var(Variable(997550))] {
             let original = match format {
                 KernelFloatType::Float32 => ProgramValue::Float32(word),
                 KernelFloatType::Float64 => ProgramValue::Float64(word),

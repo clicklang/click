@@ -263,8 +263,7 @@ fn rewritten_opaque_observations_match_fresh_lowering_without_exports() {
     let format = MachineIntegerType::UInt64;
     let source = OldMachineTerm::integer_address(Address::symbolic(Variable(992560)));
     let replacement = OldMachineTerm::integer_address(Address::symbolic(Variable(992561)));
-    let sum =
-        |address| OldMachineTerm::uint64_add(address, OldMachineTerm::var(Variable(992562)));
+    let sum = |address| OldMachineTerm::uint64_add(address, OldMachineTerm::var(Variable(992562)));
     let input = IntegerTerm::from_machine(format, sum(source.clone())).unwrap();
     let expected = IntegerTerm::from_machine(format, sum(replacement.clone())).unwrap();
     let exports = KernelTermExport::machine_export_count();

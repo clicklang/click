@@ -4416,10 +4416,7 @@ fn certification_generalization_cannot_borrow_a_preexisting_witness_id() {
             StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [
-                    &OldMachineTerm::var(binder),
-                    &OldMachineTerm::constant(0),
-                ],
+                [&OldMachineTerm::var(binder), &OldMachineTerm::constant(0)],
             ),
             true,
         ),

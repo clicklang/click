@@ -7861,11 +7861,8 @@ mod integer_expression_tests {
         assert_eq!(variables, BTreeSet::from([variable]));
         variables.clear();
         let field = AlgebraicValue::Integer(
-            IntegerTerm::from_machine(
-                MachineIntegerType::Int32,
-                OldMachineTerm::var(variable),
-            )
-            .unwrap(),
+            IntegerTerm::from_machine(MachineIntegerType::Int32, OldMachineTerm::var(variable))
+                .unwrap(),
         );
         collect_algebraic_value_bitvector_variables(&field, &mut variables);
         assert_eq!(variables, BTreeSet::from([variable]));
