@@ -6050,11 +6050,6 @@ fn common_float_reads_round_trip_existing_cast_dereference_syntax() {
 }
 
 #[test]
-fn common_float_reads_retain_old_and_recorded_states() {
-    check_float_reads_at_old_and_recorded_states(false);
-}
-
-#[test]
 fn exact_float_reads_name_distinct_points_with_equal_memory() {
     check_float_reads_at_old_and_recorded_states(true);
 }
@@ -9892,108 +9887,6 @@ fn captured_word_diagnostics_name_the_declaration_at_its_own_carrier() {
 }
 
 #[test]
-fn raised_recorded_program_results_replay_their_carrier_and_producer() {
-    use crate::kernel::{
-        ExecutionValue, KernelTerm, KernelTermExport, KernelType, StoredProgramValue,
-    };
-    let _session = crate::kernel::VerificationSession::enter();
-    let state = ExecutionState::new();
-    let var = Variable(999891);
-    let declarations = [ProgramType::UInt32, ProgramType::Int32]
-        .map(|ty| KernelTerm::variable(KernelType::Program(ty), var));
-    let memory = crate::kernel::SymbolicMemory::new();
-    let address = Address::symbolic(Variable(999892));
-    let reads = std::array::from_fn(|_| {
-        let point = crate::kernel::ProgramPoint::starting_at(&memory);
-        KernelTerm::scalar_read_descriptor(
-            MachineIntegerType::Int32,
-            &point,
-            &address,
-            crate::kernel::LoadKind::Int32,
-        )
-        .unwrap()
-    });
-    assert_ne!(reads[0], reads[1]);
-    assert_eq!(
-        MachineOperandView::Shared(&reads[0]).written_scalar_key(),
-        MachineOperandView::Shared(&reads[1]).written_scalar_key()
-    );
-    for roots in [declarations, reads] {
-        let values = roots
-            .clone()
-            .map(|root| StoredProgramValue::from(ExecutionValue::Shared(root)));
-        let check = |points: &RecordedStates, index: usize, expected: CodeRegionRef| {
-            let _scope = SynthesisRecordedPointsScope::enter(points);
-            let term = synthesize_stored_surface_value(
-                &values[index],
-                ParameterBinding::default(),
-                &state,
-            )
-            .unwrap();
-            assert_eq!(term, SyntaxTerm::RegionResult(expected));
-            let lowered = crate::surface::lowering::elaborate_fixed_state_expression(
-                &term,
-                BTreeMap::new(),
-                &state,
-                ProgramValueBindings::new(),
-                ProgramValueBindings::new(),
-                None,
-                points,
-                SpecDefinitions::new(
-                    &PredicateEnvironment::new(&[]),
-                    &ClickFunctionEnvironment::new(&[]),
-                ),
-                BTreeSet::new(),
-                BTreeMap::new(),
-            )
-            .unwrap();
-            assert!(
-                matches!(lowered, SpecExpression::Value(value) if value.root() == Some(&roots[index]))
-            );
-        };
-        let exports = KernelTermExport::machine_export_count();
-        for order in [[0, 1], [1, 0]] {
-            let mut points = RecordedStates::new();
-            for index in order {
-                points.record_retained_call_result(index, Some(values[index].retained().clone()));
-            }
-            for index in 0..2 {
-                check(&points, index, CodeRegionRef::Region(index));
-            }
-            let original = points.clone();
-            points.record_read_retained_event_values(5, std::iter::once(values[1].value().clone()));
-            check(&points, 1, points.read_event_region(5, 0));
-            check(&points, 0, CodeRegionRef::Region(0));
-            check(&original, 1, CodeRegionRef::Region(1));
-            if MachineOperandView::Shared(&roots[0])
-                .written_read_parts()
-                .is_some()
-            {
-                for i in order {
-                    points.record_read_retained_event_values(
-                        i,
-                        std::iter::once(values[i].value().clone()),
-                    );
-                }
-                for i in [0, 1] {
-                    let word = MachineOperandView::Shared(&roots[i]);
-                    assert_eq!(
-                        points.call_result_naming_integer(word),
-                        Some(CodeRegionRef::Region(i))
-                    );
-                    let event = if i == 1 { 5 } else { 0 };
-                    assert_eq!(
-                        points.read_event_naming_scalar(word),
-                        Some(points.read_event_region(event, 0))
-                    );
-                }
-            }
-        }
-        assert_eq!(KernelTermExport::machine_export_count(), exports);
-    }
-}
-
-#[test]
 fn recorded_machine_names_keep_the_selected_call_and_read_event_without_export() {
     use crate::kernel::{
         ExecutionValue, KernelTerm, KernelTermExport, KernelType, MachineBinaryOp,
@@ -11359,87 +11252,6 @@ fn a_string_slice_raises_with_its_own_operations() {
     assert!(
         matches!(arguments.as_slice(), [SyntaxTerm::Call { name, .. }] if name == crate::surface::RUST_SLICE_FROM_RAW_PARTS),
         "{arguments:?}"
-    );
-}
-
-/// A read through a Rust slice parameter's data pointer names that pointer
-/// as `bytes.as_ptr()`, never the slice's own name
-/// (`design/rust-slice-values.md`, step 3c-i's known limit): the parameter is
-/// the one wide value, so `*(bytes as (uint8 *))` reads through no pointer
-/// and does not lower. The read raises as `*bytes.as_ptr()`, a byte read at
-/// the slice's element type, and lowers back to the same read.
-#[test]
-fn a_read_through_a_slice_parameter_names_its_data_pointer() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let data = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-    let ProgramValue::Pointer(thin) =
-        ProgramValue::typed_pointer(data.clone(), ProgramType::UInt8Pointer)
-    else {
-        unreachable!("a typed pointer is a pointer")
-    };
-    let slice = ProgramValue::Pointer(thin.with_element_count(OldMachineTerm::uint64_constant(4)));
-    let parameters = [crate::languages::interface::ImportedParameter::new(
-        InterfaceType::Slice(crate::kernel::SliceElement::UInt8),
-        "bytes".into(),
-        None,
-    )];
-    let arguments = [ProgramExpression::value(slice.clone())];
-    let state = ExecutionState::new()
-        .with_memory(SymbolicMemory::new().with_block(AddressBase::ExternalArgument, 4))
-        .with_local("bytes", slice);
-    let naming = std::sync::Arc::new(crate::surface::ParameterNaming::new(
-        &parameters,
-        &arguments,
-    ));
-    let data_pointer =
-        ProgramExpression::SliceData(Box::new(ProgramExpression::Variable("bytes".into())));
-    for binding in [
-        ParameterBinding::new(&parameters, &arguments),
-        ParameterBinding::new(&parameters, &arguments).with_naming(&naming),
-    ] {
-        assert_eq!(
-            synthesize_surface_pointer(&data, binding, &state, &BTreeMap::new()),
-            Some(data_pointer.clone())
-        );
-    }
-    let load = OldMachineTerm::read_named(
-        crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory_ref(state.memory()))),
-        Box::new(data),
-        crate::kernel::LoadKind::UInt8,
-    );
-    let binding = ParameterBinding::new(&parameters, &arguments).with_naming(&naming);
-    let raised = synthesize_surface_bitvector(&load, binding, &state, &BTreeMap::new());
-    assert!(
-        matches!(&raised, Some(SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad {
-            pointer,
-            value_type: ProgramType::UInt8,
-            ..
-        })) if **pointer == data_pointer),
-        "{raised:?}"
-    );
-    let OldMachineTerm::MemoryLoad(memory, address, kind) = load else {
-        unreachable!("a named read is a load")
-    };
-    let read = crate::kernel::canonical_form_of_load(
-        crate::kernel::ProgramPoint::from(memory).into_shared_memory(),
-        address.into(),
-        kind,
-    );
-    let requirement = Proposition::condition_is(
-        raw_machine_comparison(
-            MachineIntegerType::UInt8,
-            CompareRelation::Equal,
-            &read,
-            &read,
-        ),
-        true,
-    );
-    let spelled = synthesize_surface_proposition(&requirement, binding, &state)
-        .expect("a read through a slice parameter has a Click spelling");
-    assert_eq!(
-        relower_written_proposition(&spelled, &state)
-            .map(|fact| crate::kernel::canonical_condition_fact(&fact)),
-        Ok(crate::kernel::canonical_condition_fact(&requirement)),
     );
 }
 

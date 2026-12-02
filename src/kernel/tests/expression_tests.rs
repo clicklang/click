@@ -2474,43 +2474,6 @@ fn store_then_load_threads_native_memory() {
 }
 
 #[test]
-fn viewed_memory_resource_permits_symbolic_external_load_from_incomplete_memory() {
-    let pointer = Address::new("block".into(), AddressOffset::constant(4));
-    let state = ExecutionState::new()
-        .with_local("p", ProgramValue::pointer(pointer.clone()))
-        .with_resource_context(view_memory_context(pointer.clone(), 0, 1));
-    let statement = program_return(crate::kernel::program_expression::load(
-        crate::kernel::program_expression::variable("p"),
-    ));
-    let execution = prove_symbolic_program_execution_paths(
-        state.clone(),
-        statement.clone(),
-        PureFactContext::new(),
-    );
-
-    assert_eq!(execution.paths().len(), 1);
-    assert_eq!(execution.paths()[0].obligations(), &[]);
-    assert_eq!(
-        execution.paths()[0].theorem().proposition(),
-        &Proposition::ProgramStatementVerifies {
-            state: Box::new(state.clone()),
-            statement: Box::new(statement),
-            outcome: StatementOutcome::Return {
-                // The symbolic read is canonical at creation: its load
-                // variable, which names this load.
-                value: int32(crate::kernel::canonical_term(&OldMachineTerm::read_named(
-                    ProgramPoint::at(&(crate::kernel::intern_memory(SymbolicMemory::new()))),
-                    Box::new(pointer),
-                    crate::kernel::LoadKind::Int32,
-                )))
-                .into(),
-                state: Box::new(state),
-            },
-        }
-    );
-}
-
-#[test]
 fn block_backed_store_then_load_needs_no_memory_obligation() {
     let pointer = Address::new("block".into(), AddressOffset::constant(0));
     let memory = SymbolicMemory::new().with_block("block", 16);

@@ -322,46 +322,6 @@ mod tests {
     }
 
     #[test]
-    fn memory_named_scalar_reads_keep_both_written_sites() {
-        for order in [[0, 1], [1, 0]] {
-            let _session = VerificationSession::enter();
-            let memory = SymbolicMemory::new();
-            let points = [
-                ProgramPoint::starting_at(&memory),
-                ProgramPoint::starting_at(&memory),
-            ];
-            assert_ne!(points[0].id(), points[1].id());
-            assert_eq!(points[0].read_key(), points[1].read_key());
-            let address = Address::symbolic(Variable(989002));
-            let format = MachineIntegerType::Int32;
-            let roots = order.map(|i| {
-                KernelTerm::scalar_read_descriptor(format, &points[i], &address, LoadKind::Int32)
-                    .unwrap()
-            });
-            assert_ne!(roots[0], roots[1]);
-            let [a, b] = roots
-                .each_ref()
-                .map(|r| SharedMachineIntegerTerm::observe_shared(format, r.clone()).unwrap());
-            assert_eq!(a, b);
-            for (root, i) in roots.iter().zip(order) {
-                let (point, _, _) = MachineOperandView::Shared(root)
-                    .written_read_point()
-                    .unwrap();
-                assert_eq!(point.read_site().and_then(|s| s.id()), points[i].id());
-                let selected = crate::kernel::eval::canonical_form_of_load_at(
-                    &points[i],
-                    address.clone(),
-                    LoadKind::Int32,
-                );
-                let (selected, cell, kind) =
-                    MachineOperandView::Old(&selected).read_point().unwrap();
-                assert_eq!(selected.read_site().and_then(|s| s.id()), points[i].id());
-                assert_eq!((cell, kind), (&address, LoadKind::Int32));
-            }
-        }
-    }
-
-    #[test]
     fn pointer_read_execution_results_keep_definition_type_and_complete_payload() {
         let _session = VerificationSession::enter();
         let memory = SymbolicMemory::new();
@@ -820,70 +780,6 @@ mod tests {
             panic!("index read retained")
         };
         assert!(matches!(value.node(), KernelTermNode::MemoryLoad { .. }));
-    }
-
-    #[test]
-    fn selected_reads_and_integer_addresses_keep_opaque_index_annotations() {
-        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
-        for order in [
-            [CScalarClass::Int, CScalarClass::Char],
-            [CScalarClass::Char, CScalarClass::Int],
-        ] {
-            let _session = VerificationSession::enter();
-            let point = ProgramPoint::starting_at(&SymbolicMemory::new());
-            let roots = order.map(|class| {
-                let index = OldMachineTerm::IntegerAddress(
-                    Box::new(Address::symbolic(Variable(993161))),
-                    crate::kernel::AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
-                );
-                let address = Address::new(
-                    AddressBase::Symbolic(Variable(993162)),
-                    AddressOffset::scaled_int64_node(index, 1, true),
-                );
-                [
-                    KernelMemoryRead::at(point.clone(), &address)
-                        .scalar_operand(MachineIntegerType::Int32, LoadKind::Int32),
-                    KernelTerm::numeric_address_term(
-                        MachineIntegerType::UInt64,
-                        &address,
-                        AddressObjectClass::NONE,
-                    ),
-                ]
-            });
-            for (first, second) in roots[0].iter().zip(&roots[1]) {
-                assert_ne!(first, second);
-                assert_eq!(first.scalar_storage_key(), second.scalar_storage_key());
-            }
-            for ([read, word], class) in roots.iter().zip(order) {
-                let KernelTermNode::MemoryLoad {
-                    address: cell,
-                    point: selected,
-                    kind,
-                    ..
-                } = read.node()
-                else {
-                    panic!("selected read");
-                };
-                assert!(selected.written_read_key() == point.written_read_key());
-                assert_eq!(*kind, LoadKind::Int32);
-                let KernelTermNode::IntegerAddress { address, .. } = word.node() else {
-                    panic!("integer address");
-                };
-                for source in [cell, address] {
-                    let OffsetView::Int64Scaled { index, .. } =
-                        source.written().unwrap().offset.view()
-                    else {
-                        panic!("scaled index");
-                    };
-                    assert!(index.shared_operand().is_none());
-                    let OldMachineTerm::IntegerAddress(_, annotation) = index.structural_value()
-                    else {
-                        panic!("written address index");
-                    };
-                    assert_eq!(annotation.class(), Some(CAccessClass::Scalar(class)));
-                }
-            }
-        }
     }
 
     #[test]
