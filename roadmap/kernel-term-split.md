@@ -1446,6 +1446,14 @@ sequence predicates in `sequence_member_comparisons` and
 including the canonical 64-bit equality from `distinct_word64_equality`.
 A retained replacement must preserve the same reductions and refusals.
 
+The regular raise/lower audit on master `7c6b09027c` also reproduces a
+proof traversal that requires a native condition. Run
+`click audit raise-lower examples/rust-bools/bools.click`.
+`condition_polarity_equivalent` rewrites a stored Integer comparison.
+`TermRewrite::rewrite_bool_cast_operand` then asks
+`StoredConditionTerm::old_form` for a guard with no native representation.
+The audit reports that the verifier thread panicked for this container.
+
 The regular fact-stability audit at master `88b15397d5` checked 1,425,032
 lowerings and reported 110 differences. The recorded differences occur at
 `checked proof proposition` in the same 11 proof files as at `1cbaaf02c8`,
