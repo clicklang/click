@@ -186,6 +186,19 @@ pub(crate) struct ProofSplit<L, O, E> {
     introduced_facts: [Vec<Proposition>; 2],
 }
 
+/// The exact exhaustive constructor split and the proposition it opened.
+pub(crate) struct PropositionMatchSplit<L, O, E> {
+    root: ProofObject<L, O, E>,
+    split: super::SplitId,
+    branches: Vec<BranchId>,
+}
+
+impl<L, O, E> PropositionMatchSplit<L, O, E> {
+    pub(crate) fn branches(&self) -> &[BranchId] {
+        &self.branches
+    }
+}
+
 pub(crate) enum PropositionSplitError {
     Completed,
     NotProposition,
@@ -1823,6 +1836,95 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         value: &crate::kernel::AlgebraicTerm,
         order: &[usize],
     ) -> Result<Self, &'static str> {
+        let (goal, obligations) = self.proposition_match_obligations(value, order)?;
+        fn conjunction(items: &[Proposition]) -> Proposition {
+            if let [only] = items {
+                return only.clone();
+            }
+            let middle = items.len() / 2;
+            Proposition::And(
+                Box::new(conjunction(&items[..middle])),
+                Box::new(conjunction(&items[middle..])),
+            )
+        }
+        let mut refined =
+            super::PropositionObligation::new(conjunction(&obligations), goal.presentation.clone());
+        refined.outcome = goal.outcome.clone();
+        self.replace_focused_obligation(ProofObligation::Proposition(refined))
+            .map_err(|_| "match requires an open proposition goal")
+    }
+
+    pub(crate) fn split_proposition_match(
+        &self,
+        value: &crate::kernel::AlgebraicTerm,
+        order: &[usize],
+    ) -> Result<
+        (
+            Self,
+            PropositionMatchSplit<L, ProofObligation<P, Arc<OutcomeProofState<S>>>, E>,
+        ),
+        &'static str,
+    > {
+        let (goal, obligations) = self.proposition_match_obligations(value, order)?;
+        let parent = self
+            .state
+            .open_branches
+            .get(self.focused_branch)
+            .ok_or("match requires an open proposition goal")?;
+        let arms = obligations
+            .into_iter()
+            .map(|proposition| {
+                let mut obligation =
+                    super::PropositionObligation::new(proposition, goal.presentation.clone());
+                obligation.outcome = goal.outcome.clone();
+                ProofBranch::new(
+                    ProofObligation::Proposition(obligation),
+                    parent.state.clone(),
+                )
+            })
+            .collect();
+        let (split, branches, open_branches) = self
+            .state
+            .open_branches
+            .split_match_cases_at(self.focused_branch, arms);
+        let state = ProofState {
+            termination: self.state.termination.clone(),
+            termination_root: self.state.termination_root,
+            locals: self.state.locals.clone(),
+            open_branches,
+            added_facts: Arc::new(Vec::new()),
+            checked_facts: Arc::new(Vec::new()),
+        };
+        let successor = Self::new(state, branches[0]);
+        Ok((
+            successor,
+            PropositionMatchSplit {
+                root: self.clone(),
+                split,
+                branches,
+            },
+        ))
+    }
+
+    pub(crate) fn join_proposition_match(
+        &self,
+        record: &PropositionMatchSplit<L, ProofObligation<P, Arc<OutcomeProofState<S>>>, E>,
+        shared: Vec<Proposition>,
+    ) -> Result<Self, &'static str> {
+        self.join_proposition_partition(&record.root, record.split, &record.branches, shared)
+    }
+
+    fn proposition_match_obligations(
+        &self,
+        value: &crate::kernel::AlgebraicTerm,
+        order: &[usize],
+    ) -> Result<
+        (
+            &super::PropositionObligation<P, Arc<OutcomeProofState<S>>>,
+            Vec<Proposition>,
+        ),
+        &'static str,
+    > {
         let (goal, facts) = self
             .focused_proposition()
             .ok_or("match requires a proposition goal")?;
@@ -1846,7 +1948,8 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
             variable
         })
         .ok_or("match requires a supported datatype with a nonempty constructor family")?;
-        if order.len() != cases.len()
+        if order.is_empty()
+            || order.len() != cases.len()
             || order
                 .iter()
                 .copied()
@@ -1877,21 +1980,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
-        fn conjunction(items: &[Proposition]) -> Proposition {
-            if let [only] = items {
-                return only.clone();
-            }
-            let middle = items.len() / 2;
-            Proposition::And(
-                Box::new(conjunction(&items[..middle])),
-                Box::new(conjunction(&items[middle..])),
-            )
-        }
-        let mut refined =
-            super::PropositionObligation::new(conjunction(&obligations), goal.presentation.clone());
-        refined.outcome = goal.outcome.clone();
-        self.replace_focused_obligation(ProofObligation::Proposition(refined))
-            .map_err(|_| "match requires an open proposition goal")
+        Ok((goal, obligations))
     }
 
     /// Open the exact conjuncts without introducing either as an assumption.
@@ -2063,13 +2152,28 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         children: [BranchId; 2],
         shared: Vec<Proposition>,
     ) -> Result<Self, &'static str> {
+        self.join_proposition_partition(root, split, &children, shared)
+    }
+
+    fn join_proposition_partition(
+        &self,
+        root: &Self,
+        split: super::SplitId,
+        children: &[BranchId],
+        shared: Vec<Proposition>,
+    ) -> Result<Self, &'static str> {
         let parent = root.focused_branch;
         if !self
             .state
             .open_branches
             .same_lineage(&root.state.open_branches)
             || !split.is_exhaustive_cases()
-            || !split.owns(children)
+            || children.is_empty()
+            || !split.owns_slice(children)
+            || children
+                .iter()
+                .any(|&id| !self.state.open_branches.has_allocated(id))
+            || self.state.open_branches.get(parent).is_some()
             || !split.follows(parent)
         {
             return Err("proposition join lost its split identity");
@@ -2084,14 +2188,22 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         {
             return Err("proposition join requires a proposition goal");
         }
-        let arms = children.map(|child| self.state.open_branches.get(child));
-        if arms.iter().all(Option::is_none) {
-            return self
-                .join_closed_split(split, children, parent)
-                .map(|proof| proof.with_locals(root.state.locals.clone()))
-                .map_err(|_| "closed proposition join lost its split identity");
+        let candidates = children
+            .iter()
+            .filter_map(|&child| self.state.open_branches.get(child));
+        if candidates.clone().next().is_none() {
+            return Ok(Self::new(
+                ProofState {
+                    locals: root.state.locals.clone(),
+                    open_branches: self.state.open_branches.clone(),
+                    added_facts: Arc::new(Vec::new()),
+                    checked_facts: Arc::new(Vec::new()),
+                    termination: self.state.termination.clone(),
+                    termination_root: self.state.termination_root,
+                },
+                parent,
+            ));
         }
-        let candidates = arms.iter().flatten();
         for arm in candidates.clone() {
             if !matches!(&arm.obligation, ProofObligation::Proposition(_))
                 || arm.state.execution.is_some()
@@ -2122,7 +2234,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         let open_branches = self
             .state
             .open_branches
-            .join_reserved_at(children, parent, branch)
+            .join_reserved_at(children.iter().copied(), parent, branch)
             .ok_or("proposition join could not restore its parent goal")?;
         Ok(Self::new(
             ProofState {

@@ -70,7 +70,7 @@ pub(crate) use facts::{PropositionSource, PureFactStore, is_definedness_guard};
 pub(crate) use object::{
     ExecutionUpdateError, FrontierSplitError, PreparedLoopInvariantEdge, ProofFocusError,
     ProofJoinError, ProofObject, ProofState, PropositionCloseError, PropositionIntroduction,
-    PropositionKnownContext, PropositionSplitError,
+    PropositionKnownContext, PropositionMatchSplit, PropositionSplitError,
 };
 pub(crate) use obligations::{
     CheckedProposition, ClaimGoalError, ClaimGoalEvidence, ClaimResourceReceipt,

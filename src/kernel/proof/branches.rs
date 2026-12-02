@@ -62,6 +62,10 @@ pub(crate) struct SplitId {
 
 impl SplitId {
     pub(crate) fn owns<const ARMS: usize>(&self, branches: [BranchId; ARMS]) -> bool {
+        self.owns_slice(&branches)
+    }
+
+    pub(super) fn owns_slice(&self, branches: &[BranchId]) -> bool {
         branches
             .iter()
             .enumerate()
@@ -194,6 +198,39 @@ impl<B: Clone> ProofBranches<B> {
         arms: [B; 2],
     ) -> (SplitId, [BranchId; 2], Self) {
         self.split_at_inner(at, arms, true)
+    }
+
+    pub(super) fn split_match_cases_at(
+        &self,
+        at: BranchId,
+        arms: Vec<B>,
+    ) -> (SplitId, Vec<BranchId>, Self) {
+        debug_assert!(self.open.contains_key(&at));
+        let split = SplitId {
+            index: self.next_id,
+            parent: at,
+            exhaustive_cases: true,
+        };
+        let mut open = self.open.without_key(&at);
+        let ids = arms
+            .into_iter()
+            .enumerate()
+            .map(|(offset, arm)| {
+                let id = BranchId(self.next_id + 1 + offset as u64);
+                open = open.with_inserted(id, arm);
+                id
+            })
+            .collect::<Vec<_>>();
+        let next_id = self.next_id + 1 + ids.len() as u64;
+        (
+            split,
+            ids,
+            Self {
+                open,
+                root: self.root.clone(),
+                next_id,
+            },
+        )
     }
 
     fn split_at_inner<const ARMS: usize>(
