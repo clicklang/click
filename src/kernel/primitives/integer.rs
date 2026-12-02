@@ -2814,18 +2814,21 @@ mod tests {
                     KernelTerm::application_count(&application),
                 )
                 .unwrap();
+                let memory = crate::kernel::StoredMemoryValue::from(ProgramValue::UInt64(
+                    OldMachineTerm::PureApplicationCount(application.clone()),
+                ));
                 let stored = SharedMachineIntegerTerm::intern(
                     ty,
                     OldMachineTerm::PureApplicationCount(application),
                 );
                 assert_eq!(typed, stored);
                 assert!(!stored.has_boxed_operand());
-                stored
+                (stored, memory)
             };
             let first = make(first_exact);
             let second = make(!first_exact);
             assert_eq!(first, second);
-            for (stored, exact) in [(second, !first_exact), (first, first_exact)] {
+            for ((stored, memory), exact) in [(second, !first_exact), (first, first_exact)] {
                 let application = stored.operand_view().counted_application().unwrap();
                 let PureFunctionArgument::ArrayRef {
                     point: Some(at), ..
@@ -2838,6 +2841,12 @@ mod tests {
                     panic!("written count")
                 };
                 assert_eq!(written.payload_id(), application.payload_id());
+                let value = memory.into_value();
+                let root = value.shared().expect("typed count in memory");
+                let count = MachineOperandView::Shared(root)
+                    .counted_application()
+                    .unwrap();
+                assert_eq!(count.payload_id(), application.payload_id());
             }
         }
     }
