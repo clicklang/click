@@ -41,8 +41,9 @@ use operand_views::{
     constant_view, link_parts_view, narrow_cast_view, sign_flip_view, word_mask_view,
 };
 
-/// Read the producer's comparison operands. Native narrow predicates follow
-/// their existing explicit widening before the graph admits an alias.
+/// Read an Integer observation or a stored narrow machine predicate before
+/// widening its operands for the graph. Native predicates keep their existing
+/// admission rules.
 fn stored_graph_comparison(
     field: &crate::kernel::StoredConditionTerm,
     value: bool,
@@ -51,9 +52,13 @@ fn stored_graph_comparison(
         comparison_field_view, native_comparison_view,
     };
     let producer = field.producer_view();
-    if let Some((format, _, _)) = producer.comparison()
-        && (format.format().bits() >= 32
-            || matches!(producer, crate::kernel::BooleanOperandView::Shared(_)))
+    if let crate::kernel::BooleanOperandView::Shared(_) = producer
+        && producer.comparison().is_some_and(|(format, relation, _)| {
+            format.format().bits() < 32
+                || format == MachineIntegerType::Int32
+                || (format == MachineIntegerType::UInt32
+                    && relation != crate::kernel::CompareRelation::Equal)
+        })
     {
         return comparison_field_view(producer, value);
     }
