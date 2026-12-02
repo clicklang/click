@@ -573,7 +573,7 @@ impl ProofLocals {
 
 struct MaintenanceResourceScope {
     resource: ResourceClause,
-    instance: Arc<crate::kernel::ResourceInstance>,
+    restoration: OpenResourceRestoration,
     enclosing: Option<Arc<Self>>,
 }
 

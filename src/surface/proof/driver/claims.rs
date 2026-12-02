@@ -5075,6 +5075,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                 resource,
                                 restoration,
                                 retain_deferred_body,
+                                emit_fold,
                             } => {
                                 let outcome_scope;
                                 let (restoration, scope_choice) =
@@ -5136,6 +5137,21 @@ pub(super) fn finish_ordered_proof<'a>(
                                         binds_locals: false,
                                     };
                                     surface_post_choices[choice].scope_end = Some(scope_end);
+                                } else if *emit_fold {
+                                    if let Some(tail) = tail {
+                                        path_surface_post_tactics.extend(tail.to_proof_tactics());
+                                    }
+                                    if !already_restored
+                                        && !matches!(
+                                            restoration,
+                                            OpenResourceRestoration::Declared {
+                                                preserve_exposed_body: true,
+                                            }
+                                        )
+                                    {
+                                        path_surface_post_tactics
+                                            .push(ProofTactic::FoldResource(resource.clone()));
+                                    }
                                 } else if tail.is_some() || named || *retain_deferred_body {
                                     let deferred = ProofOpen::deferred_block_tail(
                                         resource.clone(),

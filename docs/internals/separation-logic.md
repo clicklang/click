@@ -346,7 +346,7 @@ iteration separately. In a function's resource scope, a direct logical arm
 can finish when all paths complete execution within the scope. With a named
 resource, a direct proof `if`, binary `cases`, or C `branch` can leave one
 continuing arm that restores the resource and carries on outside the block.
-In `maintain`, a finishing arm inside a named `with` restores the
+In `maintain`, a finishing arm inside `with` restores the
 resource before proving the iteration. The certificate spells that scope
 as the checked unfold and its per-exit folds.
 

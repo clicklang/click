@@ -48,30 +48,34 @@ struct JoinFacts<'a> {
 }
 
 impl<'a> Proof<'a> {
-    /// The maintenance driver keeps each named region lease on its own
-    /// path until the checked restoration, including C transfers.
+    /// The maintenance driver keeps the checked resource lease on its
+    /// own path until restoration, including C transfers.
     pub(in crate::surface::proof) fn enter_maintenance_resource_scope(
         &self,
         resource: ResourceClause,
     ) -> Result<Self, ClickError> {
-        let execution = self
-            .execution()
-            .ok_or_else(|| self.step_error("resource scope has no execution frontier"))?;
-        let (transition, restoration) =
-            self.open_named_instance(&resource, &execution.core.state)?;
-        let OpenResourceRestoration::Named(instance) = restoration else {
-            unreachable!("a named maintenance scope opens an instance");
+        let scope = self.begin_open(resource.clone(), usize::MAX)?;
+        let ProofScopeStructure::Open { restoration, .. } = scope.structure.as_ref() else {
+            unreachable!("with opens a resource scope");
         };
-        let mut opened = self.with_kernel_state(self.publish_checked_transition(transition)?);
-        opened.node = ProofNode::step_child(
-            &self.node,
-            self.focused_branch_id(),
-            Arc::new(ProofStep::UnfoldResource(resource.clone())),
-        );
+        let restoration = restoration.clone();
+        let mut opened = self.with_kernel_state(scope.body.state);
+        if !matches!(
+            restoration,
+            OpenResourceRestoration::Declared {
+                preserve_exposed_body: true
+            }
+        ) {
+            opened.node = ProofNode::step_child(
+                &self.node,
+                self.focused_branch_id(),
+                Arc::new(ProofStep::UnfoldResource(resource.clone())),
+            );
+        }
         let (opened, ()) = opened.edit_execution_presentation(|presentation| {
             presentation.maintenance_scope = Some(Arc::new(MaintenanceResourceScope {
                 resource,
-                instance,
+                restoration,
                 enclosing: presentation.maintenance_scope.clone(),
             }));
         })?;
@@ -95,15 +99,53 @@ impl<'a> Proof<'a> {
                 usize::MAX,
                 PostExecutionTactic::CloseOpen {
                     resource: scope.resource.clone(),
-                    restoration: Some(OpenResourceRestoration::Named(scope.instance.clone())),
+                    restoration: Some(scope.restoration.clone()),
                     retain_deferred_body: false,
+                    emit_fold: true,
                 },
                 None,
             )?
-        } else if self.holds_open_instance(&scope.instance)? {
-            self.clone()
         } else {
-            self.apply_explicit_open_instance_fold(&scope.resource, &scope.instance)?
+            match &scope.restoration {
+                OpenResourceRestoration::Named(instance)
+                    if self.holds_open_instance(instance)? =>
+                {
+                    self.clone()
+                }
+                OpenResourceRestoration::Named(instance) => {
+                    self.apply_explicit_open_instance_fold(&scope.resource, instance)?
+                }
+                OpenResourceRestoration::Declared {
+                    preserve_exposed_body,
+                } => {
+                    let region = ProofScope {
+                        root: self.clone(),
+                        body: self.clone(),
+                        introduced_facts: Vec::new(),
+                        loop_entry_goal: None,
+                        structure: Box::new(ProofScopeStructure::Open {
+                            resource: scope.resource.clone(),
+                            source_index: usize::MAX,
+                            restoration: scope.restoration.clone(),
+                        }),
+                    };
+                    let checked = region.close_open_scope_from(
+                        self,
+                        &scope.resource,
+                        usize::MAX,
+                        &scope.restoration,
+                    )?;
+                    let mut restored = self.with_kernel_state(checked.state);
+                    if !preserve_exposed_body {
+                        restored.node = ProofNode::step_child(
+                            &self.node,
+                            self.focused_branch_id(),
+                            Arc::new(ProofStep::FoldResource(scope.resource.clone())),
+                        );
+                    }
+                    restored
+                }
+            }
         };
         Ok(restored
             .edit_execution_presentation(|presentation| {
@@ -1093,6 +1135,7 @@ impl<'a> ProofScope<'a> {
                         resource: resource.clone(),
                         restoration: Some(restoration.clone()),
                         retain_deferred_body,
+                        emit_fold: false,
                     },
                     Some(body.state.locals().values.clone()),
                 );

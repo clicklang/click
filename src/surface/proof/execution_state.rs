@@ -1895,6 +1895,9 @@ pub(super) enum PostExecutionTactic {
         /// outcome takes its template from the live scope stack.
         restoration: Option<OpenResourceRestoration>,
         retain_deferred_body: bool,
+        /// A maintenance scope split expands to an explicit unfold and its
+        /// per-path folds, including a fold after the C function returns.
+        emit_fold: bool,
     },
     Apply(TheoremApplication),
     Have(ProofHave),

@@ -1642,6 +1642,7 @@ fn deferred_post_execution_open(
             resource: resource.clone(),
             restoration: None,
             retain_deferred_body: false,
+            emit_fold: false,
         },
     };
     Ok(DeferredPostExecutionTactic {
@@ -3587,7 +3588,7 @@ fn advance_preservation_arm<'a>(
     )
 }
 
-/// Expose a named scope at the split and restore it on every arm that
+/// Expose a resource scope at the split and restore it on every arm that
 /// explicitly leaves it, as well as on the path through its normal end.
 /// The resulting certificate uses the ordinary checked unfold and fold
 /// operations, so preservation leaves need no extra scope interpreter.
@@ -3681,9 +3682,7 @@ pub(in crate::surface::proof) fn expand_finishing_maintenance_scopes(
                 ..
             } => {
                 expand_finishing_maintenance_scopes(body);
-                if matches!(resource, ResourceClause::Named { .. })
-                    && restore_finishing_arms(body, resource)
-                {
+                if restore_finishing_arms(body, resource) {
                     let mut body = std::mem::replace(body.as_mut(), InternalProofNode::Done);
                     let continuation =
                         std::mem::replace(continuation.as_mut(), InternalProofNode::Done);
