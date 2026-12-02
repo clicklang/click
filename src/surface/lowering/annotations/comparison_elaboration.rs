@@ -2543,11 +2543,27 @@ impl Elaborator<'_> {
                     ProgramExpression::Variable(crate::kernel::BindingName::Named(name)),
                 )),
             },
+            // A generated binder the clause declares is read at the type
+            // its binder declares. One the clause does not declare has no
+            // declaration here: only a value lowering bound it to types it,
+            // so it stays `Untyped`.
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                name @ crate::kernel::BindingName::Generated(_),
+            )) if typing.declares(&name)
+                && typing
+                    .program_binding_click_type(&name)
+                    .is_some_and(|click_type| click_type.interface_type().is_some()) =>
+            {
+                SurfaceTerm::Program {
+                    expression: ProgramExpression::Variable(name),
+                }
+            }
             // A C name the front end resolved, with a known declared type,
             // is read as the resolved name; one with no known type stays
             // `Untyped`.
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name))
-                if self.program_name_type(name.clone(), typing).is_some() =>
+                if !matches!(name, crate::kernel::BindingName::Generated(_))
+                    && self.program_name_type(name.clone(), typing).is_some() =>
             {
                 SurfaceTerm::Program {
                     expression: ProgramExpression::Variable(name),
