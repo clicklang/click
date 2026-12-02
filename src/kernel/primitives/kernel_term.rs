@@ -1680,7 +1680,7 @@ impl KernelTerm {
     pub(crate) fn checked_call(ty: KernelType, name: String, arguments: Vec<Self>) -> Self {
         Self::intern(ty, KernelTermNode::Call { name, arguments })
     }
-    pub(in crate::kernel) fn machine_word_call(
+    pub(crate) fn machine_word_call(
         format: MachineIntegerType,
         name: String,
         arguments: Vec<Self>,

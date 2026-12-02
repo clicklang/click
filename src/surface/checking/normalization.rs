@@ -134,6 +134,9 @@ fn normalized_word_constant(term: &StoredMachineTerm) -> Option<u32> {
 }
 
 fn read_normalized_word_constant(normalized: &StoredMachineTerm) -> Option<u32> {
+    if normalized.root().is_some_and(machine::opaque_word) {
+        return None;
+    }
     let operand = normalized.operand_view();
     if let Some(literal) = operand.literal() {
         return literal.constant32();
@@ -147,6 +150,7 @@ fn read_normalized_word_constant(normalized: &StoredMachineTerm) -> Option<u32> 
         || operand.conditional_view().is_some()
         || operand.fold().is_some()
         || operand.counted_application().is_some()
+        || operand.word_call().is_some()
     {
         return None;
     }
@@ -554,6 +558,66 @@ mod tests {
 
     mod scaling_tests {
         include!("../../scaling_tests/surface/checking/normalization/tests.rs");
+    }
+
+    #[test]
+    fn normalizing_an_opaque_machine_call_keeps_its_argument_producer() {
+        use crate::kernel::{ExecutionValue, KernelTermExport, KernelType};
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = KernelType::Program(ProgramType::Int32);
+        let source = KernelTerm::variable(format.clone(), Variable(985_661));
+        let call =
+            KernelTerm::checked_call(format, "normalization_call".into(), vec![source.clone()]);
+        let term = Term::ProgramValue(ExecutionValue::Shared(call.clone()).into());
+        let exports = KernelTermExport::machine_export_count();
+        let Term::ProgramValue(normalized) = normalize_term(&term) else {
+            panic!("machine result")
+        };
+        assert_eq!(normalized.root(), Some(&call));
+        assert_eq!(
+            normalized_word_constant(&StoredMachineTerm::from_root(call.clone()).unwrap()),
+            None
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!call.has_cached_native_argument());
+        assert!(!source.has_cached_native_argument());
+    }
+
+    #[test]
+    fn normalizing_a_word_call_keeps_selected_and_repeated_arguments() {
+        use crate::kernel::{KernelTermExport, KernelType};
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let first =
+            KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(985_662));
+        let other =
+            KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(985_663));
+        let choice = KernelTerm::machine_if_shared(
+            format,
+            [
+                KernelTerm::boolean_literal(false),
+                other.clone(),
+                first.clone(),
+            ],
+        );
+        let call = KernelTerm::machine_word_call(
+            format,
+            "word_selection".into(),
+            vec![choice.clone(), other.clone(), choice],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let output =
+            normalize_stored_bitvector(&StoredMachineTerm::from_root(call.clone()).unwrap());
+        let KernelTermNode::MachineWordCall { name, arguments } = output.root().unwrap().node()
+        else {
+            panic!("word call")
+        };
+        assert_eq!(name, "word_selection");
+        assert_eq!(arguments, &[first.clone(), other, first]);
+        assert_eq!(read_normalized_word_constant(&output), None);
+        assert!(!call.has_cached_native_argument());
+        assert!(!output.root().unwrap().has_cached_native_argument());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

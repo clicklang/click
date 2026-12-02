@@ -702,10 +702,15 @@ impl<'a> Proof<'a> {
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
             )) if !values.contains_key(name) && !self.state.locals().values.contains_key(name) => {
-                match execution.core.state.locals().get_native(name).as_deref() {
-                    Some(ProgramValue::Parameter(term)) => Some((**term).clone()),
-                    _ => None,
-                }
+                execution.core.state.locals().get(name).and_then(|value| {
+                    if !matches!(value.program_type(), ProgramType::Parameter(_)) {
+                        return None;
+                    }
+                    match value.native().as_ref() {
+                        ProgramValue::Parameter(term) => Some((**term).clone()),
+                        _ => None,
+                    }
+                })
             }
             _ => None,
         };

@@ -1264,6 +1264,79 @@ Its `ComparisonOperand::boxed_value` exports the observed fold, including one
 beneath arithmetic. Replacing that comparison must preserve its written
 format, polarity and smart-constructor reductions.
 
+### Step 23 frontend and certificate boundaries
+
+Exceptional post-state and ensure certification bind the selected throw and read
+its type without constructing native output. Specification capture preserves
+the producer of an evaluated word and the declaration of a written variable.
+The diagnostic name of a read comes from its point, cell and load kind. Reusing
+a wide slice's parameter name also requires its written data and count.
+[Exceptional exits](https://github.com/clicklang/click/pull/4939),
+[specification capture](https://github.com/clicklang/click/pull/4955),
+[read and slice naming](https://github.com/clicklang/click/pull/4984)
+
+Source and resource certificates pass retained machine arguments into checked
+replay. Theorem bindings, call maps, witnesses and loop ranges retain their
+selected producers. A refused resource clause can name the operand certification
+captured.
+[Resource replay](https://github.com/clicklang/click/pull/5003),
+[checked resource inputs](https://github.com/clicklang/click/pull/5011),
+[source and refusal bindings](https://github.com/clicklang/click/pull/5015),
+[proof arguments](https://github.com/clicklang/click/pull/5022)
+
+Slice entry and wide-range coverage carry their selected endpoints into replay.
+Read certification compares the point, cell and load kind on the descriptor.
+[Slice entry, coverage and certificate reads](https://github.com/clicklang/click/pull/5030)
+
+Surface segment seeding and checked loadability take their bounds from
+the evaluated range. Rescaling a wide range keeps its endpoint in the product,
+the no-wrap claim and the refusal that names the undecided product.
+[Surface segments](https://github.com/clicklang/click/pull/5035),
+[wide-range certificates](https://github.com/clicklang/click/pull/5038)
+
+Exact and indexed specification reads preserve the selected thin address and
+cell descriptor. Floating certificate comparisons retain the read's point,
+address and load kind and distinguish literal carriers with equal bits.
+[Specification cells](https://github.com/clicklang/click/pull/5041)
+
+The slice-entry span and coverage expose two downstream dependencies.
+Filing the slice local reaches the native pointer through `held_address_base`.
+Indexing its comparison reaches the written operands through
+`PureFactContext::assume_condition_once_shared` and
+`StoredConditionTerm::written_comparison_operands`. Those storage and
+graph consumers still need their own retained inputs.
+
+Two loadability witnesses also cross into native proof traversal.
+`execution_state_justifies_loadability_obligation` passes the requested byte
+width to `PureFactContext::proves_memory_loadable_for_memory_resolution`.
+`loadable_covered_by_fact` passes the cited region width to
+`PureFactContext::proves_loadable_cell_from_region_elements`. Both proof
+interfaces still take `&OldMachineTerm`; the other certification paths read
+the retained widths directly.
+
+The C declaration boundary passes scalar initializers from
+`CGlobal::to_kernel_global_with_value` to `Global::new_with_kernel_name`
+and from `CStaticLocal::to_kernel_static_with_value` to `StaticLocal::new`.
+Both storage constructors require `ProgramValue`. An active preservation
+step also stores native values in `typed_reads::record_at`; ordinary
+indexed and exact specification reads can keep the selected cell directly.
+
+Surface normalization retains word calls and their ordered arguments.
+Its remaining arithmetic compatibility call is in the child visit in
+`checking::normalization::machine::normalize`, which passes
+`field.old_form()` to `normalize_bitvector` for the native operator rules.
+
+The regular fact-stability audit at master `88b15397d5` checked 1,425,032
+lowerings and reported 110 differences. The recorded differences occur at
+`checked proof proposition` in the same 11 proof files as at `1cbaaf02c8`,
+where the audit reported 112. The two fewer recorded differences are in
+`resource_fold_rejects_wrong_copied_packed_parent.md`. Both runs listed 53
+proof containers with unexpected verification outcomes. The separate raise/lower
+census at `88b15397d5` reported 13,636 failures in 172,866 checks and 54
+unexpected proof-container outcomes. Its `unraised` count fell from 5,048 to
+5,029 compared with the reference run. The counts for differences, polarity
+and failed lowering stayed the same.
+
 ## Validation for closure
 
 The `selected_both_sides` claim in [the bound-guards fixture][bound-guards]

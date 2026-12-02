@@ -25,9 +25,9 @@ pub(super) use have_proofs::{
 pub(in crate::surface) use have_proofs::{
     FixedStateLoweringOptions, StatedPropositionRefusal,
     capture_fixed_state_retained_expression_with_guards,
-    evaluate_fixed_state_array_ref_through_kernel, evaluate_fixed_state_expression_through_kernel,
-    evaluate_fixed_state_program_value, evaluate_program_expression_through_kernel,
-    evaluate_resource_argument_through_kernel, evaluate_resource_fragment_through_kernel,
+    evaluate_fixed_state_array_ref_through_kernel, evaluate_fixed_state_program_value,
+    evaluate_program_expression_through_kernel, evaluate_resource_argument_through_kernel,
+    evaluate_resource_fragment_through_kernel,
     lower_fixed_state_proposition_retaining_requirements,
     lower_fixed_state_proposition_through_kernel,
     lower_fixed_state_proposition_through_kernel_with,

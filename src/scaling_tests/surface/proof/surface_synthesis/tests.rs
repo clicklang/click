@@ -1054,6 +1054,38 @@ fn pthread_handle_names_ignore_unrelated_live_and_recorded_handles() {
 }
 
 #[test]
+fn the_depth_check_visits_a_repeated_scaled_index_in_linear_work() {
+    use crate::kernel::{KernelTerm, KernelTermExport, MachineBinaryOp, SharedMachineIntegerTerm};
+    let _session = crate::kernel::VerificationSession::enter();
+    for depth in [4, 16, 32, 64] {
+        let format = MachineIntegerType::Int32;
+        let mut root = KernelTerm::int32_literal(1);
+        for _ in 0..depth {
+            root = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [root.clone(), root],
+            );
+        }
+        let index = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
+        let offset = AddressOffset::int32_scaled(index.clone(), 4);
+        let exports = KernelTermExport::machine_export_count();
+        let (exceeded, work) = crate::instrumentation::measure_deterministic_work(|| {
+            BitvectorDepth::default()
+                .scaled_index_depth(&offset, 0)
+                .is_none()
+        });
+        assert!(!exceeded);
+        assert!(
+            work >= depth && work <= 6 * depth + 8,
+            "depth {depth}: {work} units"
+        );
+        assert!(!index.has_boxed_operand());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+}
+
+#[test]
 fn scaled_index_depth_checks_both_cast_arms_once_per_shared_word() {
     use crate::kernel::{KernelTerm, KernelTermExport, KernelType, SharedMachineIntegerTerm};
 

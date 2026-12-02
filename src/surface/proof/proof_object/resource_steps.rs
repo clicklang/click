@@ -2369,11 +2369,12 @@ impl<'a> Proof<'a> {
             let names = contract_expression_referenced_names(&expression);
             let (values, array_refs) =
                 contract_environment_for_names(context.parameter_binding(), &names, state)?;
-            evaluate_fixed_state_expression_through_kernel(
+            evaluate_fixed_state_program_value(
                 &expression,
                 self.facts().assumptions(),
                 ContractEnvironment::new(&values, &array_refs)
                     .with_parameters(context.parameter_binding()),
+                BTreeMap::new(),
                 FixedStateFrame::new(
                     context.old_reference_state(&execution.core.frontier, state),
                     state,
@@ -2409,9 +2410,11 @@ impl<'a> Proof<'a> {
             self.facts().assumptions(),
         )?;
         let step = if let Some(index) = &target.index {
-            let ProgramValue::Int32(index) = evaluate(index)? else {
+            let value = evaluate(index)?;
+            let Some((MachineIntegerType::Int32, word)) = value.written_machine() else {
                 return Err(self.step_error(format!("`{name}` slot index must be int32")));
             };
+            let index = word.written_predicate_operand().into_owned();
             if unfold {
                 crate::kernel::IteratedStep::UnfoldSlot { template, index }
             } else {

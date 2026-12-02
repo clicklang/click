@@ -9,22 +9,42 @@ fn format(root: &KernelTerm) -> MachineIntegerType {
     MachineIntegerType::from_program_type(*carrier).expect("machine operand")
 }
 
+/// Surface normalization treats these machine producers as opaque words.
+pub(super) fn opaque_word(root: &KernelTerm) -> bool {
+    use KernelTermNode as N;
+    matches!(root.ty(), KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some())
+        && matches!(
+            root.node(),
+            N::Call { .. }
+                | N::MemoryLoad { .. }
+                | N::IntegerAddress { .. }
+                | N::Match(_)
+                | N::ThreadHandle(_)
+                | N::Variable(_)
+                | N::ApplicationCount(_)
+                | N::IntegerToMachine { .. }
+        )
+}
+
 pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
     use KernelTermNode as N;
+    if opaque_word(root) || matches!(root.node(), N::MachineLiteral(_)) {
+        return Some(root.clone());
+    }
     if !matches!(
         root.node(),
         N::MachineIf { .. }
             | N::MachineCast { .. }
             | N::BoolCast { .. }
-            | N::IntegerToMachine { .. }
-            | N::ApplicationCount(_)
             | N::Fold(_)
+            | N::MachineWordCall { .. }
     ) {
         return None;
     }
     enum Work<'a> {
         Visit(&'a KernelTerm),
         Selected(&'a KernelTerm, &'a KernelTerm),
+        WordCall(&'a KernelTerm, &'a str, &'a [KernelTerm]),
         Both(&'a KernelTerm, &'a [KernelTerm; 3]),
         Fold(&'a KernelTerm, &'a crate::kernel::KernelFold),
         Cast(
@@ -45,6 +65,11 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                 }
                 crate::instrumentation::record_deterministic_work(1);
                 let value = match term.node() {
+                    N::MachineWordCall { name, arguments } => {
+                        pending.push(Work::WordCall(term, name, arguments));
+                        pending.extend(arguments.iter().rev().map(Work::Visit));
+                        continue;
+                    }
                     N::Fold(fold) => {
                         pending.push(Work::Fold(term, fold));
                         pending.extend(fold.arguments.iter().rev().map(Work::Visit));
@@ -87,10 +112,8 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                             None => term.clone(),
                         }
                     }
-                    N::ApplicationCount(_)
-                    | N::IntegerToMachine { .. }
-                    | N::Variable(_)
-                    | N::MachineLiteral(_) => term.clone(),
+                    N::MachineLiteral(_) => term.clone(),
+                    _ if opaque_word(term) => term.clone(),
                     _ => {
                         // Other operations have their own Surface normalization rules.
                         let field =
@@ -100,6 +123,21 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                     }
                 };
                 (term, value)
+            }
+            Work::WordCall(term, name, arguments) => {
+                let normalized = if arguments.iter().all(|arg| &values[&arg.id()] == arg) {
+                    term.clone()
+                } else {
+                    KernelTerm::machine_word_call(
+                        format(term),
+                        name.to_owned(),
+                        arguments
+                            .iter()
+                            .map(|arg| values[&arg.id()].clone())
+                            .collect(),
+                    )
+                };
+                (term, normalized)
             }
             Work::Selected(term, child) => (
                 term,

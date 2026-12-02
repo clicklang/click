@@ -736,12 +736,10 @@ pub(super) fn concrete_named_contract_fact(fact: &Proposition) -> Option<(&str, 
         return None;
     };
     let contract = crate::kernel::FunctionContract::surface_name_from_predicate(name)?;
-    let [_, term_source_0 @ Term::ProgramValue(_)] = arguments.as_slice() else {
+    let [_, Term::ProgramValue(argument)] = arguments.as_slice() else {
         return None;
     };
-    let (Some(ProgramValue::Pointer(pointer)),) = (term_source_0.program_value_native(),) else {
-        return None;
-    };
+    let pointer = argument.pointer()?;
     let crate::kernel::AddressParts {
         base: AddressBase::Function(target),
         offset,
@@ -3396,15 +3394,15 @@ pub(super) fn describe_missing_range_end_note(
 /// equality graph, when the caller has one: `(char *)q + i * 4` and `q[i]` are
 /// spelled differently and are one address where `i * 4` does not wrap.
 pub(in crate::surface) fn describe_load_kind_mismatch(
-    left: &ProgramValue,
-    right: &ProgramValue,
+    left: &StoredProgramValue,
+    right: &StoredProgramValue,
     parameter_binding: ParameterBinding<'_>,
     assumptions: Option<&crate::kernel::PureFactContext>,
 ) -> Option<String> {
-    let left_load = unresolved_load(left)?.pointer;
-    let right_load = unresolved_load(right)?.pointer;
-    let left_kind = unresolved_load_kind(left)?;
-    let right_kind = unresolved_load_kind(right)?;
+    let (left, left_kind) = unresolved_load(left)?;
+    let (right, right_kind) = unresolved_load(right)?;
+    let (left_load, left_kind) = (left.pointer, left_kind?);
+    let (right_load, right_kind) = (right.pointer, right_kind?);
     let same_address = left_load == right_load
         || assumptions.is_some_and(|facts| facts.addresses_known_equal(&left_load, &right_load));
     if !same_address || left_kind == right_kind {
@@ -3448,35 +3446,6 @@ pub(in crate::surface) fn describe_load_kind_mismatch(
     ))
 }
 
-/// The kind of read a still-unresolved comparison side is, when that side is
-/// exactly one load.
-fn unresolved_load_kind(value: &ProgramValue) -> Option<crate::kernel::LoadKind> {
-    if let ProgramValue::Int8(term) = value
-        && let Some(unsigned) = term.signed_byte_operand()
-    {
-        return matches!(
-            unresolved_load_kind(&ProgramValue::UInt8(unsigned.clone())),
-            Some(crate::kernel::LoadKind::UInt8)
-        )
-        .then_some(crate::kernel::LoadKind::Int8);
-    }
-    let term = match value.numeric_value() {
-        ProgramValue::Int8(term)
-        | ProgramValue::Bool(term)
-        | ProgramValue::Int16(term)
-        | ProgramValue::Int32(term)
-        | ProgramValue::UInt8(term)
-        | ProgramValue::UInt16(term)
-        | ProgramValue::UInt32(term)
-        | ProgramValue::Int64(term)
-        | ProgramValue::UInt64(term) => term,
-        _ => return None,
-    };
-    let word = crate::kernel::MachineOperandView::Old(widened_word(term));
-    word.read_kind()
-        .or_else(|| crate::kernel::registered_load_kind_for_variable(word.variable()?))
-}
-
 /// A read's kind in the reader's words.
 fn describe_load_kind(kind: crate::kernel::LoadKind) -> &'static str {
     use crate::kernel::LoadKind;
@@ -3499,34 +3468,91 @@ fn describe_load_kind(kind: crate::kernel::LoadKind) -> &'static str {
     }
 }
 
-/// The word a narrow value widened into 32 bits has (rule K8, a relation): a promoted
-/// read is still that read. Only the widening is read through; a σ keeps
-/// its own node here, as a reinterpretation of the read.
-fn widened_word(term: &OldMachineTerm) -> &OldMachineTerm {
-    match term.narrow_widening32_operand() {
-        Some((_, word)) => word,
-        None => term,
+/// Recover the written read across the narrow promotions used by diagnostics.
+fn unresolved_load(
+    value: &StoredProgramValue,
+) -> Option<(
+    crate::kernel::ScalarReadObservation,
+    Option<crate::kernel::LoadKind>,
+)> {
+    use crate::kernel::{MachineCastSpelling, MachineIntegerType as T, MachineOperandView};
+    let numeric = value.retained().numeric_value();
+    let mut word = match numeric.value().written_machine() {
+        Some((format, word)) if format.format().bits() <= 64 => word.written_input_view(),
+        _ if numeric.program_type() == ProgramType::Bool => match numeric.old_form() {
+            ProgramValue::Bool(word) => MachineOperandView::Old(word),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let signed_byte = if numeric.program_type() == ProgramType::Int8
+        && let Some((MachineCastSpelling::Generic, T::UInt8, T::Int8, child)) = word.cast()
+    {
+        word = child;
+        true
+    } else {
+        false
+    };
+    if let Some((_, child)) = word.narrow_widening32_operand() {
+        word = child;
+    }
+    let read = crate::kernel::scalar_read_observation(word)?;
+    let kind = if signed_byte {
+        (read.kind == crate::kernel::LoadKind::UInt8).then_some(crate::kernel::LoadKind::Int8)
+    } else {
+        Some(read.kind)
+    };
+    Some((read, kind))
+}
+
+fn same_read_version(
+    left: &crate::kernel::ScalarReadObservation,
+    right: &crate::kernel::ScalarReadObservation,
+) -> bool {
+    if left.point.read_version_id().is_some() && right.point.read_version_id().is_some() {
+        left.point == right.point
+    } else {
+        left.origin
+            .as_ref()
+            .unwrap_or(&left.point)
+            .shared_memory()
+            .read_identity()
+            == right
+                .origin
+                .as_ref()
+                .unwrap_or(&right.point)
+                .shared_memory()
+                .read_identity()
     }
 }
 
-fn unresolved_load(value: &ProgramValue) -> Option<crate::kernel::ScalarReadObservation> {
-    let term = match value.numeric_value() {
-        // A signed byte read is the conversion of the byte's unsigned read,
-        // so it reads that read's address.
-        ProgramValue::Int8(term) => term.signed_byte_operand().unwrap_or(term),
-        ProgramValue::Bool(term)
-        | ProgramValue::Int16(term)
-        | ProgramValue::Int32(term)
-        | ProgramValue::UInt8(term)
-        | ProgramValue::UInt16(term)
-        | ProgramValue::UInt32(term)
-        | ProgramValue::Int64(term)
-        | ProgramValue::UInt64(term) => term,
-        _ => return None,
+pub(super) fn same_cell_at_different_points(
+    left: &StoredProgramValue,
+    right: &StoredProgramValue,
+) -> bool {
+    if left.program_type().is_pointer() || right.program_type().is_pointer() {
+        if left.program_type() != right.program_type() {
+            return false;
+        }
+        let (Some(left), Some(right)) = (
+            left.value().pointer_read_cell(),
+            right.value().pointer_read_cell(),
+        ) else {
+            return false;
+        };
+        let (left_point, left_cell) = left.parts();
+        let (right_point, right_cell) = right.parts();
+        return left_cell == right_cell && left_point != right_point;
+    }
+    let (Some((left, left_kind)), Some((right, right_kind))) =
+        (unresolved_load(left), unresolved_load(right))
+    else {
+        return false;
     };
-    crate::kernel::scalar_read_observation(crate::kernel::MachineOperandView::Old(widened_word(
-        term,
-    )))
+    left_kind.is_some()
+        && left_kind == right_kind
+        && left.pointer == right.pointer
+        && !same_read_version(&left, &right)
 }
 
 /// The model field a comparison side stands for, if that side is exactly one
@@ -3535,11 +3561,16 @@ fn unresolved_load(value: &ProgramValue) -> Option<crate::kernel::ScalarReadObse
 /// The registry the mint filled is the only route: the field value is stored
 /// inside the instance fact, so the term carries no projection to read.
 pub(super) fn unresolved_model_field(
-    value: &ProgramValue,
+    value: &StoredProgramValue,
 ) -> Option<crate::kernel::model_fields::ModelFieldOrigin> {
-    let variable = crate::kernel::model_fields::algebraic_value_variable(
-        &crate::kernel::AlgebraicValue::Program(value.clone()),
-    )?;
+    let numeric = value.retained().numeric_value();
+    let variable = if let Some((_, word)) = numeric.value().written_machine() {
+        *word.written_input_view().variable()?
+    } else {
+        crate::kernel::model_fields::algebraic_value_variable(
+            crate::kernel::ResourceFieldValue::Program(numeric.old_form()),
+        )?
+    };
     crate::kernel::model_fields::registered_model_field_origin(variable)
 }
 
@@ -3550,7 +3581,7 @@ pub(super) fn unresolved_model_field(
 /// The two points are whole saved states, because a model field's version is
 /// the value stored in the instance rather than a point on the memory history.
 pub(super) fn describe_model_field_mismatch(
-    value: &ProgramValue,
+    value: &StoredProgramValue,
     here: &ExecutionState,
     there: &ExecutionState,
     since: &str,
@@ -3578,10 +3609,10 @@ pub(super) fn describe_model_field_mismatch(
 /// contract that reads a range it declares no resource for is told which
 /// write it has to rule out and how.
 pub(super) fn describe_unseparated_write(
-    value: &ProgramValue,
+    value: &StoredProgramValue,
     parameter_binding: ParameterBinding<'_>,
 ) -> Option<String> {
-    let read = unresolved_load(value)?;
+    let (read, _) = unresolved_load(value)?;
     let origin = read.origin.as_ref().unwrap_or(&read.point);
     let explanation = resource_tracker::explain_last_same(
         resource_tracker::TrackedResource::Cell {
@@ -3814,29 +3845,13 @@ pub(in crate::surface) fn describe_consumed_instance_field_read(
 /// equality, not a framing condition. Materialization may expose this directly
 /// by giving both reads their original memory identity.
 pub(super) fn describe_read_address_mismatch(
-    left: &ProgramValue,
-    right: &ProgramValue,
+    left: &StoredProgramValue,
+    right: &StoredProgramValue,
     parameter_binding: ParameterBinding<'_>,
 ) -> Option<String> {
-    let left = unresolved_load(left)?;
-    let right = unresolved_load(right)?;
-    let same_version =
-        if left.point.read_version_id().is_some() && right.point.read_version_id().is_some() {
-            left.point == right.point
-        } else {
-            left.origin
-                .as_ref()
-                .unwrap_or(&left.point)
-                .shared_memory()
-                .read_identity()
-                == right
-                    .origin
-                    .as_ref()
-                    .unwrap_or(&right.point)
-                    .shared_memory()
-                    .read_identity()
-        };
-    if left.pointer == right.pointer || !same_version {
+    let (left, _) = unresolved_load(left)?;
+    let (right, _) = unresolved_load(right)?;
+    if left.pointer == right.pointer || !same_read_version(&left, &right) {
         return None;
     }
     let left = describe_source_cell(&left.pointer, parameter_binding)?;
@@ -3866,12 +3881,12 @@ pub(super) struct ReadMemoryName {
 ///
 /// Called only while a failure is printed: one point lookup per side.
 pub(super) fn describe_read_memory(
-    value: &ProgramValue,
+    value: &StoredProgramValue,
     entry: Option<crate::kernel::program_point::ProgramPointId>,
     outcome: Option<crate::kernel::program_point::ProgramPointId>,
     recorded: Option<&crate::surface::RecordedStates>,
 ) -> Option<ReadMemoryName> {
-    let read = unresolved_load(value)?;
+    let (read, _) = unresolved_load(value)?;
     let named = |id: Option<crate::kernel::program_point::ProgramPointId>| {
         if id.is_some() && id == entry {
             Some(ReadMemoryName {
@@ -3946,14 +3961,14 @@ fn call_exit_function(selector: &ProgramPointSelector) -> Option<String> {
 /// The explanation for two evaluated sides that read one address at two
 /// program points.
 pub(super) fn describe_two_sided_version_mismatch(
-    left: &ProgramValue,
-    right: &ProgramValue,
+    left: &StoredProgramValue,
+    right: &StoredProgramValue,
     left_point: &str,
     right_point: &str,
     parameter_binding: ParameterBinding<'_>,
 ) -> Option<String> {
-    let left_read = unresolved_load(left)?;
-    let right_read = unresolved_load(right)?;
+    let (left_read, _) = unresolved_load(left)?;
+    let (right_read, _) = unresolved_load(right)?;
     if left_read.pointer != right_read.pointer {
         return None;
     }
@@ -6010,20 +6025,19 @@ pub(super) fn diagnostic_element_index_from_pointer_offset(
 
 /// Spell IEEE bits without host float formatting or NaN canonicalization.
 pub(in crate::surface) fn exact_float_literal_spelling(value: &ProgramValue) -> Option<String> {
-    use crate::kernel::MachineIntegerType;
-    match value {
-        ProgramValue::Float32(word) => {
-            let (MachineIntegerType::Int32 | MachineIntegerType::UInt32, bits) =
-                word.written_literal_bits()?
-            else {
-                return None;
-            };
+    exact_float_operand_spelling(crate::kernel::FloatOperandView::from_value(value)?)
+}
+
+fn exact_float_operand_spelling(value: crate::kernel::FloatOperandView<'_>) -> Option<String> {
+    use crate::kernel::{KernelFloatType, MachineIntegerType};
+    let (carrier, bits) = value.literal()?;
+    match (value.format(), carrier) {
+        (KernelFloatType::Float32, MachineIntegerType::Int32 | MachineIntegerType::UInt32)
+            if bits <= u128::from(u32::MAX) =>
+        {
             Some(format!("float32_from_bits(0x{bits:08x})"))
         }
-        ProgramValue::Float64(word) => {
-            let (MachineIntegerType::UInt64, bits) = word.written_literal_bits()? else {
-                return None;
-            };
+        (KernelFloatType::Float64, MachineIntegerType::UInt64) if bits <= u128::from(u64::MAX) => {
             Some(format!("float64_from_bits(0x{bits:016x}u64)"))
         }
         _ => None,
@@ -6083,6 +6097,9 @@ pub(super) fn describe_execution_value(
     use crate::kernel::MachineIntegerType as T;
     if let crate::kernel::ExecutionValue::Native(value) = value {
         return describe_program_value(value, parameter_binding);
+    }
+    if let Some(spelling) = value.float().and_then(exact_float_operand_spelling) {
+        return spelling;
     }
     let Some((format, word)) = value.written_machine() else {
         return describe_program_value(&value.native(), parameter_binding);
