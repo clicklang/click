@@ -36,7 +36,7 @@ impl<'a> Probe<'a> {
             return None;
         }
         let mut hash = crate::id_hash::FingerprintHasher::default();
-        for token in tokens(MachineOperandView::Old(word)) {
+        for (token, _) in tokens(MachineOperandView::Old(word)) {
             token?.hash(&mut hash);
         }
         Some(Self {
@@ -77,32 +77,56 @@ impl<'a> Probe<'a> {
         let Some(root) = stored.shared_operand() else {
             return false;
         };
-        tokens(MachineOperandView::Old(self.word)).eq(tokens(MachineOperandView::Shared(root)))
+        tokens(MachineOperandView::Old(self.word))
+            .map(|(token, _)| token)
+            .eq(tokens(MachineOperandView::Shared(root)).map(|(token, _)| token))
     }
 }
 
-fn tokens(root: MachineOperandView<'_>) -> impl Iterator<Item = Option<Token>> + '_ {
-    let mut pending = vec![root];
+pub(super) fn read_free_depth(word: &OldMachineTerm) -> Option<usize> {
+    if !matches!(
+        word,
+        OldMachineTerm::Binary { .. } | OldMachineTerm::Unary { .. }
+    ) {
+        return None;
+    }
+    let mut depth = 0;
+    for (token, level) in tokens(MachineOperandView::Old(word)) {
+        match token? {
+            Token::Cast(..) => return None,
+            Token::Leaf(WrittenMachineLeaf::Variable(variable))
+                if crate::kernel::is_load_variable(&variable) =>
+            {
+                return None;
+            }
+            _ => {}
+        }
+        depth = depth.max(level);
+    }
+    Some(depth)
+}
+
+fn tokens(root: MachineOperandView<'_>) -> impl Iterator<Item = (Option<Token>, usize)> + '_ {
+    let mut pending = vec![(root, 1)];
     std::iter::from_fn(move || {
-        let node = pending.pop()?;
-        Some(
-            if let Some((format, operation, [left, right])) = node.binary() {
-                pending.extend([right, left]);
-                Some(Token::Binary(operation, format))
-            } else if let Some((format, operation, operand)) = node.unary() {
-                pending.push(operand);
-                Some(Token::Unary(operation, format))
-            } else if let Some((spelling, from, to, operand)) = node.cast() {
-                pending.push(operand);
-                Some(Token::Cast(spelling, from, to))
-            } else {
-                node.written_leaf()
-                    .filter(|leaf| {
-                        !matches!(leaf, WrittenMachineLeaf::Variable(variable)
+        let (node, depth) = pending.pop()?;
+        let token = if let Some((format, operation, [left, right])) = node.binary() {
+            pending.extend([(right, depth + 1), (left, depth + 1)]);
+            Some(Token::Binary(operation, format))
+        } else if let Some((format, operation, operand)) = node.unary() {
+            pending.push((operand, depth + 1));
+            Some(Token::Unary(operation, format))
+        } else if let Some((spelling, from, to, operand)) = node.cast() {
+            pending.push((operand, depth + 1));
+            Some(Token::Cast(spelling, from, to))
+        } else {
+            node.written_leaf()
+                .filter(|leaf| {
+                    !matches!(leaf, WrittenMachineLeaf::Variable(variable)
                         if crate::kernel::registered_load_kind_for_variable(variable).is_some())
-                    })
-                    .map(Token::Leaf)
-            },
-        )
+                })
+                .map(Token::Leaf)
+        };
+        Some((token, depth))
     })
 }

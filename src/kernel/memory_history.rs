@@ -1,12 +1,13 @@
 use super::primitives::*;
 use super::reasoning::*;
 use super::resource_tracker::cell_source::*;
-use crate::kernel::execution_value::storage_keys::ScalarAtom;
+use crate::kernel::execution_value::storage_keys::{ScalarAtom, ScalarStorageKey};
 use crate::kernel::{BitvectorUnaryOp, MachineCastSpelling, cast_term};
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{ExecutionFactSource, ExecutionValue};
 
 use std::collections::BTreeSet;
+use std::hash::Hash;
 
 /// Results retained from the actual selected read query, never reconstructed
 /// by the terminal renderer under a different arena or assumption context.
@@ -4747,9 +4748,18 @@ fn prove_program_condition_fact_transport_with_assumptions(
 /// cells resolve to their values and remaining loads use the canonical
 /// memory for their pointer.
 pub(crate) fn canonicalize_atomic_loads(term: &OldMachineTerm) -> OldMachineTerm {
-    let cacheable = term_is_shallow_structural_cache_key(term);
-    if cacheable
-        && let Some(hit) = ATOMIC_LOADS_CACHE.with(|cache| cache.borrow().get(term).cloned())
+    match canonical_word_key(term) {
+        CanonicalWordInput::Unchanged => term.clone(),
+        CanonicalWordInput::Rewrite(key) => canonicalize_atomic_loads_for_key(term, key.as_ref()),
+    }
+}
+
+pub(in crate::kernel) fn canonicalize_atomic_loads_for_key(
+    term: &OldMachineTerm,
+    key: Option<&CanonicalWordKey>,
+) -> OldMachineTerm {
+    if let Some(key) = key
+        && let Some(hit) = ATOMIC_LOADS_CACHE.with(|cache| cache.borrow().get(key).cloned())
     {
         return hit;
     }
@@ -4759,8 +4769,8 @@ pub(crate) fn canonicalize_atomic_loads(term: &OldMachineTerm) -> OldMachineTerm
         "canonicalize atomic loads: miss",
         || canonicalize_atomic_loads_deep(term),
     );
-    if cacheable {
-        ATOMIC_LOADS_CACHE.with(|cache| cache.borrow_mut().insert(term.clone(), result.clone()));
+    if let Some(key) = key {
+        ATOMIC_LOADS_CACHE.with(|cache| cache.borrow_mut().insert(key.clone(), result.clone()));
     }
     result
 }
@@ -4770,7 +4780,7 @@ thread_local! {
         std::collections::HashMap<crate::kernel::SharedMemory, SymbolicMemory>,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
     static ATOMIC_LOADS_CACHE: std::cell::RefCell<
-        std::collections::HashMap<OldMachineTerm, OldMachineTerm>,
+        std::collections::HashMap<CanonicalWordKey, OldMachineTerm>,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
     #[cfg(test)]
     static ATOMIC_CANONICALIZATION_TERM_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -4799,13 +4809,110 @@ pub(crate) fn clear_canonical_form_caches() {
     crate::kernel::resource_tracker::clear_version_memos();
 }
 
+/// A canonicalization memo stores a complete transformed output. Equal words
+/// may share the scalar projection only when their selected producers agree.
+#[derive(Clone, Eq, PartialEq, Hash)]
+pub(in crate::kernel) enum CanonicalWordKey {
+    Atom(ScalarAtom),
+    SelectedAtom(ScalarAtom, CanonicalSource),
+    Syntax(ScalarStorageKey, Vec<CanonicalSource>),
+}
+
+#[derive(Clone)]
+pub(in crate::kernel) enum CanonicalSource {
+    Read(ProgramPoint, Address),
+    Address(Address, Option<crate::kernel::effective_type::CAccessClass>),
+    Count(SharedPureApplication),
+    Root(KernelTerm),
+}
+
+// The enclosing key owns each handle while its local identity is in use.
+#[derive(Eq, PartialEq, Hash)]
+enum SourceIdentity<'a, R> {
+    Read(R, usize),
+    Address(
+        usize,
+        &'a Option<crate::kernel::effective_type::CAccessClass>,
+    ),
+    Count(usize),
+    Root(u64),
+}
+
+impl CanonicalSource {
+    fn identity(&self) -> SourceIdentity<'_, impl Eq + Hash + '_> {
+        match self {
+            Self::Read(point, address) => SourceIdentity::Read(
+                point.written_read_key(),
+                address.shared().written_handle_id(),
+            ),
+            Self::Address(address, class) => {
+                SourceIdentity::Address(address.shared().written_handle_id(), class)
+            }
+            Self::Count(application) => SourceIdentity::Count(application.payload_id()),
+            Self::Root(root) => SourceIdentity::Root(root.id()),
+        }
+    }
+}
+impl PartialEq for CanonicalSource {
+    fn eq(&self, other: &Self) -> bool {
+        self.identity() == other.identity()
+    }
+}
+impl Eq for CanonicalSource {}
+impl Hash for CanonicalSource {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.identity().hash(state)
+    }
+}
+
+pub(in crate::kernel) enum CanonicalWordInput {
+    Unchanged,
+    Rewrite(Option<CanonicalWordKey>),
+}
+
+pub(in crate::kernel) fn canonical_word_key(term: &OldMachineTerm) -> CanonicalWordInput {
+    use CanonicalWordInput::{Rewrite, Unchanged};
+    if let Some(atom) = ScalarAtom::native(term) {
+        let source = match term {
+            OldMachineTerm::MemoryLoad(point, cell, _) => {
+                CanonicalSource::Read(point.point().clone(), cell.address().clone())
+            }
+            OldMachineTerm::PureApplicationCount(app) => CanonicalSource::Count(app.clone()),
+            OldMachineTerm::SharedLeaf(leaf) => CanonicalSource::Root(leaf.root().clone()),
+            _ => return Rewrite(Some(CanonicalWordKey::Atom(atom))),
+        };
+        return Rewrite(Some(CanonicalWordKey::SelectedAtom(atom, source)));
+    }
+    if let Some(depth) = SharedMachineIntegerTerm::read_free_arithmetic_depth(term) {
+        return if depth <= MAX_RECURSIVE_KEY_DEPTH {
+            Unchanged
+        } else {
+            Rewrite(None)
+        };
+    }
+    let mut sources = Vec::new();
+    if !shallow_canonical_sources(term, &mut sources) {
+        return Rewrite(None);
+    }
+    Rewrite(Some(CanonicalWordKey::Syntax(
+        ScalarStorageKey::native(term),
+        sources,
+    )))
+}
+
 /// Recursive `Hash` and `Eq` implementations make a whole-term cache key
 /// unsafe at arbitrary depth. This iterative preflight controls only whether
 /// memoization is used. Shared address indices are retained children whose
 /// keys hash by identity; this preflight does not reopen their expressions.
 /// The remaining explicit native term and offset structure determines depth.
+#[cfg(test)]
 pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> bool {
-    const MAX_RECURSIVE_KEY_DEPTH: usize = 256;
+    shallow_canonical_sources(term, &mut Vec::new())
+}
+
+const MAX_RECURSIVE_KEY_DEPTH: usize = 256;
+
+fn shallow_canonical_sources(term: &OldMachineTerm, sources: &mut Vec<CanonicalSource>) -> bool {
     enum Node<'a> {
         Term(&'a OldMachineTerm, usize),
         Condition(&'a StoredConditionTerm, usize),
@@ -4819,14 +4926,29 @@ pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> boo
         if depth > MAX_RECURSIVE_KEY_DEPTH {
             return false;
         }
+        if let Node::Condition(condition, _) = &node
+            && let Some(root) = condition.root()
+        {
+            sources.push(CanonicalSource::Root(root.clone()));
+        }
         match node {
             Node::Term(term, depth) => match term {
-                OldMachineTerm::SharedLeaf(_) => {}
+                OldMachineTerm::SharedLeaf(leaf) => {
+                    sources.push(CanonicalSource::Root(leaf.root().clone()))
+                }
                 OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {}
-                OldMachineTerm::MemoryLoad(_, pointer, _) => {
+                OldMachineTerm::MemoryLoad(point, pointer, _) => {
+                    sources.push(CanonicalSource::Read(
+                        point.point().clone(),
+                        pointer.address().clone(),
+                    ));
                     pending.push(Node::Offset(&pointer.offset, depth + 1));
                 }
-                OldMachineTerm::IntegerAddress(pointer, _) => {
+                OldMachineTerm::IntegerAddress(pointer, class) => {
+                    sources.push(CanonicalSource::Address(
+                        pointer.as_ref().clone(),
+                        class.class(),
+                    ));
                     pending.push(Node::Offset(&pointer.offset, depth + 1));
                 }
                 crate::kernel::binary_machine_term!(left, right) => {
@@ -4881,10 +5003,14 @@ pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> boo
                             .map(|argument| Node::Term(argument, depth + 1)),
                     );
                 }
+                OldMachineTerm::PureApplicationCount(application) => {
+                    sources.push(CanonicalSource::Count(application.clone()))
+                }
+                OldMachineTerm::IntegerToMachine { value, .. } => {
+                    sources.push(CanonicalSource::Root(value.root().clone()))
+                }
                 OldMachineTerm::ClickFunctionApplication { .. }
-                | OldMachineTerm::PureApplicationCount(_)
-                | OldMachineTerm::AlgebraicMatch { .. }
-                | OldMachineTerm::IntegerToMachine { .. } => {}
+                | OldMachineTerm::AlgebraicMatch { .. } => return false,
             },
             Node::Condition(condition, _) if condition.producer_view().constant().is_some() => {}
             Node::Condition(condition, depth)
@@ -8073,6 +8199,34 @@ mod opaque_pointer_frame_tests {
         assert!(wide_read_has_recorded_value(&read, &bits, &context));
         assert!(wide_read_has_recorded_value(&bits, &read, &context));
         assert!(!same_value());
+    }
+
+    #[test]
+    fn cached_canonical_words_keep_each_integer_address_declaration() {
+        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+        for classes in [
+            [CScalarClass::Int, CScalarClass::Char],
+            [CScalarClass::Char, CScalarClass::Int],
+        ] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let address = Address::symbolic(Variable(998897));
+            for class in classes {
+                let input = OldMachineTerm::IntegerAddress(
+                    Box::new(address.clone()),
+                    AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
+                );
+                for selected in [
+                    canonicalize_atomic_loads(&input),
+                    crate::kernel::canonical_term(&input),
+                ] {
+                    let OldMachineTerm::IntegerAddress(selected, declaration) = selected else {
+                        panic!("integer address")
+                    };
+                    assert_eq!(*selected, address);
+                    assert_eq!(declaration.class(), Some(CAccessClass::Scalar(class)));
+                }
+            }
+        }
     }
 
     #[test]

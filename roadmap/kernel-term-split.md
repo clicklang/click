@@ -1183,6 +1183,11 @@ Stored binary operations with written leaves keep their operator, format and
 two typed operands. Unsized argument slots use the same producer and can
 compare or hash it before any caller requests a written machine word.
 
+Canonical word and atomic load memos retain typed keys with the selected
+producer's written read point and address declaration. Both memo layers
+share the same prepared key. Read-free arithmetic keeps its written form
+without running canonicalization.
+
 Step 21 remains open for the remaining compound word slots, observation inputs
 and machine-keyed maps.
 
