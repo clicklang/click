@@ -654,9 +654,8 @@ fn rewrite_guard(
             to: T::UInt8,
             value: StoredConditionTerm::from_root(root.clone())?,
         };
-        let from = from.written_predicate_operand();
-        let to = to.written_predicate_operand();
-        if super::matches_rewrite_source(&guard, &from) {
+        if super::matches_rewrite_source(&guard, &from.written_predicate_operand()) {
+            let to = to.written_predicate_operand();
             return Some(if to.as_ref() == &guard {
                 root.clone()
             } else {
@@ -665,7 +664,7 @@ fn rewrite_guard(
         }
         let call = KernelTermExport::written_boolean_call(root).ok()?;
         return Some(super::super::term_rewrite::TermRewrite::rewrite_call_guard(
-            root, &call, &from, &to,
+            root, &call, from, to,
         ));
     }
     let guard = OldMachineTerm::BoolCast {
