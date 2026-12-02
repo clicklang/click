@@ -4,7 +4,6 @@
 //! the uniform arithmetic variants through this split and its rebuild.
 
 use super::*;
-use crate::kernel::unary_term;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineUnaryOp, OverflowOperation};
 use crate::kernel::{MachineCastSpelling, cast_op};
 
@@ -20,7 +19,7 @@ pub(crate) enum BitvectorBinaryOp {
 /// A one-operand arithmetic [`OldMachineTerm`] operator or conversion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) enum BitvectorUnaryOp {
-    /// A format-carrying machine operator ([`OldMachineTerm::Unary`]).
+    /// A format-carrying machine operator ([`OldMachineTerm::RetainedUnary`]).
     Machine(MachineIntegerType, MachineUnaryOp),
     /// A conversion ([`OldMachineTerm::Cast`]): its spelling and formats.
     Cast {
@@ -51,7 +50,10 @@ impl OldMachineTerm {
     pub(crate) fn machine_operator(&self) -> Option<MachineOperator> {
         match self {
             Self::Binary { op, format, .. } => Some(MachineOperator::Binary(*op, *format)),
-            Self::Unary { op, format, .. } => Some(MachineOperator::Unary(*op, *format)),
+            Self::RetainedUnary(unary) => {
+                let (format, op, _) = unary.parts();
+                Some(MachineOperator::Unary(op, format))
+            }
             Self::Cast { spelling, .. } => Some(MachineOperator::Cast(*spelling)),
             _ => None,
         }
@@ -80,8 +82,7 @@ impl OldMachineTerm {
             | Self::MemoryLoad(..)
             | Self::IntegerAddress(_, _)
             | Self::IntegerToMachine { .. }
-            | unary_term!(Int32, BitwiseNot, _)
-            | Self::Unary { .. }
+            | Self::RetainedUnary(_)
             | Self::Cast { .. }
             | Self::BoolCast { .. } => None,
         }
@@ -92,11 +93,10 @@ impl OldMachineTerm {
     pub(crate) fn as_unary(&self) -> Option<(BitvectorUnaryOp, &Self)> {
         match self {
             Self::SharedLeaf(_) | Self::PureApplicationCount(_) => None,
-            Self::Unary {
-                format,
-                op,
-                operand,
-            } => Some((BitvectorUnaryOp::Machine(*format, *op), operand)),
+            Self::RetainedUnary(unary) => {
+                let (format, op, _) = unary.parts();
+                Some((BitvectorUnaryOp::Machine(format, op), unary.written_child()))
+            }
             Self::Cast {
                 spelling,
                 value,
@@ -298,11 +298,7 @@ impl BitvectorUnaryOp {
         };
         let value = Box::new(value);
         match self {
-            Self::Machine(format, op) => OldMachineTerm::Unary {
-                format,
-                op,
-                operand: value,
-            },
+            Self::Machine(format, op) => OldMachineTerm::written_unary(format, op, *value),
             Self::Cast { spelling, from, to } => OldMachineTerm::Cast {
                 spelling,
                 value,

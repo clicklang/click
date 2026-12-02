@@ -13,7 +13,6 @@
 //! explain why the width stays implied and is checked here instead.
 
 use super::*;
-use crate::kernel::unary_term;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineOperandView, OverflowOperation};
 use crate::kernel::{MachineCastSpelling, cast_term};
 
@@ -218,7 +217,7 @@ fn operands(site: &'static str, width: CarrierWidth, terms: &[&OldMachineTerm]) 
 }
 
 /// The width of a format-carrying operator ([`OldMachineTerm::Binary`],
-/// [`OldMachineTerm::Unary`]) other than a 32-bit one: the 64-bit formats,
+/// [`OldMachineTerm::RetainedUnary`]) other than a 32-bit one: the 64-bit formats,
 /// and the 8- and 16-bit formats' native sign-free operators
 /// (`+ - * & | ^ <<` and `~`, [`is_native_narrow_operator`]). A node at any
 /// other format, or a narrow node of another operator, is malformed, and is
@@ -295,7 +294,12 @@ pub(crate) fn term_width(term: &OldMachineTerm) -> WidthResult {
         crate::kernel::binary_bitvector32_term!(l, r) => {
             operands("32-bit operator", Bits32, &[l, r])
         }
-        unary_term!(Bits32, BitwiseNot, value) => operands("32-bit operator", Bits32, &[value]),
+        crate::kernel::OldMachineTerm::RetainedUnary(unary)
+            if unary.parts().0.format().bits() == 32 =>
+        {
+            let value = unary.written_child();
+            operands("32-bit operator", Bits32, &[value])
+        }
         T::If {
             condition,
             then_term,
@@ -390,22 +394,19 @@ pub(crate) fn term_width(term: &OldMachineTerm) -> WidthResult {
                 operands(site, width, &[left, right])
             }
         }
-        T::Unary {
-            format,
-            op,
-            operand,
-        } => {
+        T::RetainedUnary(unary) => {
+            let (format, op, _) = unary.parts();
             let width = machine_operator_width(
                 "format-carrying unary operator",
-                *format,
-                *op == crate::kernel::MachineUnaryOp::BitwiseNot,
+                format,
+                op == crate::kernel::MachineUnaryOp::BitwiseNot,
             )?;
             let site = if width == Bits64 {
                 "64-bit operator"
             } else {
                 "narrow operator"
             };
-            operands(site, width, &[operand])
+            operands(site, width, &[unary.written_child()])
         }
         T::FloatArithmetic(operation) => {
             let (site, width) = match operation.format() {
@@ -442,7 +443,11 @@ pub(crate) fn root_width(term: &OldMachineTerm) -> Option<CarrierWidth> {
         | T::ClickFunctionApplication { .. }
         | T::AlgebraicMatch { .. } => return None,
         crate::kernel::binary_bitvector32_term!(_l, _r) => Bits32,
-        unary_term!(Bits32, BitwiseNot, _value) => Bits32,
+        crate::kernel::OldMachineTerm::RetainedUnary(unary)
+            if unary.parts().0.format().bits() == 32 =>
+        {
+            Bits32
+        }
         T::MemoryLoad(_, _, kind) => CarrierWidth::of_load(*kind),
         T::IntegerToMachine { destination, .. } => CarrierWidth::of_machine_type(*destination),
         T::BoolCast { to, .. } => CarrierWidth::of_machine_type(*to),
@@ -457,7 +462,8 @@ pub(crate) fn root_width(term: &OldMachineTerm) -> Option<CarrierWidth> {
         | cast_term!(UInt64FromInt32, _)
         | cast_term!(UInt64FromInt64, _) => Bits64,
         cast_term!(UInt32From64, _) => Bits32,
-        T::Binary { format, .. } | T::Unary { format, .. } => CarrierWidth::native(*format),
+        T::Binary { format, .. } => CarrierWidth::native(*format),
+        T::RetainedUnary(unary) => CarrierWidth::native(unary.parts().0),
         T::FloatArithmetic(operation) => match operation.format() {
             crate::kernel::KernelFloatType::Float32 => Bits32,
             crate::kernel::KernelFloatType::Float64 => Bits64,

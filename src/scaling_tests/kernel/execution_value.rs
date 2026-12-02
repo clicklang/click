@@ -905,3 +905,47 @@ fn numeric_cells_retain_and_hash_shared_word_syntax() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
+
+#[test]
+fn retained_complement_in_a_written_sum_preserves_its_shared_operands() {
+    use std::hash::Hash;
+
+    for depth in [16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = MachineIntegerType::Int32;
+        let mut operand =
+            KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(1024923));
+        for _ in 0..depth {
+            operand = KernelTerm::machine_binary_shared(
+                ty,
+                MachineBinaryOp::Add,
+                [operand.clone(), operand],
+            );
+        }
+        let root =
+            KernelTerm::machine_unary_shared(ty, MachineUnaryOp::BitwiseNot, operand.clone());
+        let exports = KernelTermExport::machine_export_count();
+        let (unary, export_work) = crate::instrumentation::measure_deterministic_work(|| {
+            KernelTermExport::machine(&root).unwrap()
+        });
+        assert_eq!(export_work, 1);
+        assert_eq!(KernelTermExport::machine_export_count(), exports + 1);
+        let sum = OldMachineTerm::Binary {
+            op: MachineBinaryOp::Add,
+            format: ty,
+            left: Box::new(unary),
+            right: Box::new(OldMachineTerm::constant(1)),
+        };
+        let (stored, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let stored = KernelTerm::owned_written_machine_operand(ty, sum);
+            stored
+                .scalar_storage_key()
+                .hash(&mut std::collections::hash_map::DefaultHasher::new());
+            stored
+        });
+        assert!(work <= 10 * depth + 64, "depth={depth}, work={work}");
+        assert!(!stored.has_cached_native_argument());
+        assert!(!operand.has_cached_native_argument());
+        assert_eq!(KernelTermExport::machine_export_count(), exports + 1);
+    }
+}

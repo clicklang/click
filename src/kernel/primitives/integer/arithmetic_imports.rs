@@ -30,7 +30,7 @@ impl<'a> Probe<'a> {
         if !matches!(
             word,
             OldMachineTerm::Binary { .. }
-                | OldMachineTerm::Unary { .. }
+                | OldMachineTerm::RetainedUnary(_)
                 | OldMachineTerm::Cast { .. }
         ) {
             return None;
@@ -97,7 +97,7 @@ pub(super) fn matches_native_root(word: &OldMachineTerm, root: &KernelTerm) -> b
 pub(super) fn read_free_depth(word: &OldMachineTerm) -> Option<usize> {
     if !matches!(
         word,
-        OldMachineTerm::Binary { .. } | OldMachineTerm::Unary { .. }
+        OldMachineTerm::Binary { .. } | OldMachineTerm::RetainedUnary(_)
     ) {
         return None;
     }

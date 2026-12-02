@@ -327,11 +327,7 @@ fn a_format_carrying_operator_at_a_format_without_such_nodes_is_refused() {
             }),
             "{format:?}"
         );
-        let unary = OldMachineTerm::Unary {
-            format,
-            op: MachineUnaryOp::BitwiseNot,
-            operand: x.clone(),
-        };
+        let unary = OldMachineTerm::written_unary(format, MachineUnaryOp::BitwiseNot, (*x).clone());
         if format.format().bits() > 64 {
             assert_eq!(
                 term_width(&unary),
@@ -381,11 +377,8 @@ fn a_format_carrying_operator_at_a_format_without_such_nodes_is_refused() {
             right: x.clone(),
         };
         assert_eq!(term_width(&sum), Ok(Some(CarrierWidth::Bits32)));
-        let complement = OldMachineTerm::Unary {
-            format,
-            op: MachineUnaryOp::BitwiseNot,
-            operand: x.clone(),
-        };
+        let complement =
+            OldMachineTerm::written_unary(format, MachineUnaryOp::BitwiseNot, (*x).clone());
         assert_eq!(term_width(&complement), Ok(Some(CarrierWidth::Bits32)));
     }
 }

@@ -1,9 +1,9 @@
 //! Simple-step dispatch (`apply_step`) and checked frame application.
 
 use super::*;
+use crate::kernel::binary_term;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{LoweringIntroduction, MachineOperandView, StoredConditionTerm};
-use crate::kernel::{binary_term, unary_term};
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
 fn is_positive_predecessor_goal(proposition: &crate::kernel::Proposition) -> bool {
@@ -245,7 +245,10 @@ fn signed_goal_shape_flags(goal: &crate::kernel::Proposition) -> Option<(bool, b
                 pending.push(left);
                 pending.push(right);
             }
-            unary_term!(Int32, BitwiseNot, inner) => {
+            crate::kernel::OldMachineTerm::RetainedUnary(unary)
+                if unary.parts().0 == crate::kernel::MachineIntegerType::Int32 =>
+            {
+                let inner = unary.written_child();
                 pending.push(inner);
             }
             crate::kernel::OldMachineTerm::PureFunctionApplication { arguments, .. } => {

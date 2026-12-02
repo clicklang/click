@@ -1,12 +1,12 @@
 use super::*;
 use crate::kernel::MachineBinaryOp;
+use crate::kernel::binary_term;
 use crate::kernel::constant_u32;
 use crate::kernel::{
     BooleanOperandView, CompareRelation, MachineIntegerType, MachineOperandView, OverflowOperation,
     StoredMachineTerm,
 };
 use crate::kernel::{OffsetTree as _, OffsetView};
-use crate::kernel::{binary_term, unary_term};
 use crate::surface::proof_diagnostics::render::{
     render_resource_diagnostic, render_resource_fact_diagnostic, render_resource_facts_diagnostic,
 };
@@ -8851,7 +8851,10 @@ fn describe_machine_operand(
         OldMachineTerm::RetainedVariable(variable) => {
             describe_machine_variable(*variable.variable(), parameter_binding)
         }
-        unary_term!(Int32, BitwiseNot, value) => {
+        crate::kernel::OldMachineTerm::RetainedUnary(unary)
+            if unary.parts().0 == crate::kernel::MachineIntegerType::Int32 =>
+        {
+            let value = unary.written_child();
             format!(
                 "~{}",
                 describe_bitvector_with_context(value, parameter_binding)
@@ -8864,7 +8867,8 @@ fn describe_machine_operand(
                 describe_bitvector_with_context(value, parameter_binding)
             )
         }
-        OldMachineTerm::Unary { operand: value, .. } => {
+        OldMachineTerm::RetainedUnary(unary) => {
+            let value = unary.written_child();
             format!(
                 "~{}",
                 describe_bitvector_with_context(value, parameter_binding)

@@ -5331,7 +5331,7 @@ fn select_scalar_reads_impl(
                 if !*may_have_pointer {
                     *may_have_pointer = match term {
                         OldMachineTerm::Binary { .. }
-                        | OldMachineTerm::Unary { .. }
+                        | OldMachineTerm::RetainedUnary(_)
                         | OldMachineTerm::RetainedLiteral(_) => false,
                         OldMachineTerm::RetainedVariable(variable) => {
                             is_load_variable(variable.variable())

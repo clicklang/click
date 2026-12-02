@@ -15,7 +15,7 @@ pub(crate) struct WrittenCompound {
 #[derive(Debug)]
 pub(crate) enum WrittenCompoundPart {
     Binary(MachineBinaryOp, MachineIntegerType),
-    Unary(MachineIntegerType, MachineUnaryOp),
+    Unary(StoredMachineUnary),
     Cast(MachineCastSpelling, MachineIntegerType, MachineIntegerType),
     Choice(StoredConditionTerm),
     Fold(Variable, Variable),
@@ -91,14 +91,7 @@ impl WrittenCompound {
                     pending.extend([*right, *left]);
                     Part::Binary(op, format)
                 }
-                Old::Unary {
-                    format,
-                    op,
-                    operand,
-                } => {
-                    pending.push(*operand);
-                    Part::Unary(format, op)
-                }
+                Old::RetainedUnary(unary) => Part::Unary(unary),
                 Old::Cast {
                     spelling,
                     from,
@@ -147,14 +140,19 @@ impl WrittenCompound {
                 },
             });
         }
-        let leaf_arithmetic = parts
-            .iter()
-            .all(|part| matches!(part, Part::Binary(..) | Part::Unary(..) | Part::Atom(_)));
-        let has_written_source = parts.iter().any(|part| match part {
-            Part::Choice(_) | Part::Fold(..) | Part::Match(..) => true,
-            Part::Leaf(slot) => slot.has_written_source(),
-            Part::Binary(..) | Part::Unary(..) | Part::Cast(..) | Part::Atom(_) => false,
-        });
+        let mut leaf_arithmetic = true;
+        let mut has_written_source = false;
+        for part in &parts {
+            let (plain, source) = match part {
+                Part::Binary(..) | Part::Atom(_) => (true, false),
+                Part::Unary(unary) => unary.written_syntax(),
+                Part::Cast(..) => (false, false),
+                Part::Choice(_) | Part::Fold(..) | Part::Match(..) => (false, true),
+                Part::Leaf(slot) => (false, slot.has_written_source()),
+            };
+            leaf_arithmetic &= plain;
+            has_written_source |= source;
+        }
         Self {
             parts: parts.into_boxed_slice(),
             leaf_arithmetic,
@@ -163,11 +161,11 @@ impl WrittenCompound {
         }
     }
 
-    pub(super) fn has_written_source(&self) -> bool {
+    pub(in crate::kernel::primitives::kernel_term) fn has_written_source(&self) -> bool {
         self.has_written_source
     }
 
-    pub(super) fn is_leaf_arithmetic(&self) -> bool {
+    pub(in crate::kernel::primitives::kernel_term) fn is_leaf_arithmetic(&self) -> bool {
         self.leaf_arithmetic
     }
 
@@ -189,11 +187,7 @@ impl WrittenCompound {
                         left: Box::new(values.pop().expect("left operand")),
                         right: Box::new(values.pop().expect("right operand")),
                     },
-                    Part::Unary(format, op) => Old::Unary {
-                        op: *op,
-                        format: *format,
-                        operand: Box::new(values.pop().expect("unary operand")),
-                    },
+                    Part::Unary(unary) => Old::RetainedUnary(unary.clone()),
                     Part::Cast(spelling, from, to) => Old::Cast {
                         spelling: *spelling,
                         from: *from,

@@ -303,11 +303,11 @@ mod tests {
         let native = OldMachineTerm::Binary {
             op: MachineBinaryOp::Add,
             format,
-            left: Box::new(OldMachineTerm::Unary {
+            left: Box::new(OldMachineTerm::written_unary(
                 format,
-                op: MachineUnaryOp::BitwiseNot,
-                operand: Box::new(OldMachineTerm::var(Variable(10994062))),
-            }),
+                MachineUnaryOp::BitwiseNot,
+                OldMachineTerm::var(Variable(10994062)),
+            )),
             right: Box::new(OldMachineTerm::constant(7)),
         };
         let descriptor = StoredMachineTerm::new(format, native.clone());
@@ -585,7 +585,7 @@ fn is_shallow_machine_arithmetic(
     accepts_atom: impl Fn(&OldMachineTerm) -> bool,
 ) -> bool {
     match term {
-        OldMachineTerm::Unary { operand, .. } => accepts_atom(operand),
+        OldMachineTerm::RetainedUnary(_) => false,
         OldMachineTerm::Binary { left, right, .. } => accepts_atom(left) && accepts_atom(right),
         _ => accepts_atom(term),
     }
@@ -602,7 +602,6 @@ fn written_arithmetic_operand(
     enum Frame<'a> {
         Visit(MachineIntegerType, &'a OldMachineTerm),
         Binary(MachineIntegerType, MachineIntegerType, MachineBinaryOp),
-        Unary(MachineIntegerType, MachineIntegerType, MachineUnaryOp),
         Cast(
             MachineIntegerType,
             MachineCastSpelling,
@@ -631,14 +630,10 @@ fn written_arithmetic_operand(
                     pending.push(Frame::Visit(right_format, right));
                     pending.push(Frame::Visit(*format, left));
                 }
-                OldMachineTerm::Unary {
-                    format,
-                    op,
-                    operand,
-                } => {
-                    crate::instrumentation::record_deterministic_work(1);
-                    pending.push(Frame::Unary(result, *format, *op));
-                    pending.push(Frame::Visit(*format, operand));
+                OldMachineTerm::RetainedUnary(unary) => {
+                    // A typed operand may contain a written load name.
+                    retain_numeric_import = false;
+                    operands.push(unary.root().with_machine_observation_type(result));
                 }
                 OldMachineTerm::Cast {
                     spelling,
@@ -683,17 +678,6 @@ fn written_arithmetic_operand(
                     [left, right],
                 ));
             }
-            Frame::Unary(result, format, op) => {
-                let operand = operands.pop().expect("unary arithmetic operand");
-                operands.push(KernelTerm::intern(
-                    KernelType::Program(result.program_type()),
-                    KernelTermNode::MachineUnary {
-                        format,
-                        operator: op,
-                        operand,
-                    },
-                ));
-            }
             Frame::Cast(result, encoding, source, destination) => {
                 let operand = operands.pop().expect("cast operand");
                 operands.push(KernelTerm::intern(
@@ -728,7 +712,7 @@ fn written_machine_comparison(
         is_machine_atom(term)
             || matches!(
                 term,
-                OldMachineTerm::Unary { .. }
+                OldMachineTerm::RetainedUnary(_)
                     | OldMachineTerm::Binary { .. }
                     | OldMachineTerm::Cast { .. }
             )
@@ -2169,11 +2153,11 @@ mod protocol_value_tests {
         let format = MachineIntegerType::Int32;
         let op = OverflowOperation::Subtract;
         let word = OldMachineTerm::var(Variable(982870));
-        let mask = OldMachineTerm::Unary {
-            format: MachineIntegerType::UInt32,
-            op: MachineUnaryOp::BitwiseNot,
-            operand: Box::new(word.clone()),
-        };
+        let mask = OldMachineTerm::written_unary(
+            MachineIntegerType::UInt32,
+            MachineUnaryOp::BitwiseNot,
+            word.clone(),
+        );
         let written = StoredConditionTerm::written_overflow(
             format,
             op,
@@ -2490,16 +2474,16 @@ mod protocol_value_tests {
         ] {
             let mut operand = initial;
             for index in 0..24 {
-                operand = OldMachineTerm::Unary {
-                    format: signed,
-                    op: MachineUnaryOp::BitwiseNot,
-                    operand: Box::new(OldMachineTerm::Binary {
+                operand = OldMachineTerm::written_unary(
+                    signed,
+                    MachineUnaryOp::BitwiseNot,
+                    OldMachineTerm::Binary {
                         format: unsigned,
                         op: MachineBinaryOp::ShiftRight,
                         left: Box::new(operand),
                         right: Box::new(OldMachineTerm::var(Variable(10993900 + index))),
-                    }),
-                };
+                    },
+                );
             }
 
             let variable = OldMachineTerm::var(Variable(10993999));
@@ -2602,11 +2586,11 @@ mod protocol_value_tests {
             let operand = OldMachineTerm::Binary {
                 format,
                 op: MachineBinaryOp::Add,
-                left: Box::new(OldMachineTerm::Unary {
+                left: Box::new(OldMachineTerm::written_unary(
                     format,
-                    op: MachineUnaryOp::BitwiseNot,
-                    operand: Box::new(OldMachineTerm::var(name)),
-                }),
+                    MachineUnaryOp::BitwiseNot,
+                    OldMachineTerm::var(name),
+                )),
                 right: Box::new(one),
             };
             let written = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
@@ -2633,11 +2617,11 @@ mod protocol_value_tests {
             (
                 MachineIntegerType::Int32,
                 CompareRelation::GreaterEqual,
-                OldMachineTerm::Unary {
-                    format: MachineIntegerType::Int32,
-                    op: MachineUnaryOp::BitwiseNot,
-                    operand: Box::new(unsigned.clone()),
-                },
+                OldMachineTerm::written_unary(
+                    MachineIntegerType::Int32,
+                    MachineUnaryOp::BitwiseNot,
+                    unsigned.clone(),
+                ),
                 OldMachineTerm::Binary {
                     format: MachineIntegerType::UInt32,
                     op: MachineBinaryOp::Divide,

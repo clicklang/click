@@ -1,7 +1,7 @@
 use super::*;
+use crate::kernel::binary_node;
+use crate::kernel::binary_term;
 use crate::kernel::{CompareRelation, MachineIntegerType, StoredConditionTerm};
-use crate::kernel::{binary_node, unary_node};
-use crate::kernel::{binary_term, unary_term};
 use MachineIntegerType::Int32;
 
 pub(in crate::surface) fn spec_range_membership_proposition(
@@ -301,8 +301,16 @@ pub(in crate::surface) fn bitvector32_not(value: OldMachineTerm) -> OldMachineTe
         return OldMachineTerm::constant(!bits);
     }
     match value {
-        unary_term!(Int32, BitwiseNot, inner) => *inner,
-        value => unary_node!(Int32, BitwiseNot, Box::new(value)),
+        crate::kernel::OldMachineTerm::RetainedUnary(unary)
+            if unary.parts().0 == crate::kernel::MachineIntegerType::Int32 =>
+        {
+            unary.written_child().clone()
+        }
+        value => OldMachineTerm::written_unary(
+            MachineIntegerType::Int32,
+            crate::kernel::MachineUnaryOp::BitwiseNot,
+            value,
+        ),
     }
 }
 

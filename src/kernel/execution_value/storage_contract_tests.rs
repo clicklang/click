@@ -191,15 +191,11 @@ fn compound_machine_descriptors_keep_each_written_read() {
             } else {
                 point.clone().for_indexed_cell_read()
             };
-            OldMachineTerm::Unary {
-                format: MachineIntegerType::Int32,
-                op: MachineUnaryOp::BitwiseNot,
-                operand: Box::new(OldMachineTerm::read_named(
-                    point,
-                    source.clone(),
-                    LoadKind::Int32,
-                )),
-            }
+            OldMachineTerm::written_unary(
+                MachineIntegerType::Int32,
+                MachineUnaryOp::BitwiseNot,
+                OldMachineTerm::read_named(point, source.clone(), LoadKind::Int32),
+            )
         });
         let terms =
             operands.map(|operand| StoredMachineTerm::new(MachineIntegerType::Int32, operand));
@@ -207,10 +203,10 @@ fn compound_machine_descriptors_keep_each_written_read() {
         assert!(terms[0].cmp(&terms[1]).is_eq());
         assert_eq!(hash(&terms[0]), hash(&terms[1]));
         for (term, exact) in [(&terms[1], !exact_first), (&terms[0], exact_first)] {
-            let OldMachineTerm::Unary { operand, .. } = term.old_form() else {
+            let OldMachineTerm::RetainedUnary(unary) = term.old_form() else {
                 panic!("written complement");
             };
-            let OldMachineTerm::MemoryLoad(point, _, _) = operand.as_ref() else {
+            let OldMachineTerm::MemoryLoad(point, _, _) = unary.written_child() else {
                 panic!("selected read");
             };
             assert_eq!(point.is_exact_read(), exact);
@@ -232,15 +228,11 @@ fn compound_memory_words_keep_the_written_read_with_cold_keys() {
             } else {
                 point.clone().for_indexed_cell_read()
             };
-            ProgramValue::Int32(OldMachineTerm::Unary {
-                format: MachineIntegerType::Int32,
-                op: MachineUnaryOp::BitwiseNot,
-                operand: Box::new(OldMachineTerm::read_named(
-                    point,
-                    address.clone(),
-                    LoadKind::Int32,
-                )),
-            })
+            ProgramValue::Int32(OldMachineTerm::written_unary(
+                MachineIntegerType::Int32,
+                MachineUnaryOp::BitwiseNot,
+                OldMachineTerm::read_named(point, address.clone(), LoadKind::Int32),
+            ))
         });
         let cells = words.each_ref().map(|word| {
             let key = ProgramStorageKey::native(word);
@@ -252,19 +244,18 @@ fn compound_memory_words_keep_the_written_read_with_cold_keys() {
         assert_eq!(cells[0].cmp(&cells[1]), std::cmp::Ordering::Equal);
         assert_eq!(hash(&cells[0]), hash(&cells[1]));
         for (cell, exact) in [(&cells[1], !exact_first), (&cells[0], exact_first)] {
-            let StoredProgramPayload::Machine {
-                written: WrittenMachineProducer::Word(_),
-                output,
-                ..
-            } = &cell.0.value
-            else {
-                panic!("retained compound word");
+            let StoredProgramPayload::Value(ExecutionValue::Shared(root)) = &cell.0.value else {
+                panic!("retained unary producer");
             };
-            assert!(output.get().is_none());
-            let ProgramValue::Int32(OldMachineTerm::Unary { operand, .. }) = cell.native() else {
+            let KernelTermNode::MachineUnary { operand, .. } = root.node() else {
                 panic!("written complement");
             };
-            let OldMachineTerm::MemoryLoad(point, _, _) = operand.as_ref() else {
+            assert!(!root.has_cached_native_argument());
+            assert!(!operand.has_cached_native_argument());
+            let ProgramValue::Int32(OldMachineTerm::RetainedUnary(unary)) = cell.native() else {
+                panic!("written complement");
+            };
+            let OldMachineTerm::MemoryLoad(point, _, _) = unary.written_child() else {
                 panic!("written read");
             };
             assert_eq!(point.is_exact_read(), exact);
@@ -281,12 +272,12 @@ fn compound_memory_words_keep_the_written_read_with_cold_keys() {
         );
         for (branch, exact) in [(&second, !exact_first), (&first, exact_first)] {
             let point = ProgramPoint::starting_at(branch);
-            let Some(ProgramValue::Int32(OldMachineTerm::Unary { operand, .. })) =
+            let Some(ProgramValue::Int32(OldMachineTerm::RetainedUnary(unary))) =
                 point.memory().indexed_stored_value(&target)
             else {
                 panic!("written branch complement");
             };
-            let OldMachineTerm::MemoryLoad(selected, _, _) = operand.as_ref() else {
+            let OldMachineTerm::MemoryLoad(selected, _, _) = unary.written_child() else {
                 panic!("branch's written read");
             };
             assert_eq!(selected.is_exact_read(), exact);

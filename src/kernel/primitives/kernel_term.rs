@@ -20,6 +20,8 @@ pub(crate) use algebraic_call::KernelAlgebraicCall;
 mod algebraic_equality;
 mod float;
 mod machine;
+mod written_unary;
+pub use written_unary::StoredMachineUnary;
 mod written_word;
 pub(crate) use float::FloatOperandView;
 pub use float::{KernelFloatCall, KernelFloatType, StoredFloatArithmetic};
@@ -621,6 +623,8 @@ struct NodeKeyData {
     ty: KernelType,
     node: KernelTermNode,
     shared_machine_operand: bool,
+    known_machine_output: bool,
+    written_arithmetic: written_unary::WrittenArithmetic,
     mathematical_integer: bool,
     integer_observation_arithmetic: bool,
     literal_integer_arithmetic: bool,
@@ -873,6 +877,22 @@ impl NodeKey {
             | KernelTermNode::MachineCast { operand, .. } => operand.is_shared_machine_operand(),
             _ => false,
         };
+        // These machine spellings can always be returned by the native output API.
+        // Other families keep their own checked conversions.
+        let known_machine_output = match &node {
+            KernelTermNode::Variable(_)
+            | KernelTermNode::MachineLiteral(_)
+            | KernelTermNode::ThreadHandle(_)
+            | KernelTermNode::ApplicationCount(_)
+            | KernelTermNode::MachineObservationInput { .. }
+            | KernelTermNode::WrittenMachine(_) => true,
+            KernelTermNode::MachineBinary { arguments, .. } => arguments
+                .iter()
+                .all(|word| word.0.key.0.known_machine_output),
+            KernelTermNode::MachineUnary { operand, .. }
+            | KernelTermNode::MachineCast { operand, .. } => operand.0.key.0.known_machine_output,
+            _ => false,
+        };
         let machine_conversions = match &node {
             KernelTermNode::MachineWordCall { arguments, .. } => {
                 arguments.iter().any(KernelTerm::has_machine_conversions)
@@ -1043,6 +1063,8 @@ impl NodeKey {
             literal_integer_arithmetic,
             fingerprint: hash.finish(),
             shared_machine_operand,
+            known_machine_output,
+            written_arithmetic: written_unary::WrittenArithmetic::for_node(&node),
             opaque_observation_boundary,
             machine_conversions,
             machine_reads,
@@ -1734,14 +1756,8 @@ impl KernelTerm {
                     ],
                 )
             }
-            MachineOperandView::Old(_) if operand.unary().is_some() => {
-                let (operation_format, op, child) = operand.unary().unwrap();
-                Self::machine_unary_shared(
-                    operation_format,
-                    op,
-                    Self::retained_machine_operand_in(import, operation_format, child),
-                )
-                .with_machine_observation_type(format)
+            MachineOperandView::Old(OldMachineTerm::RetainedUnary(unary)) => {
+                unary.root().with_machine_observation_type(format)
             }
             MachineOperandView::Old(_) if operand.cast().is_some() => {
                 let (encoding, source, destination, child) = operand.cast().unwrap();
@@ -1805,6 +1821,9 @@ impl KernelTerm {
         format: MachineIntegerType,
         value: OldMachineTerm,
     ) -> Self {
+        if let OldMachineTerm::RetainedUnary(unary) = &value {
+            return unary.root().with_machine_observation_type(format);
+        }
         if let Some(root) = Self::from_written_machine_leaf(format, &value) {
             return root;
         }

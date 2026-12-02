@@ -819,11 +819,11 @@ mod tests {
                         }),
                         right: Box::new(literal.clone()),
                     };
-                    let complement = T::Unary {
+                    let complement = T::written_unary(
                         format,
-                        op: crate::kernel::MachineUnaryOp::BitwiseNot,
-                        operand: Box::new(term.clone()),
-                    };
+                        crate::kernel::MachineUnaryOp::BitwiseNot,
+                        term.clone(),
+                    );
                     for boxed in [term, cancellation, complement] {
                         let shared = KernelTermImport::default().machine(format, &boxed);
                         for observed in [

@@ -303,7 +303,8 @@ execution. Signed division,
 remainder and negation preserve their exceptional paths. C shifts check
 the promoted count at its own width before constructing the result.
 
-The assumption simplifier and signed affine proofs inspect arithmetic
+[PR 5138](https://github.com/clicklang/click/pull/5138) reached master at
+`7d7cf0b2f8`. The assumption simplifier and signed affine proofs inspect arithmetic
 through `MachineOperandView::binary()` and `::unary()`. A written shift
 nested in a comparison uses `right.binary_right_format(op, format)` even
 when the count expression itself is an operation. Combining two signed
@@ -320,6 +321,14 @@ read the count with `right.binary_right_format(op, format)`. The program
 state and specification keep different definedness contracts for a signed
 shift. Program paths retain the original invalid-count branches and signed
 overflow requirement.
+
+The unary deletion removes `OldMachineTerm::Unary`. At written word
+boundaries, `StoredMachineUnary` retains the operator and its typed child.
+Use `MachineOperandView::unary()` to inspect that child. Request
+`written_child()` when a field needs the child's native spelling.
+Complement export keeps a shared prefix intact and rejects a nonword
+operand. A numeric import can resolve a registered load name while an
+exact-field import reproduces its declaration.
 
 The step 4a deletion probe at `cb12c0a370` removed only the enum arm and ran
 `cargo check --all-targets --features fast-gate`. The compiler reported the

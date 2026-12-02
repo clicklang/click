@@ -1,8 +1,8 @@
 use super::*;
 use crate::kernel::MachineCastSpelling;
+use crate::kernel::binary_term;
 use crate::kernel::constant_u32;
 use crate::kernel::{CompareRelation, OverflowOperation};
-use crate::kernel::{binary_term, unary_term};
 
 /// Only conclusions can contribute order facts; implication guards cannot.
 /// Reject non-arithmetic universals before considering their finite domain.
@@ -3524,11 +3524,16 @@ impl PureFactContext {
                 }
             }
             match (pattern, target) {
-                (
-                    unary_term!(Bits32 @ left_format, BitwiseNot, left),
-                    unary_term!(Bits32 @ right_format, BitwiseNot, right),
-                ) if left_format == right_format => {
-                    collect_term_candidates(left, right, bound, candidates);
+                (OldMachineTerm::RetainedUnary(left), OldMachineTerm::RetainedUnary(right))
+                    if left.parts().0 == right.parts().0
+                        && left.parts().0.format().bits() == 32 =>
+                {
+                    collect_term_candidates(
+                        left.written_child(),
+                        right.written_child(),
+                        bound,
+                        candidates,
+                    );
                 }
                 (
                     OldMachineTerm::MemoryLoad(_, left_pointer, left_kind),
@@ -4254,11 +4259,13 @@ impl PureFactContext {
                 && self.bitvector_terms_equal_for_transport(left_b, right_b);
         }
         match (left, right) {
-            (
-                unary_term!(Bits32 @ left_format, BitwiseNot, left),
-                unary_term!(Bits32 @ right_format, BitwiseNot, right),
-            ) if left_format == right_format => {
-                self.bitvector_terms_equal_for_transport(left, right)
+            (OldMachineTerm::RetainedUnary(left), OldMachineTerm::RetainedUnary(right))
+                if left.parts().0 == right.parts().0 && left.parts().0.format().bits() == 32 =>
+            {
+                self.bitvector_terms_equal_for_transport(
+                    left.written_child(),
+                    right.written_child(),
+                )
             }
             _ => false,
         }

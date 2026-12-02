@@ -2,10 +2,10 @@ use super::*;
 use crate::kernel::MachineBinaryOp;
 #[cfg(test)]
 use crate::kernel::binary_node;
+use crate::kernel::binary_term;
 use crate::kernel::{CompareRelation, MachineIntegerType, MachineOperandView, OverflowOperation};
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{OffsetTree as _, OffsetView};
-use crate::kernel::{binary_term, unary_term};
 
 #[cfg(test)]
 mod tests;
@@ -1213,7 +1213,9 @@ impl BitvectorDepth {
                         deepest = deepest.max(self.shared_depth(child, depth + 1)?);
                     }
                 }
-                crate::kernel::unary_machine_term!(value) => {
+                term @ (crate::kernel::OldMachineTerm::Cast { .. }
+                | crate::kernel::OldMachineTerm::RetainedUnary(_)) => {
+                    let (_, value) = term.as_unary().expect("unary word operand");
                     pending.push((value, depth + 1));
                 }
                 OldMachineTerm::If {
@@ -6822,9 +6824,14 @@ fn synthesize_surface_bitvector(
             let (left, right) = binary(left, right)?;
             Some(SyntaxTerm::BitwiseXor(left, right))
         }
-        unary_term!(Bits32, BitwiseNot, value) => Some(SyntaxTerm::BitwiseNot(Box::new(
-            synthesize_surface_bitvector(value, parameter_binding, state, bound_variables)?,
-        ))),
+        crate::kernel::OldMachineTerm::RetainedUnary(unary)
+            if unary.parts().0.format().bits() == 32 =>
+        {
+            let value = unary.written_child();
+            Some(SyntaxTerm::BitwiseNot(Box::new(
+                synthesize_surface_bitvector(value, parameter_binding, state, bound_variables)?,
+            )))
+        }
         // Floating-point operation terms are not integer surface fragments;
         // callers that need them retain the original C expression instead.
         OldMachineTerm::FloatArithmetic(_) => None,
@@ -7305,12 +7312,13 @@ fn synthesize_surface_bitvector(
                 MachineBinaryOp::BitwiseXor => SyntaxTerm::BitwiseXor(left, right),
             })
         }
-        OldMachineTerm::Unary {
-            op: crate::kernel::MachineUnaryOp::BitwiseNot,
-            operand,
-            ..
-        } => Some(SyntaxTerm::BitwiseNot(Box::new(
-            synthesize_surface_bitvector(operand, parameter_binding, state, bound_variables)?,
+        OldMachineTerm::RetainedUnary(unary) => Some(SyntaxTerm::BitwiseNot(Box::new(
+            synthesize_surface_bitvector(
+                unary.written_child(),
+                parameter_binding,
+                state,
+                bound_variables,
+            )?,
         ))),
         OldMachineTerm::If {
             condition,

@@ -4968,7 +4968,9 @@ fn shallow_canonical_sources(term: &OldMachineTerm, sources: &mut Vec<CanonicalS
                         .rev()
                         .map(|operand| Node::Term(operand, depth + 1)),
                 ),
-                crate::kernel::unary_machine_term!(value) => {
+                term @ (crate::kernel::OldMachineTerm::Cast { .. }
+                | crate::kernel::OldMachineTerm::RetainedUnary(_)) => {
+                    let (_, value) = term.as_unary().expect("unary word operand");
                     pending.push(Node::Term(value, depth + 1));
                 }
                 OldMachineTerm::BoolCast { value, .. } => {
@@ -7158,11 +7160,14 @@ fn normalize_exact_memory_loads_in_bitvector_iterative(
                         BitvectorUnaryOp::legacy_cast(MachineCastSpelling::UInt64FromInt64),
                         value,
                     ),
-                    OldMachineTerm::Unary {
-                        format,
-                        op,
-                        operand: value,
-                    } => push_unary(&mut tasks, BitvectorUnaryOp::Machine(format, op), value),
+                    OldMachineTerm::RetainedUnary(unary) => {
+                        let (format, op, _) = unary.parts();
+                        push_unary(
+                            &mut tasks,
+                            BitvectorUnaryOp::Machine(format, op),
+                            Box::new(unary.written_child().clone()),
+                        );
+                    }
                     OldMachineTerm::If {
                         condition,
                         then_term,

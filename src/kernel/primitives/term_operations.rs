@@ -2,9 +2,9 @@ use super::*;
 #[cfg(test)]
 use crate::kernel::OverflowOperation;
 use crate::kernel::binary_node;
+use crate::kernel::binary_term;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineUnaryOp};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm, cast_term};
-use crate::kernel::{binary_term, unary_term};
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
 enum Word64Equality {
@@ -750,15 +750,19 @@ impl OldMachineTerm {
             | cast_term!(UInt32From64, _)
             | cast_term!(UInt64FromInt32, _)
             | cast_term!(UInt64FromInt64, _)
-            | crate::kernel::binary_wide_term!(..)
-            | crate::kernel::unary_wide_term!(..) => None,
+            | crate::kernel::binary_wide_term!(..) => None,
             Self::Binary {
                 format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
                 op,
                 left,
                 right,
             } => op.evaluate_word32(*format, left.as_const()?, right.as_const()?),
-            unary_term!(Bits32, BitwiseNot, value) => Some(!value.as_const()?),
+            Self::RetainedUnary(unary) => {
+                let (format, _, operand) = unary.parts();
+                (format.format().bits() == 32)
+                    .then(|| operand.written_arithmetic_reading()?.word32().map(|v| !v))
+                    .flatten()
+            }
             Self::If {
                 condition,
                 then_term,
@@ -1259,16 +1263,10 @@ impl OldMachineTerm {
             return Self::constant_at32(format, !bits);
         }
         match value {
-            Self::Unary {
-                format: found,
-                op: MachineUnaryOp::BitwiseNot,
-                operand,
-            } if found == format => *operand,
-            value => Self::Unary {
-                format,
-                op: MachineUnaryOp::BitwiseNot,
-                operand: Box::new(value),
-            },
+            Self::RetainedUnary(unary) if unary.parts().0 == format => {
+                unary.written_child().clone()
+            }
+            value => Self::written_unary(format, MachineUnaryOp::BitwiseNot, value),
         }
     }
 
@@ -1344,11 +1342,9 @@ fn int64_constant(term: &OldMachineTerm) -> Option<i64> {
             };
             op.evaluate_int64(left, right)
         }
-        OldMachineTerm::Unary {
-            format: MachineIntegerType::Int64,
-            op: MachineUnaryOp::BitwiseNot,
-            operand,
-        } => Some(!int64_constant(operand)?),
+        OldMachineTerm::RetainedUnary(unary) if unary.parts().0 == MachineIntegerType::Int64 => {
+            Some(!unary.parts().2.written_arithmetic_reading()?.signed64()?)
+        }
         OldMachineTerm::If {
             condition,
             then_term,
@@ -1401,11 +1397,9 @@ fn uint64_constant(term: &OldMachineTerm) -> Option<u64> {
             };
             op.evaluate_uint64(left, right)
         }
-        OldMachineTerm::Unary {
-            format: MachineIntegerType::UInt64,
-            op: MachineUnaryOp::BitwiseNot,
-            operand,
-        } => Some(!uint64_constant(operand)?),
+        OldMachineTerm::RetainedUnary(unary) if unary.parts().0 == MachineIntegerType::UInt64 => {
+            Some(!unary.parts().2.written_arithmetic_reading()?.unsigned64()?)
+        }
         OldMachineTerm::If {
             condition,
             then_term,
@@ -2305,6 +2299,17 @@ impl OldMachineTerm {
         }
     }
 
+    /// Preserve the written operation and operand without arithmetic reductions.
+    pub(crate) fn written_unary(
+        format: MachineIntegerType,
+        op: MachineUnaryOp,
+        operand: OldMachineTerm,
+    ) -> Self {
+        let child = KernelTerm::written_operator_operand(format, operand);
+        let root = KernelTerm::machine_unary_shared(format, op, child);
+        Self::RetainedUnary(kernel_term::StoredMachineUnary::from_root(&root))
+    }
+
     /// `op operand` at a 32- or 64-bit `format`, through the operator's
     /// smart constructor.
     pub(crate) fn machine_unary(
@@ -2331,11 +2336,7 @@ impl OldMachineTerm {
                 MachineUnaryOp::BitwiseNot,
             ) => match operand.narrow_constant_bits(format) {
                 Some(bits) => Self::narrow_constant(format, !bits),
-                None => Self::Unary {
-                    format,
-                    op: MachineUnaryOp::BitwiseNot,
-                    operand: Box::new(operand),
-                },
+                None => Self::written_unary(format, MachineUnaryOp::BitwiseNot, operand),
             },
             _ => panic!("no {format:?} machine unary operator yet"),
         }
@@ -2522,11 +2523,9 @@ impl OldMachineTerm {
     pub(crate) fn int64_bitwise_not(value: Self) -> Self {
         match int64_constant(&value) {
             Some(value) => Self::int64_constant(!value),
-            None => Self::Unary {
-                format: MachineIntegerType::Int64,
-                op: MachineUnaryOp::BitwiseNot,
-                operand: Box::new(value),
-            },
+            None => {
+                Self::written_unary(MachineIntegerType::Int64, MachineUnaryOp::BitwiseNot, value)
+            }
         }
     }
 
@@ -2813,11 +2812,11 @@ impl OldMachineTerm {
     pub(crate) fn uint64_bitwise_not(value: Self) -> Self {
         match uint64_constant(&value) {
             Some(value) => Self::uint64_constant(!value),
-            None => Self::Unary {
-                format: MachineIntegerType::UInt64,
-                op: MachineUnaryOp::BitwiseNot,
-                operand: Box::new(value),
-            },
+            None => Self::written_unary(
+                MachineIntegerType::UInt64,
+                MachineUnaryOp::BitwiseNot,
+                value,
+            ),
         }
     }
 }

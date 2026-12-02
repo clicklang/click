@@ -502,11 +502,11 @@ fn bounded_comparison_operand(
         && matches!(format.format().bits(), 32 | 64)
     {
         crate::instrumentation::record_deterministic_work(1);
-        return Some(OldMachineTerm::Unary {
+        return Some(OldMachineTerm::written_unary(
             format,
             op,
-            operand: Box::new(comparison_leaf_operand(child)?),
-        });
+            comparison_leaf_operand(child)?,
+        ));
     }
     if in_conditional
         && let Some((spelling, source, destination, child)) = operand.cast()

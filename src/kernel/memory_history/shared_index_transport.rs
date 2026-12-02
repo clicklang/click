@@ -740,11 +740,11 @@ mod tests {
             };
             parity(
                 ty,
-                &OldMachineTerm::Unary {
-                    format: ty,
-                    op: crate::kernel::MachineUnaryOp::BitwiseNot,
-                    operand: Box::new(null.clone()),
-                },
+                &OldMachineTerm::written_unary(
+                    ty,
+                    crate::kernel::MachineUnaryOp::BitwiseNot,
+                    null.clone(),
+                ),
                 &after,
                 None,
             );
@@ -892,19 +892,19 @@ mod tests {
                 }
             }
             for operand in operands {
-                let unary = OldMachineTerm::Unary {
-                    format: ty,
-                    op: crate::kernel::MachineUnaryOp::BitwiseNot,
-                    operand: operand.into(),
-                };
+                let unary = OldMachineTerm::written_unary(
+                    ty,
+                    crate::kernel::MachineUnaryOp::BitwiseNot,
+                    operand,
+                );
                 normalization_parity(ty, &unary, &facts);
                 normalization_parity(
                     ty,
-                    &OldMachineTerm::Unary {
-                        format: ty,
-                        op: crate::kernel::MachineUnaryOp::BitwiseNot,
-                        operand: unary.into(),
-                    },
+                    &OldMachineTerm::written_unary(
+                        ty,
+                        crate::kernel::MachineUnaryOp::BitwiseNot,
+                        unary,
+                    ),
                     &facts,
                 );
             }

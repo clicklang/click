@@ -1865,7 +1865,7 @@ mod tests {
     /// sum is its bits, and a `uint32` mask is a canonical byte carrier.
     #[test]
     fn bit_readers_read_a_32_bit_operator_at_either_format() {
-        use crate::kernel::{binary_node, unary_node};
+        use crate::kernel::binary_node;
         let constant = |value| Box::new(OldMachineTerm::constant(value));
         for (signed, unsigned) in [
             (
@@ -1877,8 +1877,16 @@ mod tests {
                 binary_node!(UInt32, BitwiseXor, constant(5), constant(3)),
             ),
             (
-                unary_node!(Int32, BitwiseNot, constant(0)),
-                unary_node!(UInt32, BitwiseNot, constant(0)),
+                OldMachineTerm::written_unary(
+                    MachineIntegerType::Int32,
+                    crate::kernel::MachineUnaryOp::BitwiseNot,
+                    *constant(0),
+                ),
+                OldMachineTerm::written_unary(
+                    MachineIntegerType::UInt32,
+                    crate::kernel::MachineUnaryOp::BitwiseNot,
+                    *constant(0),
+                ),
             ),
         ] {
             assert!(signed.as_const().is_some());

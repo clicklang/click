@@ -69,7 +69,6 @@ use crate::kernel::memory_history::with_extended_dag_bridging;
 pub(crate) use crate::kernel::primitives::ProgramPoint;
 use crate::kernel::primitives::program_point::{PathLink, ProgramPointId};
 use crate::kernel::primitives::*;
-use crate::kernel::unary_term;
 use crate::kernel::{MachineCastSpelling, cast_term};
 
 /// A state point for a resource that does not live in memory: a borrowed
@@ -1847,8 +1846,10 @@ fn collect_bitvector_reads(term: &OldMachineTerm, reads: &mut Vec<ResourceRead>)
             collect_bitvector_reads(left, reads);
             collect_bitvector_reads(right, reads);
         }
-        unary_term!(Bits32, BitwiseNot, inner)
-        | cast_term!(Int64From32, inner)
+        OldMachineTerm::RetainedUnary(unary) if unary.parts().0.format().bits() == 32 => {
+            collect_bitvector_reads(unary.written_child(), reads)
+        }
+        cast_term!(Int64From32, inner)
         | OldMachineTerm::Cast {
             spelling: MachineCastSpelling::Generic,
             value: inner,

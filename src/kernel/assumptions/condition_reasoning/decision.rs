@@ -2552,7 +2552,16 @@ impl PureFactContext {
                     self.simplify_bitvector_under_assumptions(else_term),
                 ),
             },
-            OldMachineTerm::Binary { format, .. } | OldMachineTerm::Unary { format, .. } => {
+            OldMachineTerm::RetainedUnary(unary) => {
+                let root = unary.root();
+                self.simplify_machine_operand_under_assumptions(
+                    MachineOperandView::Shared(&root),
+                    unary.parts().0,
+                )
+                .structural_value()
+                .clone()
+            }
+            OldMachineTerm::Binary { format, .. } => {
                 let root =
                     crate::kernel::KernelTerm::retained_machine_operand(*format, term.into());
                 self.simplify_machine_operand_under_assumptions(

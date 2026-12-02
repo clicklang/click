@@ -3,7 +3,6 @@ use super::{MachineAtom, PendingUnions, TermClasses};
 use crate::kernel::MachineCastSpelling;
 use crate::kernel::assumptions::SignedConstantResolution;
 use crate::kernel::prelude::*;
-use crate::kernel::unary_term;
 
 #[derive(Clone, Default)]
 pub(super) struct ScalarWitnesses {
@@ -279,9 +278,14 @@ pub(in crate::kernel) fn fold_arithmetic(
         };
     }
     match term {
-        unary_term!(Bits32, BitwiseNot, value) => operand(value).map(|value| {
-            OldMachineTerm::bitwise_not(OldMachineTerm::constant(value as i32 as u32))
-        }),
+        crate::kernel::OldMachineTerm::RetainedUnary(unary)
+            if unary.parts().0.format().bits() == 32 =>
+        {
+            let value = unary.written_child();
+            operand(value).map(|value| {
+                OldMachineTerm::bitwise_not(OldMachineTerm::constant(value as i32 as u32))
+            })
+        }
         // The conversion's own constant fold: a byte constant `c` in
         // `0..=255` converts to its two's-complement value, and a constant
         // outside the byte range stays unfolded (`Unknown`).

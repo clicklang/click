@@ -8540,10 +8540,12 @@ fn rewrite_int32_term_by_exact_equality(
         | cast_term!(UInt64FromInt32, _)
         | cast_term!(UInt64FromInt64, _)
         | crate::kernel::binary_wide_term!(..)
-        | crate::kernel::unary_wide_term!(..)
         | OldMachineTerm::RangeFold { .. }
         | OldMachineTerm::BoolCast { .. }
         | OldMachineTerm::IntegerToMachine { .. } => term.clone(),
+        OldMachineTerm::RetainedUnary(unary) if unary.parts().0.format().bits() != 32 => {
+            term.clone()
+        }
         term => match (term.as_binary(), term.as_unary()) {
             (Some((op, left, right)), _) => op.build_raw(
                 rewrite_int32_term_by_exact_equality(left, from, to),

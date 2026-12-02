@@ -519,7 +519,8 @@ impl StoredMemoryValue {
                 )
             }
             StoredProgramPayload::Value(ExecutionValue::Shared(root)) => {
-                root.has_machine_reads()
+                root.retains_written_arithmetic_source()
+                    || root.has_machine_reads()
                     || root.has_machine_control_terms()
                     || matches!(
                         root.node(),
@@ -1769,6 +1770,9 @@ impl StoredProgramPayload {
             return Self::Value(root.into());
         }
         let written = match word {
+            OldMachineTerm::RetainedUnary(unary) => {
+                return Self::Value(unary.root().with_machine_observation_type(carrier).into());
+            }
             OldMachineTerm::PureFunctionApplication { ref name, .. }
                 if crate::kernel::primitives::float_conversion::numeric_float_conversion_types(
                     name,
