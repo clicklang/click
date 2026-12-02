@@ -22,6 +22,12 @@ fn evidence_key(operand: MachineOperandView<'_>) -> SharedMachineIntegerTerm {
             MachineIntegerType::Int32,
             equality_graph_term_key(term),
         ),
+        MachineOperandView::Shared(root)
+            if root.plain_word_depth().is_some()
+                && let Some(written) = root.written_operator() =>
+        {
+            SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, written)
+        }
         MachineOperandView::Shared(_) => operand.retain(MachineIntegerType::Int32),
     }
 }

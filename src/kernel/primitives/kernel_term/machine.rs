@@ -507,7 +507,8 @@ impl KernelTerm {
         // The two signednesses of a plain word have identical syntax. Keep both
         // directions so a numeric index can recover the original producer when
         // it reads an unsigned operand as a signed word (or vice versa).
-        if self.plain_word_depth().is_some()
+        if format.format().bits() == 32
+            && self.plain_word_depth().is_some_and(|depth| depth > 1)
             && let KernelType::Program(program) = self.ty()
             && let Some(source) = MachineIntegerType::from_program_type(*program)
             && source.format().width() == format.format().width()

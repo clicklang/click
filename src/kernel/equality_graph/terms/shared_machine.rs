@@ -16,10 +16,22 @@ impl TermClasses {
             W::Bits64 => MachineIntegerType::UInt64,
             W::Bits128 => MachineIntegerType::UInt128,
         };
-        let atom = MachineAtom::from_numeric_operand(
-            format,
-            crate::kernel::MachineOperandView::Shared(term),
-        );
+        let atom = if let N::Variable(name) = term.node() {
+            // Variable graph nodes are keyed by declaration and carrier width.
+            let root = KernelTerm::variable(
+                crate::kernel::KernelType::Program(format.program_type()),
+                *name,
+            );
+            MachineAtom(
+                crate::kernel::SharedMachineIntegerTerm::from_shared(format, root)
+                    .expect("machine variable"),
+            )
+        } else {
+            MachineAtom::from_numeric_operand(
+                format,
+                crate::kernel::MachineOperandView::Shared(term),
+            )
+        };
         self.intern_node(match width {
             W::Bits8 | W::Bits16 => Node::MachineNarrow(atom),
             W::Bits32 => Node::Int32(atom),
