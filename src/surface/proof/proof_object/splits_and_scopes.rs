@@ -795,6 +795,7 @@ impl<'a> Proof<'a> {
                     ProofCaseCondition::If(_) => None,
                 };
                 presentation.case_assumptions.push(CaseAssumption {
+                    loop_guard: None,
                     disjunction_arm: disjunction_arm.clone(),
                     tactic_index: context.tactic_index,
                     condition: match &case_condition {

@@ -5319,6 +5319,7 @@ pub fn prove_symbolic_program_execution_paths_with_environment_and_budget(
                 &path.obligations,
             ));
             SymbolicExecutionPath {
+                finishes_loop_guard: false,
                 descent_step: None,
                 completion_origin: None,
                 call_result: path.call_result,
@@ -5487,25 +5488,33 @@ pub(crate) fn prove_symbolic_loop_exit_with_proven_phases(
     )
 }
 
+pub(crate) enum LoopOtherwiseExit {
+    Joining(ExecutionFacts),
+    Finishing(ExecutionFacts),
+}
+
 /// Checks an explicit proof at the false-guard frontier. The caller gets
 /// that frontier's checked facts and the caller's record index for a unique
-/// checked false-guard path, if available. It returns the facts its proof added.
+/// checked false-guard path, if available. The proof may keep a separate
+/// checked successor for its own continuation.
 pub(crate) type LoopOtherwiseProof<'a> = dyn FnMut(
         &ExecutionState,
         &ExecutionState,
         &ExecutionFacts,
         Option<usize>,
-    ) -> Option<ExecutionFacts>
+    ) -> Option<LoopOtherwiseExit>
     + 'a;
 
 /// Checks the source interface for a loop join. The mask selects checked
 /// common facts in producer order. Written exports are checked in every
 /// concrete predecessor and returned in terms of the abstract successor.
+/// The final argument selects whether this successor owes the interface.
 pub(crate) type LoopExitFactScope<'a> = dyn Fn(
         &ExecutionState,
         &IntegerTerm,
         &[(ExecutionState, ExecutionFacts)],
         &ExecutionFacts,
+        bool,
     ) -> (Vec<bool>, Vec<Proposition>)
     + 'a;
 
@@ -5665,6 +5674,7 @@ fn symbolic_execution_statement_execution_with_loop_rule(
                 &path.obligations,
             ));
             SymbolicExecutionPath {
+                finishes_loop_guard: path.loop_invariant_correspondence.finishes_guard_proof,
                 descent_step: crate::kernel::DescentStep::under_state(environment, &state),
                 completion_origin: None,
                 call_result: path.call_result,
@@ -5908,6 +5918,7 @@ fn prove_symbolic_program_function_execution_paths_with_contract_resources(
                 &path.obligations,
             ));
             SymbolicExecutionPath {
+                finishes_loop_guard: false,
                 descent_step: None,
                 completion_origin: None,
                 call_result: None,

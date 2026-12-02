@@ -12269,6 +12269,10 @@ impl SymbolicExecution {
 }
 
 impl SymbolicExecutionPath {
+    pub(crate) fn finishes_loop_guard(&self) -> bool {
+        self.finishes_loop_guard
+    }
+
     pub(crate) fn call_result(&self) -> Option<&StoredExecutionValue> {
         self.call_result.as_ref()
     }

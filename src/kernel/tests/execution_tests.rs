@@ -1752,6 +1752,57 @@ fn loop_exit_rule_with_proven_preservation_does_not_reverify_the_body() {
 }
 
 #[test]
+fn false_guard_can_keep_a_checked_successor_separate_from_break() {
+    let state = ExecutionState::new().with_local("flag", int32(OldMachineTerm::var(Variable(1))));
+    let statement = program_while_with_invariant_checks(
+        crate::kernel::program_expression::variable("flag"),
+        Vec::new(),
+        Vec::new(),
+        program_seq(
+            program_assign("flag", crate::kernel::program_expression::int32_literal(0)),
+            ProgramStatement::Break,
+        ),
+    );
+    let checked_interfaces = std::cell::RefCell::new(Vec::new());
+    let (execution, rule) = prove_symbolic_loop_exit_with_proven_phases_using_budget(
+        state.clone(),
+        statement.clone(),
+        PureFactContext::new(),
+        ExecutionEnvironment::new(),
+        false,
+        false,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        &[],
+        Some(&mut |_, _, _, _| Some(LoopOtherwiseExit::Finishing(ExecutionFacts::default()))),
+        Some(&|_, _, _, facts, check_interface| {
+            checked_interfaces.borrow_mut().push(check_interface);
+            (vec![true; facts.iter().count()], Vec::new())
+        }),
+        &mut ExecutionBudget::default(),
+    );
+    let rule = rule.expect("the checked loop rule keeps both exits");
+    assert_eq!(checked_interfaces.into_inner(), [false, true]);
+    let reapplied = prove_symbolic_execution_statement_verification_paths_with_environment(
+        state,
+        statement,
+        PureFactContext::new(),
+        ExecutionEnvironment::new().with_verified_loop_rules([rule]),
+        ExecutionSemantics::APPLY_VERIFIED_RULES,
+    );
+    for paths in [execution.paths(), reapplied.paths()] {
+        assert_eq!(
+            paths
+                .iter()
+                .map(SymbolicExecutionPath::finishes_loop_guard)
+                .collect::<Vec<_>>(),
+            [true, false]
+        );
+    }
+}
+
+#[test]
 fn loop_exit_with_unproven_preservation_does_not_produce_rule() {
     let state = ExecutionState::new().with_local("i", int32(u32::MAX));
     let statement = program_while_with_invariant_checks(

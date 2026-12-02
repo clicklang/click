@@ -17190,6 +17190,8 @@ impl CheckedFunctionExecution {
 
 #[derive(Clone, Debug)]
 pub struct SymbolicExecutionPath {
+    /// Checked destination of a loop's false-guard successor.
+    pub(super) finishes_loop_guard: bool,
     /// The body outcome checked against a retained Proof trace before the
     /// same producer applies the contract exit rule. Ordinary symbolic paths
     /// have no separate proof-completion origin.
@@ -17212,7 +17214,8 @@ pub struct SymbolicExecutionPath {
 // Avoid comparing its complete persistent indexes just to compare paths.
 impl PartialEq for SymbolicExecutionPath {
     fn eq(&self, other: &Self) -> bool {
-        self.completion_origin == other.completion_origin
+        self.finishes_loop_guard == other.finishes_loop_guard
+            && self.completion_origin == other.completion_origin
             && self.call_result == other.call_result
             && self.assumptions == other.assumptions
             && self.facts == other.facts
@@ -17318,20 +17321,21 @@ pub(super) struct LValuePath {
     pub(super) obligations: Vec<ProofObligation>,
 }
 
-/// Source correspondence describes a checked path without distinguishing
-/// semantically identical paths. The empty form allocates nothing, and cloning
-/// a loop path shares its output-sized mapping.
+/// Source correspondence for a checked loop exit. The guard proof's
+/// destination distinguishes separate continuations. Index correspondence
+/// and iteration spellings do not affect path equality.
 #[derive(Clone, Debug, Default)]
 pub(super) struct LoopInvariantCorrespondence {
     pub(super) invariants: Option<std::sync::Arc<[(usize, Proposition)]>>,
     /// The loop head's pass count, `iterations`, which the path's facts
     /// state over: spelled `loop(i).iterations` past the loop.
     pub(super) iterations: Option<IntegerTerm>,
+    pub(super) finishes_guard_proof: bool,
 }
 
 impl PartialEq for LoopInvariantCorrespondence {
-    fn eq(&self, _other: &Self) -> bool {
-        true
+    fn eq(&self, other: &Self) -> bool {
+        self.finishes_guard_proof == other.finishes_guard_proof
     }
 }
 

@@ -9167,10 +9167,8 @@ impl ResourceContext {
             .iter()
             .filter_map(|(entry, support)| {
                 crate::instrumentation::record_deterministic_work(1);
-                (matches!(support, ResourceFact::Own(Resource::Instance(_), _))
-                    && self.fact(*entry).memory_view_range().is_some()
-                    && self.borrow_dependency(self.occurrence(*entry)).is_none())
-                .then_some(*entry)
+                self.is_owned_instance_read_view(*entry, support)
+                    .then_some(*entry)
             })
             .collect::<Vec<_>>();
         for entry in entries {
@@ -9179,9 +9177,15 @@ impl ResourceContext {
         self
     }
 
-    /// Forget only observations and identity expansions of a memory owner.
-    /// Neither carries a capability beyond that same owner. Live borrow-bound
-    /// views and nontrivial supported descriptions remain distinct.
+    fn is_owned_instance_read_view(&self, entry: ResourceEntryId, support: &ResourceFact) -> bool {
+        matches!(support, ResourceFact::Own(Resource::Instance(_), _))
+            && self.fact(entry).memory_view_range().is_some()
+            && self.borrow_dependency(self.occurrence(entry)).is_none()
+    }
+
+    /// Drop read observations that can be recovered from the same retained
+    /// memory or instance owner. Live borrow-bound views and nontrivial
+    /// supported descriptions remain distinct.
     pub(in crate::kernel) fn without_redundant_owned_memory_views(mut self) -> Self {
         let entries = self
             .storage
@@ -9189,6 +9193,9 @@ impl ResourceContext {
             .iter()
             .filter_map(|(entry, support)| {
                 crate::instrumentation::record_deterministic_work(1);
+                if self.is_owned_instance_read_view(*entry, support) {
+                    return Some(*entry);
+                }
                 let ResourceFact::View(Resource::Memory(range)) = self.fact(*entry) else {
                     return None;
                 };

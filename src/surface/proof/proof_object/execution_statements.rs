@@ -2,6 +2,13 @@
 
 use super::*;
 
+pub(in crate::surface::proof) struct MaintenanceLoopGuard<'a> {
+    pub(in crate::surface::proof) proof: Proof<'a>,
+    pub(in crate::surface::proof) suffix: Vec<ProofTactic>,
+    pub(in crate::surface::proof) source_index: usize,
+    pub(in crate::surface::proof) continues: bool,
+}
+
 thread_local! {
     /// The source spelling of the bundle member the invariant-bundle planner
     /// last found open, so a refused closure names the invariant it did not
@@ -1993,6 +2000,40 @@ impl<'a> Proof<'a> {
         Ok(proof.with_kernel_state(state))
     }
 
+    pub(in crate::surface::proof) fn reserve_maintenance_guard_identities(
+        &self,
+        leaves: &[Self],
+    ) -> Result<Self, ClickError> {
+        let mut execution = self.execution().cloned().ok_or_else(|| {
+            self.step_error("the continuing loop guard lost its checked frontier")
+        })?;
+        let mut next_variable = execution.core.kernel_variable_mark();
+        for leaf in leaves {
+            let leaf = leaf.execution().ok_or_else(|| {
+                self.step_error("the finishing loop guard lost its checked frontier")
+            })?;
+            next_variable = next_variable.max(leaf.core.kernel_variable_mark());
+            execution.core.next_opaque_call = execution
+                .core
+                .next_opaque_call
+                .max(leaf.core.next_opaque_call);
+        }
+        execution
+            .core
+            .advance_kernel_variable_mark(next_variable)
+            .map_err(|message| self.step_error(message))?;
+        let state = self
+            .state
+            .publish_checked_frontier_transition(
+                self.facts().clone(),
+                execution,
+                Vec::new(),
+                Vec::new(),
+            )
+            .map_err(|error| self.execution_update_error("`otherwise`", error))?;
+        Ok(self.with_kernel_state(state))
+    }
+
     /// Applies a frontier-local `loop` tactic as one checked operation on
     /// the focused branch execution frontier: the loop's phases verify through the
     /// shared loop-planning machinery, the certified loop rule replaces the
@@ -2002,10 +2043,66 @@ impl<'a> Proof<'a> {
     /// checked form recorded them.
     pub(in crate::surface::proof) fn apply_frontier_local_loop(
         &self,
+        expansion_capture: Option<&mut ExpansionCapture>,
+        loop_clause: &StructuralClause,
+        tactic_index: usize,
+        source_index: usize,
+    ) -> Result<Self, ClickError> {
+        self.apply_frontier_local_loop_routing(
+            expansion_capture,
+            loop_clause,
+            tactic_index,
+            source_index,
+            None,
+            None,
+        )
+    }
+
+    pub(in crate::surface::proof) fn apply_frontier_local_loop_in_branch(
+        &self,
+        expansion_capture: Option<&mut ExpansionCapture>,
+        loop_clause: &StructuralClause,
+        tactic_index: usize,
+        source_index: usize,
+        branch: &ExecutionSplit<'a>,
+    ) -> Result<Self, ClickError> {
+        self.apply_frontier_local_loop_routing(
+            expansion_capture,
+            loop_clause,
+            tactic_index,
+            source_index,
+            None,
+            Some(branch),
+        )
+    }
+
+    pub(in crate::surface::proof) fn apply_maintenance_loop(
+        &self,
+        expansion_capture: Option<&mut ExpansionCapture>,
+        loop_clause: &StructuralClause,
+        tactic_index: usize,
+        source_index: usize,
+    ) -> Result<(Self, Option<MaintenanceLoopGuard<'a>>), ClickError> {
+        let mut guard = None;
+        let next = self.apply_frontier_local_loop_routing(
+            expansion_capture,
+            loop_clause,
+            tactic_index,
+            source_index,
+            Some(&mut guard),
+            None,
+        )?;
+        Ok((next, guard))
+    }
+
+    fn apply_frontier_local_loop_routing(
+        &self,
         mut expansion_capture: Option<&mut ExpansionCapture>,
         loop_clause: &StructuralClause,
         tactic_index: usize,
         source_index: usize,
+        maintenance: Option<&mut Option<MaintenanceLoopGuard<'a>>>,
+        enclosing_branch: Option<&ExecutionSplit<'a>>,
     ) -> Result<Self, ClickError> {
         let ProofContext::Execution(context) = self.context.as_ref() else {
             return Err(self.step_error("`loop` requires an execution-frontier proof"));
@@ -2047,7 +2144,7 @@ impl<'a> Proof<'a> {
             .map(|assertions| self.resolve_interface_assertions(assertions, context))
             .transpose()?;
         let trace_lineage = self.trace_lineage(context.claim_label);
-        let (expanded_loop, added) =
+        let (mut expanded_loop, mut added, guard) =
             crate::surface::proof_trace::with_loop_parent_lineage(trace_lineage, || {
                 execute_frontier_local_loop(
                     expansion_capture.as_deref_mut(),
@@ -2065,7 +2162,177 @@ impl<'a> Proof<'a> {
             // operation. A refusal there keeps this proof's checked path
             // and state, so its report has a trace like any other step's.
             .map_err(|error| self.attach_step_diagnostic(error))?;
-        if capture_this_tactic {
+        let mut maintenance_arm = None;
+        if let Some(guard) = guard {
+            let source = crate::surface::proof::execution_planning::FrontierLoopProofSource::new(
+                loop_clause,
+                context.constants.proof_site.clone(),
+                context.claim_label,
+                tactic_index,
+                source_index,
+            );
+            let otherwise = loop_clause
+                .otherwise_proof()
+                .and_then(SourceProof::tactics)
+                .ok_or_else(|| self.step_error("a finishing loop guard lost its source body"))?;
+            let (prefix, Some(suffix)) =
+                crate::surface::verification::split_loop_otherwise(otherwise)
+            else {
+                return Err(self.step_error("a finishing loop guard lost `finish()`"));
+            };
+            let finish = source.otherwise_source_index.expect("otherwise source")
+                + source_tactic_count(prefix);
+            let loop_index = match expanded_loop.region() {
+                CodeRegion::Loop(index) => *index,
+                _ => unreachable!("a checked loop has an index"),
+            };
+
+            let only = matches!(guard, FinishingLoopGuard::OnlyContinuation);
+            let (mut guard_execution, guard_added) = match guard {
+                FinishingLoopGuard::OnlyContinuation => (execution.clone(), added.clone()),
+                FinishingLoopGuard::Separate(private) => {
+                    (private.execution, private.introduced_facts)
+                }
+            };
+            let guard_core = guard_execution.core.clone();
+            guard_execution.presentation.post_execution_tactics = Default::default();
+            let mut guard_facts = source_facts.clone();
+            for fact in &guard_added {
+                guard_facts = guard_facts.with_kernel_checked_fact(fact.clone());
+            }
+            let root = self.with_kernel_state(
+                self.state
+                    .publish_checked_frontier_transition(
+                        guard_facts,
+                        guard_execution,
+                        guard_added,
+                        Vec::new(),
+                    )
+                    .map_err(|error| self.execution_update_error("`otherwise`", error))?,
+            );
+            if maintenance.is_some() {
+                maintenance_arm = Some((root, suffix, finish + 1, loop_index, !only));
+            } else {
+                let root = if let Some(branch) = enclosing_branch
+                    && root.execution().is_some_and(|execution| {
+                        execution.core.frontier.region == ExecutionRegionKind::BranchArm
+                    }) {
+                    root.at_source_tactic(finish)
+                        .finish_source_branch_arm(branch)?
+                } else {
+                    root
+                };
+                let finished = advance_finishing_loop_guard(
+                    root.clone(),
+                    suffix,
+                    finish + 1,
+                    expansion_capture.as_deref_mut(),
+                    context.constants.proof_site.as_ref(),
+                )?;
+                let mut tactics = expanded_loop
+                    .otherwise_proof()
+                    .and_then(SourceProof::tactics)
+                    .unwrap_or_default()
+                    .to_vec();
+                tactics.push(ProofTactic::Finish);
+                let body = finished.certificate_since(&root.checkpoint())?;
+                tactics.extend(body.to_proof_tactics());
+                expanded_loop.otherwise_proof = Some(SourceProof::Script(tactics));
+                let finished_execution = finished.execution().expect("checked finishing arm");
+                let outcomes = finished_execution
+                    .core
+                    .frontier
+                    .execution()
+                    .expect("function exit");
+                let direct = finished.finalization_view()?;
+                let retained = |path_index, ordinal| {
+                    let evidence = finished_execution.evidence_for_outcome(path_index);
+                    let facts = evidence
+                        .checked_leaf_facts
+                        .as_ref()
+                        .map_or_else(|| finished.facts().clone(), |cache| cache.1.clone());
+                    let branch_path = direct.surface_step_branch_path(path_index, body.steps());
+                    let mut owners = PersistentSequence::default();
+                    owners.push((loop_index, source_index));
+                    Arc::new(LoopReturnProof {
+                        source_occurrence: Some(source_index),
+                        otherwise: Some(Arc::new(FinishingLoopOutcome {
+                            evidence,
+                            facts,
+                            ordinal,
+                            branch_path,
+                        })),
+                        loop_index,
+                        owners,
+                        case_path: Vec::new(),
+                        tactics: finished_execution
+                            .presentation
+                            .post_execution_tactics
+                            .clone(),
+                        capture: finished_execution
+                            .presentation
+                            .expansion
+                            .deferred_tactic_capture
+                            .clone(),
+                        batch_captures: finished_execution
+                            .presentation
+                            .expansion
+                            .batch_deferred_captures
+                            .clone(),
+                    })
+                };
+                if only {
+                    execution = finished_execution.clone();
+                    execution.presentation.finished_by_loop_guard = true;
+                    let evidence = (0..outcomes.path_count())
+                        .map(|index| {
+                            let mut path = finished_execution.evidence_for_outcome(index);
+                            if path.loop_return.is_none() {
+                                path.loop_return = Some(retained(index, index));
+                            }
+                            path
+                        })
+                        .collect::<Vec<_>>();
+                    execution.presentation.outcome_evidence = evidence.into();
+                    added = finished
+                        .facts()
+                        .introduced_since(&source_facts)
+                        .ok_or_else(|| {
+                            self.step_error("finished loop guard lost its entry fact context")
+                        })?;
+                } else {
+                    let mut proofs = execution
+                        .presentation
+                        .loop_return_proofs
+                        .get(&loop_index)
+                        .expect("loop return record")
+                        .clone();
+                    for index in 0..outcomes.path_count() {
+                        let returned = retained(index, proofs.paths.len());
+                        let guard = returned.otherwise.as_ref().expect("checked guard outcome");
+                        execution
+                            .core
+                            .retain_finished_loop_guard(
+                                &guard_core,
+                                &finished_execution.core,
+                                index,
+                                guard.facts.clone(),
+                                loop_index,
+                                guard.ordinal,
+                            )
+                            .map_err(|refusal| {
+                                self.step_error(format!("`otherwise`: {refusal:?}"))
+                            })?;
+                        Arc::make_mut(&mut proofs.paths).push(returned);
+                    }
+                    execution
+                        .presentation
+                        .loop_return_proofs
+                        .insert(loop_index, proofs);
+                }
+            }
+        }
+        if capture_this_tactic && maintenance_arm.is_none() {
             // The tactic's expansion is the expanded loop itself.
             let expansion = ProofCertificateBuilder {
                 steps: ProofCertificate::from_proof_tactics(std::slice::from_ref(
@@ -2111,6 +2378,46 @@ impl<'a> Proof<'a> {
                 depth: self.node.depth,
                 split_branches: Vec::new(),
             }),
+        };
+        let loop_source_index = source_index;
+        let next = if let Some((mut guard, suffix, source_index, loop_index, continues)) =
+            maintenance_arm
+        {
+            let guard_case = |value| CaseAssumption {
+                loop_guard: Some(loop_index),
+                disjunction_arm: None,
+                tactic_index: loop_source_index,
+                condition: SyntaxProposition::Comparison {
+                    left: SyntaxTerm::IntegerLiteral("0".to_string()),
+                    operator: ComparisonOperator::Equal,
+                    right: SyntaxTerm::IntegerLiteral("0".to_string()),
+                },
+                value,
+                fact: None,
+                match_arm: None,
+            };
+            // Both cursors checked the same loop occurrence. Its phase
+            // certificate is shared; only the suffix follows a destination.
+            guard.node = next.node.clone();
+            let (guard, ()) = guard.edit_execution_presentation(|presentation| {
+                presentation.case_assumptions.push(guard_case(true));
+            })?;
+            *maintenance.expect("maintenance accepted a guard arm") = Some(MaintenanceLoopGuard {
+                proof: guard,
+                suffix: suffix.to_vec(),
+                source_index,
+                continues,
+            });
+            if continues {
+                next.edit_execution_presentation(|presentation| {
+                    presentation.case_assumptions.push(guard_case(false));
+                })?
+                .0
+            } else {
+                next
+            }
+        } else {
+            next
         };
         if crate::surface::proof_trace::enabled_for(self.claim_label()) {
             // The loop's exported delta is the evidence available to its
