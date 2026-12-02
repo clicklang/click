@@ -1021,11 +1021,19 @@ selected read points and address declarations for written output.
 [PR 4954](https://github.com/clicklang/click/pull/4954),
 [PR 4959](https://github.com/clicklang/click/pull/4959)
 
-The remaining map keys include the inner neighbor index of
-`InputData::bitvector64_equality_facts`. Keep the exact admitted comparison
-and its written neighbor together when numeric identities coincide. Step 21
-owns that storage and coordinates its retained-operand readers with Step 22.
-[Graph query handoff](https://github.com/clicklang/click/pull/4949#issuecomment-7329361113)
+Machine argument slots retain each producer’s written value. Array arguments
+carry the selected read point, and population transfers look up a typed scalar
+key after checking custody in the requesting branch.
+
+The 64-bit equality citation index files each written neighbor with its admitted
+premise. Native and typed queries use the same numeric bucket. A sibling can
+render a comparison without changing the operand returned by a later admission.
+Step 22 consumes the selected operand and premise together.
+[PR 4966](https://github.com/clicklang/click/pull/4966),
+[graph query handoff](https://github.com/clicklang/click/pull/4949#issuecomment-7329361113)
+
+Step 21 remains open for stored compound values, observation inputs and the
+remaining machine-keyed maps.
 
 ### Remaining call and match output dependencies
 
