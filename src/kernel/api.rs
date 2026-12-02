@@ -4896,10 +4896,13 @@ pub fn forall_instantiation_candidate_values(
     {
         crate::instrumentation::record_deterministic_work(width);
         for value in range.lower..=range.upper {
-            candidates.insert(range.constant(value));
+            candidates.insert(range.constant(value).into());
         }
     }
-    candidates.into_iter().collect()
+    candidates
+        .into_iter()
+        .map(|value| value.old_form().clone())
+        .collect()
 }
 
 /// Returns only target-guided universal-instantiation values.
@@ -4927,6 +4930,7 @@ pub fn forall_guided_instantiation_candidate_values(
                 condition.producer_view(),
             )
             .into_iter()
+            .map(|value| value.old_form().clone())
             .collect()
         }
         Proposition::MemoryReadDefined {

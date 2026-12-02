@@ -947,7 +947,7 @@ impl PureFactContext {
             };
             for argument in candidates {
                 let mut conclusion =
-                    substitute_bitvector_variable_in_proposition(body, **var, &argument);
+                    substitute_bitvector_variable_in_proposition(body, **var, argument.old_form());
                 let mut guards = Vec::new();
                 while let Proposition::Implies(guard, body) = conclusion {
                     conjuncts(&guard, &mut guards);
@@ -976,7 +976,7 @@ impl PureFactContext {
                 if all_guards_proved {
                     return Some(ForallInt32InstantiationEvidence {
                         quantified: quantified.clone(),
-                        argument,
+                        argument: argument.old_form().clone(),
                         guard_premises: guard_premises.into_iter().collect(),
                     });
                 }
@@ -3271,7 +3271,9 @@ impl PureFactContext {
         };
         Self::guided_forall_condition_candidates(**var, body, condition)
             .into_iter()
-            .map(|candidate| substitute_bitvector_variable_in_proposition(body, **var, &candidate))
+            .map(|candidate| {
+                substitute_bitvector_variable_in_proposition(body, **var, candidate.old_form())
+            })
             .collect()
     }
 
@@ -3282,7 +3284,7 @@ impl PureFactContext {
         var: Variable,
         body: &Proposition,
         target: BooleanOperandView<'_>,
-    ) -> BTreeSet<OldMachineTerm> {
+    ) -> BTreeSet<StoredMachineTerm> {
         if target.constant().is_some() {
             return BTreeSet::new();
         }
@@ -3291,14 +3293,14 @@ impl PureFactContext {
             crate::kernel::reasoning::collect_boolean_bitvector_variables(target, &mut variables);
             return variables
                 .into_iter()
-                .map(OldMachineTerm::Variable)
+                .map(|var| StoredMachineTerm::from(OldMachineTerm::Variable(var)))
                 .collect();
         }
         fn collect_offset_candidates(
             pattern: &AddressOffset,
             target: &AddressOffset,
             bound: Variable,
-            candidates: &mut BTreeSet<OldMachineTerm>,
+            candidates: &mut BTreeSet<StoredMachineTerm>,
         ) {
             if crate::kernel::reasoning::substitute_bitvector_variable_in_pointer_offset(
                 pattern,
@@ -3306,7 +3308,7 @@ impl PureFactContext {
                 &OldMachineTerm::constant(0),
             ) == *target
             {
-                candidates.insert(OldMachineTerm::constant(0));
+                candidates.insert(0u32.into());
             }
             match (pattern.view(), target.view()) {
                 (OffsetView::Add(left_a, left_b), OffsetView::Add(right_a, right_b)) => {
@@ -3397,7 +3399,7 @@ impl PureFactContext {
             pattern: &Address,
             target: &Address,
             bound: Variable,
-            candidates: &mut BTreeSet<OldMachineTerm>,
+            candidates: &mut BTreeSet<StoredMachineTerm>,
         ) {
             if pattern.base == target.base {
                 collect_offset_candidates(&pattern.offset, &target.offset, bound, candidates);
@@ -3407,7 +3409,7 @@ impl PureFactContext {
             pattern: MachineOperandView<'_>,
             target: MachineOperandView<'_>,
             bound: Variable,
-            candidates: &mut BTreeSet<OldMachineTerm>,
+            candidates: &mut BTreeSet<StoredMachineTerm>,
         ) {
             let mut pending = vec![(pattern, target)];
             let mut seen = std::collections::HashSet::new();
@@ -3420,14 +3422,14 @@ impl PureFactContext {
                     continue;
                 }
                 if pattern.variable() == Some(&bound) {
-                    // Selected instantiation argument output. The remaining
-                    // universal-instantiation API owns a native argument.
-                    candidates.insert(
-                        target
-                            .retain(MachineIntegerType::Int32)
-                            .structural_value()
-                            .clone(),
-                    );
+                    let selected = match target {
+                        MachineOperandView::Shared(root) => {
+                            StoredMachineTerm::from_root(root.clone())
+                                .expect("guided machine operand")
+                        }
+                        MachineOperandView::Old(word) => StoredMachineTerm::from(word.clone()),
+                    };
+                    candidates.insert(selected);
                     continue;
                 }
                 if let (Some(a), Some(b)) = (pattern.read_source(), target.read_source()) {
@@ -3466,10 +3468,10 @@ impl PureFactContext {
             pattern: &OldMachineTerm,
             target: &OldMachineTerm,
             bound: Variable,
-            candidates: &mut BTreeSet<OldMachineTerm>,
+            candidates: &mut BTreeSet<StoredMachineTerm>,
         ) {
             if matches!(pattern, OldMachineTerm::Variable(variable) if *variable == bound) {
-                candidates.insert(target.clone());
+                candidates.insert(target.clone().into());
                 return;
             }
             // A load variable represents a load. Match it as that load so a
@@ -3545,7 +3547,7 @@ impl PureFactContext {
             pattern: &OldConditionTerm,
             target: &OldConditionTerm,
             bound: Variable,
-            candidates: &mut BTreeSet<OldMachineTerm>,
+            candidates: &mut BTreeSet<StoredMachineTerm>,
         ) {
             match (pattern, target) {
                 (
@@ -3595,7 +3597,11 @@ impl PureFactContext {
             for operand in operands {
                 collect_bitvector_variables(operand, &mut variables);
             }
-            candidates.extend(variables.into_iter().map(OldMachineTerm::Variable));
+            candidates.extend(
+                variables
+                    .into_iter()
+                    .map(|var| StoredMachineTerm::from(OldMachineTerm::Variable(var))),
+            );
             if format != MachineIntegerType::Int32 {
                 return candidates;
             }
@@ -3627,7 +3633,11 @@ impl PureFactContext {
                 for operand in operands {
                     collect_bitvector_variables(operand, &mut variables);
                 }
-                candidates.extend(variables.into_iter().map(OldMachineTerm::Variable));
+                candidates.extend(
+                    variables
+                        .into_iter()
+                        .map(|var| StoredMachineTerm::from(OldMachineTerm::Variable(var))),
+                );
             }
             // Compare a narrow condition at the signed int32 widening of its exact
             // operands (K8). Promotion may fold the whole comparison to a literal.
@@ -3685,7 +3695,11 @@ impl PureFactContext {
         let condition = target.native();
         let mut variables = BTreeSet::new();
         collect_condition_bitvector_variables(&condition, &mut variables);
-        candidates.extend(variables.into_iter().map(OldMachineTerm::Variable));
+        candidates.extend(
+            variables
+                .into_iter()
+                .map(|var| StoredMachineTerm::from(OldMachineTerm::Variable(var))),
+        );
         if matches!(
             condition.as_ref(),
             OldConditionTerm::AddressEqual(..) | OldConditionTerm::AddressOffsetEqual(..)
@@ -5110,7 +5124,7 @@ mod guided_condition_instantiation_tests {
                 &body,
                 target.producer_view()
             ),
-            BTreeSet::from([variable(998_101)])
+            BTreeSet::from([variable(998_101).into()])
         );
         let wrong_kind = StoredConditionTerm::int32_equal(
             array_read(variable(998_101), LoadKind::UInt8),
@@ -5139,6 +5153,51 @@ mod guided_condition_instantiation_tests {
     }
 
     #[test]
+    fn guided_candidates_keep_the_read_point_selected_by_each_target() {
+        for exact_first in [false, true] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let point = crate::kernel::ExecutionState::new()
+                .begin_function_entry_memory()
+                .program_point();
+            let address = Address::symbolic(Variable(998_103));
+            let target = |exact| {
+                let point = if exact {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone().for_indexed_cell_read()
+                };
+                let index = OldMachineTerm::read_named(point, address.clone(), LoadKind::Int32);
+                StoredConditionTerm::int32_equal(array_read(index, LoadKind::Int32), 0u32.into())
+            };
+            let body = body();
+            let first = target(exact_first);
+            let second = target(!exact_first);
+            let select = |target: &StoredConditionTerm| {
+                let mut candidates = PureFactContext::guided_forall_condition_candidates(
+                    Variable(998_100),
+                    &body,
+                    target.producer_view(),
+                );
+                assert_eq!(candidates.len(), 1);
+                candidates.pop_first().unwrap()
+            };
+            let first_candidate = select(&first);
+            let second_candidate = select(&second);
+            assert_eq!(first_candidate, second_candidate);
+            for (candidate, exact) in [
+                (second_candidate, !exact_first),
+                (first_candidate, exact_first),
+            ] {
+                let (point, selected, kind) =
+                    candidate.operand_view().written_read_point().unwrap();
+                assert_eq!(point.is_exact_read(), exact);
+                assert_eq!(selected, address);
+                assert_eq!(kind, LoadKind::Int32);
+            }
+        }
+    }
+
+    #[test]
     fn guided_overflow_instantiation_reads_the_written_operands() {
         let _session = crate::kernel::VerificationSession::enter();
         let var = Variable(998_102);
@@ -5156,11 +5215,11 @@ mod guided_condition_instantiation_tests {
         for (target, expected) in [
             (
                 raw(OverflowOperation::Add, [&eight, &one]),
-                BTreeSet::from([eight.clone()]),
+                BTreeSet::from([StoredMachineTerm::from(eight.clone())]),
             ),
             (
                 raw(OverflowOperation::Add, [&one, &eight]),
-                BTreeSet::from([one.clone()]),
+                BTreeSet::from([StoredMachineTerm::from(one.clone())]),
             ),
             (
                 raw(OverflowOperation::Subtract, [&eight, &one]),
