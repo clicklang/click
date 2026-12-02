@@ -777,34 +777,30 @@ impl ContractExitObligations {
         let assumptions = facts.assumptions();
         let mut returned = ResourceContext::new_with_equalities(assumptions);
         let mut all_checked = !context.resource_claims.is_empty();
-        let mut contributes = false;
         for claim in &context.resource_claims {
             match claims.evidence(claim.key()) {
                 Some(crate::kernel::proof::ClaimGoalEvidence::Resource(receipt)) => {
                     if receipt.defers_resource_transition {
                         return Ok(());
                     }
-                    if receipt.contributes_returned_resources {
-                        contributes = true;
-                        returned = returned.unchecked_with_facts(
-                            receipt.returned_resources.facts().iter().cloned(),
-                        );
-                    }
+                    returned = returned
+                        .unchecked_with_facts(receipt.returned_resources.facts().iter().cloned());
                 }
                 _ => all_checked = false,
             }
         }
         let mut budget = ExecutionBudget::beside_live_state();
-        let result = if all_checked && contributes {
+        // Returned resource claims have already accounted for the borrowed
+        // and produced units. Allocation checking consumes those descriptions
+        // without rebuilding their ownership partition from pointers.
+        let result = if all_checked {
             crate::kernel::functions::unreturned_allocation_with_checked_returned_resources(
-                &context.caller,
                 &outcome.state,
                 &outcome.result,
                 &context.function,
                 &context.arguments,
                 &returned,
                 assumptions,
-                &mut budget,
             )
         } else {
             crate::kernel::functions::unreturned_allocation_at_function_exit(

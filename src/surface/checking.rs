@@ -31,7 +31,6 @@ pub(super) struct CheckedResourceClaim<'e> {
     path_index: usize,
     key: FunctionContractClaimKey,
     returned_resources: crate::kernel::ResourceContext,
-    borrowed: bool,
     deferred_guard: bool,
 }
 
@@ -40,14 +39,12 @@ impl CheckedResourceClaim<'_> {
         execution: &CheckedFunctionExecution,
         path_index: usize,
         key: FunctionContractClaimKey,
-        borrowed: bool,
     ) -> CheckedResourceClaim<'_> {
         CheckedResourceClaim {
             execution,
             path_index,
             key,
             returned_resources: crate::kernel::ResourceContext::new(),
-            borrowed,
             deferred_guard: false,
         }
     }
@@ -56,14 +53,12 @@ impl CheckedResourceClaim<'_> {
         execution: &CheckedFunctionExecution,
         path_index: usize,
         key: FunctionContractClaimKey,
-        borrowed: bool,
     ) -> CheckedResourceClaim<'_> {
         CheckedResourceClaim {
             execution,
             path_index,
             key,
             returned_resources: crate::kernel::ResourceContext::new(),
-            borrowed,
             deferred_guard: true,
         }
     }
@@ -84,9 +79,6 @@ impl CheckedResourceClaim<'_> {
     }
     pub(super) fn returned_resources(&self) -> &crate::kernel::ResourceContext {
         &self.returned_resources
-    }
-    pub(super) fn contributes_returned_resources(&self) -> bool {
-        !self.borrowed && !self.deferred_guard
     }
     pub(super) fn defers_resource_transition(&self) -> bool {
         self.deferred_guard
@@ -208,7 +200,6 @@ pub(super) fn prove_ensure_resource<'e>(
                 checked_execution,
                 path_index,
                 claim_key,
-                borrowed,
             ));
         }
         if guard_active == Some(false) {
@@ -216,7 +207,6 @@ pub(super) fn prove_ensure_resource<'e>(
                 checked_execution,
                 path_index,
                 claim_key,
-                borrowed,
             ));
         }
         // A borrowed resource is returned as it was lent: its clause is read at
@@ -321,7 +311,6 @@ pub(super) fn prove_ensure_resource<'e>(
                     &assumptions,
                 )
                 .unchecked_with_facts(expected.iter().cloned()),
-                borrowed,
                 deferred_guard: false,
             });
         }

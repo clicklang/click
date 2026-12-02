@@ -502,9 +502,6 @@ pub(crate) enum ClaimGoalEvidence {
 #[derive(Clone)]
 pub(crate) struct ClaimResourceReceipt {
     pub(crate) returned_resources: crate::kernel::ResourceContext,
-    /// Whether the receipt is a new returned owner rather than a borrow or a
-    /// guarded transition still to come.
-    pub(crate) contributes_returned_resources: bool,
     /// Whether the contract's resource transition is deferred to a guard.
     pub(crate) defers_resource_transition: bool,
 }
@@ -794,7 +791,6 @@ mod outcome_claim_goal_tests {
     fn receipt() -> ClaimGoalEvidence {
         ClaimGoalEvidence::Resource(ClaimResourceReceipt {
             returned_resources: ResourceContext::new(),
-            contributes_returned_resources: true,
             defers_resource_transition: false,
         })
     }
@@ -849,13 +845,12 @@ mod outcome_claim_goal_tests {
             false,
         );
         let mut closed = initial.clone();
-        for (index, fact, contributes) in [(0, owned.clone(), true), (1, borrowed, false)] {
+        for (index, fact) in [(0, owned.clone()), (1, borrowed)] {
             closed = closed
                 .close(
                     &FunctionContractClaimKey::Ensure(index),
                     ClaimGoalEvidence::Resource(ClaimResourceReceipt {
                         returned_resources: ResourceContext::new().unchecked_with_fact(fact),
-                        contributes_returned_resources: contributes,
                         defers_resource_transition: false,
                     }),
                     &outcome.identity,
