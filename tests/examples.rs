@@ -50,10 +50,6 @@ const QUARANTINED: &[(&str, &str)] = &[
         "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
     ),
     (
-        "cpp-stack",
-        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
-    ),
-    (
         "bounded-pool",
         "point-named reads: proof needs an explicit step the memory walk supplied",
     ),

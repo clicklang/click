@@ -7645,6 +7645,15 @@ impl<'a> TermRewrite<'a> {
             }
             true
         }
+        // A declared variable selects one name at the current rewrite node.
+        // Its registered read, when present, can also name that exact cell.
+        if let Some(variable) = source.variable() {
+            return native.written_variable() == Some(variable)
+                || (matches!(native, OldMachineTerm::MemoryLoad(..))
+                    && crate::kernel::is_load_variable(variable)
+                    && crate::kernel::registered_load_term_for_variable(variable).as_ref()
+                        == Some(native));
+        }
         let MachineOperandView::Shared(root) = source else {
             let MachineOperandView::Old(source) = source else {
                 unreachable!()
@@ -7656,18 +7665,12 @@ impl<'a> TermRewrite<'a> {
             // When a replacement crosses the native-only value boundary,
             // match that name to the exact structural read selected by the
             // caller, without choosing another state or resolving a value.
-            let (variable, read) = match (native, source) {
-                (OldMachineTerm::Variable(variable), read @ OldMachineTerm::MemoryLoad(..))
-                | (read @ OldMachineTerm::MemoryLoad(..), OldMachineTerm::Variable(variable)) => {
-                    (variable, read)
-                }
-                _ => return false,
-            };
-            return crate::kernel::eval::viewed_as_memory_load(&OldMachineTerm::Variable(
-                *variable,
-            ))
-            .as_ref()
-                == Some(read);
+            return matches!(source, OldMachineTerm::MemoryLoad(..))
+                && native.written_variable().is_some_and(|variable| {
+                    crate::kernel::is_load_variable(variable)
+                        && crate::kernel::registered_load_term_for_variable(variable).as_ref()
+                            == Some(source)
+                });
         };
         // The current rewrite visit already selected this operand. A literal
         // source has no children and matches only its exact written payload.

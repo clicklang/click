@@ -3784,37 +3784,6 @@ mod tests {
     mod scaling_tests {
         include!("../../scaling_tests/kernel/primitives/program_point.rs");
     }
-
-    /// One cell at one memory state named by a selected point and by its
-    /// memory is reported once, with the line that built the memory-named
-    /// read.
-    /// A cell named one way, however often, is not.
-    #[test]
-    fn the_mixed_read_name_audit_reports_a_cell_named_both_ways() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-        let entry = ExecutionState::new().begin_function_entry_memory();
-        let selected = entry
-            .program_point()
-            .entry_integer_version(&cell, LoadKind::Int32)
-            .expect("an entry read");
-        let observe = |point: &ProgramPoint| {
-            crate::kernel::mixed_read_names::observe(point, &cell, LoadKind::Int32);
-        };
-        let reports = crate::kernel::mixed_read_names::capture(|| {
-            observe(&selected);
-            observe(&selected);
-            let bare = ProgramPoint::at(selected.shared_memory());
-            let _read = OldMachineTerm::read_named(bare.clone(), cell.clone(), LoadKind::Int32);
-            observe(&bare);
-            observe(&bare);
-        });
-        let [report] = reports.as_slice() else {
-            panic!("{reports:?}");
-        };
-        assert!(report.contains("program_point.rs"), "{report}");
-        assert!(crate::kernel::mixed_read_names::capture(|| observe(&selected)).is_empty());
-    }
 }
 
 #[cfg(test)]

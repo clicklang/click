@@ -38,19 +38,11 @@ const PROMPT_EXPLICIT_FRAME_FAILURE_WORK_LIMIT: usize = 250_000;
 /// they are fixed (see docs/internals/testing.md).
 const QUARANTINED: &[(&str, &str)] = &[
     (
-        "a_copied_aggregate_parameter_retains_its_pointee_requirement.md",
-        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
-    ),
-    (
         "a_lock_exit_reads_its_acquired_total.md",
         "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
     ),
     (
         "authority_mutex_control_helper_open.md",
-        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
-    ),
-    (
-        "authority_mutex_control_helper_stale_count_rejected.md",
         "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
     ),
     (
@@ -74,31 +66,11 @@ const QUARANTINED: &[(&str, &str)] = &[
         "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
     ),
     (
-        "binding_cell_read_through_equal_local.md",
-        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
-    ),
-    (
-        "integer_uint32_from_le_bytes_initialization.md",
-        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
-    ),
-    (
         "loop_context_frame_refold_rejected.md",
         "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
     ),
     (
-        "struct_by_value_scalar_copy.md",
-        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
-    ),
-    (
         "struct_multidimensional_scalar_array.md",
-        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
-    ),
-    (
-        "unfolded_separation_retains_physical_range_identity.md",
-        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
-    ),
-    (
-        "a_copied_aggregate_parameter_does_not_freeze_its_pointee.md",
         "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
     ),
     (
@@ -111,18 +83,6 @@ const QUARANTINED: &[(&str, &str)] = &[
     ),
     (
         "array_ref_across_a_call_result_temporary.md",
-        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
-    ),
-    (
-        "authority_loop_exit_disjunction_ignores_a_closed_guard.md",
-        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
-    ),
-    (
-        "authority_mutex_control_helper_missing_state_rejected.md",
-        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
-    ),
-    (
-        "authority_mutex_control_helpers.md",
         "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
     ),
     (
@@ -154,35 +114,11 @@ const QUARANTINED: &[(&str, &str)] = &[
         "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
     ),
     (
-        "loop_break_exit_join_compares_cells_not_their_cache.md",
-        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
-    ),
-    (
         "mutex_protected_pointer_footprint_stale_read_rejected.md",
         "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
     ),
     (
         "mutex_protected_pointer_write.md",
-        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
-    ),
-    (
-        "named_contract_call_output_bindings.md",
-        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
-    ),
-    (
-        "old_reads_a_copied_aggregate_parameter_at_entry.md",
-        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
-    ),
-    (
-        "proof_match_preserves_algebraic_payload_identity.md",
-        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
-    ),
-    (
-        "struct_by_value_array_copy.md",
-        "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
-    ),
-    (
-        "struct_by_value_embedded_copy.md",
         "point-named reads: fails after rebasing onto the selected-read refactor; un-quarantine when repaired",
     ),
     (
@@ -208,66 +144,6 @@ const QUARANTINED: &[(&str, &str)] = &[
     (
         "c_decreases_resource_witness_child.md",
         "point-named reads: proof needs an explicit step the memory walk supplied",
-    ),
-    (
-        "c_named_contract_ordinary_old_rewrite.md",
-        "point-named reads: contract-refinement obligations no longer present (one cause)",
-    ),
-    (
-        "c_named_contract_refines_named_contract.md",
-        "point-named reads: contract-refinement obligations no longer present (one cause)",
-    ),
-    (
-        "c_named_contract_sequence_refinement.md",
-        "point-named reads: contract-refinement obligations no longer present (one cause)",
-    ),
-    (
-        "c_named_contract_sequence_refinement_abstract.md",
-        "point-named reads: contract-refinement obligations no longer present (one cause)",
-    ),
-    (
-        "c_named_contract_sequence_refinement_concat.md",
-        "point-named reads: contract-refinement obligations no longer present (one cause)",
-    ),
-    (
-        "c_named_contract_sequence_refinement_membership.md",
-        "point-named reads: contract-refinement obligations no longer present (one cause)",
-    ),
-    (
-        "c_named_contract_sequence_refinement_precondition.md",
-        "point-named reads: contract-refinement obligations no longer present (one cause)",
-    ),
-    (
-        "c_named_contract_sequence_refinement_stronger_requirement.md",
-        "point-named reads: contract-refinement obligations no longer present (one cause)",
-    ),
-    (
-        "c_named_contract_sequence_refinement_wrong_length.md",
-        "point-named reads: contract-refinement obligations no longer present (one cause)",
-    ),
-    (
-        "c_named_contract_sequence_refinement_wrong_permutation.md",
-        "point-named reads: contract-refinement obligations no longer present (one cause)",
-    ),
-    (
-        "c_named_contract_sequence_refinement_wrong_state.md",
-        "point-named reads: contract-refinement obligations no longer present (one cause)",
-    ),
-    (
-        "c_named_function_contract_refinement_rejects_missing_rewrite.md",
-        "point-named reads: contract-refinement obligations no longer present (one cause)",
-    ),
-    (
-        "c_named_function_contract_rejects_rewritten_increase_guarantee.md",
-        "point-named reads: contract-refinement obligations no longer present (one cause)",
-    ),
-    (
-        "c_named_function_contract_rejects_unrefuted_guarded_clause.md",
-        "point-named reads: contract-refinement obligations no longer present (one cause)",
-    ),
-    (
-        "c_named_function_contract_rejects_weaker_stateful_postcondition.md",
-        "point-named reads: contract-refinement obligations no longer present (one cause)",
     ),
     (
         "calloc_byte_store_inside_symbolically_indexed_load_is_not_zero.md",
@@ -316,10 +192,6 @@ const QUARANTINED: &[(&str, &str)] = &[
     (
         "pointer_field_transport_through_aliased_writes.md",
         "point-named reads: proof needs an explicit step the memory walk supplied",
-    ),
-    (
-        "private_static_store_through_an_alias_needs_more_than_a_view.md",
-        "point-named reads: still refused, with a changed refusal message",
     ),
     (
         "struct_union_by_value_copy.md",

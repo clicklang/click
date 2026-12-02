@@ -161,6 +161,16 @@ pub(crate) enum SurfaceTerm {
         then_branch: Box<SurfaceTerm>,
         else_branch: Box<SurfaceTerm>,
     },
+    /// `match scrutinee { arms }` of native arm bodies: the scrutinee an
+    /// algebraic term, each arm's body elaborated with its bindings at its
+    /// variant's field types, and, for each arm, whether its body is written
+    /// as a leaf (a literal, a name or a value), which decides whether
+    /// lowering reads a constructor's arm directly.
+    NativeMatch {
+        scrutinee: Box<SurfaceTerm>,
+        arms: Vec<SurfaceMatchArm>,
+        leaf_arms: Vec<bool>,
+    },
     /// A name bound to an algebraic value of `algebraic_type`, which
     /// lowering reads among the algebraic bindings.
     AlgebraicName {
@@ -1825,6 +1835,26 @@ where
                 return false;
             }
             terms.push((body, context_body));
+        }
+        (
+            T::NativeMatch {
+                scrutinee,
+                arms,
+                leaf_arms,
+            },
+            T::NativeMatch {
+                scrutinee: context_scrutinee,
+                arms: context_arms,
+                leaf_arms: context_leaf_arms,
+            },
+        ) if arms.len() == context_arms.len() && leaf_arms == context_leaf_arms => {
+            for (arm, context_arm) in arms.iter().zip(context_arms) {
+                if arm.variant != context_arm.variant || arm.bindings != context_arm.bindings {
+                    return false;
+                }
+                pair(&arm.body, &context_arm.body);
+            }
+            pair(scrutinee, context_scrutinee);
         }
         (
             T::IntegerMatch { scrutinee, arms },
