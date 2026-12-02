@@ -1325,6 +1325,8 @@ selected structural read for each key. Presence checks use the retained
 descriptor directly, and diagnostic output renders the selected descriptor.
 Atomic load canonicalization and comparison-form word caches keep their written
 results. Cold and warm reads preserve each selected address's declaration.
+The pointer-read cache also retains the selected cell. An unplaced counted
+slice lookup keeps its own application producer when the answer is cached.
 
 Machine condition-side indexes and overflow decisions use typed operand keys.
 When canonicalization preserves read-free arithmetic, the index reuses the
