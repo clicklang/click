@@ -87,6 +87,21 @@ impl ScalarOperandKey {
 
     pub(super) fn canonical(ty: MachineIntegerType, view: MachineOperandView<'_>) -> Self {
         match view {
+            MachineOperandView::Shared(root)
+                if (root.has_machine_reads() || root.retains_written_arithmetic_source())
+                    && matches!(
+                        root.node(),
+                        crate::kernel::KernelTermNode::MachineBinary { .. }
+                            | crate::kernel::KernelTermNode::MachineUnary { .. }
+                    )
+                    && crate::kernel::eval::operand_mentions_a_memory_load(view) =>
+            {
+                let written = root.written_operator().expect("selected arithmetic");
+                Self::for_format(
+                    ty,
+                    MachineOperandView::Old(&crate::kernel::eval::canonical_term(&written)),
+                )
+            }
             MachineOperandView::Shared(_) => Self::for_format(ty, view),
             MachineOperandView::Old(term) => Self::for_format(
                 ty,

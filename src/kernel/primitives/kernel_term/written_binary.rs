@@ -129,7 +129,7 @@ impl Hash for StoredBinaryOperand {
 
 impl KernelTerm {
     /// A written operator refers directly to each selected child producer.
-    pub(super) fn written_operator(&self) -> Option<OldMachineTerm> {
+    pub(in crate::kernel) fn written_operator(&self) -> Option<OldMachineTerm> {
         match self.node() {
             KernelTermNode::MachineBinary {
                 format,
