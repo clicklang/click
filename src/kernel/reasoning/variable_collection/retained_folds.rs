@@ -292,12 +292,13 @@ pub(super) fn common_variables(
                         return false;
                     };
                     [left.as_ref(), right.as_ref()].into_iter().all(|operand| {
-                        matches!(
-                            operand,
-                            OldMachineTerm::Variable(_)
-                                | OldMachineTerm::Constant { .. }
-                                | OldMachineTerm::MemoryLoad(..)
-                        )
+                        MachineOperandView::from(operand)
+                            .written_literal()
+                            .is_some()
+                            || matches!(
+                                operand,
+                                OldMachineTerm::Variable(_) | OldMachineTerm::MemoryLoad(..)
+                            )
                     })
                 }) =>
             {
