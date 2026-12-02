@@ -149,7 +149,14 @@ impl Ord for StoredMachineTerm {
             _ => {}
         }
         match (self.root(), other.root()) {
-            (None, None) => self.old_form().cmp(other.old_form()),
+            (None, None)
+                if let (Some(a), Some(b)) = (
+                    self.0.native_machine_input(),
+                    other.0.native_machine_input(),
+                ) =>
+            {
+                a.cmp(b)
+            }
             (Some(a), Some(b)) if a == b => std::cmp::Ordering::Equal,
             _ => self.storage_key().cmp(other.storage_key()),
         }
@@ -157,8 +164,8 @@ impl Ord for StoredMachineTerm {
 }
 impl std::hash::Hash for StoredMachineTerm {
     fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
-        if let Some(leaf) = self.0.written_machine_leaf() {
-            crate::kernel::execution_value::storage_keys::ScalarAtom::written(leaf).hash(h);
+        if let Some(atom) = self.0.written_machine_atom() {
+            atom.hash(h);
         } else if !self
             .root()
             .is_some_and(|root| root.hash_leaf_binary_as_word(h))
@@ -215,6 +222,42 @@ mod tests {
             assert!(!root.has_cached_native_argument());
         }
         assert!(StoredMachineTerm::from_root(KernelTerm::boolean_literal(true)).is_none());
+    }
+
+    #[test]
+    fn hashing_and_ordering_read_descriptors_keep_sibling_outputs_cold() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = crate::kernel::ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let addr = Address::symbolic(Variable(997552));
+        for exact_first in [true, false] {
+            let [first, second] = [exact_first, !exact_first].map(|exact| {
+                let at = if exact {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone().for_indexed_cell_read()
+                };
+                let native = OldMachineTerm::read_named(at, addr.clone(), LoadKind::UInt64);
+                let stored = StoredMachineTerm::new(MachineIntegerType::UInt64, native.clone());
+                fn hash(value: &impl Hash) -> u64 {
+                    let mut state = std::collections::hash_map::DefaultHasher::new();
+                    value.hash(&mut state);
+                    state.finish()
+                }
+                assert_eq!(hash(&native), hash(&stored));
+                stored
+            });
+            assert_eq!(first.cmp(&second), std::cmp::Ordering::Equal);
+            assert!(!first.0.has_written_machine_output());
+            assert!(!second.0.has_written_machine_output());
+            for (stored, exact) in [(second, !exact_first), (first, exact_first)] {
+                let OldMachineTerm::MemoryLoad(at, _, _) = stored.old_form() else {
+                    panic!("stored read")
+                };
+                assert_eq!(at.is_exact_read(), exact);
+            }
+        }
     }
 
     #[test]
