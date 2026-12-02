@@ -8421,6 +8421,7 @@ pub(crate) struct ParameterNaming {
     pub(crate) parameters: std::sync::Arc<[crate::languages::interface::ImportedParameter]>,
     pub(crate) arguments: std::sync::Arc<[ProgramExpression]>,
     pointer_sources: BTreeMap<Address, usize>,
+    slice_data_sources: BTreeMap<AddressBase, Vec<usize>>,
     machine_sources: BTreeMap<(ProgramType, ScalarStorageKey), Vec<usize>>,
     machine_producers: BTreeMap<(ProgramType, u64), usize>,
     float_sources: BTreeMap<(ProgramType, Variable), usize>,
@@ -8433,6 +8434,7 @@ impl ParameterNaming {
     ) -> Self {
         crate::instrumentation::record_deterministic_work(parameters.len() + arguments.len());
         let mut pointer_sources = BTreeMap::new();
+        let mut slice_data_sources = BTreeMap::<_, Vec<_>>::new();
         let mut machine_sources = BTreeMap::<_, Vec<_>>::new();
         let mut machine_producers = BTreeMap::new();
         let mut float_sources = BTreeMap::new();
@@ -8460,6 +8462,16 @@ impl ParameterNaming {
                     pointer_sources
                         .entry(pointer.address().clone())
                         .or_insert(index);
+                    if pointer.is_wide()
+                        && parameters.get(index).is_some_and(|parameter| {
+                            matches!(parameter.interface_type(), InterfaceType::Slice(_))
+                        })
+                    {
+                        slice_data_sources
+                            .entry(pointer.address().base.clone())
+                            .or_default()
+                            .push(index);
+                    }
                 }
                 ProgramExpression::Value(value)
                     if let Some(variable) =
@@ -8476,6 +8488,7 @@ impl ParameterNaming {
             parameters: parameters.into(),
             arguments: arguments.into(),
             pointer_sources,
+            slice_data_sources,
             machine_sources,
             machine_producers,
             float_sources,
@@ -8525,6 +8538,24 @@ impl ParameterNaming {
         crate::instrumentation::record_deterministic_work(1);
         let index = *self.float_sources.get(&(ty, variable))?;
         Some((self.parameters.get(index)?, self.arguments.get(index)?))
+    }
+
+    /// Wide slice arguments at this exact base, in parameter order.
+    pub(crate) fn slice_data_sources(
+        &self,
+        base: &AddressBase,
+    ) -> impl Iterator<
+        Item = (
+            &crate::languages::interface::ImportedParameter,
+            &ProgramExpression,
+        ),
+    > {
+        crate::instrumentation::record_deterministic_work(1);
+        self.slice_data_sources
+            .get(base)
+            .into_iter()
+            .flatten()
+            .map(|&index| (&self.parameters[index], &self.arguments[index]))
     }
 
     pub(crate) fn pointer_source(
