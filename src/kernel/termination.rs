@@ -3938,7 +3938,9 @@ fn verified_loop_ranking_measures(
     (certified, unranked)
 }
 
-fn ranking_affine_form(term: &OldMachineTerm) -> (BTreeMap<OldMachineTerm, i64>, i64) {
+fn ranking_affine_form(
+    term: &OldMachineTerm,
+) -> (BTreeMap<crate::kernel::StoredMachineTerm, i64>, i64) {
     match term {
         literal_word if let Some(value) = &literal_word.written_word32_bits() => {
             (BTreeMap::new(), i64::from(constant_u32(*value) as i32))
@@ -4004,13 +4006,13 @@ fn ranking_affine_form(term: &OldMachineTerm) -> (BTreeMap<OldMachineTerm, i64>,
                 )
             } else {
                 let mut atom = BTreeMap::new();
-                atom.insert(term.clone(), 1);
+                atom.insert(crate::kernel::StoredMachineTerm::from(term.clone()), 1);
                 (atom, 0)
             }
         }
         _ => {
             let mut atom = BTreeMap::new();
-            atom.insert(term.clone(), 1);
+            atom.insert(crate::kernel::StoredMachineTerm::from(term.clone()), 1);
             (atom, 0)
         }
     }
@@ -4021,6 +4023,7 @@ fn canonical_ranking_term(term: &OldMachineTerm) -> OldMachineTerm {
     let mut result = OldMachineTerm::constant(0);
     for (term, coefficient) in terms {
         let magnitude = coefficient.unsigned_abs();
+        let term = term.old_form().clone();
         let factor = if magnitude == 1 {
             term
         } else {

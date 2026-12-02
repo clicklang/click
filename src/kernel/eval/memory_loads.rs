@@ -531,13 +531,13 @@ pub(in crate::kernel) fn evaluate_retained_indexed_read(
 /// depends only on the memory and the address (fact-stable). A pointer
 /// read's address, provenance and bounds owner are the same exact read
 /// ([`Pointer::from_read`]). It adds no facts and grants no access.
-pub(in crate::kernel) fn evaluate_exact_logical_memory_load_paths(
+pub(in crate::kernel) fn evaluate_exact_logical_memory_load(
     point: ProgramPoint,
     pointer: Address,
     value_type: ProgramType,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
-) -> Vec<ExpressionPath> {
+) -> ExpressionPath<ExecutionValue> {
     let outcome = match exact_logical_read_value(point, &pointer, value_type) {
         Some(value) => ExpressionOutcome::Value(value),
         None => ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
@@ -546,48 +546,61 @@ pub(in crate::kernel) fn evaluate_exact_logical_memory_load_paths(
             stored: None,
         }),
     };
-    vec![ExpressionPath {
+    ExpressionPath {
         outcome,
         facts,
         obligations,
-    }]
+    }
 }
 
-/// [`evaluate_exact_logical_memory_load_paths`]'s value: the exact read
+/// [`evaluate_exact_logical_memory_load`]'s value: the exact read
 /// constructor evaluation uses for an explicitly selected scalar cell.
 fn exact_logical_read_value(
     point: ProgramPoint,
     pointer: &Address,
     value_type: ProgramType,
-) -> Option<ProgramValue> {
+) -> Option<ExecutionValue> {
     if let Some(format) = KernelFloatType::from_program_type(value_type) {
-        return Some(format.value(float_read_term(point, pointer, format)));
+        return Some(
+            KernelTerm::float_read(format, point.for_exact_read(), pointer.shared().clone()).into(),
+        );
     }
     if !logical_read_names_its_version(value_type) {
         return None;
     }
     if value_type.is_pointer() {
         record_load_access_width(point.memory(), pointer, value_type.byte_width());
-        return Some(ProgramValue::Pointer(Pointer::from_point_read(
-            point.for_exact_read(),
-            value_type,
-            pointer,
-        )));
+        return Some(
+            ProgramValue::Pointer(Pointer::from_point_read(
+                point.for_exact_read(),
+                value_type,
+                pointer,
+            ))
+            .into(),
+        );
     }
     let point = point.for_exact_read();
     record_load_access_width(point.memory(), pointer, value_type.byte_width());
-    let value = if value_type == ProgramType::Bool {
-        ProgramValue::of_stored_bool(crate::kernel::StoredConditionTerm::boolean_cell_read(
-            point.clone(),
-            pointer.clone(),
-        ))
-    } else {
-        let kind = LoadKind::of_type(value_type)?;
-        read_observations::record_at(&point, pointer, kind, &point, value_type.byte_width());
-        let bits = crate::kernel::KernelMemoryRead::at(point.clone(), pointer).written_scalar(kind);
-        ProgramValue::from_bitvector_term(value_type, bits)?
-    };
-    Some(complete_loaded_word(value, point.memory(), &point, pointer))
+    if value_type == ProgramType::Bool {
+        return Some(
+            ProgramValue::of_stored_bool(crate::kernel::StoredConditionTerm::boolean_cell_read(
+                point.clone(),
+                pointer.clone(),
+            ))
+            .into(),
+        );
+    }
+    let kind = LoadKind::of_type(value_type)?;
+    read_observations::record_at(&point, pointer, kind, &point, value_type.byte_width());
+    let cell = crate::kernel::KernelMemoryRead::at(point.clone(), pointer);
+    let format = MachineIntegerType::from_program_type(value_type)?;
+    if matches!(value_type, ProgramType::Int64 | ProgramType::UInt64)
+        && WordRepresentationScope::keeps_representation()
+    {
+        let value = format.value_from_term(cell.written_scalar(kind));
+        return Some(complete_loaded_word(value, point.memory(), &point, pointer).into());
+    }
+    Some(cell.scalar_operand(format, kind).into())
 }
 
 fn float_read_term(
@@ -630,7 +643,8 @@ fn point_named_symbolic_read(
 ) -> Option<ProgramValue> {
     let point = origin?;
     if value_type == ProgramType::Bool && point.has_certified_read_view() {
-        return exact_logical_read_value(point.clone(), pointer, value_type);
+        return exact_logical_read_value(point.clone(), pointer, value_type)
+            .map(ExecutionValue::into_native);
     }
     if MachineIntegerType::from_program_type(value_type).is_some()
         && let Some(version) = point.read_version(pointer, value_type)
