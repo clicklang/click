@@ -1018,6 +1018,7 @@ impl NodeKey {
         // descriptor is actually used as a machine operand.
         let machine_constant = match &node {
             _ if node.written_word_slots().is_some() => OnceLock::from(None),
+            _ if node.written_word_slot().is_some() => OnceLock::new(),
             KernelTermNode::ImportedScalar(_)
             | KernelTermNode::ObservedArgument(_)
             | KernelTermNode::CallArgument(_) => OnceLock::new(),
