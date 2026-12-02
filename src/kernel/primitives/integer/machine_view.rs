@@ -548,7 +548,7 @@ impl SharedMachineIntegerTerm {
                 if matches!(
                     term.node(),
                     KernelTermNode::Call { .. } | KernelTermNode::ApplicationCount(_)
-                ) =>
+                ) || term.node().written_word_slots().is_some() =>
             {
                 MachineOperandView::Shared(term)
             }
@@ -563,6 +563,7 @@ impl SharedMachineIntegerTerm {
 }
 
 pub(crate) enum MachineCallWords<'a> {
+    Written(&'a [WrittenWordSlot]),
     Native(&'a [OldMachineTerm]),
     Shared(&'a [KernelTerm]),
 }
@@ -570,18 +571,25 @@ pub(crate) enum MachineCallWords<'a> {
 impl<'a> MachineCallWords<'a> {
     pub(crate) fn len(&self) -> usize {
         match self {
+            Self::Written(slots) => slots.len(),
             Self::Native(items) => items.len(),
             Self::Shared(items) => items.len(),
+        }
+    }
+
+    /// Borrow one written argument without preparing any sibling.
+    pub(crate) fn get(&self, index: usize) -> Option<MachineOperandView<'a>> {
+        match self {
+            Self::Written(slots) => Some(MachineOperandView::Old(slots.get(index)?.word())),
+            Self::Native(words) => words.get(index).map(MachineOperandView::Old),
+            Self::Shared(words) => words.get(index).map(MachineOperandView::Shared),
         }
     }
 
     pub(crate) fn iter(
         &self,
     ) -> impl ExactSizeIterator<Item = MachineOperandView<'a>> + DoubleEndedIterator + '_ {
-        (0..self.len()).map(|i| match self {
-            Self::Native(words) => MachineOperandView::Old(&words[i]),
-            Self::Shared(words) => MachineOperandView::Shared(&words[i]),
-        })
+        (0..self.len()).map(|i| self.get(i).expect("index within call arity"))
     }
 }
 
@@ -606,6 +614,7 @@ impl<'a> MachineOperandView<'a> {
                     let (format, bits) = literal.written_bits();
                     return Some(Leaf::Literal(format, bits));
                 }
+                node if node.written_word_slots().is_some() => return None,
                 _ => root.retained_machine_input()?,
             },
             Self::Old(written) => written,
@@ -627,6 +636,9 @@ impl<'a> MachineOperandView<'a> {
 
     pub(crate) fn word_call(self) -> Option<(&'a str, MachineCallWords<'a>)> {
         match self {
+            Self::Shared(root) if let Some((name, slots)) = root.node().written_word_slots() => {
+                Some((name, MachineCallWords::Written(slots)))
+            }
             Self::Shared(root) => match root.node() {
                 KernelTermNode::MachineWordCall { name, arguments } => {
                     Some((name, MachineCallWords::Shared(arguments)))
@@ -648,17 +660,48 @@ impl<'a> MachineOperandView<'a> {
 
     /// The exact address supplied by a numeric pointer observation.
     pub(crate) fn integer_address(self) -> Option<&'a SharedAddress> {
+        self.integer_address_parts().map(|(address, _)| address)
+    }
+
+    pub(crate) fn integer_address_parts(
+        self,
+    ) -> Option<(
+        &'a SharedAddress,
+        Option<&'a crate::kernel::effective_type::CAccessClass>,
+    )> {
         let native = match self {
             Self::Old(value) => value,
             Self::Shared(root) => match root.node() {
-                KernelTermNode::IntegerAddress { address, .. } => return Some(address),
-                _ => root.retained_machine_input()?,
+                KernelTermNode::IntegerAddress {
+                    address,
+                    object_class,
+                    ..
+                } => return Some((address, object_class.as_ref())),
+                _ => root
+                    .written_machine_input()
+                    .or_else(|| root.retained_machine_input())?,
             },
         };
         match native {
-            OldMachineTerm::IntegerAddress(pointer, _) => Some(pointer.shared()),
+            OldMachineTerm::IntegerAddress(pointer, class) => {
+                Some((pointer.shared(), class.0.as_ref()))
+            }
             _ => None,
         }
+    }
+
+    /// Match the producer of a named read or address, including its written declaration.
+    pub(crate) fn same_written_cell(self, other: Self) -> bool {
+        if let (Some((a, p, k)), Some((b, q, l))) =
+            (self.written_read_parts(), other.written_read_parts())
+        {
+            return a.read_key() == b.read_key()
+                && a.written_read_key() == b.written_read_key()
+                && k == l
+                && p.shared().same_written_producer(q.shared());
+        }
+        matches!((self.integer_address_parts(), other.integer_address_parts()),
+            (Some((a, c)), Some((b, d))) if a.same_written_producer(b) && c == d)
     }
 
     /// An unsigned address masked by one less than a power-of-two alignment.
@@ -955,14 +998,30 @@ impl<'a> MachineOperandView<'a> {
         }
     }
 
-    pub(in crate::kernel) fn read_point(self) -> Option<(&'a ProgramPoint, &'a Address, LoadKind)> {
-        if let Some(value) = self.retained_native_input() {
-            return Self::Old(value).read_point();
+    pub(crate) fn written_cell(self) -> Option<(crate::kernel::KernelMemoryRead, LoadKind)> {
+        let (point, address, kind) = self.written_read_parts()?;
+        Some((
+            crate::kernel::KernelMemoryRead::at(point.clone(), address),
+            kind,
+        ))
+    }
+
+    pub(crate) fn written_read_parts(self) -> Option<(&'a ProgramPoint, &'a Address, LoadKind)> {
+        if let Self::Shared(root) = self
+            && let Some(input) = root.written_machine_input()
+        {
+            return Self::Old(input).read_point();
         }
+        self.read_point()
+    }
+
+    pub(in crate::kernel) fn read_point(self) -> Option<(&'a ProgramPoint, &'a Address, LoadKind)> {
         match self {
-            Self::Shared(term) => Self::Old(term.machine_read_leaf()?).read_point(),
+            Self::Shared(root) => root
+                .borrowed_read_descriptor()
+                .or_else(|| Self::Old(root.retained_machine_input()?).read_point()),
             Self::Old(OldMachineTerm::MemoryLoad(point, address, kind)) => {
-                Some((point, address, *kind))
+                Some((point.point(), address.address(), *kind))
             }
             Self::Old(_) => None,
         }

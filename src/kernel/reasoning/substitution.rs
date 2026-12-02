@@ -142,8 +142,7 @@ impl<'a> BitvectorSubstitution<'a> {
     fn fold_child(&self, root: &KernelTerm) -> KernelTerm {
         use crate::kernel::proof::term_rewrite::TermRewrite;
         let from = OldMachineTerm::Variable(self.from);
-        let mut rewrite =
-            TermRewrite::for_machine_operands(MachineOperandView::Old(&from), self.operand());
+        let mut rewrite = TermRewrite::for_bits(MachineOperandView::Old(&from), self.operand());
         rewrite.enable_registered_load_resolution();
         let rewritten = rewrite.shared_machine_operand(root);
         if rewrite.refusal().is_none()
@@ -264,6 +263,22 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
                 };
             }
             KernelTermNode::Fold(fold) => self.machine_fold(fold),
+            KernelTermNode::MemoryLoad { .. } => {
+                let Some(read) =
+                    substitute_read(MachineOperandView::Shared(root), self.from, self.written())
+                else {
+                    return word.clone();
+                };
+                read.operand(format)
+            }
+            KernelTermNode::IntegerAddress {
+                address,
+                object_class,
+                ..
+            } => {
+                let pointer = self.pointer(address.written().expect("written integer address"));
+                KernelTerm::rewritten_integer_address(format, &pointer, object_class.clone())
+            }
             KernelTermNode::ApplicationCount(count) => {
                 KernelTerm::application_count(&self.counted_application(&count.application))
             }
@@ -286,11 +301,10 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
             }
             _ => {
                 let source = OldMachineTerm::Variable(self.from);
-                let mut rewrite =
-                    crate::kernel::proof::term_rewrite::TermRewrite::for_machine_operands(
-                        MachineOperandView::Old(&source),
-                        self.operand(),
-                    );
+                let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_bits(
+                    MachineOperandView::Old(&source),
+                    self.operand(),
+                );
                 let Some(rewritten) = rewrite.shared_machine_operand(root) else {
                     return word.map_native(|term| self.bitvector(term));
                 };
@@ -308,11 +322,10 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
             return root;
         }
         let source = OldMachineTerm::Variable(self.from);
-        let mut rewrite =
-            crate::kernel::proof::term_rewrite::TermRewrite::for_machine_operand_checked(
-                &source,
-                self.operand(),
-            );
+        let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
+            &source,
+            self.operand(),
+        );
         let result = rewrite.retained_integer_field(&root);
         integer_substitution_refusal(rewrite.refusal())
             .unwrap_or_else(|error| panic!("integer substitution refused: {error}"));
@@ -355,7 +368,7 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
         substitute_bitvector_variable_in_condition(condition, self.from, self.written())
     }
     fn condition_root(&self, condition: &KernelTerm) -> Option<KernelTerm> {
-        substitute_bitvector_variable_in_common_condition(condition, self.from, self.written())
+        substitute_bitvector_variable_in_common_condition(condition, self.from, self.operand())
     }
     fn written_pointer_equality(&self, pair: WrittenPointerEquality<'_>) -> StoredConditionTerm {
         match pair {
@@ -403,12 +416,11 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
     fn expression_value(&self, value: &ExecutionValue) -> ExecutionValue {
         if let Some(root) = value.shared() {
             let source = OldMachineTerm::Variable(self.from);
-            if let Some(rewritten) =
-                crate::kernel::proof::term_rewrite::TermRewrite::for_machine_operands(
-                    MachineOperandView::Old(&source),
-                    self.operand(),
-                )
-                .shared_machine_operand(root)
+            if let Some(rewritten) = crate::kernel::proof::term_rewrite::TermRewrite::for_bits(
+                MachineOperandView::Old(&source),
+                self.operand(),
+            )
+            .shared_machine_operand(root)
             {
                 return rewritten.into();
             }
@@ -5355,7 +5367,7 @@ fn rewrite_integer_memory_loadable_with_walker(
     if walker.work_exhausted() {
         return Err(IntegerPureSubstitutionError::WorkLimitExceeded);
     }
-    let bytes = walker.bits(bytes.old_form());
+    let bytes = walker.loadable_byte_count(bytes, *wide);
     integer_substitution_refusal(walker.refusal())?;
     Ok(Proposition::MemoryLoadable {
         // SymbolicMemory states are immutable proof-state identities.  Keep the same
@@ -5363,14 +5375,7 @@ fn rewrite_integer_memory_loadable_with_walker(
         memory: memory.clone(),
         point: point.clone(),
         base: pointer.address().clone(),
-        bytes: crate::kernel::StoredMachineTerm::new(
-            if *wide {
-                crate::kernel::MachineIntegerType::UInt64
-            } else {
-                crate::kernel::MachineIntegerType::Int32
-            },
-            bytes,
-        ),
+        bytes,
         wide: *wide,
     })
 }
@@ -5493,11 +5498,10 @@ pub(in crate::kernel) fn instantiate_integer_range_fold_step(
             return Err(IntegerPureSubstitutionError::UnsupportedCarrier);
         };
         let source = OldMachineTerm::Variable(temporary_item);
-        let mut rewrite =
-            crate::kernel::proof::term_rewrite::TermRewrite::for_machine_operand_checked(
-                &source,
-                operand.operand_view(),
-            );
+        let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
+            &source,
+            operand.operand_view(),
+        );
         rewrite.enable_registered_load_resolution();
         let result = rewrite.integer(&with_accumulator);
         integer_substitution_refusal(rewrite.refusal())?;
@@ -5886,10 +5890,8 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_spec_expression<'a>(
     to: impl Into<MachineOperandView<'a>>,
 ) -> SpecExpression {
     let source = OldMachineTerm::Variable(from);
-    let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_machine_operand_checked(
-        &source,
-        to.into(),
-    );
+    let mut rewrite =
+        crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, to.into());
     rewrite
         .spec_expression(expression)
         .unwrap_or_else(|error| panic!("spec expression substitution refused: {error}"))
@@ -5901,10 +5903,8 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_spec_proposition<'a>(
     to: impl Into<MachineOperandView<'a>>,
 ) -> SpecProposition {
     let source = OldMachineTerm::Variable(from);
-    let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_machine_operand_checked(
-        &source,
-        to.into(),
-    );
+    let mut rewrite =
+        crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, to.into());
     rewrite
         .spec_proposition(proposition)
         .unwrap_or_else(|error| panic!("spec proposition substitution refused: {error}"))
@@ -5916,10 +5916,8 @@ fn substitute_bitvector_variable_in_spec_integer<'a>(
     to: impl Into<MachineOperandView<'a>>,
 ) -> SpecIntegerExpression {
     let source = OldMachineTerm::Variable(from);
-    let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_machine_operand_checked(
-        &source,
-        to.into(),
-    );
+    let mut rewrite =
+        crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, to.into());
     rewrite
         .spec_integer_expression(expression)
         .unwrap_or_else(|error| panic!("spec Integer substitution refused: {error}"))
@@ -6178,6 +6176,50 @@ mod machine_integer_substitution_tests {
         ));
         let after = base.offset_by_bytes(28);
         let replacement = OldMachineTerm::constant(7);
+        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+        let class = CAccessClass::Scalar(CScalarClass::Int);
+        let read_root = KernelTerm::scalar_read_descriptor(
+            MachineIntegerType::Int32,
+            &point,
+            &before,
+            LoadKind::Int32,
+        )
+        .unwrap();
+        let address_root = KernelTerm::numeric_address_term(
+            MachineIntegerType::UInt64,
+            &before,
+            AddressObjectClass::new(Some(class.clone())),
+        );
+        let replacement_root = KernelTermImport::for_exact_field_inputs()
+            .machine(MachineIntegerType::Int32, &replacement);
+        for warm in [false, true] {
+            if warm {
+                read_root.machine_read_leaf();
+                address_root.machine_conversion_leaf();
+            }
+            for input in [
+                MachineOperandView::Old(&replacement),
+                MachineOperandView::Shared(&replacement_root),
+            ] {
+                let rewrite = |root: &KernelTerm| {
+                    let word = StoredMachineTerm::from_value(ExecutionValue::Shared(root.clone()))
+                        .unwrap();
+                    substitute_bitvector_variable_in_word(&word, index, input)
+                };
+                let next_read = rewrite(&read_root);
+                let (site, pointer, kind) = next_read.operand_view().written_read_parts().unwrap();
+                assert_eq!(site.read_version_id(), point.read_version_id());
+                assert_eq!(site.shared_memory(), point.shared_memory());
+                assert_eq!((pointer, kind), (&after, LoadKind::Int32));
+                let next_address = rewrite(&address_root);
+                let (pointer, object_class) =
+                    next_address.operand_view().integer_address_parts().unwrap();
+                assert_eq!(pointer.written().unwrap(), &after);
+                assert_eq!(object_class, Some(&class));
+            }
+            assert_eq!(read_root.has_cached_machine_leaf(), warm);
+            assert_eq!(address_root.has_cached_machine_leaf(), warm);
+        }
         assert_eq!(
             substitute_bitvector_variable(&read(before.clone()), index, &replacement),
             read(after.clone())
@@ -6341,13 +6383,14 @@ fn map_common_substitution_offsets(
 
 fn map_bit_substitution_address(
     address: &SharedAddress,
-    from: Variable,
-    to: &OldMachineTerm,
+    substitution: &BitvectorSubstitution<'_>,
     map_machine: &mut impl FnMut(&KernelTerm, MachineIntegerType) -> Option<SharedMachineIntegerTerm>,
 ) -> Result<SharedAddress, ()> {
     if matches!(address.atom(), AddressBase::PureFunctionApplication(_)) {
         return crate::kernel::proof::term_rewrite::substitute_application_address_bits(
-            address, from, to,
+            address,
+            substitution.from,
+            substitution.written(),
         )
         .ok_or(());
     }
@@ -6383,23 +6426,40 @@ fn substitute_written_address_equality(
 
 // Traverse shared Boolean calls and connectives together. Other argument sorts
 // retain their existing descriptor-specific substitution rules.
-pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition(
+pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition<'a>(
     condition: &KernelTerm,
     from: Variable,
-    to: &OldMachineTerm,
+    to: impl Into<MachineOperandView<'a>>,
 ) -> Option<KernelTerm> {
+    let replacement = to.into();
+    let substitution = BitvectorSubstitution::from_operand(from, replacement);
+    let source = OldMachineTerm::Variable(from);
+    let mut retained_rewrite = None;
     let mut machine_results = std::collections::HashMap::new();
     let mut map_machine = |argument: &KernelTerm, format: MachineIntegerType| {
-        let operand = crate::kernel::MachineOperandView::Shared(argument).retain(format);
+        if matches!(replacement, MachineOperandView::Shared(_)) {
+            let rewrite = retained_rewrite.get_or_insert_with(|| {
+                let mut rewrite =
+                    crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, replacement);
+                rewrite.enable_registered_load_resolution();
+                rewrite
+            });
+            let mapped = rewrite.shared_machine_operand(argument);
+            if rewrite.refusal().is_none()
+                && let Some(mapped) = mapped
+            {
+                return Some(MachineOperandView::Shared(&mapped).retain(format));
+            }
+        }
+        let operand = MachineOperandView::Shared(argument).retain(format);
         crate::kernel::memory_history::map_shared_machine_substitution_with_cache(
             &operand,
-            |leaf| Some(substitute_bitvector_variable(leaf, from, to)),
+            |leaf| Some(substitution.bitvector(leaf)),
             crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node,
             |_| true,
             |root| {
-                let source = OldMachineTerm::Variable(from);
                 let mut rewrite =
-                    crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, to);
+                    crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, replacement);
                 rewrite.enable_registered_load_resolution();
                 let result = rewrite.shared_machine_operand(root);
                 result
@@ -6416,11 +6476,11 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition(
             if leaf.ty() != &crate::kernel::KernelType::Bool {
                 let argument = leaf.boolean_call_argument_descriptor().map_err(|_| ())?;
                 let mapped =
-                    substitute_bitvector_variable_in_pure_function_argument(&argument, from, to);
+                    walk_pure_function_argument(&argument, &substitution);
                 return Ok(KernelTermImport::default().boolean_call_operand(mapped));
             }
             if let Some(variable) = crate::kernel::BooleanOperandView::Shared(leaf).variable() {
-                return Ok(if *variable == from { KernelTermImport::default().truth_of_bool_word(to) } else { leaf.clone() });
+                return Ok(if *variable == from { KernelTermImport::default().truth_of_bool_word(substitution.written()) } else { leaf.clone() });
             }
             if let crate::kernel::KernelTermNode::BoolCompare {
                 format,
@@ -6504,30 +6564,30 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition(
                     }).transpose()
                 };
                 let [left_count, right_count] = [map_count(&left)?, map_count(&right)?];
-                let mut map = |address: &SharedAddress| map_bit_substitution_address(address, from, to, &mut map_machine);
+                let mut map = |address: &SharedAddress| map_bit_substitution_address(address, &substitution, &mut map_machine);
                 return Ok(KernelTerm::pointer_equal_raw([
                     left.map_condition_addresses(&mut map, left_count)?,
                     right.map_condition_addresses(&mut map, right_count)?,
                 ]));
             }
             if let Some([left, right]) = view.pointer_addresses() {
-                let mut map = |address: &SharedAddress| map_bit_substitution_address(address, from, to, &mut map_machine);
+                let mut map = |address: &SharedAddress| map_bit_substitution_address(address, &substitution, &mut map_machine);
                 return Ok(substituted_address_equality([map(&left)?, map(&right)?]));
             }
-            if let Some(rewritten) = substitute_bitvector_in_integer_comparison(view, from, to) {
+            if let Some(rewritten) = substitute_bitvector_in_integer_comparison(view, &substitution) {
                 return Ok(rewritten.kernel_operand());
             }
             if let Some(predicate) = view.float_predicate() {
-                return Ok(predicate.map_evaluated(|term| substitute_bitvector_variable(term, from, to)).kernel_operand());
+                return Ok(predicate.map_evaluated(|term| substitution.bitvector(term)).kernel_operand());
             }
             if let Some([left, right]) = view.written_algebraic_equality() {
                 return Ok(StoredConditionTerm::algebraic_equal(
-                    &substitute_bitvector_variable_in_algebraic_term(left, from, to),
-                    &substitute_bitvector_variable_in_algebraic_term(right, from, to),
+                    &substitute_bitvector_variable_in_algebraic_term(left, from, replacement),
+                    &substitute_bitvector_variable_in_algebraic_term(right, from, replacement),
                 ).kernel_operand());
             }
             let native = view.native();
-            Ok(substitute_bitvector_variable_in_condition(&native, from, to).kernel_operand())
+            Ok(substitution.condition(&native).kernel_operand())
         })
         .ok()
 }
@@ -6623,14 +6683,11 @@ pub(in crate::kernel) fn substitute_pointer_variable_in_common_condition(
 
 fn substitute_bitvector_in_integer_comparison(
     condition: crate::kernel::BooleanOperandView<'_>,
-    from: Variable,
-    to: &OldMachineTerm,
+    substitution: &BitvectorSubstitution<'_>,
 ) -> Option<StoredConditionTerm> {
     let (operator, operands) =
         crate::kernel::machine_integer::comparison::written_integer_comparison(condition)?;
-    let [left, right] = operands
-        .each_ref()
-        .map(|term| substitute_bitvector_variable_in_integer(term, from, to));
+    let [left, right] = operands.each_ref().map(|term| substitution.integer(term));
     Some(operator.condition(left, right))
 }
 
@@ -6651,8 +6708,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
     }
     if let Some(rewritten) = substitute_bitvector_in_integer_comparison(
         crate::kernel::BooleanOperandView::Native(condition),
-        from,
-        to,
+        &BitvectorSubstitution::new(from, to),
     ) {
         return rewritten;
     }
@@ -6791,11 +6847,99 @@ fn substitute_through_load_variable(
         );
     }
     Some(crate::kernel::eval::canonical_term(
-        &crate::kernel::OldMachineTerm::read_named(
+        &crate::kernel::KernelMemoryRead::at(
             place(&substituted_memory, &registered),
-            substituted_pointer,
+            &substituted_pointer,
+        )
+        .written_scalar(kind),
+    ))
+}
+
+fn substitute_read(
+    operand: MachineOperandView<'_>,
+    from: Variable,
+    to: &OldMachineTerm,
+) -> Option<RewrittenScalarRead> {
+    let (memory, pointer, kind) = operand.written_read_parts()?;
+    let exact = |point: &ProgramPoint, at: &Address, kind: LoadKind, bytes| {
+        RewrittenScalarRead::Cell(
+            crate::kernel::eval::select_exact_scalar_cell(point, at, kind, bytes),
             kind,
-        ),
+        )
+    };
+    let rewritten_pointer = substitute_bitvector_variable_in_pointer(pointer, from, to);
+    let same_producer = rewritten_pointer
+        .shared()
+        .same_written_producer(pointer.shared());
+    // A certified exact read fixes its program point. Substitute in
+    // the address expression at that point.
+    if memory.is_exact_read() && memory.has_certified_read_view() {
+        if same_producer {
+            return None;
+        }
+        let bytes = crate::kernel::eval::observed_scalar_read_width(memory, pointer, kind)
+            .unwrap_or_else(|| kind.byte_width());
+        return Some(exact(memory, &rewritten_pointer, kind, bytes));
+    }
+    if let Some(entry) = memory.entry_version_after_rewrite(&rewritten_pointer, kind) {
+        if same_producer {
+            return None;
+        }
+        // The selected entry is empty, so only the address changes.
+        // The rewritten read is an access at its new address, as a
+        // read lowered there would record.
+        crate::kernel::eval::record_load_access_width(
+            entry.memory(),
+            &rewritten_pointer,
+            kind.byte_width(),
+        );
+        return Some(exact(&entry, &rewritten_pointer, kind, kind.byte_width()));
+    }
+    let rewritten_memory =
+        substitute_bitvector_variable_in_shared_memory(memory.shared_memory(), from, to);
+    if rewritten_memory == *memory.shared_memory() && same_producer {
+        return None;
+    }
+    let read = crate::kernel::eval::scalar_read_observation(operand).expect("structural read");
+    // A projected state is indexed by the address it was selected
+    // for. Renaming that address must project the original source
+    // again, just as direct lowering at the new binder does.
+    if rewritten_pointer != *pointer
+        && let Some(source) = super::memory_resolution::canonical_load_projection_source(
+            memory.shared_memory(),
+            pointer,
+        )
+    {
+        let source = substitute_bitvector_variable_in_shared_memory(&source, from, to);
+        crate::kernel::eval::record_load_access_width(
+            source.memory(),
+            &rewritten_pointer,
+            read.bytes,
+        );
+        let selected = crate::kernel::KernelMemoryRead::new(
+            ProgramPoint::read_at(&source, memory),
+            rewritten_pointer.shared().clone(),
+        );
+        return Some(RewrittenScalarRead::Value(
+            crate::kernel::eval::canonical_term(&selected.written_scalar(kind)),
+        ));
+    }
+    // Opening a quantifier renames its bound variable in the reads
+    // of its body. Record the access at the renamed address, as a
+    // read lowered there would, so a walk from it frames with this
+    // read's width rather than the widest one.
+    if rewritten_pointer != *pointer {
+        crate::kernel::eval::record_load_access_width(
+            rewritten_memory.memory(),
+            &rewritten_pointer,
+            read.bytes,
+        );
+    }
+    Some(exact(
+        &ProgramPoint::read_at(&rewritten_memory, memory),
+        &rewritten_pointer,
+        kind,
+        read.bytes,
     ))
 }
 
@@ -6869,96 +7013,23 @@ pub(crate) fn substitute_bitvector_variable(
                 term, from, to,
             )
         }
-        OldMachineTerm::MemoryLoad(memory, pointer, kind) => {
-            let rewritten_pointer = substitute_bitvector_variable_in_pointer(pointer, from, to);
-            // A certified exact read fixes its program point. Substitute in
-            // the address expression at that point.
-            if memory.is_exact_read() && memory.has_certified_read_view() {
-                if rewritten_pointer == **pointer {
-                    return term.clone();
-                }
-                let bytes = crate::kernel::eval::observed_scalar_read_width(memory, pointer, *kind)
-                    .unwrap_or_else(|| kind.byte_width());
-                return crate::kernel::eval::scalar_read_for_exact_cell_at(
-                    memory,
-                    &rewritten_pointer,
-                    *kind,
-                    bytes,
-                );
-            }
-            if let Some(entry) = memory.entry_version_after_rewrite(&rewritten_pointer, *kind) {
-                if rewritten_pointer == **pointer {
-                    return term.clone();
-                }
-                // The selected entry is empty, so only the address changes.
-                // The rewritten read is an access at its new address, as a
-                // read lowered there would record.
-                crate::kernel::eval::record_load_access_width(
-                    entry.memory(),
-                    &rewritten_pointer,
-                    kind.byte_width(),
-                );
-                return crate::kernel::eval::scalar_read_for_exact_cell_at(
-                    &entry,
-                    &rewritten_pointer,
-                    *kind,
-                    kind.byte_width(),
-                );
-            }
-            let rewritten_memory =
-                substitute_bitvector_variable_in_shared_memory(memory.shared_memory(), from, to);
-            if rewritten_memory == *memory.shared_memory() && rewritten_pointer == **pointer {
-                return term.clone();
-            }
-            let read = crate::kernel::eval::scalar_read_observation(
-                crate::kernel::MachineOperandView::Old(term),
-            )
-            .expect("structural read");
-            // A projected state is indexed by the address it was selected
-            // for. Renaming that address must project the original source
-            // again, just as direct lowering at the new binder does.
-            if rewritten_pointer != **pointer
-                && let Some(source) = super::memory_resolution::canonical_load_projection_source(
-                    memory.shared_memory(),
-                    pointer,
-                )
-            {
-                let source = substitute_bitvector_variable_in_shared_memory(&source, from, to);
-                crate::kernel::eval::record_load_access_width(
-                    source.memory(),
-                    &rewritten_pointer,
-                    read.bytes,
-                );
-                return crate::kernel::eval::canonical_term(
-                    &crate::kernel::OldMachineTerm::read_named(
-                        ProgramPoint::read_at(&source, memory),
-                        rewritten_pointer,
-                        *kind,
-                    ),
-                );
-            }
-            // Opening a quantifier renames its bound variable in the reads
-            // of its body. Record the access at the renamed address, as a
-            // read lowered there would, so a walk from it frames with this
-            // read's width rather than the widest one.
-            if rewritten_pointer != **pointer {
-                crate::kernel::eval::record_load_access_width(
-                    rewritten_memory.memory(),
-                    &rewritten_pointer,
-                    read.bytes,
-                );
-            }
-            crate::kernel::eval::scalar_read_for_exact_cell_at(
-                &ProgramPoint::read_at(&rewritten_memory, memory),
-                &rewritten_pointer,
-                *kind,
-                read.bytes,
+        OldMachineTerm::MemoryLoad(..) => substitute_read(MachineOperandView::Old(term), from, to)
+            .map_or_else(|| term.clone(), RewrittenScalarRead::written),
+        OldMachineTerm::IntegerAddress(..) => {
+            let (pointer, class) = MachineOperandView::Old(term)
+                .integer_address_parts()
+                .expect("integer address");
+            let address = substitute_bitvector_variable_in_pointer(
+                pointer.written().expect("written integer address"),
+                from,
+                to,
+            );
+            KernelTerm::written_object_pointer_word(
+                MachineIntegerType::UInt64,
+                &address,
+                class.cloned(),
             )
         }
-        OldMachineTerm::IntegerAddress(pointer, class) => OldMachineTerm::object_pointer_address(
-            substitute_bitvector_variable_in_pointer(pointer, from, to),
-            class.class(),
-        ),
         OldMachineTerm::IntegerToMachine { value, destination } => {
             OldMachineTerm::IntegerToMachine {
                 value: substitute_bitvector_variable_in_integer(value.as_ref(), from, to).into(),
@@ -10409,11 +10480,10 @@ mod integer_range_fold_substitution_tests {
         );
         let from = OldMachineTerm::Variable(source);
         let exports = KernelTermExport::machine_export_count();
-        let mut rewrite =
-            crate::kernel::proof::term_rewrite::TermRewrite::for_machine_operand_checked(
-                &from,
-                replacement.operand_view(),
-            );
+        let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
+            &from,
+            replacement.operand_view(),
+        );
         let result = rewrite.integer(&fold);
         assert!(rewrite.refusal().is_none());
         let IntegerTerm::RangeFold {
@@ -11698,6 +11768,25 @@ fn term_substitution_keeps_shared_word_and_program_value_operands() {
         panic!("expected a rewritten spec value");
     };
     assert_eq!(spec_value.root(), Some(&replaced));
+    let condition = KernelTerm::boolean_comparison_raw(
+        format,
+        CompareRelation::LessThan,
+        [leaf(from), leaf(other)],
+    );
+    let rewritten = substitute_bitvector_variable_in_common_condition(
+        &condition,
+        from,
+        MachineOperandView::Shared(&replacement),
+    )
+    .unwrap();
+    assert_eq!(
+        rewritten,
+        KernelTerm::boolean_comparison(
+            format,
+            CompareRelation::LessThan,
+            [replacement.clone(), leaf(other)],
+        )
+    );
     let written = OldMachineTerm::Variable(to);
     for term in source {
         for (replacement, expected) in [

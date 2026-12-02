@@ -1084,52 +1084,38 @@ fn materialized_load_is_unchanged(
     pointer: &Address,
     assumptions: &PureFactContext,
 ) -> bool {
-    // Materialized cells retain their structural read. Legacy scalar names
-    // remain input adapters for older producer families.
-    let load_of = |bits: &OldMachineTerm| match bits {
-        OldMachineTerm::MemoryLoad(_, _, _) => Some(bits.clone()),
-        OldMachineTerm::Variable(variable) if crate::kernel::eval::is_load_variable(variable) => {
-            crate::kernel::eval::registered_load_term_for_variable(variable)
+    let load_of = |operand: crate::kernel::MachineOperandView<'_>| {
+        if let Some((point, address, kind)) = operand.written_read_parts() {
+            return Some((
+                crate::kernel::KernelMemoryRead::at(point.clone(), address),
+                kind,
+            ));
         }
-        _ => None,
+        crate::kernel::eval::registered_load_cell_for_variable(operand.variable()?)
     };
     let (load, expected_kind) = if let Some((format, operand)) = value.written_machine() {
         if format.format().bits() > 64 {
             return false;
         }
-        let load = if let Some((point, address, kind)) = operand.written_read_point() {
-            Some(OldMachineTerm::read_named(point.clone(), address, kind))
-        } else {
-            operand
-                .variable()
-                .and_then(|v| load_of(&OldMachineTerm::Variable(*v)))
-        };
-        (load, LoadKind::of_type(format.program_type()))
+        (load_of(operand), LoadKind::of_type(format.program_type()))
     } else {
         let load = match value.pointer().filter(|pointer| !pointer.is_wide()) {
-            // Object and function pointers share the exact structural descriptor;
-            // the remaining branches adapt legacy registered names and offsets.
-            Some(pointer_value) if pointer_value.address().as_loaded_value().is_some() => {
-                crate::kernel::equality_graph::logical_pointer_read_term(pointer_value.address())
+            Some(pointer) if pointer.address().as_loaded_value().is_some() => {
+                crate::kernel::equality_graph::logical_pointer_read_cell(pointer.address())
+                    .map(|cell| (cell, LoadKind::Int32))
             }
-            Some(pointer_value) => match &**pointer_value.address() {
+            Some(pointer) => match &**pointer.address() {
                 AddressParts {
                     base: AddressBase::FunctionSymbolic(variable),
                     offset,
                     ..
                 } if matches!(offset.view(), OffsetView::Constant(0))
-                    && matches!(
-                        pointer_value.program_type(),
-                        ProgramType::FunctionPointer(_)
-                    ) =>
+                    && matches!(pointer.program_type(), ProgramType::FunctionPointer(_)) =>
                 {
-                    load_of(&OldMachineTerm::Variable(*variable))
+                    crate::kernel::eval::registered_load_cell_for_variable(variable)
                 }
                 AddressParts { offset, .. } => match offset.view() {
-                    OffsetView::Int32Scaled { index: bits, .. } => bits
-                        .operand_view()
-                        .read_source()
-                        .and_then(|leaf| load_of(&leaf)),
+                    OffsetView::Int32Scaled { index, .. } => load_of(index.operand_view()),
                     _ => return false,
                 },
             },
@@ -1140,23 +1126,27 @@ fn materialized_load_is_unchanged(
     // The cell is the read only when it is a read of the cell's own kind: a
     // narrower or differently signed load stored in it holds another value
     // than a read of the cell returns.
-    let Some(left) = load else {
+    let Some((left, kind)) = load else {
         return false;
     };
-    let OldMachineTerm::MemoryLoad(_, load_pointer, kind) = &left else {
-        return false;
-    };
-    let kind = *kind;
+    let (_, load_pointer) = left.parts();
     if Some(kind) != expected_kind {
         return false;
     }
-    let right = crate::kernel::OldMachineTerm::read_named(
+    let right = crate::kernel::KernelMemoryRead::at(
         ProgramPoint::unplaced(&(crate::kernel::intern_memory(symbolic_memory.clone()))),
-        pointer.clone(),
-        kind,
-    );
-    pointers_proven_equal_for_memory_resolution(load_pointer, pointer, assumptions)
-        && crate::kernel::checked_atomic_load_equality(&left, &right, assumptions)
+        pointer,
+    )
+    .written_scalar(kind);
+    pointers_proven_equal_for_memory_resolution(
+        load_pointer.written().expect("materialized read address"),
+        pointer,
+        assumptions,
+    ) && crate::kernel::checked_atomic_load_equality(
+        &left.written_scalar(kind),
+        &right,
+        assumptions,
+    )
 }
 
 struct CertifiedFunctionClaimPath {

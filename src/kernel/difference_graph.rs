@@ -2291,17 +2291,34 @@ impl Residues {
     /// How far a residue follows stated equalities and term structure.
     const DEPTH: u32 = 6;
 
+    fn address_key(term: V<'_>) -> Option<OperandKey> {
+        let (address, class) = term.integer_address_parts()?;
+        let format = MachineIntegerType::Int64;
+        let root = crate::kernel::KernelTerm::numeric_address_term(
+            format,
+            address.written().ok()?,
+            crate::kernel::AddressObjectClass::new(class.cloned()),
+        );
+        Some(OperandKey::for_format(format, V::Shared(&root)))
+    }
+
     fn admission_key(&mut self, term: V<'_>) -> OperandKey {
         if let V::Old(written) = term {
             if let Some(key) = self.native_keys.get(written) {
                 return key.clone();
             }
-            let key = crate::kernel::SharedMachineIntegerTerm::import_arithmetic(
-                MachineIntegerType::Int64,
-                written,
-            )
-            .map(|shared| OperandKey::for_format(MachineIntegerType::Int64, shared.operand_view()))
-            .unwrap_or_else(|| OperandKey::Written(written.clone()));
+            let key = Self::address_key(term)
+                .or_else(|| {
+                    let shared = crate::kernel::SharedMachineIntegerTerm::import_arithmetic(
+                        MachineIntegerType::Int64,
+                        written,
+                    )?;
+                    Some(OperandKey::for_format(
+                        MachineIntegerType::Int64,
+                        shared.operand_view(),
+                    ))
+                })
+                .unwrap_or_else(|| OperandKey::Written(written.clone()));
             self.native_keys.insert(written.clone(), key.clone());
             key
         } else {
@@ -2314,6 +2331,9 @@ impl Residues {
         if let V::Old(written) = term {
             if let Some(key) = self.native_keys.get(written) {
                 return key.clone();
+            }
+            if let Some(key) = Self::address_key(term) {
+                return key;
             }
             if self.has_shared_sources
                 && let Some(shared) = crate::kernel::SharedMachineIntegerTerm::import_arithmetic(
@@ -2428,7 +2448,7 @@ impl Residues {
                     }
                     _ => None,
                 }
-            } else if let V::Old(OldMachineTerm::IntegerAddress(pointer, _)) = term {
+            } else if let Some(pointer) = term.integer_address().and_then(|a| a.written().ok()) {
                 self.address_residue(pointer, depth - 1)
             } else {
                 None
@@ -2444,12 +2464,13 @@ impl Residues {
         };
         let mut best = None;
         for (base, offset) in [(left, right), (right, left)] {
-            let base = OldMachineTerm::IntegerAddress(
-                Box::new(pointer.with_offset(base.clone())),
+            let base = crate::kernel::KernelTerm::numeric_address_term(
+                MachineIntegerType::UInt64,
+                &pointer.with_offset(base.clone()),
                 crate::kernel::AddressObjectClass::NONE,
             );
             let found = self
-                .residue(V::Old(&base), depth)
+                .residue(V::Shared(&base), depth)
                 .zip(offset_residue(offset))
                 .map(|(a, b)| a.combine(b, u64::wrapping_add));
             best = Residue::better(best, found);

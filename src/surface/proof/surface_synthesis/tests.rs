@@ -7669,8 +7669,10 @@ fn check_equality_certificate(producer: EqualityProducer, order: [usize; 2], cac
             EqualityProducer::Offset => {
                 // A displacement has no base of its own. The address of its
                 // index read carries the local declaration.
-                let read = OldMachineTerm::read_named(
-                    state.program_point(),
+                // Admit the read selected for a load at this state. The state
+                // itself and the selected cell can have different read views.
+                let read = crate::kernel::canonical_form_of_load_at(
+                    &state.program_point(),
                     local.clone(),
                     LoadKind::Int32,
                 );
@@ -7814,6 +7816,25 @@ fn check_equality_certificate(producer: EqualityProducer, order: [usize; 2], cac
             else {
                 panic!("expected equality: {replay:?}")
             };
+            if matches!(producer, EqualityProducer::Offset) {
+                let read = |field: &StoredConditionTerm| {
+                    let sides = field.producer_view().written_offset_operands().unwrap();
+                    let crate::kernel::OffsetView::Int32Scaled { index, .. } =
+                        crate::kernel::OffsetTree::view(sides[i])
+                    else {
+                        panic!("expected scaled index")
+                    };
+                    index
+                        .operand_view()
+                        .written_cell()
+                        .expect("selected index read")
+                };
+                assert_eq!(
+                    read(lowered),
+                    read(written),
+                    "replay changed the selected read for {name}"
+                );
+            }
             assert_eq!(
                 lowered.root(),
                 written.root(),
