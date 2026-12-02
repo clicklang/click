@@ -245,43 +245,34 @@ fn stored_reads_keep_the_selected_point_when_their_keys_agree() {
             .begin_function_entry_memory()
             .program_point();
         let address = Address::symbolic(Variable(998894));
-        let cell = |exact| {
+        let word = |exact| {
             let selected = if exact {
                 point.clone().for_exact_read()
             } else {
                 point.clone().for_indexed_cell_read()
             };
-            StoredMemoryValue::from(ProgramValue::UInt64(OldMachineTerm::read_named(
+            ProgramValue::UInt64(OldMachineTerm::read_named(
                 selected,
                 address.clone(),
                 LoadKind::Bits64,
-            )))
+            ))
         };
-        let first = cell(exact_first);
-        let second = cell(!exact_first);
+        let first = StoredMemoryValue::from(word(exact_first));
+        let second = StoredMemoryValue::from(word(!exact_first));
         assert_eq!(first, second);
         assert_eq!(hash(&first), hash(&second));
         for (cell, expected) in [(second, !exact_first), (first, exact_first)] {
             let StoredProgramPayload::Machine { output, .. } = &cell.0.value else {
                 panic!("stored read")
             };
-            let source =
-                RetainedProgramValue::from(ProgramValue::UInt64(OldMachineTerm::read_named(
-                    if expected {
-                        point.clone().for_exact_read()
-                    } else {
-                        point.clone().for_indexed_cell_read()
-                    },
-                    address.clone(),
-                    LoadKind::Bits64,
-                )));
+            let source = RetainedProgramValue::from(word(expected));
             let exports = KernelTermExport::machine_export_count();
             let root = source.producer_root().unwrap();
-            let (written, cell, kind) = MachineOperandView::Shared(&root)
+            let (written, source_cell, kind) = MachineOperandView::Shared(&root)
                 .written_read_parts()
                 .unwrap();
             assert_eq!(
-                (written.is_exact_read(), cell, kind),
+                (written.is_exact_read(), source_cell, kind),
                 (expected, &address, LoadKind::Bits64)
             );
             assert_eq!(KernelTermExport::machine_export_count(), exports);
