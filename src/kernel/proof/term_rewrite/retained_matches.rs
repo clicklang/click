@@ -240,8 +240,17 @@ impl TermRewrite<'_> {
     }
 
     fn rewrite_retained_match_child(&mut self, child: &KernelTerm) -> Option<KernelTerm> {
-        if matches!(child.ty(), KernelType::Algebraic(_))
-            && let KernelTermNode::Match(matched) = child.node()
+        // An exact machine source can replace the whole scalar match before
+        // its arms are visited. That mode still compares the written word.
+        if let KernelTermNode::Match(matched) = child.node()
+            && (matches!(child.ty(), KernelType::Algebraic(_))
+                || self.bitvector.is_none()
+                    && matches!(
+                        child.ty(),
+                        KernelType::Program(
+                            ProgramType::Bool | ProgramType::Float32 | ProgramType::Float64
+                        )
+                    ))
         {
             self.visit();
             if self.checked_work_exhausted() {
@@ -263,6 +272,7 @@ impl TermRewrite<'_> {
                 return Some(value);
             }
             let value = if let Some((from, to)) = self.algebraic
+                && matches!(child.ty(), KernelType::Algebraic(_))
                 && !self.source_disabled
                 && self.retained_algebraic_source_matches(child, from)?
             {
@@ -588,6 +598,67 @@ mod tests {
                 .as_ref(),
             &IntegerTerm::Variable(Variable(8))
         );
+    }
+
+    #[test]
+    fn nested_scalar_match_rewrite_keeps_unknown_arms_and_selects_the_bound_field() {
+        let _session = VerificationSession::enter();
+        for ty in [
+            ProgramType::Bool,
+            ProgramType::Float32,
+            ProgramType::Float64,
+        ] {
+            let value = |variable| {
+                ProgramValue::from_bitvector_term(ty, OldMachineTerm::var(Variable(variable)))
+                    .unwrap()
+            };
+            let binding = AlgebraicValue::Program(value(7));
+            let symbolic = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ty)]);
+            let mut known = symbolic.clone();
+            known.node = AlgebraicTermNode::Constructor {
+                variant: "Arm".into(),
+                fields: vec![AlgebraicValue::Program(value(8))],
+            };
+            let nested = |scrutinee, body| OldMachineTerm::AlgebraicMatch {
+                scrutinee: Box::new(scrutinee),
+                arms: vec![AlgebraicBitvectorMatchArm {
+                    variant: "Arm".into(),
+                    binding_names: Default::default(),
+                    bindings: vec![binding.clone()],
+                    body,
+                }],
+            };
+            for (source, expected) in [
+                (known, OldMachineTerm::var(Variable(8))),
+                (
+                    symbolic.clone(),
+                    nested(symbolic.clone(), OldMachineTerm::var(Variable(7))),
+                ),
+            ] {
+                let input = ProgramValue::from_bitvector_term(
+                    ty,
+                    nested(
+                        symbolic.clone(),
+                        nested(source, OldMachineTerm::var(Variable(7))),
+                    ),
+                )
+                .unwrap();
+                let root =
+                    KernelTermImport::default().argument(&PureFunctionArgument::Value(input));
+                let KernelTermNode::Match(outer) = root.node() else {
+                    panic!("scalar match")
+                };
+                let before = KernelMatch::scalar_output_count();
+                let rewritten = TermRewrite::empty().retained_match(outer).unwrap();
+                assert_eq!(KernelMatch::scalar_output_count(), before);
+                assert_eq!(
+                    rewritten
+                        .export_machine(&mut KernelTermExport::default())
+                        .unwrap(),
+                    nested(symbolic.clone(), expected)
+                );
+            }
+        }
     }
 
     #[test]
