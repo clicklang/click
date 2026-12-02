@@ -797,8 +797,6 @@ pub(crate) struct MemoryDagLoadEqualityEvidence {
 pub(super) enum MemoryDagLoadEqualityReason {
     CommonSource,
     EqualResolvedValue(ProgramValue),
-    LeftRetainsRightRead,
-    RightRetainsLeftRead,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2084,9 +2082,7 @@ impl AtomicMemoryLoadEqualityEvidence {
             MemoryDagLoadEqualityEvidence {
                 left,
                 right,
-                reason: MemoryDagLoadEqualityReason::CommonSource
-                    | MemoryDagLoadEqualityReason::LeftRetainsRightRead
-                    | MemoryDagLoadEqualityReason::RightRetainsLeftRead,
+                reason: MemoryDagLoadEqualityReason::CommonSource,
             } if left.has_only_typed_hops() && right.has_only_typed_hops()
         )
     }
@@ -2158,12 +2154,6 @@ impl AtomicMemoryLoadEqualityEvidence {
             && match reason {
                 MemoryDagLoadEqualityReason::CommonSource => {
                     left_evidence.node() == right_evidence.node()
-                }
-                MemoryDagLoadEqualityReason::LeftRetainsRightRead => {
-                    retained_cell_names_load(left_evidence, right_start, left_pointer, *left_kind)
-                }
-                MemoryDagLoadEqualityReason::RightRetainsLeftRead => {
-                    retained_cell_names_load(right_evidence, left_start, left_pointer, *left_kind)
                 }
                 MemoryDagLoadEqualityReason::EqualResolvedValue(_) => false,
             }
@@ -3576,44 +3566,12 @@ pub(super) fn memory_load_equality_evidence_at(
         return Some(common);
     }
     let walks = LoadCellWalks::run(left_memory, right_memory, pointer, kind, assumptions)?;
-    let reason = walks.equality_reason(pointer).or_else(|| {
-        if !extended_dag_bridging_active() {
-            return None;
-        }
-        if retained_cell_names_load(&walks.left, right_memory, pointer, kind) {
-            Some(MemoryDagLoadEqualityReason::LeftRetainsRightRead)
-        } else if retained_cell_names_load(&walks.right, left_memory, pointer, kind) {
-            Some(MemoryDagLoadEqualityReason::RightRetainsLeftRead)
-        } else {
-            None
-        }
-    })?;
+    let reason = walks.equality_reason(pointer)?;
     Some(MemoryDagLoadEqualityEvidence {
         left: walks.left,
         right: walks.right,
         reason,
     })
-}
-
-/// A retained scalar observation names exactly the other typed read. The
-/// load registry canonicalizes that one named endpoint; facts and aliases do
-/// not choose its value. Pointer representations are deliberately excluded.
-fn retained_cell_names_load(
-    cell: &MemoryDagCell,
-    memory: &SharedMemory,
-    pointer: &Address,
-    kind: LoadKind,
-) -> bool {
-    let Some(crate::kernel::integer32_c_value!(value)) = cell
-        .node()
-        .cells
-        .concrete()
-        .get(pointer)
-        .and_then(|value| kind.read_cell(value.native()))
-    else {
-        return false;
-    };
-    value == crate::kernel::canonical_form_of_load(memory.clone(), pointer.clone(), kind)
 }
 
 /// The equality two identical states have without walking anything.
@@ -3778,22 +3736,6 @@ impl LoadCellWalks {
             return self
                 .equality(pointer)
                 .map(AtomicMemoryLoadEqualityEvidence::SameCell);
-        }
-        let reason = if retained_cell_names_load(&self.left, right_memory, pointer, self.kind) {
-            Some(MemoryDagLoadEqualityReason::LeftRetainsRightRead)
-        } else if retained_cell_names_load(&self.right, left_memory, pointer, self.kind) {
-            Some(MemoryDagLoadEqualityReason::RightRetainsLeftRead)
-        } else {
-            None
-        };
-        if let Some(reason) = reason {
-            return Some(AtomicMemoryLoadEqualityEvidence::SameCell(
-                MemoryDagLoadEqualityEvidence {
-                    left: self.left,
-                    right: self.right,
-                    reason,
-                },
-            ));
         }
         let kind = self.kind;
         let pins = |cell: &MemoryDagCell, other: &SharedMemory| {

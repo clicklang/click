@@ -4903,6 +4903,7 @@ pub(crate) fn canonicalized_offset_index_term(
 /// materialization, and contract evaluation. Exact descriptor construction is
 /// `OldMachineTerm::memory_read`; this adapter still retains the comparison
 /// identity as the read term until those callers migrate to exact states.
+#[cfg(test)]
 pub(crate) fn canonical_form_of_load(
     memory: SharedMemory,
     pointer: Address,

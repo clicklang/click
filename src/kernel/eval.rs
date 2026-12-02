@@ -165,7 +165,6 @@ pub(crate) use memory_loads::record_load_variable_defining_fact;
 #[cfg(test)]
 pub(crate) use memory_loads::recorded_load_access_width;
 pub(crate) use memory_loads::registered_load_bytes_for_variable;
-pub(in crate::kernel) use memory_loads::registered_load_cell_for_variable;
 pub(crate) use memory_loads::registered_load_for_variable;
 #[cfg(test)]
 pub(crate) use memory_loads::registered_load_origin_for_variable;
@@ -197,9 +196,10 @@ pub(crate) use memory_loads::{
 pub(in crate::kernel) use memory_loads::{
     cached_symbolic_storage_cell_value, symbolic_storage_cell_value,
 };
+#[cfg(test)]
+pub(crate) use memory_loads::canonical_form_of_load;
 pub(crate) use memory_loads::{
-    canonical_cell_value, canonical_form_of_load, canonical_form_of_load_at,
-    point_named_pointer_cell_read,
+    canonical_cell_value, canonical_form_of_load_at, point_named_pointer_cell_read,
 };
 pub(super) use memory_loads::{
     canonical_offset_term, evaluate_exact_logical_memory_load, evaluate_indexed_read,

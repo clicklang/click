@@ -1818,10 +1818,10 @@ impl Ord for ProgramPoint {
 
 impl ProgramPoint {
     /// A point built from a bare memory state, with no place on a path: it
-    /// claims nothing about where its memory is true. Production code is
-    /// converting to [`Self::viewing`] and [`Self::walked`];
-    /// `build_support/read_construction.rs` holds its uses to a shrinking
-    /// count, and it goes when that count reaches zero.
+    /// claims nothing about where its memory is true. Only tests still build
+    /// one; production reads are placed with [`Self::viewing`] or
+    /// [`Self::walked`].
+    #[cfg(test)]
     pub fn unplaced(memory: &SharedMemory) -> Self {
         Self {
             memory: PointMemory::Snapshot(memory.clone()),
