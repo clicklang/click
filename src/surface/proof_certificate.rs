@@ -45,6 +45,7 @@ pub struct CertificateConjunct {
 /// is retained for verification and is refused when exporting a proof.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProofStep {
+    Finish,
     Match {
         scrutinee: SyntaxTerm,
         ensuring: Option<Vec<ProofAssertion>>,
@@ -740,6 +741,7 @@ impl ProofStep {
     /// never how one converts. A structured or smart tactic is `None`.
     pub(crate) fn from_leaf_tactic(tactic: &ProofTactic) -> Option<Self> {
         Some(match tactic {
+            ProofTactic::Finish => Self::Finish,
             ProofTactic::Mark(name) => Self::Mark(name.clone()),
             ProofTactic::Step => Self::Step,
             ProofTactic::StepBind(name) => Self::StepBind(name.clone()),
@@ -880,6 +882,7 @@ impl ProofStep {
                     })
                 }
             }
+            Self::Finish => ProofTactic::Finish,
             Self::Mark(name) => ProofTactic::Mark(name.clone()),
             Self::StepProved { step, proof } => ProofTactic::StepProved {
                 step: Box::new(step.to_proof_tactic()),
@@ -1193,6 +1196,7 @@ pub(super) fn smart_site_spelling(site: SmartSite) -> &'static str {
 /// so validating a certificate costs one pass over its own steps.
 pub(super) fn certificate_step_class(step: &ProofStep) -> TacticClass {
     match step {
+        ProofStep::Finish => TacticClass::Control(ControlTactic::Finish),
         ProofStep::Mark(_) => TacticClass::Simple(SimpleTactic::Mark),
         ProofStep::Step
         | ProofStep::StepBind(_)
@@ -1392,12 +1396,13 @@ pub(super) fn validate_certificate_tactics(
                     }
                     _ => unreachable!("tactic class and variant must agree"),
                 },
-                tactic_class @ (TacticClass::Smart(_)
-                | TacticClass::Sorry
-                | TacticClass::Control(ControlTactic::Finish)) => Err(CertificateError {
-                    tactic_class,
-                    path: path.clone(),
-                }),
+                TacticClass::Control(ControlTactic::Finish) => Ok(()),
+                tactic_class @ (TacticClass::Smart(_) | TacticClass::Sorry) => {
+                    Err(CertificateError {
+                        tactic_class,
+                        path: path.clone(),
+                    })
+                }
                 TacticClass::Control(ControlTactic::Have) => {
                     let ProofTactic::Have(proof_have) = tactic else {
                         unreachable!("tactic class and variant must agree")

@@ -4099,6 +4099,7 @@ fn proof_step_source_name(step: &ProofStep) -> &'static str {
         ProofStep::ObserveResource(_) | ProofStep::ObserveSubject(_) => "observe",
         ProofStep::Iterated(tactic) => tactic.name(),
         ProofStep::CloseInvariantsBy(_) => "close_invariants() by",
+        ProofStep::Finish => "finish",
         ProofStep::Mark(_) => "mark",
     }
 }

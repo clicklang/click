@@ -3024,10 +3024,10 @@ also close their claims separately
 **Failure, checking, and tools:**
 
 A direct function-proof arm can use `finish()` before function exit to
-prove the function's own claims and leave the join. In a proposition proof
-without an explicit interface, `finish()` makes the arm prove the
-enclosing proposition in its own block. Expansion recurses into smart
-descendants, and profiling reports them.
+prove the function's own claims and leave the join. In a proposition proof,
+`finish()` makes the arm prove the enclosing proposition. An explicit
+interface still applies to the arms that rejoin. Expansion retains the
+routing, and profiling reports smart descendants.
 
 **Checked examples:** [`proof_if_cases.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_if_cases.md), [`proof_if_arms_rejoin.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_if_arms_rejoin.md), [`proof_if_arms_rejoin_after_c_steps.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_if_arms_rejoin_after_c_steps.md), [`proof_if_ensuring_rejoins.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_if_ensuring_rejoins.md), [`proof_if_ensuring_named_resource.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_if_ensuring_named_resource.md), [`proof_if_ensuring_named_resource_needs_fact.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_if_ensuring_named_resource_needs_fact.md)
 

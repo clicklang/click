@@ -40,6 +40,13 @@ fn retain_return_join_interface(step: &mut ProofStep, assertions: &[ProofAsserti
     true
 }
 
+struct JoinFacts<'a> {
+    common: Vec<(Proposition, SyntaxProposition)>,
+    // A complete return-state partition retains the interface on its split.
+    // An arm of an open split retains just the checked interface proof body.
+    return_interface: Option<&'a [ProofAssertion]>,
+}
+
 impl<'a> ProofScope<'a> {
     pub(in crate::surface::proof) fn is_complete(&self) -> bool {
         self.body.is_complete()
@@ -549,7 +556,23 @@ impl<'a> ProofScope<'a> {
         common: Vec<(Proposition, SyntaxProposition)>,
     ) -> Result<Proof<'a>, ClickError> {
         self.body = body;
-        self.join_inner(Some((assertions, common)))
+        self.join_inner(Some(JoinFacts {
+            common,
+            return_interface: Some(assertions),
+        }))
+    }
+
+    pub(in crate::surface::proof) fn join_proposition_interface_arm(
+        mut self,
+        body: Proof<'a>,
+        common: Vec<(Proposition, SyntaxProposition)>,
+    ) -> Result<Proof<'a>, ClickError> {
+        body.certificate_since(&self.body.checkpoint())?;
+        self.body = body;
+        self.join_inner(Some(JoinFacts {
+            common,
+            return_interface: None,
+        }))
     }
 
     /// Retain a completed search descendant of this proposition scope.
@@ -584,10 +607,7 @@ impl<'a> ProofScope<'a> {
         Ok(())
     }
 
-    fn join_inner(
-        self,
-        returned: Option<(&[ProofAssertion], Vec<(Proposition, SyntaxProposition)>)>,
-    ) -> Result<Proof<'a>, ClickError> {
+    fn join_inner(self, returned: Option<JoinFacts<'_>>) -> Result<Proof<'a>, ClickError> {
         // Entry lowering threads the original guarded judgments into later
         // declarations. Keep that exact checked judgment as well as the body
         // proved after discharging its prefix; otherwise a later declaration
@@ -619,7 +639,7 @@ impl<'a> ProofScope<'a> {
                 }
 
                 let mut shared_spellings = Vec::new();
-                if let Some((_, common)) = &returned {
+                if let Some(JoinFacts { common, .. }) = &returned {
                     // Facts with a case-local name, including constructor
                     // fields, cannot be written in the enclosing scope.
                     for (fact, surface) in common {
@@ -641,14 +661,18 @@ impl<'a> ProofScope<'a> {
                     }
                 }
                 let mut node = self.root.node.clone();
-                if let Some((assertions, _)) = returned
-                    && !shared_spellings.is_empty()
+                if let Some(join) = &returned
+                    && (join.return_interface.is_none() || !shared_spellings.is_empty())
                 {
-                    let Some(split) = body.steps_mut().last_mut() else {
-                        return Err(self.root.step_error("return join lost its checked split"));
-                    };
-                    if !retain_return_join_interface(split, assertions) {
-                        return Err(self.root.step_error("return join expected a checked split"));
+                    if let Some(assertions) = join.return_interface {
+                        let Some(split) = body.steps_mut().last_mut() else {
+                            return Err(self.root.step_error("return join lost its checked split"));
+                        };
+                        if !retain_return_join_interface(split, assertions) {
+                            return Err(self
+                                .root
+                                .step_error("return join expected a checked split"));
+                        }
                     }
                     for step in body.into_steps() {
                         node = ProofNode::step_child(
