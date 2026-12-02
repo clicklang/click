@@ -155,7 +155,9 @@ fn shared_operand_leaf_pairs_with_policy(
                 pairs.insert(key, equal.then(Pairs::default));
                 continue;
             }
-            if a.fold().is_some()
+            if a.word_call().is_some()
+                || b.word_call().is_some()
+                || a.fold().is_some()
                 || b.fold().is_some()
                 || a.matched().is_some()
                 || b.matched().is_some()
@@ -330,7 +332,12 @@ pub(crate) fn machine_operand_syntax_cmp(
     use std::cmp::Ordering;
     fn header(view: V<'_>) -> OldMachineTerm {
         let zero = || Box::new(OldMachineTerm::constant(0));
-        if view.conditional_view().is_some() {
+        if let Some((name, _)) = view.word_call() {
+            OldMachineTerm::PureFunctionApplication {
+                name: name.into(),
+                arguments: Vec::new(),
+            }
+        } else if view.conditional_view().is_some() {
             OldMachineTerm::If {
                 condition: crate::kernel::StoredConditionTerm::constant(false),
                 then_term: zero(),
@@ -428,6 +435,20 @@ pub(crate) fn machine_operand_syntax_cmp(
             }
             pending.push(Task::Pair(ae, be));
             pending.push(Task::Pair(at, bt));
+            continue;
+        }
+        if let (Some((an, aa)), Some((bn, ba))) = (a.word_call(), b.word_call()) {
+            let order = an.cmp(bn);
+            if !order.is_eq() {
+                return order;
+            }
+            pending.push(Task::Order(aa.len().cmp(&ba.len())));
+            pending.extend(
+                aa.iter()
+                    .zip(ba.iter())
+                    .rev()
+                    .map(|(a, b)| Task::Pair(a, b)),
+            );
             continue;
         }
         if let (Some(a), Some(b)) = (a.matched(), b.matched()) {

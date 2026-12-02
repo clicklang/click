@@ -17,6 +17,7 @@ enum Shape {
     IntegerToMachine(MachineIntegerType, SharedIntegerTerm),
     Native(OldMachineTerm),
     Application(std::sync::Arc<PureApplicationIdentity>),
+    WordCall(String, Vec<usize>),
     Binary(MachineIntegerType, MachineBinaryOp, [usize; 2]),
     Unary(MachineIntegerType, MachineUnaryOp, usize),
     Cast(
@@ -89,6 +90,7 @@ impl<'a> MachineSourceMatcher<'a> {
             let children: Vec<_> = match term.node() {
                 KernelTermNode::Match(matched) => matched.arguments[1..].iter().collect(),
                 KernelTermNode::Fold(fold) => fold.arguments.iter().collect(),
+                KernelTermNode::MachineWordCall { arguments, .. } => arguments.iter().collect(),
                 KernelTermNode::MachineIf { arguments } => arguments[1..].iter().collect(),
                 KernelTermNode::MachineBinary { arguments, .. } => arguments.iter().collect(),
                 KernelTermNode::MachineUnary { operand, .. }
@@ -166,6 +168,10 @@ impl<'a> MachineSourceMatcher<'a> {
                 {
                     Shape::IntegerToMachine(destination, value)
                 }
+                KernelTermNode::MachineWordCall { name, arguments } => Shape::WordCall(
+                    name.clone(),
+                    arguments.iter().map(|arg| self.nodes[&arg.id()]).collect(),
+                ),
                 KernelTermNode::Call { .. } => Shape::Application(term.machine_call_identity()?),
                 KernelTermNode::MachineObservationInput { .. }
                 | KernelTermNode::ApplicationCount(_)

@@ -23,6 +23,58 @@ impl ConjunctKey {
     }
 }
 
+/// Only the checked fact suffix of each live arm contributes to a return join.
+#[derive(Default)]
+struct ReturnJoinFacts(Option<BTreeMap<Proposition, Option<SyntaxProposition>>>);
+
+impl ReturnJoinFacts {
+    fn include(&mut self, entry: &Proof<'_>, end: &Proof<'_>) -> Result<(), ClickError> {
+        if end.facts().holds_false() {
+            return Ok(());
+        }
+        let delta = end
+            .facts()
+            .introduced_since(entry.facts())
+            .ok_or_else(|| entry.step_error("return join arm has a different fact lineage"))?;
+        let spelling = |fact: &Proposition| {
+            end.premise_surface_facts()
+                .and_then(|sources| sources.recorded_surface(fact))
+                .or_else(|| end.local_surface_facts().recorded_surface(fact))
+                .cloned()
+        };
+        self.intersect(delta, spelling);
+        Ok(())
+    }
+
+    fn intersect(
+        &mut self,
+        delta: Vec<Proposition>,
+        spelling: impl Fn(&Proposition) -> Option<SyntaxProposition>,
+    ) {
+        crate::instrumentation::record_deterministic_work(delta.len());
+        let common = self.0.as_ref();
+        self.0 = Some(
+            delta
+                .into_iter()
+                .filter_map(|fact| {
+                    let source = match common {
+                        None => spelling(&fact),
+                        Some(common) => common.get(&fact)?.clone().or_else(|| spelling(&fact)),
+                    };
+                    Some((fact, source))
+                })
+                .collect(),
+        );
+    }
+
+    fn into_common(self) -> impl Iterator<Item = (Proposition, SyntaxProposition)> {
+        self.0
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(fact, surface)| Some((fact, surface?)))
+    }
+}
+
 struct ConjunctArms<'proof, 'a, 'source> {
     parent: &'proof Proof<'a>,
     arms: &'source [ProofAllArm],
@@ -114,6 +166,28 @@ impl<'proof, 'a, 'source> ConjunctArms<'proof, 'a, 'source> {
                 && propositions_are_alpha_equal(label, goal)
         })?;
         candidates.remove(matching).map(|(index, _)| index)
+    }
+}
+
+impl<'a> ProofScope<'a> {
+    pub(in crate::surface::proof) fn check_return_interface(
+        self,
+        have: &ProofHave,
+        assertions: &[ProofAssertion],
+    ) -> Result<Proof<'a>, ClickError> {
+        let SourceProof::Script(script) = &have.proof else {
+            unreachable!("a return join always has a case script");
+        };
+        let mut common = ReturnJoinFacts::default();
+        let body = self
+            .body()
+            .driver()
+            .run_return_interface(script, &mut common)?
+            .ok_or_else(|| {
+                self.body()
+                    .step_error("return join did not establish its interface")
+            })?;
+        self.join_return_interface(body, assertions, common.into_common().collect())
     }
 }
 
@@ -218,6 +292,50 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             )
     }
 
+    fn run_return_interface(
+        &self,
+        tactics: &[ProofTactic],
+        facts: &mut ReturnJoinFacts,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        let sites = (0..tactics.len())
+            .map(|index| self.proof.site().at_block_position(index))
+            .collect::<Vec<_>>();
+        self.run_linear_script(tactics, &sites, &mut None, None, false, Some(facts), None)
+    }
+
+    fn run_return_arm(
+        &self,
+        tactics: &[ProofTactic],
+        sites: &[ProofStepSite],
+        unfinished: Option<&mut Option<Proof<'a>>>,
+        implicit_tail: bool,
+        common: Option<&mut ReturnJoinFacts>,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        let Some(common) = common else {
+            return self.run_addressed_linear_script(
+                tactics,
+                sites,
+                &mut None,
+                unfinished,
+                implicit_tail,
+            );
+        };
+        let mut end = self.proof.clone();
+        let done = self.run_linear_script(
+            tactics,
+            sites,
+            &mut None,
+            unfinished,
+            implicit_tail,
+            None,
+            Some(&mut end),
+        )?;
+        if done.is_some() {
+            common.include(self.proof, &end)?;
+        }
+        Ok(done)
+    }
+
     /// Runs the arms of one `cases` to completion. The kernel splits a
     /// disjunction in two, so more than two arms split the leading arms'
     /// disjunction against the last arm and recurse into the leading branch;
@@ -227,6 +345,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         arms: &[CaseArmScript<'_>],
         mut unfinished: Option<&mut Option<Proof<'a>>>,
         implicit_tail: bool,
+        mut common: Option<&mut ReturnJoinFacts>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         let driver_proof = self.proof;
         let (last, leading) = arms.split_last().expect("`cases` has arms");
@@ -249,17 +368,18 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let marker = split_proof.checkpoint();
         let leading_branch = split_proof.focus_branch(ids[0])?;
         let leading_done = match leading {
-            [only] => leading_branch.driver().run_addressed_linear_script(
+            [only] => leading_branch.driver().run_return_arm(
                 &only.tactics,
                 &only.sites,
-                &mut None,
                 unfinished.as_deref_mut(),
                 implicit_tail,
+                common.as_deref_mut(),
             )?,
             _ => leading_branch.driver().run_case_arms(
                 leading,
                 unfinished.as_deref_mut(),
                 implicit_tail,
+                common.as_deref_mut(),
             )?,
         };
         let Some(leading_done) = leading_done else {
@@ -269,12 +389,12 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             .restore_induction_scope_from(&split_proof)
             .focus_branch(ids[1])?
             .driver()
-            .run_addressed_linear_script(
+            .run_return_arm(
                 &last.tactics,
                 &last.sites,
-                &mut None,
                 unfinished,
                 implicit_tail,
+                common,
             )?
         else {
             return Ok(None);
@@ -285,7 +405,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::surface::proof) fn run_pure_match_group(
+    fn run_pure_match_group(
         &self,
         plan: &super::proof_object::PureMatchPlan,
         source: &ProofMatch,
@@ -296,6 +416,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         trace: &mut Option<crate::surface::proof_trace::TraceMatch>,
         mut unfinished: Option<&mut Option<Proof<'a>>>,
         implicit_tail: bool,
+        mut common: Option<&mut ReturnJoinFacts>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         let driver_proof = self.proof;
         if let [index] = indices {
@@ -307,12 +428,12 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             let closed = if written == 0 && !(terminal && implicit_tail) {
                 Some(arm.clone())
             } else {
-                arm.driver().run_addressed_linear_script(
+                arm.driver().run_return_arm(
                     &arm_tactics[*index][..written],
                     &arm_sites[*index][..written],
-                    &mut None,
                     Some(&mut pending),
                     terminal && implicit_tail,
+                    common,
                 )?
             };
             let Some(body_done) = closed.or(pending) else {
@@ -365,6 +486,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 trace,
                 unfinished.as_deref_mut(),
                 implicit_tail,
+                common.as_deref_mut(),
             )?
         else {
             return Ok(None);
@@ -383,6 +505,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 trace,
                 unfinished,
                 implicit_tail,
+                common,
             )?
         else {
             return Ok(None);
@@ -516,8 +639,30 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         tactics: &[ProofTactic],
         sites: &[ProofStepSite],
         declined: &mut Option<LinearScriptDecline>,
+        unfinished: Option<&mut Option<Proof<'a>>>,
+        implicit_tail: bool,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        self.run_linear_script(
+            tactics,
+            sites,
+            declined,
+            unfinished,
+            implicit_tail,
+            None,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_linear_script(
+        &self,
+        tactics: &[ProofTactic],
+        sites: &[ProofStepSite],
+        declined: &mut Option<LinearScriptDecline>,
         mut unfinished: Option<&mut Option<Proof<'a>>>,
         implicit_tail: bool,
+        mut common: Option<&mut ReturnJoinFacts>,
+        mut arm_end: Option<&mut Proof<'a>>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         let driver_proof = self.proof;
         debug_assert_eq!(tactics.len(), sites.len());
@@ -615,6 +760,11 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 return Err(proof.step_error(format!(
                     "`{name}` follows a goal-closing tactic: {closer} already closed this goal, so only `close()` may follow it",
                 )));
+            }
+            // Save the last open context. A closer may refine its own goal
+            // under additional assumptions, which belong to that proof only.
+            if let Some(end) = arm_end.as_deref_mut() {
+                *end = proof.clone();
             }
             match tactic {
                 ProofTactic::IntroBlock { binder, body } => {
@@ -788,15 +938,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     let (split_proof, split, ids) =
                         proof.split_focused_if(proof_if.condition.clone())?;
                     let marker = split_proof.checkpoint();
-                    let Some(then_done) = split_proof
-                        .focus_branch(ids[0])?
-                        .driver()
-                        .run_addressed_linear_script(
+                    let Some(then_done) =
+                        split_proof.focus_branch(ids[0])?.driver().run_return_arm(
                             &then_tactics,
                             &then_sites,
-                            &mut None,
                             unfinished.as_deref_mut(),
                             implicit_tail,
+                            common.as_deref_mut(),
                         )?
                     else {
                         *declined = Some(LinearScriptDecline::Step(index));
@@ -806,12 +954,12 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         .restore_induction_scope_from(&split_proof)
                         .focus_branch(ids[1])?
                         .driver()
-                        .run_addressed_linear_script(
+                        .run_return_arm(
                             &else_tactics,
                             &else_sites,
-                            &mut None,
                             unfinished.as_deref_mut(),
                             implicit_tail,
+                            common.as_deref_mut(),
                         )?
                     else {
                         *declined = Some(LinearScriptDecline::Step(index));
@@ -925,6 +1073,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         &mut trace,
                         unfinished.as_deref_mut(),
                         implicit_tail,
+                        common.as_deref_mut(),
                     )?
                     else {
                         *declined = Some(LinearScriptDecline::Step(index));
@@ -972,6 +1121,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         &arms,
                         unfinished.as_deref_mut(),
                         implicit_tail,
+                        common.as_deref_mut(),
                     )?
                     else {
                         *declined = Some(LinearScriptDecline::Step(index));
@@ -1068,4 +1218,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             .ok()
             .flatten()
     }
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../../scaling_tests/surface/proof/driver/scripts.rs");
 }

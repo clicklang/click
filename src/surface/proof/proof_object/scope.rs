@@ -18,6 +18,28 @@ fn spell_resource_clause(resource: &ResourceClause, message: &str) -> String {
     }
 }
 
+/// Give the internal binary pieces of a wide `cases` the same interface,
+/// so certificate printing flattens them back to the written arm list.
+fn retain_return_join_interface(step: &mut ProofStep, assertions: &[ProofAssertion]) -> bool {
+    match step {
+        ProofStep::Cases {
+            ensuring,
+            left_proof,
+            ..
+        } => {
+            *ensuring = Some(assertions.to_vec());
+            if let [inner @ ProofStep::Cases { .. }] = left_proof.steps_mut().as_mut_slice() {
+                retain_return_join_interface(inner, assertions);
+            }
+        }
+        ProofStep::If { ensuring, .. } | ProofStep::Match { ensuring, .. } => {
+            *ensuring = Some(assertions.to_vec());
+        }
+        _ => return false,
+    }
+    true
+}
+
 impl<'a> ProofScope<'a> {
     pub(in crate::surface::proof) fn is_complete(&self) -> bool {
         self.body.is_complete()
@@ -515,7 +537,19 @@ impl<'a> ProofScope<'a> {
         let _operation = crate::kernel::search::FastOperationScope::enter("join");
         #[cfg(test)]
         CHECKED_HAVE_OPERATIONS.with(|count| count.set(count.get() + 1));
-        self.join_inner()
+        self.join_inner(None)
+    }
+
+    /// Finish the proposition proof that checked a return join. It retains
+    /// the written split and its checked arm certificates for replay.
+    pub(in crate::surface::proof) fn join_return_interface(
+        mut self,
+        body: Proof<'a>,
+        assertions: &[ProofAssertion],
+        common: Vec<(Proposition, SyntaxProposition)>,
+    ) -> Result<Proof<'a>, ClickError> {
+        self.body = body;
+        self.join_inner(Some((assertions, common)))
     }
 
     /// Retain a completed search descendant of this proposition scope.
@@ -550,7 +584,10 @@ impl<'a> ProofScope<'a> {
         Ok(())
     }
 
-    fn join_inner(self) -> Result<Proof<'a>, ClickError> {
+    fn join_inner(
+        self,
+        returned: Option<(&[ProofAssertion], Vec<(Proposition, SyntaxProposition)>)>,
+    ) -> Result<Proof<'a>, ClickError> {
         // Entry lowering threads the original guarded judgments into later
         // declarations. Keep that exact checked judgment as well as the body
         // proved after discharging its prefix; otherwise a later declaration
@@ -571,7 +608,7 @@ impl<'a> ProofScope<'a> {
                         .root
                         .step_error("cannot close `have`: nested proof is incomplete"));
                 }
-                let body = self.body.certificate();
+                let mut body = self.body.certificate();
                 let mut facts = self.root.facts().clone();
                 facts = facts.with_kernel_checked_have(kernel.clone());
                 let mut checked_facts = vec![kernel.clone()];
@@ -579,6 +616,56 @@ impl<'a> ProofScope<'a> {
                     let guarded = completion.proposition();
                     facts = facts.with_kernel_checked_fact(guarded.clone());
                     checked_facts.push(guarded.clone());
+                }
+
+                let mut shared_spellings = Vec::new();
+                if let Some((_, common)) = &returned {
+                    // Facts with a case-local name, including constructor
+                    // fields, cannot be written in the enclosing scope.
+                    for (fact, surface) in common {
+                        if facts.contains_top_level(fact) || fact.is_kernel_authority() {
+                            continue;
+                        }
+                        if !self
+                            .root
+                            .lower_proposition_spelling(surface)
+                            .is_ok_and(|lowered| {
+                                crate::kernel::proof::propositions_are_alpha_equal(&lowered, fact)
+                            })
+                        {
+                            continue;
+                        }
+                        facts = facts.with_kernel_checked_have(fact.clone());
+                        checked_facts.push(fact.clone());
+                        shared_spellings.push((surface.clone(), fact.clone()));
+                    }
+                }
+                let mut node = self.root.node.clone();
+                if let Some((assertions, _)) = returned
+                    && !shared_spellings.is_empty()
+                {
+                    let Some(split) = body.steps_mut().last_mut() else {
+                        return Err(self.root.step_error("return join lost its checked split"));
+                    };
+                    if !retain_return_join_interface(split, assertions) {
+                        return Err(self.root.step_error("return join expected a checked split"));
+                    }
+                    for step in body.into_steps() {
+                        node = ProofNode::step_child(
+                            &node,
+                            self.root.focused_branch_id(),
+                            Arc::new(step),
+                        );
+                    }
+                } else {
+                    node = ProofNode::step_child(
+                        &node,
+                        self.root.focused_branch_id(),
+                        Arc::new(ProofStep::Have {
+                            proposition: proposition.clone(),
+                            proof: Box::new(body),
+                        }),
+                    );
                 }
 
                 let mut obligation =
@@ -641,6 +728,9 @@ impl<'a> ProofScope<'a> {
                         let mut data = (*updated.data).clone();
                         data.surface_propositions
                             .record_lowering(&proposition, &kernel)?;
+                        for (surface, fact) in &shared_spellings {
+                            data.surface_propositions.record_lowering(surface, fact)?;
+                        }
                         updated.data = Arc::new(data);
                         obligation = Obligation::FunctionOutcome(updated);
                     }
@@ -657,6 +747,9 @@ impl<'a> ProofScope<'a> {
                             let mut data = (**data).clone();
                             data.surface_propositions
                                 .record_lowering(&proposition, &kernel)?;
+                            for (surface, fact) in &shared_spellings {
+                                data.surface_propositions.record_lowering(surface, fact)?;
+                            }
                             updated.outcome = Some(Arc::new(data));
                             obligation = Obligation::Proposition(updated);
                         } else if let Some(frontier) = &execution {
@@ -690,14 +783,7 @@ impl<'a> ProofScope<'a> {
                     site: self.root.site.clone(),
                     context: self.root.context.clone(),
                     state,
-                    node: ProofNode::step_child(
-                        &self.root.node,
-                        self.root.focused_branch_id(),
-                        Arc::new(ProofStep::Have {
-                            proposition,
-                            proof: Box::new(body),
-                        }),
-                    ),
+                    node,
                 };
                 if let Some((surface, kernel)) = &local_spelling {
                     successor = successor.with_local_surface_fact(surface, kernel)?;

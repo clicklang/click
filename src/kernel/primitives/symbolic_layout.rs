@@ -300,13 +300,7 @@ impl SymbolicLayoutName {
             };
             // The size is the struct type's own `sizeof`, the one a value of
             // the type held whole reaches ([`Self::value_type`]).
-            let OldMachineTerm::PureFunctionApplication {
-                name: size_name, ..
-            } = TypeParameterName::intern(name).size_term()
-            else {
-                unreachable!("a type's size term is an application")
-            };
-            let size_term: Arc<str> = size_name.into();
+            let size_term: Arc<str> = TypeParameterName::intern(name).size_call_name().into();
             let offset_terms = fields
                 .iter()
                 .map(|(field, _)| Arc::<str>::from(format!("offsetof<{name}{suffix}, {field}>")))
@@ -433,7 +427,7 @@ impl SymbolicLayoutName {
         else {
             return None;
         };
-        let (layout, Some(field)) = Self::of_term(value.structural_value())? else {
+        let (layout, Some(field)) = Self::of_operand(value.operand_view())? else {
             return None;
         };
         Some((rest, layout, field))
@@ -504,14 +498,15 @@ impl SymbolicLayoutName {
     /// The layout and field a term names: `offsetof(L, f)` is `(L, Some(f))`
     /// and `sizeof(L)` is `(L, None)`.
     pub fn of_term(term: &OldMachineTerm) -> Option<(Self, Option<u32>)> {
-        let OldMachineTerm::PureFunctionApplication { name, arguments } = term else {
-            return None;
-        };
-        if !arguments.is_empty() || !(name.starts_with("offsetof<") || name.starts_with("sizeof<"))
-        {
+        Self::of_operand(term.into())
+    }
+
+    fn of_operand(operand: super::MachineOperandView<'_>) -> Option<(Self, Option<u32>)> {
+        let (name, words) = operand.word_call()?;
+        if words.len() != 0 || !(name.starts_with("offsetof<") || name.starts_with("sizeof<")) {
             return None;
         }
-        with_registry(|registry| registry.terms.get(name.as_str()).copied())
+        with_registry(|registry| registry.terms.get(name).copied())
     }
 }
 
