@@ -23181,7 +23181,7 @@ fn whole_claim_expansion_routes_return_closers_only_to_checked_branches() {
             let branch = tactics
                 .iter()
                 .find_map(|tactic| match tactic {
-                    ProofTactic::If(branch) => Some(branch),
+                    ProofTactic::Branch(branch) if branch.finish => Some(branch),
                     _ => None,
                 })
                 .unwrap();
@@ -23192,7 +23192,10 @@ fn whole_claim_expansion_routes_return_closers_only_to_checked_branches() {
             let missing_entry = expanded.replace("step();", "");
             assert_ne!(missing_entry, expanded);
             let result = verify_c_sources(&missing_entry, &c);
-            assert!(result.is_err(), "expanded arm accepted missing entry steps");
+            assert!(
+                result.is_err(),
+                "expanded arm accepted missing return steps"
+            );
             let false_closer = expanded.replace("result == 5 or result == 7", "result == 99");
             assert!(verify_c_sources(&false_closer, &c).is_err());
         }
