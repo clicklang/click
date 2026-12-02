@@ -21,7 +21,7 @@ pub struct ProofCertificate {
     // Presentation only: the checked C split proved this arm unreachable.
     pub(super) pruned_execution_arm: bool,
     // Synthetic entry steps for replay when this arm is written under a proof `if`.
-    checked_branch_entry_steps: Option<u8>,
+    checked_branch_entry_steps: Option<(u8, bool)>,
 }
 
 impl PartialEq for ProofCertificate {
@@ -162,6 +162,7 @@ pub enum ProofStep {
         right_proof: Box<ProofCertificate>,
     },
     Branch {
+        finish: bool,
         ensuring: Option<Vec<ProofAssertion>>,
         then_proof: Box<ProofCertificate>,
         else_proof: Box<ProofCertificate>,
@@ -331,8 +332,8 @@ impl ProofCertificate {
         }
     }
 
-    pub(super) fn with_checked_branch_entry_steps(mut self, count: u8) -> Self {
-        self.checked_branch_entry_steps = Some(count);
+    pub(super) fn with_checked_branch_entry_steps(mut self, count: u8, finish: bool) -> Self {
+        self.checked_branch_entry_steps = Some((count, finish));
         self
     }
 
@@ -665,6 +666,7 @@ impl ProofStep {
                 }
             }
             ProofTactic::Branch(proof_branch) => Self::Branch {
+                finish: proof_branch.finish,
                 ensuring: proof_branch.ensuring.clone(),
                 then_proof: Box::new(ProofCertificate::from_validated_steps(
                     proof_branch
@@ -1013,12 +1015,13 @@ impl ProofStep {
                 then_proof,
                 else_proof,
                 ..
-            } if let (Some(then_entry), Some(else_entry)) = (
+            } if let (Some((then_entry, finish)), Some((else_entry, _))) = (
                 then_proof.checked_branch_entry_steps,
                 else_proof.checked_branch_entry_steps,
             ) =>
             {
                 ProofTactic::Branch(ProofBranch {
+                    finish,
                     ensuring: ensuring.clone(),
                     then_tactics: ProofCertificate::steps_to_proof_tactics(
                         &then_proof.steps()[usize::from(then_entry)..],
@@ -1051,10 +1054,12 @@ impl ProofStep {
                 right_proof.to_proof_tactics(),
             )),
             Self::Branch {
+                finish,
                 ensuring,
                 then_proof,
                 else_proof,
             } => ProofTactic::Branch(ProofBranch {
+                finish: *finish,
                 ensuring: ensuring.clone(),
                 then_tactics: then_proof.to_proof_tactics(),
                 else_tactics: else_proof.to_proof_tactics(),

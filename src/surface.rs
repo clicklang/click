@@ -7597,6 +7597,7 @@ impl ProofMatch {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProofBranch {
+    finish: bool,
     ensuring: Option<Vec<ProofAssertion>>,
     then_tactics: Vec<ProofTactic>,
     else_tactics: Vec<ProofTactic>,

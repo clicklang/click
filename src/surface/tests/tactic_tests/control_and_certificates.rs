@@ -308,6 +308,7 @@ fn parses_frontier_branch_tactic() {
     assert!(matches!(
         &tactics[0],
         ProofTactic::Branch(ProofBranch {
+            finish: false,
             ensuring: None,
             then_tactics,
             else_tactics,
@@ -330,6 +331,7 @@ fn parses_frontier_branch_ensuring_interface() {
     assert!(matches!(
         &tactics[0],
         ProofTactic::Branch(ProofBranch {
+            finish: false,
             ensuring: Some(assertions),
             then_tactics,
             else_tactics,
@@ -927,6 +929,7 @@ fn proof_certificate_round_trips_nested_surface_steps() {
             proof: SourceProof::Script(vec![ProofTactic::Known]),
         }),
         ProofTactic::Branch(ProofBranch {
+            finish: false,
             ensuring: Some(vec![ProofAssertion::Fact(reflexive)]),
             then_tactics: vec![ProofTactic::Known],
             else_tactics: vec![ProofTactic::Known],
@@ -998,6 +1001,7 @@ fn tactic_certificate_rejects_smart_tactics_in_nested_control_tactics() {
         right: current_var("x"),
     };
     let tactics = [ProofTactic::Branch(ProofBranch {
+        finish: false,
         ensuring: None,
         then_tactics: vec![ProofTactic::If(ProofIf {
             ensuring: None,

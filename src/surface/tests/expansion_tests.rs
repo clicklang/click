@@ -4570,6 +4570,22 @@ theorem bounded(flag: Bool, a: Integer, b: Integer) {
     assert!(verify_c_sources(&missing, &[]).is_err());
 }
 
+#[test]
+fn implicit_tail_expands_shared_return_as_branch_finish() {
+    let (click, sources) =
+        mdtest_sources("mdtests/branch_finish_keeps_execution_paths_separate.md");
+    let sources = sources
+        .iter()
+        .map(|(name, source)| (name.as_str(), source.as_str()))
+        .collect::<Vec<_>>();
+    let source = click.split("} by {").next().unwrap().to_owned() + "}";
+    let expanded = expand_c_claim_source_by_label(&source, &sources, "pick.ensures_0")
+        .expect("expand the implicit execution proof");
+    assert!(expanded.contains("branch finish {"), "{expanded}");
+    assert!(!expanded.contains("if at("), "{expanded}");
+    without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
+}
+
 /// A proof split after `step_until(function.exit)` reaches its arm from both
 /// arms of the C `if`, with different closers on each. Claim expansion places
 /// the proof cases inside each C arm instead of refusing for want of a
@@ -4586,10 +4602,7 @@ fn proof_cases_after_c_branch_expand_and_reverify() {
         verify_c_sources(&click_source, &c_sources).expect("the smart proof verifies");
     let expanded = expand_checked_grouped_claim(&click_source, &verified_for_expansion, "use_pick")
         .unwrap_or_else(|error| panic!("the caller proof should expand: {}", error.message()));
-    assert!(
-        expanded.contains(" if at(region(3).entry, copied)"),
-        "{expanded}"
-    );
+    assert!(expanded.contains("branch finish {"), "{expanded}");
     assert!(
         expanded.contains("result == 18 => {") && expanded.contains("result == -1 => {"),
         "{expanded}"
@@ -7040,10 +7053,7 @@ int32 early(int32 x) {
         verify_c_sources(click, &sources).expect("the proof with an unreachable arm verifies");
     let expanded = expand_checked_function_claim(click, &verified_for_label, "early.contract")
         .unwrap_or_else(|error| panic!("{}", error.message()));
-    assert!(
-        expanded.contains("if at(region(3).entry, x) == at(region(3).entry, 1) {"),
-        "{expanded}"
-    );
+    assert!(expanded.contains("branch finish {"), "{expanded}");
     verify_c_sources(&expanded, &sources)
         .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
 }

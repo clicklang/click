@@ -11913,7 +11913,14 @@ impl Parser {
             })));
         }
         if name == "branch" {
+            let finish = self.peek_ident() == Some("finish");
+            if finish {
+                self.position += 1;
+            }
             let ensuring = self.parse_optional_join_interface(false)?;
+            if finish && ensuring.is_some() {
+                return Err(self.error("`branch finish` cannot have an `ensuring` interface"));
+            }
             self.expect(Token::LBrace)?;
             let mut then_tactics = None;
             let mut else_tactics = None;
@@ -11942,6 +11949,7 @@ impl Parser {
             };
             self.skip_redundant_semicolon();
             return Ok(ProofTactic::Branch(ProofBranch {
+                finish,
                 ensuring,
                 then_tactics,
                 else_tactics,

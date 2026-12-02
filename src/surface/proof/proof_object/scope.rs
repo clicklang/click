@@ -288,8 +288,9 @@ impl<'a> ProofScope<'a> {
     /// arm; `join_execution_split` accepts the direct joined successor.
     pub(in crate::surface::proof) fn split_execution_branch(
         &self,
+        finish: bool,
     ) -> Result<(Proof<'a>, ExecutionSplit<'a>), ClickError> {
-        self.body.split_focused_execution_branch()
+        self.body.split_focused_source_branch(finish)
     }
 
     /// Prepares a join at function entry on the scope body's checked state.

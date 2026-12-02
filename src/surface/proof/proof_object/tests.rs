@@ -11719,6 +11719,7 @@ fn empty_execution_branch_joins_checked_proof_arms_at_the_shared_frontier() {
                 ensuring: None,
                 then_proof,
                 else_proof,
+                ..
             }] if then_proof.steps().is_empty() && else_proof.steps().is_empty()
         ));
         assert!(root.certificate().steps().is_empty());
@@ -12271,6 +12272,7 @@ fn nonempty_execution_branch_retains_checked_arm_steps_at_the_join() {
                 ensuring: None,
                 then_proof,
                 else_proof,
+                ..
             }] if matches!(then_proof.steps(), [ProofStep::Step])
                 && matches!(else_proof.steps(), [ProofStep::Step])
         ));
@@ -12412,6 +12414,7 @@ fn nonempty_execution_branch_retains_checked_arm_steps_at_the_join() {
                 ensuring: None,
                 then_proof,
                 else_proof,
+                ..
             }] if matches!(then_proof.steps(), [ProofStep::Step])
                 && matches!(else_proof.steps(), [ProofStep::Step])
         ));
@@ -12575,6 +12578,7 @@ fn branch_interface_is_checked_per_arm_and_scales_with_its_delta() {
                 ensuring: Some(assertions),
                 then_proof,
                 else_proof,
+                ..
             }] if assertions == std::slice::from_ref(&ProofAssertion::Fact(nonnegative.clone()))
                 && matches!(then_proof.steps(), [ProofStep::Step])
                 && matches!(else_proof.steps(), [ProofStep::Step])
@@ -12700,6 +12704,7 @@ fn branch_interface_is_checked_per_arm_and_scales_with_its_delta() {
             ensuring: Some(retained),
             then_proof,
             else_proof,
+            ..
         }] if retained == interface.as_slice()
             && matches!(then_proof.steps(), [ProofStep::Step])
             && matches!(else_proof.steps(), [ProofStep::Step])
@@ -13657,6 +13662,7 @@ fn decided_execution_branch_retains_one_checked_path_without_copying_context() {
             ensuring: Some(retained),
             then_proof,
             else_proof,
+            ..
         }] if retained.is_empty()
             && matches!(then_proof.steps(), [ProofStep::Step])
             && else_proof.steps().is_empty()

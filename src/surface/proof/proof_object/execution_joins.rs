@@ -193,6 +193,7 @@ impl<'a> Proof<'a> {
     pub(super) fn prepare_execution_branch(
         &self,
         split: Option<ConditionSplit>,
+        finish: bool,
     ) -> Result<PreparedExecutionBranch, ClickError> {
         let ProofContext::Execution(context) = self.context.as_ref() else {
             return Err(self.step_error("`branch` requires an execution-frontier proof"));
@@ -205,6 +206,9 @@ impl<'a> Proof<'a> {
         let execution = self
             .execution()
             .ok_or_else(|| self.step_error("execution-frontier proof lost its semantic state"))?;
+        if finish && execution.core.frontier.region != ExecutionRegionKind::Function {
+            return Err(self.step_error("`branch finish` requires an unbounded function proof"));
+        }
         let statement_index = execution.core.frontier.next_statement_index;
         let source_region = context
             .constants
@@ -379,6 +383,7 @@ impl<'a> Proof<'a> {
                 None => error.with_path_case_split(),
             });
         }
+        let remaining = remaining.map(Arc::new);
         let mut arms: [Option<PreparedExecutionArm>; 2] = [None, None];
         for transition in transitions {
             let take_then = transition.is_true;
@@ -448,6 +453,30 @@ impl<'a> Proof<'a> {
                 arm_execution.core.frontier.position = FrontierPosition::StatementEntry {
                     remaining: Arc::new(selected_branch.clone()),
                 };
+            }
+            if finish {
+                // This arm runs the checked parent continuation in its own
+                // world. Preserve the original source cursor, including any
+                // enclosing exceptional continuation, until the arm returns.
+                let frontier = &mut arm_execution.core.frontier;
+                frontier.region = execution.core.frontier.region;
+                frontier.continuations = execution.core.frontier.continuations.clone();
+                frontier.continuations.push(ProofExecutionContinuation {
+                    remaining: remaining.clone(),
+                    next_statement_index: source_region.continuation_node,
+                    loop_control: None,
+                    exceptional: None,
+                });
+                if frontier.is_at_region_boundary() {
+                    let remaining = resume_after_completed_region(frontier).ok_or_else(|| {
+                        self.step_error(
+                            "`branch finish` reached the end of the function without a return",
+                        )
+                    })?;
+                    frontier.position = FrontierPosition::StatementEntry {
+                        remaining: Arc::new(remaining),
+                    };
+                }
             }
             record_current_statement_entry(
                 &arm_execution.core.frontier,
@@ -526,7 +555,7 @@ impl<'a> Proof<'a> {
         Ok(PreparedExecutionBranch {
             statement_index,
             continuation_index: source_region.continuation_node,
-            continuation_remaining: remaining.map(Arc::new),
+            continuation_remaining: remaining,
             execution_start_state,
             checked_condition_split,
             arms,
@@ -672,6 +701,7 @@ impl<'a> Proof<'a> {
             facts,
             common_added_facts: added_facts,
             step: ProofStep::Branch {
+                finish: false,
                 ensuring: Some(assertions),
                 then_proof: Box::new(then_proof),
                 else_proof: Box::new(else_proof),
@@ -752,8 +782,14 @@ impl<'a> Proof<'a> {
         selected_steps.push(ProofStep::Step);
         selected_steps.resize_with(entry_steps, || ProofStep::Step);
         selected_steps.extend_from_slice(arm.certificate.steps());
-        let selected = ProofCertificate::from_steps(selected_steps)?;
-        let empty = ProofCertificate::pruned_execution_arm();
+        let mut selected = ProofCertificate::from_steps(selected_steps)?;
+        let mut empty = ProofCertificate::pruned_execution_arm();
+        if parent_execution.core.frontier.region == ExecutionRegionKind::Function
+            && arm.execution.core.frontier.is_at_function_exit()
+        {
+            selected = selected.with_checked_branch_entry_steps(entry_steps as u8, true);
+            empty = empty.with_checked_branch_entry_steps(0, true);
+        }
         let (then_proof, else_proof) = if take_then {
             (selected, empty)
         } else {
@@ -1411,6 +1447,7 @@ impl<'a> Proof<'a> {
                 else_view.certificate,
             ),
             None => ProofStep::Branch {
+                finish: false,
                 ensuring: written_ensuring.clone(),
                 then_proof: Box::new(then_view.certificate),
                 else_proof: Box::new(else_view.certificate),
@@ -1807,11 +1844,11 @@ impl<'a> Proof<'a> {
             }
         }
 
-        // Keep the logical encoding for nested or falling-through C arms:
-        // replay as a written branch would impose a bounded arm and its
-        // recursive region checker on those scripts.
-        let replay_as_branch = direct_returns
-            && parent_execution.core.frontier.region == ExecutionRegionKind::Function;
+        // Keep the condition in the internal certificate for outcome
+        // routing. Printing can use a source split and omit its entry steps
+        // when the arms can each run the function continuation directly.
+        let replay_as_branch =
+            parent_execution.core.frontier.region == ExecutionRegionKind::Function;
         let terminal_certificate = |body: &ProofCertificate, empty_source_arm: bool| {
             let entry_steps = 1 + u8::from(empty_source_arm);
             let mut steps = Vec::with_capacity(usize::from(entry_steps) + body.steps().len());
@@ -1819,7 +1856,7 @@ impl<'a> Proof<'a> {
             steps.extend_from_slice(body.steps());
             let certificate = ProofCertificate::from_steps(steps)?;
             Ok::<_, ClickError>(if replay_as_branch {
-                certificate.with_checked_branch_entry_steps(entry_steps)
+                certificate.with_checked_branch_entry_steps(entry_steps, !direct_returns)
             } else {
                 certificate
             })
@@ -2478,6 +2515,7 @@ impl<'a> Proof<'a> {
 
         let [then_arm, else_arm] = arms;
         let step = ProofStep::Branch {
+            finish: false,
             ensuring: None,
             then_proof: Box::new(then_arm.certificate),
             else_proof: Box::new(else_arm.certificate),
@@ -3659,15 +3697,30 @@ impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn split_focused_execution_branch(
         &self,
     ) -> Result<(Self, ExecutionSplit<'a>), ClickError> {
-        self.split_focused_execution_branch_with(None)
+        self.split_focused_source_branch(false)
+    }
+
+    pub(in crate::surface::proof) fn split_focused_source_branch(
+        &self,
+        finish: bool,
+    ) -> Result<(Self, ExecutionSplit<'a>), ClickError> {
+        self.split_source_branch(None, finish)
     }
 
     fn split_focused_execution_branch_with(
         &self,
         split: Option<ConditionSplit>,
     ) -> Result<(Self, ExecutionSplit<'a>), ClickError> {
+        self.split_source_branch(split, false)
+    }
+
+    fn split_source_branch(
+        &self,
+        split: Option<ConditionSplit>,
+        finish: bool,
+    ) -> Result<(Self, ExecutionSplit<'a>), ClickError> {
         let _timing = crate::instrumentation::OperationTiming::new("", "", "C branch split");
-        let prepared = self.prepare_execution_branch(split)?;
+        let prepared = self.prepare_execution_branch(split, finish)?;
         let Some(Obligation::Frontier(_)) = self.focused_obligation() else {
             return Err(self.step_error("`branch` requires an open execution frontier"));
         };

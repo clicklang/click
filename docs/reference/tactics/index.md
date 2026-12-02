@@ -340,6 +340,7 @@ the one execution transition that fails.
 | `let { result: name } = step()` | simple | Specialized | Bind a checked assignment, call, or scalar step result. | [Reference](#binding-a-statement-result) |
 | `step_until(statement(i).entry)` | smart | Specialized | Execute up to a selected source point, or to `function.exit`, without splitting. | [Reference](#execution-to-a-point) |
 | `branch [ensuring { ... }] { true => { ... } false => { ... } }` | control | Core | Prove and join the arms of source control flow. | [Reference](#source-branches) |
+| `branch finish { true => { ... } false => { ... } }` | control | Specialized | Finish each path of a C branch independently. | [Reference](#source-branches) |
 | `loop [name] { ... }` | control | Core | Prove a loop from its invariants and ranking obligations. | [Reference](#loop-transitions) |
 | `step(Contract)` | simple | Specialized | Select a named contract for a call. | [Reference](#calls-through-named-contracts) |
 | `step(callee, { binder: instance })` | simple | Specialized | Map a call's instance binders and value parameters, and name what it produces. | [Reference](#calls-with-binder-maps) |
@@ -773,6 +774,14 @@ C continuation. The `branch` checks its own interface on the joined arm
 
 
 **Failure, checking, and tools:**
+
+**Finishing each path.** Write `branch finish { true => { ... } false => { ... } }`
+at a C `if` in a whole-function execution proof. Each feasible arm continues
+through the rest of the function on its own path and closes its own claims.
+The arms can therefore run the same return statement with different facts.
+Put all remaining tactics inside the arms. This form takes no `ensuring`
+interface. Expansion uses it when replay needs to keep the C paths separate
+through shared code. See [the checked example](https://github.com/clicklang/click/blob/master/mdtests/branch_finish_keeps_execution_paths_separate.md).
 
 A non-`if` frontier, overshot arm, unproved interface item, or nondeterministic
 join fails. Click follows the written arms and interface; expansion recurses

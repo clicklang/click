@@ -1219,7 +1219,15 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
                 write_join_interface(output, assertions, indent + 1);
                 line(output, &prefix, "} {");
             } else {
-                line(output, &prefix, "branch {");
+                line(
+                    output,
+                    &prefix,
+                    if proof_branch.finish {
+                        "branch finish {"
+                    } else {
+                        "branch {"
+                    },
+                );
             }
             let arm_prefix = "    ".repeat(indent + 1);
             line(output, &arm_prefix, "true => {");

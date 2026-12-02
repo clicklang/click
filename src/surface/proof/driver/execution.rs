@@ -2371,6 +2371,7 @@ fn try_check_structural_function_proof_inner<'a>(
             InternalProofNode::Branch {
                 index,
                 source_index,
+                finish,
                 ensuring,
                 then_branch,
                 else_branch,
@@ -2400,6 +2401,7 @@ fn try_check_structural_function_proof_inner<'a>(
                     driven!(try_advance_checked_execution_branch(
                         proof.at_source_tactic(*source_index),
                         *index,
+                        *finish,
                         ensuring,
                         then_branch,
                         else_branch,
@@ -2553,6 +2555,7 @@ fn try_check_structural_function_proof_inner<'a>(
                         split,
                         &record,
                         Some(condition),
+                        false,
                         ensuring,
                         then_branch,
                         else_branch,
@@ -3514,6 +3517,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
             InternalProofNode::Branch {
                 index,
                 source_index,
+                finish,
                 ensuring,
                 then_branch,
                 else_branch,
@@ -3525,6 +3529,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                     try_advance_checked_execution_branch(
                         proof.at_source_tactic(*source_index),
                         *index,
+                        *finish,
                         ensuring,
                         then_branch,
                         else_branch,
@@ -4457,6 +4462,7 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
             InternalProofNode::Branch {
                 index,
                 source_index,
+                finish,
                 ensuring,
                 then_branch,
                 else_branch,
@@ -4467,6 +4473,7 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                     driven!(try_advance_checked_execution_branch(
                         proof.at_source_tactic(*source_index),
                         *index,
+                        *finish,
                         ensuring,
                         then_branch,
                         else_branch,
@@ -4746,6 +4753,7 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                         split,
                         &record,
                         Some(condition),
+                        false,
                         ensuring,
                         then_branch,
                         else_branch,
@@ -4987,6 +4995,7 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
 fn try_advance_checked_execution_branch<'a>(
     proof: Proof<'a>,
     tactic_index: usize,
+    finish: bool,
     ensuring: &Option<Vec<ProofAssertion>>,
     then_branch: &InternalProofNode,
     else_branch: &InternalProofNode,
@@ -5001,12 +5010,13 @@ fn try_advance_checked_execution_branch<'a>(
     }
     let at_branch = proof.with_execution_tactic_index(tactic_index)?;
     let checkpoint = at_branch.checkpoint();
-    let (split, record) = at_branch.split_focused_execution_branch()?;
+    let (split, record) = at_branch.split_focused_source_branch(finish)?;
     let has_sole_feasible_arm = record.sole_feasible_arm().is_some();
     let arms = driven!(advance_checked_branch_arms(
         split,
         &record,
         None,
+        finish,
         ensuring,
         then_branch,
         else_branch,
@@ -5058,6 +5068,7 @@ fn advance_checked_branch_arms<'a>(
     split: Proof<'a>,
     record: &ExecutionSplit<'a>,
     expanded_condition: Option<&SyntaxProposition>,
+    finish: bool,
     ensuring: &Option<Vec<ProofAssertion>>,
     then_branch: &InternalProofNode,
     else_branch: &InternalProofNode,
@@ -5067,6 +5078,13 @@ fn advance_checked_branch_arms<'a>(
     owning_source_index: usize,
     depth: usize,
 ) -> Driven<AdvancedBranchArms<'a>> {
+    if finish && !ends_after_split(continuation) {
+        return Err(split
+            .step_error(
+                "`branch finish` has no shared continuation; finish the proof inside its arms",
+            )
+            .with_failed_tactic("branch"));
+    }
     if ensuring
         .as_ref()
         .is_some_and(|_| !record.supports_interface_branch())
@@ -5122,7 +5140,20 @@ fn advance_checked_branch_arms<'a>(
             Ok(next) => next,
             Err(decline) => return Ok(Err(decline)),
         };
-        advanced = next;
+        advanced = if finish {
+            driven!(finish_terminal_if_arm(next))
+        } else {
+            next
+        };
+    }
+    if finish {
+        return Ok(Ok(AdvancedBranchArms {
+            advanced,
+            consumed_continuation: true,
+            continuation_arm: None,
+            empty: false,
+            join_interface: None,
+        }));
     }
     // A `branch` joins its arms at the `if`'s continuation. An arm that left
     // the loop through `break`, or jumped to the back edge through
@@ -5739,6 +5770,7 @@ fn advance_checked_open_scope<'a>(
         );
     }
     let InternalProofNode::Branch {
+        finish,
         ensuring,
         then_branch,
         else_branch,
@@ -5748,11 +5780,12 @@ fn advance_checked_open_scope<'a>(
     else {
         return decline();
     };
-    let (split, record) = scope.split_execution_branch()?;
+    let (split, record) = scope.split_execution_branch(*finish)?;
     let arms = driven!(advance_checked_branch_arms(
         split,
         &record,
         None,
+        *finish,
         ensuring,
         then_branch,
         else_branch,
@@ -6209,6 +6242,7 @@ mod tests {
         InternalProofNode::Branch {
             index: source_index,
             source_index,
+            finish: false,
             ensuring: None,
             then_branch: Box::new(linear(1, InternalProofNode::Done)),
             else_branch: Box::new(linear(1, InternalProofNode::Done)),

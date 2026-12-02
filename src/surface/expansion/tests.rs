@@ -2594,13 +2594,17 @@ int32 compare_swap2(int32 p[2]) {
         .expect("the implicit tail should expand its branch from retained Proof steps");
     verify_c_sources(&expanded_tail, &[("compare_swap2.c", c_source)])
         .expect("the expanded implicit tail should verify normally");
-    let original_condition = "if at(region(1).entry, p[1]) < at(region(1).entry, p[0]) {";
-    let corrupted_condition = "if at(region(1).entry, p[1]) >= at(region(1).entry, p[0]) {";
-    let corrupted_tail = expanded_tail.replacen(original_condition, corrupted_condition, 1);
-    assert_ne!(
-        corrupted_tail, expanded_tail,
-        "the retained branch condition should be present"
+    assert!(expanded_tail.contains("branch finish {"), "{expanded_tail}");
+    assert!(
+        !expanded_tail.contains("if at(region(1).entry"),
+        "{expanded_tail}"
     );
+    // Swap the arm labels. The live C frontier must select the certificate
+    // for the corresponding C successor, including its checked statements.
+    let corrupted_tail = expanded_tail
+        .replace("true =>", "swapped =>")
+        .replace("false =>", "true =>")
+        .replace("swapped =>", "false =>");
     verify_c_sources(&corrupted_tail, &[("compare_swap2.c", c_source)])
         .expect_err("ordinary verification should reject a corrupted branch condition");
 }
@@ -2621,10 +2625,7 @@ fn expanded_branch_condition_names_a_struct_pointer_field() {
         0,
     )
     .expect("a branch over a field should expand");
-    assert!(
-        expanded.contains("if at(region(0).entry, p->second) > at(region(0).entry, 0) {"),
-        "{expanded}"
-    );
+    assert!(expanded.contains("branch finish {"), "{expanded}");
     verify_c_sources(&expanded, &[("pick.c", c_source)])
         .expect("the expansion naming the field should verify");
 }
@@ -2644,7 +2645,7 @@ fn expanded_branch_condition_names_a_local_struct_pointer_field() {
     )
     .expect("a branch over a field should expand");
     assert!(!expanded.contains("load<int32>("), "{expanded}");
-    assert!(expanded.contains("->second) > "), "{expanded}");
+    assert!(expanded.contains("branch finish {"), "{expanded}");
     verify_c_sources(&expanded, &[("pick.c", c_source)])
         .expect("the expansion naming the field should verify");
 }
@@ -2665,7 +2666,7 @@ fn expanded_branch_condition_names_nested_and_pointer_fields() {
         0,
     )
     .expect("branches over nested fields should expand");
-    assert!(expanded.contains("p->in.y) > "), "{expanded}");
+    assert!(expanded.contains("branch finish {"), "{expanded}");
     assert!(expanded.contains("p->next"), "{expanded}");
     assert!(!expanded.contains("load_"), "{expanded}");
     verify_c_sources(&expanded, &[("pick.c", c_source)])
@@ -2687,7 +2688,7 @@ fn expanded_branch_condition_names_a_field_through_a_loaded_pointer() {
         0,
     )
     .expect("a branch over a field through a loaded pointer should expand");
-    assert!(expanded.contains("p->next->second) > "), "{expanded}");
+    assert!(expanded.contains("branch finish {"), "{expanded}");
     assert!(!expanded.contains("load_"), "{expanded}");
     verify_c_sources(&expanded, &[("pick.c", c_source)])
         .expect("the expansion naming the field should verify");

@@ -2197,6 +2197,7 @@ fn expand_declared_resource_tactic_with_nested_proofs(
             })?;
             resource_definitions.finish_alternatives(alternatives);
             Ok(ProofTactic::Branch(ProofBranch {
+                finish: proof_branch.finish,
                 ensuring,
                 then_tactics,
                 else_tactics,

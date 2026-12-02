@@ -374,6 +374,7 @@ mod certificate_tests {
         // thread's 8 MiB stack at about 250 branches.
         let branches = 2_000;
         let branch = ProofTactic::Branch(ProofBranch {
+            finish: false,
             ensuring: None,
             then_tactics: vec![ProofTactic::Step],
             else_tactics: vec![ProofTactic::Step],
@@ -813,6 +814,7 @@ enum InternalProofNode {
     Branch {
         index: usize,
         source_index: usize,
+        finish: bool,
         ensuring: Option<Vec<ProofAssertion>>,
         then_branch: Box<InternalProofNode>,
         else_branch: Box<InternalProofNode>,
@@ -1138,6 +1140,7 @@ impl Clone for InternalProofNode {
                 InternalProofNode::Branch {
                     index,
                     source_index,
+                    finish,
                     ensuring,
                     then_branch,
                     else_branch,
@@ -1146,6 +1149,7 @@ impl Clone for InternalProofNode {
                     InternalProofNode::Branch {
                         index: *index,
                         source_index: *source_index,
+                        finish: *finish,
                         ensuring: ensuring.clone(),
                         then_branch: then_branch.clone(),
                         else_branch: else_branch.clone(),
@@ -1313,6 +1317,7 @@ fn build_internal_proof_at(
                 InternalProofNode::Branch {
                     index,
                     source_index,
+                    finish: proof_branch.finish,
                     ensuring: proof_branch.ensuring.clone(),
                     then_branch: Box::new(build_internal_proof_at(
                         &proof_branch.then_tactics,
