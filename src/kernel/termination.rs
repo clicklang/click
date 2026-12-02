@@ -1805,22 +1805,14 @@ pub(in crate::kernel) fn checked_statement_calls(
     });
 }
 
-fn statement_calls_visiting(
-    statement: &ProgramStatement,
-    calls: &mut BTreeSet<CallDependency>,
-    visit: &mut impl FnMut(&ProgramStatement) -> bool,
-) {
-    charge_termination_work(1);
-    if !visit(statement) {
-        return;
-    }
+fn statement_direct_call_dependency(statement: &ProgramStatement) -> Option<CallDependency> {
     match statement {
         // Reference bindings run a checked resource transition, which has no
         // callee body and cannot diverge.
         ProgramStatement::Call {
             reference_binding: Some(_),
             ..
-        } => {}
+        } => None,
         // A call through a function pointer reaches whatever the pointer
         // holds, which no function name says.
         ProgramStatement::Call {
@@ -1832,9 +1824,7 @@ fn statement_calls_visiting(
             function_name,
             callee: Some(_),
             ..
-        } => {
-            calls.insert(format!("{function_name}#indirect").into());
-        }
+        } => Some(format!("{function_name}#indirect").into()),
         ProgramStatement::Call {
             function_name,
             dispatch: CallDispatch::CppVirtual,
@@ -1844,14 +1834,31 @@ fn statement_calls_visiting(
             function_name,
             dispatch: CallDispatch::CppVirtual,
             ..
-        } => {
-            calls.insert(CallDependency::CppVirtual(function_name.clone()));
-        }
+        } => Some(CallDependency::CppVirtual(function_name.clone())),
         ProgramStatement::CallConstruct { function_name, .. }
         | ProgramStatement::Call { function_name, .. }
-        | ProgramStatement::CallResult { function_name, .. } => {
-            calls.insert(function_name.clone().into());
-        }
+        | ProgramStatement::CallResult { function_name, .. } => Some(function_name.clone().into()),
+        _ => None,
+    }
+}
+
+fn statement_calls_visiting(
+    statement: &ProgramStatement,
+    calls: &mut BTreeSet<CallDependency>,
+    visit: &mut impl FnMut(&ProgramStatement) -> bool,
+) {
+    charge_termination_work(1);
+    if !visit(statement) {
+        return;
+    }
+    if let Some(dependency) = statement_direct_call_dependency(statement) {
+        calls.insert(dependency);
+        return;
+    }
+    match statement {
+        ProgramStatement::Call { .. }
+        | ProgramStatement::CallResult { .. }
+        | ProgramStatement::CallConstruct { .. } => {}
         ProgramStatement::Seq(statements) => {
             charge_seq_spine(statements);
             for statement in statements.iter() {

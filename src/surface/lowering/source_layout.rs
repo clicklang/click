@@ -193,6 +193,9 @@ struct SourceExecutionLayoutData {
     /// the first step that enters a statement scope.
     diagnostic_places:
         std::sync::OnceLock<std::sync::Arc<crate::surface::diagnostics::StatementPlaces>>,
+    /// The unannotated kernel function shared by the source indexes and loop
+    /// annotation. Loop clauses are kept on separate functions.
+    kernel_source_function: std::sync::OnceLock<crate::kernel::ProgramFunction>,
     /// The pointee type of each local pointer and array, indexed once for
     /// every loop's re-annotation of the function rather than once per loop.
     local_pointer_element_types: std::sync::OnceLock<BTreeMap<String, crate::kernel::ProgramType>>,
@@ -1965,6 +1968,16 @@ impl SourceExecutionLayout {
             .clone()
     }
 
+    /// The raw lowering of the same imported function this layout describes.
+    pub(in crate::surface) fn kernel_source_function(
+        &self,
+        parsed_function: &crate::languages::interface::ImportedFunction,
+    ) -> &crate::kernel::ProgramFunction {
+        self.data
+            .kernel_source_function
+            .get_or_init(|| parsed_function.to_kernel_function())
+    }
+
     /// The function's pointer element types, built by `build` on first use.
     pub(in crate::surface) fn local_pointer_element_types(
         &self,
@@ -3497,6 +3510,7 @@ mod source_execution_layout_tests {
                 region_paths: BTreeMap::new(),
                 loop_paths: BTreeMap::new(),
                 diagnostic_places: std::sync::OnceLock::new(),
+                kernel_source_function: std::sync::OnceLock::new(),
                 local_pointer_element_types: std::sync::OnceLock::new(),
                 loop_region_count: std::sync::OnceLock::new(),
             }),

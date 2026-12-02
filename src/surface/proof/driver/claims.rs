@@ -1042,7 +1042,9 @@ fn prove_claims_by_checked_tactics(
     // results without charging its tactic for scanning other statements.
     if source_layout.loop_body_entry(0).is_some() {
         source_layout.loop_region_count(|| count_loop_regions(parsed_function));
-        source_layout.local_pointer_element_types(|| local_pointer_element_types(parsed_function));
+        source_layout.local_pointer_element_types(|| {
+            local_pointer_element_types(source_layout.kernel_source_function(parsed_function))
+        });
         function.prepare_loop_proofs();
     }
     let constants = ExecutionProofConstants {
