@@ -319,6 +319,21 @@ impl KernelTermNode {
         }
     }
 
+    /// Inspect the guard and destination of a written Boolean cast.
+    pub(crate) fn written_word_boolean_cast(
+        &self,
+    ) -> Option<(MachineIntegerType, &StoredConditionTerm)> {
+        let WrittenWordSlot::BoolCast(destination, guard, _) = self.written_word_slot()? else {
+            return None;
+        };
+        Some((*destination, guard))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn written_boolean_cast_has_native_output(&self) -> bool {
+        matches!(self.written_word_slot(), Some(WrittenWordSlot::BoolCast(_, _, native)) if native.get().is_some())
+    }
+
     #[cfg(test)]
     pub(crate) fn written_call_has_native_output(&self) -> bool {
         matches!(self.written_word_input(), Some(WrittenWordInput::Call(call)) if call.native.get().is_some())
