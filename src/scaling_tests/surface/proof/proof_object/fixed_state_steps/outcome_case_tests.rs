@@ -190,6 +190,7 @@ fn flat_haves_before_a_case_use_linear_work_and_constant_traversal_stack() {
                             true,
                         ),
                         ProofCertificate::from_steps(vec![]).unwrap(),
+                        Vec::new(),
                     ))
                 },
                 &mut |facts, outcome_evidence| {

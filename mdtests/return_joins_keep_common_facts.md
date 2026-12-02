@@ -29,7 +29,11 @@ int by_if(int x) {
         have true implies result == x;
     }
     apply(true implies result == x);
-    close();
+    if result <= 5 {
+        close();
+    } else {
+        close();
+    }
 }
 
 int by_cases(int x) {
