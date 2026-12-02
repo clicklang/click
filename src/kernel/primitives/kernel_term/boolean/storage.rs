@@ -201,34 +201,36 @@ impl KernelTerm {
             .map(StoredConditionTerm::from_native_input)
     }
 
-    /// A native constructor already produced this exact output. Reuse it in
-    /// the existing compatibility slot; reading it must not export its operands
-    /// again or change its canonical native spelling.
+    /// Cache a requested native output. Its operands never own this root.
     pub(crate) fn retain_old_condition_output(&self, value: OldConditionTerm) {
-        if matches!(self.node(), KernelTermNode::BoolLiteral(_)) {
-            return;
-        }
-        self.0.argument_leaf.get_or_init(|| {
-            Box::new(PureFunctionArgument::Value(ProgramValue::Bool(
-                OldMachineTerm::bool_cast_raw(MachineIntegerType::UInt8, value),
-            )))
-        });
+        self.0
+            .machine_leaf
+            .0
+            .get_or_init(|| MachineLeaf::ConditionOutput(Box::new(value)));
     }
 
-    /// Borrow an output already supplied by a native producer or requested by
-    /// a compatibility consumer. This must not initialize the slot: its
-    /// initializer itself reads BooleanOperandView::native().
     pub(crate) fn cached_condition_output(&self) -> Option<&OldConditionTerm> {
-        let PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::BoolCast {
-            value, ..
-        })) = self.0.argument_leaf.get()?.as_ref()
-        else {
+        match self.0.machine_leaf.0.get()? {
+            MachineLeaf::ConditionOutput(output) => Some(output),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn compatibility_condition_output(&self) -> Option<&OldConditionTerm> {
+        if let Some(output) = self.cached_condition_output() {
+            return Some(output);
+        }
+        if !matches!(
+            self.node(),
+            KernelTermNode::PointerEqual(_)
+                | KernelTermNode::AddressEqual { .. }
+                | KernelTermNode::AddressOffsetEqual { .. }
+        ) {
             return None;
-        };
-        let BooleanOperandView::Native(input) = value.operand_view() else {
-            return None;
-        };
-        Some(input)
+        }
+        let output = KernelTermExport::condition(self).ok()?;
+        self.retain_old_condition_output(output);
+        self.cached_condition_output()
     }
 
     pub(crate) fn old_boolean_value(&self) -> Option<&ProgramValue> {
@@ -239,25 +241,13 @@ impl KernelTerm {
     }
 
     pub(crate) fn requires_stored_boolean(&self) -> bool {
-        BooleanOperandView::Shared(self).is_bool_value_form()
-            || matches!(
-                self.node(),
-                KernelTermNode::IntegerCompare { .. }
-                    | KernelTermNode::BoolCompare { .. }
-                    | KernelTermNode::BoolOverflow { .. }
-                    | KernelTermNode::FloatCompare { .. }
-                    | KernelTermNode::FloatClassify { .. }
-                    | KernelTermNode::AlgebraicEqual { .. }
-            )
+        self.ty() == &KernelType::Bool && !matches!(self.node(), KernelTermNode::BoolLiteral(_))
     }
 
     pub(crate) fn boolean_value(&self) -> Option<ProgramValue> {
         // This owned value may outlive its producer. Caching it on the node
         // itself would make the node own itself.
-        if self.requires_stored_boolean()
-            && (matches!(self.node(), KernelTermNode::BoolCompare { .. })
-                || self.cached_condition_output().is_none())
-        {
+        if self.requires_stored_boolean() {
             return Some(ProgramValue::Bool(OldMachineTerm::BoolCast {
                 to: MachineIntegerType::UInt8,
                 value: StoredConditionTerm::from_root(self.clone()).expect("logical Bool"),
@@ -299,22 +289,6 @@ impl KernelTerm {
                     .as_ref(),
             );
         }
-        let condition = KernelTermExport::condition(self).ok()?;
-        Some(
-            self.0
-                .argument_leaf
-                .get_or_init(|| {
-                    // Integer comparison export constructs a nonconstant
-                    // condition directly. Its storage wrapper needs no second
-                    // constant-folding constructor.
-                    let value = if matches!(self.node(), KernelTermNode::IntegerCompare { .. }) {
-                        OldMachineTerm::bool_cast_raw(MachineIntegerType::UInt8, condition)
-                    } else {
-                        OldMachineTerm::bool_cast(MachineIntegerType::UInt8, condition)
-                    };
-                    Box::new(PureFunctionArgument::Value(ProgramValue::Bool(value)))
-                })
-                .as_ref(),
-        )
+        None
     }
 }

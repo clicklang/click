@@ -439,6 +439,27 @@ fn word_call_storage_borrows_unsized_arguments_and_their_exact_read_points() {
 }
 
 #[test]
+fn program_bool_storage_keys_use_the_written_call_slots() {
+    let _session = VerificationSession::enter();
+    let value = ProgramValue::Bool(OldMachineTerm::PureFunctionApplication {
+        name: "boolean_storage_input".into(),
+        arguments: vec![
+            OldMachineTerm::Variable(Variable(998697)),
+            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
+        ],
+    });
+    let root = KernelTermImport::default().argument(&PureFunctionArgument::Value(value.clone()));
+    assert!(root.node().written_word_slots().is_some());
+    assert!(!root.node().written_call_has_native_output());
+
+    let stored = StoredExecutionValue::from(ExecutionValue::Shared(root.clone()));
+    assert_eq!(stored, StoredExecutionValue::from(value.clone()));
+    let cell = StoredMemoryValue::from(ExecutionValue::Shared(root.clone()));
+    assert_eq!(cell, StoredMemoryValue::from(value));
+    assert!(!root.node().written_call_has_native_output());
+}
+
+#[test]
 fn nonnumeric_storage_keys_preserve_native_pairwise_order_and_hash_classes() {
     let _session = VerificationSession::enter();
     let mut values = vec![ProgramValue::Void];
@@ -446,6 +467,17 @@ fn nonnumeric_storage_keys_preserve_native_pairwise_order_and_hash_classes() {
         crate::kernel::KernelTerm::thread_handle(crate::kernel::primitives::ThreadHandleId(998696))
             .retained_machine_leaf()
             .unwrap(),
+        OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
+        OldMachineTerm::BoolCast {
+            to: MachineIntegerType::UInt8,
+            value: crate::kernel::StoredConditionTerm::constant(true),
+        },
+        OldMachineTerm::Binary {
+            format: MachineIntegerType::UInt8,
+            op: MachineBinaryOp::BitwiseAnd,
+            left: Box::new(OldMachineTerm::Variable(Variable(998601))),
+            right: Box::new(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1)),
+        },
         OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
         OldMachineTerm::Variable(Variable(998601)),
         OldMachineTerm::bool_cast_stored(
@@ -594,6 +626,89 @@ fn integer_condition_storage_keys_preserve_written_order_and_hash() {
         for (other_key, other_written) in &cases {
             assert_eq!(key.cmp(other_key), written.cmp(other_written));
         }
+    }
+}
+
+#[test]
+fn stored_float_guards_enter_propositions_and_boolean_arguments_as_cold_roots() {
+    use crate::kernel::{FloatClassification, FloatCondition, KernelFloatType};
+    let _session = VerificationSession::enter();
+    let word = OldMachineTerm::Variable(Variable(998699));
+    for (format, classification) in [
+        (KernelFloatType::Float32, FloatClassification::Nan),
+        (KernelFloatType::Float64, FloatClassification::Finite),
+    ] {
+        let field = format.written_predicate(&FloatCondition::Classification {
+            classification,
+            value: Box::new(format.written_negate(&word)),
+        });
+        let root = field.root().unwrap();
+        let Proposition::ConditionIs(proposition_guard, false) =
+            Proposition::condition_is(field.clone(), false)
+        else {
+            panic!("expected the written false proposition");
+        };
+        assert_eq!(proposition_guard.root(), Some(root));
+        let conditional = OldMachineTerm::If {
+            condition: field.clone(),
+            then_term: Box::new(OldMachineTerm::constant(3)),
+            else_term: Box::new(OldMachineTerm::constant(4)),
+        };
+        let conditional = KernelTermImport::for_exact_field_inputs()
+            .machine(MachineIntegerType::Int32, &conditional);
+        let KernelTermNode::MachineIf { arguments } = conditional.node() else {
+            panic!("expected a symbolic machine conditional");
+        };
+        assert_eq!(&arguments[0], root);
+        let PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::BoolCast {
+            value, ..
+        })) = KernelTermExport::default().argument(root).unwrap()
+        else {
+            panic!("expected a symbolic Boolean argument");
+        };
+        assert_eq!(value.root(), Some(root));
+        assert!(field.available_written().is_none());
+        assert!(field.try_old_form().is_none());
+        assert!(root.cached_condition_output().is_none());
+    }
+}
+
+#[test]
+fn boolean_address_predicate_owners_keep_the_root_after_a_compatibility_read() {
+    for warm in [false, true] {
+        let weak = {
+            let _session = VerificationSession::enter();
+            let left = Address::symbolic(Variable(998697));
+            let right = Address::symbolic(Variable(998698));
+            let root =
+                KernelTerm::address_equal_raw([left.shared().clone(), right.shared().clone()]);
+            if warm {
+                root.retain_old_condition_output(OldConditionTerm::AddressEqual(
+                    Box::new(left),
+                    Box::new(right),
+                ));
+            }
+            let execution = ExecutionValue::Shared(root.clone());
+            let local = StoredExecutionValue::from(execution.clone());
+            let memory = StoredMemoryValue::from(execution);
+            let PureFunctionArgument::Value(argument) =
+                KernelTermExport::default().argument(&root).unwrap()
+            else {
+                panic!("expected a Boolean argument");
+            };
+            for value in [local.native_payload().unwrap(), memory.native(), &argument] {
+                let ProgramValue::Bool(OldMachineTerm::BoolCast {
+                    to: MachineIntegerType::UInt8,
+                    value,
+                }) = value
+                else {
+                    panic!("expected a C Boolean");
+                };
+                assert_eq!(value.root(), Some(&root));
+            }
+            root.downgrade()
+        };
+        assert!(weak.upgrade().is_none());
     }
 }
 

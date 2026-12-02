@@ -105,11 +105,6 @@ fn source_condition(
     let (condition, expected) =
         crate::kernel::spec::proposition_as_stored_single_condition(&path.proposition)
             .ok_or("conditional loop resources require one scalar condition")?;
-    let condition = if condition.root().is_some() {
-        condition
-    } else {
-        StoredConditionTerm::from_minted(condition.old_form().clone())
-    };
     Ok(if expected {
         condition
     } else {

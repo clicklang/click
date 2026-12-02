@@ -538,7 +538,10 @@ impl StoredMemoryValue {
         let value = if value.shared().is_some_and(|root| {
             root.pointer_payload().is_none()
                 && !root.is_shared_machine_operand()
-                && root.ty() != &KernelType::Bool
+                && !matches!(
+                    root.ty(),
+                    KernelType::Bool | KernelType::Program(ProgramType::Bool)
+                )
                 && !matches!(root.ty(), KernelType::Algebraic(_))
                 && FloatOperandView::from_shared(root).is_none()
         }) {
@@ -747,7 +750,10 @@ impl From<ExecutionValue> for StoredExecutionValue {
         let value = if value.shared().is_some_and(|root| {
             !root.is_shared_machine_operand()
                 && root.pointer_payload().is_none()
-                && root.ty() != &KernelType::Bool
+                && !matches!(
+                    root.ty(),
+                    KernelType::Bool | KernelType::Program(ProgramType::Bool)
+                )
                 && !matches!(root.ty(), KernelType::Algebraic(_))
                 && FloatOperandView::from_shared(root).is_none()
         }) {

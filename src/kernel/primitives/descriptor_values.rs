@@ -539,15 +539,9 @@ impl StoredAlgebraicTerm {
     }
 }
 
-/// A native condition input or one retained logical Bool root. Native output
-/// reuses the root's existing Boolean argument slot rather than another cache.
+/// A logical Boolean field retains its typed kernel root.
 #[derive(Clone)]
-pub struct StoredConditionTerm(StoredCondition);
-#[derive(Clone)]
-enum StoredCondition {
-    Input(Arc<OldConditionTerm>),
-    Shared(KernelTerm),
-}
+pub struct StoredConditionTerm(KernelTerm);
 fn is_literal_or_variable(term: &OldMachineTerm) -> bool {
     matches!(
         term,
@@ -723,22 +717,7 @@ fn written_machine_comparison(
 
 impl From<OldConditionTerm> for StoredConditionTerm {
     fn from(value: OldConditionTerm) -> Self {
-        let root = match &value {
-            OldConditionTerm::PointerEqual(left, right) => {
-                KernelTerm::pointer_equal_raw([left.shared().clone(), right.shared().clone()])
-            }
-            OldConditionTerm::AddressEqual(left, right) => {
-                KernelTerm::address_equal_raw([left.shared().clone(), right.shared().clone()])
-            }
-            OldConditionTerm::AddressOffsetEqual(left, right) => {
-                KernelTerm::address_offset_equal_raw([
-                    left.shared().clone(),
-                    right.shared().clone(),
-                ])
-            }
-        };
-        root.retain_old_condition_output(value);
-        Self(StoredCondition::Shared(root))
+        Self::from_native_input(value)
     }
 }
 /// Exact operands of a stored pointer-domain equality, in written order.
@@ -835,7 +814,7 @@ impl<'a> WrittenPointerEquality<'a> {
             }
             Self::Pointer(pair) => KernelTerm::pointer_equal_raw(pair.map(|p| p.shared().clone())),
         };
-        StoredConditionTerm(StoredCondition::Shared(root))
+        StoredConditionTerm(root)
     }
 
     fn identity(self) -> ConditionIdentity<'a> {
@@ -929,7 +908,7 @@ impl PointerEquality<'_> {
             Self::Offset([a, b]) => KernelTerm::address_offset_equal_raw([b.clone(), a.clone()]),
             Self::Pointer([a, b]) => KernelTerm::pointer_equal_raw([b.clone(), a.clone()]),
         };
-        StoredConditionTerm(StoredCondition::Shared(root))
+        StoredConditionTerm(root)
     }
 }
 impl<'a> MachineOperandView<'a> {
@@ -1004,13 +983,13 @@ impl StoredConditionTerm {
             })
         });
         crate::instrumentation::record_deterministic_work(1);
-        Self(StoredCondition::Shared(KernelTerm::boolean_comparison_raw(
+        Self(KernelTerm::boolean_comparison_raw(
             format, relation, operands,
-        )))
+        ))
     }
 
     pub(crate) fn from_native_input(value: OldConditionTerm) -> Self {
-        Self(StoredCondition::Input(Arc::new(value)))
+        Self(KernelTermImport::for_exact_field_inputs().condition(&value))
     }
 
     pub(in crate::kernel) fn address_offset_equal(
@@ -1023,9 +1002,6 @@ impl StoredConditionTerm {
     }
 
     pub(crate) fn pointer_offset_sides(&self) -> Option<(&AddressOffset, &AddressOffset)> {
-        if let StoredCondition::Input(input) = &self.0 {
-            return input.pointer_offset_sides();
-        }
         let sides = self.true_pointer_offset_sides()?;
         if let Some(PointerEquality::Pointer([a, b])) = self.pointer_equality()
             && !(a.condition_domains_equal(b) && a.condition_counts_equal(b))
@@ -1039,9 +1015,6 @@ impl StoredConditionTerm {
     pub(in crate::kernel) fn true_pointer_offset_sides(
         &self,
     ) -> Option<(&AddressOffset, &AddressOffset)> {
-        if let StoredCondition::Input(input) = &self.0 {
-            return input.true_pointer_offset_sides();
-        }
         let (left, right) = match self.pointer_equality()? {
             PointerEquality::Address([a, b]) => (a, b),
             PointerEquality::Pointer([a, b]) => (&a.node().address, &b.node().address),
@@ -1132,10 +1105,10 @@ impl StoredConditionTerm {
 
     pub(crate) fn algebraic_equal(left: &AlgebraicTerm, right: &AlgebraicTerm) -> Self {
         let mut import = KernelTermImport::for_exact_field_inputs();
-        Self(StoredCondition::Shared(KernelTerm::algebraic_equal_raw([
+        Self(KernelTerm::algebraic_equal_raw([
             import.algebraic(left),
             import.algebraic(right),
-        ])))
+        ]))
     }
 
     pub(crate) fn pointer_equal(left: &Pointer, right: &Pointer) -> Self {
@@ -1152,7 +1125,7 @@ impl StoredConditionTerm {
                     [left.address().shared(), right.address().shared()],
                 ),
         };
-        Self(StoredCondition::Shared(root))
+        Self(root)
     }
 
     pub(crate) fn written_offset_equal(left: &AddressOffset, right: &AddressOffset) -> Self {
@@ -1167,10 +1140,10 @@ impl StoredConditionTerm {
     /// Construct an address comparison from written operands, preserving the
     /// producer's block payloads when the comparison stays symbolic.
     pub(crate) fn address_equal(left: &Address, right: &Address) -> Self {
-        Self(StoredCondition::Shared(KernelTerm::address_equal_with(
+        Self(KernelTerm::address_equal_with(
             [left.shared().clone(), right.shared().clone()],
             SharedAddressOffset::written_constant,
-        )))
+        ))
     }
 
     /// Preserve operand order and spelling for exact overflow premises.
@@ -1179,9 +1152,7 @@ impl StoredConditionTerm {
         op: OverflowOperation,
         operands: [MachineOperandView<'_>; 2],
     ) -> Self {
-        Self(StoredCondition::Shared(Self::written_overflow_root(
-            format, op, operands,
-        )))
+        Self(Self::written_overflow_root(format, op, operands))
     }
 
     fn written_overflow_root(
@@ -1212,9 +1183,9 @@ impl StoredConditionTerm {
             }
             _ => Self::machine_predicate_operand(format, MachineOperandView::Old(word)),
         });
-        Self(StoredCondition::Shared(KernelTerm::boolean_comparison_raw(
+        Self(KernelTerm::boolean_comparison_raw(
             format, relation, operands,
-        )))
+        ))
     }
 
     /// Keep the predicate and both written operands without evaluating them
@@ -1235,9 +1206,9 @@ impl StoredConditionTerm {
             }
             _ => Self::machine_predicate_operand(format, operand),
         });
-        Self(StoredCondition::Shared(KernelTerm::boolean_comparison_raw(
+        Self(KernelTerm::boolean_comparison_raw(
             format, relation, operands,
-        )))
+        ))
     }
 
     /// Store an exact comparison without folding, retaining structure when the
@@ -1261,7 +1232,7 @@ impl StoredConditionTerm {
                     operands.map(MachineOperandView::Old),
                 )
             },
-            |root| Self(StoredCondition::Shared(root)),
+            |root| Self(root),
         )
     }
 
@@ -1271,11 +1242,11 @@ impl StoredConditionTerm {
         relation: CompareRelation,
         operands: [MachineOperandView<'_>; 2],
     ) -> Self {
-        Self(StoredCondition::Shared(KernelTerm::boolean_comparison_raw(
+        Self(KernelTerm::boolean_comparison_raw(
             format,
             relation,
             Self::machine_predicate_operands(format, operands),
-        )))
+        ))
     }
 
     fn machine_predicate_operands(
@@ -1319,9 +1290,7 @@ impl StoredConditionTerm {
                     .unwrap_or_else(|| KernelTerm::written_machine_operand(format, word))
             })
         };
-        Self(StoredCondition::Shared(KernelTerm::boolean_comparison(
-            format, relation, operands,
-        )))
+        Self(KernelTerm::boolean_comparison(format, relation, operands))
     }
 
     pub(crate) fn machine_overflows(
@@ -1339,9 +1308,7 @@ impl StoredConditionTerm {
         }
         let operands =
             Self::machine_predicate_operands(format, [&left, &right].map(MachineOperandView::Old));
-        Self(StoredCondition::Shared(KernelTerm::boolean_overflow(
-            format, op, operands,
-        )))
+        Self(KernelTerm::boolean_overflow(format, op, operands))
     }
 
     pub(crate) fn signed_add_overflows(left: OldMachineTerm, right: OldMachineTerm) -> Self {
@@ -1460,68 +1427,48 @@ impl StoredConditionTerm {
         let mut import = KernelTermImport::for_exact_field_inputs();
         let arguments =
             [guard.into(), yes.into(), no.into()].map(|field| import.stored_condition(&field));
-        Self(StoredCondition::Shared(KernelTerm::boolean_if_raw(
-            arguments,
-        )))
+        Self(KernelTerm::boolean_if_raw(arguments))
     }
 
     pub(crate) fn boolean_equal_raw(left: impl Into<Self>, right: impl Into<Self>) -> Self {
         let mut import = KernelTermImport::for_exact_field_inputs();
-        Self(StoredCondition::Shared(KernelTerm::boolean_equal_raw([
+        Self(KernelTerm::boolean_equal_raw([
             import.stored_condition(&left.into()),
             import.stored_condition(&right.into()),
-        ])))
+        ]))
     }
 
     /// A binder of the kernel Boolean sort.
     pub fn variable(variable: Variable) -> Self {
-        Self(StoredCondition::Shared(KernelTerm::variable(
-            KernelType::Bool,
-            variable,
-        )))
+        Self(KernelTerm::variable(KernelType::Bool, variable))
     }
 
     /// A literal of the kernel Boolean sort.
     pub fn constant(value: bool) -> Self {
-        Self(StoredCondition::Shared(KernelTerm::boolean_literal(value)))
+        Self(KernelTerm::boolean_literal(value))
     }
 
     pub(crate) fn kernel_operand(&self) -> KernelTerm {
-        KernelTermImport::default().stored_condition(self)
+        self.0.clone()
     }
 
     pub(crate) fn operand_view(&self) -> BooleanOperandView<'_> {
-        match &self.0 {
-            StoredCondition::Shared(root) => BooleanOperandView::Shared(root),
-            StoredCondition::Input(input) => BooleanOperandView::Native(input),
-        }
+        BooleanOperandView::Shared(&self.0)
     }
     pub(crate) fn from_root(root: KernelTerm) -> Option<Self> {
-        (root.ty() == &KernelType::Bool).then(|| Self(StoredCondition::Shared(root)))
+        (root.ty() == &KernelType::Bool).then(|| Self(root))
     }
     pub(in crate::kernel) fn from_written_call(application: &SharedPureApplication) -> Self {
         let root = KernelTermImport::for_exact_field_inputs().boolean_call(application);
-        Self(StoredCondition::Shared(root))
+        Self(root)
     }
 
-    /// Already-evaluated scalar conditions produced by the loop guard checker.
-    pub(crate) fn from_minted(value: OldConditionTerm) -> Self {
-        let root = KernelTermImport::for_exact_field_inputs().condition(&value);
-        root.retain_old_condition_output(value);
-        Self::from_root(root).expect("logical condition")
-    }
     pub(crate) fn root(&self) -> Option<&KernelTerm> {
-        match &self.0 {
-            StoredCondition::Input(_) => None,
-            StoredCondition::Shared(root) => Some(root),
-        }
+        Some(&self.0)
     }
     /// An exact input or an output already supplied by this producer.
     pub(in crate::kernel) fn available_written(&self) -> Option<&OldConditionTerm> {
-        match &self.0 {
-            StoredCondition::Input(input) => Some(input),
-            StoredCondition::Shared(root) => root.cached_condition_output(),
-        }
+        self.0.cached_condition_output()
     }
 
     /// Inspect a stored condition at its producer boundary. Prefer its exact
@@ -1580,37 +1527,10 @@ impl StoredConditionTerm {
 
     /// Stable across clones while the premise-selection walk holds the fact.
     pub(super) fn producer_address(&self) -> usize {
-        match &self.0 {
-            StoredCondition::Input(input) => Arc::as_ptr(input) as usize,
-            StoredCondition::Shared(root) => std::ptr::from_ref(root.node()) as usize,
-        }
+        std::ptr::from_ref(self.0.node()) as usize
     }
     pub(crate) fn try_old_form(&self) -> Option<&OldConditionTerm> {
-        match &self.0 {
-            StoredCondition::Input(input) => Some(input),
-            StoredCondition::Shared(root) => {
-                if matches!(root.node(), KernelTermNode::IntegerCompare { .. }) {
-                    return root.cached_condition_output();
-                }
-                if matches!(
-                    root.node(),
-                    KernelTermNode::BoolLiteral(_)
-                        | KernelTermNode::BoolCompare { .. }
-                        | KernelTermNode::BoolOverflow { .. }
-                        | KernelTermNode::FloatCompare { .. }
-                        | KernelTermNode::FloatClassify { .. }
-                        | KernelTermNode::AlgebraicEqual { .. }
-                ) {
-                    return None;
-                }
-                let ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. }) =
-                    root.old_boolean_value()?
-                else {
-                    unreachable!("condition output");
-                };
-                value.try_old_form()
-            }
-        }
+        self.0.compatibility_condition_output()
     }
 
     pub(crate) fn old_form(&self) -> &OldConditionTerm {
@@ -1809,10 +1729,7 @@ impl StoredConditionTerm {
     /// The same ordering and hash as the written condition. Address comparisons
     /// already hold the operands that the identity borrows.
     fn with_atomic_identity<R>(&self, read: impl FnOnce(ConditionIdentity<'_>) -> R) -> R {
-        let root = match &self.0 {
-            StoredCondition::Input(input) => return read(input.identity()),
-            StoredCondition::Shared(root) => root,
-        };
+        let root = &self.0;
         if let Some(written) = root.cached_condition_output() {
             return read(written.identity());
         }
@@ -1851,24 +1768,15 @@ impl StoredConditionTerm {
     }
 
     fn connective_key(&self) -> Option<ConditionStorageKey> {
-        match &self.0 {
-            StoredCondition::Shared(root)
-                if matches!(
-                    root.node(),
-                    KernelTermNode::BoolIf { .. } | KernelTermNode::BoolEqual { .. }
-                ) =>
-            {
-                Some(root.condition_storage_key())
-            }
-            _ => None,
-        }
+        matches!(
+            self.0.node(),
+            KernelTermNode::BoolIf { .. } | KernelTermNode::BoolEqual { .. }
+        )
+        .then(|| self.0.condition_storage_key())
     }
 }
 impl PartialEq for StoredConditionTerm {
     fn eq(&self, other: &Self) -> bool {
-        if let (StoredCondition::Input(left), StoredCondition::Input(right)) = (&self.0, &other.0) {
-            return Arc::ptr_eq(left, right) || left == right;
-        }
         // Normalized Boolean words share their two literal branches. Comparing
         // the supplied guard spellings avoids building an entire storage key
         // for each candidate when looking up a local with the same cast.

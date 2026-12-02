@@ -578,13 +578,16 @@ enum MachineLeaf {
     Application(SharedPureApplication),
     BooleanApplication(Arc<PureApplicationIdentity>),
     PredicateOperands(BitvectorComparisonOp, Box<[OldMachineTerm; 2]>),
+    ConditionOutput(Box<OldConditionTerm>),
 }
 impl MachineLeafCache {
     fn get_or_init(&self, build: impl FnOnce() -> OldMachineTerm) -> &OldMachineTerm {
         match self.0.get_or_init(|| MachineLeaf::Old(build())) {
             MachineLeaf::Old(value) => value,
             MachineLeaf::Application(application) => application.native_call(),
-            MachineLeaf::BooleanApplication(_) | MachineLeaf::PredicateOperands(..) => {
+            MachineLeaf::BooleanApplication(_)
+            | MachineLeaf::PredicateOperands(..)
+            | MachineLeaf::ConditionOutput(_) => {
                 unreachable!("machine operand")
             }
         }
@@ -1292,7 +1295,9 @@ impl KernelTerm {
 
     #[cfg(test)]
     pub(crate) fn has_cached_native_argument(&self) -> bool {
-        self.0.argument_leaf.get().is_some() || self.0.integer_output.get().is_some()
+        self.0.argument_leaf.get().is_some()
+            || self.0.integer_output.get().is_some()
+            || self.cached_condition_output().is_some()
     }
 
     pub(crate) fn id(&self) -> u64 {

@@ -2536,6 +2536,46 @@ mod resource_frame_substitution_tests {
     }
 
     #[test]
+    fn pointer_substitution_in_a_boolean_call_keeps_its_integer_guard() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let from = Variable(10998576);
+        let replacement = Address::symbolic(Variable(10998577));
+        let right = Address::symbolic(Variable(10998578));
+        let comparison = KernelTerm::integer_comparison(
+            crate::kernel::IntegerComparisonOperator::LessEqual,
+            [
+                KernelTerm::variable(KernelType::Integer, Variable(10998579)),
+                KernelTerm::integer_literal(4.into()),
+            ],
+        )
+        .unwrap();
+        let call = |left: &Address| {
+            KernelTerm::checked_call(
+                KernelType::Bool,
+                "within".into(),
+                vec![
+                    comparison.clone(),
+                    KernelTerm::address_equal_raw([left.shared().clone(), right.shared().clone()]),
+                ],
+            )
+        };
+        let term = Term::Condition(
+            StoredConditionTerm::from_root(call(&Address::symbolic(from))).unwrap(),
+        );
+        let Term::Condition(mapped) =
+            substitute_pointer_variable_in_term(&term, from, &replacement)
+        else {
+            panic!("expected Boolean call");
+        };
+        assert!(
+            mapped
+                .operand_view()
+                .syntax_equal(BooleanOperandView::Shared(&call(&replacement)))
+        );
+        assert!(!comparison.has_cached_native_argument());
+    }
+
+    #[test]
     fn condition_terms_and_mutex_guards_rewrite_the_same_stored_operand() {
         let _session = crate::kernel::VerificationSession::enter();
         let from = Variable(10998561);
