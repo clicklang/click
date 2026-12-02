@@ -54,10 +54,6 @@ const QUARANTINED: &[(&str, &str)] = &[
         "point-named reads: break exits through a contract call no longer join",
     ),
     (
-        "pointer_field_transport_through_aliased_writes.md",
-        "point-named reads: proof needs an explicit step the memory walk supplied",
-    ),
-    (
         "struct_union_by_value_copy.md",
         "point-named reads: proof needs an explicit step the memory walk supplied",
     ),
