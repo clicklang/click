@@ -202,9 +202,9 @@ pub(crate) use memory_loads::{
     point_named_pointer_cell_read,
 };
 pub(super) use memory_loads::{
-    canonical_offset_term, evaluate_exact_logical_memory_load_paths, evaluate_indexed_read,
-    evaluate_logical_memory_load_paths_at, evaluate_retained_memory_load_paths,
-    evaluate_spec_memory_load_paths, symbolic_load_value,
+    canonical_offset_term, evaluate_exact_logical_memory_load, evaluate_indexed_read,
+    evaluate_logical_memory_load_paths_at, evaluate_retained_indexed_read,
+    evaluate_retained_memory_load_paths, evaluate_spec_memory_load_paths, symbolic_load_value,
 };
 pub(in crate::kernel) use memory_loads::{
     expected_point_named_cell_read, observe_entry_integer_cell, point_named_cell_load,

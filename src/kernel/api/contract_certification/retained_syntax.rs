@@ -297,9 +297,17 @@ impl Comparison {
             }) {
                 return false;
             }
-            // Float atoms have a bounded native reading. Compound float syntax
-            // keeps the native certification refusal until its own reader moves.
+            // The selected float atoms have direct readers below. Other float inputs
+            // retain the same admission as their written syntax.
             let atom = |view| match view {
+                Operand::Shared(root)
+                    if matches!(
+                        root.node(),
+                        N::FloatRead(_) | N::FloatLiteral { .. } | N::Variable(_)
+                    ) =>
+                {
+                    Some(view)
+                }
                 Operand::Shared(root)
                     if crate::kernel::FloatOperandView::from_shared(root).is_some() =>
                 {
@@ -335,7 +343,13 @@ impl Comparison {
                 pending.push((a, b));
                 continue;
             }
-            if let (Some(a), Some(b)) = (left.literal(), right.literal()) {
+            let literal = |value: Operand<'_>| match value {
+                Operand::Shared(root) if let N::FloatLiteral { carrier, bits } = root.node() => {
+                    Some((*carrier, *bits))
+                }
+                _ => value.written_literal_bits(),
+            };
+            if let (Some(a), Some(b)) = (literal(left), literal(right)) {
                 if a != b {
                     return false;
                 }
@@ -360,10 +374,12 @@ impl Comparison {
             // Only a written input or the selected read can reach these last
             // two syntax cases. Reading the descriptor keeps its cache empty.
             let selected = |view| match view {
-                Operand::Shared(root) => root
-                    .retained_machine_input()
-                    .map(Operand::Old)
-                    .or_else(|| matches!(root.node(), N::MemoryLoad { .. }).then_some(view)),
+                Operand::Shared(root) => {
+                    root.retained_machine_input().map(Operand::Old).or_else(|| {
+                        matches!(root.node(), N::MemoryLoad { .. } | N::FloatRead(_))
+                            .then_some(view)
+                    })
+                }
                 Operand::Old(_) => Some(view),
             };
             let (Some(a), Some(b)) = (selected(left), selected(right)) else {
@@ -388,9 +404,17 @@ impl Comparison {
                 }
                 continue;
             }
-            let (Some((am, ap, ak)), Some((bm, bp, bk))) =
-                (a.written_read_point(), b.written_read_point())
-            else {
+            let descriptor = |view| {
+                if let Operand::Shared(root) = view
+                    && let N::FloatRead(read) = root.node()
+                {
+                    let (point, address) = read.parts();
+                    let format = crate::kernel::FloatOperandView::from_shared(root)?.format();
+                    return Some((point, address.export().ok()?, format.load_kind()));
+                }
+                view.written_read_point()
+            };
+            let (Some((am, ap, ak)), Some((bm, bp, bk))) = (descriptor(a), descriptor(b)) else {
                 return false;
             };
             if am.read_version_id() != bm.read_version_id()
@@ -957,6 +981,47 @@ mod tests {
             }
         }
         assert!(!root.has_cached_machine_leaf());
+    }
+
+    #[test]
+    fn float_literal_certification_keeps_its_written_carrier_and_cold_cache() {
+        use crate::kernel::{KernelFloatType, KernelTermImport};
+        let _session = VerificationSession::enter();
+        let bits = 0x8000_0000;
+        let signed = OldMachineTerm::constant(bits);
+        let unsigned = OldMachineTerm::uint32_constant(bits);
+        let root = KernelTermImport::default().float(KernelFloatType::Float32, &signed);
+        let compare =
+            |old| Comparison::default().machine(Operand::Shared(&root), Operand::Old(old));
+        assert!(compare(&signed));
+        assert!(!compare(&unsigned));
+        assert!(!compare(&OldMachineTerm::constant(0)));
+        assert!(!root.has_cached_native_argument());
+    }
+
+    #[test]
+    fn float_read_certification_keeps_the_selected_point_and_cold_native_cache() {
+        use crate::kernel::{Address, KernelFloatType, LoadKind, ProgramPoint, SymbolicMemory};
+        let _session = VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+        let cell = Address::symbolic(Variable(999969));
+        let read = KernelTerm::float_read(
+            KernelFloatType::Float32,
+            point.clone(),
+            cell.shared().clone(),
+        );
+        for (address, kind, expected) in [
+            (cell.clone(), LoadKind::Float32, true),
+            (cell.clone(), LoadKind::Float64, false),
+            (Address::null(), LoadKind::Float32, false),
+        ] {
+            let old = OldMachineTerm::read_named(point.clone(), address, kind);
+            assert_eq!(
+                Comparison::default().machine(Operand::Shared(&read), Operand::Old(&old)),
+                expected
+            );
+        }
+        assert!(!read.has_cached_native_argument());
     }
 
     #[test]
