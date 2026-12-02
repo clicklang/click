@@ -547,8 +547,8 @@ impl<'a> Query<'a> {
             domain,
             Key::for_format(format(domain), V::Old(atom)),
         ));
-        if let Some(node) = self.graph.nodes.get(&(domain, atom.clone())) {
-            return Some((Some(*node), 0));
+        if let Some(node) = self.graph.lookup_native_node(domain, atom) {
+            return Some((Some(node), 0));
         }
         if domain == Domain::UInt32 {
             let signed = self.resolve_atom(Domain::Int32, atom)?;

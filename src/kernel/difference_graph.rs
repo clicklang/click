@@ -31,9 +31,11 @@ use crate::kernel::{OffsetTree, OffsetView};
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 use crate::persistent::PersistentMap;
 
+mod native_word_index;
 mod operand_views;
 use crate::kernel::MachineOperandView as V;
 use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey as OperandKey;
+use native_word_index::NativeWordIndex;
 use operand_views::{
     constant_view, link_parts_view, narrow_cast_view, sign_flip_view, word_mask_view,
 };
@@ -135,7 +137,7 @@ struct PendingLink {
 #[derive(Clone, Default)]
 pub(crate) struct DifferenceGraph {
     shared_queries: operand_views::cache::SharedQueryCache,
-    nodes: PersistentMap<(Domain, OldMachineTerm), NodeId>,
+    nodes: NativeWordIndex<Domain, NodeId>,
     /// Stable node/offset names justified when each shared operand is admitted.
     operand_affines: PersistentMap<(Domain, OperandKey), Affine>,
     /// Native-only contexts need no syntax bridge on a native query miss.
@@ -445,10 +447,10 @@ impl DifferenceGraph {
             charge();
             let node = node.expect("checked above");
             if let Some(atom) = new.variable().copied().map(OldMachineTerm::Variable) {
-                self.nodes.insert((domain, atom.clone()), node);
+                self.nodes.insert(domain, &atom, node);
                 self.index_operand_node(domain, &atom, node);
             } else if let V::Old(term) = new {
-                self.nodes.insert((domain, term.clone()), node);
+                self.nodes.insert(domain, term, node);
                 self.index_operand_node(domain, term, node);
             } else {
                 self.has_shared_admissions = true;
@@ -798,13 +800,10 @@ impl DifferenceGraph {
         if let V::Shared(_) = term
             && let Some(variable) = term.variable()
         {
-            return self
-                .nodes
-                .get(&(domain, OldMachineTerm::Variable(*variable)))
-                .copied();
+            return self.nodes.get_variable(domain, *variable).copied();
         }
         match term {
-            V::Old(written) => self.nodes.get(&(domain, written.clone())).copied(),
+            V::Old(written) => self.lookup_native_node(domain, written),
             V::Shared(_) => self
                 .operand_affines
                 .get(&(
@@ -813,6 +812,10 @@ impl DifferenceGraph {
                 ))
                 .and_then(|(node, offset)| (*offset == 0).then_some(*node).flatten()),
         }
+    }
+
+    fn lookup_native_node(&self, domain: Domain, written: &OldMachineTerm) -> Option<NodeId> {
+        self.nodes.get(domain, written).copied()
     }
 
     /// The node for `term`, created with its pending links when new.
@@ -824,7 +827,7 @@ impl DifferenceGraph {
         self.next += 1;
         match term {
             V::Old(written) => {
-                self.nodes.insert((domain, written.clone()), node);
+                self.nodes.insert(domain, written, node);
                 self.index_operand_node(domain, written, node);
             }
             V::Shared(_) => {
@@ -927,7 +930,7 @@ impl DifferenceGraph {
     /// hanging an edge pair off it that every bound on `x` must walk.
     fn affine_view(&mut self, domain: Domain, term: V<'_>) -> Affine {
         if let V::Old(written) = term
-            && !self.nodes.contains_key(&(domain, written.clone()))
+            && self.lookup_native_node(domain, written).is_none()
             && let Some(affine) = self.shared_coordinate_for_native(domain, written)
         {
             return affine;
@@ -1055,8 +1058,8 @@ impl DifferenceGraph {
         if let Some(value) = constant(domain, term) {
             return Some((None, value));
         }
-        if let Some(node) = self.nodes.get(&(domain, term.clone())) {
-            return Some((Some(*node), 0));
+        if let Some(node) = self.lookup_native_node(domain, term) {
+            return Some((Some(node), 0));
         }
         if let Some(affine) = self.shared_coordinate_for_native(domain, term) {
             return Some(affine);
@@ -2155,7 +2158,7 @@ fn offset_mismatch(
 #[derive(Clone, Debug, Default)]
 struct Residues {
     known: PersistentMap<OperandKey, Residue>,
-    native_keys: PersistentMap<OldMachineTerm, OperandKey>,
+    native_keys: NativeWordIndex<(), OperandKey>,
     has_shared_sources: bool,
     /// The terms each term was stated equal to, at most `EDGE_LIMIT` each.
     equal_to: PersistentMap<OperandKey, crate::persistent::PersistentSet<OperandKey>>,
@@ -2218,7 +2221,7 @@ impl Residues {
 
     fn admission_key(&mut self, term: V<'_>) -> OperandKey {
         if let V::Old(written) = term {
-            if let Some(key) = self.native_keys.get(written) {
+            if let Some(key) = self.native_keys.get((), written) {
                 return key.clone();
             }
             let key = Self::address_key(term)
@@ -2233,7 +2236,7 @@ impl Residues {
                     ))
                 })
                 .unwrap_or_else(|| OperandKey::Written(written.clone()));
-            self.native_keys.insert(written.clone(), key.clone());
+            self.native_keys.insert((), written, key.clone());
             key
         } else {
             self.has_shared_sources = true;
@@ -2243,7 +2246,7 @@ impl Residues {
 
     fn query_key(&self, term: V<'_>) -> OperandKey {
         if let V::Old(written) = term {
-            if let Some(key) = self.native_keys.get(written) {
+            if let Some(key) = self.native_keys.get((), written) {
                 return key.clone();
             }
             if let Some(key) = Self::address_key(term) {

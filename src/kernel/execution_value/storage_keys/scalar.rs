@@ -47,6 +47,21 @@ pub(in crate::kernel) enum ScalarAtom {
     ApplicationCount(Arc<PureApplicationIdentity>) = 19,
 }
 
+/// Exact retained syntax inside a native word index bucket.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::kernel) enum ScalarLookupKey {
+    Atom(ScalarAtom),
+    Compound(ScalarStorageKey),
+}
+
+impl ScalarLookupKey {
+    pub(in crate::kernel) fn from_native(word: &OldMachineTerm) -> Self {
+        ScalarAtom::native(word)
+            .map(Self::Atom)
+            .unwrap_or_else(|| Self::Compound(ScalarStorageKey::native(word)))
+    }
+}
+
 impl KernelTerm {
     /// Hash the native discriminant, operator, format and children in declaration
     /// order when both operands are written leaves. Resource quantity addition
