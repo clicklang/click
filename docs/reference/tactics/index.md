@@ -3064,8 +3064,10 @@ In a function proof, bare `cases` also rejoins when its arms reach the same
 live program point. A returning arm can leave the join while its siblings
 establish an interface and continue. After return, proof-only arms can rejoin over the shared
 returned state (`mdtests/cases_after_execution_rejoins.md`). A finishing
-arm can leave this join to prove the function's own claims. See
-`mdtests/a_finishing_arm_skips_the_return_state_join.md`. In `maintain`,
+arm can leave this join to prove the function's own claims. Several
+fact-producing arms can share one continuation after a sibling finishes.
+Each continuing arm proves the written interface. See
+`mdtests/finishing_cases_share_a_return_state_continuation.md`. In `maintain`,
 a bare `cases` can rejoin arms that take ordinary steps to the same program
 point. A direct finishing arm can prove the iteration separately.
 
