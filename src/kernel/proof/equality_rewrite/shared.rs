@@ -626,7 +626,7 @@ pub(in crate::kernel) fn canonical_index(
         .operand_view()
         .variable()
         .is_some_and(|variable| !crate::kernel::is_load_variable(variable))
-        || value.operand_view().literal().is_some()
+        || value.operand_view().written_literal_bits().is_some()
     {
         return Some(value.clone());
     }

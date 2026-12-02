@@ -634,13 +634,15 @@ impl OldMachineTerm {
     /// format, if this term is one. One match on the root; it charges no
     /// work, as matching the constant's node does not.
     pub(crate) fn as_machine_constant(&self) -> Option<MachineIntegerConstant> {
-        match self {
-            Self::Constant { format, bits } => Some(MachineIntegerConstant::from_term_bits(
-                format.format(),
-                *bits,
-            )),
-            _ => None,
-        }
+        let WrittenMachineLeaf::Literal(format, bits) =
+            MachineOperandView::from(self).written_leaf()?
+        else {
+            return None;
+        };
+        Some(MachineIntegerConstant::from_term_bits(
+            format.format(),
+            bits,
+        ))
     }
 }
 
@@ -807,10 +809,7 @@ impl OldMachineTerm {
 
     /// The bits of a root 32-bit constant, either spelling.
     fn word_constant(&self) -> Option<u32> {
-        match self {
-            bits32_constant!(value) => Some(constant_u32(*value)),
-            _ => None,
-        }
+        MachineOperandView::from(self).written_word32()
     }
 
     /// The 32-bit operator node `left op right` at `format`, unfolded.
@@ -965,19 +964,19 @@ impl OldMachineTerm {
 
     pub(in crate::kernel) fn divide(left: Self, right: Self) -> Self {
         let (left, right) = (left.into_word32(), right.into_word32());
-        match (&left, &right) {
-            (int32_constant!(left), int32_constant!(right)) => {
-                match checked_signed_divide_const(constant_u32(*left), constant_u32(*right)) {
+        match (left.word_constant(), right.word_constant()) {
+            (Some(left_bits), Some(right_bits)) => {
+                match checked_signed_divide_const(left_bits, right_bits) {
                     Some(value) => Self::constant(value),
                     None => binary_node!(
                         Int32,
                         Divide,
-                        Box::new(Self::constant(constant_u32(*left))),
-                        Box::new(Self::constant(constant_u32(*right))),
+                        Box::new(Self::constant(left_bits)),
+                        Box::new(Self::constant(right_bits)),
                     ),
                 }
             }
-            (_, int32_constant!(1)) => left,
+            (_, Some(1)) => left,
             _ => binary_node!(Int32, Divide, Box::new(left), Box::new(right)),
         }
     }
@@ -1002,15 +1001,15 @@ impl OldMachineTerm {
 
     pub(in crate::kernel) fn remainder(left: Self, right: Self) -> Self {
         let (left, right) = (left.into_word32(), right.into_word32());
-        match (&left, &right) {
-            (int32_constant!(left), int32_constant!(right)) => {
-                match checked_signed_remainder_const(constant_u32(*left), constant_u32(*right)) {
+        match (left.word_constant(), right.word_constant()) {
+            (Some(left_bits), Some(right_bits)) => {
+                match checked_signed_remainder_const(left_bits, right_bits) {
                     Some(value) => Self::constant(value),
                     None => binary_node!(
                         Int32,
                         Remainder,
-                        Box::new(Self::constant(constant_u32(*left))),
-                        Box::new(Self::constant(constant_u32(*right))),
+                        Box::new(Self::constant(left_bits)),
+                        Box::new(Self::constant(right_bits)),
                     ),
                 }
             }
@@ -1037,15 +1036,15 @@ impl OldMachineTerm {
 
     pub(in crate::kernel) fn shift_left(left: Self, right: Self) -> Self {
         let (left, right) = (left.into_word32(), right.into_word32());
-        match (&left, &right) {
-            (int32_constant!(left), int32_constant!(right)) => {
-                match checked_signed_shift_left_const(constant_u32(*left), constant_u32(*right)) {
+        match (left.word_constant(), right.word_constant()) {
+            (Some(left_bits), Some(right_bits)) => {
+                match checked_signed_shift_left_const(left_bits, right_bits) {
                     Some(value) => Self::constant(value),
                     None => binary_node!(
                         Int32,
                         ShiftLeft,
-                        Box::new(Self::constant(constant_u32(*left))),
-                        Box::new(Self::constant(constant_u32(*right))),
+                        Box::new(Self::constant(left_bits)),
+                        Box::new(Self::constant(right_bits)),
                     ),
                 }
             }
@@ -1055,41 +1054,36 @@ impl OldMachineTerm {
 
     pub(in crate::kernel) fn unsigned_shift_left(left: Self, right: Self) -> Self {
         let (left, right) = (left.into_word32(), right.into_word32());
-        match (&left, &right) {
-            (int32_constant!(left), int32_constant!(right)) => {
-                match checked_shift_count_const(constant_u32(*right)) {
-                    Some(count) => Self::constant(constant_u32(*left).wrapping_shl(count)),
-                    None => binary_node!(
-                        Int32,
-                        ShiftLeft,
-                        Box::new(Self::constant(constant_u32(*left))),
-                        Box::new(Self::constant(constant_u32(*right))),
-                    ),
-                }
-            }
-            (_, int32_constant!(0)) => left,
+        match (left.word_constant(), right.word_constant()) {
+            (Some(left_bits), Some(right_bits)) => match checked_shift_count_const(right_bits) {
+                Some(count) => Self::constant(left_bits.wrapping_shl(count)),
+                None => binary_node!(
+                    Int32,
+                    ShiftLeft,
+                    Box::new(Self::constant(left_bits)),
+                    Box::new(Self::constant(right_bits)),
+                ),
+            },
+            (_, Some(0)) => left,
             _ => binary_node!(Int32, ShiftLeft, Box::new(left), Box::new(right)),
         }
     }
 
     pub(in crate::kernel) fn arithmetic_shift_right(left: Self, right: Self) -> Self {
         let (left, right) = (left.into_word32(), right.into_word32());
-        match (&left, &right) {
-            (int32_constant!(left), int32_constant!(right)) => {
-                match checked_arithmetic_shift_right_const(
-                    constant_u32(*left),
-                    constant_u32(*right),
-                ) {
+        match (left.word_constant(), right.word_constant()) {
+            (Some(left_bits), Some(right_bits)) => {
+                match checked_arithmetic_shift_right_const(left_bits, right_bits) {
                     Some(value) => Self::constant(value),
                     None => binary_node!(
                         Int32,
                         ShiftRight,
-                        Box::new(Self::constant(constant_u32(*left))),
-                        Box::new(Self::constant(constant_u32(*right))),
+                        Box::new(Self::constant(left_bits)),
+                        Box::new(Self::constant(right_bits)),
                     ),
                 }
             }
-            (_, int32_constant!(0)) => left,
+            (_, Some(0)) => left,
             _ => binary_node!(Int32, ShiftRight, Box::new(left), Box::new(right)),
         }
     }
@@ -1287,15 +1281,19 @@ impl OldMachineTerm {
 // the existing C paths.
 fn int64_constant(term: &OldMachineTerm) -> Option<i64> {
     match term {
-        int64_constant!(value) => Some(constant_i64(*value)),
-        cast_term!(Int64From32, value) => match value.as_ref() {
-            bits32_constant!(value) => Some(i64::from(constant_u32(*value) as i32)),
-            _ => int64_constant(value),
-        },
-        cast_term!(Int64FromUInt32, value) => match value.as_ref() {
-            bits32_constant!(value) => Some(i64::from(constant_u32(*value))),
-            _ => int64_constant(value),
-        },
+        word if let Some(WrittenMachineLeaf::Literal(MachineIntegerType::Int64, bits)) =
+            MachineOperandView::from(word).written_leaf() =>
+        {
+            Some(bits as i64)
+        }
+        cast_term!(Int64From32, value) => value
+            .word_constant()
+            .map(|bits| i64::from(bits as i32))
+            .or_else(|| int64_constant(value)),
+        cast_term!(Int64FromUInt32, value) => value
+            .word_constant()
+            .map(i64::from)
+            .or_else(|| int64_constant(value)),
         OldMachineTerm::Binary {
             format: MachineIntegerType::Int64,
             op,
@@ -1330,21 +1328,27 @@ fn int64_constant(term: &OldMachineTerm) -> Option<i64> {
 
 fn uint64_constant(term: &OldMachineTerm) -> Option<u64> {
     match term {
-        uint64_constant!(value) => Some(constant_u64(*value)),
+        word if let Some(WrittenMachineLeaf::Literal(MachineIntegerType::UInt64, bits)) =
+            MachineOperandView::from(word).written_leaf() =>
+        {
+            Some(bits as u64)
+        }
         // Null converts to the integer zero, exactly as evaluating the C
         // cast `(uint64)p` yields it. The address term reaches a proof only
         // when a pointer proved null is substituted into `(uint64)p`.
         OldMachineTerm::IntegerAddress(pointer, _) if **pointer == Address::null() => Some(0),
-        cast_term!(UInt64From32, value) => match value.as_ref() {
-            bits32_constant!(value) => Some(u64::from(constant_u32(*value))),
-            _ => uint64_constant(value),
-        },
-        cast_term!(UInt64FromInt32, value) => match value.as_ref() {
-            bits32_constant!(value) => Some((constant_u32(*value) as i32 as i64) as u64),
-            _ => uint64_constant(value),
-        },
-        cast_term!(UInt64FromInt64, value) => match value.as_ref() {
-            int64_constant!(value) => Some(constant_i64(*value) as u64),
+        cast_term!(UInt64From32, value) => value
+            .word_constant()
+            .map(u64::from)
+            .or_else(|| uint64_constant(value)),
+        cast_term!(UInt64FromInt32, value) => value
+            .word_constant()
+            .map(|bits| i64::from(bits as i32) as u64)
+            .or_else(|| uint64_constant(value)),
+        cast_term!(UInt64FromInt64, value) => match MachineOperandView::from(value.as_ref())
+            .written_leaf()
+        {
+            Some(WrittenMachineLeaf::Literal(MachineIntegerType::Int64, bits)) => Some(bits as u64),
             _ => uint64_constant(value),
         },
         OldMachineTerm::Binary {
@@ -1912,13 +1916,12 @@ fn float_binary_bits(
 }
 
 fn int64_shift_count_constant(term: &OldMachineTerm) -> Option<u32> {
-    let value = match term {
-        bits32_constant!(value) => u64::from(constant_u32(*value)),
-        int64_constant!(value) if constant_i64(*value) >= 0 => constant_i64(*value) as u64,
-        uint64_constant!(value) => constant_u64(*value),
-        _ => return None,
-    };
-    u32::try_from(value).ok()
+    use MachineIntegerType::{Int32, Int64, UInt32, UInt64};
+    match MachineOperandView::from(term).written_leaf()? {
+        WrittenMachineLeaf::Literal(Int32 | UInt32, bits) => Some(bits as u32),
+        WrittenMachineLeaf::Literal(Int64 | UInt64, bits) => u32::try_from(bits as u64).ok(),
+        _ => None,
+    }
 }
 
 impl OldMachineTerm {

@@ -48,7 +48,10 @@ fn payload(root: View<'_>) -> Option<usize> {
             total = total.checked_add(bitvector_payload(term)?)?;
         } else {
             total = total.checked_add(1)?;
-            if term.literal().is_some() || term.variable().is_some() || term.read().is_some() {
+            if term.written_literal_bits().is_some()
+                || term.variable().is_some()
+                || term.read().is_some()
+            {
             } else if let Some((encoding, _, _, operand)) = term.cast() {
                 if !cast_supported(encoding) {
                     return None;

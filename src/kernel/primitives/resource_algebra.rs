@@ -13553,7 +13553,7 @@ pub(in crate::kernel) fn shared_wide_range_bounds(
 ) -> Option<(SharedMachineIntegerTerm, SharedMachineIntegerTerm)> {
     let retain = |value: &OldMachineTerm| {
         let view = MachineOperandView::Old(value);
-        if view.literal().is_some() || view.variable().is_some() {
+        if view.written_literal_bits().is_some() || view.variable().is_some() {
             let root =
                 KernelTerm::retained_native_machine_operand(MachineIntegerType::UInt64, value);
             MachineOperandView::Shared(&root).retain(MachineIntegerType::UInt64)
