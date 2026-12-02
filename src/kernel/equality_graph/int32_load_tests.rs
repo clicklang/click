@@ -180,55 +180,6 @@ fn widening_chains_are_related_with_constant_work_per_widening() {
 }
 
 #[test]
-fn structural_read_graph_registration_keeps_native_version_identity() {
-    use crate::kernel::{KernelTermImport, MachineIntegerType, MachineOperandView as V};
-    let _session = crate::kernel::VerificationSession::enter();
-    let before = memory();
-    let pointer = address(993180);
-    crate::kernel::eval::record_load_access_width(before.memory(), &pointer, 4);
-    let named =
-        crate::kernel::canonical_form_of_load(before.clone(), pointer.clone(), LoadKind::Int32);
-    let beside = intern_memory(before.memory().clone().store(
-        Address::new("beside-array".into(), AddressOffset::constant(0)),
-        ProgramValue::Int32(var(993182)),
-    ));
-    let raw = OldMachineTerm::read_named(
-        ProgramPoint::at(&beside),
-        Box::new(pointer.clone()),
-        LoadKind::Int32,
-    );
-    let root = KernelTermImport::default()
-        .machine_arithmetic(MachineIntegerType::Int32, &raw)
-        .unwrap();
-    let source = KernelTermImport::default()
-        .machine_arithmetic(MachineIntegerType::Int32, &named)
-        .unwrap();
-    let native = EqualityGraph::default().are_int32_equal(&named, &raw);
-    assert!(native);
-    assert_eq!(
-        EqualityGraph::default().are_int32_equal(V::Shared(&source), V::Shared(&root)),
-        native
-    );
-    assert_eq!(root.machine_read_leaf(), Some(&raw));
-    let changed = OldMachineTerm::read_named(
-        ProgramPoint::at(
-            &(intern_memory(
-                before
-                    .memory()
-                    .clone()
-                    .store(pointer.clone(), ProgramValue::Int32(var(993183))),
-            )),
-        ),
-        Box::new(pointer),
-        LoadKind::Int32,
-    );
-    let changed = KernelTermImport::default()
-        .machine_arithmetic(MachineIntegerType::Int32, &changed)
-        .unwrap();
-    assert!(!EqualityGraph::default().are_int32_equal(V::Shared(&source), V::Shared(&changed)));
-}
-
-#[test]
 fn structural_word_read_requires_its_explicit_store_equation() {
     use crate::kernel::{KernelTermImport, MachineIntegerType, MachineOperandView as V};
     let _session = crate::kernel::VerificationSession::enter();

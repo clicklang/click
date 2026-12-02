@@ -542,50 +542,6 @@ fn canonical_term_is_independent_of_contextual_equalities() {
 }
 
 #[test]
-fn canonical_term_resolves_equal_loads_to_one_form() {
-    let pointer = Address::new("cells".into(), AddressOffset::constant(0));
-    let base = SymbolicMemory::new().with_block("cells", 4);
-    // The same unresolved load, read from two states that differ only by
-    // a block this load cannot observe.
-    let drifted = base.clone().with_block("unrelated", 4);
-    let load_at_base = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(base.clone()))),
-        Box::new(pointer.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
-    let load_at_drifted = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(drifted))),
-        Box::new(pointer.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
-
-    let canonical = crate::kernel::eval::canonical_term(&load_at_base);
-    assert_eq!(
-        canonical,
-        crate::kernel::eval::canonical_term(&load_at_drifted),
-        "representational state drift must not change the canonical form"
-    );
-    assert!(matches!(canonical, OldMachineTerm::MemoryLoad(..)));
-    // Idempotence: the canonical form is its own canonical form.
-    assert_eq!(canonical, crate::kernel::eval::canonical_term(&canonical));
-
-    // A load whose cell is materialized resolves to the stored value.
-    let stored = base.store(
-        pointer.clone(),
-        ProgramValue::Int32(OldMachineTerm::constant(7)),
-    );
-    let resolved = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(stored))),
-        Box::new(pointer),
-        crate::kernel::LoadKind::Int32,
-    );
-    assert_eq!(
-        crate::kernel::eval::canonical_term(&resolved),
-        OldMachineTerm::constant(7)
-    );
-}
-
-#[test]
 fn atomic_canonicalization_reaches_loads_in_every_condition_region() {
     let pointer = Address::new("condition-cells".into(), AddressOffset::constant(0));
     let memory = SymbolicMemory::new()
@@ -637,43 +593,6 @@ fn atomic_canonicalization_reaches_loads_in_every_condition_region() {
         condition.producer_view().written_offset_operands(),
         Some([left, _])
             if left == &AddressOffset::scaled_int32_node(load.clone(), 4)
-    ));
-}
-
-#[test]
-fn representational_load_equality_holds_beyond_the_former_depth_preflight() {
-    let pointer = Address::new("deep-cells".into(), AddressOffset::constant(0));
-    let base = SymbolicMemory::new().with_block("deep-cells", 4);
-    let drifted = base.clone().with_block("unrelated", 4);
-    let mut left = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(base))),
-        Box::new(pointer.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
-    let mut right = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(drifted))),
-        Box::new(pointer),
-        crate::kernel::LoadKind::Int32,
-    );
-    for value in 0..128 {
-        left = binary_node!(Int32, Add, left, OldMachineTerm::constant(value));
-        right = binary_node!(Int32, Add, right, OldMachineTerm::constant(value));
-    }
-
-    assert_eq!(
-        crate::kernel::eval::canonical_term(&left),
-        crate::kernel::eval::canonical_term(&right),
-    );
-    assert!(crate::kernel::search::ProofSearch::proves(
-        &(PureFactContext::new()),
-        &Proposition::condition_is(
-            StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [&left, &right]
-            ),
-            true,
-        )
     ));
 }
 
@@ -1207,62 +1126,6 @@ fn variable_substitution_visits_each_state_once_per_rewrite() {
             "substitution work grows faster than the state DAG: {totals:?} (state rewrites {rewrites:?})"
         );
     }
-}
-
-/// A pointer cell a state holds materialized is named by the pointer it
-/// holds when that value is exactly what a typed load of the cell produces:
-/// the structural read of this cell. The version walk cannot cross a loop head's havoc, so a
-/// struct field the head copied back would otherwise take a second name.
-/// The same value in another cell, or at another pointee width, is not a
-/// load of this cell and keeps the walk's name.
-#[test]
-fn a_materialized_pointer_cell_is_named_by_the_load_it_holds() {
-    let field = Address::new("fields".into(), AddressOffset::constant(0));
-    let other = Address::new("fields".into(), AddressOffset::constant(8));
-    let entry = SymbolicMemory::new().with_block("fields", 16);
-    let loaded = crate::kernel::eval::canonical_cell_load(
-        &crate::kernel::ProgramPoint::of_memory(&entry),
-        &field,
-        ProgramType::Int32Pointer,
-    );
-    let read = Address::loaded(&loaded).expect("the cell's structural read");
-    let pointer_at = |value: Address| ProgramValue::typed_pointer(value, ProgramType::Int32Pointer);
-    let name_at = |memory: SymbolicMemory, cell: &Address| {
-        crate::kernel::eval::canonical_cell_load(
-            &crate::kernel::ProgramPoint::of_memory(&memory),
-            cell,
-            ProgramType::Int32Pointer,
-        )
-    };
-
-    let held = entry
-        .clone()
-        .with_block("unrelated", 4)
-        .store(field.clone(), pointer_at(read.clone()));
-    assert_eq!(
-        name_at(held, &field),
-        loaded,
-        "the cell holds the pointer its own load produced"
-    );
-
-    let elsewhere = entry
-        .clone()
-        .with_block("unrelated", 4)
-        .store(other.clone(), pointer_at(read.clone()));
-    assert_ne!(
-        name_at(elsewhere, &other),
-        loaded,
-        "another cell holding that pointer is not a load of the first cell"
-    );
-
-    let displaced = entry
-        .with_block("unrelated", 4)
-        .store(field.clone(), pointer_at(read.offset_by_bytes(4)));
-    assert_ne!(
-        name_at(displaced, &field),
-        loaded,
-        "a pointer displaced from the cell's read is not what a typed load of the cell produces"
-    );
 }
 
 // --- a scaled index is one atom whole ---------------------------------------

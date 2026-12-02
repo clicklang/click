@@ -1462,7 +1462,19 @@ impl Printer<'_> {
             Term::Bitvector32(value) => {
                 self.bitvector_operand(value.operand_view(), None, depth + 1)
             }
-            Term::Integer(value) => self.integer(value.old_form(), depth + 1),
+            Term::Integer(value) => {
+                if let Some(observation) = value
+                    .root()
+                    .and_then(crate::kernel::KernelTerm::exact_shared_integer_observation)
+                {
+                    if let Err(elided) = self.enter(depth + 1) {
+                        return elided;
+                    }
+                    self.integer_observation(&observation, depth + 2)
+                } else {
+                    self.integer(value.old_form(), depth + 1)
+                }
+            }
             Term::Condition(condition)
                 if let Some(value) = condition.producer_view().constant() =>
             {
@@ -3383,6 +3395,19 @@ impl Printer<'_> {
         }
     }
 
+    fn integer_observation(
+        &mut self,
+        value: &crate::kernel::SharedMachineIntegerTerm,
+        depth: usize,
+    ) -> Option<Spelled> {
+        if !self.source_mode() {
+            return None;
+        }
+        let hint = Hint::of_machine(value.ty());
+        let value = self.operand_as(value.operand_view(), hint, depth)?;
+        Some(atom(format!("to_integer({})", value.text)))
+    }
+
     fn integer(&mut self, value: &IntegerTerm, depth: usize) -> Option<Spelled> {
         if let Err(elided) = self.enter(depth) {
             return elided;
@@ -3447,12 +3472,8 @@ impl Printer<'_> {
                     precedence,
                 ))
             }
+            IntegerTerm::Machine(value) => self.integer_observation(value, depth),
             _ if !self.source_mode() => None,
-            IntegerTerm::Machine(value) => {
-                let hint = Hint::of_machine(value.ty());
-                let value = self.operand_as(value.operand_view(), hint, depth)?;
-                Some(atom(format!("to_integer({})", value.text)))
-            }
             IntegerTerm::TruncatingQuotient(a, b) | IntegerTerm::TruncatingRemainder(a, b) => {
                 let op = if matches!(value, IntegerTerm::TruncatingQuotient(..)) {
                     "/"

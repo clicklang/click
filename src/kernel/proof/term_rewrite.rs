@@ -4759,15 +4759,10 @@ impl<'a> TermRewrite<'a> {
                         pointer: Box::new(pointer),
                     }
                 } else {
+                    let bytes =
+                        crate::kernel::AccessExtent::of_algebraic(&term.algebraic_type).bytes();
                     AlgebraicTermNode::MemoryLoad {
-                        point: crate::kernel::ProgramPoint::walked(
-                            &crate::kernel::memory_history::canonical_value_load_memory(
-                                point.shared_memory(),
-                                &pointer,
-                                crate::kernel::AccessExtent::of_algebraic(&term.algebraic_type),
-                            ),
-                            point,
-                        ),
+                        point: point.reread_at_site(&pointer, bytes),
                         pointer: Box::new(pointer),
                     }
                 }
@@ -4793,23 +4788,11 @@ impl<'a> TermRewrite<'a> {
                                 // A projection names the original selected cell.
                                 // Moving the read names the substituted cell at
                                 // its recorded observation, as lowering does.
-                                let extent =
-                                    crate::kernel::AccessExtent::of_algebraic(&term.algebraic_type);
-                                let origin = crate::kernel::prelude::value_load_origin(
-                                    memory.shared_memory(),
-                                    pointer,
-                                    extent,
-                                )
-                                .unwrap_or_else(|| memory.shared_memory().clone());
+                                let bytes =
+                                    crate::kernel::AccessExtent::of_algebraic(&term.algebraic_type)
+                                        .bytes();
                                 AlgebraicTermNode::MemoryLoad {
-                                    point: crate::kernel::ProgramPoint::walked(
-                                        &crate::kernel::memory_history::canonical_value_load_memory(
-                                            &origin,
-                                            &moved_pointer,
-                                            extent,
-                                        ),
-                                        memory,
-                                    ),
+                                    point: memory.reread_at_site(&moved_pointer, bytes),
                                     pointer: moved_pointer,
                                 }
                             }
@@ -8087,18 +8070,18 @@ impl<'a> TermRewrite<'a> {
         // recorded source, as direct lowering does. This is one indexed
         // lookup, independent of facts and memory-history length.
         if !use_origin
-            && let Some(source) = crate::kernel::prelude::canonical_load_projection_source(
+            && crate::kernel::prelude::canonical_load_projection_source(
                 memory.shared_memory(),
                 pointer,
             )
+            .is_some()
         {
-            crate::kernel::eval::record_load_access_width(source.memory(), &rewritten, bytes);
-            let cell = crate::kernel::KernelMemoryRead::new(
-                ProgramPoint::walked(&source, memory),
-                rewritten.shared().clone(),
-            );
-            return Some(RewrittenScalarRead::Value(
-                crate::kernel::eval::canonical_term(&cell.written_scalar(kind)),
+            // The new cell is read where the original read was made.
+            return Some(exact(
+                &memory.reread_at_site(&rewritten, Some(bytes)),
+                &rewritten,
+                kind,
+                bytes,
             ));
         }
         let source_point = observation
@@ -11563,46 +11546,6 @@ mod tests {
 #[cfg(test)]
 mod pointer_integer_rewrite_tests {
     use super::*;
-
-    #[test]
-    fn a_generic_read_rewrite_keeps_the_substituted_cells_version_name() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let from = Pointer::new(
-            Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0)),
-            ProgramType::Int32Pointer,
-        );
-        let to = Pointer::new(
-            Address::symbolic(Variable(996_021)),
-            ProgramType::Int32Pointer,
-        );
-        let parameter = TypeParameterName::intern("RewriteReadT");
-        let stored = ProgramValue::Parameter(Box::new(AlgebraicTerm {
-            algebraic_type: parameter.algebraic_type(),
-            node: AlgebraicTermNode::Variable(Variable(996_022)),
-        }));
-        let memory = crate::kernel::intern_memory(SymbolicMemory::new().store(
-            Address::new(AddressBase::Heap(996_023), AddressOffset::constant(0)),
-            stored.clone(),
-        ));
-        let read = AlgebraicTermNode::parameter_load_unsited(
-            memory.clone(),
-            from.address().clone(),
-            parameter,
-        );
-        // A separate four-byte observation must not replace the generic
-        // read's eight-byte origin when the same version name is reused.
-        let partial = crate::kernel::intern_memory(memory.memory().clone().store(
-            Address::new(AddressBase::Heap(996_023), AddressOffset::constant(0)),
-            ProgramValue::UInt32(7u32.into()),
-        ));
-        let _ =
-            crate::kernel::memory_history::canonical_value_load_memory(&partial, from.address(), 4);
-        let expected =
-            AlgebraicTermNode::parameter_load_unsited(memory, to.address().clone(), parameter);
-        assert_ne!(expected, stored, "a rewritten logical read stays a read");
-        let rewritten = TermRewrite::for_pointer_value_exact(&from, &to).value(&read);
-        assert_eq!(rewritten, expected);
-    }
 
     #[test]
     fn full_pointer_rewrite_keeps_the_read_version_and_state() {

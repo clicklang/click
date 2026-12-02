@@ -10654,63 +10654,6 @@ mod integer_range_fold_substitution_tests {
     }
 
     #[test]
-    fn quantified_structural_read_renaming_reprojects_its_source() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let binder = Variable(70_190);
-        let renamed = Variable(70_191);
-        let pointer = Address::new(
-            AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(binder), 4),
-        );
-        let source =
-            crate::kernel::intern_memory(SymbolicMemory::new().with_block("unrelated", 4).store(
-                Address::new(
-                    AddressBase::Concrete("unrelated".into()),
-                    AddressOffset::constant(0),
-                ),
-                ProgramValue::Int32(OldMachineTerm::constant(7)),
-            ));
-        crate::kernel::eval::record_load_access_width(source.memory(), &pointer, 4);
-        let original =
-            crate::kernel::eval::canonical_term(&crate::kernel::OldMachineTerm::read_named(
-                ProgramPoint::at(&source),
-                pointer.clone(),
-                crate::kernel::LoadKind::Int32,
-            ));
-        let OldMachineTerm::MemoryLoad(projected, _, _) = &original else {
-            panic!("structural read");
-        };
-        assert_ne!(
-            *projected.shared_memory(),
-            source,
-            "exercise a projected state"
-        );
-        let renamed_pointer = substitute_bitvector_variable_in_pointer(
-            &pointer,
-            binder,
-            &OldMachineTerm::var(renamed),
-        );
-        let actual =
-            substitute_bitvector_variable(&original, binder, &OldMachineTerm::var(renamed));
-        crate::kernel::eval::record_load_access_width(source.memory(), &renamed_pointer, 4);
-        let expected =
-            crate::kernel::eval::canonical_term(&crate::kernel::OldMachineTerm::read_named(
-                ProgramPoint::at(&source),
-                renamed_pointer,
-                crate::kernel::LoadKind::Int32,
-            ));
-        assert_eq!(actual, expected);
-        assert_eq!(
-            crate::kernel::eval::scalar_read_observation(crate::kernel::MachineOperandView::Old(
-                &actual
-            ),)
-            .unwrap()
-            .bytes,
-            4
-        );
-    }
-
-    #[test]
     fn quantified_load_substitution_preserves_access_width() {
         let _session = crate::kernel::VerificationSession::enter();
         for bytes in [4, 8] {

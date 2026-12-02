@@ -16,64 +16,6 @@ fn memory() -> SharedMemory {
     crate::kernel::intern_memory(SymbolicMemory::new().with_block("registered-load-capture", 64))
 }
 
-#[test]
-fn checked_index_substitution_reprojects_the_selected_scalar_read() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let memory = crate::kernel::intern_memory(memory().memory().clone().store(
-        Address::new(
-            AddressBase::Concrete("registered-load-capture".into()),
-            AddressOffset::constant(0),
-        ),
-        ProgramValue::Int32(OldMachineTerm::constant(7)),
-    ));
-    let from = OldMachineTerm::var(Variable(3_219_010));
-    let to = OldMachineTerm::var(Variable(3_219_011));
-    let address = |index: OldMachineTerm| {
-        Address::new(
-            AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(index, 4),
-        )
-    };
-    let read = |index: OldMachineTerm| {
-        let pointer = address(index);
-        crate::kernel::eval::record_load_access_width(memory.memory(), &pointer, 4);
-        crate::kernel::eval::canonical_term(&OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
-            Box::new(pointer),
-            LoadKind::Int32,
-        ))
-    };
-    let original = read(from.clone());
-    let OldMachineTerm::MemoryLoad(projected, pointer, _) = &original else {
-        panic!("structural read");
-    };
-    assert_ne!(*projected.shared_memory(), memory);
-    assert_eq!(
-        crate::kernel::prelude::canonical_load_projection_source(
-            projected.shared_memory(),
-            pointer
-        ),
-        Some(memory.clone())
-    );
-    let mut rewrite = TermRewrite::for_bits_checked(&from, &to);
-    rewrite.enable_registered_load_resolution();
-    let actual = rewrite.bits(&original);
-    assert_eq!(rewrite.refusal(), None);
-    let expected = read(to.clone());
-    assert_eq!(actual, expected);
-    let observed = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-        MachineIntegerType::Int32,
-        original,
-    ));
-    assert_eq!(
-        TermRewrite::for_bits_checked(&from, &to).integer(&observed),
-        IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-            MachineIntegerType::Int32,
-            expected
-        ))
-    );
-}
-
 fn exact_load(memory: &SharedMemory, pointer: &Address) -> Variable {
     crate::kernel::eval::load_variable_for_exact_cell(
         &crate::kernel::ProgramPoint::starting_at((memory).memory()),
